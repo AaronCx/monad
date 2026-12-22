@@ -1,9 +1,9 @@
 # 0014: The app door: a listener of its own, device tokens and signed requests
 
 Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading"), what it writes the same
-day (milestone 3b, "Writing"), and on 2026-12-21 the questions it answers (milestone 4, "Questions") and the opt-in
-routes of mixed sessions ("Mixed sessions")
-Status: accepted
+day (milestone 3b, "Writing"), and on 2026-12-21 the questions it answers (milestone 4, "Questions"), the opt-in
+routes of mixed sessions ("Mixed sessions") and how both sides prove themselves ("Proof on both sides")
+Status: accepted; "Proof on both sides" is decided and not built, and replaces the token (D3) when it is
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
 Milestone 3a fills the door with what a paired phone reads: the section "Reading" below. Milestone 3b adds what it
@@ -35,6 +35,7 @@ Four decisions frame this record. Each is expensive to change later.
   computer.
 - **D3. One token per phone and computer,** made by pairing, stored on the computer only as its SHA-256, and
   revocable. A lost phone is one command per computer, and monad's database holds nothing that opens a door.
+  "Proof on both sides" replaces the token with a key that never leaves the phone.
 - **D4. What can change the computer needs a signature by a key that cannot leave the phone** (in the Secure
   Enclave, behind biometrics): answering a question, starting a session, a message to a session in fix mode.
   These routes come in later milestones; this one builds the mechanism, and uses it for the pairing. A stolen
@@ -63,7 +64,8 @@ Four decisions frame this record. Each is expensive to change later.
 **Test mode.** `MONAD_APP_TEST=1` (exactly "1") lets the app listener take the loopback Host of its actual
 port, requests without Tailscale's headers, and software keys. monadd refuses to start with it when the state
 directory is the default one, however it is spelled (relative, through a link, another case where the file
-system ignores case: `test-mode.ts`), and says on stderr at every start that it runs in test mode.
+system ignores case: `test-mode.ts`), and says on stderr at every start that it runs in test mode. The address in
+`app.json` and in the link is an ordinary one there too.
 
 ## Every request (contract 2, 3)
 
@@ -95,6 +97,10 @@ hands it to an event of its own, where both listeners close its connection witho
    body cannot trickle in for as long as its sender likes.
 5. The signature, for a route that declares one.
 6. The handler.
+
+**Changes with "Proof on both sides":** the sender is known before the route is looked at, so without a proof every
+target gets the same 401; there is no token and no `content-type` to check; and a body whose proof fits has 30
+seconds. The list there, "What monadd checks, in this order", replaces this one.
 
 Every answer has `cache-control: no-store` and `x-content-type-options: nosniff`, and never a CORS header or
 a cookie. An error is `{"error":{"code","message"}}` with a fixed sentence per code
@@ -141,6 +147,10 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 | `POST /app/v1/mixed/:id/confirm` | device+signature | Send what a preview showed, once |
 | `POST /app/v1/mixed/:id/cancel` | device+signature | Stop one turn, by its prompt's number |
 
+**Changes with "Proof on both sides":** "device" means the request key's proof and no token; `GET /app/v1/search` becomes
+`POST /app/v1/search`; `pair` answers a random number and no nonce; `pair/token` can be asked without the approval key,
+gives no token, and says `waiting`, `confirmed` or `paired`; and without a live pairing neither of the two is 404.
+
 The two pairing routes exist only while a pairing is live and are 404 otherwise. `GET /app/v1/machine`
 answers `{id, name, platform, version, capabilities, backends}`: the machine id, the name from `app.json` or the host
 name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`, `stream-v1`,
@@ -169,6 +179,10 @@ Their errors have the control API's shape plus a code: `{"error":"...","code":".
 ## Pairing (contract 5)
 
 One pairing at a time, in memory only, for five minutes (`pairing.ts`).
+
+**Changes with "Proof on both sides":** the link, what `pair` and `pair/token` send and answer, the digits, and the end
+of a pairing. The part "Pairing" there replaces steps 1 to 5 and "A lost answer". What stays of them is the cleaning of
+the name, the check of the key, what a wrong secret and wrong digits cost, and who types the digits where.
 
 1. `monad device pair` asks the local monadd with the daemon token. The answer holds what the code and the
    link need: `monad-pair://v1?u=<address>&p=<pairing id>&s=<secret>&m=<machine id>`. The secret is 32 random
@@ -217,6 +231,9 @@ a program's, never silently ends a pairing in progress; `DELETE` ends it. A pair
 `packages/engine/src/devices.ts`, `DeviceStore`: its own `bun:sqlite` handle on monad's database file (WAL,
 `busy_timeout`), with its own tables `app_devices` and `app_audit`, so the session store's file is not touched.
 
+**Changes with "Proof on both sides":** no token and no hash; a device has two public keys, which stay after a
+revocation; and the address in `app.json` has a narrower form.
+
 - Only the token's SHA-256 is stored: the token holds 32 random bytes, so a hash needs no key derivation.
   The hashes are compared with `timingSafeStringEqual`. A revocation also blanks the hash.
 - A device row: id, name, key kind, public key, the Tailscale login seen at pairing, paired at, last seen
@@ -242,6 +259,10 @@ ECDSA signatures are randomized, so a client checks that it builds the same text
 signatures verify). The file also names the two headers and the signature's encoding, and holds a query
 percent-encoded as it goes on the wire, with the same signature refused over another encoding of it.
 
+**Changes with "Proof on both sides":** the signature is made in the same way. The request that carries it is signed by
+the request key too, and sealed. A target has one spelling and at most 512 bytes, a nonce that is gone is
+`nonce_refused` on every route, and `pair/token` needs the signature only to make the device.
+
 - Headers `Monad-Nonce` and `Monad-Signature`, each exactly once.
 - The signed text, UTF-8, lines joined with `\n`, no final newline: `monad-app-v1`, the method, the path with
   its query exactly as sent (percent-encoded as on the wire; a target with a byte outside printable ASCII
@@ -260,6 +281,10 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   `"device+signature-on-question"`, checked there by `verifySignedAnswer` (section "Questions").
 
 ## Failures, revocation, streams (contract 4, 8)
+
+**Changes with "Proof on both sides":** a request in flight gets a signed `device_revoked` at a revocation, and no
+answer at all when the door closes. A refusal of a request whose proof fits closes the connection only after its body
+was read.
 
 - After 10 failed authentications within a minute (all callers together), a failing request gets 429 with
   `Retry-After` instead of its 401. A valid token never asks the limiter, so a flood cannot lock the phone out.
@@ -341,6 +366,7 @@ the first prompt. An archived session wakes nothing: it leaves the list, its str
   question and answer); past four times those limits anywhere between two events, so that an update of a tool
   call whose start is not in the log does not keep a turn whole. `startsInTurn` is then true. A page of smaller
   turns starts at a prompt.
+- With "Proof on both sides" a page has at most 32 MiB, and ends sooner than the rules above where it must.
 - The first page of a log of 40,000 chunks took 40 to 70 ms on the development Mac while it ran other work: 1,202
   events and 752 KB when the chunks were 400 messages between tool calls, 3 events and 390 KB as one message.
 
@@ -395,7 +421,8 @@ at most three hits from one session (decision record 0012), each with its sessio
 once, and each title is folded once and kept in memory while it stays the same, whoever changes it: a search of
 10,000 titles took about 3 ms on the development Mac for ordinary queries. The cost grows with the number of
 sessions and with how many words match: titles and queries made to be slow took 20 to 30 ms, and the first
-search, which folds every title, up to 110 ms.
+search, which folds every title, up to 110 ms. With "Proof on both sides" it is a `POST` with `q` and `limit` in
+its body.
 
 **What goes out.** Every string is well formed: a lone surrogate, which a log holds when JavaScript cut an emoji
 in two, goes out as U+FFFD, in every answer and every event. An event whose row cannot be read goes out without
@@ -638,7 +665,9 @@ or `reject_once`. A phone is never asked: it reads, so one that goes away change
 
 **The list.** `GET /app/v1/permissions` answers `{"questions": [...]}`, oldest first, of every session, also of one
 outside the registered folders (reading is what a paired phone may do). Each has `key`, `sessionId`, `sessionTitle`,
-`seq` and `askedAt` (of its `permission_requested`), `card` and `nonce`.
+`seq` and `askedAt` (of its `permission_requested`), `card` and `nonce`. With "Proof on both sides" the answer has at
+most 32 MiB and can leave the newest questions out, without saying so. The machine stream sends every open question when
+it opens.
 
 **The card** is a JSON text, and that text, byte for byte, is what the phone shows and what an answer is about.
 `questionCard` (`apps/daemon/src/app/card.ts`) makes it from the request, the session's folder and where the files of the
@@ -825,6 +854,630 @@ the log has its result), a cancel 200. Refusals: `mixed_busy` 409, `mixed_unavai
 `mixed_provider_failed` 502, `project_unavailable`. Starts, confirmations and stops are in the device audit with the
 session and the prompt's number, never a text; a confirmation that cannot be audited is not sent.
 
+## Proof on both sides (decided, not built)
+
+Decided on 2026-12-21 by both sides, before any phone was paired, so nothing has to stay compatible. **Built so far are
+the bytes only:** `packages/protocol/src/app-proof.ts`, and the examples under `proof` in
+`packages/protocol/src/app-vectors.json`. monadd and the app still speak what the sections above describe. Where this
+one says something else, it replaces them on the day both sides change; "What it replaces above" lists it.
+
+**Why.** Whoever holds the app port while monadd's door is down gets what `tailscale serve` passes on: the token, the
+messages, the searches. And he can answer, and show the phone sessions and questions that do not exist. With this
+section a request holds no text that he can read and nothing that he can use again, and an answer that monadd did not
+make does not count.
+
+**Why answers are sealed and not only signed.** Somebody who takes the port while monadd is down can keep a connection
+that he accepted, let the port go, and pass everything on to the door that monadd then opens. With answers that were
+signed and readable, a program that did so read every one of them and put an event of its own into a proven stream, and
+all signatures fitted (run against a phone's code on `URLSession`, with a small door made of this repository's
+functions; that tailscaled keeps its connections to the port open in the same way is assumed and not measured). With the
+answers and the events of a stream sealed, the same program read nothing, and its event ended the stream.
+
+**Four keys, no token.** All are P-256.
+
+| Key | Whose | What it does | Where the private part is |
+|---|---|---|---|
+| approval key | the phone's | signs what can change the computer, as today (`monad-app-v1`) | Secure Enclave, behind the fingerprint |
+| request key | the phone's | signs every request | Secure Enclave, this device only, no fingerprint. If a signature for each request is felt on a real phone, the Keychain, this device only |
+| sign key | the machine's | signs every answer | monad's state directory, 0600 |
+| agree key | the machine's | with a one-off key of the phone, makes the keys that seal a request and its answer | the same |
+
+A phone makes its two keys anew for each code that it reads, and never uses them for another one, also not after a
+pairing that failed or was revoked. The machine makes its two once, together; new ones end every pairing. monadd stores
+public keys and nothing else about a phone's secrets. A key that signs never seals, and the approval key never signs a
+request: each kind of text has a first line of its own. The phone's public keys are no secret: whoever sees a signature
+and what was signed can compute the key that made it.
+
+**Open:** whether the request key can be used only while the phone is unlocked, or from its first unlock after a start
+on. This changes no bytes, and monadd cannot see it.
+
+### Encodings
+
+- **Bytes in text** are base64url without padding, in the one spelling that an encoder writes. A reader decodes, encodes
+  again and compares, and refuses `=`, `+`, `/`, white space and a last character with bits that belong to no byte.
+- **A public key** is X9.63 uncompressed, 65 bytes that begin with `04` (87 characters), and a point of the curve. This
+  is what headers, texts, JSON, the digits and the seal use. Only the link has keys compressed: 33 bytes that begin with
+  `02` or `03` (44 characters).
+- **A signature** is ECDSA P-256 with SHA-256 over the text's bytes, raw r then s, 64 bytes (86 characters). Both values
+  of s that verify are taken.
+- **A SHA-256**, wherever one is written, is 64 hex digits in lower case.
+- **An id** (machine, device, pairing) is 36 characters and nothing behind them: 8, 4, 4, 4 and 12 hex digits in lower
+  case, with dashes between. Nobody looks at the version or the variant that some of these digits say, here, in the link
+  or in JSON. Some regular expressions let `$` stand before a line break at the end; a reader checks the length too.
+- **A door**, **a number** and **an answer's number** are 16 random bytes each (22 characters); the pairing's `secret`,
+  `reveal` and `random` are 32 (43 characters). All come from the system's secure random numbers.
+- **A time** is the milliseconds since 1970 in 13 decimal digits, the first not 0. A phone whose clock has fewer says
+  that the clocks differ without asking.
+- **An address** is `https://<host>:<port>` and nothing more. The host has 1 to 253 characters: labels with a dot
+  between them, each of 1 to 63 of `a-z`, `0-9` and `-`, without `-` at its beginning or end and without `xn--` at its
+  beginning. The last label begins with a letter, so it is never an IP address. The port is 1 to 65535 without a zero in
+  front, and not 443, 8443 or 10000, which are Funnel's. This is narrower than what `app.json` takes today; the code
+  that builds this section gives `app.json` the same rule.
+- **A target** is the path and query of a request, 512 bytes at most, in the one spelling that no HTTP library and no
+  proxy rewrites. A path is one or more segments, each with a slash before it, none of them empty, `.` or `..`. A query,
+  if there is one, is a `?` and at least one character. In both, letters, digits, `-`, `.`, `_` and `~` stand for
+  themselves; every other byte is `%` and two hex digits in capitals; a byte that may stand for itself is never written
+  with `%`. The only other characters are `&` and `=` in a query. So a space is `%20`, a plus `%2B`, a colon `%3A`, and
+  a slash or question mark in a value `%2F` or `%3F`.
+- **A text** that is signed is printable ASCII, lines joined with one line feed (`0A`), none at the end. No field can
+  hold a line feed, each kind of text has a fixed number of lines, and the first line names the kind, so no two inputs
+  give the same bytes. A field that is not of its form is not signed by one side and not verified by the other.
+
+Right and wrong examples of ids, addresses and targets are in the vectors, `ids`, `addresses` and `targets`.
+
+### A request
+
+Seven headers, each exactly once. Nothing in them is secret.
+
+| Header | Value |
+|---|---|
+| `Monad-Device` | the device's id; until there is one, the pairing's |
+| `Monad-Door` | the id of the door that the phone knows, or `-` (one hyphen) |
+| `Monad-Time` | the phone's clock |
+| `Monad-Number` | a number that the phone makes for this request and never again |
+| `Monad-Key` | the public key of a pair that the phone makes for this request and never again, also for one without a body |
+| `Monad-Body` | the SHA-256 of the body as it is sent, so of the sealed bytes; without a body, that of nothing (`e3b0c442...`) |
+| `Monad-Proof` | the request key's signature over the text below |
+
+A request that the approval key signs has `Monad-Nonce` and `Monad-Signature` besides, as today: both of them or
+neither.
+
+**The text**, 13 lines:
+
+| Line | What |
+|---|---|
+| 1 | `monad-app-req-v1` |
+| 2 | the method: 1 to 16 capital letters |
+| 3 | the target, exactly as sent |
+| 4 | the computer's address: for the phone the one from the link, for monadd the one from `app.json`, whatever `Host` says |
+| 5 | the machine's id. Like the address it is in no header, since both sides know it |
+| 6 to 10 | the values of `Monad-Device`, `Monad-Door`, `Monad-Time`, `Monad-Number` and `Monad-Key` |
+| 11 and 12 | the values of `Monad-Nonce` and `Monad-Signature`; `-` and `-` for a request that does not have these headers |
+| 13 | the value of `Monad-Body` |
+
+**The door** has a random id, new each time the app listener opens. `POST /app/v1/pair` always has `-` in its place,
+also when the phone asks a second time and knows the door by then. `GET /app/v1/machine`, exactly this and without a
+query, may have `-` or a door. For any other request `-` is not a door, and there is no text. The phone learns the id
+from any signed answer and keeps it with the pairing. It is no secret, and an old one costs one `door_changed`. Only a
+phone that has none sends `-`.
+
+**The address** is there because of a link that somebody changed on its way. With another address in it and all else as
+it was, the six digits come out the same on both sides, and whoever is at that address could pass everything on for as
+long as the pairing lives. With the address in what is signed and sealed, monadd opens nothing that was meant for
+another one. An address that changes in `app.json` ends what was paired with the old one, as the filter on `Host` does
+today.
+
+**Test mode has no address of its own.** There too `app.json` and the link carry an ordinary one, such as
+`https://monad-test.example:7443`, and both sides sign it. Only a Debug build of the app connects to the loopback port
+instead of that address, and it still signs the address.
+
+**No other header changes what a request does:** not `Last-Event-ID`, `If-Match`, `Accept`, `Accept-Encoding`, and no
+longer `Content-Type`. `Host`, `Origin`, `Sec-Fetch-Site` and Tailscale's headers stay filters that can only refuse, and
+`Content-Length` and `Transfer-Encoding` only say where the body ends. monadd takes the target as it arrived, before it
+decodes anything: one that was rewritten on the way (`%252F` to `%2F`, `%2F` to `%2f` or `/`, `/` to `//`) is not of its
+form or does not fit, and is refused and never repaired.
+
+### Sealing
+
+Everything with a body is sealed, requests and signed answers alike. The search is a request with a body too: it moves
+to `POST /app/v1/search` with `{"q", "limit"?}`. What has no body (every GET, a `POST /app/v1/challenge`, a 204) sends
+no bytes, not a seal of nothing.
+
+**The keys of one request.** Both sides compute, from the pair in `Monad-Key` and the machine's agree key:
+
+1. ECDH of one side's private key and the other side's public key. The shared secret is the x coordinate, 32 bytes,
+   zeros at its front included.
+2. HKDF-SHA256: that secret; as salt the key in `Monad-Key`, then the agree key, 65 bytes each, 130 in all; as info a
+   **seal's text**; 44 bytes out. The first 32 are an AES key, the last 12 an IV.
+
+There is one seal's text for what the phone sends and one for each answer, so each has keys of its own:
+
+| Seal of | Its text | Lines |
+|---|---|---|
+| a request's body | `monad-app-seal-v1`, then lines 2 to 9 of the request's text: method, target, address, machine, device, door, time, number | 9 |
+| an answer's body, or a stream | `monad-app-res-seal-v1`, then lines 2 to 6 of the answer's text (below): device, door, number, the answer's number, status | 6 |
+
+**The seal** is AES-256-GCM of the body with that key and IV and, as additional data, the seal's text again. What goes
+out is the encrypted body and the tag of 16 bytes behind it, so 16 bytes more than the body and never fewer than 17. The
+phone signs its request over what goes out, and monadd its answer. monadd never says which part of a seal was wrong.
+What is inside is JSON, whatever `Content-Type` says; both sides send a sealed body as `application/octet-stream`. A
+route's limit counts the body before it is sealed. The phone keeps the private key of `Monad-Key` in memory until it has
+read the answer, or for as long as the stream lives, and then forgets it.
+
+**Signing again means sealing again:** a new number, a new time, a new pair for `Monad-Key`, and the door that is now
+known. The old bytes are never sent with a new number, and nothing is ever sealed twice under one pair.
+
+**An answer's number** is new for every answer, also for a second answer to the same request. Whoever holds the port can
+send a request twice and gets `request_repeated`, whose words he knows. Without a number of its own it would be sealed
+with the key and IV of the first answer, and he could read the beginning of that one.
+
+### What monadd checks, in this order
+
+1. The filters, as today. Refused: unsigned.
+2. The seven headers, `Monad-Nonce` and `Monad-Signature`, and the target: their forms. Refused: 401 `unauthorized`,
+   unsigned. `POST /app/v1/pair` leaves this list here, whatever id it names ("Pairing").
+3. Whose request it is: a device that is paired, one that was revoked, or the pairing. Nobody's: 401 `unauthorized`,
+   unsigned.
+4. The proof, which covers headers alone. It does not fit: 401 `unauthorized`, unsigned. The failure limit counts the
+   401 of 2, 3 and 4, as it counts a wrong token today, and answers 429 `too_many_failures`, unsigned, when there were
+   too many. A request whose proof fits never asks that limit. Up to here monadd has read nothing of the body. A
+   device's id is no secret, and whoever knows one could otherwise have monadd hold 2 MiB for every connection that he
+   opens.
+
+A sender without a proof that fits gets the same 401 for every target but `pair`, with a route behind it or without: he
+does not learn which routes there are. **From here on every answer is signed and sealed, except in step 10,** a 404 for
+a route or a session that does not exist included, so an older monadd without a new route says so and sets off no alarm.
+
+5. Another door than the one that is open: 409 `door_changed`. (`-` names none, and passes.) This comes before every
+   other signed refusal, because the phone takes another door from this one only. A phone that was revoked while monadd
+   started again would otherwise take `device_revoked` for a stranger's answer, learn no new door, and get the same each
+   time.
+6. A device that was revoked: 401 `device_revoked`. A pairing that ended without a device: 410 `pairing_expired` or
+   `pairing_failed`.
+7. A time more than 60,000 ms away from monadd's own clock, either way: 401 `clock_differs`. Exactly 60,000 is taken.
+8. A number that this device, or this pairing, sent before at this door: 409 `request_repeated`. monadd forgets a number
+   when its time is more than 60,000 ms ago, so exactly 60,000 still counts, and remembers at most 4,096 for a device.
+   One more is 429 `too_many_requests`: a number is never forgotten early, or its request could run twice. monadd also
+   keeps the latest time of all that it forgot, and refuses that time and every one before it with `clock_differs`, so
+   that nothing runs again when its own clock goes back. (`RequestNumbers` in `app-proof.ts` does 7 and 8.)
+9. Another Tailscale login than at the pairing: 403 `login_refused`. Whoever passes a request on writes that header, so
+   this comes after the number is counted. Otherwise he could get a signed refusal for the phone's request with another
+   login, and then let the same request run.
+10. The body: within the limit of the target's route, or 64 KiB where there is no route, within 30 seconds, and with the
+    hash that `Monad-Body` names. (2 MiB in 10 seconds would need 1.7 Mbit/s.) Refused: 413 `body_too_large`, 408
+    `request_timeout`, 400 `invalid_request` for a GET that has one, and 401 `unauthorized` for another hash, all
+    unsigned: anybody can put a body of his own behind headers that are right, so none of these says anything about the
+    phone's request. The phone keeps to the limits itself. Once the body is there, up to 30 seconds went by, so monadd
+    looks at 5, 6 and 9 again and refuses as there, signed, before anything runs. (When the door closes the connection
+    goes with it, so 5 is only there to be sure.)
+11. A body that does not open: 400 `seal_refused`.
+12. The route, the query, the approval key's signature where the route wants one, and the handler, all as today. A
+    pairing's id may ask `POST /app/v1/pair/token` and nothing else, a device's id everything but that. The other way
+    round is the signed 404 `not_found` of a route that does not exist. That a sender is known does not mean that he may
+    ask: a phone is known here before anybody has typed its digits.
+
+**The rest of a body that is refused.** A refusal in 5 to 9 does not wait for the body. monadd sends it, reads what
+still comes and throws it away, up to the limit and the 30 seconds of step 10, and only then closes the connection.
+`URLSession` loses the answer when the connection is cut while it still sends: with 2 MiB, 10 of 30 answers arrived, and
+30 of 30 when the rest was read (measured by the phone's side). In 1 to 4, and for the unsigned refusals of step 10, the
+connection is cut with the answer, as today.
+
+**A request in flight.** When its device is revoked before it was answered, it is answered with `device_revoked`, and
+what it asked for may have been done by then. Only the phone's own `DELETE /app/v1/device` gets the answer of its route.
+When the door closes or monadd stops, its connection is closed without an answer and never with `device_revoked`: every
+phone with a request in flight would otherwise read, signed, that it was removed. When the last device is revoked, both
+are true, and the revocation comes first: its requests in flight get `device_revoked`, and the door closes once these
+answers are out.
+
+### An answer
+
+Three headers, each exactly once: `Monad-Door`, the id of the door that answers; `Monad-Answer`, the answer's number;
+and `Monad-Proof`, the sign key's signature over this text of seven lines:
+
+| Line | What |
+|---|---|
+| 1 | `monad-app-res-v1` |
+| 2 | the request's `Monad-Device` |
+| 3 | the answer's `Monad-Door`, never `-` |
+| 4 | the request's `Monad-Number` |
+| 5 | the answer's `Monad-Answer` |
+| 6 | the status in three digits, 200 to 299 or 400 to 599. monadd never redirects |
+| 7 | the SHA-256 of the body as it is sent, so of the sealed bytes; for a 204 and an empty body, that of nothing |
+
+Line 2 is there because another paired phone could send the same number and pass its own answer on. The door puts no
+`Content-Encoding` on anything, and keeps `Cache-Control: no-store`.
+
+**Sizes.** An answer is made whole before it is signed, and the phone reads it whole before it can check anything. So
+one number holds for both sides: an answer's body, and the text of one event of a stream, have at most 32 MiB
+(33,554,432 bytes) before they are sealed (`ANSWER_MAX_BYTES`). It is the limit that the phone's reader of events has
+already, because the largest event of a log is a prompt with pictures. No shape gets a field that says "there is more".
+These can be larger, and monadd keeps them under it:
+
+- **A page of a log**, a mixed session's too, takes no event with which it would be larger, also in the middle of a turn
+  and with fewer events than `limit`. The phone gets the rest as the next page, as always.
+- **An event that does not fit by itself**, in a page or in a stream, goes out without its payload, like one whose row
+  cannot be read ("Reading"): the phone has its number, and says that it cannot be shown here.
+- **`GET /app/v1/permissions`** can leave questions out: it holds as many as fit, from the oldest on, and does not say
+  so. The machine stream sends every open question when it opens, each as an event of its own, so the phone has them all
+  from there. A question's card is half a MiB at most (measured), so it takes more than sixty of the largest.
+
+A full queue always fits: twenty messages of 256 KiB are 5 MiB as JSON when they are letters and 30 when they are
+control characters (measured). The other lists have pages of at most a hundred entries, or are as short as the list of
+folders.
+
+**A stream** is proven by its first event, before `hello` and before any event of a log. Its headers have none of the
+three above. Its `Content-Type` has to be `text/event-stream`, for time and not for trust: with `text/plain` or without
+a type, `URLSession` holds back even the headers (measured by the phone's side), and the phone decides nothing by it.
+The stream begins with exactly these bytes, the three fields in this order and without white space, each line with one
+line feed at its end and an empty line behind them:
+
+```
+event: proof
+data: {"door":"<the door's id>","answer":"<the stream's number>","proof":"<the signature>"}
+```
+
+The signed text is that of an answer with the status `200` and, as the seventh line, the word `stream` instead of a
+hash. So the proof of a stream is never that of an empty answer.
+
+**Everything after it is sealed**, one event at a time, the signs of life too. What is sealed is the event's whole text
+as the sections above have it, from its first line (`id: 7`, or `: keepalive`) to the empty line behind it. It goes out
+as one line and an empty one, and nothing else is ever between them:
+
+```
+data: <the sealed event as base64url>
+```
+
+All events of a stream share the key and the additional data of its seal, with the status `200`. They are counted from
+0, and the IV of each is the first IV with its last 8 bytes XOR the count, big-endian, as in TLS 1.3. So an event opens
+only in its own place: one that is left out, repeated, moved or invented does not, nor does any after it. monadd seals
+an event as it hands it to the connection, so that the count is the order on the wire.
+
+**The phone splits these bytes itself**, after the first event at every two line feeds, and no reader of events comes
+near them. Every piece goes to the opener as it is; a comment, an `id`, a `retry` or an empty piece does not open and so
+ends the stream. A reader of events by the standard would skip these and keep the id: somebody in between could then
+name the number from which the phone asks for the next stream, and with a high one it would show a log as complete that
+is not. Only the text that opened goes to the reader of events that the phone has today, a new one for each stream, and
+the last number comes from there and from nowhere else.
+
+A request for a stream that is refused gets an ordinary signed answer.
+
+### What the phone makes of an answer
+
+It checks in this order, and uses nothing of an answer before all of it fits:
+
+1. **Its form.** The status is 200 to 299 or 400 to 599, there is no `Content-Encoding`, all three headers are there,
+   once each and of their form, and the body has at most 32 MiB and the tag. Only for a request that asks for a stream
+   (`GET /app/v1/stream`, and the events of a session with `after`) there is a second one: the status is 200 and none of
+   the three headers is there. Then the answer is a stream, and its first event has to be the one above to the byte.
+   `Content-Type` decides nothing.
+2. **The signature**, by the sign key from the link, over its own device's id and number, the door, answer's number and
+   status that came, and the bytes that came.
+3. **The seal**, if there is a body.
+4. **The door:** the one that the request named. After a request with `-`, any. Where the body's `error.code` is
+   `door_changed`, whatever the status, it is the other way round: another door than the one that was named, and after a
+   request with `-` none fits. No other code changes this, `device_revoked` neither.
+
+What does not pass counts as **unsigned**. An unsigned answer is one of three things, and no answer at all a fourth:
+
+| What came | What the phone says |
+|---|---|
+| 502, 503 or 504 | The computer is on, but monadd does not answer there. An everyday state, and what the last phone gets once it was revoked: the app offers to pair again here too |
+| 408 or 413 | It did not get through: too large, or the connection too slow |
+| any other, a 3xx too | Something else answers at this address. Also a monad that was set up anew, which has other keys: pair again |
+| nothing | The computer cannot be reached |
+
+On none of them does the phone drop a pairing, hide a session or call a message refused, and it does not say that the
+request did not run: it cannot know. `Retry-After` is not signed: it can make the phone wait, for a minute at most, and
+nothing else. The phone corrects no clock, from no header.
+
+**In a stream** that began well, the phone ends it at the first event that does not open, uses nothing of that event,
+and opens a new stream from the last number that it has. What opened before stays. It does the same when it has waited
+for 45 seconds; a sign of life comes every 15. They count from the sending of the request, so they hold for the first
+event too, and then from the last event that opened. While a piece has begun they count from its last byte, because a
+large one takes longer than that on a slow line, and one piece may take 5 minutes at most. That a stream ends says
+nothing.
+
+**The refusals that are new**, all signed, each about this request, which had not run when monadd answered; only
+`device_revoked` can come after it did. The sentences are in `PROOF_ERRORS`. All codes of today stay. The phone goes by
+the code, not by the status. monadd remembers no number for `clock_differs` and `too_many_requests`, so somebody who
+kept the request can still send it in while its time fits (measured with `RequestNumbers`: 70 seconds too early was
+refused, and taken 15 seconds later). After these two the phone therefore signs again only what is safe to repeat, as
+after `request_repeated`.
+
+| Code | Status | The phone |
+|---|---|---|
+| `door_changed` | 409 | signs and seals again for the door that the answer names, once. A second one in a row is shown like a 503: monadd is starting again and again. An earlier try may have run: a message's id is what makes a repeat safe |
+| `clock_differs` | 401 | measures with a steady clock, one that goes on while the phone sleeps, how long ago it signed. After more than 30 seconds the request was held up on its way, and the phone does as for `request_repeated`. Otherwise it tells the person that the clocks differ. The answer names no time |
+| `request_repeated` | 409 | signs a GET again, once, without a word: an HTTP library sends a GET a second time by itself when a kept connection closes without an answer. Of the rest it signs again what is safe to repeat. The first one, the same bytes, may have run |
+| `too_many_requests` | 429 | waits |
+| `device_revoked` | 401 | says that this computer removed it, and offers to pair again |
+| `seal_refused` | 400 | a fault: it says so and does not repeat it |
+| `pairing_expired` | 410 | asks for a new code |
+| `pairing_failed` | 410 | asks for a new code: the digits were wrong three times, or somebody cancelled |
+
+Codes of today that this section names, with their status: `unauthorized` 401, `signature_invalid` 401, `nonce_refused`
+401, `pairing_invalid` 403, `pairing_used` 409, `software_key_refused` 403, `login_refused` 403, `card_changed` 409,
+`invalid_request` 400, `not_found` 404. `card_changed` also gets a new reason: a file that the card says is new, and
+that is there by the time of the yes.
+
+**What the phone's code has to do for all this to hold:**
+
+- **No cache, no cookies, no redirects.** With its usual settings `URLSession` answered a second GET with the first
+  one's answer from its cache, whose proof does not fit, and followed a 307 with all headers and the sealed body
+  (measured). `urlCache = nil` and a delegate that answers a redirect with nothing end both.
+- **Whoever answers has shown nothing yet while the phone reads.** It looks at the status, `Content-Encoding` and the
+  three headers when they come and before it takes a body, so in a delegate and not in a completion handler. It counts
+  what comes and gives up at the limit: 33,554,448 bytes of an answer, and 44,739,272 of one sealed event, its empty
+  line included. The first event of a stream has exactly 185. (`limits` in the vectors has all of them.) Without this,
+  291,608 bytes of gzip took 789 MB of memory in a `URLSession` with a completion handler, and about 300 when a delegate
+  refused them at the headers (measured on a Mac, not on a phone).
+- **The target is a string that the phone builds itself** by the rule above, signs, and puts behind the address as it
+  is. `URLComponents` leaves `:`, `/`, `?`, `+` and more in a query unescaped.
+- **`URLSession` unpacks a compressed answer** and leaves `Content-Encoding` in the headers, so the phone can refuse it.
+  A header that came twice reads as one with a comma in it, which fails its form.
+- **Text is compared as UTF-8 bytes.** Swift's `==` on strings takes two spellings of one letter for the same. A
+  `UUID().uuidString` is in capitals and has to be made lower case.
+- **A repeat keeps the body's bytes** and does not encode the JSON again: another order of its fields is another hash,
+  and the approval key's signature no longer fits.
+- **While the request key cannot sign**, because the phone is locked, there is no request, no repeat and no new stream.
+  That is a state of its own and no fault of the computer.
+
+### Pairing
+
+**In short.** Two requests, and the second one is asked again until the person is done:
+
+1. The phone reads the link. For this code it makes its two keys and 32 random bytes, `reveal`.
+2. `POST /app/v1/pair` with the secret, the keys and `commit`, a hash of `reveal`. monadd answers with 32 random bytes
+   of its own, `random`.
+3. `POST /app/v1/pair/token` with `reveal`, at once and without a fingerprint. When the first `waiting` has come, the
+   phone shows the six digits. It asks again every few seconds while this is on the screen.
+4. The person types the digits on the computer. The next answer is `confirmed` and has a nonce.
+5. The phone stops asking and has the person approve once, with the fingerprint. The same request, now signed with the
+   approval key too, makes the device. The answer is `paired`.
+
+The phone keeps the keys, `reveal` and `random` for as long as it uses this code, also when the same code is scanned
+again after an error. The same code is the same link, to the byte. An app that lost them needs a new code.
+
+**The link** has one spelling, in this order, nothing percent-encoded, nothing before or behind it (the app trims what a
+person pastes):
+
+```
+monad-pair://v2?u=<address>&p=<pairing id>&s=<secret>&m=<machine id>&k=<sign key>&a=<agree key>
+```
+
+The address, both ids and all bytes are of the forms above. Both keys are compressed, and not the same. So the phone
+knows the machine's keys from the screen and not from the network, and asks nothing before it sends the secret. Both
+sides refuse a link of `monad-pair://v1`: whoever can change a link could otherwise make one without the machine's keys
+of it. Its reader goes away with the token.
+
+**The first request**, `POST /app/v1/pair`, names the pairing's id as its device and `-` as its door, is signed with the
+request key, and has sealed in it:
+
+```
+{"pairingId":"...","secret":"...","name":"...","approvalKey":"...","requestKey":"...","keyKind":"secure-enclave","commit":"..."}
+```
+
+`name` is sent as the person wrote it; monadd cleans it or refuses it ("Pairing", step 2, and `names` in the vectors).
+`keyKind` is about the approval key. It says nothing of the request key, on purpose: monadd can check neither, and
+nothing depends on where the request key is. `commit` is the SHA-256 of these bytes, `reveal` as its 32 bytes and not as
+text:
+
+```
+"monad-pair-commit-v1" 00 reveal(32)
+```
+
+monadd knows the request key only from this body, so here it goes another way after step 2 of the list above, and reads
+up to 64 KiB before it can check anything:
+
+1. The pairing with this id is open, taken, or ended less than a minute ago. The body comes as in step 10 above, but
+   within 10 seconds. The seal opens, and the secret in it is right. Otherwise 403 `pairing_invalid`, unsigned (413, 408
+   and 401 as there), and counted by the failure limit as today. It is the same answer when no pairing is open at all,
+   or when the id is a device's. A wrong secret counts against the pairing as today, but only one in a seal that opened:
+   `Monad-Device` shows the pairing's id to whoever passes things on, and five bodies of rubbish would otherwise end the
+   pairing.
+2. **From the right secret on the phone counts as known, and every answer is signed and sealed, except in step 3.** The
+   body has the shape above and nothing more, its `pairingId` is the one of the header, and its two keys and the
+   machine's two are four different ones: otherwise 400 `invalid_request`.
+3. The proof, checked with the request key that was just found: otherwise 401 `unauthorized`, unsigned as everywhere.
+   `Monad-Proof` is in no seal, so somebody in between can change it and leave the rest. He could show the phone a
+   signed refusal, and then let the right request run.
+4. The pairing is not over: otherwise 410 `pairing_expired` or `pairing_failed`.
+5. 403 `software_key_refused`, and 409 `pairing_used` when other keys or another `commit` took the pairing. Such a
+   request never changes anything, so its number is not counted. Whoever saw the code could otherwise use up the 4,096
+   numbers with keys of his own, and the phone would get `too_many_requests` until the pairing ends.
+6. The time and the number, as in 7 and 8 above, counted for the pairing: `clock_differs`, `request_repeated`,
+   `too_many_requests`.
+7. 409 `pairing_used` when the keys and the `commit` that took the pairing come with another login, after the number as
+   in step 9 above. Otherwise the pairing is this phone's. monadd makes `random` once, as the pairing is taken, and
+   answers `{"status":"requested","random":"..."}`. The same phone may ask again, with a new number, and gets the same
+   `random`.
+
+The phone takes `random` from the first `requested` that it accepts, and never another one. From then on it asks
+`pair/token` only.
+
+**The digits** are the first 8 hex digits of the SHA-256 of these bytes, as a number, modulo 1,000,000, padded with
+zeros to six:
+
+```
+"monad-pair-v3" 00 secret(32) 00 approval key(65) 00 request key(65) 00 sign key(65) 00 agree key(65) 00 reveal(32) 00 random(32)
+```
+
+The four keys are four: where two are the same there are no digits. The address is not among these bytes. It does not
+have to be: a request that was made for another address does not open, so no pairing gets as far as the digits.
+
+**Why both sides add a random number.** Whoever can change the link can put keys of his own into it. He opens the
+phone's request and sends the computer one of his own, so the address in the texts does not stop him. If the digits
+covered the secret and the keys alone, he would know those that the phone shows, and look for two more keys with which
+the computer gets the same. A million tries find them on average, and one core made 2.5 million a second (measured, with
+3,000 pairs of keys made before; two runs took 0.1 and 0.5 seconds). The person would type digits that fit, beside a
+name that he copied, and his approval key would be paired. Whoever pairs on the phone itself, over SSH, has the code on
+that same screen and can only paste it, so this has to hold for a pasted link too.
+
+With the two numbers he has to fix his keys and his `commit` before he sees monadd's `random`, and the `random` that he
+shows the phone before he sees its `reveal`. When he can compute anything there is nothing left to choose, and his
+digits fit once in a million times. A new `random` for a repeat, another `commit`, or a second `random` after the reveal
+would each bring the search back, so neither side takes one.
+
+**The second request**, `POST /app/v1/pair/token`, is `{"pairingId":"...","reveal":"..."}`, sealed, and signed with the
+request key for the door that the first answer named. It goes through the list of "What monadd checks" with the pairing
+in the device's place. The approval key signs it too, or it does not (`-` and `-` in the lines of its two headers). In
+step 12 monadd then does this, in this order:
+
+1. The body has that shape and nothing more, its `pairingId` is the one of the header, and `reveal` is the one that
+   `commit` was made of: otherwise 400 `invalid_request`, and nothing changes.
+2. The device exists already: `{"status":"paired","deviceId":"..."}`, with the approval's headers or without, and as
+   often as it is asked. So a lost answer costs nothing.
+3. With the approval's headers: the signature and its nonce, as today and with the pairing's id as subject. Refused: 401
+   `signature_invalid` or `nonce_refused`. Otherwise the device is made, and the answer is the one of 2.
+4. Without them, `{"status":"waiting"}` until the digits were typed, and then `{"status":"confirmed","nonce":"..."}`
+   with a fresh nonce each time.
+
+A nonce is given only after the digits, and only a request with the approval key's signature over it makes the device.
+So a phone that does not hold that key is never paired. The nonces of a pairing are like those of a device: each lives
+60 seconds and works once, at most 8 are open, and a new one pushes out the oldest. That is why the phone does not go on
+asking while the person looks for the finger. When this took too long the answer is `nonce_refused`: the phone asks
+without the approval key, gets a fresh one, and has the person approve again. Once it is paired, `Monad-Device` is the
+device's id.
+
+**Digits before `reveal` has come** cannot be checked: `POST /v1/app/pairing/:id/confirm` refuses them with 409
+`phone_not_ready` and "The phone is not ready yet. Open monad on it." They are not one of the three wrong tries.
+
+**The end of a pairing.** An open pairing ends with its door, also when monadd starts again, so a pairing request that
+somebody kept is worth nothing at the next one. The new door does not know the pairing and refuses the phone unsigned.
+So while it pairs, an unsigned 403 to `pair` and an unsigned 401 to `pair/token` mean to the phone: this code does not
+work, make a new one. Every other unsigned answer goes by the table above. A filter refuses `pair` with an unsigned 403
+as well, a phone without a Tailscale login for instance, and without a signature nobody can tell the two apart, so the
+app's sentence has room for both.
+
+A pairing is kept for one more minute after its five, or after it failed or was cancelled, and the door with it, unless
+the next one is opened before that. In that minute the phone gets its signed `pairing_expired` or `pairing_failed`, and
+still `paired` if its device was made. When that device is revoked, the pairing is gone at once.
+
+**The code still fits.** Measured with `apps/cli/src/qr.ts` and `qr-terminal.ts` for a host of 60 characters:
+
+| Link | Bytes | Version | On the terminal | With the narrow quiet zone |
+|---|---|---|---|---|
+| today's | 223 | 9 | 61 columns, 31 lines | 57 columns, 29 lines |
+| with both keys | 309 | 11 | 69 columns, 35 lines | 65 columns, 33 lines |
+| with one hash of both instead | 261 | 10 | 65 columns, 33 lines | 61 columns, 31 lines |
+
+80 columns hold it with room to spare, up to a host of 72 characters without another version. A window of 24 lines holds
+none of the three, today's included. The hash would save two lines and cost a route that answers before the phone has
+shown anything, so the link has the keys.
+
+### What stays, and how it is carried
+
+- **The approval key's requests** are signed as today, with the same two headers and the same nonces, and are in
+  addition an ordinary signed and sealed request. The text is the one of "Signed requests": `monad-app-v1`, method,
+  target, the machine's id, the device's id (for `pair/token` the pairing's), the nonce of 32 bytes, and the SHA-256 of
+  the body. That hash is of the body before it is sealed. So when a request is signed and sealed again, the yes in it
+  keeps its bytes and the person is not asked twice. If its nonce belonged to a door that is gone, the answer is
+  `nonce_refused`, also on the routes that say `signature_invalid` for it today, and the person is asked again.
+- **Tailscale's headers** stay filters. **Revoking a device** ends its streams at once, as today. Its row keeps both
+  public keys until the machine's keys change, so that its next request gets a signed `device_revoked`, as long as the
+  door is open ("What it does not solve" has the last phone).
+- **One door.** A proof only says that a monadd with this key answered. A second listener with the same routes would be
+  a second place to hold and to pass on to. So app routes are on the app listener and nowhere else, and a test holds the
+  master listener to that.
+
+### What it does not solve
+
+- **Who passes things on can still see and withhold.** Somebody with a kept connection, or at an address between the
+  two, sees the method, the path with the ids of sessions, messages and questions, the device's id, the times, the
+  status, and how long everything is. He can lose a request or an answer, and cut a stream or hold all of it back. He
+  can hold a request back for as long as its time fits, which is a minute when the clocks agree and two at most, and one
+  with a body for 30 seconds more, by sending that slowly; then it runs after the phone gave up on it. He cannot read,
+  change or add anything, use a request twice, or leave one event out of a stream that goes on.
+- **Who kept a request can make monadd read.** Its headers fit for as long as monadd knows the phone's keys, also those
+  of a phone that was revoked. So behind each refusal monadd reads up to 2 MiB, for 30 seconds at most, and throws them
+  away. That costs a connection and no memory.
+- **A program that waits on all addresses.** While the door is open on 127.0.0.1 nobody else can listen there, but one
+  that listens on `0.0.0.0` or `::` with the same port is allowed to, before or after monadd, and monadd does not see it
+  (measured with Bun 1.3.10 and 1.3.14 on macOS). It gets nothing while the door is open and every connection from the
+  moment that it closes. What it can do then is the first point of this list.
+- **A guess can be tested.** The approval key's signature is made over the body before it is sealed and goes beside it,
+  so whoever holds the port can try whether a body that he guessed is the one. A message has an id that nobody can
+  guess, an answer to a question has the hash of its card, and a pairing has `reveal`; only the few bodies without any
+  of these can be guessed.
+- **The last phone is told that it was revoked only while a request of it is in flight.** With nobody paired the door
+  closes ("The door"), so otherwise that phone gets 502 from then on, the same as while monadd is down. To keep a port
+  open for a computer that nobody is paired with, only to say this once, is not worth it. When the door opens for the
+  next pairing, the old phone gets `door_changed` and then `device_revoked`.
+- **What was kept can be read by who gets the agree key later.** It does not change, so sealed bytes that somebody
+  recorded open with a key file from a backup years after. The state directory's key file does not belong in a backup.
+- **A program that runs as the owner** can read the machine's keys, as it can read the daemon token (record 0009). It
+  can then answer in monadd's place.
+- **A link that somebody can change on its way**, pasted through a chat. With only the address changed nothing pairs.
+  With keys of his own in it he has one chance in a million for each code. The code on the screen stays the safe way,
+  and the app says so beside "Paste a link". Whoever only sees the code can take the pairing first, which the person
+  notices; after the phone's request it is taken.
+- **A phone restored from a backup.** On another phone neither key comes back, and the app says "pair again". On the
+  same phone, by Apple's documentation, items kept for this device only can come back (not tried), so the app tries the
+  key before it says so.
+- **A `GET /app/v1/machine` without a door**, kept by somebody, can be sent once more at the next door within its
+  minute. It changes nothing, and its answer is sealed.
+
+### What it replaces above
+
+- **Decisions:** D3, the token, and what D4 says of a stolen one. Wherever a section says that a route needs the token,
+  it needs the request key's proof.
+- **Every request:** in step 2, that a route which does not exist is told apart before the sender is known, and that a
+  target has more than one spelling; step 3's token and its answer to another login; in step 4 the 10 seconds, for a
+  body whose proof fits, and that every refusal cuts the connection; `content-type`.
+- **The routes:** `GET /app/v1/search`; that the two pairing routes are 404 while no pairing is live; what `pair` and
+  `pair/token` answer, and that `pair/token` always needs the approval key.
+- **Pairing:** the link, the body and the answer of `pair`, the digits, the token with its repeat.
+- **Tokens and devices:** the token's hash. A device's row has two public keys instead, the state directory has the
+  machine's two keys, and the address in `app.json` has the narrower form.
+- **Signed requests:** that a nonce that is gone is `signature_invalid` on some routes.
+- **Failures, revocation, streams:** that a request in flight gets 401 `unauthorized` at a revocation, and any answer
+  when the door closes.
+- **Reading:** how the bytes of a stream go out, though not what is in them; that only a turn that is too large ends a
+  page with fewer events than `limit`.
+- **Questions:** that `GET /app/v1/permissions` always has every open question.
+- **What was rejected:** that the 404 is the same for everyone.
+- **What this does not protect against:** "Whoever holds the port", and what a stolen token can do or read.
+
+**The tests that come with the code.** The examples hold the bytes. What monadd does with them has no code yet, so no
+test holds these rules today:
+
+- A target that a proxy rewrites is refused. No app route is on the master listener. Every route's answers are signed
+  and sealed, refusals too. Two answers to one request have two numbers. Every stream has `text/event-stream`.
+- A relay over a connection from before the door reads nothing and adds nothing.
+- Before the proof fits, no byte of the body is read but at `pair`, and the connection is cut with the refusal. A body
+  with another hash is refused unsigned. A body whose proof fits has 30 seconds, that of `pair` 10.
+- A phone that still sends 2 MiB gets every refusal of steps 5 to 9 whole. monadd stops reading at the limit and at 30
+  seconds, and holds nothing of what it reads.
+- A device that is revoked while the body of its request still comes gets `device_revoked`, and nothing runs.
+- A device that was revoked, and one with another login, that know an older door get `door_changed` first and then the
+  refusal. A request that was refused for its login does not run afterwards with the right one.
+- A pairing's id gets nothing but `pair/token`, a device's id there the signed 404, and at `pair` the unsigned 403 of an
+  id that nobody knows.
+- At a pairing, a body whose seal does not open is not counted as a wrong secret; a changed proof is refused unsigned,
+  and the right request still runs once; 5,000 requests with other keys do not keep the phone's own from being answered.
+- `random` is the same in every `requested` of a pairing. The same keys with another `commit` get `pairing_used`, and
+  another `reveal` gets `invalid_request`; neither changes anything.
+- Without the approval key's signature `pair/token` never makes a device, also not after the digits; with one over a
+  nonce that monadd did not give, neither. `confirmed` has a fresh nonce each time, the ninth pushes out the first, and
+  none works after 60 seconds. `paired` comes as often as it is asked, for one minute after the five too, and never
+  after the device was revoked.
+- Digits typed before `reveal` has come get `phone_not_ready`, and three tries are left. Somebody in between with keys
+  of his own ends with other digits on the two sides.
+- A revocation answers a request in flight with `device_revoked`, that of the last device too, before the door closes;
+  the phone's own `DELETE` gets its answer; a door that closes answers none.
+- A log with an event of 33 MiB, and with many large turns, is read whole in pages and as a stream, but for that
+  payload; a full queue of control characters is answered whole. Questions that do not fit into the list are all on the
+  stream.
+- monadd in test mode takes `https://monad-test.example:7443` in `app.json`, and a request on the loopback port that is
+  signed for it. One that is signed for the loopback address is refused.
+- On the phone: a `clock_differs` more than 30 seconds after the signature is not told as a wrong clock; an event that
+  takes two minutes to come does not end a stream, and one that is still coming after 5 minutes does.
+
+The phone of these tests runs in a process of its own, or sends with `fetch`. In one check of this section a `node:http`
+server and a `node:http` client in the same Bun process now and then mixed up the names of headers, in 2 to 4 of 1,800
+requests, with the right bytes on the wire. A smaller program did not show it again in 7,200 requests.
+`apps/daemon/test/fixtures/test-phone.ts` works in that way today.
+
 ## The command line (`monad device`)
 
 - **`expose`** publishes the app listener with `tailscale serve --bg --https=7443 http://127.0.0.1:<app port>`
@@ -837,16 +1490,18 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
   Tailscale gets the certificate, which took 36 seconds when measured. It never runs `tailscale cert` or
   `funnel`. `unexpose` runs `tailscale serve --https=7443 off` only when that port forwards to 127.0.0.1,
   leaves any other serve alone, and removes the address; paired phones stay paired.
-- **`pair`** needs a terminal on stdin and stdout, opens a pairing through the master listener, draws the
-  link as a QR code with the link under it and the minutes left, and reads the pairing's state every
-  second. Once a phone has asked, it shows the phone's name (control characters as text) and asks for the
-  six digits; it never prints digits. A wrong entry says how many are left. Ctrl-C at any point cancels the
-  pairing (exit 130). When another pairing is open it says until when, and cancels it only after a yes.
-  `--name` puts the name the phone shows for this computer into `app.json`.
+- **`pair`** needs a terminal on stdin and stdout, opens a pairing through the master listener, draws the link as a QR
+  code with the link under it and the minutes left, and reads the pairing's state every second. Once a phone has asked,
+  it shows the phone's name (control characters as text) and asks for the six digits; it never prints digits. A wrong
+  entry says how many are left. (With "Proof on both sides" digits can come before the phone is ready for them. The
+  command then says so and asks again, and no try is lost.) Ctrl-C at any point cancels the pairing (exit 130). When
+  another pairing is open it says until when, and cancels it only after a yes. `--name` puts the name the phone shows
+  for this computer into `app.json`.
 - **The code** (`apps/cli/src/qr.ts`) is an encoder of monad's own, byte mode, level L, or M when the link
   fits the same version, versions 1 to 40. A typical link (about 200 bytes) is version 9: 53 modules, 61
   columns with the standard quiet zone of four, 31 lines in half blocks. In a narrower window the quiet
-  zone shrinks to two, and below that only the link is printed. It is drawn black on white from the fixed
+  zone shrinks to two, and below that only the link is printed. (The link of "Proof on both sides" is version 11: 69
+  columns, 35 lines.) It is drawn black on white from the fixed
   part of the 256-colour palette, so a dark theme does not invert it. While it was written it matched
   python-qrcode module by module in 640 cases (48 random pairing links at every mask, and every version at L
   and M) and segno wherever segno pads by the standard (segno adds a zero codeword after the terminator on
@@ -869,10 +1524,15 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
   tailnet could collect it after the person confirmed. The token goes to the key the digits came from.
 - **Keeping the token in memory for a repeat**, and **a key derivation over the token**: see above.
 - **Refusing everything unknown with 401 or 403:** the 404 for routes that do not exist is the same for
-  everyone, with or without a token, and says nothing.
+  everyone, with or without a token, and says nothing. "Proof on both sides" turns this round: whoever has no proof gets
+  the same 401 for every target, and only a paired phone learns which routes there are.
 - **App Attest** to prove the key is in the Secure Enclave: not in this milestone; see below.
 
 ## What this does not protect against
+
+**Changes with "Proof on both sides":** "Whoever holds the port" is solved, the timing of the token check is gone, and
+what is said here of a stolen token, or of a flood of wrong ones, is then said of the request key, which does not leave
+its phone. What is left open is under "What it does not solve" there.
 
 - **A program that runs as the user on the computer.** It can read the daemon token, which already opens
   everything, open a pairing through the master listener, write Tailscale's headers on loopback, claim a key
@@ -897,11 +1557,11 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
   valid ones are always served.
 - **Whoever holds the port.** The phone does not authenticate monadd: whatever listens on the app port
   on 127.0.0.1 gets what `tailscale serve` forwards, the device token and the Tailscale login included.
-  While monadd's door is up nobody else can bind the port (measured), but while monadd is stopped, before
+  While monadd's door is up nobody else can bind the port on 127.0.0.1 (measured), but while monadd is stopped, before
   it starts, or while the port is taken (monadd then only logs it and tries again), another program,
   another user's included, can hold it and collect a phone's token, and later use it on loopback against
-  the real door. A machine key that the phone learns at pairing and that signs monadd's answers would
-  close this; it is planned before the phone's client is built (docs/status.md).
+  the real door. The section "Proof on both sides" closes this. It is decided and not built, and no phone is
+  paired before it is.
 - **Test mode's refusal follows HOME.** The default state directory is judged by the home directory, and
   Bun's `os.homedir()` and `os.userInfo().homedir` both follow `HOME` (measured on 1.3.10). A monadd started
   with `HOME` elsewhere, `MONAD_HOME` at the real `~/.monad` and `MONAD_APP_TEST=1` is not refused. Setting
@@ -975,6 +1635,8 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
 - Bun's `node:http` client keeps reading its socket when its response is paused, so a test of a phone that
   stops reading uses a socket of its own; a paused socket hears of the other side's close only once it reads.
 - `JSON.stringify` writes a lone surrogate as an escape, `\ud800`, which decodes to the half again.
+- `hkdfSync` takes an info text of 1,024 bytes at most and throws for one more (1.3.10 and 1.3.14), so a request's
+  target has at most 512. `diffieHellman` keeps the zeros at the front of a shared secret.
 
 ## Tests
 
@@ -1032,6 +1694,14 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
 - Mixed sessions: `apps/daemon/test/app-server.test.ts` (the seven routes with their authentication and body limit,
   each POST without a signature, one phone from another, a revocation and a new token during a turn, a confirmation
   over a changed preview); the rest is listed in record 0015.
+- `packages/protocol/test/app-proof.test.ts`: the bytes of "Proof on both sides", the examples made again and compared
+  with the file (`proof-vectors.ts` makes them), a wrong one for each field, everything sealed opened by WebCrypto too,
+  a URL parser that changes no address and no target of the right form, the numbers at the edge of the window and with a
+  clock that goes back, a stream with an event missing, moved or invented, its count above one byte, the most that an
+  answer and an event hold, the commit and the digits of a pairing written out byte by byte, the shapes of both pairing
+  requests and their answers, and somebody who passes everything on. A second implementation, in Swift with CryptoKit,
+  was written from an earlier state of this record alone. It passed the examples of that state, and both sides agreed on
+  52,000 odd inputs, but for a few names, which only monadd cleans. The examples as they are now have not run there.
 - `apps/cli/test/qr.test.ts`: the encoder against python-qrcode's matrices, its choices, the drawing read
   back module by module.
 - `apps/cli/test/device-expose.test.ts`: `expose` and `unexpose` against a fake tailscale program
@@ -1044,6 +1714,8 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
 
 ## Revisit when
 
+- the first development build shows what a signature for each request costs on a phone ("Proof on both sides");
+- the app is to ask something while the phone is locked: then the request key has to be usable from the first unlock on;
 - the phone changes a session's model or effort (milestone 5): the route is declared here, and `set_config_option` is
   measured during a turn;
 - Bun resolves `..` after links in `realpathSync.native`, or the phone needs a folder spelled with one;
