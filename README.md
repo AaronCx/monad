@@ -266,6 +266,10 @@ in, not installed or not answering, with a sentence about what to do. The app do
 `monad harness` does, at the computer. [Decision record 0016](docs/decisions/0016-harnesses.md) says what
 monad needs to know of a program before it offers it.
 
+The computer also lets a paired phone change the model or effort of a session that is there, from its next
+message on. The program and the provider stay as they were. A message that the vendor refuses because of its
+model waits until you choose another one. The app's screen for this has run on demo data only.
+
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. If a computer refuses access,
 you can still read saved ordinary messages. Check your Tailscale login and tap **Retry pairing**
@@ -342,9 +346,9 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 ## Honest limitations
 
 - The phone workflow is in development. The app does not speak the proof that `monadd` asks for yet, so no phone can
-  be paired from this source tree. Changes, usage, limits and in-session model selection have
-  demo screens, and the host has no routes for them yet. The host has the routes for permission
-  questions, but a phone and a computer have not answered one together: handle them on the computer.
+  be paired from this source tree. Changes, usage and limits have demo screens, and the host has no
+  routes for them yet. The host has the routes for changing the model during a session and for permission
+  questions, but a phone and a computer have not used either together: handle questions on the computer.
   The [approval card guide](ios/README.md#reading-a-permission-card) explains how a card
   distinguishes invisible characters from literal escapes. Stopping a turn can leave later messages queued.
 - The local draft, hosted review and return to local have been tested with synthetic providers.
@@ -396,8 +400,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 - Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
 - Teach the app the proof on both sides, so that it can pair with this `monadd`.
 - Try answers to permission questions between a phone and a computer, and verify the app on a physical phone
-  before distribution. Changing models during a session, file changes and usage on the phone need support on the
-  host. Wake-on-LAN and notifications are planned.
+  before distribution. File changes and usage on the phone need support on the host. Wake-on-LAN and notifications
+  are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.
 

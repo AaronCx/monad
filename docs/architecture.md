@@ -162,7 +162,7 @@ Attaching to a session is a replay of its log plus a live subscription to new ev
 event log is monad's own source of truth: the ACP HTTP transport does not replay messages a
 disconnected client missed, so the daemon does. A native session keeps no conversation of its
 own: each turn rebuilds the model's messages from the log, which is how it survives a daemon
-restart.
+restart and a change of its model.
 
 Three things are derived from the log, in the same transaction as every append (decision record
 0012; not for a store in memory, which is what `monad exec` uses): an SQLite FTS5 full-text index
@@ -402,7 +402,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the phone's
   making, signed when the session is in fix mode at that moment), `GET` and
   `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for
-  that turn and no other) and `/close`. With the `queue-signatures-v1` capability, only the queue GET accepts
+  that turn and no other) and `/close`. `GET` and `PUT /app/v1/sessions/<id>/options` (capability `options-v1`) say and
+  change the model and effort of the next message (`model`, `effort` or both; ten a minute for one device), never the
+  harness or the provider. With the `queue-signatures-v1` capability, only the queue GET accepts
   `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
   carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
   at the time of each write, in a registered folder, a copy monadd made of one, or a chat's folder
@@ -443,8 +445,10 @@ step, and a cancel, a failed turn or a restart holds the queue until a person se
 mode, a signed act). A waiting message is judged again as it starts: never unsigned in fix mode, never where the
 phone may no longer write (the daemon's gate holds the queue), never from a revoked device (taken back). The
 model and effort a session keeps are set on its vendor after every start and wake, and again before every prompt
-where the vendor changed them, through ACP's `session/set_config_option`, and a value it does not offer stops the
-start. A vendor process without a turn for 30
+where the vendor or a person changed them, through ACP's `session/set_config_option`, and a value it does not offer stops
+the start. `SessionManager.setOptions` changes them for the next prompt, a waiting message's included, with one
+`options_changed` event. A phone's message that finds its model refused goes back to the front of the queue, which waits
+for another choice. A vendor process without a turn for 30
 minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message. At start, monadd makes the
 sessions a stopped monadd left running idle, with one error event each, never one another live monadd runs. A session's own copy of a folder is a git
 worktree on a branch `monad/<name>-<id>`, made with monad's own git; `monad gc` removes one only when it holds no

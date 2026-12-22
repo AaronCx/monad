@@ -139,6 +139,8 @@ approval key signs the request too ("Signed requests").
 | `GET /app/v1/sessions/:id/queue` | device | The messages that wait for the turn to end (milestone 3b) |
 | `GET /app/v1/sessions/:id/queue?signatures=true` | device | The same queue with a signature flag per message (`queue-signatures-v1`) |
 | `DELETE /app/v1/sessions/:id/queue/:promptId` | device | Take a waiting message back (milestone 3b) |
+| `GET /app/v1/sessions/:id/options` | device | The models a session can have, and the model and effort of its next message (`options-v1`) |
+| `PUT /app/v1/sessions/:id/options` | device | Another model or effort from the next message on, where the phone may write, ten times a minute at most (`options-v1`) |
 | `POST /app/v1/sessions/:id/cancel` | device | End the running turn, or only the one that is named, where the phone may write, ten times a minute at most (milestones 3b and 4) |
 | `POST /app/v1/sessions/:id/close` | device | Close the session, where the phone may write (milestone 3b) |
 | `GET /app/v1/permissions` | device | Every question that waits for a person, each with its one-time number (milestone 4) |
@@ -160,10 +162,10 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `app.json` or the host name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`,
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
-`mixed-v1` only while the owner has opted in to mixed sessions, and `harness-v1`) so that an app can ask an older monadd
-what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"), and with
-`harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016). Nothing about
-accounts, paths or sessions. The answer waits for no vendor.
+`mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1` and `options-v1`) so that an app can ask an
+older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
+and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016). Nothing
+about accounts, paths or sessions. The answer waits for no vendor.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
 
@@ -324,8 +326,8 @@ archived sessions and only they; without it they are left out. A summary holds n
 | `lastLine` | the newest agent text or prompt: its last line that has a letter or a digit, as one line (`oneLine`), redacted like a title, at most 200 characters; of a line longer than the 8 KiB that are kept, its end from a whole word |
 | `context` | the newest `usage_update`: `used` and `size` |
 | `lastSeq` | the number of the newest event |
-| `backend`, `model` | the record's backend id; `model` from a native id, null for Claude until milestone 5 |
-| `effort` | null until milestone 5 |
+| `backend`, `model` | the record's backend id; `model` from a native id, otherwise the one that was chosen, null where none was |
+| `effort` | the one that was chosen, null where none was |
 | `project`, `writable` | null and false until milestone 3b registers folders |
 | `pinned`, `archived` | two new columns of `sessions`, set by `PATCH`, never activity |
 
@@ -580,6 +582,49 @@ kept in `backend_catalog` and is the machine's list of Claude's models (`backend
 model the vendor named while it was current). A native session runs the model of its id and has no effort; a start
 that names another is refused.
 
+**Another model or effort in a session** (capability `options-v1`). `GET .../options` answers
+`{"models":[...],"model"?,"effort"?}`: what the session can have, in the shape of the machine's `models`, and what its
+next message runs with. An absent `model` or `effort` is the vendor's own. `PUT .../options` takes `{"model"?,"effort"?}`,
+one or both, each a string, and answers the same, whole. What is not named stays. A body with neither, a null, or any
+other field is `invalid_request`: there is no field for the harness, the provider, the mode or the folder, so no request
+can name one, and `SessionManager.setOptions` checks once more that the harness, the provider and its address stay.
+
+- *What is offered.* For Claude, what it said last (`backend_catalog`): when it started, and since then whenever it told of
+  a change. For monad's own loop, its own model and those that `providers.json` names now for the same provider entry.
+  Another provider would get the whole conversation, which nobody agreed to when the session started. A native session whose id names an
+  address of its own keeps its model for the same reason. Anything else is `model_unavailable`, also the model that a
+  session has already, once it is not offered any more. The answer still names it as `model`, and `models` does not have it.
+- *The effort.* An effort that the model is not known to have is `effort_unavailable`. When only the model changes, the
+  effort stays where the new model has it too and otherwise goes back to the vendor's own, which the answer shows. The
+  vendor tells the efforts of a model only once that model ran here, so the first change to a model can lose the effort,
+  and the list has the efforts of that model after its first message. Read the options again then.
+- *When it holds.* From the next message on. A turn keeps the model with which it began, also when the vendor of that turn
+  is still starting. **A message that waits runs with what holds when it starts,** not with what held when it was sent:
+  who changes the model while messages wait means them too, and a queue where each message has a model of its own would be
+  something else to show and to explain. No vendor is asked by the request and none is started, so it works the same while
+  the vendor sleeps, after a restart of monadd, and in a session whose turn another monadd runs.
+- *What the vendor gets.* Claude gets `session/set_config_option` before the next prompt, and nothing when it has the value
+  already. An effort that monad set in that process is given back with the vendor's value `default`, because the pinned
+  adapter would carry it over to the next model. Measured against the pinned Claude Code with a model server of the
+  test's own: the next request names the new model and no effort of the old one. The loop's next model gets the whole
+  conversation, because each turn is built from the log (record 0011).
+- *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts. That message
+  never reached the vendor, so a phone's message is not lost. An error event says the vendor's reason and what to do, with
+  `"refused":"model"` or `"effort"`, and in the same transaction the message goes back to the front of the queue, which is
+  held. Choosing another model sends it; in fix mode a signed message is needed too, since the change is not signed, and
+  the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`, of which the vendor
+  got the second. Until it starts again a repeat of the message answers `queued`, and it can be taken back. When
+  somebody chose another model while the vendor was still starting, the message goes on by itself. This is for the vendor's
+  own options. A model server of monad's own loop has none: there the turn fails with the server's words, and the message is
+  in the conversation that the next model gets.
+- *Who hears of it.* An `options_changed` event in the log, `{"backend","model"?,"effort"?,"by","deviceId"?}`, `by` being
+  `human` at the computer or the device's name; the summary's `backend`, `model` and `effort`, and with them a `session`
+  event for every phone. Of two changes at once the later one holds, and both phones see it. Naming what the session has
+  already changes nothing, and is not in the log.
+- *Who may.* No signature: it gives no new right, in fix mode neither. It needs a session the phone may write to
+  (`not_writable`) that is not closed (`session_closed`), and a device has ten a minute (`OPTION_CHANGES_PER_MINUTE`, then
+  429 `too_many_changes`).
+
 **The idle end.** A vendor process whose session had no turn for 30 minutes (`MONAD_IDLE_END_MS` for tests) is
 ended: never during a turn, with a question held or asked, or with a queue that goes on by itself, and never a
 native session's, whose background commands live in monadd. The session stays live, its clients and watchers stay,
@@ -623,15 +668,17 @@ the monadd that got it, also when another monadd on the same state directory (wh
 nothing refuses) has written the session's row since, or closed the session; neither that cancel nor the end of that
 turn clears the other's claim or opens the session again.
 
-**Who did it.** Every start, message, withdrawal, cancel and close goes into the device audit (`app_audit`) with
-the device and the session; a message also carries its device in its prompt's `_meta`. A revoked device's requests
-in flight are refused when its body has arrived, a start checks the device again before the session's record and
-before its first message, and its waiting messages never run (above).
+**Who did it.** Every start, message, withdrawal, change of the model or effort, cancel and close goes into the device
+audit (`app_audit`) with the device and the session; a message also carries its device in its prompt's `_meta`. A
+revoked device's requests in flight are refused when its body has arrived, a start checks the device again before the
+session's record and before its first message, and its waiting messages never run (above).
 
 **An older monad on the same state directory.** The database opens both ways. But the `monad gc` of `1602c05` knows
 nothing of copies and chats: it takes `worktrees/chat` for a repository and a copy for a review's worktree, so on a
 state directory this version wrote it would remove by force the copies and chat folders of closed sessions older
-than its cutoff, work in them included (branches stay). Do not run an older `monad gc` there.
+than its cutoff, work in them included (branches stay). Do not run an older `monad gc` there. A monad from before
+`options-v1` does not know the event `options_changed`: it cannot attach to a session that has one, nor run monad's own
+loop in it. The phone's pages of that log are read as before.
 
 **Where this departs from the milestone's contract**, each a reading where the contract left room, or where it
 could not work as written:
@@ -1922,6 +1969,13 @@ solve" there.
   `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
   phone's field names).
+- `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
+  for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
+  and its message, in fix mode and after a cancel too), `packages/backends/test/session-model.test.ts` (what the vendor
+  gets, an effort given back, a list that changed), `vendor-harness.test.ts` (the pinned Claude Code on another model),
+  `native/model-change.test.ts` (the whole conversation for the next model of the loop, its key, its background commands),
+  `apps/daemon/test/app-options.test.ts` (both routes: what is offered, every refusal, two phones, the limit, the log and
+  the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with
   a terminal and two phones, who is told, a vendor that takes a question back, ends or is stopped, a cancel, a close, the
   words of a denial, a log of e618a9e and back), `packages/backends/test/withdrawn-questions.test.ts` (the same with the
@@ -1962,8 +2016,8 @@ solve" there.
 
 - the first development build shows what a signature for each request costs on a phone ("Proof on both sides");
 - the app is to ask something while the phone is locked: then the request key has to be usable from the first unlock on;
-- the phone changes a session's model or effort (milestone 5): the route is declared here, and `set_config_option` is
-  measured during a turn;
+- a person wants the model to change within a turn: `set_config_option` was not measured during one;
+- a vendor tells the efforts of every model at once: then a change of the model has no reason to lose one;
 - Bun resolves `..` after links in `realpathSync.native`, or the phone needs a folder spelled with one;
 - a computer is to be reached under a name outside `ts.net`: a changed link would then need nothing in the tailnet
   ("Proof on both sides", "Pairing");

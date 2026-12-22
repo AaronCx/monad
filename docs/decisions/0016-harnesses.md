@@ -37,7 +37,7 @@ Each point is a promise to somebody who cannot look at the computer, and each ha
 | The one version that monad starts, and how that is checked | Every other point was measured on that version. Between the last two the adapter's modes changed (record 0007) |
 | The command line that starts it, by an absolute path that never goes through the session's folder; and what is missing, where it cannot be started | A pull request could bring a program of the same name (record 0009) |
 | The vendor's mode for each of monad's: interactive, review, fix | monad's policy is worth nothing in a mode in which the vendor decides by itself. A harness that has no asking mode for one of the three is not offered. Left alone, the pinned Claude adapter starts in `auto` |
-| The vendor's names of the options for the model and the effort | They are set before every prompt (record 0014). A wrong name would run another model than the phone shows |
+| The vendor's names of the options for the model and the effort, and the effort that gives the choice back to it | They are set before every prompt (record 0014). A wrong name would run another model than the phone shows |
 | How to ask whether it is signed in | It may cost no model request and open no login: it is asked again and again, with nobody there. A program without such a question may not be guessed at by a small prompt. It stays `unknown` |
 | That all of this is so, by a test against the program itself | `vendor-harness.test.ts` runs the pinned version with a home folder of its own and a model server that only counts who asks |
 
@@ -115,7 +115,8 @@ takes the first entry it can use. The phone sends nothing new. Whole answers are
 - A server that listens can still lack the model, or be another program.
 - `monad attach` still calls every agent that is not monad's own loop "claude", and the engine knows a vendor only as "not
   native". That is right as long as there is one vendor, and Codex's pull request has to change it.
-- Models and effort in a session that runs, permission modes, and finding model servers are pull requests of their own.
+- The model and effort of a session that is there can change, its harness cannot: record 0014, "Another model or effort in
+  a session". Permission modes and finding model servers are pull requests of their own.
 - The app in `ios/` does not show any of this yet.
 
 ## Tests

@@ -4,9 +4,10 @@ Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
 every open question and answer it. Phone and computer now prove themselves to each other, on the computer's side: the
 app cannot pair with this monadd before it does its part. monadd says which programs can do the work and how each
-stands, which the app does not show yet. The phone's general screens, the one for questions among
-them, are in this source tree, and were used on simulators. The R1 brief and the app's brief are the plans; this file
-is where the work stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
+stands, which the app does not show yet, and lets a phone change the model or effort of a session. The phone's
+general screens, the one for questions among them, are in this source tree, and were used on simulators. The R1 brief
+and the app's brief are the plans; this file is where the work stands: what landed, the numbers, open blockers, and
+every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
 
 # The phone app
@@ -25,8 +26,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract is merged (PR #68). The computer's side is built on `app/proof-daemon` and not merged yet: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
-| The choice of the harness | `app/harness-options` | the list is built on the computer's side and not merged: see below. Models and effort in a session that runs come next on the same branch. The app's side is not in the source tree |
-| 5 | | not started: model changes, usage and file changes need host support |
+| The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side and not merged: see below. The app's side is not in the source tree |
+| 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
 ## The choice of the harness: the computer's side
@@ -45,9 +46,10 @@ Measured on the development Mac, one test file at a time, beside other work.
 | `bun run lint` | ok, 428 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
 | every test file of `packages/protocol`, `packages/backends`, `apps/cli` and `apps/daemon` but `e2e`, on Bun 1.3.10 and on 1.3.14 | on each 1,782 pass, 3 skip, 0 fail (86 files) |
+| the same with `packages/engine`, after the change of the model below: every test file of the five packages but `e2e`, on 1.3.10 and on 1.3.14 | on each 2,558 pass, 13 skip, 0 fail (138 files) |
 | 17 mutations of the guards (a detail for the phone, an unknown word as ready, a program that outlives monadd, a hosted model behind the local server, and so on) | 16 caught at first; for the other one, a hung program that outlives monadd, the test was made harder, and catches it |
 
-`e2e` is left out because it runs on a real login. `packages/engine` did not change, and its tests were not run.
+`e2e` is left out because it runs on a real login. `packages/engine` did not change for the list.
 
 ### What landed
 
@@ -74,6 +76,46 @@ Measured on the development Mac, one test file at a time, beside other work.
 - The app does not read the new fields. It shows an entry as before, and takes one that is not ready as one that cannot be
   chosen; that was read in its code and not tried.
 - Codex, permission modes, and finding model servers are pull requests of their own.
+
+## Another model or effort in a session: the computer's side
+
+Built 2026-12-22 on `app/harness-options`, after the list. A phone can change the model or the effort of a session that is
+there, on the harness and the provider that it has. Decision record 0014, "Another model or effort in a session", has the
+rules, and record 0011 what it means for monad's own loop.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 432 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file but `e2e`, on both Bun versions | in the table above |
+| 21 mutations (another provider's models offered, a turn that takes a model chosen after it began, a refused message behind the queue, an effort that stays in the vendor, and so on) | 20 caught at first; for the other one, outputs that stay shortened for a larger model, a test was added, and catches it |
+
+### What landed
+
+- `GET` and `PUT /app/v1/sessions/:id/options` under the capability `options-v1`, with the limit of ten changes a minute,
+  the audit, and the refusal `too_many_changes`.
+- `SessionManager.setOptions` and the event `options_changed`. A turn keeps the model with which it began. A message that
+  waits runs with what holds as it starts.
+- A phone's message whose model the vendor refuses goes back to the front of the queue, with an error that says so, and is
+  sent once another model is chosen.
+- Claude Code gets an effort back that monad set, when the session has none any more. The pinned adapter would carry it over
+  to the next model.
+- monad's own loop runs each turn on the model that the session's id names then, with the whole conversation.
+
+### Limits that remain
+
+- The pinned Claude Code changed its model against a fake server on this computer only. No model of a vendor was asked, and
+  whether a plan has a model shows only when a message runs.
+- The efforts of a model are known only after it ran here once, so a phone cannot offer them before.
+- After a refused model, a restart of monadd or a cancel, choosing another one does not send the message that waits: a new
+  message does, as for every held queue. In fix mode that is always so.
+- A prompt from the command line whose model is refused fails there, and is typed again. It does not wait.
+- There is no command at the computer that changes the model. The app's screen for it has not talked to this monadd.
+- The app does not know the event `options_changed` yet, and shows a line for an event that it does not know.
+- A monad from before this cannot attach to a session that has the new event.
+- Nothing of this has run on Linux or on Windows yet.
 
 ## Proof on both sides: the computer's side
 
@@ -1045,7 +1087,7 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
 - The host supports pairing, ordinary session reading and writing, permission questions, and the opt-in
   [mixed workflow](mixed-sessions.md#paired-app). The screens for milestone 5 use demo fixtures.
   Simulator coverage does not establish live host or provider compatibility.
-- It speaks the routes of decision record 0014 and those of milestone 5, which do not exist in monadd yet.
+- It speaks the routes of decision record 0014 and those of milestone 5, of which monadd has the options of a session.
   Nothing here has talked to a real monadd: next is a question that a phone and a computer answer together.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
 
