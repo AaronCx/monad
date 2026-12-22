@@ -102,8 +102,7 @@ public final class NetworkTransport: Transport {
         return (head, answer)
     }
 
-    /// The request as it goes out, with the time that it may be silent. `ReconnectingStream` is stricter with a stream, and counts
-    /// what it can open.
+    /// The request as it goes out, with the time that it may be silent. `ReconnectingStream` is stricter with a stream.
     func prepared(_ request: URLRequest, isStream: Bool) -> URLRequest {
         var request = request
         if checksHead {
