@@ -4,7 +4,7 @@ import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { monadStateDir, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { isPathInside, monadStateDir, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
 
@@ -153,6 +153,8 @@ export function checksMcpServerEntry(input: {
 export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust" | "pr"> {
   /** Started from a phone, where nobody sees what the project's own configuration starts. */
   fromPhone: boolean;
+  /** Where the project's instructions are not in its folder (instructionsLedOut). They are left out then. */
+  ledOut?: string;
 }
 
 /**
@@ -182,6 +184,18 @@ export function vendorMayLoadProjectInstructions(session: VendorSessionTraits): 
 }
 
 /**
+ * What of a project's instructions is not in the session's folder: the path of
+ * its `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` when a link leads it out,
+ * or to where monad cannot tell. A repository can bring such a link, and the
+ * vendor puts what is there, any file of the computer, into the first message
+ * with no question. Measured on 2.1.341: it does not follow a link in
+ * `.claude/rules` or behind an import.
+ */
+export function instructionsLedOut(cwd: string): string | undefined {
+  return ["CLAUDE.md", ".claude", join(".claude", "CLAUDE.md")].map((name) => join(cwd, name)).find((path) => !isPathInside(cwd, path));
+}
+
+/**
  * The vendor's tools that ask monad before each call in an interactive and in
  * a fix session, and all but Bash in a review, as its permission rules name
  * them (decision record 0007): what runs a command, changes a file, reaches a
@@ -197,6 +211,8 @@ export function vendorMayLoadProjectInstructions(session: VendorSessionTraits): 
  * - CronCreate and CronDelete write the project's
  *   `.claude/scheduled_tasks.json`, CronCreate where the vendor loads the
  *   project's settings, and starts turns that nobody sent everywhere.
+ * - ScheduleWakeup starts such a turn too, and with `<<loop.md>>` for its text
+ *   the model gets the project's `.claude/loop.md` (VENDOR_DENIES).
  * - SendMessage reaches the user's other sessions of the vendor, whose own
  *   rules can let a command run that monad never hears of.
  * - ReadMcpResourceTool calls a foreign MCP server, which `mcp__*` does not
@@ -228,6 +244,7 @@ export const VENDOR_ASKS: readonly string[] = [
   "Workflow",
   "CronCreate",
   "CronDelete",
+  "ScheduleWakeup",
   "SendMessage",
   "ReadMcpResourceTool",
   "ReadMcpResourceDirTool",
@@ -244,6 +261,15 @@ export const VENDOR_ASKS: readonly string[] = [
   "SendUserFile",
   "ShareOnboardingGuide",
 ];
+
+/**
+ * What the vendor refuses in every session: its skill `loop`, by both names. It
+ * gives the model the project's `.claude/loop.md`, which a link can lead to any
+ * file of the computer. Measured on 2.1.341: an ask rule for one skill does not
+ * hold against an allow rule of the user's for skills, and a deny rule does. As
+ * a message monad refuses both (REFUSED_COMMANDS).
+ */
+const VENDOR_DENIES = ["Skill(loop)", "Skill(proactive)"];
 
 /** The rules of a settings file of the vendor's that make it refuse or ask more. */
 export interface RefusingRules {
@@ -348,7 +374,9 @@ export function refusingRules(
  * - Where vendorMayLoadProjectInstructions, the session's folder is given a
  *   second time, as an additional directory, whose instructions the vendor
  *   gives the model although it loads nothing else of the project's. The cost:
- *   not `CLAUDE.local.md`, nor those of the folders above. Elsewhere
+ *   not `CLAUDE.local.md`, a rule with `paths`, nor the `CLAUDE.md` of a folder
+ *   below or above. Not where a link leads them out of the folder
+ *   (instructionsLedOut). Elsewhere
  *   `strictMcpConfig: true` stops every MCP server monad did not pass in
  *   mcpServers, the user's own included. monad-checks arrives through
  *   mcpServers and keeps working (its permission requests still name source
@@ -383,6 +411,7 @@ export function refusingRules(
  *   of the user's own hooks run in these sessions, nor does `/goal`, which is
  *   built on them. The adapter's own callbacks still do. Only the settings an
  *   administrator manages stand above this tier.
+ * - In every mode, VENDOR_DENIES.
  * - In a review, `managedSettings.allowManagedPermissionRulesOnly`: no allow
  *   rule of the user's counts there, nor the allowed-tools of a command or skill
  *   of theirs, which would run the code of a stranger's pull request. It takes
@@ -410,7 +439,8 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
     disableAutoMode: "disable",
     env,
   };
-  const managedSettings: Record<string, unknown> = { strictKnownMarketplaces: [], permissions: rules };
+  const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
+  const managedSettings: Record<string, unknown> = { strictKnownMarketplaces: [], permissions };
   const options: Record<string, unknown> = {
     settings,
     managedSettings,
@@ -425,18 +455,18 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
   }
   if (session.mode === "review") {
     managedSettings.allowManagedPermissionRulesOnly = true;
-    managedSettings.permissions = { ...rules, ask: [...rules.ask, ...VENDOR_ASKS.filter((rule) => rule !== "Bash")] };
+    permissions.ask = [...rules.ask, ...VENDOR_ASKS.filter((rule) => rule !== "Bash")];
   } else {
     settings.permissions = { ask: [...VENDOR_ASKS] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     settings.disableAllHooks = true;
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
-  if (vendorMayLoadProjectInstructions(session)) {
+  if (!vendorMayLoadProjectInstructions(session)) {
+    options.strictMcpConfig = true;
+  } else if (session.ledOut === undefined) {
     options.additionalDirectories = ["."];
     env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD = "1";
-  } else {
-    options.strictMcpConfig = true;
   }
   return { claudeCode: { options } };
 }
@@ -752,7 +782,12 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
-    const traits = { ...record, fromPhone: options.startedByPhone?.(record.id) ?? false };
+    const traits = { ...record, fromPhone: options.startedByPhone?.(record.id) ?? false, ledOut: instructionsLedOut(record.cwd) };
+    if (traits.ledOut !== undefined && vendorMayLoadProjectInstructions(traits)) {
+      hooks.onError({
+        message: `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): ${traits.ledOut} is a link that leads out of the folder, or nowhere`,
+      });
+    }
     const env = options.env ?? defaultChildEnv(options);
     const rules = refusingRules(traits, record.cwd, env);
     const sessionMeta = vendorSessionMeta(traits, rules);

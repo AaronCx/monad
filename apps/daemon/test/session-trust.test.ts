@@ -39,7 +39,7 @@ const SETTINGS = {
   disableAllHooks: true,
   env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
 };
-const managedSettings = { strictKnownMarketplaces: [], permissions: { deny: [], ask: [] } };
+const managedSettings = { strictKnownMarketplaces: [], permissions: { deny: ["Skill(loop)", "Skill(proactive)"], ask: [] } };
 
 /** The options a plain interactive session in the user's own directory gets: the user tier, and the project's instructions. */
 const OWN_FOLDER_META = {

@@ -10,7 +10,7 @@ const refused = (...prompt: ContentBlock[]) => refusesCommand("claude-acp", prom
 
 test("a command that acts by itself is refused however it is written", () => {
   for (const command of [
-    "/plugin", "/plugin install x", "/plugins", "/marketplace add /x", "/remote-control", "/mcp", "/mcp enable all", "/config a=b", "/settings a=b",
+    "/plugin", "/plugin install x", "/plugins", "/marketplace add /x", "/remote-control", "/mcp", "/mcp enable all", "/config a=b", "/settings a=b", "/loop", "/loop 5m", "/proactive check it",
     " /plugin", "\n\n/plugin", "\t/plugin", "/plugin\ninstall x", "/plugin\u00a0x", "\u00a0/plugin", "\ufeff/plugin", "\u200b/plugin", "/plug\u200bin",
     "/plugin\u200b", "/PLUGIN", "/Remote-Control", "/mcp:server:prompt", "/mcp:server:prompt x", "/mcp__server__prompt", "/MCP__server__prompt x", "/server:prompt (MCP)", " /server:prompt\t(mcp) x",
   ]) {

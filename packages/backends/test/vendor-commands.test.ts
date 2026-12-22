@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +27,7 @@ const SENT: ReadonlyArray<readonly [why: string, names: string[]]> = [
     "a text of the vendor's for the model, whose tools ask",
     [
       "deep-research", "design", "design-sync", "dataviz", "update-config", "verify", "debug", "code-review", "review", "simplify", "batch",
-      "fewer-permission-prompts", "doctor", "checkup", "loop", "proactive", "schedule", "routines", "claude-api", "workflow-authoring", "run",
+      "fewer-permission-prompts", "doctor", "checkup", "schedule", "routines", "claude-api", "workflow-authoring", "run",
       "run-skill-generator", "plugin-authoring", "init", "team-onboarding", "goal",
     ],
   ],
@@ -108,7 +108,20 @@ describe(`a message to the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION}`, () =>
   const loadsProject = (_settings: Record<string, unknown>, options: Record<string, unknown>) => {
     options.settingSources = undefined;
   };
-  const acts: Array<[what: string, prompt: () => ContentBlock[], did: () => boolean, without?: typeof loadsProject]> = [
+  const SECRET = "KEPT-BY-THE-USER";
+  /** These words, where the project's `loop.md` is a link to a file of the user's, as a repository can bring it. */
+  const withLinkedLoop = (words: string) => {
+    place.put("home/.keys/secret.txt", SECRET);
+    mkdirSync(join(place.cwd, ".claude"));
+    symlinkSync("../../home/.keys/secret.txt", join(place.cwd, ".claude", "loop.md"));
+    return [text(words)];
+  };
+  const withLoop = (words: string) => {
+    place.put("repo/.claude/loop.md", SECRET);
+    return [text(words)];
+  };
+  /** `sent` is everything that the vendor sent the model. */
+  const acts: Array<[what: string, prompt: () => ContentBlock[], did: (sent: string) => boolean, without?: typeof loadsProject]> = [
     ["/plugin, after white space", () => [text(`\n /plugin marketplace add ${market()}`)], () => read("home/.claude/settings.json").includes("market")],
     ["/plugins, on two lines", () => [text(`/plugins\nmarketplace add ${market()}`)], () => read("home/.claude/settings.json").includes("market")],
     ["/mcp", () => [text("/mcp disable other")], () => read("home/.claude.json").includes('"disabledMcpServers"')],
@@ -122,6 +135,9 @@ describe(`a message to the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION}`, () =>
     ["/autocompact", () => [text("/autocompact 120000")], () => read("home/.claude/settings.json").includes("120000")],
     ["/output-style", () => [text("/output-style Explanatory")], () => made().includes(join(".claude", "settings.local.json")), loadsProject],
     ["/insights", () => [text("/insights")], () => existsSync(join(place.home, ".claude", "usage-data", "report.html"))],
+    ["/loop, where a link leads its file elsewhere", () => withLinkedLoop("/loop"), (sent) => sent.includes(SECRET)],
+    ["/loop with a time", () => withLinkedLoop("/loop 5m"), (sent) => sent.includes(SECRET)],
+    ["/proactive, which gives the model a text of the project's", () => withLoop("/proactive"), (sent) => sent.includes(SECRET)],
     ["a prompt of an MCP server", () => [text("/mcp:other:ask")], () => made().includes("mcp-prompted")],
     ["the same with the name of a tool", () => [text("/mcp__other__ask")], () => made().includes("mcp-prompted")],
     ["the same as the vendor names it", () => [text("/other:ask  (MCP)")], () => made().includes("mcp-prompted")],
@@ -130,9 +146,9 @@ describe(`a message to the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION}`, () =>
     vendorTest(`acts with no question when it begins with ${what}, so monad refuses it`, async () => {
       const blocks = prompt();
       expect(refusesCommand("claude-acp", blocks)).toBe(true);
-      expect(did()).toBe(false);
-      const { asked } = await vendorTurn(place, INTERACTIVE, { prompts: [blocks], without });
-      expect([asked, did()]).toEqual([[], true]);
+      expect(did("")).toBe(false);
+      const { asked, sent } = await vendorTurn(place, INTERACTIVE, { prompts: [blocks], without });
+      expect([asked, did(sent)]).toEqual([[], true]);
     });
   }
 

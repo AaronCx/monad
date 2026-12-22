@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +55,7 @@ const ASKS = [
   "Workflow",
   "CronCreate",
   "CronDelete",
+  "ScheduleWakeup",
   "SendMessage",
   "ReadMcpResourceTool",
   "ReadMcpResourceDirTool",
@@ -72,6 +73,9 @@ const ASKS = [
   "ShareOnboardingGuide",
 ];
 
+/** What every session refuses. */
+const DENIES = ["Skill(loop)", "Skill(proactive)"];
+
 /** What an interactive and a fix session get on top: nothing acts before monad was asked. */
 const ASKING = {
   permissions: { ask: ["Bash", ...ASKS] },
@@ -83,7 +87,7 @@ const ENV = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1
 const ASKING_ENV = { ...ENV, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1" };
 /** What every session gets besides its settings. The folder has no rules of its own in these tests. */
 const EVERY = {
-  managedSettings: { strictKnownMarketplaces: [], permissions: { deny: [] as string[], ask: [] as string[] } },
+  managedSettings: { strictKnownMarketplaces: [], permissions: { deny: DENIES, ask: [] as string[] } },
   settingSources: ["user"],
   allowDangerouslySkipPermissions: false,
 };
@@ -118,7 +122,7 @@ const REVIEW_META = {
     options: {
       settings: { ...SETTINGS, env: ENV },
       ...EVERY,
-      managedSettings: { strictKnownMarketplaces: [], allowManagedPermissionRulesOnly: true, permissions: { deny: [] as string[], ask: ASKS } },
+      managedSettings: { strictKnownMarketplaces: [], allowManagedPermissionRulesOnly: true, permissions: { deny: DENIES, ask: ASKS } },
       strictMcpConfig: true,
       disallowedTools: WORKTREE_MAKERS,
     },
@@ -310,6 +314,50 @@ describe("session options on create and on restore", () => {
   }
 });
 
+// Links as a repository brings them. What the vendor does with each is in vendor-asks.test.ts.
+describe.skipIf(process.platform === "win32")("instructions that a link leads out of the folder", () => {
+  /** What a session is opened with, and what its log says is wrong, in a folder with this link in it. */
+  const open = async (at: string, to: string, mode: SessionMode = "interactive") => {
+    const cwd = join(realpathSync(tempDir("monad-vendor-options-")), "repo");
+    mkdirSync(join(cwd, "..", "elsewhere"));
+    mkdirSync(join(cwd, "docs"), { recursive: true });
+    for (const file of ["docs/CLAUDE.md", "../elsewhere/CLAUDE.md"]) {
+      writeFileSync(join(cwd, file), "x");
+    }
+    if (at.startsWith(".claude/")) {
+      mkdirSync(join(cwd, ".claude"));
+    }
+    symlinkSync(to.replace("<cwd>", cwd), join(cwd, at));
+    const store = memoryStore();
+    const { id } = await managerOver(store).create({ cwd, mode, trust: "trusted" });
+    const errors = store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message.replace(cwd, "<cwd>"));
+    return { meta: recordedOpens(cwd)[0]?._meta, errors };
+  };
+
+  test("are left out, and the log says which, but the user's own servers stay", async () => {
+    const { additionalDirectories: _left, ...options } = OWN_FOLDER_META.claudeCode.options;
+    const meta = { claudeCode: { options: { ...options, settings: { ...options.settings, env: ASKING_ENV } } } };
+    const links = [
+      ["CLAUDE.md", "../elsewhere/CLAUDE.md"],
+      ["CLAUDE.md", "<cwd>/../elsewhere/CLAUDE.md"],
+      ["CLAUDE.md", "nowhere"],
+      [".claude/CLAUDE.md", "../../elsewhere/CLAUDE.md"],
+      [".claude", "../elsewhere"],
+    ] as const;
+    for (const [at, to] of links) {
+      const message = `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): <cwd>/${at} is a link that leads out of the folder, or nowhere`;
+      expect({ at, to, ...(await open(at, to)) }).toEqual({ at, to, meta, errors: [message] });
+    }
+  });
+
+  test("are given to the model where the link stays in the folder, and a session without them says nothing", async () => {
+    for (const [at, to] of [["CLAUDE.md", "docs/CLAUDE.md"], [".claude", "docs"], [".claude/CLAUDE.md", "<cwd>/docs/CLAUDE.md"]] as const) {
+      expect({ at, ...(await open(at, to)) }).toEqual({ at, meta: OWN_FOLDER_META, errors: [] });
+    }
+    expect(await open("CLAUDE.md", "../elsewhere/CLAUDE.md", "fix")).toEqual({ meta: USER_TIER_ONLY_META, errors: [] });
+  });
+});
+
 describe("the user's own rules in a review", () => {
   const settings = (content: string) => {
     mkdirSync(join(home, ".claude"), { recursive: true });
@@ -330,7 +378,7 @@ describe("the user's own rules in a review", () => {
       allowManagedPermissionRulesOnly: true,
       permissions: {
         // A path with one slash is meant from the folder of the user's settings.
-        deny: ["Bash(rm:*)", "Bash(/usr/bin/env:*)", "Read(~/a)", "Read(//b)", "Read(~/.claude/c)", "Edit(!~/.claude/d)"],
+        deny: ["Bash(rm:*)", "Bash(/usr/bin/env:*)", "Read(~/a)", "Read(//b)", "Read(~/.claude/c)", "Edit(!~/.claude/d)", ...DENIES],
         ask: ["Bash(git push:*)", ...ASKS],
       },
     });
@@ -360,12 +408,12 @@ describe("the project's own rules", () => {
 
   test("those that deny or ask go with a session in the user's own folder, and with no other", async () => {
     const asSent: Array<[Parameters<typeof open>[1], unknown]> = [
-      [{ mode: "interactive", trust: "trusted" }, { deny: ["Read(/a)", "Read(b)"], ask: ["Bash(c)"] }],
-      [{ mode: "fix", trust: "trusted" }, { deny: ["Read(/a)", "Read(b)"], ask: ["Bash(c)"] }],
+      [{ mode: "interactive", trust: "trusted" }, { deny: ["Read(/a)", "Read(b)", ...DENIES], ask: ["Bash(c)"] }],
+      [{ mode: "fix", trust: "trusted" }, { deny: ["Read(/a)", "Read(b)", ...DENIES], ask: ["Bash(c)"] }],
       // A pull request could keep a file from its reviewer.
-      [{ mode: "review", trust: "trusted" }, { deny: [], ask: ASKS }],
-      [{ mode: "fix", trust: "trusted", pr: PR }, { deny: [], ask: [] }],
-      [{ mode: "interactive", trust: "untrusted" }, { deny: [], ask: [] }],
+      [{ mode: "review", trust: "trusted" }, { deny: DENIES, ask: ASKS }],
+      [{ mode: "fix", trust: "trusted", pr: PR }, { deny: DENIES, ask: [] }],
+      [{ mode: "interactive", trust: "untrusted" }, { deny: DENIES, ask: [] }],
     ];
     for (const [session, permissions] of asSent) {
       const cwd = tempDir("monad-vendor-options-");

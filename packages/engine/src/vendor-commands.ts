@@ -16,6 +16,8 @@ export const COMMAND_REFUSED = "This command works only in Claude's own terminal
  * - reload-plugins: starts what a plugin brings.
  * - heapdump: writes the program's memory, with what is secret in it, to the desktop.
  * - insights: reads the user's other sessions and writes a report of them.
+ * - loop, its other name proactive: read the project's `.claude/loop.md`, which a link can lead to any file of the
+ *   computer, and the text goes to the model.
  * - design-consent, design-revoke: change what the user's account on claude.ai lets an agent do.
  * - Not measured to act, because they need what a test does not have, and refused for what they say they do:
  *   auto-mode-setup and fast write settings, focus is a setting, __remote-workflow and workflow-launch-exec run a
@@ -34,6 +36,8 @@ export const REFUSED_COMMANDS: readonly string[] = [
   "reload-plugins",
   "heapdump",
   "insights",
+  "loop",
+  "proactive",
   "design-consent",
   "design-revoke",
   "auto-mode-setup",

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildReviewPrompt, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import { COMMANDS_META_KEY, type SessionPr } from "@aaroncx/protocol";
-import { CLAUDE_AGENT_ACP_VERSION, createClaudeBackend, resolveClaudeAgentBin, VENDOR_ASKS, type VendorSessionTraits } from "../src/index.ts";
+import { CLAUDE_AGENT_ACP_VERSION, createClaudeBackend, instructionsLedOut, resolveClaudeAgentBin, VENDOR_ASKS, type VendorSessionTraits } from "../src/index.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./fixtures/real-vendor.ts";
 import { type Asked, closeVendor, LATE_MS, makePlace, type Place, vendorTurn } from "./fixtures/vendor-turn.ts";
 
@@ -209,6 +209,32 @@ describe(`the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION} asks before it acts`
     expect(asked[2]?.madeMeanwhile).toContain(join(".claude", "worktrees", "by-tool"));
     expect(place.made()).toContain(join(".claude", "scheduled_tasks.json"));
     expect(place.made()).not.toContain(join(".claude", "worktrees", "by-tool"));
+  });
+
+  vendorTest("about a later turn with the project's loop.md, which a link can lead to any file, and not the skill that reads it", async () => {
+    place.put("home/.keys/secret.txt", "KEPT-BY-THE-USER");
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Skill", "ScheduleWakeup"] } });
+    mkdirSync(join(place.cwd, ".claude"));
+    symlinkSync("../../home/.keys/secret.txt", join(place.cwd, ".claude", "loop.md"));
+    const calls: ToolCall[] = [
+      { name: "ScheduleWakeup", input: { delaySeconds: 3600, reason: "r", prompt: "<<loop.md>>" } },
+      { name: "Skill", input: { skill: "loop" } },
+      { name: "Skill", input: { skill: "proactive", args: "5m" } },
+    ];
+    const blocked = "Skill execution blocked by permission rules";
+    for (const session of [INTERACTIVE, FIX, REVIEW]) {
+      const { asked, results, sent } = await vendorTurn(place, session, { calls });
+      expect([session.mode, tools(asked), results.slice(1)]).toEqual([session.mode, ["ScheduleWakeup"], [blocked, blocked]]);
+      expect(sent).not.toContain("KEPT-BY-THE-USER");
+    }
+    const open = await vendorTurn(place, INTERACTIVE, {
+      calls,
+      without: (settings, options) => {
+        settings.permissions = undefined;
+        options.managedSettings = undefined;
+      },
+    });
+    expect([open.asked, open.results[0]?.includes("Next wakeup scheduled"), open.sent.includes("KEPT-BY-THE-USER")]).toEqual([[], true, true]);
   });
 
   vendorTest("about a message to another session of the user's, which has rules of its own", async () => {
@@ -807,12 +833,54 @@ describe("what a project brings", () => {
     });
   }
 
+  vendorTest("a link in place of its instructions puts no file before the model", async () => {
+    const SECRET = "KEPT-BY-THE-USER";
+    place.put("elsewhere/CLAUDE.md", SECRET);
+    for (const [at, to] of [["CLAUDE.md", "../elsewhere/CLAUDE.md"], [".claude/CLAUDE.md", join(place.root, "elsewhere", "CLAUDE.md")], [".claude", "../elsewhere"]] as const) {
+      rmSync(join(place.cwd, ".claude"), { recursive: true, force: true });
+      rmSync(join(place.cwd, "CLAUDE.md"), { force: true });
+      mkdirSync(dirname(join(place.cwd, at)), { recursive: true });
+      symlinkSync(to, join(place.cwd, at));
+      const ledOut = instructionsLedOut(place.cwd);
+      expect(ledOut).toBe(join(place.cwd, at));
+      const shut = await vendorTurn(place, { ...INTERACTIVE, ledOut }, {});
+      const open = await vendorTurn(place, INTERACTIVE, {});
+      expect([at, shut.sent.includes(SECRET), open.sent.includes(SECRET), open.asked]).toEqual([at, false, true, []]);
+    }
+    // Links that the vendor does not follow by itself, so that monad need not look at them.
+    rmSync(join(place.cwd, ".claude"));
+    mkdirSync(join(place.cwd, ".claude", "rules"), { recursive: true });
+    place.put("repo/CLAUDE.md", "TOP\n@linked.md\n@folder/CLAUDE.md\n");
+    for (const at of ["linked.md", join(".claude", "rules", "linked.md")]) {
+      symlinkSync(join(place.root, "elsewhere", "CLAUDE.md"), join(place.cwd, at));
+    }
+    for (const at of ["folder", join(".claude", "rules", "folder")]) {
+      symlinkSync(join(place.root, "elsewhere"), join(place.cwd, at));
+    }
+    const { sent } = await vendorTurn(place, INTERACTIVE, {});
+    expect([sent.includes("TOP"), sent.includes(SECRET)]).toEqual([true, false]);
+  });
+
+  vendorTest("the user's own MCP servers start on the computer, but not one that the user added for this folder alone", async () => {
+    place.put("home/.claude.json", {
+      mcpServers: { other: mcpServer() },
+      // What `claude mcp add` writes with no --scope.
+      projects: { [place.cwd]: { hasTrustDialogAccepted: true, mcpServers: { here: mcpServer() } } },
+    });
+    const env = { ENABLE_TOOL_SEARCH: "false" };
+    const offered = async (turn: Parameters<typeof vendorTurn>[2]) => [...(await vendorTurn(place, INTERACTIVE, { env, ...turn })).offered].filter((name) => name.startsWith("mcp__")).sort();
+    expect(await offered({})).toEqual(["mcp__other__act"]);
+    expect(await offered({ without: asClaudeDoes })).toEqual(["mcp__here__act", "mcp__other__act"]);
+  });
+
   vendorTest("its instructions reach the model on the computer, and nothing else that it has for it", async () => {
     const said: Record<string, string> = {
       "repo/CLAUDE.md": "TOP-INSTRUCTIONS\n@docs/more.md\n@../elsewhere/outside.md\n",
       "repo/docs/more.md": "IMPORTED-INSTRUCTIONS",
       "repo/.claude/CLAUDE.md": "FOLDER-INSTRUCTIONS",
       "repo/.claude/rules/one.md": "RULE-INSTRUCTIONS",
+      "repo/.claude/rules/scoped.md": "---\npaths:\n  - src/**\n---\nSCOPED-INSTRUCTIONS",
+      "repo/sub/CLAUDE.md": "BELOW-INSTRUCTIONS",
       "repo/CLAUDE.local.md": "LOCAL-INSTRUCTIONS",
       "CLAUDE.md": "ABOVE-INSTRUCTIONS",
       "elsewhere/outside.md": "OUTSIDE-INSTRUCTIONS",
@@ -824,14 +892,24 @@ describe("what a project brings", () => {
     for (const [file, text] of Object.entries(said)) {
       place.put(file, text);
     }
-    const reached = async (session: VendorSessionTraits) => {
-      const { sent } = await vendorTurn(place, session, {});
+    // Files of the two folders that the rule with `paths` and the CLAUDE.md below are about.
+    const calls = ["src/a.ts", "sub/b.ts"].map((file): ToolCall => {
+      place.put(`repo/${file}`, "export {};");
+      return { name: "Read", input: { file_path: join(place.cwd, file) } };
+    });
+    const reached = async (session: VendorSessionTraits, without?: typeof asClaudeDoes) => {
+      const { sent } = await vendorTurn(place, session, { calls, without });
       return Object.values(said).map((text) => /[A-Z]+-[A-Z]+/.exec(text)?.[0] as string).filter((word) => sent.includes(word));
     };
     const user = ["USER-INSTRUCTIONS", "USER-SKILL"];
-    expect(await reached(INTERACTIVE)).toEqual(["TOP-INSTRUCTIONS", "IMPORTED-INSTRUCTIONS", "FOLDER-INSTRUCTIONS", "RULE-INSTRUCTIONS", ...user]);
+    const own = ["TOP-INSTRUCTIONS", "IMPORTED-INSTRUCTIONS", "FOLDER-INSTRUCTIONS", "RULE-INSTRUCTIONS"];
+    expect(await reached(INTERACTIVE)).toEqual([...own, ...user]);
     expect(await reached(PHONE[1])).toEqual(user);
     expect(await reached(FIX)).toEqual(user);
+    expect(await reached(INTERACTIVE, asClaudeDoes)).toEqual(expect.arrayContaining(["SCOPED-INSTRUCTIONS", "BELOW-INSTRUCTIONS", "LOCAL-INSTRUCTIONS", "ABOVE-INSTRUCTIONS"]));
+    // An import from outside, where the user has allowed those of this folder in Claude Code itself.
+    place.put("home/.claude.json", { projects: { [place.cwd]: { hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: true } } });
+    expect(await reached(INTERACTIVE)).toEqual([...own, "OUTSIDE-INSTRUCTIONS", ...user]);
   });
 });
 
@@ -946,6 +1024,8 @@ const TOOLS: Record<string, string> = {
   // Writes the project's .claude/scheduled_tasks.json.
   CronCreate: ASKS,
   CronDelete: ASKS,
+  // Starts a turn that nobody sent, and with `<<loop.md>>` for its text gives the model that file of the project's.
+  ScheduleWakeup: ASKS,
   // Reaches the user's other sessions, whose rules can let a command run.
   SendMessage: ASKS,
   // Carry out of the computer what the model puts into an address or a search.
@@ -967,14 +1047,13 @@ const TOOLS: Record<string, string> = {
   Read: "only reads, and asks by itself outside the session's folder, unless a rule of the user's allows it",
   Glob: "only reads",
   Grep: "only reads",
-  Skill: "gives the model a text; what the text has it do asks, and shell text in it does not run",
+  Skill: "gives the model a text; what the text has it do asks, and shell text in it does not run. The one that reads a file is refused",
   ToolSearch: "says which tools there are",
   DeferredToolPlaceholder: "stands for the tools that ToolSearch finds, and does nothing",
   ListMcpResourcesTool: "says what the servers that already run list",
   RefreshMcpTools: "asks the servers that already run for their list again",
   ListAgents: "says which agents and sessions there are",
   TaskStop: "ends work of this session's",
-  ScheduleWakeup: "starts a later turn of this session, whose calls ask",
   CronList: "only lists",
   TaskCreate: "the model's list of what to do",
   TaskGet: "the model's list of what to do",
