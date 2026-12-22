@@ -77,6 +77,16 @@ public enum Words {
         case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
         }
     }
+
+    /// Why nothing more of a mixed session comes. It is asked for again until that has no point.
+    public static func ofReading(_ failure: MachineFailure, _ machine: String) -> String {
+        switch failure {
+        case .unreadable: "Could not read this transcript. Refresh to try again."
+        // It goes on by itself, but not before somebody signs in.
+        case .refused(_, "login_refused", _): of(failure, machine)
+        default: failure.isFinal ? "Session unavailable." : "Connection lost. Reconnecting\u{2026}"
+        }
+    }
 }
 
 extension Words {

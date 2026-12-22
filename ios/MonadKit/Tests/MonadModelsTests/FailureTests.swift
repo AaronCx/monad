@@ -21,6 +21,22 @@ import Testing
         #expect(Words.of(failure, "Studio") == words)
     }
 
+    /// A refused login comes back by itself, but not before somebody signs in, so the mixed session says that and not that the
+    /// line is bad.
+    @Test(arguments: [
+        (MachineFailure.unreachable("x"), "Connection lost. Reconnecting\u{2026}"), (.noMonadd, "Connection lost. Reconnecting\u{2026}"),
+        (.refused(status: 404, code: "http_404", message: "x"), "Connection lost. Reconnecting\u{2026}"),
+        (.refused(status: 404, code: "not_found", message: "x"), "Session unavailable."),
+        (.unreadable("x"), "Could not read this transcript. Refresh to try again."),
+        (
+            .refused(status: 403, code: "login_refused", message: "x"),
+            "Tailscale does not tell Studio who uses this phone. Sign in to Tailscale on this phone with your own account."
+        ),
+    ])
+    func aMixedSessionSaysWhyNothingComes(failure: MachineFailure, words: String) {
+        #expect(Words.ofReading(failure, "Studio") == words)
+    }
+
     /// The computer had these bytes before, or somebody else answered in its place.
     private nonisolated static let doubts = [(409, Between.refusal("request_repeated")), (404, Between.html), (401, "")]
 

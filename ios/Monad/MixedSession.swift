@@ -1,5 +1,6 @@
 import Foundation
 import MonadKit
+import MonadModels
 import SwiftUI
 
 struct MixedSession: View {
@@ -190,13 +191,7 @@ struct MixedSession: View {
                 guard readID == self.readID else { return }
                 current = failure == nil && !snapshot.catchingUp
                 if let failure {
-                    if failure == .unpaired {
-                        onUnpaired()
-                    } else if case .unreadable = failure {
-                        readNotice = "Could not read this transcript. Refresh to try again."
-                    } else {
-                        readNotice = failure.isFinal ? "Session unavailable." : "Connection lost. Reconnecting…"
-                    }
+                    if failure == .unpaired { onUnpaired() } else { readNotice = Words.ofReading(failure, Exact.shown(machine.name)) }
                     return
                 }
                 transcript = snapshot
