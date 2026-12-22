@@ -1078,16 +1078,17 @@ refused body, and none when it stayed (all measured by the phone's side).
 The answer has no `Connection: close`, because nobody knows yet how the body will end. A connection that is cut later is
 cut without a word. That costs nothing to who waits for an answer before he sends the next request. One that came in one
 piece with the refused request and its body does not run, because its answer would be lost. An answer that waited for the
-end could say it, but would be lost with that cut. Only what a revoked phone gets says it, `door_changed` too: its
+end could say it, but would be lost with that cut. What a revoked phone gets does say it, `door_changed` too: its
 connection is closed behind the body in any case, also when it was revoked while the rest of a body came. When the
 database cannot say whether it was, it counts as revoked here.
 
-So does the refusal of a body in chunks. Bun takes trailers behind the chunks for the next request and answers that with
-a 400 of its own, unsigned, which a proxy could hand to whoever asks next on that connection; and monadd cannot tell that
-trailers came. This costs the app nothing as far as is known. Measured: `URLSession` on macOS 27.2 names the length of
-every `httpBody`, over HTTP/1.1 (by the phone's side) and over HTTP/2, and the app sends no other body; `ReverseProxy` of
-Go 1.26 passes such a body on with its length, and only one without a length in chunks. Assumed: that an iPhone does the
-same, and that `tailscale serve` passes a body on as `ReverseProxy` does.
+The refusal of a body in chunks says it too, and its connection ends in the same way. Bun takes trailers behind the
+chunks for the next request and answers that with a 400 of its own, unsigned, which a proxy could hand to whoever asks
+next on that connection; and monadd cannot tell that trailers came. This costs the app nothing as far as is known.
+Measured: `URLSession` on macOS 27.2 names the length of every `httpBody`, over HTTP/1.1 (by the phone's side) and over
+HTTP/2, and the app sends no other body; `ReverseProxy` of Go 1.26 passes such a body on with its length, and only one
+without a length in chunks. Assumed: that an iPhone does the same, and that `tailscale serve` passes a body on as
+`ReverseProxy` does.
 
 monadd reads on for at most four connections of one device or pairing at a time, because somebody who kept one request
 can send it on as many as he likes. A fifth is cut with its answer. So it is in 1 to 4, and for the unsigned refusals of
@@ -1655,10 +1656,10 @@ line:
   seconds, and holds nothing of what it reads. It reads on for four connections with one kept request, and cuts a fifth
   with its answer.
 - Behind a refused body that has a length and came whole, the next request on the connection is answered, also when it
-  came in one piece with the end of the body. No byte of a body is taken for a request, and a request behind a body whose
-  connection ends with it does not run, also when both came in one piece. A revoked phone's connection ends there. One
-  that stayed ends with a later revocation that monadd hears of: its own, or one that a stream of the phone finds out. A
-  phone that sends on and reads none of its refusals loses it too.
+  came in one piece with the end of the body. No byte of a body is taken for a request, and a request behind a body
+  whose connection ends with it does not run, also when both came in one piece. A revoked phone's connection ends there.
+  One that stayed ends with a later revocation, when this monadd made it or a stream of the phone finds it out. A phone
+  that sends on and reads none of its refusals loses it too.
 - A device that is revoked while the body of its request still comes gets `device_revoked`, and nothing runs; a pairing
   that was cancelled then, with the next one open, gets `pairing_failed`.
 - A device that was revoked, and one with another login, that know an older door get `door_changed` first and then the
