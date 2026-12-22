@@ -168,11 +168,15 @@ export interface NativeSetup {
   wrong?: Wrong;
 }
 
+/** Behind a provider's name: an address, a path or a key, which no list may show. */
+const isNoModelName = (model: string) => /:\/\/|^(sk-|[/\\~]|[a-z]:[/\\])/i.test(model);
+
 /**
  * The native backends a phone may start a session with (decision record 0014): each model that providers.json
  * names, by an id without a base URL, so the requests go where the file says. A phone never names an address. A
  * session's own start says whether one can run: it needs a base URL or a key, here or in the environment. A name that
- * is none is only counted: somebody may have put a key there.
+ * is none is only counted: somebody may have put a key there. So is one that cannot run and looks like a key, an address
+ * or a path behind its provider. One that can run keeps its name, since some servers call a model by its file.
  */
 export function nativeSetup(env: Env): NativeSetup {
   const path = providersPath(env);
@@ -194,6 +198,9 @@ export function nativeSetup(env: Env): NativeSetup {
       buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
       return [{ id, model: spec.model }];
     } catch (error) {
+      if (isNoModelName(spec.model)) {
+        return [];
+      }
       const wrong = { hint: `monad cannot use this model as it is set up. ${look}`, detail: (error as Error).message };
       return [{ id, model: spec.model, wrong }];
     }

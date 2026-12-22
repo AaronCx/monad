@@ -133,6 +133,23 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     }
   });
 
+  test("a key, an address or a path behind a provider's name is only counted, unless a session can run on it", () => {
+    const paths = ["/Users/somebody/q.gguf", "C:\\models\\q.gguf", "d:/models/q.gguf", "~/q.gguf", "\\\\host\\q.gguf"];
+    const names = ["openai/sk-proj-made-up", "anthropic/SK-ant-made-up", ...["http://192.0.2.9:8080/v1", ...paths].map((name) => `openai-compatible/${name}`)];
+    const models = Object.fromEntries([...names, "openai/gpt-x", "openai-compatible/risk-7b"].map((name) => [name, {}]));
+    write({ models });
+    const setup = nativeSetup(env);
+    expect(setup.models.map(({ id }) => id)).toEqual(["native:openai/gpt-x", "native:openai-compatible/risk-7b"]);
+    expect(setup.wrong?.detail).toStartWith(`${names.length} of the names under "models" in ${file()} cannot be used.`);
+    for (const name of names) {
+      expect(JSON.stringify(setup)).not.toContain(JSON.stringify(name.slice(name.indexOf("/") + 1)).slice(1, -1));
+    }
+
+    // Some servers call a model by its file.
+    write({ providers: { "openai-compatible": { baseURL: "http://127.0.0.1:8080/v1" } }, models: { "openai-compatible//Users/somebody/q.gguf": {} } });
+    expect(usable(nativeSetup(env))).toEqual(["native:openai-compatible//Users/somebody/q.gguf"]);
+  });
+
   test("a server on another computer is not one that monad looks for", () => {
     for (const baseURL of ["https://models.example/v1", "http://192.0.2.1:8080/v1"]) {
       write({ providers: { "openai-compatible": { baseURL } }, models: { "openai-compatible/qwen": {} } });
