@@ -450,9 +450,7 @@ extension PairingParts {
                 #expect(ProofLink(text.replacing(field, with: value)) == nil, "\(value)")
             }
         }
-        // Whether a phone may take it is another question than whether it can be read.
-        let test = try #require(ProofLink(text.replacing(link.address, with: "https://monad-test.example:7443")))
-        #expect(!test.isInTailnet && test.host == "monad-test.example")
+        #expect(ProofLink(text, takesTestAddress: false) == link)
     }
 
     private func wrongLink(_ example: Example) throws {
@@ -970,6 +968,24 @@ extension StreamSealer {
         #expect(ProofLink("") == nil && ProofLink(ProofLink.prefix) == nil && ProofLink(ProofLink.prefix + "&&&&&") == nil)
         // The link of today and this one are not taken for each other.
         #expect(PairingLink(text) == nil && ProofLink(PairingLinkTests.good) == nil)
+    }
+
+    /// Whoever changes a link needs no more than some server on the internet otherwise. The tests are a Debug build, so they ask for
+    /// the answer of a Release build.
+    @Test func onlyADebugBuildTakesALinkOutOfTheTailnet() throws {
+        let text = try Examples.list("links")[0].text("link")
+        let address = try #require(ProofLink(text)).address
+        func isTaken(_ other: String, inDebug: Bool) -> Bool { ProofLink(text.replacing(address, with: other), takesTestAddress: inDebug) != nil }
+        for host in ["monad-test.example", "evil.example", "a.com", "ts.net", "ats.net", "a.ts.net.example"] {
+            #expect(!isTaken("https://\(host):7443", inDebug: false) && isTaken("https://\(host):7443", inDebug: true), "\(host)")
+        }
+        let addresses = try #require(Examples.all["tailnetAddresses"])
+        for right in try #require(addresses["right"]?.array) { #expect(try isTaken(#require(right.string), inDebug: false)) }
+        for wrong in try #require(addresses["wrong"]?.array) { #expect(try !isTaken(#require(wrong["value"]?.string), inDebug: false), "\(wrong)") }
+
+        // This is a Debug build, and says what it took.
+        let test = try #require(ProofLink(text.replacing(address, with: "https://monad-test.example:7443")))
+        #expect(!test.isInTailnet && test.host == "monad-test.example")
     }
 
     @Test func aComputerMakesNoLinkThatIsNotRead() throws {

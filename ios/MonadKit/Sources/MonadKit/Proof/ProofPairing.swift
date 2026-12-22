@@ -18,13 +18,24 @@ public struct ProofLink: Hashable, Sendable {
     /// Bodies are sealed to it.
     let agreeKey: String
 
-    /// Nil unless `text` is the one spelling of a link, to the byte. White space that came with a paste is for the caller.
+    /// Nil unless `text` is the one spelling of a link, to the byte, and its computer one that this app may ask: only a Debug build
+    /// takes one outside the tailnet, for a test's monadd. White space that came with a paste is for the caller.
     public init?(_ text: String) {
+        #if DEBUG
+        self.init(text, takesTestAddress: true)
+        #else
+        self.init(text, takesTestAddress: false)
+        #endif
+    }
+
+    /// With `takesTestAddress` it says what a link names, and not that anybody may ask there.
+    init?(_ text: String, takesTestAddress: Bool) {
         guard text.utf8.starts(with: Self.prefix.utf8) else { return nil }
         let parts = text.utf8.dropFirst(Self.prefix.utf8.count).split(separator: UInt8(ascii: "&"), omittingEmptySubsequences: false)
         guard parts.count == Self.names.count, zip(parts, Self.names).allSatisfy({ $0.starts(with: $1.utf8) }) else { return nil }
         let values = parts.map { String(decoding: $0.dropFirst(2), as: UTF8.self) }
-        guard ProofForm.isAddress(values[0]), ProofForm.isId(values[1]), ProofForm.isBytes(values[2], 32), ProofForm.isId(values[3]),
+        guard ProofForm.isTailnetAddress(values[0]) || takesTestAddress && ProofForm.isAddress(values[0]),
+            ProofForm.isId(values[1]), ProofForm.isBytes(values[2], 32), ProofForm.isId(values[3]),
             let signKey = ProofForm.expandedKey(values[4]), let agreeKey = ProofForm.expandedKey(values[5]), signKey != agreeKey
         else { return nil }
         (address, pairingId, secret, machineId) = (values[0], values[1], values[2], values[3])
@@ -35,7 +46,7 @@ public struct ProofLink: Hashable, Sendable {
     /// Whom the person pairs with, for the screen.
     public var host: String { ProofForm.host(of: address) ?? "" }
 
-    /// Whether only Tailscale can have given out its name. Only a Debug build takes a link where this is false, for a test's monadd.
+    /// Whether only Tailscale can have given out its name. A link that was changed on its way could name any server otherwise.
     public var isInTailnet: Bool { ProofForm.isTailnetAddress(address) }
 }
 
