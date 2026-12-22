@@ -115,6 +115,13 @@ export class ProjectRulesError extends Error {
   }
 }
 
+/** A phone's message whose folder is not one that the phone may write in any more, once the vendor for it has started. */
+class FolderChangedError extends Error {
+  constructor() {
+    super("While the agent started, the folder changed or was taken off the list, so the message was not sent. It waits: once the folder is back, send a message, and both are sent.");
+  }
+}
+
 /** What a backend said it offers: its models, each with its efforts where they are known. */
 export interface BackendOffer {
   models: Array<{ id: string; name: string; description?: string; efforts?: string[] }>;
@@ -138,7 +145,7 @@ export interface SubmittedPrompt {
 }
 
 /**
- * What the daemon says of a waiting message about to start (SessionManager.gateQueue): it starts; the queue holds
+ * What the daemon says of a message about to go to the vendor (SessionManager.gateQueue): it starts; the queue holds
  * (until a person sends or takes back something); or it is taken back and never runs (its device was revoked).
  */
 export type QueueVerdict = "start" | "hold" | "withdraw";
@@ -560,7 +567,7 @@ export class SessionManager {
   private readonly toPublish: EventRecord[] = [];
   private publishing = false;
   /** The daemon's judgment of a waiting message as it starts (gateQueue). */
-  private queueGate?: (record: SessionRecord, entry: QueueEntry) => QueueVerdict;
+  private queueGate?: (record: SessionRecord, message: SubmittedPrompt) => QueueVerdict;
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
@@ -1333,9 +1340,10 @@ export class SessionManager {
   /**
    * How the daemon judges a waiting message as it starts, besides the engine's own rule (a message that was not
    * signed never starts where messages are signed): whether the phone may still write there, and whether
-   * its device is still paired. A gate that throws holds the queue.
+   * its device is still paired. Asked again for every message of a phone's once a vendor was started for it, whose
+   * process stands in the folder as it was then. A gate that throws holds the queue.
    */
-  gateQueue(gate: (record: SessionRecord, entry: QueueEntry) => QueueVerdict): void {
+  gateQueue(gate: (record: SessionRecord, message: SubmittedPrompt) => QueueVerdict): void {
     this.queueGate = gate;
   }
 
@@ -1402,6 +1410,7 @@ export class SessionManager {
     options?: TurnOptions,
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
+    const [record, before, message] = [this.mustGet(id), session.backend, options?.message];
     try {
       let backend = await this.ensureBackend(session, runsOn);
       if (backend.needsReopenFor?.(this.mustGet(id).mode)) {
@@ -1411,10 +1420,14 @@ export class SessionManager {
       backend.useOptions?.(runsOn);
       // A cancel while the backend started found nothing to cancel there: the message must not go out after it, nor
       // after a close, which another monadd can have made too.
+      const isOver = session.cancelled || this.store.get(id)?.status === "closed";
+      const verdict = isOver ? "withdraw" : message && backend !== before ? this.judge(record, message) : "start";
+      if (verdict === "hold") {
+        await this.dropBackend(id); // The next message needs one that starts in the folder as it is then.
+        throw new FolderChangedError();
+      }
       const response: PromptResponse =
-        session.cancelled || this.store.get(id)?.status === "closed"
-          ? { stopReason: "cancelled" }
-          : await backend.prompt(forVendor(params));
+        verdict === "withdraw" ? { stopReason: "cancelled" } : await backend.prompt(forVendor(params));
       if (this.replaced(session)) {
         return response;
       }
@@ -1428,14 +1441,18 @@ export class SessionManager {
         throw error;
       }
       if (
-        error instanceof SessionOptionError &&
-        options?.message !== undefined &&
+        (error instanceof SessionOptionError || error instanceof FolderChangedError) &&
+        message !== undefined &&
         !session.cancelled &&
         this.live.get(id) === session &&
         !this.closing.has(id) &&
         !this.takenOver(id)
       ) {
-        ended = this.putBack(id, session, options.message, runsOn, error) ? "ok" : "failed";
+        if (error instanceof FolderChangedError) {
+          this.putBack(id, message, { message: error.message }, true);
+        } else {
+          ended = this.waitForOption(id, session, message, runsOn, error) ? "ok" : "failed";
+        }
       } else {
         this.appendAndPublish(id, "error", {
           message: error instanceof Error ? error.message : String(error),
@@ -1453,7 +1470,7 @@ export class SessionManager {
    * front of the queue, until a person chooses another one (setOptions). True when somebody did while the vendor
    * started: then it goes on at once.
    */
-  private putBack(id: SessionId, session: LiveSession, message: SubmittedPrompt, refused: RunOptions, error: SessionOptionError): boolean {
+  private waitForOption(id: SessionId, session: LiveSession, message: SubmittedPrompt, refused: RunOptions, error: SessionOptionError): boolean {
     const record = this.mustGet(id);
     const choiceSends = this.decides(record, false);
     const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), refused);
@@ -1468,15 +1485,20 @@ export class SessionManager {
       promptId: message.promptId,
       ...(goesOn ? {} : { waits: choiceSends ? "choice" : "message" }),
     };
-    this.appendAndPublish(id, "error", payload, () => {
+    this.putBack(id, message, payload, !goesOn);
+    session.optionRefused = !goesOn;
+    return goesOn;
+  }
+
+  /** A message that the vendor did not get goes back to the front of the queue, in one step with the error that says why. */
+  private putBack(id: SessionId, message: SubmittedPrompt, why: ErrorPayload, held: boolean): void {
+    this.appendAndPublish(id, "error", why, () => {
       this.store.writing.requeue(id, message);
-      if (!goesOn) {
+      if (held) {
         this.store.writing.setHeld(id, true);
       }
     });
-    session.optionRefused = !goesOn;
     this.changed({ sessionId: id, kind: "queue" });
-    return goesOn;
   }
 
   /**
@@ -1625,12 +1647,12 @@ export class SessionManager {
     return true;
   }
 
-  /** The daemon's verdict on a waiting message; a gate that fails holds the queue. */
-  private judge(record: SessionRecord, entry: QueueEntry): QueueVerdict {
+  /** The daemon's verdict on a message; a gate that fails holds the queue. */
+  private judge(record: SessionRecord, message: SubmittedPrompt): QueueVerdict {
     try {
-      return this.queueGate?.(record, entry) ?? "start";
+      return this.queueGate?.(record, message) ?? "start";
     } catch (error) {
-      console.error(`monadd: judging a waiting message of session ${record.id} failed: ${errorMessage(error)}`);
+      console.error(`monadd: judging a message of session ${record.id} failed: ${errorMessage(error)}`);
       return "hold";
     }
   }

@@ -551,7 +551,10 @@ never starts where messages are signed (it may have waited while the session was
 folder where the phone may no longer write does not start either (`Projects.writable`, asked then). Either holds
 the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for the person,
 who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered again and sends
-something. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
+something. The folder is looked at once more where the vendor had to start for a phone's message, after the idle end say,
+or was opened again for it, because that process stands in the folder as it was then. Where the phone may not write there
+any more the message is not sent: that process ends, an error event says why, and the message goes back to the front of the
+queue, which is held. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
 and one that still comes up at its turn is taken back then: the machine stream says each as a change of the queue,
 and a repeat of its id answers `withdrawn`.
 
@@ -2041,7 +2044,8 @@ solve" there.
   looks like a Latin one stays what it is. The start's approval names the folder with the one above it.
 - **A folder that is exchanged at the right moment.** Between monadd's last look and the start of the agent's process a
   program of the same user can put another one in its place, and a process has started there. The message is not sent when
-  the other one is still there as monadd looks again. When the first one is back by then, the message goes to that process:
+  the other one is still there as monadd looks again, which it does after every start of the agent, for the first message
+  and for a later one ("The queue"). When the first one is back by then, the message goes to that process:
   no agent says which folder it is in. The same holds for a registered folder.
 - **A folder whose content is in iCloud only** can hold monadd up while the system fetches it (not tried).
 - **A paired phone reads everything** (milestone 3a): every session whole, what was said, every command with its output,
@@ -2225,7 +2229,7 @@ solve" there.
   folder and another disk, what a level shows, what cannot be picked, the id that a folder keeps, which sessions a pick
   opens, the last picks, one look for a list), `apps/daemon/test/app-folders.test.ts` (through the listener in process:
   nothing before an area is named, two dozen names that are not there for the list nor for a start, a start in a folder
-  that becomes a link meanwhile, an area taken away and named again, a session moved to fix mode, signed messages in a
+  that becomes a link meanwhile, a folder that changes while the agent starts for a later message, an area taken away and named again, a session moved to fix mode, signed messages in a
   folder that is no repository, 5,200 folders; and with a real monadd, the fake agent and a fake model server: no checks
   tool, and what monad's own loop asks there), `packages/protocol/test/app-writing.test.ts` (the shapes, and
   `packages/protocol/src/folder-examples.json` for the app's tests), `apps/cli/test/project.test.ts` (`--area` against a

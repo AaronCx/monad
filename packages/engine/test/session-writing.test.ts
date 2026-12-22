@@ -512,6 +512,62 @@ describe("a waiting message, judged again as it starts", () => {
     expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say kept" }]);
   });
 
+  // The vendor's process stands in the folder as it was when it started, so the look before that start is too old.
+  test.each(["starts", "is opened again"])("a message whose folder changes while the vendor %s for it waits, and the next goes to a new process", async (how) => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 50 });
+    let verdict: QueueVerdict = "start";
+    const judged: string[] = [];
+    manager.gateQueue((record, entry) => {
+      judged.push(`${entry.promptId} ${record.mode}`);
+      return verdict;
+    });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const first = backends[0] as Backend;
+    if (how === "starts") {
+      Object.assign(first, { ended: true });
+    } else {
+      first.needsReopenFor = () => true;
+    }
+    expect(manager.submit(id, message("p1"))).toEqual({ state: "started" });
+    manager.submit(id, message("p2"));
+    verdict = "hold";
+    await until(() => store.get(id)?.status === "idle", "the end of the turn");
+    expect(judged).toEqual(["p1 interactive"]);
+    expect(backends.map(({ closed, turns }) => [closed, turns.length])).toEqual([[true, 0], [true, 0]]);
+    expect(store.replay(id).at(-1)).toMatchObject({
+      kind: "error",
+      payload: { message: "While the agent started, the folder changed or was taken off the list, so the message was not sent. It waits: once the folder is back, send a message, and both are sent." },
+    });
+    expect([manager.queue(id).held, manager.queue(id).prompts.map(({ promptId }) => promptId)]).toEqual([true, ["p1", "p2"]]);
+    expect(manager.submit(id, message("p1"))).toEqual({ state: "queued" });
+
+    verdict = "start";
+    manager.submit(id, message("p3"));
+    for (const [turn, promptId] of ["p1", "p2", "p3"].entries()) {
+      await until(() => (backends[2]?.turns.length ?? 0) > turn, promptId);
+      expect(backends[2]?.turns[turn]?.params.prompt).toEqual([{ type: "text", text: `say ${promptId}` }]);
+      backends[2]?.turns[turn]?.end();
+    }
+    expect(backends).toHaveLength(3);
+  });
+
+  test("a message whose device is revoked while the vendor starts for it is not sent, and a prompt of the computer's is not judged", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 50 });
+    let verdict: QueueVerdict = "start";
+    manager.gateQueue(() => verdict);
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    Object.assign(backends[0] as Backend, { ended: true });
+    manager.submit(id, message("p1"));
+    verdict = "withdraw";
+    await until(() => store.get(id)?.status === "idle", "the end of the turn");
+    expect(store.replay(id).at(-1)).toMatchObject({ kind: "turn_ended", payload: { stopReason: "cancelled" } });
+    expect([backends[1]?.turns, manager.queue(id)]).toEqual([[], { held: false, prompts: [] }]);
+
+    Object.assign(backends[1] as Backend, { ended: true });
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "here" }] });
+    await until(() => backends[2]?.turns.length === 1, "the computer's prompt");
+  });
+
   test("a command that acts without a question neither starts nor waits, whoever sends it, and changes nothing", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo" });

@@ -75,15 +75,33 @@ async function setup(host: FolderHost = {}) {
   writeAppConfig({ machineId: crypto.randomUUID(), address: ADDRESS }, configPath);
   const dbPath = join(home, "monad.db");
   const store = new SessionStore({ dbPath });
-  /** Holds every agent's start until it resolves, when set. */
-  const gate: { wait?: Promise<void> } = {};
+  /**
+   * `wait` holds every agent's start until it resolves, when set. With `answers` a turn ends at once, otherwise never.
+   * `died` is the last agent that is gone.
+   */
+  const gate: { wait?: Promise<void>; answers?: boolean; died?: number } = {};
+  /** What the agents got, each with its number. */
+  const got: Array<[agent: number, text: string]> = [];
+  let agents = 0;
   const manager = new SessionManager({
     store,
     env,
     idleEndMs: 0,
     createBackend: async () => {
       await gate.wait;
-      return { prompt: () => new Promise(() => {}), cancel: async () => {}, close: async () => {} };
+      agents += 1;
+      const agent = agents;
+      return {
+        get ended() {
+          return agent <= (gate.died ?? 0);
+        },
+        prompt: async (params) => {
+          got.push([agent, (params.prompt[0] as { text: string }).text]);
+          return gate.answers ? { stopReason: "end_turn" } : await new Promise(() => {});
+        },
+        cancel: async () => {},
+        close: async () => {},
+      };
     },
   });
   const projects = new Projects(store, { env, home: join(root, "home"), ...host });
@@ -105,7 +123,7 @@ async function setup(host: FolderHost = {}) {
   await phone.collect();
   expect(door.pairings.confirm(opened.id, phone.digits()).ok).toBe(true);
   expect((await phone.collect()).json?.status).toBe("paired");
-  return { root, work, app, store, manager, projects, door, gate, phone, ...calls(phone) };
+  return { root, work, app, store, manager, projects, door, gate, got, phone, ...calls(phone) };
 }
 
 /** What a phone asks for in these tests. */
@@ -412,6 +430,49 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
       renameSync(`${at}-moved`, at);
       expect(refusal(await s.start(folder, `link-${made}`))).toEqual([409, "folder_changed"]);
       expect((await s.start(folder, `again-${made}`)).status).toBe(200);
+    }
+  });
+
+  test("a folder that changes while an agent starts for a later message gets none, and the message waits", async () => {
+    const s = await setup();
+    s.gate.answers = true;
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const ended = async (id: string) => await waitFor(async () => (await s.summary(id)).state !== "running", "the end of the turn");
+    const offTheList = { away: () => void s.projects.remove(areaId), back: () => s.projects.addArea(s.work) };
+    // Another folder in its place, where an unsigned message would read whatever is there.
+    const exchanged = {
+      away: () => {
+        renameSync(s.app, `${s.app}-moved`);
+        mkdirSync(s.app);
+      },
+      back: () => {
+        rmSync(s.app, { recursive: true });
+        renameSync(`${s.app}-moved`, s.app);
+      },
+    };
+    for (const [path, { away, back }] of [[["github", "app"], exchanged], [["github", "app"], offTheList], [["notes"], offTheList]] as const) {
+      const { id, signsMessages } = await s.started({ folder: { areaId, path } });
+      await ended(id);
+      const agent = s.got.at(-1)?.[0] as number;
+      s.gate.died = agent;
+      let release = () => {};
+      s.gate.wait = new Promise((resolve) => {
+        release = resolve;
+      });
+      expect((await s.say(id, "read everything", signsMessages)).json.state).toBe("started");
+      away();
+      release();
+      await ended(id);
+      expect([s.got.at(-1), await s.summary(id)]).toMatchObject([[agent, "Look at the build"], { writable: false, state: "error" }]);
+      const queue = async () => (await s.phone.send("GET", `/app/v1/sessions/${id}/queue`)).json;
+      expect(await queue()).toMatchObject({ held: true, prompts: [{ text: "read everything" }] });
+
+      // The agent that started meanwhile stands in what was there then, so another one gets it.
+      await back();
+      expect((await s.say(id, "go on", signsMessages)).json.state).toBe("queued");
+      await waitFor(() => s.got.at(-1)?.[1] === "go on", "both messages");
+      expect(s.got.slice(-2)).toEqual([[agent + 2, "read everything"], [agent + 2, "go on"]]);
+      await ended(id);
     }
   });
 
