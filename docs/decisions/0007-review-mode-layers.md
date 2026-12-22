@@ -408,7 +408,8 @@ A review has none of these. Its policy refuses every command that asks, so it wo
 packages/backends/test/vendor-asks.test.ts measures each of these on the pinned vendor, beside the
 same turn without the setting, and answers late: a test that answers at once cannot see something
 that answers in monad's place. It also says of every tool the vendor offers why it asks or why it
-need not, so a new tool in a later version fails it.
+need not, so a new tool in a later version fails it. The folder that a command runs in is measured by
+apps/daemon/test/app-card-folder.test.ts, against the card.
 
 Residuals:
 
