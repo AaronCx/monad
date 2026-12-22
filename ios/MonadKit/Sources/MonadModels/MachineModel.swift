@@ -616,8 +616,9 @@ public final class MachineModel: Identifiable {
                 notice = end
                 return nil
             } else if isRetry, !isRead {
-                // Only a new list says that the question still waits, and so that no earlier try counted.
-                words = "\(Self.sentence(words)) \(notThisTry)"
+                // Only a new list says that the question still waits, and so that no earlier try counted. Why this one was turned
+                // away is left out: "answer once more" is wrong then, and with very large letters the card needs the room.
+                words = notThisTry
             } else { words = unsent(words) }
             notice = "\(item.session): \(words)"
             if pending(item) { return words }

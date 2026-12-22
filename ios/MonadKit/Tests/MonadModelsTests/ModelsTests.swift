@@ -1256,7 +1256,7 @@ private struct SlowKey: DeviceKey {
         case .restarted: await between.next(path, .says(410, Between.refusal("question_gone")))
         }
         _ = await machine.answer(question, yes: false, note: "use the other folder")
-        #expect(app.notice == (meanwhile == .listDoesNotCome ? "\(Self.tooLate) \(Self.notThisNote)" : "\(Self.gone) Your note may not have arrived."))
+        #expect(app.notice == (meanwhile == .listDoesNotCome ? "Tidy up: \(Self.notThisNote)" : "\(Self.gone) Your note may not have arrived."))
         #expect(await between.count(path) == (meanwhile == .readAnew ? 1 : 2))
         await app.end()
     }
