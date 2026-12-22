@@ -706,7 +706,12 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             (#"t\u{435}st"#, #"t\u{5C}u{435}st"#),
             // Of these only a part can be taken for something else.
             ("\u{436}\u{4C0}", "\u{436}\\u{4C0}"), ("\u{628}\u{6CC}\u{62A}", "\u{202D}\u{628}\\u{6CC}\u{62A}\u{202C}"),
-            ("\u{645}\u{644}\u{641}\u{660}", "\u{202D}\u{645}\u{644}\u{641}\\u{660}\u{202C}"), ("\u{30B5}\u{30FC}.txt", "\u{30B5}\\u{30FC}.txt"),
+            ("\u{645}\u{644}\u{641}\u{660}", "\u{202D}\u{645}\u{644}\u{641}\\u{660}\u{202C}"),
+            // A letter of katakana like a dash, an x or a slash, beside a Latin letter or a digit, or where it could be the sign.
+            ("\u{30B5}\u{30FC}v2", "\u{30B5}\\u{30FC}v2"), ("\u{30A2}\u{30CB}\u{30E1}2", "\u{30A2}\u{30CB}\\u{30E1}2"), ("my\u{30E1}\u{30E2}", "my\\u{30E1}\u{30E2}"),
+            ("~\u{30CE}\u{30DB}", "~\\u{30CE}\u{30DB}"), ("\u{30DB}\u{30CE}.x", "\u{30DB}\\u{30CE}.x"), ("a/\u{30FC}\u{30C9}", "a/\\u{30FC}\u{30C9}"),
+            // A Chinese one like a dash at the end of a name.
+            ("\u{7B2C}\u{4E00}.txt", "\u{7B2C}\\u{4E00}.txt"),
             ("\u{E1}\u{43E}\u{436}", "\u{E1}\\u{43E}\\u{436}"), ("\u{915}\u{301}\u{916}", "\u{915}\\u{301}\u{916}"),
             ("\u{6771}\u{43E}\u{436}", "\u{6771}\\u{43E}\\u{436}"), ("\u{915}\u{916}\u{967}\u{93F}", "\u{915}\u{916}\\u{967}\\u{93F}"),
             // The first letter would be drawn with the mark that is after the second one.
@@ -748,6 +753,9 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         "\u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{444}\u{430}\u{439}\u{43B}.txt", "\u{3BB}\u{3CC}\u{3B3}\u{3BF}\u{3C2}", "\u{10D3}\u{10D0}",
         "\u{4E00}\u{30F6}\u{6708} \u{5165}\u{53E3}\u{3078} \u{4E8C}\u{3007}\u{4E8C}\u{516D}\u{5E74} \u{30AB}\u{30FC}\u{30C9}",
         "\u{30B5}\u{30FC}\u{30D0}\u{30FC}\u{3078} \u{30CE}\u{30FC}\u{30C8} \u{30E1}\u{30E2} \u{3082}\u{3046}\u{4E00}\u{3064}",
+        // Files with everyday names: memo, note, server, error, anime and list.
+        "~/\u{30E1}\u{30E2}.txt", "~/\u{30CE}\u{30FC}\u{30C8}.txt", "\u{30B5}\u{30FC}\u{30D0}\u{30FC}.md", "\"\u{30A8}\u{30E9}\u{30FC}.log\"",
+        "'\u{30E1}\u{30E2}'", "\u{30A2}\u{30CB}\u{30E1}/1.mp4", "~/\u{4E00}\u{89A7}.txt",
         "\u{6771}\u{4EAC}tokyo", "\u{D55C}\u{AE00}.txt", "\u{30C7}\u{30FC}\u{30BF} \u{30B5}\u{30FC}\u{30D0}\u{30FC} x", "\u{7B2C}\u{4E00}\u{7AE0}", "\u{4EBA}\u{3005}",
         "\u{300C}\u{6771}\u{300D}\u{3001}\u{3002}\u{300E}\u{300F}\u{3010}\u{3011}\u{300A}\u{300B}", "ok \u{1F600} \u{1F44D}\u{1F3FD}",
         "\u{915}\u{94D}\u{937}\u{93F}", "\u{E17}\u{E35}\u{E48}\u{E19}",

@@ -32,6 +32,8 @@ public enum Exact {
             }
             let isApart = scalar == " " || scalar == "\n" || eastAsianSigns.contains(scalar)
             endWord(isTouchedAfter: !isApart)
+            // Behind a slash a name begins, as behind a blank.
+            if scalar == "/" { isTouched = false }
             let stays = isApart || ("!"..."~").contains(scalar) || isPicture(scalar)
             if stays { out.append(scalar) } else { out.append(contentsOf: escape(scalar)) }
         }
@@ -239,12 +241,15 @@ public enum Exact {
         while index < word.count {
             // East Asian letters stand beside Latin ones. Those that are like a sign stay among others, and beside nothing else.
             let run = word[index...].prefix { alphabet($0) == .eastAsian }
-            let isTouched = (index > 0 || isTouched.0, run.endIndex < word.count || isTouched.1)
             let isOnlySigns = run.allSatisfy(likeSigns.contains)
             for (place, scalar) in zip(run.indices, run) {
-                let isTouched = place == run.startIndex && isTouched.0 || place == run.endIndex - 1 && isTouched.1
-                let isSign = likeSigns.contains(scalar) && (isOnlySigns || isTouched)
                 let (before, next) = (place > run.startIndex ? run[place - 1] : nil, place + 1 < run.endIndex ? run[place + 1] : nil)
+                // A dash, two lines or an x beside another letter of katakana are a part of the word, whatever sign is on the other
+                // side. A stroke like a slash is not: with a sign before it a path would begin there.
+                let isOfWord = isKatakana(scalar) && scalar != "\u{30CE}" && (isKatakana(before) || isKatakana(next))
+                let isTouched = before == nil && (index > 0 || isTouched.0 && !isOfWord)
+                    || next == nil && (run.endIndex < word.count || isTouched.1 && !isOfWord)
+                let isSign = likeSigns.contains(scalar) && (isOnlySigns || isTouched)
                 if isSign || isTwin(scalar, between: before, and: next) { out.append(contentsOf: escape(scalar)) } else { out.append(scalar) }
             }
             index = run.endIndex
@@ -300,8 +305,6 @@ public enum Exact {
     /// the other one does not stay there. A Chinese one stays only where nothing beside it is katakana or drawn like it: else a
     /// whole word of them would read as another.
     private static func isTwin(_ scalar: Unicode.Scalar, between before: Unicode.Scalar?, and next: Unicode.Scalar?) -> Bool {
-        /// Not the small ka and ke, which stand among Chinese ones: in the word for one month.
-        func isKatakana(_ letter: Unicode.Scalar?) -> Bool { letter.map { (0x30A1...0x30F4).contains($0.value) || $0 == "\u{30FC}" } ?? false }
         func looksIt(_ letter: Unicode.Scalar?) -> Bool { isKatakana(letter) || letter.map(likeKatakana.contains) ?? false }
         return switch scalar.value {
         // He, be and pe: the one of hiragana often stands behind a word of katakana.
@@ -316,6 +319,11 @@ public enum Exact {
         case _ where likeChinese.contains(scalar): !looksIt(before) && !looksIt(next)
         default: false
         }
+    }
+
+    /// Without the small ka and ke, which stand among Chinese ones: in the word for one month.
+    private static func isKatakana(_ letter: Unicode.Scalar?) -> Bool {
+        letter.map { (0x30A1...0x30F4).contains($0.value) || $0 == "\u{30FC}" } ?? false
     }
 
     /// Whether nobody can take the word for a Latin one, or for signs.

@@ -79,13 +79,18 @@ Everything else that can be taken for another character is written the same way.
 signs outside ASCII such as long dashes and curly quotes, letters of another alphabet in a word
 that could be a Latin one, digits of other scripts, and an accent that is stored apart from its
 letter. Letters with their usual accents stay as they are, as do words that can only be of another
-alphabet, East Asian text and emoji. In Thai and the scripts of India one word can be stored in several
-ways that look the same, for example with a tone before its vowel or after it: at most one of them stays,
-so now and then a sign of a correct word is written out too. In Japanese the he, be, pe and ri of hiragana
-look like those of katakana, and ten Chinese characters, like those for one, two, power and mouth, like other
-letters of it: what does not fit the letters beside it is written out. Such a character that stands right
-beside a word of katakana is, also where it belongs there. So is every wide comma. The short list of what
-stays is in `Render/Exact.swift`.
+alphabet, East Asian text and emoji. The short list of what stays is in `Render/Exact.swift`.
+
+So some usual names are hard to read there. A Thai or Russian word with a digit or a Latin letter right
+beside it is written out whole. An East Asian letter that is like a dash, a slash or an x is written out where
+it is the first or the last of a word and touches a digit, a Latin letter or a sign. Behind a slash it stays,
+and in a word of katakana most of them stay beside any sign. Every wide comma is written out.
+
+In Thai and the scripts of India one word can be stored in several ways that look the same, for example with
+a tone before its vowel or after it: at most one of them stays, so now and then a sign of a correct word is
+written out too. In Japanese the he, be, pe and ri of hiragana look like those of katakana, and ten Chinese
+characters, like those for one, two, power and mouth, look like other letters of it. What does not fit the
+letters beside it is written out, and a Chinese one right beside a word of katakana also where it belongs there.
 
 What stays can still be alike. Some Latin letters differ only in a small mark, like a dot or a comma below
 them. For somebody who does not read the script, some Chinese characters and some Korean syllables differ
