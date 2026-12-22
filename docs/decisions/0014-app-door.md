@@ -285,7 +285,8 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same computer), so
   nothing waits for that.
 - A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
-  seconds, and from there on all is as above.
+  seconds, and from there on all is as above. A phone without an open stream keeps the connections it has: nothing tells
+  monadd of that revocation. It gets only refusals on them, and one ends behind the first body that is refused on it.
 - A device holds at most 2 machine streams and 4 streams of sessions' logs (milestone 3a); one more is
   refused with 429 `too_many_streams`, and the open ones stay. In milestone 2 a fifth stream ended the oldest;
   the refusal keeps a flood of new streams from pushing out the ones a phone reads, and a phone that left
@@ -1653,10 +1654,11 @@ line:
 - A phone that still sends 2 MiB gets every refusal of steps 5 to 9 whole. monadd stops reading at the limit and at 30
   seconds, and holds nothing of what it reads. It reads on for four connections with one kept request, and cuts a fifth
   with its answer.
-- Behind a refused body that has a length and came whole, the next request on the connection is answered, also when it came in one piece
-  with the end of the body. No byte of a body is taken for a request, and a request behind a body whose connection ends
-  with it does not run, also when both came in one piece. A revoked phone's connection ends there,
-  and one that stayed ends with a later revocation. A phone that sends on and reads none of its refusals loses it too.
+- Behind a refused body that has a length and came whole, the next request on the connection is answered, also when it
+  came in one piece with the end of the body. No byte of a body is taken for a request, and a request behind a body whose
+  connection ends with it does not run, also when both came in one piece. A revoked phone's connection ends there. One
+  that stayed ends with a later revocation that monadd hears of: its own, or one that a stream of the phone finds out. A
+  phone that sends on and reads none of its refusals loses it too.
 - A device that is revoked while the body of its request still comes gets `device_revoked`, and nothing runs; a pairing
   that was cancelled then, with the next one open, gets `pairing_failed`.
 - A device that was revoked, and one with another login, that know an older door get `door_changed` first and then the
