@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path, { join } from "node:path";
 import type { FolderRef, SessionRecord } from "@aaroncx/protocol";
@@ -587,6 +587,19 @@ describe("a folder's state, its own copy and gc", () => {
       }
       expect(existsSync(mark)).toBe(true);
     }
+  });
+
+  test("a repository with a submodule is copied, without it, also where git is told to go into each", async () => {
+    const { root, env } = setup();
+    const folder = repo(join(root, "work", "app"));
+    writeFileSync(join(folder, ".gitmodules"), '[submodule "sub"]\n\tpath = sub\n\turl = ../sub\n');
+    git(folder, "add", ".gitmodules");
+    git(folder, "update-index", "--add", "--cacheinfo", `160000,${git(folder, "rev-parse", "HEAD").trim()},sub`);
+    git(folder, "commit", "-q", "-m", "a submodule");
+    git(folder, "config", "submodule.sub.url", "../sub");
+    git(folder, "config", "submodule.recurse", "true");
+    const copy = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "copy", env });
+    expect([existsSync(join(copy.path, "a.txt")), readdirSync(join(copy.path, "sub"))]).toEqual([true, []]);
   });
 
   test("no program that the repository names runs to fetch what it misses: its state, a copy, and gc of one", async () => {
