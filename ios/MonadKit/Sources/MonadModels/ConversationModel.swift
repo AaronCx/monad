@@ -189,7 +189,10 @@ public final class ConversationModel: Identifiable {
     }
 
     /// Retry after an explicit pairing check. The same screens may still be open on an unfolded phone.
-    func resumeFeed() async {
+    ///
+    /// `isRenewal`: the computer refused the last feed for good and can refuse this one too. Whoever reads further up stays
+    /// there until it takes the connection.
+    func resumeFeed(isRenewal: Bool = false) async {
         guard screens > 0, !isEnded, loop == nil else { return }
         await stopping?.value
         if machine.reach != .unpaired { await machine.find(session) }
@@ -208,8 +211,18 @@ public final class ConversationModel: Identifiable {
         self.feed = feed
         loop = Task {
             await feed.start()
+            var held: [TranscriptRow]?
             for await news in feed.news {
                 guard self.feed === feed else { return }
+                if isRenewal, link != .live, !window.isAtEnd, case .reset(let rows) = news {
+                    held = rows
+                    continue
+                }
+                if news == .connected, let rows = held {
+                    held = nil
+                    await take(.reset(rows))
+                    guard self.feed === feed else { return }
+                }
                 await take(news)
             }
         }
@@ -220,7 +233,7 @@ public final class ConversationModel: Identifiable {
     func renewFeed() async {
         guard case .ended = link, machine.reach != .unpaired else { return }
         stopFeed()
-        await resumeFeed()
+        await resumeFeed(isRenewal: true)
     }
 
     private func stopFeed() {

@@ -80,6 +80,8 @@ actor Between: Transport {
 
     /// What the next requests of this kind get, one each: "GET /machine".
     func next(_ request: String, _ replies: Reply...) { self.replies[request, default: []] += replies }
+    /// The computer answers these itself again.
+    func forget(_ request: String) { replies[request] = nil }
     func count(_ request: String) -> Int { asked.count { $0 == request } }
     /// Events of this name do not reach the phone from now on.
     func keep(_ event: String?) { kept = event }
@@ -620,6 +622,44 @@ actor Between: Transport {
         await talk.send()
         try await eventually("the message and its reply") {
             talk.outbox.isEmpty && talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: go on"]
+        }
+        await talk.close()
+        await app.end()
+    }
+
+    /// Each change of the network is another try, and one that is refused as well must not move what somebody reads.
+    @Test func whoReadsFurtherUpStaysThereWhileItIsStillRefused() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Earlier work", turns: (1...300).map { ("ask \($0)", [.say("answer \($0)")]) })
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && !talk.isEmpty }
+        for _ in 0..<4 where talk.isAtEnd { await talk.loadOlder() }
+        let events = "GET /sessions/\(session)/events"
+        for _ in 0..<100 { await between.next(events, Self.refusal) }
+        await studio.hangUp()
+        let refused = ConversationModel.Link.ended(Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio"))
+        try await eventually("refused") { talk.link == refused }
+        let rows = talk.items.map(\.id)
+        #expect(rows.count == 300 && !talk.isAtStart && !talk.isAtEnd)
+        for _ in 0..<2 {
+            let asked = await between.count(events)
+            await app.networkChanged()
+            try await eventually("refused once more") {
+                let now = await between.count(events)
+                return now > asked && talk.link == refused
+            }
+            #expect(talk.items.map(\.id) == rows && !talk.isAtEnd)
+        }
+        // What is older can still be read.
+        await between.forget(events)
+        await talk.loadOlder()
+        #expect(try talk.link == refused && #require(talk.items.first?.id) < rows[0])
+
+        await app.networkChanged()
+        try await eventually("live again, with what is new") {
+            talk.link == .live && talk.isAtEnd && talk.items.last?.blocks.map { String($0.text.characters) } == ["answer 300"]
         }
         await talk.close()
         await app.end()
