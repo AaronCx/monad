@@ -531,6 +531,9 @@ describe("a waiting message, judged again as it starts", () => {
   const NOT_SENT =
     "When the agent had started, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
 
+  const NOT_SIGNED =
+    "Somebody at the computer switched this session to fix mode before the message was sent. There a message needs a signature, and this one has none. So it was not sent.";
+
   // The vendor's process stands in the folder as it was when it started, so the look before that start is too old.
   test.each(["starts", "is opened again"])("a message whose folder changes while the vendor %s for it waits, and the next goes to a new process", async (how) => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 50 });
@@ -577,6 +580,33 @@ describe("a waiting message, judged again as it starts", () => {
       backends[2]?.turns[turn]?.end();
     }
     expect(backends).toHaveLength(3);
+  });
+
+  // The look before the start is too old for the signature too: it was not needed when the phone sent the message.
+  test.each(["the last vendor ends", "the next one starts"])("a message that was not signed does not go out in fix mode, to which the computer switches while %s", async (when) => {
+    const { store, manager, backends, starts } = open(join(newDir(), "monad.db"), { laterStartMs: 50 });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const { promise: left, resolve: leave } = Promise.withResolvers<void>();
+    Object.assign(backends[0] as Backend, { ended: true, closing: left });
+    expect(manager.submit(id, message("p1"))).toEqual({ state: "started" });
+    if (when === "the next one starts") {
+      leave();
+      await until(() => starts() === 2, "the start");
+    }
+    const switched = manager.setMode(id, "fix");
+    leave();
+    expect((await switched).mode).toBe("fix");
+    await until(() => !manager.inTurn(id) || backends[1]?.turns.length === 1, "the end of the turn");
+    expect([backends[1]?.turns, manager.queue(id)]).toMatchObject([[], { held: true, prompts: [{ promptId: "p1", signed: false }] }]);
+    expect(store.replay(id).at(-1)).toMatchObject({ kind: "error", payload: { message: `${NOT_SIGNED} It waits: take it back and send it again.` } });
+    // Its vendor stands in the right folder, and the switch may still be asking it for the mode.
+    expect([backends[1]?.closed, store.get(id)?.mode]).toEqual([false, "fix"]);
+
+    // As the event says.
+    manager.withdraw(id, "p1");
+    expect(manager.submit(id, { ...message("p1-again"), signed: true })).toEqual({ state: "started" });
+    await until(() => backends[1]?.turns.length === 1, "the message");
+    expect([backends[1]?.turns[0]?.params.prompt, starts()]).toEqual([[{ type: "text", text: "say p1-again" }], 2]);
   });
 
   test.each(["cancel", "close"] as const)("a %s while the vendor of a changed folder ends drops the message, and the log does not say that it waits", async (act) => {

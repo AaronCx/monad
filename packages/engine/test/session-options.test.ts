@@ -739,7 +739,7 @@ describe("another model beside what else happens to the vendor", () => {
     expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p1"] }, 0]);
   });
 
-  test("a switch to fix that waits for the start in which the vendor refuses the model: the event says what held before it", async () => {
+  test("a switch to fix that waits for the start in which the vendor refuses the model: the event says what holds after it", async () => {
     const monad = open(newDb());
     const { manager, seen, vendor } = monad;
     const { id } = await manager.create({ cwd: "/tmp/repo", model: "gone" });
@@ -752,8 +752,13 @@ describe("another model beside what else happens to the vendor", () => {
     const switched = manager.setMode(id, "fix");
     resolve();
     expect((await switched).mode).toBe("fix");
-    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "choice" });
-    // So an app reads the mode and the hold beside it: here a choice alone sends nothing any more.
+    expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({
+      message: 'the vendor does not offer model "gone". The message waits: choose another model, then take it back and send it again.',
+      refused: "model",
+      promptId: "p1",
+      waits: "message",
+    });
+    // A choice alone sends nothing any more.
     manager.setOptions(id, claude("sonnet"), phone);
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
     expect(seen.turns).toEqual([]);

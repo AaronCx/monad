@@ -6,10 +6,10 @@ import { SessionStore } from "../src/store.ts";
 
 /**
  * Random rounds of one session that is started, sent messages, switched, closed and opened again, while its vendors
- * start, answer and end late, or not at all, and the daemon's gate holds messages or takes them back. Each thing that
- * began in one opening of the session and goes on in the next one must change nothing there. Most steps run until nothing
- * moves any more, and a seed gives the same rounds each time: a failure names its round, and `ROUNDS_FROM=<round>` begins
- * with that one.
+ * start, answer and end late, or not at all, or die, and the daemon's gate holds messages or takes them back. Each thing that
+ * began in one opening of the session and goes on in the next one must change nothing there. Nor does a message without a
+ * signature go out in fix mode, nor one of a revoked phone stay in the queue. Most steps run until nothing moves any more,
+ * and a seed gives the same rounds each time: a failure names its round, and `ROUNDS_FROM=<round>` begins with that one.
  */
 
 setDefaultTimeout(120_000);
@@ -54,16 +54,20 @@ async function round(seed: number): Promise<string[]> {
     hanging.push({ what, opening: by, end: (well) => (well ? resolve() : reject(new Error(`${what} failed`))) });
     return promise;
   };
-  const vendors: Array<{ opening: number; hooks: BackendHooks; running: boolean }> = [];
-  /** The phone's messages: in which opening each was sent, and what the gate said of it last. */
-  const messages = new Map<string, { opening: number; verdict: QueueVerdict }>();
+  const vendors: Array<{ opening: number; hooks: BackendHooks; running: boolean; died: boolean }> = [];
+  /** The phone's messages: in which opening each was sent, whether it was signed, and what the gate said of it last. */
+  const messages = new Map<string, { opening: number; signed: boolean; verdict: QueueVerdict }>();
+  /** The phone that sends now. Those before it were revoked. */
+  let phone = 1;
+  /** The switch to fix mode that runs in an opening, and whether it works in the end. */
+  const toFix = new Map<number, Promise<boolean>>();
   const wrong: string[] = [];
   const manager = new SessionManager({
     store,
     idleEndMs: 0,
     shutdownStartWaitMs: 0,
     createBackend: async (_record, hooks, signal): Promise<SessionBackend> => {
-      const vendor = { opening, hooks, running: false };
+      const vendor = { opening, hooks, running: false, died: false };
       vendors.push(vendor);
       const heeds = random.chance(0.3);
       if (random.chance(0.5)) {
@@ -74,12 +78,20 @@ async function round(seed: number): Promise<string[]> {
       vendor.running = true;
       const reopens = random.chance(0.4);
       return {
+        get ended() {
+          return vendor.died;
+        },
         needsReopenFor: () => reopens && random.chance(0.5),
         prompt: async ({ prompt: [first] }): Promise<PromptResponse> => {
           const text = first?.type === "text" ? first.text : "";
           const message = messages.get(text);
           if (message && (message.verdict !== "start" || message.opening !== vendor.opening)) {
             wrong.push(`${text} of ${message.opening}, which the gate said to ${message.verdict}, went to a vendor of ${vendor.opening}`);
+          }
+          if (message?.signed === false) {
+            const says = (when: string) => wrong.push(`${text}, which was not signed, went out ${when}`);
+            store.get(id)?.mode === "fix" && says("in fix mode");
+            void toFix.get(opening)?.then((works) => works && says("while the session was switched to fix mode"));
           }
           await hangs("turn", vendor.opening);
           return { stopReason: "end_turn" };
@@ -98,16 +110,23 @@ async function round(seed: number): Promise<string[]> {
       };
     },
   });
-  manager.gateQueue((_record, { promptId }) => {
+  manager.gateQueue((_record, { promptId, deviceId }) => {
     const message = messages.get(promptId);
     if (message?.opening !== opening) {
       wrong.push(`${promptId} of ${message?.opening} was judged in ${opening}`);
     }
-    const verdict = random.pick(["start", "start", "start", "hold", "withdraw"] as const);
-    messages.set(promptId, { opening, verdict });
+    const picked = random.pick(["start", "start", "start", "hold", "withdraw"] as const);
+    const verdict = deviceId === `phone-${phone}` ? picked : "withdraw";
+    messages.set(promptId, { opening, signed: message?.signed === true, verdict });
     return verdict;
   });
   const { id } = manager.createRecord({ cwd: "/tmp/repo", trust: "trusted" });
+  manager.watch(id, 0, ({ kind, payload }) => {
+    const { held, prompts } = manager.queue(id);
+    if (kind === "error" && / waits: /.test((payload as { message: string }).message) && !(held && prompts.length > 0)) {
+      wrong.push("an error says that a message waits, and none does");
+    }
+  });
   let mode: SessionMode = "interactive";
   const all = () => ({
     record: store.get(id),
@@ -142,25 +161,44 @@ async function round(seed: number): Promise<string[]> {
       await late(one, () => one.end(well));
     }
   };
+  /** Between two turns: the manager finds out as it needs the vendor. */
+  const die = () => {
+    const last = vendors.at(-1);
+    if (last?.running && !manager.inTurn(id)) {
+      last.died = true;
+    }
+  };
   const acts: Record<string, () => unknown> = {
     prompt: () => void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go on" }] }).catch(() => {}),
     message: () => {
       const promptId = `p${steps.length}`;
-      messages.set(promptId, { opening, verdict: "start" });
+      const signed = store.get(id)?.mode === "fix" || random.chance(0.3); // The door asks for it in fix mode.
+      random.chance(0.6) && die(); // Then the message needs a new one.
+      messages.set(promptId, { opening, signed, verdict: "start" });
       try {
-        manager.submit(id, { promptId, text: promptId, signed: true });
+        manager.submit(id, { promptId, text: promptId, deviceId: `phone-${phone}`, signed });
       } catch {
         // Closed.
       }
     },
+    revoke: () => {
+      phone += 1;
+      manager.withdrawDevice(`phone-${phone - 1}`);
+    },
     switch: () => {
       const to = random.pick(["interactive", "fix"] as const);
-      manager.setMode(id, to).then(
+      const by = opening;
+      const works = manager.setMode(id, to).then(
         () => {
           mode = to;
+          return true;
         },
-        () => {},
+        () => false,
       );
+      if (to === "fix" && !toFix.has(by)) {
+        toFix.set(by, works);
+        void works.then(() => toFix.delete(by));
+      }
     },
     cancel: () => void manager.cancel(id).catch(() => {}),
     answer: () => {
@@ -184,16 +222,18 @@ async function round(seed: number): Promise<string[]> {
         steps.push(`a vendor of ${vendor.opening} says something`);
         await late({ what: "says", opening: vendor.opening }, () => say(vendor.hooks));
       } else {
-        const act = random.pick(["prompt", "prompt", "message", "switch", "switch", "cancel", "answer", "close", "close"]);
+        const next = ["prompt", "message", "message", "message", "revoke", "switch", "switch", "cancel", "answer", "close", "close"];
+        const act = random.pick(steps.at(-1) === "message" ? ["switch", "switch", "switch", "revoke", ...next] : next);
         steps.push(act);
         await acts[act]?.();
-        if (random.chance(0.25)) {
+        if (random.chance(0.3)) {
           await pass(1);
           continue; // The next one comes in the middle of it.
         }
         await settle();
       }
-      const { record, log: events, questions, vendors: live } = all();
+      const { record, log: events, questions, queue, vendors: live } = all();
+      expect(queue.prompts.filter(({ deviceId }) => deviceId !== `phone-${phone}`)).toEqual([]);
       if (record?.status === "closed") {
         expect([events.at(-1)?.kind, questions, live]).toEqual(["closed", [], 0]);
       }
@@ -228,7 +268,7 @@ async function round(seed: number): Promise<string[]> {
   }
 }
 
-test(`${ROUNDS} random rounds: nothing of a closed session does anything to the one that is opened again`, async () => {
+test(`${ROUNDS} random rounds: nothing of a closed session does anything to the one that is opened again, and no message goes out that may not`, async () => {
   for (let seed = FIRST; seed < FIRST + ROUNDS; seed += 1) {
     await round(seed);
   }

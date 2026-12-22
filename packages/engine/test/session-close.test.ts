@@ -658,6 +658,23 @@ describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs",
     expect([store.get(id)?.mode, store.get(id)?.execAllowlist, manager.openQuestions(id)]).toEqual(["interactive", undefined, 1]);
   });
 
+  // The vendor runs, so the switch ends in the middle of whatever turn began before it.
+  test("sends no message meanwhile that has no signature", async () => {
+    const { dir, base, asked, go } = await slowGit();
+    const monad = open(dir);
+    const { manager, seen, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
+    const switched = manager.setMode(id, "fix");
+    await until(asked, "git");
+    expect(store.get(id)?.mode).toBe("interactive");
+    expect(manager.submit(id, { promptId: "p1", text: "write it" })).toEqual({ state: "started" });
+    await until(() => !manager.inTurn(id) || seen.messages > 0, "the end of its turn");
+    expect([seen.messages, manager.queue(id)]).toMatchObject([0, { held: true, prompts: [{ promptId: "p1" }] }]);
+    go();
+    expect((await switched).mode).toBe("fix");
+    expect(seen).toMatchObject({ starts: 1, running: 1, messages: 0 });
+  });
+
   // No kill ends a git that waits for a network drive that is gone.
   test.each([true, false])("ends at its limit with nothing changed, and works once git answers (a kill ends that git: %p)", async (ends) => {
     const { dir, base, asked, hangs, go } = await slowGit();

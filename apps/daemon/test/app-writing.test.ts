@@ -614,6 +614,24 @@ describe("a waiting message, judged again as it starts", () => {
     return { id, go, last: () => s.store.replay(id).at(-1), agent: () => s.backends.get(id) as Backend, ...rest };
   }
 
+  test.each(KINDS)("nor does one that is with an agent that starts, in %s: it waits, and is sent as the log says", async (_where, extra) => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, target, go, last, agent } = await asleep(s, phone, extra);
+    expect((await phone.send("POST", target, { body: { id: "u1", text: "unsigned text" } })).json.state).toBe("started");
+    const switched = s.manager.setMode(id, "fix");
+    go();
+    expect((await switched).mode).toBe("fix");
+    await waitFor(() => s.store.get(id)?.status === "idle", "the end of its turn");
+    const queue = `/app/v1/sessions/${id}/queue`;
+    expect((await phone.send("GET", `${queue}?signatures=true`)).json).toMatchObject({ held: true, prompts: [{ id: "u1", signatureRecorded: false }] });
+    expect([agent().turns, last()]).toMatchObject([[], { kind: "error", payload: { message: expect.stringContaining("take it back and send it again") } }]);
+    expect((await phone.send("DELETE", `${queue}/u1`)).status).toBe(200);
+    expect((await signed(phone, "POST", target, { id: "u2", text: "signed text" })).json).toEqual({ id: "u2", state: "started" });
+    await waitFor(() => agent().turns.length === 1, "the message");
+    expect(agent().turns[0]?.params.prompt).toEqual([{ type: "text", text: "signed text" }]);
+  });
+
   test.each(KINDS)("one of a phone that is revoked while its agent starts goes back to no queue, in %s", async (_where, extra) => {
     const s = setup();
     const [phone, tablet] = [await pairedPhone(s), await pairedPhone(s, "Tablet")];

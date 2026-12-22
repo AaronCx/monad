@@ -115,15 +115,21 @@ export class ProjectRulesError extends Error {
   }
 }
 
+const NOT_SENT = {
+  /** The daemon's gate holds it. Every reason of the gate's is in it, since the gate names none. */
+  notWritable:
+    "When the agent had started, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.",
+  notSigned:
+    "Somebody at the computer switched this session to fix mode before the message was sent. There a message needs a signature, and this one has none. So it was not sent.",
+};
+
 /**
- * A phone's message that the daemon's gate holds once the vendor for it has started. Every reason of the gate's is in it,
- * since the gate names none. That the message waits is said only where it does (SessionManager.putBack).
+ * A phone's message that is not sent although its vendor has started. That it waits is said only where it does
+ * (SessionManager.putBack).
  */
-class NotWritableError extends Error {
-  constructor() {
-    super(
-      "When the agent had started, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.",
-    );
+class NotSentError extends Error {
+  constructor(readonly why: keyof typeof NOT_SENT) {
+    super(NOT_SENT[why]);
   }
 }
 
@@ -418,10 +424,11 @@ interface LiveSession {
    */
   checksAllowed: ChecksPlan[];
   /**
-   * The switch of its mode that runs: a second one would take the first one's mode for the one from before. `chose`
-   * says that a person chose another model or effort meanwhile (setOptions), and `undo` puts the mode from before back.
+   * The switch of its mode that runs: a second one would take the first one's mode for the one from before. `to` is the
+   * mode that it is to have, `chose` says that a person chose another model or effort meanwhile (setOptions), and `undo`
+   * puts the mode from before back.
    */
-  switching?: { chose: boolean; undo?: () => void };
+  switching?: { to: SessionMode; chose: boolean; undo?: () => void };
 }
 
 export interface SessionManagerOptions {
@@ -922,7 +929,7 @@ export class SessionManager {
     if (session.switching) {
       throw new Error(`cannot switch session ${id} to ${mode} while another switch of its mode is running: try again when that one has ended`);
     }
-    const running: LiveSession["switching"] = { chose: false };
+    const running: LiveSession["switching"] = { to: mode, chose: false };
     session.switching = running;
     try {
       return await this.switchMode(session, running, mode);
@@ -1379,6 +1386,15 @@ export class SessionManager {
     return mode === "fix" || this.store.writing.origin(id)?.kind === "folder";
   }
 
+  /**
+   * The session as a message finds it that goes out now: in fix mode also while the computer switches it to that. Such a
+   * switch waits for git or for the vendor that starts, but for no turn, so it ends in the one that the message begins.
+   */
+  private forMessage(session: LiveSession): SessionRecord {
+    const record = this.mustGet(session.id);
+    return session.switching?.to === "fix" ? { ...record, mode: "fix" } : record;
+  }
+
   /** Whether a phone's act is a person's decision about a held queue: where messages are signed, only a signed one is. */
   private decides(record: SessionRecord, signed: boolean | undefined): boolean {
     return signed === true || !this.signsMessages(record);
@@ -1449,7 +1465,10 @@ export class SessionManager {
       const verdict = stopped ? "withdraw" : message && backend !== before ? this.judge(this.mustGet(id), message) : "start";
       if (verdict === "hold") {
         await this.dropBackend(session); // The next message needs one that starts in the folder as it is then.
-        throw new NotWritableError();
+        throw new NotSentError("notWritable");
+      }
+      if (verdict === "start" && message && !this.decides(this.forMessage(session), message.signed)) {
+        throw new NotSentError("notSigned"); // The vendor stays: its folder is right, and the switch may be asking it for the mode.
       }
       const response: PromptResponse =
         verdict === "withdraw" ? { stopReason: "cancelled" } : await backend.prompt(forVendor(params));
@@ -1468,7 +1487,7 @@ export class SessionManager {
         throw error;
       }
       if (
-        (error instanceof SessionOptionError || error instanceof NotWritableError) &&
+        (error instanceof SessionOptionError || error instanceof NotSentError) &&
         message !== undefined &&
         !session.cancelled && // A close says so too, as it begins.
         !this.takenOver(id)
@@ -1492,9 +1511,9 @@ export class SessionManager {
    * passed the queue already. Returns whether the queue goes on by itself: without that one, or with it, when its model or
    * effort was refused and somebody chose another one while the vendor started. `runsOn` is what it was to run on.
    */
-  private putBack(session: LiveSession, message: SubmittedPrompt, error: SessionOptionError | NotWritableError, runsOn: RunOptions): boolean {
+  private putBack(session: LiveSession, message: SubmittedPrompt, error: SessionOptionError | NotSentError, runsOn: RunOptions): boolean {
     const { id } = session;
-    const record = this.mustGet(id);
+    const record = this.forMessage(session);
     const refused = error instanceof SessionOptionError ? { refused: error.option, promptId: message.promptId } : undefined;
     const verdict = this.judge(record, message);
     if (verdict === "withdraw") {
@@ -1503,7 +1522,7 @@ export class SessionManager {
     }
     const choiceSends = refused !== undefined && this.decides(record, false);
     const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
-    const writable = verdict === "start" && !(error instanceof NotWritableError);
+    const writable = verdict === "start" && !(error instanceof NotSentError && error.why === "notWritable");
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: goesOn ? error.message : `${error.message}${refused ? "." : ""} ${this.whatSends(record, message, writable, refused?.refused)}`,
       ...refused,
