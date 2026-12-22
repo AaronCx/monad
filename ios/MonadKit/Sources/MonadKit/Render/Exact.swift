@@ -161,6 +161,8 @@ public enum Exact {
         case 0x386...0x3CE: .greek
         // Without U+4C0 and U+4CF, which are strokes.
         case 0x400...0x45F, 0x490...0x4BF, 0x4C1...0x4CE, 0x4D0...0x4FF: .cyrillic
+        // Strokes and parts of Chinese characters. They are no words, and drawn like signs or like letters of katakana.
+        case 0x4E28, 0x4E36, 0x4E3F, 0x4E40, 0x4E42, 0x4E44, 0x4E85, 0x4E8D, 0x4EBB, 0x5315, 0x53B6, 0x56D7, 0x5F50, 0x6729, 0x793B, 0x8864: nil
         case 0x3005, 0x3007, 0x3041...0x3096, 0x30A1...0x30FA, 0x30FC, 0x4E00...0x9FFF, 0xAC00...0xD7A3: .eastAsian
         // Of the scripts of India: two dots like a colon. The au of Tamil, which is drawn like two others. What joins letters of
         // Oriya: one of them is too small to read. Then what few texts have, and is drawn like others or not in its place.
@@ -200,10 +202,13 @@ public enum Exact {
     private static let likeLatin = Set(
         ("\u{5D5}\u{5D6}\u{5D9}\u{5DD}\u{5DF}\u{5E1}\u{627}\u{623}\u{625}\u{622}\u{647}\u{629}\u{93D}\u{CBD}\u{B20}\u{D1F}\u{D20}\u{D31}"
             + "\u{DA7}\u{DBB}\u{E2D}\u{E32}\u{E40}\u{E41}\u{10D8}\u{10E1}\u{10EB}\u{10EE}").unicodeScalars)
-    /// East Asian ones that are drawn like - | , / \ ] O = + x T I or Y.
+    /// East Asian ones that are drawn like - / O = + x T I or Y.
     private static let likeSigns = Set(
-        ("\u{4E00}\u{30FC}\u{4E28}\u{4E36}\u{4E3F}\u{30CE}\u{4E40}\u{4E85}\u{3007}\u{56D7}\u{4E8C}\u{30CB}\u{5341}\u{4E42}\u{30E1}\u{4E01}"
-            + "\u{5DE5}\u{30A8}\u{4E2B}").unicodeScalars)
+        "\u{4E00}\u{30FC}\u{30CE}\u{3007}\u{4E8C}\u{30CB}\u{5341}\u{30E1}\u{4E01}\u{5DE5}\u{30A8}\u{4E2B}".unicodeScalars)
+    /// Chinese ones that are drawn like a letter of katakana, and in the same order these letters: the long mark, ni, e, ka, ro,
+    /// ta, to, ha, chi and o.
+    private static let likeKatakana = Set("\u{4E00}\u{4E8C}\u{5DE5}\u{529B}\u{53E3}\u{5915}\u{535C}\u{516B}\u{5343}\u{624D}".unicodeScalars)
+    private static let likeChinese = Set("\u{30FC}\u{30CB}\u{30A8}\u{30AB}\u{30ED}\u{30BF}\u{30C8}\u{30CF}\u{30C1}\u{30AA}".unicodeScalars)
 
     /// A word of letters, marks and digits. `isTouched`: by a sign before it, and by one after it.
     private static func written(_ word: [Unicode.Scalar], isTouched: (Bool, Bool)) -> String.UnicodeScalarView {
@@ -239,8 +244,8 @@ public enum Exact {
             for (place, scalar) in zip(run.indices, run) {
                 let isTouched = place == run.startIndex && isTouched.0 || place == run.endIndex - 1 && isTouched.1
                 let isSign = likeSigns.contains(scalar) && (isOnlySigns || isTouched)
-                let next = place + 1 < run.endIndex ? run[place + 1] : nil
-                if isSign || isTwin(scalar, before: next) { out.append(contentsOf: escape(scalar)) } else { out.append(scalar) }
+                let (before, next) = (place > run.startIndex ? run[place - 1] : nil, place + 1 < run.endIndex ? run[place + 1] : nil)
+                if isSign || isTwin(scalar, between: before, and: next) { out.append(contentsOf: escape(scalar)) } else { out.append(scalar) }
             }
             index = run.endIndex
             if index < word.count {
@@ -291,13 +296,24 @@ public enum Exact {
         }
     }
 
-    /// The he, be and pe of hiragana and those of katakana are drawn alike. The letter behind one says which it is, and the other
-    /// one does not stay there.
-    private static func isTwin(_ scalar: Unicode.Scalar, before next: Unicode.Scalar?) -> Bool {
-        let isInKatakana = next.map { (0x30A1...0x30FC).contains($0.value) } ?? false
+    /// A letter of katakana, and one of hiragana or a Chinese one that is drawn like it. The letters beside it say which it is, and
+    /// the other one does not stay there. A Chinese one stays only where nothing beside it is katakana or drawn like it: else a
+    /// whole word of them would read as another.
+    private static func isTwin(_ scalar: Unicode.Scalar, between before: Unicode.Scalar?, and next: Unicode.Scalar?) -> Bool {
+        /// Not the small ka and ke, which stand among Chinese ones: in the word for one month.
+        func isKatakana(_ letter: Unicode.Scalar?) -> Bool { letter.map { (0x30A1...0x30F4).contains($0.value) || $0 == "\u{30FC}" } ?? false }
+        func looksIt(_ letter: Unicode.Scalar?) -> Bool { isKatakana(letter) || letter.map(likeKatakana.contains) ?? false }
         return switch scalar.value {
-        case 0x3078...0x307A: isInKatakana
-        case 0x30D8...0x30DA: !isInKatakana
+        // He, be and pe: the one of hiragana often stands behind a word of katakana.
+        case 0x3078...0x307A: looksIt(next)
+        case 0x30D8...0x30DA: !looksIt(next)
+        // No word begins with the long mark, but many go on behind it.
+        case 0x30FC: !looksIt(before)
+        // Ri: the one of hiragana can stand beside a Chinese one, in the word for an entrance.
+        case 0x308A: isKatakana(before) || isKatakana(next)
+        case 0x30EA: !looksIt(before) && !looksIt(next)
+        case _ where likeKatakana.contains(scalar): looksIt(before) || looksIt(next)
+        case _ where likeChinese.contains(scalar): !looksIt(before) && !looksIt(next)
         default: false
         }
     }

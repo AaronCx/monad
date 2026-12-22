@@ -37,6 +37,8 @@ enum Twins {
         ("dot under a d", "sh Riy\u{E1}\u{1E0D}.sh", "sh Riy\u{E1}\u{1E11}.sh"),
         ("East Asian stroke", "head -5 notes", "head \u{4E00}5 notes"),
         ("East Asian comma", "rm \u{6771}\u{4EAC},\u{5927}\u{962A}", "rm \u{6771}\u{4EAC}\u{FF0C}\u{5927}\u{962A}"),
+        ("Chinese one for a long mark", "sh \u{30C7}\u{30FC}\u{30BF}.sh", "sh \u{30C7}\u{4E00}\u{30BF}.sh"),
+        ("pe of hiragana and a Chinese one", "sh \u{30DA}\u{30FC}\u{30B8}.sh", "sh \u{307A}\u{4E00}\u{30B8}.sh"),
         ("he of hiragana", "sh \u{30D8}\u{30EB}\u{30D7}.sh", "sh \u{3078}\u{30EB}\u{30D7}.sh"),
         ("Thai tone before its vowel", "sh \u{E17}\u{E35}\u{E48}\u{E19}\u{E35}\u{E48}.sh", "sh \u{E17}\u{E48}\u{E35}\u{E19}\u{E48}\u{E35}.sh"),
         ("Thai vowel in two parts", "rm \u{E19}\u{E49}\u{E33}", "rm \u{E19}\u{E49}\u{E4D}\u{E32}"),
