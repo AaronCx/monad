@@ -179,6 +179,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private var stillReviewed: (@MainActor @Sendable () -> Bool)?
     /// Set for a message: its receipt is read also when the pairing was refused meanwhile, because it answers this very one.
     private var readsReceipt = false
+    /// Called right before a signed request itself goes out. The one for its number was sent before, and starts nothing.
+    private var onSending: (@MainActor @Sendable () -> Void)?
 
     /// Without the token.
     public var description: String { "MachineClient(\(machineId))" }
@@ -318,8 +320,13 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     // MARK: Writing
 
-    public func start(_ session: NewSession) async throws(MachineFailure) -> SessionSummary {
-        try await signed("POST", "sessions", session, reason: "Start a session")
+    /// Without a call of `onSending` nothing can have started, whatever went wrong.
+    public func start(
+        _ session: NewSession, onSending: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws(MachineFailure) -> SessionSummary {
+        var scoped = self
+        scoped.onSending = onSending
+        return try await scoped.signed("POST", "sessions", session, reason: "Start a session")
     }
 
     /// `isSigned` for a session in fix mode, where a message alone can change files.
@@ -573,6 +580,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             throw .unsigned(error.localizedDescription)
         }
         request.setValue(nonce, forHTTPHeaderField: "Monad-Nonce")
+        await onSending?()
         return try await reply(to: request)
     }
 

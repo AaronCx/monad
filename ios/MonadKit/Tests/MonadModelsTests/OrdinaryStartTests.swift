@@ -207,7 +207,7 @@ private struct AskingKey: DeviceKey {
         await app.end()
     }
 
-    private static let unsure = "It may have started all the same. Check the list of sessions."
+    private static let unsure = "The session may have started all the same. Check the list of sessions."
     private static let earlier = "An earlier try may have started a session. Check the list of sessions."
 
     /// Ready to start a session on Studio, which answers with these first.
@@ -255,6 +255,30 @@ private struct AskingKey: DeviceKey {
         finger.isAway = true
         #expect(await new.start() == nil)
         #expect(new.problem == "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")
+        await app.end()
+    }
+
+    /// The number for the signature is asked for first, so a computer that is out of reach gets no start at all.
+    @Test func aStartThatNeverWentOutCannotHaveWorked() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let finger = Finger()
+        let (app, new) = try await ready(studio, Replies(studio, .lost), finger)
+        await studio.set(isReachable: false)
+        #expect(await new.start() == nil)
+        #expect(new.problem == "Studio cannot be reached. Is it awake, and is Tailscale on here and there?")
+        await studio.set(isReachable: true)
+        finger.isAway = true
+        #expect(await new.start() == nil)
+        #expect(new.problem == "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again.")
+        #expect(await studio.requests.count { $0 == "POST /sessions" } == 0)
+        // Once one did go out, that one stays in doubt, and a later one that did not adds nothing to it.
+        finger.isAway = false
+        #expect(await new.start() == nil)
+        #expect(new.problem?.hasSuffix(Self.unsure) == true)
+        await studio.set(isReachable: false)
+        #expect(await new.start() == nil)
+        #expect(new.problem == "Studio cannot be reached. Is it awake, and is Tailscale on here and there? \(Self.earlier)")
+        #expect(await studio.requests.count { $0 == "POST /sessions" } == 1)
         await app.end()
     }
 

@@ -58,6 +58,8 @@ public final class NewSessionModel {
     private var attempt: (computer: ObjectIdentifier, request: NewSession)?
     /// The ids of those that may have started a session, although no answer said so. What is written now can be another one.
     private var unsure: Set<String> = []
+    /// The start that is under way went out. Before that nothing can have started.
+    @ObservationIgnored private var isSent = false
     private static let earlier = "An earlier try may have started a session. Check the list of sessions."
 
     public init(_ app: AppModel, machine: MachineModel? = nil) {
@@ -120,7 +122,8 @@ public final class NewSessionModel {
             if retry == attempt.request, retry.prompt.text.utf8.elementsEqual(attempt.request.prompt.text.utf8) { new = retry }
         }
         attempt = (ObjectIdentifier(machine), new)
-        switch await machine.start(new) {
+        isSent = false
+        switch await machine.start(new, onSending: { self.isSent = true }) {
         case .success(let summary):
             unsure.remove(new.prompt.id)
             return SessionItem(summary: summary, machineId: machine.id, machine: machine.name, isReachable: true)
@@ -129,7 +132,7 @@ public final class NewSessionModel {
                 ["start_failed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
             } else { false }
             let isUnsure = switch failure {
-            case .unreachable, .unreadable, .refused(500..., _, _): !isRecorded
+            case .unreachable, .unreadable, .refused(500..., _, _): isSent && !isRecorded
             case .refused, .unpaired, .unsigned: false
             }
             if isRecorded {
@@ -150,6 +153,7 @@ public final class NewSessionModel {
         if case .unsigned = failure {
             return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."
         }
-        return "\(MachineModel.sentence(words)) \(isUnsure ? "It may have started all the same. Check the list of sessions." : Self.earlier)"
+        let doubt = isUnsure ? "The session may have started all the same. Check the list of sessions." : Self.earlier
+        return "\(MachineModel.sentence(words)) \(doubt)"
     }
 }

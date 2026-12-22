@@ -604,10 +604,12 @@ public final class MachineModel: Identifiable {
         if let found = try? await client.projects() { projects = found }
     }
 
-    /// Nil, or why not.
-    public func start(_ new: NewSession) async -> Result<SessionSummary, MachineFailure> {
+    /// The session, or why not. `onSending` is called when the start itself goes out.
+    public func start(
+        _ new: NewSession, onSending: @escaping @MainActor @Sendable () -> Void
+    ) async -> Result<SessionSummary, MachineFailure> {
         do {
-            let summary = try await client.start(new)
+            let summary = try await client.start(new, onSending: onSending)
             put(summary)
             return .success(summary)
         } catch {
