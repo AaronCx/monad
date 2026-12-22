@@ -1310,6 +1310,26 @@ function as1602c05LeftIt(dbPath: string): void {
   db.close();
 }
 
+test("what is offered in a picked folder is that session's own, and in the list for every folder only while there is none", async () => {
+  const { manager, store, backends } = open(join(newDir(), "monad.db"));
+  const offer = async (kind: "repository" | "chat" | undefined, ...names: string[]) => {
+    const record = manager.createRecord({ cwd: "/tmp/repo" });
+    if (kind) {
+      store.writing.setOrigin({ sessionId: record.id, kind, path: "/tmp/repo" });
+    }
+    await manager.activate(record.id);
+    const models = names.map((name) => ({ id: name.toLowerCase(), name }));
+    backends.at(-1)?.hooks.noteOffer?.({ models });
+    expect(store.writing.catalog(record.id)).toEqual({ models });
+    return (store.writing.catalog("claude-acp") as { models: Array<{ name: string }> }).models.map(({ name }) => name);
+  };
+  expect(await offer("repository", "Opus")).toEqual(["Opus"]);
+  // A stranger's settings can name another model as one that the person knows, or put any text there.
+  expect(await offer("repository", "OPUS", "Opus (free this week)")).toEqual(["Opus"]);
+  expect(await offer(undefined, "Opus", "Sonnet")).toEqual(["Opus", "Sonnet"]);
+  expect(await offer("chat", "Haiku")).toEqual(["Haiku"]);
+});
+
 describe("a database of 1602c05", () => {
   test("opens in this version, and is still one that 1602c05 can use, and back", async () => {
     const dbPath = join(newDir(), "monad.db");

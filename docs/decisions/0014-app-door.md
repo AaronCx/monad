@@ -600,7 +600,8 @@ back. What the vendor offers is kept in `backend_catalog`, twice, because the se
 modes. The adapter reads that by itself, though no session loads the file (record 0007, "What a project brings"). Under the session's id it is what this session can change to. Under the backend's id it is the machine's list of
 Claude's models for a start in any folder (`backends[].models`, the efforts of each model the vendor named while it
 was current). A chat, whose folder has no settings, replaces that list. Any other session only adds to it, so a
-repository takes no model from the others; a model that is gone for good leaves the list with the next chat. A start in
+repository takes no model from the others; a model that is gone for good leaves the list with the next chat. One in a
+picked folder adds nothing either, once there is a list: a stranger's settings could name a model as another there. A start in
 a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
 session runs the model of its id and has no effort; a start that names another is refused.
 

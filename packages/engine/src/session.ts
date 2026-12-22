@@ -58,7 +58,7 @@ import {
 import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
 import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
-import { type QueueEntry, textSha256 } from "./writing-tables.ts";
+import { isPicked, type QueueEntry, textSha256 } from "./writing-tables.ts";
 
 /**
  * JSON-RPC error code returned when a prompt is already in flight.
@@ -2289,13 +2289,19 @@ export class SessionManager {
             // A vendor names the efforts of its current model only, none too: those of the others are kept from before.
             const before = writing.catalog(record.backend) as BackendOffer | undefined;
             const known = Array.isArray(before?.models) ? before.models : [];
+            const kind = writing.origin(id)?.kind;
+            // The settings of a picked folder can be a stranger's, and name one model as another in a list for every
+            // folder. They only count while there is no list yet.
+            if (isPicked(kind) && known.length > 0) {
+              return;
+            }
             const models = offer.models.map((model) => {
               const efforts = model.efforts ?? known.find((each) => each.id === model.id)?.efforts;
               return efforts === undefined ? model : { ...model, efforts };
             });
             // The list for starts is for every folder. A chat's has no settings, so what is not offered there is gone.
             // Any other session takes no model off the list, and leaves its order.
-            const chat = writing.origin(id)?.kind === "chat";
+            const chat = kind === "chat";
             const added = models.filter((model) => !known.some((each) => each.id === model.id));
             const kept = known.map((each) => models.find((model) => model.id === each.id) ?? each);
             writing.setCatalog(record.backend, { models: chat ? models : [...kept, ...added] });
