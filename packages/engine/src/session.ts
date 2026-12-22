@@ -1503,10 +1503,11 @@ export class SessionManager {
     }
     const choiceSends = refused !== undefined && this.decides(record, false);
     const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
+    const writable = verdict === "start" && !(error instanceof NotWritableError);
     const payload: ErrorPayload | OptionRefusedPayload = {
-      message: goesOn ? error.message : `${error.message}${refused ? "." : ""} ${this.whatSends(choiceSends, refused?.refused)}`,
+      message: goesOn ? error.message : `${error.message}${refused ? "." : ""} ${this.whatSends(record, message, writable, refused?.refused)}`,
       ...refused,
-      ...(refused && !goesOn ? { waits: choiceSends ? "choice" : "message" } : {}),
+      ...(refused && !goesOn ? { waits: choiceSends && writable ? "choice" : "message" } : {}),
     };
     this.appendAndPublish(id, "error", payload, () => {
       this.store.writing.requeue(id, message);
@@ -1519,14 +1520,22 @@ export class SessionManager {
     return goesOn;
   }
 
-  /** What a person does to send a message that waits again, for the event that says that it waits. */
-  private whatSends(choiceSends: boolean, refused?: SessionOptionError["option"]): string {
-    if (refused === undefined) {
-      return "It waits: once a phone may write here again, send a message, and both are sent.";
-    }
+  /**
+   * What a person does to send a message that waits again, for the event that says that it waits. One without a
+   * signature never starts where messages are signed, whatever comes behind it: there it has to be sent anew.
+   */
+  private whatSends(record: SessionRecord, message: SubmittedPrompt, writable: boolean, refused?: SessionOptionError["option"]): string {
     // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
-    const waits = `The message waits: choose ${refused === "effort" ? "another effort or a model" : "another model"}`;
-    return choiceSends ? `${waits}, and it is sent.` : `${waits} and send a message, and both are sent.`;
+    const other = refused === "effort" ? "another effort or a model" : "another model";
+    const waits = refused ? `The message waits: choose ${other}` : "It waits";
+    if (!writable) {
+      const unsigned = message.signed ? "" : " In fix mode take it back instead and send it again: it has no signature.";
+      return `${waits}${refused ? ". Once" : ": once"} a phone may write here again, send a message, and both are sent.${unsigned}`;
+    }
+    if (!this.decides(record, message.signed)) {
+      return `${waits}${refused ? ", then" : ":"} take it back and send it again.`;
+    }
+    return this.decides(record, false) ? `${waits}, and it is sent.` : `${waits} and send a message, and both are sent.`;
   }
 
   /**

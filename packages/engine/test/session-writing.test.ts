@@ -563,7 +563,7 @@ describe("a waiting message, judged again as it starts", () => {
     expect(backends.map(({ closed, turns }) => [closed, turns.length])).toEqual([[true, 0], [true, 0]]);
     expect(store.replay(id).at(-1)).toMatchObject({
       kind: "error",
-      payload: { message: `${NOT_SENT} It waits: once a phone may write here again, send a message, and both are sent.` },
+      payload: { message: expect.stringContaining(`${NOT_SENT} It waits: once a phone may write here again, send a message, and both are sent.`) },
     });
     expect([manager.queue(id).held, manager.queue(id).prompts.map(({ promptId }) => promptId)]).toEqual([true, ["p1", "p2"]]);
     expect(manager.submit(id, message("p1"))).toEqual({ state: "queued" });
@@ -615,6 +615,38 @@ describe("a waiting message, judged again as it starts", () => {
     Object.assign(backends[1] as Backend, { ended: true });
     void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "here" }] });
     await until(() => backends[2]?.turns.length === 1, "the computer's prompt");
+  });
+
+  // What the event asks for has to send it, also where the session is in fix mode by then.
+  test.each([["interactive", false], ["fix", false], ["interactive", true], ["fix", true]] as const)("a message that waits since a switch to review goes on in %s mode as its event says (signed: %p)", async (mode, signed) => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    manager.gateQueue((record) => (record.mode === "review" ? "hold" : "start"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const { promise: left, resolve: leave } = Promise.withResolvers<void>();
+    Object.assign(backends[0] as Backend, { ended: true, closing: left });
+    manager.submit(id, { ...message("p1"), signed });
+    await manager.setMode(id, "review");
+    leave();
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    const send = `${NOT_SENT} It waits: once a phone may write here again, send a message, and both are sent.`;
+    const again = `${send} In fix mode take it back instead and send it again: it has no signature.`;
+    expect(store.replay(id).at(-1)).toMatchObject({ kind: "error", payload: { message: signed ? send : again } });
+
+    await manager.setMode(id, mode);
+    manager.submit(id, { ...message("p2"), signed: mode === "fix" });
+    let texts = ["say p1", "say p2"];
+    if (mode === "fix" && !signed) {
+      await Bun.sleep(10);
+      expect([backends.length, manager.queue(id)]).toMatchObject([2, { held: true, prompts: [{ promptId: "p1" }, { promptId: "p2" }] }]);
+      manager.withdraw(id, "p1");
+      manager.submit(id, { ...message("p1-again"), signed: true });
+      texts = ["say p2", "say p1-again"];
+    }
+    for (const [turn, text] of texts.entries()) {
+      await until(() => (backends[2]?.turns.length ?? 0) > turn, text);
+      expect(backends[2]?.turns[turn]?.params.prompt).toEqual([{ type: "text", text }]);
+      backends[2]?.turns[turn]?.end();
+    }
   });
 
   test("a message whose device is revoked while the vendor of its changed folder ends does not wait, and another device's goes on", async () => {

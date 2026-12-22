@@ -466,6 +466,55 @@ describe("a model that the vendor refuses as a message starts", () => {
     expect(modelsOf(monad)).toEqual(["say p1: sonnet", "say p3: sonnet"]);
   });
 
+  test("one that was not signed has to be sent again where the computer switched to fix mode meanwhile, and the event says so", async () => {
+    const monad = await refusing();
+    const { manager, seen, vendor, id } = monad;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    vendor.die();
+    vendor.closing = promise;
+    manager.submit(id, message("p1"));
+    await until(() => seen.closed === 1, "the end of the last vendor");
+    await manager.setMode(id, "fix");
+    resolve();
+    await until(() => errorsOf(monad, id).length === 1, "the refusal");
+    expect(errorsOf(monad, id)[0]).toEndWith("The message waits: choose another model, then take it back and send it again.");
+    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "message" });
+    manager.setOptions(id, claude("sonnet"), phone);
+    manager.submit(id, message("p2", true));
+    expect([waiting(monad, id), seen.turns]).toEqual([{ held: true, prompts: ["p1", "p2"] }, []]);
+    manager.withdraw(id, "p1");
+    manager.submit(id, message("p1-again", true));
+    await until(() => seen.turns.length === 1, "the first message");
+    seen.turns[0]?.end();
+    await until(() => seen.turns.length === 2, "the second message");
+    seen.turns[1]?.end();
+    await idle(monad, id);
+    expect(modelsOf(monad)).toEqual(["say p2: sonnet", "say p1-again: sonnet"]);
+  });
+
+  test("where a phone may not write any more another model alone sends nothing, and the event says so", async () => {
+    const monad = await refusing();
+    const { manager, seen, id } = monad;
+    let verdict: "start" | "hold" = "hold";
+    manager.gateQueue(() => verdict);
+    manager.submit(id, message("p1"));
+    await until(() => errorsOf(monad, id).length === 1, "the refusal");
+    expect(errorsOf(monad, id)[0]).toEndWith(
+      "The message waits: choose another model. Once a phone may write here again, send a message, and both are sent. In fix mode take it back instead and send it again: it has no signature.",
+    );
+    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "message" });
+    manager.setOptions(id, claude("sonnet"));
+    expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
+    verdict = "start";
+    manager.submit(id, message("p2"));
+    await until(() => seen.turns.length === 1, "the first message");
+    seen.turns[0]?.end();
+    await until(() => seen.turns.length === 2, "the second message");
+    seen.turns[1]?.end();
+    await idle(monad, id);
+    expect(modelsOf(monad)).toEqual(["say p1: sonnet", "say p2: sonnet"]);
+  });
+
   test("one whose device was revoked while the vendor started does not wait, and another device's is tried", async () => {
     const monad = await refusing();
     const { manager, seen, vendor, id } = monad;
