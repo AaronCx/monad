@@ -553,6 +553,8 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         let late = BodyBuffer.End.failed(URLError(.timedOut))
         #expect(try await read(6, .left) == (Data("sealed".utf8), true))
         #expect(try await read(6, late) == (Data("sealed".utf8), true))
+        await #expect(throws: URLError(.networkConnectionLost)) { try await read(7, .whole) }
+        #expect(try await read(-1, .whole) == (Data("sealed".utf8), true))
         // One byte is missing, or nobody said how many there are.
         for length in [7, -1] {
             #expect(try await read(length, .left) == (Data("sealed".utf8), false))
@@ -586,6 +588,25 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         #expect(heard == Data("refused".utf8))
         // Never a part of one.
         await #expect(throws: (any Error).self) { try await ask("refuse", leavingAfter: 100) }
+        transport.close()
+    }
+
+    /// URLSession notices it for a 200 only, and calls every other answer good that broke off before its length. No proof fits such a
+    /// one, and it would look like the answer of a stranger where only the connection is gone.
+    @Test(.timeLimit(.minutes(1)), arguments: [200, 201, 401, 500], [false, true]) func anAnswerThatBreaksOffIsNone(status: Int, asStream: Bool) async throws {
+        let server = try Server { path, connection in
+            let head = "HTTP/1.1 \(status) Something\r\n\(signed)Content-Type: application/octet-stream\r\nContent-Length: 6\r\n\r\n"
+            let answer = Data((head + path.dropFirst()).utf8)
+            connection.send(content: answer, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        let transport = NetworkTransport(checksHead: true)
+        #expect(try await ask(transport, base.appending(path: "sealed"), asStream: asStream) == (Data("sealed".utf8), status))
+        for part in ["seale", "s", ""] {
+            let error = await #expect(throws: URLError.self) { try await ask(transport, base.appending(path: part), asStream: asStream) }
+            #expect(error?.code == .networkConnectionLost)
+        }
         transport.close()
     }
 

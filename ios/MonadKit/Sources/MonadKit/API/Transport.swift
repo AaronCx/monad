@@ -195,11 +195,18 @@ final class BodyBuffer: Sendable {
     }
 
     /// Only the first end counts. An answer is whole with its last byte, however its request ends: that goes on until all of its
-    /// own body is out, and until then somebody can leave or the time can be over.
+    /// own body is out, and until then somebody can leave or the time can be over. Without its last byte it is not, though
+    /// URLSession says so of every answer but a 200 that broke off.
     func end(_ end: End) {
         change { state in
             guard state.end == nil else { return }
-            state.end = state.missing == 0 ? .whole : end
+            if state.missing == 0 {
+                state.end = .whole
+            } else if state.missing > 0, case .whole = end {
+                state.end = .failed(URLError(.networkConnectionLost))
+            } else {
+                state.end = end
+            }
         }
     }
 
