@@ -1,5 +1,4 @@
 import { generateKeyPairSync, type KeyObject, sign } from "node:crypto";
-import { type IncomingHttpHeaders, request } from "node:http";
 import { connect } from "node:net";
 import {
   appSignedText,
@@ -13,18 +12,22 @@ import {
   TAILSCALE_LOGIN_HEADER,
   toBase64Url,
 } from "@aaroncx/protocol";
+import { Connection } from "./proof-phone.ts";
 
 /**
  * A phone for tests (decision record 0014): a software P-256 key, the app API's requests, and the signature
- * format of packages/protocol/src/app.ts. Every request goes through node:http, so a test can send any Host,
+ * format of packages/protocol/src/app.ts. Every request goes over a socket of its own, so a test can send any Host,
  * any header and any target, and sign something other than what it sends. Later milestones build on it.
+ *
+ * Not through node:http, whose client in Bun 1.3.10 now and then stops in the middle of a large answer and says nothing:
+ * in 4 of 1,000 answers of 40 MiB, and 9 of 700 machine streams of 35 MiB. A socket got all of them.
  *
  * A monadd accepts its software key only in test mode (MONAD_APP_TEST=1).
  */
 
 export interface PhoneResponse {
   status: number;
-  headers: IncomingHttpHeaders;
+  headers: Record<string, string>;
   text: string;
   /** The body as JSON, or undefined when it is not. */
   json: any;
@@ -145,7 +148,7 @@ export class SseParser {
 /** An event stream a test reads: what came so far, whole events, and the means to stop reading or cut it. */
 export interface PhoneEventStream {
   status: number;
-  headers: IncomingHttpHeaders;
+  headers: Record<string, string>;
   /** The body so far, as text. */
   text(): string;
   /** The whole events so far. */
@@ -248,32 +251,37 @@ export class TestPhone {
     return headers;
   }
 
+  /** Writes one request on a connection of its own; resolves once the answer's head arrived. */
+  private async ask(method: string, target: string, headers: Record<string, string>, body = "") {
+    const head = [`${method} ${target} HTTP/1.1`, ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`)];
+    const connection = new Connection(this.baseUrl);
+    const answer = await connection.ask({ method, bytes: Buffer.from(`${head.join("\r\n")}\r\n\r\n${body}`) });
+    return { connection, answer };
+  }
+
   /** One request to the app listener, and its answer. */
-  send(method: string, target: string, options: SendOptions = {}): Promise<PhoneResponse> {
+  async send(method: string, target: string, options: SendOptions = {}): Promise<PhoneResponse> {
     const body = options.body === undefined ? undefined : typeof options.body === "string" ? options.body : JSON.stringify(options.body);
     const headers = this.headersFor(method, target, body, options);
-    return new Promise((resolve, reject) => {
-      const outgoing = request(
-        { host: this.baseUrl.hostname, port: this.baseUrl.port, method, path: target, headers },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on("data", (chunk: Buffer) => chunks.push(chunk));
-          res.on("end", () => {
-            const text = Buffer.concat(chunks).toString("utf8");
-            let json: unknown;
-            try {
-              json = JSON.parse(text);
-            } catch {
-              json = undefined;
-            }
-            resolve({ status: res.statusCode ?? 0, headers: res.headers, text, json });
-          });
-          res.on("error", reject);
-        },
-      );
-      outgoing.on("error", reject);
-      outgoing.end(body);
-    });
+    if (body !== undefined) {
+      headers["content-length"] ??= String(Buffer.byteLength(body));
+    }
+    const { connection, answer } = await this.ask(method, target, headers, body);
+    const parts: Buffer[] = [];
+    answer.read((bytes) => parts.push(bytes));
+    const whole = await answer.ended;
+    connection.close();
+    if (!whole) {
+      throw new Error("no answer: the connection ended in the middle of it");
+    }
+    const text = Buffer.concat(parts).toString("utf8");
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+    return { status: answer.status, headers: answer.headers, text, json };
   }
 
   /** POST /app/v1/pair with a pairing link's fields; keeps the nonce of the answer. */
@@ -340,63 +348,40 @@ export class TestPhone {
    * reads it; resolves once the answer's head arrived. With `cutAt` the connection is cut once that many bytes
    * of the body came, and the bytes after it in the same piece are not taken: a frame can end up cut in two.
    */
-  openEvents(target: string, options: OpenEventsOptions = {}): Promise<PhoneEventStream> {
-    const headers = this.headersFor("GET", target, undefined, options);
-    headers.accept = "text/event-stream";
-    return new Promise((resolve, reject) => {
-      const chunks: Buffer[] = [];
-      let size = 0;
-      let cut = false;
-      const parser = new SseParser();
-      const events: ServerSentEvent[] = [];
-      let markEnded = (): void => {};
-      const ended = new Promise<void>((done) => {
-        markEnded = done;
-      });
-      const outgoing = request(
-        { host: this.baseUrl.hostname, port: this.baseUrl.port, method: "GET", path: target, headers },
-        (res) => {
-          res.on("data", (chunk: Buffer) => {
-            if (cut) {
-              return;
-            }
-            let piece = chunk;
-            if (options.cutAt !== undefined && size + chunk.length >= options.cutAt) {
-              piece = chunk.subarray(0, options.cutAt - size);
-              cut = true;
-            }
-            chunks.push(piece);
-            size += piece.length;
-            events.push(...parser.feed(piece));
-            if (cut) {
-              outgoing.destroy();
-              markEnded();
-            }
-          });
-          res.on("end", markEnded);
-          res.on("close", markEnded);
-          res.on("error", markEnded);
-          resolve({
-            status: res.statusCode ?? 0,
-            headers: res.headers,
-            text: () => Buffer.concat(chunks).toString("utf8"),
-            events,
-            bytes: () => size,
-            ended,
-            close: () => outgoing.destroy(),
-            pause: () => {
-              res.pause();
-              res.socket?.pause();
-            },
-          });
-        },
-      );
-      outgoing.on("error", (error) => {
-        markEnded();
-        reject(error);
-      });
-      outgoing.end();
+  async openEvents(target: string, options: OpenEventsOptions = {}): Promise<PhoneEventStream> {
+    const headers = { ...this.headersFor("GET", target, undefined, options), accept: "text/event-stream" };
+    const { connection, answer } = await this.ask("GET", target, headers);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let cut = false;
+    const parser = new SseParser();
+    const events: ServerSentEvent[] = [];
+    answer.read((chunk) => {
+      if (cut) {
+        return;
+      }
+      let piece = chunk;
+      if (options.cutAt !== undefined && size + chunk.length >= options.cutAt) {
+        piece = chunk.subarray(0, options.cutAt - size);
+        cut = true;
+      }
+      chunks.push(piece);
+      size += piece.length;
+      events.push(...parser.feed(piece));
+      if (cut) {
+        connection.close();
+      }
     });
+    return {
+      status: answer.status,
+      headers: answer.headers,
+      text: () => Buffer.concat(chunks).toString("utf8"),
+      events,
+      bytes: () => size,
+      ended: answer.ended.then(() => connection.close()),
+      close: () => connection.close(),
+      pause: () => connection.pause(),
+    };
   }
 
   /**
@@ -423,31 +408,6 @@ export class TestPhone {
 
   /** GET /app/v1/stream, kept open; resolves once the answer's head arrived. */
   openStream(options: SendOptions = {}): Promise<PhoneStream> {
-    const target = "/app/v1/stream";
-    const headers = this.headersFor("GET", target, undefined, options);
-    return new Promise((resolve, reject) => {
-      let text = "";
-      let markEnded = (): void => {};
-      const ended = new Promise<void>((done) => {
-        markEnded = done;
-      });
-      const outgoing = request(
-        { host: this.baseUrl.hostname, port: this.baseUrl.port, method: "GET", path: target, headers },
-        (res) => {
-          res.on("data", (chunk: Buffer) => {
-            text += chunk.toString("utf8");
-          });
-          res.on("end", markEnded);
-          res.on("close", markEnded);
-          res.on("error", markEnded);
-          resolve({ status: res.statusCode ?? 0, text: () => text, ended, close: () => outgoing.destroy() });
-        },
-      );
-      outgoing.on("error", (error) => {
-        markEnded();
-        reject(error);
-      });
-      outgoing.end();
-    });
+    return this.openEvents("/app/v1/stream", options);
   }
 }

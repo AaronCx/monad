@@ -320,7 +320,10 @@ class WireAnswer {
 
   private end(whole: boolean): void {
     this.over = true;
-    this.ends.resolve(whole);
+    // Not inside the socket's callback, because the test goes on from here: expect().rejects runs the event loop where it
+    // stands, and Bun 1.3.10 crashes when that closes a socket whose callback is still running. A timer, because with
+    // setImmediate each test took a tenth of a second longer.
+    setTimeout(() => this.ends.resolve(whole), 0);
   }
 }
 
@@ -331,7 +334,7 @@ class WireAnswer {
 const KEPT_MS = 2_000;
 
 /** One connection, for one request at a time. */
-class Connection {
+export class Connection {
   private readonly socket: Socket;
   private answer: WireAnswer | undefined;
   private failure: Error | undefined;
@@ -350,7 +353,7 @@ class Connection {
   }
 
   /** Sends a request; resolves with its answer once the head is there. */
-  async ask({ method, bytes }: PreparedRequest, hold: DeliverOptions["hold"]): Promise<WireAnswer> {
+  async ask({ method, bytes }: Pick<PreparedRequest, "method" | "bytes">, hold?: DeliverOptions["hold"]): Promise<WireAnswer> {
     const answer = new WireAnswer(method);
     this.answer = answer;
     this.done = false;
