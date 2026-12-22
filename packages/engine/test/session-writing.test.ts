@@ -616,6 +616,18 @@ describe("a waiting message, judged again as it starts", () => {
     expect(store.replayKinds(id, ["prompt", "turn_ended"]).map(({ kind }) => kind)).toEqual(["prompt", "turn_ended", "prompt"]);
   });
 
+  test("a cancel while the vendor starts still holds what waits", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"), { laterStartMs: 50 });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    Object.assign(backends[0] as Backend, { ended: true });
+    manager.submit(id, message("p1"));
+    manager.submit(id, message("p2", "say p2", "device-2"));
+    await manager.cancel(id);
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect(backends[1]?.turns).toEqual([]);
+    expect(manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p2" }] });
+  });
+
   test("a command that acts without a question neither starts nor waits, whoever sends it, and changes nothing", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo" });
