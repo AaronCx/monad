@@ -7,7 +7,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// The computer refused this pairing. A different Tailscale login can also cause this.
     case unpaired
     // Decision record 0014. The first three below are of an answer that has to show that it comes from the computer, and the
-    // other two of the key that this phone signs its requests with. Nothing makes them yet.
+    // other two of the key that this phone signs its requests with. Only `ProvenLine` makes them, which nobody uses yet.
     /// Too large or too slow, says something on the way that cannot show who it is.
     case notThrough
     /// An answer that does not show that it comes from the computer. Nothing in it is believed or shown.

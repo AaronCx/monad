@@ -95,7 +95,7 @@ extension SealedRequest {
             let hasSeal = ["/app/v1/pair", "/app/v1/pair/token"].contains(fields.target)
             return !hasSeal && isRight(door, errorCode: nil) ? .withoutBody(door: door) : .notProven
         }
-        guard let body = exchange.keys(sealText)?.open(sentBody), isRight(door, errorCode: Refusal.code(in: body)) else { return .notProven }
+        guard let body = exchange.keys(sealText)?.open(sentBody), isRight(door, errorCode: Refusal(in: body)?.code) else { return .notProven }
         return .body(body, door: door)
     }
 
@@ -114,12 +114,26 @@ extension SealedRequest {
     }
 }
 
-private struct Refusal: Decodable {
-    struct Details: Decodable { var code: String }
-    var error: Details
+/// The `error` of a body, whatever its status.
+struct Refusal: Decodable, Equatable, Sendable, KeptFromLogs {
+    let code: String
+    /// For the person. That it is missing changes nothing about the code.
+    let message: String?
 
-    /// The `error.code` of a body, whatever its status, or nil when it has none.
-    static func code(in body: Data) -> String? { (try? JSONDecoder().decode(Refusal.self, from: body))?.error.code }
+    /// Nil when it has no code.
+    init?(in body: Data) {
+        struct Whole: Decodable { let error: Refusal }
+        guard let whole = try? JSONDecoder().decode(Whole.self, from: body) else { return nil }
+        self = whole.error
+    }
+
+    private enum Names: CodingKey { case code, message }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: Names.self)
+        code = try fields.decode(String.self, forKey: .code)
+        message = try? fields.decode(String.self, forKey: .message)
+    }
 }
 
 // MARK: - Keys
