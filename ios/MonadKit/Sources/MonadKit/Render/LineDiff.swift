@@ -26,16 +26,16 @@ public struct LineDiff: Hashable, Sendable {
     public private(set) var leftOutAtEnd = 0
     /// Without the old text all lines are new, as in a file that was not there.
     private let isOldKnown: Bool
-    /// The old text does not end with a line end. So it is the last line of the file, or a part of a line anywhere in it.
-    private let isOldOpen: Bool
+    /// The old text can begin or end within a line of the file, or the line after it can move up to its last one.
+    private let isPart: Bool
     public private(set) var added = 0
     public private(set) var removed = 0
     /// Every line end gets a carriage return, or every one loses it, and no line here shows that. Never on a card.
     private let isConverted: Bool
     /// True where the last line gets a line end, false where it loses it.
     private let lastEnd: Bool?
-    /// The last line of a new file has no line end, on a card. Apart from the one above: no line that is left out has a part in it.
-    private let isNewOneOpen: Bool
+    /// The last line has no line end, before and after, on a card. That of a new file has none.
+    private let isEndOpen: Bool
 
     /// Above this many lines that differ on both sides, they are shown as gone and new, without looking for what they share:
     /// that takes time with the square of them.
@@ -60,8 +60,7 @@ public struct LineDiff: Hashable, Sendable {
         // Where nothing was before or after, there was no last line either.
         let isEnded = [olds, news].compactMap { $0.last.map { $0.end != .none } }
         lastEnd = isEnded.count == 2 && isEnded[0] != isEnded[1] ? isEnded[1] : nil
-        isOldOpen = olds.last?.end == Source.End.none
-        isNewOneOpen = onCard && olds.isEmpty && news.last?.end == Source.End.none
+        isEndOpen = onCard && lastEnd == nil && (news.last ?? olds.last)?.end == Source.End.none
         // Each line that is another one gets a number, once, and then only the numbers are compared: two lines can begin with
         // the same thousand letters.
         var numbers: [Source: Int] = [:]
@@ -77,12 +76,15 @@ public struct LineDiff: Hashable, Sendable {
         }
         let before = numbered(olds)
         var after = numbered(news)
-        // The next line of the file joins this one, so it is another one, also with the same text, and no line that is left out.
-        if onCard, lastEnd == false { after[after.count - 1].number = -1 }
+        // The next line of the file joins this one, or the rest of its own line leaves it. So it is another one, also with the
+        // same text, and no line that is left out.
+        if onCard, lastEnd != nil { after[after.count - 1].number = -1 }
         var start = 0
         while start < before.count, start < after.count, before[start].number == after[start].number { start += 1 }
         var end = 0
         while end < before.count - start, end < after.count - start, before[before.count - 1 - end].number == after[after.count - 1 - end].number { end += 1 }
+        // Where the first line is the same and both texts end with a line end, nothing around the change is touched.
+        isPart = !olds.isEmpty && (start == 0 || [olds, news].contains { $0.last.map { $0.end == .none } ?? true })
         let gone = Array(before[start..<(before.count - end)])
         let come = Array(after[start..<(after.count - end)])
 
@@ -111,10 +113,9 @@ public struct LineDiff: Hashable, Sendable {
 
     /// For a card, above the lines. An empty old text is a known one.
     public var aboutOldText: String? {
-        // With `cleanup` for `rm -rf` the line `cleanup ~/work` becomes another command than the one that is read.
-        if isOldOpen { return "This can be a part of a longer line. What is around it is not shown." }
-        // With `rm -rf ` for `cleanup` and its line end, the line `~/work` below it becomes a part of the command.
-        if lastEnd == false { return "The next line of the file, if there is one, moves up to the end of the last line here. It is not shown." }
+        // An agent chooses how much of a file it sends, and nothing says where that begins and ends. With `./old` and its line end
+        // for nothing, the line `rm -rf ./old` takes the next one, and that can be `~/work`.
+        if isPart { return "This can be a part of longer lines. What is before and after it in the file is not shown." }
         return isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
     }
 
@@ -133,7 +134,7 @@ public struct LineDiff: Hashable, Sendable {
     /// What no line shows, in words.
     public var aboutLineEnds: String? {
         if isConverted { return "The line ends change too." }
-        if isNewOneOpen { return "The last line does not end with a line break." }
+        if isEndOpen { return "The last line does not end with a line break." }
         return lastEnd.map { $0 ? "The last line now ends with a line break." : "The last line no longer ends with a line break." }
     }
 
