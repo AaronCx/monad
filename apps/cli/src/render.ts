@@ -30,14 +30,15 @@ const codeOf = (char: string): string => `\\u{${char.codePointAt(0)?.toString(16
 
 /**
  * Text monad did not write itself, safe to print: control characters (all but line ends and tab) come out as \u{..},
- * and so does every character that shows nothing or turns the text around. Otherwise a command or a path could redraw
- * the very question a human is answering about it, or look like another one.
+ * and so does every character that shows nothing, every blank but the plain space, and every character that turns the
+ * text around. Otherwise a command or a path could redraw the very question a human is answering about it, or look like
+ * another one.
  */
 export function displayText(text: string): string {
-  return text.replace(/(?![\n\t]|\r\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu, codeOf);
+  return text.replace(/(?![\n\t ]|\r\n)[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, codeOf);
 }
 
-/** displayText for what an agent writes to be read: characters that show nothing belong to many languages and emoji. */
+/** displayText for what an agent writes to be read: characters that show nothing, and blanks of other widths, belong to many languages and emoji. */
 export function displayProse(text: string): string {
   return text.replace(/(?![\n\t]|\r\n)[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, codeOf);
 }

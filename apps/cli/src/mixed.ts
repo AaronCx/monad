@@ -529,7 +529,8 @@ export async function cmdMixed(
     throw new Error("monadd did not return a mixed turn result");
   }
   if ("text" in payload && typeof payload.text === "string") {
-    const output = displayText(payload.text);
+    // An answer keeps its blanks, which many languages have.
+    const output = payload.text.replace(/[^\p{Zs}]+/gu, displayText);
     process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
   }
   const fields = ["destination", "role", "backend"]

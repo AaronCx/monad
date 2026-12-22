@@ -149,8 +149,8 @@ describe("text monad did not write", () => {
     expect(displayText(plain)).toBe(plain);
   });
 
-  test("what shows nothing is shown in a question, and left alone in what an agent writes to be read", () => {
-    for (const code of [0xad, 0x34f, 0x61c, 0x115f, 0x200b, 0x200d, 0x2028, 0x2029, 0x2060, 0x2800, 0x3164, 0xfe0f, 0xfeff, 0xffa0, 0xe0061]) {
+  test("what shows nothing, or a blank that is no plain space, is shown in a question, and left alone in what an agent writes to be read", () => {
+    for (const code of [0xa0, 0xad, 0x34f, 0x61c, 0x115f, 0x1680, 0x2003, 0x200b, 0x200d, 0x2028, 0x2029, 0x202f, 0x2060, 0x2800, 0x3000, 0x3164, 0xfe0f, 0xfeff, 0xffa0, 0xe0061]) {
       const char = String.fromCodePoint(code);
       expect(displayText(`rm a${char}b`)).toBe(`rm a\\u{${code.toString(16)}}b`);
       expect(displayProse(`rm a${char}b`)).toBe(`rm a${char}b`);
