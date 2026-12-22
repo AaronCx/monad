@@ -781,6 +781,18 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(Exact.shown("t\u{435}st") == "t\u{435}st")
     }
 
+    /// What the guide in ios/README.md says of emoji, wide signs, and everyday words that show a letter written out: a release and a
+    /// directory.
+    @Test(arguments: [
+        ("\u{1F600}\u{1F44D}\u{1F3FD}", "\u{1F600}\u{1F44D}\u{1F3FD}"), ("\u{2764}\u{FE0F}", #"\u{2764}\u{FE0F}"#), ("\u{2753}", #"\u{2753}"#),
+        ("\u{1F1E9}\u{1F1EA}", #"\u{1F1E9}\u{1F1EA}"#), ("\u{1F469}\u{200D}\u{1F467}", "\u{1F469}\\u{200D}\u{1F467}"),
+        ("\u{FF08}\u{6771}\u{FF09}\u{FF1A}\u{FF0C}\u{300C}\u{4EAC}\u{300D}\u{3002}", "\\u{FF08}\u{6771}\\u{FF09}\\u{FF1A}\\u{FF0C}\u{300C}\u{4EAC}\u{300D}\u{3002}"),
+        ("\u{30EA}\u{30EA}\u{30FC}\u{30B9}", "\\u{30EA}\\u{30EA}\u{30FC}\u{30B9}"),
+        ("\u{30C7}\u{30A3}\u{30EC}\u{30AF}\u{30C8}\u{30EA}", "\u{30C7}\u{30A3}\u{30EC}\u{30AF}\u{30C8}\\u{30EA}"),
+    ]) func whatTheGuideSaysOfASignIsSo(text: String, shown: String) {
+        #expect(Exact.forApproval(text).utf8.elementsEqual(shown.utf8), "\(Exact.forApproval(text))")
+    }
+
     /// What was read, beside what it was. Of all that is not plain in it nothing stays.
     @Test(arguments: [
         ("rm -rf build; ls src", "rm -rf build\u{37E} ls src"), ("./deploy.sh --dry-run", "./deploy.sh \u{2010}\u{2010}dry-run"), ("make deploy -n", "make deploy \u{2011}n"),
