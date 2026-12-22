@@ -435,8 +435,10 @@ that is not a git repository each message needs the fingerprint too. Hidden fold
 the app has no screen for them yet.
 
 Before you say yes to a git command in such a folder, know where the folder came from. An unpacked archive
-can bring a `.git/config` that names programs of its own. monad turns most of them off, but not those of a
-repository further down or of a submodule, nor those that a fetch or a push runs.
+can bring a `.git/config` that names programs of its own. monad turns off those that run with no word about
+them: its hooks, filters and drivers, and what signs. It cannot turn off all: not those of a repository
+further down or of a submodule, nor those that a fetch or a push runs, nor one that the config names for a
+command, as an alias does.
 
 `monad project remove <name or id>` takes either back.
 

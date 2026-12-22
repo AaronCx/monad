@@ -924,14 +924,23 @@ from source with `bun` still loads both.
 
 ### Residuals that remain
 
-- What git runs only to reach a remote (`core.sshCommand`, `credential.helper`, an `ext::` address) or
-  as an editor (`sequence.editor`) stays on, and in a session of a pull request, where the config is the
-  user's own, also what signs or checks a signature. A hook or driver configured after the vendor
-  started, or brought in by an `includeIf` for another branch or directory, is not covered.
-- Nor are the filters and drivers of a submodule, or of a repository below the session's folder: they
-  have names that monad does not know. MEASURED: in a folder that holds one, `git -C <it> status` ran its
-  clean filter, and so did a plain `git status` for a submodule. A picked folder can hold such a
-  repository (decision record 0014, "What this does not protect against").
+- What git runs only to reach a remote (`core.sshCommand`, `credential.helper`, an `ext::` address) stays
+  on, and in a session of a pull request, where the config is the user's own, also what signs or checks a
+  signature. A hook or driver configured after the vendor started, or brought in by an `includeIf` for
+  another branch or directory, is not covered.
+- So does any other program that a config can name for a command of git's. There is no one switch for them
+  and no end to them. MEASURED on git 2.53 and 2.54, with the environment of a session in a picked folder,
+  each from the `.git/config` of the session's own repository: an alias; `trailer.<name>.cmd` at a
+  `git commit --trailer`; `sequence.editor` at a `git rebase -i`; `submodule.<name>.update` at a
+  `git submodule update`; `gc.recentObjectsHook` at a `git gc`, since only the clean-up that git starts by
+  itself is off; `tar.tar.gz.command` at a `git archive`; `interactive.diffFilter` at a `git add -p`;
+  `man.<name>.cmd` at a `git log --help`; `difftool.<name>.cmd`. An `exec` line in a `.git/rebase-merge`
+  that came along ran at a `git rebase --continue`. Each needs a yes to its command first.
+- Not covered either, in a submodule or in a repository below the session's folder: its filters, its
+  drivers, and from git 2.54 on the hooks that its config names. monad does not know what they are called.
+  MEASURED: in a folder that holds one, `git -C <it> status` ran its clean filter, and on git 2.54 its
+  `hook.<name>.command`. A plain `git status` ran the clean filter of a submodule. A picked folder can hold
+  such a repository (decision record 0014, "What this does not protect against").
 - On git before 2.45 a git command of the agent's that somebody allowed can still fetch a missing object
   with the program that the repository's config names. So can monad's checks in a folder, on every git.
 - A shell startup file of the user's that sets `GIT_CONFIG_COUNT`, `XDG_CONFIG_HOME` or

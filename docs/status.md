@@ -86,7 +86,7 @@ things.
   the settings of that very folder and the user's own count, not those of a folder above or below it, and only in Claude
   Code: monad's own loop knows none. The app is to say both.
 - A yes to git in a picked folder can still run a program that a git config there names: in a repository below it, in a
-  submodule, for a remote or as an editor (record 0014, "What this does not protect against").
+  submodule, for a remote, or for a command, as an alias does (record 0009, "Residuals that remain").
 - Windows has no areas. Folders in iCloud, on external and network disks, and the question that macOS may ask when an area
   is named were not tried; another disk and another user were made up in the tests.
 - No model of a vendor was asked: the tests ran the fake agent, and a fake model server for monad's own loop. Nothing of

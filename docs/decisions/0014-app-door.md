@@ -2047,10 +2047,11 @@ solve" there.
   before every command, change and web page, so the person who answers is the lock.
 - **A yes to git in a picked folder.** A clone brings no git config, but an unpacked archive or a copied folder can, and
   that can name programs. In the session's own repository monad turns off its hooks, filters and drivers, and everywhere
-  what signs, checks a signature or cleans up (record 0009). It does not know the filters and drivers of a repository
-  further down or of a submodule, a fetch, a pull or a push runs what the config names for the remote, and a
-  `git rebase -i` its `sequence.editor`. So a yes to a git command there can run a program that the question does not show. The app
-  is to say so under a picked folder.
+  what signs, what checks a signature, and the clean-up that git starts by itself after a commit (record 0009). The rest
+  stays on, since git has no one switch for it: the filters and drivers of a repository further down or of a submodule,
+  and from git 2.54 on the hooks that its config names; what a fetch, a pull or a push runs for the remote; and any other
+  program that a config can name for a command. Record 0009 has examples of those, and no full list. So a yes to a git
+  command there can run a program that the question does not show. The app is to say so under a picked folder.
 - **Two folders with names that look alike.** The app writes out signs that do not show. A letter of another alphabet that
   looks like a Latin one stays what it is. The start's approval names the folder with the one above it.
 - **A folder that is exchanged at the right moment.** Between monadd's last look and the start of the agent's process a
