@@ -202,7 +202,7 @@ public final class PairingModel {
         func isDone(_ change: () throws -> Void) -> Bool { (try? change()) != nil }
         switch effect {
         case .readStore: return .stored(secrets.pairing(opening: environment.publicKey), secrets.endedCodes())
-        case .makeKeys(let machineId, let number): return .made(makeKeys(for: machineId), number: number)
+        case .makeKeys(let link, let number): return .made(makeKeys(for: link), number: number)
         case .writeItem(let item, let number):
             return .wrote(isDone { try secrets.write(item.data(), as: PairingItem.name) }, number: number)
         case .writeEnded(let ended, let number):
@@ -248,19 +248,20 @@ public final class PairingModel {
     }
 
     /// Before the computer is told: a phone that cannot keep what it gets would be paired there and not here.
-    private func makeKeys(for machineId: String) -> PairingFlow.MadeKeys {
-        var old: SavedMachine?
+    private func makeKeys(for link: ProofLink) -> PairingFlow.MadeKeys {
+        var old: (name: String, hasOtherKeys: Bool)?
         do {
             guard let app else { return .noAnswer }
-            old = try app.savedComputer(machineId)
-            // By the computer's own word that pairing is over, and it is no question what takes its place.
-            if app.machine(machineId)?.reach == .unpaired { old = nil }
+            old = try app.savedComputer(link.machineId).map { ($0.name, $0.credentials.hasOtherKeys(than: link)) }
+            // By the computer's own word that pairing is over, and it is no question what takes its place. Unless the code has other keys: then
+            // it can be of another computer, and nobody has heard a word of that one.
+            if old?.hasOtherKeys == false, app.machine(link.machineId)?.reach == .unpaired { old = nil }
         } catch { return .noAnswer }
         guard let approval = try? environment.newKey(), let request = try? environment.newRequestKey() else { return .noKey }
         let keys = PairingKeys(
             approval: PairingKey(handle: environment.handle(approval), publicKey: approval.publicKey),
             request: PairingKey(handle: request.handle, publicKey: request.publicKey))
-        return .keys(keys, replacing: old?.name)
+        return .keys(keys, replacing: old)
     }
 
     /// It takes the place of an older pairing with the same computer, which was as good as ever until now.

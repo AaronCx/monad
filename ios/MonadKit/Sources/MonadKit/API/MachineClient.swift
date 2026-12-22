@@ -40,6 +40,7 @@ public struct Credentials: Codable, Hashable, Sendable {
     /// Which computer this is. Its id does not say it: that is in every link, and whoever changes one can put keys of his own beside it
     /// (decision record 0014, "Proof on both sides").
     public var computerKeys: String { "\(proof.signKey) \(proof.agreeKey)" }
+    public func hasOtherKeys(than link: ProofLink) -> Bool { proof.signKey != link.signKey || proof.agreeKey != link.agreeKey }
 }
 
 extension Credentials: CustomStringConvertible, CustomReflectable {

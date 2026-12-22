@@ -103,9 +103,9 @@ struct PairScreen: View {
     @ViewBuilder private var step: some View {
         switch pairing.state {
         case .opening, .scan: if pairing.tap == nil { ProgressView() }
-        case .replace(let name):
-            Text(PairingWords.paired(name)).font(.headline).foregroundStyle(Look.ink).multilineTextAlignment(.center)
-            Text(PairingWords.takesItsPlace).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
+        case .replace(let name, let host, let hasOtherKeys):
+            Text(hasOtherKeys ? PairingWords.otherKeys(name) : PairingWords.paired(name)).font(.headline).foregroundStyle(Look.ink).multilineTextAlignment(.center)
+            Text(hasOtherKeys ? PairingWords.mayBeChanged(name, host) : PairingWords.takesItsPlace).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
         case .storing, .asking, .storingRandom, .revealing: wait(PairingWords.connecting(pairing.host))
         case .comparing(let digits, _): compare(digits)
         case .confirming(false), .approving, .storingApproval:
@@ -179,6 +179,10 @@ struct PairScreen: View {
             if let tap = pairing.tap { Button(tap) { pairing.tryAgain() }.buttonStyle(MainButton()) }
             switch pairing.state {
             case .opening, .scan, .storing, .approving, .storingApproval, .recording: EmptyView()
+            // The way that is recommended is another code, so the yes does not look like it.
+            case .replace(_, _, hasOtherKeys: true):
+                Button("Scan another code") { pairing.replace(false) }.buttonStyle(MainButton())
+                Button("Pair anyway") { pairing.replace(true) }.buttonStyle(MainButton(isQuiet: true))
             case .replace:
                 Button("Pair again") { pairing.replace(true) }.buttonStyle(MainButton())
                 Button("Keep the old pairing") {

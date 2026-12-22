@@ -193,6 +193,7 @@ private struct After: Transport {
         let (pairing, old) = (app.pairing, app.machines[0])
         pairing.isOnScreen = true
         let device = try #require(try app.savedComputer(studio.id)).credentials.deviceId
+        app.onOtherKeys = { _ in Issue.record("it has the same keys") }
         let talk = old.conversation(session)
         await talk.open()
         try await eventually("live") { talk.link == .live }
@@ -200,7 +201,7 @@ private struct After: Transport {
         for isTheLast in [false, true] {
             pairing.take(await studio.openPairing())
             try await eventually("the question") { pairing.isAsked }
-            #expect(pairing.state == .replace(name: "Studio"))
+            #expect(pairing.state == .replace(name: "Studio", host: "studio.example.ts.net", hasOtherKeys: false))
             #expect(await studio.requests.allSatisfy { !$0.contains("pair") } == !isTheLast)
             pairing.replace(true)
             let four = try await theFour(of: studio, for: pairing)
@@ -276,15 +277,79 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// Whoever changes a link reads the id of the computer in it, and writes his own keys and address beside that. A computer that lost its
+    /// keys looks the same, so the person can say yes. Even then nothing of the old one goes to the new one: no row, no draft, no message that
+    /// was not sent, and no question for a session that only the old one has. Also when the old one had removed this phone.
+    @Test(arguments: [false, true]) func aComputerWithOtherKeysGetsNothingOfTheOldOne(wasRemoved: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let other = FakeMachine(name: "Studio", address: "studio-2", id: studio.id)
+        let session = await studio.tell("a", turns: [("go", [.say("swordfish one")])])
+        await other.tell("Not of Studio")
+        let (secrets, folder) = (FakeSecrets(), FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)"))
+        let app = try await phone(with: studio, other, secrets: secrets) { $0.folder = folder }
+        let (pairing, key) = (app.pairing, SoftwareKey())
+        try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
+        let old = app.machines[0]
+        let talk = old.conversation(session)
+        await talk.open()
+        try await eventually("it can be written there") { talk.link == .live && talk.canSend && talk.items.count == 2 }
+        await studio.refuse("POST /sessions/*/prompt", 500, "internal_error")
+        talk.draft = "the password is swordfish"
+        await talk.send()
+        guard case .unsure? = talk.outbox.first?.state else { Issue.record("\(talk.outbox)"); return }
+        talk.draft = "swordfish, half a tho"
+        try await eventually("its message is kept") { try await old.store.outbox(for: session) != nil }
+        try await eventually("its draft is kept") { try await old.store.draft(for: session) == talk.draft }
+        if wasRemoved {
+            await studio.revokeAll()
+            await app.networkChanged()
+            try await eventually("removed") { old.reach == .unpaired }
+        }
+        var closed: [String] = []
+        app.onOtherKeys = {
+            #expect(app.machines.first === old)
+            closed.append($0)
+        }
+        // A no changes nothing.
+        pairing.take(await other.openPairing())
+        try await eventually("the question") { pairing.isAsked }
+        #expect(pairing.state == .replace(name: "Studio", host: "studio-2.example.ts.net", hasOtherKeys: true))
+        pairing.replace(false)
+        #expect(pairing.state == .scan && app.machines[0] === old && talk.draft == "swordfish, half a tho" && talk.outbox.count == 1)
+        #expect(await other.requests.isEmpty)
+        pairing.take(await other.openPairing())
+        try await eventually("the question") { pairing.isAsked }
+        pairing.replace(true)
+        let four = try await theFour(of: other, for: pairing)
+        #expect(app.machines[0] === old && closed.isEmpty)
+        pairing.enter(four)
+        try await eventually("paired") { pairing.state == .done(name: "studio-2") }
+        #expect(app.machines.count == 1 && app.machines[0] !== old && closed == [studio.id])
+        try await eventually("its own sessions") { app.sessions.map(\.summary.title) == ["Not of Studio"] }
+        #expect(await other.requests.allSatisfy { !$0.contains(session) })
+        #expect(await other.bodies.allSatisfy { !String(decoding: $0.body, as: UTF8.self).contains("swordfish") })
+        // Whoever asks it for that session all the same shows nothing of the old one there.
+        let again = app.machines[0].conversation(session)
+        await again.open()
+        #expect(again.items.isEmpty && again.draft.isEmpty && again.outbox.isEmpty)
+        await app.end()
+        // It is nowhere on the phone any more.
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        #expect(!files.isEmpty)
+        for file in files { #expect(try Data(contentsOf: file).range(of: Data("swordfish".utf8)) == nil, "\(file.lastPathComponent)") }
+    }
+
     /// The first pairing waits for a tap, and a question about another computer stands over it. A button of the first one there would look
     /// like an answer to that.
-    @Test(arguments: [("Confirm", PairingWords.of(.notConfirmed, in: .confirming(isLate: false), "")), ("Try again", "Tailscale account")])
-    func theQuestionHasNoButtonOfTheFirstPairing(tap: String, words: String) async throws {
-        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+    @Test(arguments: [("Confirm", PairingWords.of(.notConfirmed, in: .confirming(isLate: false), "")), ("Try again", "Tailscale account")], [false, true])
+    func theQuestionHasNoButtonOfTheFirstPairing(first: (tap: String, words: String), hasOtherKeys: Bool) async throws {
+        let (tap, words) = first
+        let (studio, known) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let tower = hasOtherKeys ? FakeMachine(name: "Tower", address: "tower-2", id: known.id) : known
         let finger = Finger()
-        let app = try await phone(with: studio, tower) { $0.key = { AskingKey(key: try SoftwareKey(rawRepresentation: $0), finger: finger) } }
+        let app = try await phone(with: studio, known, tower) { $0.key = { AskingKey(key: try SoftwareKey(rawRepresentation: $0), finger: finger) } }
         let key = SoftwareKey()
-        try await app.add(tower.device(named: "Duo", key: key), name: "Tower", key: key)
+        try await app.add(known.device(named: "Duo", key: key), name: "Tower", key: key)
         let pairing = app.pairing
         finger.isAway = true
         pairing.take(await studio.openPairing())
@@ -296,6 +361,7 @@ private struct After: Transport {
         pairing.readAnother()
         pairing.take(await tower.openPairing())
         try await eventually("the question") { pairing.isAsked }
+        #expect(pairing.state == .replace(name: "Tower", host: hasOtherKeys ? "tower-2.example.ts.net" : "tower.example.ts.net", hasOtherKeys: hasOtherKeys))
         #expect(pairing.tap == nil && pairing.problem == nil && !pairing.isLooking)
         pairing.replace(false)
         pairing.keepThisOne()

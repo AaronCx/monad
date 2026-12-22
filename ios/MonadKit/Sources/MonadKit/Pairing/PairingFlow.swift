@@ -106,8 +106,9 @@ public struct PairingFlow: Sendable {
         case opening
         /// `notice` says why the last code ended, or what was wrong with the last text.
         case scan
-        /// This computer is paired already.
-        case replace(name: String)
+        /// A computer with this id is paired already, under this name. With other keys it can be somebody else's, who changed the link. `host`
+        /// is the one that the new code leads to.
+        case replace(name: String, host: String, hasOtherKeys: Bool)
         case storing
         case asking
         case storingRandom
@@ -150,8 +151,8 @@ public struct PairingFlow: Sendable {
     }
 
     public enum MadeKeys: Sendable {
-        /// `replacing` is the name of this computer when it is paired already.
-        case keys(PairingKeys, replacing: String?)
+        /// `replacing` is what the phone knows of this computer when it is paired already.
+        case keys(PairingKeys, replacing: (name: String, hasOtherKeys: Bool)?)
         case noKey
         case noAnswer
     }
@@ -166,7 +167,7 @@ public struct PairingFlow: Sendable {
         /// Gives `stored`.
         case readStore
         /// Makes two keys and looks whether this computer is paired. Gives `made`.
-        case makeKeys(machineId: String, number: Int)
+        case makeKeys(ProofLink, number: Int)
         // These give `wrote`.
         case writeItem(PairingItem, number: Int)
         case writeEnded(EndedCodes, number: Int)
@@ -214,8 +215,8 @@ public struct PairingFlow: Sendable {
         let link: ProofLink
         let readAt: Int64
         let number: Int
-        /// With the name of the computer, once there are keys and a question.
-        var question: (keys: PairingKeys, name: String)?
+        /// Once there are keys and a question about the computer that is paired already.
+        var question: (keys: PairingKeys, old: (name: String, hasOtherKeys: Bool))?
     }
 
     private enum Awaited {
@@ -251,7 +252,10 @@ public struct PairingFlow: Sendable {
         #endif
     }
 
-    public var state: State { candidate?.question.map { .replace(name: $0.name) } ?? current }
+    public var state: State {
+        guard let candidate, let old = candidate.question?.old else { return current }
+        return .replace(name: old.name, host: candidate.link.host, hasOtherKeys: old.hasOtherKeys)
+    }
     /// Whether nothing goes on before the person taps.
     public var isHeld: Bool { held != nil || state == .opening && trouble != nil }
     /// Whom the person pairs with.
@@ -488,14 +492,14 @@ public struct PairingFlow: Sendable {
         if let refused, refused.text == text, (0..<3_000).contains(now - refused.at) { return [] }
         number += 1
         (candidate, notice) = (Candidate(text: text, link: link, readAt: now, number: number), nil)
-        return [.makeKeys(machineId: link.machineId, number: number)]
+        return [.makeKeys(link, number: number)]
     }
 
     private mutating func made(_ keys: MadeKeys, _ number: Int, _ now: Int64) -> [Effect] {
         guard let candidate, candidate.number == number, candidate.question == nil else { return [] }
         switch keys {
         case .keys(let keys, nil): return begin(candidate, keys, now)
-        case .keys(let keys, let name?): self.candidate?.question = (keys, name)
+        case .keys(let keys, let old?): self.candidate?.question = (keys, old)
         case .noKey: (self.candidate, refused, notice) = (nil, (candidate.text, now), .noKey)
         case .noAnswer: (self.candidate, refused, notice) = (nil, (candidate.text, now), .keychain)
         }
@@ -665,7 +669,7 @@ extension PairingFlow.State: CustomStringConvertible, CustomReflectable {
         switch self {
         case .opening: "opening"
         case .scan: "scan"
-        case .replace(let name): "replace(name: \(name))"
+        case .replace(let name, let host, let hasOtherKeys): "replace(name: \(name), host: \(host), hasOtherKeys: \(hasOtherKeys))"
         case .storing: "storing"
         case .asking: "asking"
         case .storingRandom: "storingRandom"

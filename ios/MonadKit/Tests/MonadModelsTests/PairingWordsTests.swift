@@ -6,7 +6,7 @@ import Testing
 @Suite struct PairingWordsTests {
     private static let host = "studio.example.ts.net"
     private static let states: [PairingFlow.State] = [
-        .opening, .scan, .replace(name: "Studio"), .storing, .asking, .storingRandom, .revealing, .comparing(digits: "123456", triesLeft: 1),
+        .opening, .scan, .replace(name: "Studio", host: host, hasOtherKeys: false), .replace(name: "Studio", host: host, hasOtherKeys: true), .storing, .asking, .storingRandom, .revealing, .comparing(digits: "123456", triesLeft: 1),
         .comparing(digits: "123456", triesLeft: 2), .confirming(isLate: false), .confirming(isLate: true), .approving, .storingApproval,
         .finishing(isLate: false), .finishing(isLate: true), .recording, .done(name: "Studio"),
     ]
@@ -20,7 +20,8 @@ import Testing
     private static var all: [String] {
         let steps = [
             PairingWords.run, PairingWords.command, PairingWords.pointAtIt, PairingWords.pasteInstead, PairingWords.aboutLinks,
-            PairingWords.paired("Studio"), PairingWords.takesItsPlace, PairingWords.connecting(host), PairingWords.waiting(host),
+            PairingWords.paired("Studio"), PairingWords.takesItsPlace, PairingWords.otherKeys("Studio"), PairingWords.mayBeChanged("Studio", host),
+            PairingWords.connecting(host), PairingWords.waiting(host),
             PairingWords.late(host, isAsking: true), PairingWords.late(host, isAsking: false),
             PairingWords.takeItOff, PairingWords.pairingWith, PairingWords.typeThese, PairingWords.thenTheFour, PairingWords.fromThereOnly,
             PairingWords.noCode, PairingWords.called("Duo"), PairingWords.confirm(host), PairingWords.reason(host), PairingWords.done("Studio"),
@@ -51,6 +52,15 @@ import Testing
         for part in ["Nothing was paired.", "typed three times", "Ctrl-C", "may have been changed on its way", "the computer's own screen"] {
             #expect(words.contains(part), "\(part)")
         }
+    }
+
+    private static let stranger = "\(PairingWords.otherKeys("Studio")) \(PairingWords.mayBeChanged("Studio", host))"
+
+    @Test func otherKeysAreNoOrdinaryQuestion() {
+        for part in [
+            Self.host, "other keys than the Studio that this phone knows", "If monad was not set up anew there, the link was changed on its way", "the computer's own screen",
+            "is deleted", "drafts", "messages that were not sent",
+        ] { #expect(Self.stranger.contains(part), "\(part)") }
     }
 
     /// Whoever changed a link can write any text into an answer.

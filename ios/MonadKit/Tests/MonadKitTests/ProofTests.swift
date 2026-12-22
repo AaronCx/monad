@@ -1151,6 +1151,24 @@ extension StreamSealer {
         #expect(!test.isInTailnet && test.host == "monad-test.example")
     }
 
+    /// By either of its two keys, and by nothing else that is in a link.
+    @Test func aLinkIsOfAComputerThatIsPairedByItsKeys() throws {
+        var dice = Dice(state: 4)
+        func bytes() -> Data { Data((0..<32).map { _ in UInt8.random(in: 0...255, using: &dice) }) }
+        let (sign, agree, id) = (bytes(), bytes(), "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b")
+        func link(_ sign: Data, _ agree: Data, host: String = "studio") throws -> ProofLink {
+            let computer = try ProofComputer(signKey: sign, agreeKey: agree)
+            let text = computer.link(
+                address: "https://\(host).example.ts.net:7332", pairingId: UUID().uuidString.lowercased(), secret: ProofForm.random(32), machineId: id)
+            return try #require(text.flatMap(ProofLink.init))
+        }
+        let first = try link(sign, agree)
+        let known = Credentials(
+            machineId: id, address: first.address, deviceId: "d", proof: .init(signKey: first.signKey, agreeKey: first.agreeKey, door: "", requestKey: Data()))
+        #expect(try !known.hasOtherKeys(than: link(sign, agree, host: "studio-2")))
+        for (sign, agree) in [(bytes(), agree), (sign, bytes()), (bytes(), bytes())] { #expect(try known.hasOtherKeys(than: link(sign, agree))) }
+    }
+
     @Test func aComputerMakesNoLinkThatIsNotRead() throws {
         let link = try #require(ProofLink(Examples.list("links")[0].text("link")))
         let computer = ProofComputer()

@@ -63,6 +63,14 @@ public enum PairingWords {
     public static let takesItsPlace =
         "A new pairing takes the place of the old one when it is done. Mixed sessions of the old pairing cannot be opened with the new one."
 
+    /// The code names a computer that is paired, and has other keys. That is so when the computer lost the file with its keys, and when
+    /// somebody changed the link. The phone cannot tell the two apart, and the person can.
+    public static func otherKeys(_ name: String) -> String { "This code has other keys than the \(name) that this phone knows." }
+    public static func mayBeChanged(_ name: String, _ host: String) -> String {
+        "It leads to \(host). If monad was not set up anew there, the link was changed on its way. Scan the code on the computer's own screen. "
+            + "If you pair anyway, what this phone has saved of \(name) is deleted when that is done, also drafts and messages that were not sent."
+    }
+
     // MARK: The computer
 
     public static func connecting(_ host: String) -> String { "Connecting to \(host)" }

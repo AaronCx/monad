@@ -35,6 +35,9 @@ private func open(_: PairingKey.Use, _ handle: Data) -> Data? { try? SoftwareKey
 private let morning: Int64 = 1_800_000_000_000
 private let address = "https://studio.example.ts.net:7332"
 
+/// A computer that is paired already has another address than the code that is under way.
+private let elsewhere = "https://tower.example.ts.net:7332"
+
 private func link(_ dice: inout Dice, address: String = address) throws -> String {
     let computer = try ProofComputer(signKey: dice.bytes(32), agreeKey: dice.bytes(32))
     return try #require(computer.link(address: address, pairingId: dice.id(), secret: dice.text(32), machineId: dice.id()))
@@ -261,8 +264,9 @@ private struct Phone {
     /// The item as the Keychain has it.
     var item: PairingItem?
     var records: [PairingRecord] = []
-    /// The names of the computers that are paired here, by their ids.
+    /// The names of the computers that are paired here, by their ids, and whether the codes that name them have other keys.
     var paired: [String: String] = [:]
+    var hasOtherKeys = false
     var hasNoKeys: PairingFlow.MadeKeys?
     /// The approvals that went out, and the time for which a waking was asked.
     var approvals: [Approval] = []
@@ -337,9 +341,9 @@ private struct Phone {
             let stored = shelf.pairing(opening: MonadKitTests.open)
             if case .item(let found) = stored { item = found }
             return .stored(stored, shelf.endedCodes())
-        case .makeKeys(let machineId, let number):
+        case .makeKeys(let link, let number):
             log.append("keys")
-            return .made(hasNoKeys ?? .keys(try! dice.keys(), replacing: paired[machineId]), number: number)
+            return .made(hasNoKeys ?? .keys(try! dice.keys(), replacing: paired[link.machineId].map { ($0, hasOtherKeys) }), number: number)
         case .writeItem(let next, let number):
             let isDone = isWritten(next.data, as: PairingItem.name)
             if next.entries > (item?.entries ?? 0) {
@@ -571,14 +575,15 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         #expect(phone.flow.state == .asking && phone.flow.notice == nil && phone.item?.readAt == morning + 3_000 && !phone.ended.has(code))
     }
 
-    @Test func aComputerThatIsPairedIsAskedFor() throws {
+    @Test(arguments: [false, true]) func aComputerThatIsPairedIsAskedFor(hasOtherKeys: Bool) throws {
         var phone = Phone(seed: 4)
+        phone.hasOtherKeys = hasOtherKeys
         phone.start()
         let code = try link(&phone.dice)
         phone.paired = [try #require(ProofLink(code)).machineId: "Studio"]
         _ = phone.news()
         phone.send(.read(code))
-        #expect(phone.flow.state == .replace(name: "Studio") && phone.news() == ["keys"])
+        #expect(phone.flow.state == .replace(name: "Studio", host: "studio.example.ts.net", hasOtherKeys: hasOtherKeys) && phone.news() == ["keys"])
         phone.send(.read(code))
         phone.send(.mayReplace(false))
         #expect(phone.flow.state == .scan && phone.news() == [] && phone.item == nil && phone.shelf.log.isEmpty)
@@ -594,8 +599,9 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         #expect(phone.item?.readAt == morning + 3_000)
     }
 
-    @Test func aQuestionThatWaitedTooLongIsOver() throws {
+    @Test(arguments: [false, true]) func aQuestionThatWaitedTooLongIsOver(hasOtherKeys: Bool) throws {
         var phone = Phone(seed: 5)
+        phone.hasOtherKeys = hasOtherKeys
         phone.start()
         let code = try link(&phone.dice)
         phone.paired = [try #require(ProofLink(code)).machineId: "Studio"]
@@ -1087,11 +1093,14 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
             #expect(phone.flow.state == state(place, phone) && phone.item == item && phone.open == open && phone.news() == [])
         }
         #expect(phone.flow.notice == nil)
-        // The question about a computer that is paired stands over it, and a no leaves it as it was.
-        let other = try link(&phone.dice)
-        phone.paired = [try #require(ProofLink(other)).machineId: "Studio"]
+        // The question about a computer that is paired stands over it, and a no leaves it as it was. The question names where the other code
+        // leads to, and not whom the person pairs with until then.
+        let other = try link(&phone.dice, address: elsewhere)
+        phone.paired = [try #require(ProofLink(other)).machineId: "Tower"]
+        phone.hasOtherKeys = true
         phone.send(.read(other))
-        #expect(phone.flow.state == .replace(name: "Studio") && phone.news() == ["keys"])
+        #expect(phone.flow.state == .replace(name: "Tower", host: "tower.example.ts.net", hasOtherKeys: true) && phone.news() == ["keys"])
+        #expect(phone.flow.host == "studio.example.ts.net")
         phone.send(.mayReplace(false))
         #expect(phone.flow.state == state(place, phone) && phone.item == item && phone.open == open && phone.news() == [])
         phone.now += 3_000
@@ -1105,12 +1114,12 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         for isYes in [true, false] {
             var phone = try Phone.at(.comparing)
             phone.now = morning + 250_000
-            let other = try link(&phone.dice)
-            phone.paired = [try #require(ProofLink(other)).machineId: "Studio"]
+            let other = try link(&phone.dice, address: elsewhere)
+            phone.paired = [try #require(ProofLink(other)).machineId: "Tower"]
             phone.send(.read(other))
             phone.now = morning + 300_000
             phone.send(.timeWentBy)
-            #expect(phone.flow.state == .replace(name: "Studio") && phone.flow.notice == .ended(.over) && phone.news() == ["keys", "mark", "delete"])
+            #expect(phone.flow.state == .replace(name: "Tower", host: "tower.example.ts.net", hasOtherKeys: false) && phone.flow.notice == .ended(.over) && phone.news() == ["keys", "mark", "delete"])
             phone.send(.mayReplace(isYes))
             #expect(phone.flow.state == (isYes ? .asking : .scan) && phone.flow.notice == (isYes ? nil : .ended(.over)))
         }
@@ -1118,16 +1127,18 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
 
     /// It would look like the answer to that question. Also when the keys for the other code are still being made.
     @Test(arguments: [Place.confirming, .asksAgain], [false, true]) fileprivate func noFingerUnderTheQuestionAboutAnother(_ place: Place, _ isEarly: Bool) throws {
-        for isYes in [false, true] {
+        for (isYes, hasOtherKeys) in [(false, false), (true, false), (false, true), (true, true)] {
             var phone = try Phone.at(place)
-            let (first, other) = (try #require(phone.item), try link(&phone.dice))
-            phone.paired = [try #require(ProofLink(other)).machineId: "Studio"]
+            let (first, other) = (try #require(phone.item), try link(&phone.dice, address: elsewhere))
+            phone.paired = [try #require(ProofLink(other)).machineId: "Tower"]
+            phone.hasOtherKeys = hasOtherKeys
             phone.isByHand = isEarly
             phone.send(.read(other))
             phone.answer(.confirmed(nonce: phone.dice.text(32)))
             phone.finish()
             phone.isByHand = false
-            #expect(phone.flow.state == .replace(name: "Studio") && phone.news() == ["keys"] && phone.open == nil)
+            #expect(phone.flow.state == .replace(name: "Tower", host: "tower.example.ts.net", hasOtherKeys: hasOtherKeys))
+            #expect(phone.news() == ["keys"] && phone.open == nil)
             phone.send(.mayReplace(isYes))
             if isYes {
                 #expect(phone.flow.state == .asking && !phone.flow.isHeld && phone.item?.text == other && phone.news() == ["mark", "item", "ask pair"])
@@ -1208,7 +1219,7 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         phone.send(.read(first))
         phone.send(.read(second))
         phone.finish()
-        #expect(phone.flow.state == (isFirstPaired ? .asking : .replace(name: "Studio")))
+        #expect(phone.flow.state == (isFirstPaired ? .asking : .replace(name: "Studio", host: "studio.example.ts.net", hasOtherKeys: false)))
         #expect(phone.item?.text == (isFirstPaired ? second : nil) && phone.news() == (isFirstPaired ? ["keys", "keys", "item", "ask pair"] : ["keys", "keys"]))
     }
 
@@ -1527,6 +1538,7 @@ extension Phone {
             let codes = try (0..<6).map { _ in try link(&phone.dice) }
             // Two of them lead to a computer that is paired already.
             for code in codes.prefix(2) { phone.paired[try #require(ProofLink(code)).machineId] = "Studio" }
+            phone.hasOtherKeys = seed.isMultiple(of: 2)
             phone.start()
             for _ in 0..<250 {
                 phone.anything(codes)
