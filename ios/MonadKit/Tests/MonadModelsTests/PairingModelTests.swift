@@ -590,7 +590,7 @@ private struct After: Transport {
         try await eventually("it waits") { pairing.state == .confirming(isLate: false) && pairing.isHeld }
         #expect(await asked.count == 0)
         pairing.isOnScreen = true
-        #expect(pairing.problem == "Not confirmed yet, so nothing was sent.")
+        #expect(pairing.problem == "Not confirmed yet.")
         pairing.tryAgain()
         try await eventually("paired") { pairing.state == .done(name: "studio") }
         #expect(await asked.count == 1)
@@ -615,6 +615,38 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The first approval went out, and nobody knows what became of it. So "nothing was sent" would not be true after the second no.
+    @Test func whoDoesNotConfirmAgainReadsNothingFalse() async throws {
+        let (studio, asked) = (FakeMachine(name: "Studio"), Counted())
+        let between = Between(studio)
+        let app = try await phone(with: studio) {
+            $0.transport = { between }
+            $0.key = { handle in
+                SlowKey(key: try SoftwareKey(rawRepresentation: handle)) {
+                    await asked.add()
+                    switch await asked.count {
+                    case 1: await between.next("POST /pair/token", .says(502, Between.html))
+                    case 2: throw AskingKey.Cancelled()
+                    default: break
+                    }
+                }
+            }
+        }
+        let pairing = app.pairing
+        pairing.take(await studio.openPairing())
+        pairing.enter(try await theFour(of: studio, for: pairing))
+        try await eventually("not confirmed") { pairing.isHeld }
+        #expect(await asked.count == 2)
+        #expect(await between.count("POST /pair/token") == 4)
+        #expect(pairing.state == .confirming(isLate: false) && pairing.tap == "Confirm" && pairing.problem == "Not confirmed yet.")
+        #expect(await studio.deviceList == [])
+        pairing.tryAgain()
+        try await eventually("paired") { pairing.state == .done(name: "studio") }
+        #expect(await asked.count == 3)
+        await app.end()
+    }
+
+    /// Face ID was changed between the digits and the finger.
     /// Face ID was changed between the digits and the finger.
     @Test func aKeyThatIsGoneEndsTheCode() async throws {
         let (studio, gone) = (FakeMachine(name: "Studio"), Switch())

@@ -89,7 +89,8 @@ public enum PairingWords {
         case .softwareKey: "\(host) takes only a phone with a Secure Enclave."
         case .unreadable: "\(host) answered in a way that this app does not understand. One of the two may need an update."
         case .fault: "\(host) did not take what this phone sent. One of the two may need an update."
-        case .notConfirmed: "Not confirmed yet, so nothing was sent."
+        // An approval of before can have gone out.
+        case .notConfirmed: "Not confirmed yet."
         case .keychain: notSaved(state, host)
         case .wrongDigits:
             if case .comparing(_, let left) = state {
