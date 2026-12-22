@@ -56,7 +56,7 @@ public actor PairingAttempt {
         do {
             signature = try await key.sign(fields, reason: "Pair with this computer")
         } catch {
-            throw .unsigned(error.localizedDescription)
+            throw .notConfirmed(error.localizedDescription)
         }
         let reply: Reply = try await post(path, body, ["Monad-Nonce": nonce, "Monad-Signature": signature])
         if reply.status == "waiting" {

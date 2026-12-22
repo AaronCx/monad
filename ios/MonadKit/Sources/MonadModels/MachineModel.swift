@@ -388,7 +388,7 @@ public final class MachineModel: Identifiable {
             guard !Task.isCancelled else { return false }
             // While its stream is open, a computer that answers with a refusal is there all the same.
             switch error {
-            case .refused, .unreadable, .unsigned: if !isStreamOpen { lose(error) }
+            case .refused, .unreadable, .notConfirmed: if !isStreamOpen { lose(error) }
             case .unreachable, .unpaired: lose(error)
             }
             return false
@@ -695,7 +695,7 @@ public final class MachineModel: Identifiable {
             var words = Words.of(error, name)
             if Self.mayHaveArrived(error) {
                 words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
-            } else if isRetry, case .unsigned = error {
+            } else if isRetry, case .notConfirmed = error {
                 words = "Not confirmed. \(notThisTry)"
             } else if case .refused = error, let end {
                 // This one did not count, and the question is over all the same.
@@ -720,7 +720,7 @@ public final class MachineModel: Identifiable {
         switch failure {
         case .unreachable, .unreadable: true
         case .refused(let status, _, _): status >= 500
-        case .unpaired, .unsigned: false
+        case .unpaired, .notConfirmed: false
         }
     }
 

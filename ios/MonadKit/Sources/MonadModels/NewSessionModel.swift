@@ -133,7 +133,7 @@ public final class NewSessionModel {
             } else { false }
             let isUnsure = switch failure {
             case .unreachable, .unreadable, .refused(500..., _, _): isSent && !isRecorded
-            case .refused, .unpaired, .unsigned: false
+            case .refused, .unpaired, .notConfirmed: false
             }
             if isRecorded {
                 // The computer records these refusals against this id. A deliberate new Start can try again.
@@ -150,7 +150,7 @@ public final class NewSessionModel {
     private func words(for failure: MachineFailure, _ computer: String, isUnsure: Bool) -> String {
         let words = Words.of(failure, computer)
         if unsure.isEmpty { return words }
-        if case .unsigned = failure {
+        if case .notConfirmed = failure {
             return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."
         }
         let doubt = isUnsure ? "The session may have started all the same. Check the list of sessions." : Self.earlier

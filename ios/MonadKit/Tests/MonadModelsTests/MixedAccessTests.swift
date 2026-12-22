@@ -248,7 +248,7 @@ private struct InterruptedKey: DeviceKey {
             review.current = false
             await studio.letGo()
         }
-        await #expect(throws: MachineFailure.unsigned("Review the outgoing message again.")) { try await confirmation.value }
+        await #expect(throws: MachineFailure.notConfirmed("Review the outgoing message again.")) { try await confirmation.value }
         #expect(review.askedToSign != duringChallenge)
         #expect(await studio.requests.allSatisfy { !$0.hasSuffix("/confirm") })
         #expect(try await client.mixedEvents(in: session).events.allSatisfy { $0.kind != .prompt })

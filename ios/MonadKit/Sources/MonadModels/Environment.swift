@@ -68,7 +68,7 @@ public enum Words {
         case .refused(_, "software_key_refused", _): "\(machine) takes only a phone with a Secure Enclave."
         case .refused(_, _, let message): message.isEmpty ? "\(machine) said no." : message
         case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
-        case .unsigned: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
+        case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
         }
     }
 }

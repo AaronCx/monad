@@ -641,9 +641,9 @@ public final class ConversationModel: Identifiable {
             let why = Words.of(error, machine.name)
             let isUnsure = switch error {
             case .unreachable, .unreadable, .refused(500..., _, _): true
-            case .unpaired, .refused, .unsigned: wasUnsure
+            case .unpaired, .refused, .notConfirmed: wasUnsure
             }
-            if isUnsure, case .unsigned = error {
+            if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
             } else {

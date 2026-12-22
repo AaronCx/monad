@@ -389,7 +389,7 @@ struct MixedSession: View {
                 onUnpaired()
             } catch MachineFailure.refused(_, "project_unavailable", _) {
                 outcome = "The project is unavailable. Check its registration on the computer."
-            } catch MachineFailure.unsigned {
+            } catch MachineFailure.notConfirmed {
                 outcome = "Preview was not signed."
             } catch {
                 outcome = error.mixedTurnRefusalGuidance
@@ -421,7 +421,7 @@ struct MixedSession: View {
                 onUnpaired()
             } catch MachineFailure.refused(_, "project_unavailable", _) {
                 outcome = "The project changed or is unavailable. Check its registration and review again."
-            } catch MachineFailure.unsigned {
+            } catch MachineFailure.notConfirmed {
                 outcome = "Turn was not signed. Review it again to send."
             } catch {
                 outcome = error.mixedTurnRefusalGuidance

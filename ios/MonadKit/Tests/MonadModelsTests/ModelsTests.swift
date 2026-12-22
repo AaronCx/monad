@@ -105,7 +105,7 @@ import Testing
         let first = try await app(with: studio, secrets: secrets)
         await first.end()
         var environment = environment([studio], secrets: secrets)
-        environment.key = { _ in throw MachineFailure.unsigned("gone") }
+        environment.key = { _ in throw MachineFailure.notConfirmed("gone") }
         let app = AppModel(environment)
         await app.becomeActive()
         try await eventually("online") { app.machines.first?.reach == .online }
@@ -1639,7 +1639,7 @@ private struct SlowKey: DeviceKey {
         let question = try await asks(studio, app)
         for _ in 0..<2 {
             _ = await machine.answer(question, yes: true)
-            #expect(app.notice == "Tidy up: \(Words.of(.unsigned(""), "Studio"))")
+            #expect(app.notice == "Tidy up: \(Words.of(.notConfirmed(""), "Studio"))")
         }
         await studio.answerAtTheComputer(question.question.key, yes: false)
         try await eventually("settled") { app.questions.isEmpty }

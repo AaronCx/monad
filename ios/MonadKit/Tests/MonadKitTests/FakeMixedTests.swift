@@ -36,7 +36,7 @@ import Testing
         let draft = try await client.previewMixedTurn(Self.draft, in: id)
         #expect(draft.matches(destination: destinations[0], selectedAnswer: nil))
         #expect(draft.outgoing.selectedContext == nil)
-        await #expect(throws: MachineFailure.unsigned("The mixed preview belongs to another pairing.")) { try await ordinary.client.confirmMixedTurn(draft) }
+        await #expect(throws: MachineFailure.notConfirmed("The mixed preview belongs to another pairing.")) { try await ordinary.client.confirmMixedTurn(draft) }
         #expect(try await client.mixedEvents(in: id).events.map(\.kind) == [.sessionCreated])
         let draftReceipt = try await client.confirmMixedTurn(draft)
         let draftPage = try await client.mixedEvents(in: id, after: draftReceipt.promptSeq)
@@ -51,7 +51,7 @@ import Testing
         #expect(review.outgoing.selectedContext == text)
         #expect(review.matches(destination: destinations[1], selectedAnswer: text))
         let reviewReceipt = try await client.confirmMixedTurn(review)
-        await #expect(throws: MachineFailure.unsigned("This mixed preview has already been used.")) { try await client.confirmMixedTurn(review) }
+        await #expect(throws: MachineFailure.notConfirmed("This mixed preview has already been used.")) { try await client.confirmMixedTurn(review) }
         let reviewPage = try await client.mixedEvents(in: id, before: reviewReceipt.promptSeq + 2)
         let prompt = try #require(reviewPage.events.first { $0.seq == reviewReceipt.promptSeq })
         #expect(prompt.payload["prompt"]?.array?.map { $0["text"]?.string } == ["Review the migration plan."])
@@ -79,7 +79,7 @@ import Testing
         await #expect(throws: Self.missing) { try await other.mixedEvents(in: id) }
         let waiting = try await client.previewMixedTurn(
             MixedTurn(destination: "synthetic-local", role: "drafter", text: "Wait for synthetic cancellation."), in: id)
-        await #expect(throws: MachineFailure.unsigned("The mixed preview belongs to another pairing.")) { try await other.confirmMixedTurn(waiting) }
+        await #expect(throws: MachineFailure.notConfirmed("The mixed preview belongs to another pairing.")) { try await other.confirmMixedTurn(waiting) }
         let running = try await client.confirmMixedTurn(waiting)
         #expect(try await client.mixedEvents(in: id).session.activePrompt == running.promptSeq)
         await #expect(throws: Self.busy) { try await client.previewMixedTurn(Self.draft, in: id) }

@@ -2,53 +2,6 @@ import CryptoKit
 import Foundation
 import Synchronization
 
-/// Why something did not work, in terms the screens can act on.
-public enum MachineFailure: Error, Hashable, Sendable {
-    /// No connection: Tailscale is off, the computer is off, or monadd is not running (`noMonadd`).
-    case unreachable(String)
-    /// The computer refused this pairing. A different Tailscale login can also cause this.
-    case unpaired
-    /// monadd said no, with its code and its words.
-    case refused(status: Int, code: String, message: String)
-    /// An answer that this version cannot read.
-    case unreadable(String)
-    /// The person did not confirm, or the key is gone because the enrolled fingerprints changed.
-    case unsigned(String)
-
-    /// Tailscale answers on the computer, and nothing behind it does: monadd is not running, or does not listen now. It can
-    /// be there again at any moment, as with a computer that is off, but the person has something else to look at.
-    public static let noMonadd = MachineFailure.unreachable("monadd does not answer behind Tailscale.")
-
-    /// monadd's word for a signature that does not hold. Nearly always its number was used, or is older than a minute.
-    static let signatureInvalid = "signature_invalid"
-
-    /// Trying again gives the same answer.
-    public var isFinal: Bool {
-        switch self {
-        case .unpaired: true
-        case .refused(_, Self.signatureInvalid, _): false
-        case .refused(let status, _, _): (400..<500).contains(status) && status != 408 && status != 429
-        case .unreachable, .unreadable, .unsigned: false
-        }
-    }
-
-    /// From an answer that is no success.
-    static func refusal(_ status: Int, _ body: Data) -> MachineFailure {
-        struct Refusal: Decodable {
-            struct Details: Decodable { var code: String; var message: String }
-            var error: Details
-        }
-        let details = (try? JSONDecoder().decode(Refusal.self, from: body))?.error
-        // Only monadd can say that this phone is not paired, and only with this word.
-        if status == 401, details?.code == "unauthorized" { return .unpaired }
-        // And it says why with every status. Without that, these are of Tailscale, which found nobody to ask.
-        if details == nil, (502...504).contains(status) { return .noMonadd }
-        return .refused(
-            status: status, code: details?.code ?? "http_\(status)",
-            message: details?.message ?? HTTPURLResponse.localizedString(forStatusCode: status))
-    }
-}
-
 /// What a phone is to one machine after pairing.
 public struct Credentials: Codable, Hashable, Sendable {
     public var machineId: String
@@ -236,7 +189,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             if sending, stillPending?() == false {
                 return .refused(status: 0, code: "card_changed", message: "This question changed or does not wait any more.")
             }
-            if sending, stillReviewed?() == false { return .unsigned("Review the outgoing message again.") }
+            if sending, stillReviewed?() == false { return .notConfirmed("Review the outgoing message again.") }
             return nil
         }
         if let failure { throw failure }
@@ -474,14 +427,14 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         _ preview: MixedPreview, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil
     ) async throws(MachineFailure) -> MixedPromptReceipt {
         guard preview.machineId == machineId, preview.deviceId == deviceId else {
-            throw .unsigned("The mixed preview belongs to another pairing.")
+            throw .notConfirmed("The mixed preview belongs to another pairing.")
         }
         guard let confirmation = preview.confirmation.value.withLock({ value in
             let confirmation = value
             value = nil
             return confirmation
         }) else {
-            throw .unsigned("This mixed preview has already been used.")
+            throw .notConfirmed("This mixed preview has already been used.")
         }
         let route = preview.destination
         let name = Self.mixedReasonLabel(route.name)
@@ -587,7 +540,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         do {
             request.setValue(try await key.sign(fields, reason: reason), forHTTPHeaderField: "Monad-Signature")
         } catch {
-            throw .unsigned(error.localizedDescription)
+            throw .notConfirmed(error.localizedDescription)
         }
         request.setValue(nonce, forHTTPHeaderField: "Monad-Nonce")
         await onSending?()

@@ -165,7 +165,7 @@ struct MixedSessions: View {
                     projects?.removeAll { $0.id == projectId }
                     message = "This project is unavailable. Refresh projects or choose another."
                     return
-                } catch MachineFailure.unsigned {
+                } catch MachineFailure.notConfirmed {
                     message = "Session creation was not signed."
                     return
                 } catch {
