@@ -182,6 +182,33 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(app.buttons["Allow once"].exists)
     }
 
+    /// The last words stand right above what is below them, and not moved to the side.
+    private func checkTheEnd(_ words: String, isAbove below: XCUIElement, within room: CGFloat = 80, _ when: String) {
+        let (last, rows) = (text(words), app.scrollViews["conversation"].firstMatch)
+        XCTAssert(last.waitForExistence(timeout: 10) && below.waitForExistence(timeout: 20), "\(when): something is missing")
+        // Where it comes to rest counts, and not what it passes on the way.
+        Thread.sleep(forTimeInterval: 2)
+        guard last.exists, !last.frame.isEmpty else { return XCTFail("\(when): the last words are gone") }
+        let gap = below.frame.minY - last.frame.maxY
+        XCTAssert((0...room).contains(gap), "\(when): \(gap) points between the last words and what is below them")
+        XCTAssertGreaterThan(last.frame.minX - rows.frame.minX, 8, "\(when): moved to the side")
+    }
+
+    private var composer: XCUIElement { app.textFields["Message"].exists ? app.textFields["Message"] : app.textViews["Message"] }
+
+    func testTheEndStaysAboveWhatComesBelowIt() {
+        start(["-long", "YES", "-asks", "open"])
+        XCTAssert(app.staticTexts["A long talk"].waitForExistence(timeout: 20))
+        open("A long talk")
+        checkTheEnd("Answer 400.", isAbove: composer, "opened")
+        let question = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'strip' OR label BEGINSWITH 'A question of '")).firstMatch
+        // Between them is the row of the step that asks.
+        checkTheEnd("Answer 400.", isAbove: question, within: 110, "a question came")
+        composer.tap()
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        checkTheEnd("Answer 400.", isAbove: question, within: 110, "the keyboard came")
+    }
+
     func testAMessageAndItsAnswer() {
         start()
         open("Names for a sourdough starter")
@@ -253,8 +280,11 @@ final class DemoTests: XCTestCase {
         XCTAssert(app.buttons["To the newest"].waitForExistence(timeout: 5))
         XCTAssertFalse(text("Answer 400.").isHittable)
         app.buttons["To the newest"].tap()
-        XCTAssert(text("Answer 400.").waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["To the newest"].waitForExistence(timeout: 2))
+        checkTheEnd("Answer 400.", isAbove: composer, "after the button")
+        XCTAssertFalse(app.buttons["To the newest"].exists)
+        composer.tap()
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        checkTheEnd("Answer 400.", isAbove: composer, "the keyboard came after the button")
     }
 
     func testAwayAndBack() {

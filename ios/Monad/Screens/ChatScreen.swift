@@ -11,7 +11,6 @@ struct ChatScreen: View {
     @State private var isFollowing = true
     @State private var isTouched = false
     @State private var isNearEnd = true
-    @State private var footHeight = 0
     @State private var isNearTop = false
     /// All of it has room on the screen.
     @State private var isShort = false
@@ -68,6 +67,8 @@ struct ChatScreen: View {
         .accessibilityIdentifier("conversation")
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
+        // It keeps the end in sight: with new words, and when a question, the keyboard or a turned phone takes room below. Scrolling
+        // to the end as well counts that room twice, and a short conversation is then above the screen, with nothing in sight.
         // While someone reads further up, nothing moves under their eyes.
         .defaultScrollAnchor(isFollowing ? .bottom : .top, for: .sizeChanges)
         .onScrollPhaseChange { _, phase in
@@ -81,9 +82,6 @@ struct ChatScreen: View {
             isNearEnd = isNear
             if isTouched, isFollowing != isNear { isFollowing = isNear }
         }
-        // New words keep the end in sight by the anchor above. When a question takes room below, the keyboard comes or the phone
-        // is folded, it is brought back once.
-        .onChange(of: Below(room: Int(room), foot: footHeight)) { if isFollowing { position.scrollTo(edge: .bottom) } }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
@@ -96,7 +94,7 @@ struct ChatScreen: View {
         .overlay { if talk.isEmpty, talk.items.isEmpty { empty } }
         .overlay(alignment: .top) { connection }
         .overlay(alignment: .bottomTrailing) { down }
-        .bottomBar { foot.onGeometryChange(for: Int.self) { Int($0.size.height.rounded()) } action: { footHeight = $0 } }
+        .bottomBar { foot }
         .measuresVisibleArea(isCovered: sheet != nil || noting != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
         .asksForNote($noting) { item, note in Task { await talk.machine.answer(item, yes: false, note: note) } }
         .navigationBarTitleDisplayMode(.inline)
@@ -143,11 +141,6 @@ struct ChatScreen: View {
             talk.machine.forgetNotice()
             Task { await talk.close() }
         }
-    }
-
-    private struct Below: Equatable {
-        var room: Int
-        var foot: Int
     }
 
     private struct Top: Equatable {
@@ -201,7 +194,8 @@ struct ChatScreen: View {
                 Task {
                     await talk.jumpToEnd()
                     isFollowing = true
-                    withAnimation { position.scrollTo(edge: .bottom) }
+                    // There, it is let go again. A position that is held at the edge counts room that is taken below twice.
+                    withAnimation { position.scrollTo(edge: .bottom) } completion: { position = ScrollPosition(idType: Int64.self) }
                 }
             }
             .labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
