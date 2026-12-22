@@ -246,6 +246,11 @@ public actor FakeMachine: Transport {
     /// Has the agent work on a message now, as if it came from the computer.
     public func work(on text: String, in session: String) { start(NewPrompt(text: text), in: session) }
 
+    private static let backends: [JSONValue] = [
+        ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
+        ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
+    ]
+
     // MARK: Transport
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -390,10 +395,7 @@ public actor FakeMachine: Transport {
                 200,
                 [
                     "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": value(capabilities),
-                    "backends": [
-                        ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
-                        ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
-                    ],
+                    "backends": .array(Self.backends),
                 ]
             )
         case ("GET", "projects", 1): return (200, ["projects": value(projects)])
@@ -490,13 +492,10 @@ public actor FakeMachine: Transport {
                     announce(id)
                 }
                 let now = talks[id]!.summary
-                return (
-                    200,
-                    [
-                        "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
-                        "model": .string(now.model ?? "opus"), "effort": .string(now.effort ?? "high"),
-                    ]
-                )
+                let models = Self.backends.first { $0["id"]?.string == now.backend }?["models"]?.array ?? []
+                let model = models.first { $0["id"]?.string == now.model } ?? models.first
+                let effort = model?["efforts"] == nil ? JSONValue.null : .string(now.effort ?? "high")
+                return (200, ["models": .array(models), "model": model?["id"] ?? .null, "effort": effort])
             case ("POST", "permissions", 4):
                 return signed(answering: path[3]) {
                     guard let question = questions.first(where: { $0.key == path[3] && $0.sessionId == id }) else {

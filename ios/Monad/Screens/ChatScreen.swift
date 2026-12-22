@@ -430,7 +430,7 @@ struct SessionScreen: View {
                     line
                     fact("Project", talk.summary?.project?.name ?? "none")
                     line
-                    fact("Model", talk.model)
+                    fact("Model", talk.model ?? "")
                     line
                     fact("Permissions", talk.permissions)
                 }

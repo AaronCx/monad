@@ -896,7 +896,7 @@ phone, Markdown, diffs and colours; and, as a second part, what each screen know
 the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
 keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
-- Tested with `swift test` on a Mac, without a simulator: 441 tests. The stream is cut at every byte. A
+- Tested with `swift test` on a Mac, without a simulator: 442 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
   and 500 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
   ended between. The signatures are checked with the vectors that monadd is tested with, and the rows

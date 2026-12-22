@@ -721,6 +721,12 @@ import Testing
         #expect(app.sessions.first { $0.summary.id == new }?.model == "opus-9")
         let talk = app.machines[0].conversation(known)
         #expect(talk.model == "Sonnet 5.5")
+        // Of one that is not known yet nothing is said, and not a name without letters.
+        #expect(app.machines[0].conversation("another").model == nil)
+        // The menu has the models of its own harness.
+        let own = app.machines[0].conversation(local)
+        await own.loadOptions()
+        #expect(own.options?.model == "qwen" && own.options?.models.map(\.id) == ["qwen"] && own.options?.effort == nil)
         await talk.choose(model: "opus")
         try await eventually("the other one") { talk.model == "Opus 5.5" && app.sessions.first { $0.summary.id == known }?.model == "Opus 5.5" }
         await app.end()
@@ -1361,6 +1367,29 @@ private struct SlowKey: DeviceKey {
         await studio.letGo()
         await find.value
         #expect(machine.summary(of: sessions[3])?.pinned == true)
+        await app.end()
+    }
+
+    /// The computer sends no news of an archived session. So when a reply that was written earlier comes in between, it is asked
+    /// once more what the session is.
+    @Test func anOpenArchivedSessionIsNotLeftAtAnEarlierState() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        await studio.set(state: .running, of: session)
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        #expect(await machine.mark(session, archived: true) == nil)
+        #expect(machine.summary(of: session)?.state == .running && !machine.sessions.contains { $0.id == session })
+        let earlier = String(decoding: try JSONEncoder().encode(await studio.summary(of: session)), as: UTF8.self)
+        await studio.set(state: .idle, of: session)
+        await studio.hold("/sessions/\(session)")
+        let find = Task { await machine.find(session, again: true) }
+        try await eventually("held") { await studio.isHolding }
+        await between.next("PATCH /sessions/\(session)", .says(200, earlier.replacing("\"title\":\"a\"", with: "\"title\":\"b\"")))
+        #expect(await machine.rename(session, to: "b") == nil)
+        #expect(machine.summary(of: session)?.state == .running)
+        await studio.letGo()
+        await find.value
+        #expect(machine.summary(of: session)?.state == .idle)
         await app.end()
     }
 
