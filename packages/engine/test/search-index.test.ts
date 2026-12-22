@@ -473,8 +473,7 @@ describe("full-text index fed on append", () => {
       store.search(query, { maxPerSession: 3 });
     }
     expect(performance.now() - started).toBeLessThan(5000);
-    // The limit is on the searches. Writing 4 MB of text first took over 10 s once on a runner with Windows.
-  }, 60_000);
+  });
 
   test("filters: repo, since, kinds, session ids, limit", () => {
     const parent = tempDir("monad-filters-");
