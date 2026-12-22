@@ -161,8 +161,8 @@ Measured on the development Mac, one test file at a time, beside other work.
 - The project's `CLAUDE.md` and rules reach the model in fix sessions, in the phone's sessions in a registered folder and
   in monadd's copies of one. Not in a review, a session of a pull request, or any other folder.
 - The project's deny and ask rules hold in every session with Claude Code that a phone started, those of the registered
-  folder's two settings files in its copies too, committed or not. The user's own MCP servers stay out of them, as
-  before.
+  folder's two settings files in its copies too, committed or not, and there also for the files of the folder itself. The
+  user's own MCP servers stay out of them, as before.
 - The code `project_rules_unreadable` for a phone, and the app's list of the refusals that stay with a message id has it.
 
 ### What a user of monad will notice
@@ -176,6 +176,8 @@ Measured on the development Mac, one test file at a time, beside other work.
 - The text of a registered folder counts as the person's own. Whoever registers a stranger's repository gives the model
   that stranger's instructions, also in a fix session, which reads every file of the user's account without a question.
 - A copy has what is committed, so a `CLAUDE.md` that is not committed is missing there.
+- A rule with a relative path in the user's own `~/.claude/settings.json`, `Read(**/.env)` say, holds in a copy for the
+  copy. It does not keep a fix session there from the `.env` of the registered folder. A path with `//` or `~/` does.
 - Git before 2.45 does not know the variable that the agent of an untrusted session gets, so a git command that somebody
   allowed there can still fetch a missing object with the repository's program. monad's checks can on every git.
 - No model of a vendor was asked: the pinned Claude Code ran against a fake server on this computer. Nothing of this has

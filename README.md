@@ -152,7 +152,10 @@ files, with no question. What a project still brings:
 
 So register a repository of somebody else's only when you would follow what its `CLAUDE.md` says: the model
 takes it for yours. From a phone you can work in one without that ([an area](#pairing-a-phone)). A copy
-has only what is committed, but for the deny and ask rules, which monad reads in your folder too.
+has only what is committed, but for the deny and ask rules, which monad reads in your folder too. Those
+also keep the agent of the copy from your folder itself, so `Read(./.env)` holds for the `.env` there. A
+rule in your own `~/.claude/settings.json` counts from the copy only, unless its path begins with `//` or
+`~/`.
 
 Its skills, agents and commands, the servers in its `.mcp.json` and its other settings are not there. Only
 `availableModels` in them still decides which models you can choose for a session in that folder.

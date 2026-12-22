@@ -79,8 +79,9 @@ function installPlugin(files: Record<string, unknown>): void {
   api.stop();
 }
 
-/** The folder that a copy is made of (inCopy). */
-const original = () => join(place.root, "original");
+/** The folder that a copy is made of (inCopy). Its name has signs of a pattern. */
+const ORIGINAL = "original [1]*";
+const original = () => join(place.root, ORIGINAL);
 
 /**
  * The user trusts the folder in Claude Code itself, without which some of what a project brings does not count there. For
@@ -1028,7 +1029,7 @@ describe("what a project brings", () => {
       const deny = ["Read(/top.txt)", "Read(./.env)", "Read(sub/a.txt)", `Read(/${join(place.root, "elsewhere", "kept.txt")})`];
       place.put("repo/.claude/settings.json", { permissions: { allow: ["Read(//**)"], additionalDirectories: ["/"], deny } });
       // Git does not carry this one into a copy.
-      const local = session.copiedFrom ? "original" : "repo";
+      const local = session.copiedFrom ? ORIGINAL : "repo";
       place.put(`${local}/.claude/settings.local.json`, { permissions: { deny: ["Read(**/local.txt)"], ask: ["Read(/sub/top.txt)"] } });
       const reads = [...denied, "repo/sub/top.txt", "elsewhere/open.txt"].map(read);
       const { asked, results } = await vendorTurn(place, session, { calls: reads });
@@ -1038,6 +1039,36 @@ describe("what a project brings", () => {
       expect([open.asked, open.results[0]?.includes("IN elsewhere/open.txt")]).toEqual([[], true]);
     });
   }
+
+  vendorTest("the rules of a registered folder keep a fix session in a copy from the same files in the folder itself", async () => {
+    // Each form of a path, with a file it is about. What is right of the same file one folder further down is the vendor's to say.
+    const rules: Record<string, string> = {
+      "Read(./.env)": ".env",
+      "Read(bare.txt)": "bare.txt",
+      "Read(*.key)": "x.key",
+      "Read(folder/)": "folder/x.txt",
+      "Read(/rooted/**)": "rooted/x.txt",
+      "Read(/one.txt)": "one.txt",
+      "Read(in/a.txt)": "in/a.txt",
+      "Read(./star/*)": "star/x.txt",
+      "Read(**/deep.txt)": "deep.txt",
+    };
+    const session = inCopy("fix");
+    const files = [...Object.values(rules).flatMap((file) => [file, `sub/${file}`]), "open.txt"];
+    for (const file of files) {
+      place.put(`repo/${file}`, "x");
+      place.put(`${ORIGINAL}/${file}`, "x");
+    }
+    place.put(`${ORIGINAL}/.claude/settings.local.json`, { permissions: { deny: Object.keys(rules) } });
+    const deniedIn = async (folder: string) => {
+      const { results } = await vendorTurn(place, session, { calls: files.map((file) => ({ name: "Read", input: { file_path: join(folder, file) } })) });
+      return files.filter((_, index) => /denied/.test(results[index] as string));
+    };
+    const inTheCopy = await deniedIn(place.cwd);
+    expect(inTheCopy).toEqual(expect.arrayContaining(Object.values(rules)));
+    expect(inTheCopy).not.toContain("open.txt");
+    expect(await deniedIn(original())).toEqual(inTheCopy);
+  });
 
   vendorTest("a link in place of its instructions puts no file before the model", async () => {
     const SECRET = "KEPT-BY-THE-USER";

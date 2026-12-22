@@ -460,9 +460,14 @@ always). Two things of the project's still count:
   refuse, so they need no trust. monad reads them (`refusingRules`) and sends them in
   `managedSettings.permissions`, since they would be lost with the rest of the file. Git carries only
   what is committed into a copy, and many people leave `.claude` out of it, so for a copy monad reads
-  the registered folder's two files as well. Only the settings of the session's own folder count, not
-  those of one above or below it: a session in `app/web` does not have the rules of `app`. They are
-  Claude's rules. monad's own loop reads no settings file, and has none of them. A file that cannot be
+  the registered folder's two files as well. The vendor takes a path like `./.env` or `**/.env` from the
+  session's folder, so in a copy it says nothing of the registered folder's own `.env`, which is not
+  committed and lies there only. MEASURED: the vendor then asks before it reads that one, and in a fix
+  session monad's policy says yes to every read by itself. So each such rule is sent twice, as it is and
+  with the registered folder in front (`inBoth`), and the vendor then refuses the same files in both. A
+  rule of the user's own settings is not. MEASURED: with such a path it holds in the copy alone, and one
+  with `//` or `~/` wherever it says. Only the settings of the session's own folder count, not those of
+  one above or below it: a session in `app/web` does not have the rules of `app`. They are Claude's rules. monad's own loop reads no settings file, and has none of them. A file that cannot be
   read stops the session, and the message names it and nothing in it; a phone gets
   `project_rules_unreadable`, without the path. Not a pull request's rules, which could keep a file from
   its reviewer.

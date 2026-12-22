@@ -235,6 +235,9 @@ function noteStart(store: SessionStore, sessionId: string, cwd: string, copyOf?:
   }
 }
 
+/** A folder's path in a rule: with a slash before the letter of a Windows drive. */
+const asTheVendorWrites = (folder: string) => folder.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
+
 function memoryStore(): SessionStore {
   const store = new SessionStore({ dbPath: ":memory:" });
   cleanups.push(() => store.close());
@@ -286,7 +289,9 @@ describe("what counts of the user's and the project's configuration (decision re
         const session = { mode, trust, pr, fromPhone: index > 0, copiedFrom };
         const instructions = what.includes("instructions");
         expect(vendorMayLoadProjectInstructions(session)).toBe(instructions);
-        const rules = what.includes("project's rules") ? ["Read(project)", ...(copiedFrom ? ["Read(not committed)", "Read(mine)"] : [])] : [];
+        // Those of the registered folder once more for the folder itself, by its whole path.
+        const folders = ["not committed", "mine"].flatMap((name) => [`Read(${name})`, `Read(/${asTheVendorWrites(original)}/**/${name})`]);
+        const rules = what.includes("project's rules") ? ["Read(project)", ...(copiedFrom ? folders : [])] : [];
         expect(refusingRules(session, cwd, { HOME: home, USERPROFILE: home }).deny).toEqual(what === "user's rules" ? ["Read(user)"] : rules);
         const own = what.includes("servers") ? OWN_FOLDER_META : instructions ? INSTRUCTED_META : USER_TIER_ONLY_META;
         const meta = mode === "review" ? REVIEW_META : own;
@@ -294,6 +299,14 @@ describe("what counts of the user's and the project's configuration (decision re
       });
     }
   }
+
+  test("a path that says where it is meant from counts once for a copy, and so does a rule of no file", () => {
+    const [cwd, copiedFrom] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
+    mkdirSync(join(copiedFrom, ".claude"));
+    const permissions = { deny: ["Read(//srv/**)", "Read(~/.ssh/**)", "Read", "Bash(rm /x)", "WebFetch(domain:a.example)"], ask: ["Edit(//srv/a)"] };
+    writeFileSync(join(copiedFrom, ".claude", "settings.json"), JSON.stringify({ permissions }));
+    expect(refusingRules({ mode: "fix", trust: "untrusted", fromPhone: true, copiedFrom }, cwd, {})).toEqual(permissions);
+  });
 });
 
 describe("session options on create and on restore", () => {
@@ -476,7 +489,8 @@ describe("the project's own rules", () => {
     put(original, "settings.json", JSON.stringify({ permissions: { deny: ["Read(not committed)"] } }));
     put(original, "settings.local.json", JSON.stringify({ permissions: { deny: ["Read(b)"], ask: ["Bash(c)"] } }));
     const copy = { mode: "interactive", trust: "untrusted", fromPhone: true } as const;
-    expect(await open(cwd, copy, original)).toEqual({ deny: ["Read(/a)", "Read(not committed)", "Read(b)", ...DENIES], ask: ["Bash(c)"] });
+    const [first, second] = ["not committed", "b"].map((name) => [`Read(${name})`, `Read(/${asTheVendorWrites(original)}/**/${name})`]) as [string[], string[]];
+    expect(await open(cwd, copy, original)).toEqual({ deny: ["Read(/a)", ...first, ...second, ...DENIES], ask: ["Bash(c)"] });
   });
 
   test("no session starts when they cannot be read", async () => {

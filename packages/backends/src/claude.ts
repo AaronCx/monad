@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, posix, win32 } from "node:path";
+import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
@@ -322,6 +322,9 @@ function rulesIn(path: string, starts: "review" | "session"): RefusingRules {
   }
 }
 
+/** A rule about files: its tool, with the "!" of an exception, and its path. */
+const FILE_RULE = /^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)(.+)\)$/s;
+
 /**
  * The deny and ask rules of the user's own settings of the vendor, in the
  * home folder that `env` gives it. A path that begins with one slash is meant
@@ -331,8 +334,28 @@ function rulesIn(path: string, starts: "review" | "session"): RefusingRules {
 function userRules(env: Record<string, string | undefined>): RefusingRules {
   const home = envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir();
   const { deny, ask } = rulesIn(join(home, ".claude", "settings.json"), "review");
-  const fromHome = (rule: string) => rule.replace(/^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)\/(?!\/)/, "$1~/.claude/");
+  const fromHome = (rule: string) => rule.replace(FILE_RULE, (all, tool, path) => (/^\/(?!\/)/.test(path) ? `${tool}~/.claude${path})` : all));
   return { deny: deny.map(fromHome), ask: ask.map(fromHome) };
+}
+
+/**
+ * A rule of a registered folder, for its copy: as it is, which the vendor takes
+ * from the copy, and where its path is a relative one once more as it is meant
+ * in the folder itself. The vendor asks before it reads there, but the policy
+ * of a fix session says yes to every read, and what is not committed, a `.env`
+ * say, is there only.
+ */
+function inBoth(folder: string, rule: string): string[] {
+  const [, tool, path = ""] = FILE_RULE.exec(rule) ?? [];
+  const inside = path.replace(/^\.?\//, "");
+  if (inside === "" || /^(\/\/|~)/.test(path)) {
+    return [rule];
+  }
+  // As in a .gitignore: a path with no slash before its end is a name at any depth.
+  const at = path.startsWith("/") || /\/./.test(inside) ? inside : `**/${inside}`;
+  // The vendor writes C:\Users as /c/Users. A sign of a pattern in the folder's name cannot be escaped for it: "?" is any.
+  const root = folder.replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replaceAll(sep, "/").replace(/[*?[\]\\]/g, "?");
+  return [rule, `${tool}/${root}/${at})`];
 }
 
 /**
@@ -341,10 +364,17 @@ function userRules(env: Record<string, string | undefined>): RefusingRules {
  * file into it where they are not committed.
  */
 function projectRules(cwd: string, copiedFrom?: string): RefusingRules {
-  const files = [cwd, ...(copiedFrom === undefined ? [] : [copiedFrom])]
-    .flatMap((folder) => [join(folder, ".claude", "settings.json"), join(folder, ".claude", "settings.local.json")])
-    .map((path) => rulesIn(path, "session"));
-  return { deny: files.flatMap(({ deny }) => deny), ask: files.flatMap(({ ask }) => ask) };
+  const rulesOf = (folder: string) => {
+    const files = ["settings.json", "settings.local.json"].map((name) => rulesIn(join(folder, ".claude", name), "session"));
+    return { deny: files.flatMap(({ deny }) => deny), ask: files.flatMap(({ ask }) => ask) };
+  };
+  const own = rulesOf(cwd);
+  if (copiedFrom === undefined) {
+    return own;
+  }
+  const { deny, ask } = rulesOf(copiedFrom);
+  const both = (rule: string) => inBoth(copiedFrom, rule);
+  return { deny: [...own.deny, ...deny.flatMap(both)], ask: [...own.ask, ...ask.flatMap(both)] };
 }
 
 /**
