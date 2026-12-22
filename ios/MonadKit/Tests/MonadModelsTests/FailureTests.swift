@@ -173,6 +173,35 @@ import Testing
         await app.end()
     }
 
+    /// The worst that a page can do: the message waits behind a running turn, so it is not in the log either, and it runs later.
+    /// Whoever hears nothing of it believes that it is gone.
+    @Test(arguments: [(404, Between.html), (409, Between.html), (404, "")])
+    func aPageOfSomebodyElseDoesNotSayThatAMessageLeftTheQueue(status: Int, page: String) async throws {
+        let studio = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        talk.draft = "first"
+        await talk.send()
+        await between.next("POST /sessions/\(session)/prompt", .lost)
+        talk.draft = "delete it"
+        await talk.send()
+        let id = try #require(talk.outbox.last).id
+        await between.nextUnder("DELETE /sessions/\(session)/queue/", .says(status, page))
+        await talk.takeBack(id)
+        #expect(talk.draft == "delete it" && talk.outbox.allSatisfy { $0.id != id })
+        #expect(talk.takenNotice == Self.warning)
+        try await eventually("the running turn asks") { await studio.open().count == 1 }
+        await studio.answerAtTheComputer(studio.open()[0].key, yes: true)
+        try await eventually("it ran") {
+            await studio.log(of: session).contains { $0.kind == .prompt && $0.payload["_meta"]?["monad.sh/promptId"]?.string == id }
+        }
+        await talk.close()
+        await app.end()
+    }
+
     /// Back on the line, the computer is asked whether taking a message back would start the others. An older one has no list of
     /// them and says so. Somebody else at its address says nothing of that, so nothing is done.
     @Test(arguments: ["", "/queue"]) func aPageOfSomebodyElseTakesNothingBack(route: String) async throws {
