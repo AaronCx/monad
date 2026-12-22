@@ -391,12 +391,13 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     /// What the phone asks to confirm says what it is about, in case the card is not the one that the person thinks.
     static func reason(_ isYes: Bool, _ card: QuestionCard, _ machine: String?) -> String {
-        // It has one line. With a space for a line feed, a second command would be a part of the first, or of its comment.
+        // It has one line. With a space for a line feed, a second command would be a part of the first, or of its comment. Here
+        // a blank has no sign of its own, so at the end of a line, where nobody sees it, it is written out.
         let subject = Exact.item(card.command ?? card.changes?.first?.path ?? card.title)
-        // By their bytes: for Swift two names are the same when they look it.
-        let others = card.command == nil ? Set((card.changes ?? []).map { Array($0.path.utf8) }).count - 1 : 0
-        let more = others > 0 ? " and \(others) more \(others == 1 ? "file" : "files")" : ""
-        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(cut(subject))\(more)"
+            .replacing(/\ +(?=\u{202C}?(?:\\u\{A\}|$))/) { String(repeating: #"\u{20}"#, count: $0.output.count) }
+        let others = card.changedFiles - (card.command == nil ? 1 : 0)
+        let more = others > 0 ? " and \(others) \(card.command == nil ? "more" : "changed") \(others == 1 ? "file" : "files")" : ""
+        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(Exact.quoted(cut(subject)))\(more)"
     }
 
     /// Not within a character that is written out: the half of one reads as other letters.

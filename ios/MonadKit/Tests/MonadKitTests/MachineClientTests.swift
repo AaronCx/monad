@@ -533,7 +533,7 @@ final class Counter: Transport, @unchecked Sendable {
             let card = try question.readCard()
             #expect(card.folder.utf8.elementsEqual("/work/a\(original)b".utf8))
             #expect(Exact.forApproval(card.folder) == "/work/a\(displayed)b")
-            #expect(MachineClient.reason(true, card, nil) == "Allow once: echo a\(displayed)b")
+            #expect(MachineClient.reason(true, card, nil) == "Allow once: \u{201C}echo a\(displayed)b\u{201D}")
             let choice = try #require(card.allowOnce)
             #expect(try await phone.answer(question, with: choice).accepted)
             let request = try #require(counter.requests.last)
@@ -797,25 +797,35 @@ final class Counter: Transport, @unchecked Sendable {
     }
 
     @Test func whatIsConfirmedSaysWhatItIs() throws {
+        // What the agent sent is in curly quotes, and here in plain ones, which are easier to read.
         func reason(_ part: String, _ isYes: Bool = true) throws -> String {
             MachineClient.reason(isYes, try QuestionCard(reading: #"{"title":"t","folder":"/w",\#(part),"choices":[]}"#), "Studio")
+                .replacing(/[\u{201C}\u{201D}]/, with: "\"")
         }
         // Not a space: that would be another command.
-        #expect(try reason(#""command":"ls\nrm -rf /""#) == #"Allow once on Studio: ls\u{A}rm -rf /"#)
-        #expect(try reason(#""command":"a # b\r\nc\n""#) == #"Allow once on Studio: a # b\u{D}\u{A}c\u{A}"#)
-        #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == "Deny on Studio: a.txt")
+        #expect(try reason(#""command":"ls\nrm -rf /""#) == #"Allow once on Studio: "ls\u{A}rm -rf /""#)
+        #expect(try reason(#""command":"a # b\r\nc\n""#) == #"Allow once on Studio: "a # b\u{D}\u{A}c\u{A}""#)
+        // A blank at the end of a line, or of all, is not seen there. After a backslash it makes the next line a command.
+        #expect(try reason(#""command":"echo \\ \nrm -rf ~/  ""#) == #"Allow once on Studio: "echo \\u{20}\u{A}rm -rf ~/\u{20}\u{20}""#)
+        #expect(try reason(#""command":"rm \u05D0\u05D1 \t""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1} \\u{9}\u{202C}\"")
+        #expect(try reason(#""command":"rm \u05D0\u05D1 ""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1}\\u{20}\u{202C}\"")
+        #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == #"Deny on Studio: "a.txt""#)
         #expect(try reason(#""command":"\#(String(repeating: "x", count: 200))""#).count < 130)
         // How many files there are, also after a long name. One file can be changed in several places.
         func files(_ paths: String...) throws -> String {
             try reason(#""changes":["# + paths.map { #"{"path":"\#($0)","new":"x"}"# }.joined(separator: ",") + "]")
         }
-        #expect(try files("a.ts", "b.ts", "c.ts") == "Allow once on Studio: a.ts and 2 more files")
-        #expect(try files("a.ts", "a.ts", "b.ts") == "Allow once on Studio: a.ts and 1 more file")
-        #expect(try files("a.ts", "a.ts") == "Allow once on Studio: a.ts")
-        #expect(try files("caf\u{E9}", "cafe\u{301}") == "Allow once on Studio: caf\u{E9} and 1 more file")
-        #expect(try files(String(repeating: "x", count: 200), "b.ts") == "Allow once on Studio: \(String(repeating: "x", count: 90))... and 1 more file")
-        #expect(try reason(#""command":"ls","changes":[{"path":"a","new":"x"},{"path":"b","new":"x"}]"#) == "Allow once on Studio: ls")
-        #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: Fetch https://a.example")
+        #expect(try files("a.ts", "b.ts", "c.ts") == #"Allow once on Studio: "a.ts" and 2 more files"#)
+        #expect(try files("a.ts", "a.ts", "b.ts") == #"Allow once on Studio: "a.ts" and 1 more file"#)
+        #expect(try files("a.ts", "a.ts") == #"Allow once on Studio: "a.ts""#)
+        #expect(try files("caf\u{E9}", "cafe\u{301}") == "Allow once on Studio: \"caf\u{E9}\" and 1 more file")
+        #expect(try files(String(repeating: "x", count: 200), "b.ts") == #"Allow once on Studio: "\#(String(repeating: "x", count: 90))..." and 1 more file"#)
+        // A name can read like the words of the app.
+        #expect(try files("a.ts and 2 more files") == #"Allow once on Studio: "a.ts and 2 more files""#)
+        // Beside a command they count too.
+        #expect(try reason(#""command":"ls","changes":[{"path":"a","new":"x"}]"#) == #"Allow once on Studio: "ls" and 1 changed file"#)
+        #expect(try reason(#""command":"ls","changes":[{"path":"a","new":"x"},{"path":"b","new":"x"}]"#) == #"Allow once on Studio: "ls" and 2 changed files"#)
+        #expect(MachineClient.reason(true, try QuestionCard(reading: #"{"title":"Fetch https://a.example","folder":"/w","choices":[]}"#), nil) == "Allow once: \u{201C}Fetch https://a.example\u{201D}")
     }
 
     /// The button says "Allow once" whatever the agent calls it, and the name is signed with the rest.
@@ -848,6 +858,14 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(try heading("t", #""kind":"execute","command":"ls""#) == "Run this command?")
         #expect(try heading("https://a.example", #""kind":"fetch","# + change) == "Change this file?")
         #expect(try heading("t", #""kind":"edit","# + change) == "Change this file?")
+        // How many files, by the bytes of their names. One can be changed in several places.
+        func files(_ paths: String...) throws -> String {
+            try heading("t", #""kind":"edit","changes":["# + paths.map { #"{"path":"\#($0)","new":"b"}"# }.joined(separator: ",") + "]")
+        }
+        #expect(try files("a", "b", "/etc/c") == "Change these 3 files?")
+        #expect(try files("a", "a") == "Change this file?")
+        #expect(try files("a", "b", "a") == "Change these 2 files?")
+        #expect(try files("caf\u{E9}", "cafe\u{301}") == "Change these 2 files?")
         // These can only be denied, and what is asked is not on them.
         for kind in ["execute", "edit"] { #expect(try heading("t", #""kind":"\#(kind)""#) == "Allow this?") }
         #expect(try heading("https://a.example", #""kind":"read""#) == "Allow this?")
@@ -858,7 +876,10 @@ final class Counter: Transport, @unchecked Sendable {
         func subject(_ command: String) throws -> String {
             var card = try QuestionCard(reading: #"{"title":"t","folder":"/w","choices":[]}"#)
             card.command = command
-            return String(MachineClient.reason(true, card, nil).dropFirst("Allow once: ".count))
+            let reason = MachineClient.reason(true, card, nil)
+            // The quotes are there also where it is cut.
+            #expect(reason.hasPrefix("Allow once: \u{201C}") && reason.hasSuffix("\u{201D}"))
+            return String(reason.dropFirst("Allow once: \u{201C}".count).dropLast())
         }
         let x = String(repeating: "x", count: 90)
         #expect(try subject(x) == x)

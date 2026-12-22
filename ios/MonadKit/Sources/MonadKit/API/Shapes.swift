@@ -263,9 +263,12 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     /// of the web is a fetch too, and has no address.
     public var heading: String {
         if command != nil { return "Run this command?" }
-        if changes?.isEmpty == false { return "Change this file?" }
+        if changes?.isEmpty == false { return changedFiles == 1 ? "Change this file?" : "Change these \(changedFiles) files?" }
         return kind == .fetch && title.contains(/\bhttps?:\/\/[^\s\/]/.ignoresCase()) ? "Open this address?" : "Allow this?"
     }
+
+    /// By the bytes of their names: for Swift two are the same when they look it.
+    var changedFiles: Int { Set((changes ?? []).map { Array($0.path.utf8) }).count }
 
     /// Whether all that an answer would allow can be shown.
     public var isWhole: Bool { cut != true && missing == nil && !hasMore && hasCompleteAction }
