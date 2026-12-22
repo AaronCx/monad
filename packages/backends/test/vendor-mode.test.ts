@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
-import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
+import { createClaudeBackend, defaultChildEnv, vendorModeAllowed } from "../src/index.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -105,9 +105,10 @@ function memoryStore(): SessionStore {
 }
 
 function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
+  const home = tempCwd(); // A review reads the user's own settings of the vendor: none of this machine's here.
   const manager = new SessionManager({
     store,
-    createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE, ...flags] }),
+    createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE, ...flags], env: { ...defaultChildEnv({}), HOME: home, USERPROFILE: home } }),
   });
   cleanups.push(() => manager.shutdown());
   return manager;
@@ -626,16 +627,13 @@ describe("a session whose vendor mode cannot be set does not run", () => {
     expect(manager.activeBackends()).toEqual([]);
     expect(
       errorMessages(store.replay(record.id)).some((text) =>
-        text.includes("switching to fix failed, so the session's vendor process was stopped"),
+        text.includes("switching to fix failed, so the session's vendor process was stopped and it stays in review mode"),
       ),
     ).toBe(true);
 
-    // The next prompt restarts the backend in the stored mode, which the
-    // vendor still refuses, so no prompt reaches it.
-    await expect(manager.prompt(record.id, textPrompt(record.id, "fix it"))).rejects.toThrow(
-      `vendor session/set_mode "default" for monad's fix mode failed`,
-    );
-    expect(recordedModes(cwd)).toEqual(["plan", "default", "default"]);
-    expect(recordedCalls(cwd).some((call) => call.method === "session/prompt")).toBe(false);
+    // The next prompt restarts the backend in the mode from before.
+    expect(manager.get(record.id)?.mode).toBe("review");
+    await manager.prompt(record.id, textPrompt(record.id, "fix it"));
+    expect(recordedModes(cwd)).toEqual(["plan", "default", "plan"]);
   });
 });

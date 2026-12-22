@@ -8,8 +8,9 @@ import type {
   RequestPermissionResponse,
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
-import type { PermissionResolutionMeta } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, type PermissionResolutionMeta } from "@aaroncx/protocol";
 import {
+  type ChecksConsent,
   decideFixPermission,
   decideReviewPermission,
   editedExecAllowlistInputs,
@@ -541,7 +542,7 @@ interface ResolvedLogEntry {
   meta: PermissionResolutionMeta;
 }
 
-function makeModePolicy(context: PolicySessionContext, beforeEditGrant?: () => Promise<void>) {
+function makeModePolicy(context: PolicySessionContext, beforeEditGrant?: () => Promise<void>, checks?: ChecksConsent) {
   const requested: RequestPermissionRequest[] = [];
   const resolved: ResolvedLogEntry[] = [];
   const statuses: string[] = [];
@@ -560,6 +561,7 @@ function makeModePolicy(context: PolicySessionContext, beforeEditGrant?: () => P
     hooks,
     resolveContext: () => context,
     beforeEditGrant: beforeEditGrant ? () => beforeEditGrant() : undefined,
+    checks,
   });
   return { policy, requested, resolved, statuses };
 }
@@ -590,18 +592,132 @@ describe("ModeAwarePermissionPolicy", () => {
     expect(resolved.map((entry) => entry.meta.by)).toEqual(["policy:review", "policy:review"]);
   });
 
-  test("interactive: a monad-checks call is allowed without asking the human", async () => {
-    // Live M2 acceptance criterion 6 caught this: only review and fix
-    // auto-allowed the checks plane, so in a plain run session "run the
-    // checks" went out for a keypress. With no interactive stdin the call
-    // was cancelled outright and no checks ran.
-    const { policy, resolved } = makeModePolicy({ mode: "interactive", cwd: "/tmp" });
-    const askedClient: PermissionClient = {
-      requestPermission: () => Promise.reject(new Error("must not be asked")),
+  /** What a run of the checks would start, and the commands that a person has allowed. */
+  function consent(plan: () => Promise<string[]>): ChecksConsent & { asked: unknown[]; allowed: string[] } {
+    const [asked, allowed]: [unknown[], string[]] = [[], []];
+    const project = new Map([["a.ts", "file 1"]]);
+    return {
+      asked,
+      allowed,
+      plan: async (_id, args) => {
+        asked.push(args);
+        return { commands: await plan(), project };
+      },
+      allow: (_id, plan) => {
+        expect(plan.commands.length === 0 || plan.project === project).toBe(true);
+        allowed.push(...plan.commands);
+      },
     };
-    const checks = await policy.request(SESSION_ID, checksToolRequest(), askedClient);
-    expect(checks.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
-    expect(resolved[0]?.meta).toMatchObject({ by: "policy:interactive", optionId: "allow-once" });
+  }
+
+  const runChecks = () => withToolCall(checksToolRequest(), { rawInput: { profile: "full" } });
+
+  test("interactive: a run of the checks that would start a command is a question that names it", async () => {
+    const commands = ["bun run build\n    build: tsc -p .", "bun test"];
+    const checks = consent(async () => commands);
+    const { policy, requested, resolved } = makeModePolicy({ mode: "interactive", cwd: "/repo" }, undefined, checks);
+    const human = humanAnswering("allow-once");
+    const response = await policy.request(SESSION_ID, runChecks(), human.client);
+    expect(response.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
+    expect([human.asked, resolved[0]?.meta.by, checks.asked]).toEqual([1, "human", [{ profile: "full" }]]);
+    expect(checks.allowed).toEqual(commands);
+    // The log and every client have the same words, and nobody can say yes for good.
+    const text = `in /repo:\n${commands.join("\n")}`;
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?._meta?.[COMMANDS_META_KEY]).toBe(text);
+    expect(requested[0]?.toolCall.content).toEqual([{ type: "content", content: { type: "text", text } }]);
+    expect(checksToolRequest().options.map(({ kind }) => kind)).toContain("allow_always");
+    expect(requested[0]?.options.map(({ kind }) => kind)).toEqual(["allow_once", "reject_once"]);
+  });
+
+  test("interactive: a no, or an answer by nobody, allows none of its commands", async () => {
+    for (const outcome of [{ outcome: "selected" as const, optionId: "reject" }, { outcome: "cancelled" as const }]) {
+      const checks = consent(async () => ["bun test"]);
+      const { policy } = makeModePolicy({ mode: "interactive", cwd: "/repo" }, undefined, checks);
+      const client = { requestPermission: () => Promise.resolve({ outcome }) };
+      expect((await policy.request(SESSION_ID, runChecks(), client)).outcome).toEqual(outcome);
+      expect(checks.allowed).toEqual([]);
+    }
+  });
+
+  test("interactive: checks that start nothing are allowed without asking the human", async () => {
+    const nothing = consent(async () => []);
+    // A plan that fails allows no command either: the run says what is wrong, and starts nothing.
+    const failing = consent(() => Promise.reject(new Error("only must be an array of check names")));
+    for (const checks of [nothing, failing]) {
+      const { policy, resolved } = makeModePolicy({ mode: "interactive", cwd: "/tmp" }, undefined, checks);
+      const run = await policy.request(SESSION_ID, runChecks(), NEVER_ASKED);
+      expect(run.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
+      for (const tool of ["list_checks", "check_config"]) {
+        const other = await policy.request(SESSION_ID, mcpToolRequest({ tool }), NEVER_ASKED);
+        expect(other.outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
+      }
+      expect(resolved.map(({ meta }) => meta.by)).toEqual(Array(3).fill("policy:interactive"));
+      expect([checks.asked.length, checks.allowed]).toEqual([1, []]);
+    }
+  });
+
+  test("interactive: a cancel reaches a question about the checks that is still being put together", async () => {
+    const plan = Promise.withResolvers<string[]>();
+    const checks = consent(() => plan.promise);
+    const { policy, resolved } = makeModePolicy({ mode: "interactive", cwd: "/tmp" }, undefined, checks);
+    const answer = policy.request(SESSION_ID, runChecks(), NEVER_ASKED);
+    policy.cancel(SESSION_ID);
+    plan.resolve(["bun test"]);
+    expect((await answer).outcome).toEqual({ outcome: "cancelled" });
+    expect(resolved.map(({ meta }) => meta.message)).toEqual(["cancelled"]);
+    expect([policy.openCount(SESSION_ID), checks.allowed]).toEqual([0, []]);
+  });
+
+  const trustedFix: PolicySessionContext = {
+    mode: "fix",
+    cwd: "/repo",
+    trust: "trusted",
+    execAllowlist: ["bun run test", "bun test"],
+    execAllowlistInputsEdited: false,
+  };
+
+  test("fix: a run of the checks goes on by itself where the agent's shell may start each of its commands", async () => {
+    const commands = ["bun run test\n    test: touch a", "bun test"];
+    const checks = consent(async () => commands);
+    const { policy, requested, resolved } = makeModePolicy(trustedFix, undefined, checks);
+    expect((await policy.request(SESSION_ID, runChecks(), NEVER_ASKED)).outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
+    // And only these, as they are now.
+    expect([resolved[0]?.meta.by, checks.allowed]).toEqual(["policy:fix", commands]);
+    expect(requested[0]?._meta?.[COMMANDS_META_KEY]).toBeUndefined();
+  });
+
+  test("fix: any other command in it, or an edit of what they run, makes it a question", async () => {
+    const own = ["bun run test\n    test: touch a"];
+    // The agent can have written each of these into .monad.yml.
+    const others = ["touch b", "bun leave.ts test", "bunx biome check a.ts", "bun --cwd=sub run test", '"bun run test"', "bun run test > a"];
+    const cases: Array<[PolicySessionContext, string[]]> = [
+      ...others.map((other): [PolicySessionContext, string[]] => [trustedFix, [...own, other]]),
+      [{ ...trustedFix, execAllowlistInputsEdited: true }, own],
+      [{ ...trustedFix, execAllowlistInputsEdited: undefined }, own],
+      [{ ...trustedFix, execAllowlist: undefined }, own],
+      [{ ...trustedFix, trust: undefined }, own],
+    ];
+    for (const [context, commands] of cases) {
+      for (const answer of ["reject", "allow-once"]) {
+        const checks = consent(async () => commands);
+        const { policy, requested, resolved } = makeModePolicy(context, undefined, checks);
+        const human = humanAnswering(answer);
+        await policy.request(SESSION_ID, runChecks(), human.client);
+        expect([human.asked, resolved[0]?.meta.by]).toEqual([1, "human"]);
+        expect(requested[0]?._meta?.[COMMANDS_META_KEY]).toBe(`in /repo:\n${commands.join("\n")}`);
+        expect(checks.allowed).toEqual(answer === "reject" ? [] : commands);
+      }
+    }
+  });
+
+  test("review, and a fix of an untrusted pull request: a run of the checks is allowed as before", async () => {
+    for (const context of [{ mode: "review", cwd: "/tmp" }, { ...trustedFix, trust: "untrusted" }] as const) {
+      const checks = consent(async () => ["bun test"]);
+      const { policy, resolved } = makeModePolicy(context, undefined, checks);
+      expect((await policy.request(SESSION_ID, runChecks(), NEVER_ASKED)).outcome).toEqual({ outcome: "selected", optionId: "allow-once" });
+      expect([resolved[0]?.meta.by, checks.asked]).toEqual([`policy:${context.mode}`, []]);
+    }
   });
 
   test("interactive: a non-checks tool still goes to the human", async () => {
@@ -1360,6 +1476,7 @@ describe("the trusted tool name outranks a contradicting kind", () => {
   test("no mutating built-in is allowed on a read, search or think label", () => {
     const mutating = [
       withToolCall(bashRequest("git status", worktree), { name: "PowerShell" }),
+      withToolCall(bashRequest("git status", worktree), { name: "Monitor" }),
       writeRequest(worktree),
       withToolCall(writeRequest(worktree), { name: "Edit" }),
       withToolCall(writeRequest(worktree), { name: "MultiEdit" }),
@@ -1379,6 +1496,14 @@ describe("the trusted tool name outranks a contradicting kind", () => {
     // edit branch's boundary check and run a shell command unattended.
     const bashAsEdit = withToolCall(bashRequest("touch inside.txt", worktree), { kind: "edit" });
     expect(decideFixPermission(bashAsEdit, fixContext)).toEqual({ kind: "forward" });
+  });
+
+  test("Monitor, which runs a command, is never allowed on the kind other that the adapter gives it", () => {
+    const params = withToolCall(bashRequest("git status", worktree), { name: "Monitor", kind: "other" });
+    expect(decideReviewPermission(params).kind).toBe("reject");
+    expect(decideFixPermission(params, fixContext)).toEqual({ kind: "forward" });
+    // Nor on that of a command, allowlisted or not: the list is about Bash alone.
+    expect(decideFixPermission(withToolCall(params, { kind: "execute" }), fixContext)).toEqual({ kind: "forward" });
   });
 
   test("a tool on its own kind decides as before", () => {

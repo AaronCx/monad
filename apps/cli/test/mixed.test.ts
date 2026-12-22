@@ -291,7 +291,7 @@ test.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("mixed turn prints attribution and escapes bidi controls", async () => {
+test("mixed turn prints attribution and escapes bidi controls, but no blank of the answer", async () => {
   const { connection } = fakeConnection(
     Response.json({
       stopReason: "end_turn",
@@ -299,14 +299,14 @@ test("mixed turn prints attribution and escapes bidi controls", async () => {
       destination: "local\u200f",
       role: "review\nspoof",
       backend: "native:example/model",
-      text: "one\u061c\ntwo\u202e",
+      text: "one\u061c\ntwo\u202e\u3000three",
     }),
   );
   const output = spyOn(process.stdout, "write").mockImplementation(() => true);
   const status = spyOn(console, "error").mockImplementation(() => {});
   try {
     await cmdMixed(turn, connection);
-    expect(output.mock.calls[0]?.[0]).toBe("one\\u{61c}\ntwo\\u{202e}\n");
+    expect(output.mock.calls[0]?.[0]).toBe("one\\u{61c}\ntwo\\u{202e}\u3000three\n");
     expect(status.mock.calls[0]?.[0]).toBe(
       'mixed turn turnId=24 destination="local\\u{200f}" role="review\\nspoof" backend="native:example/model": end_turn',
     );

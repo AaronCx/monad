@@ -18,8 +18,10 @@ import {
 import { deepMerge } from "./config/merge";
 import { detectDefaultBranch, diffBetween } from "./git/diff";
 import { requireUntrustedGit, tryRunGit } from "./git/run";
+import type { CommandRunner } from "./exec";
 import { formatChecksMarkdown } from "./render";
-import type { ChangedFile, CheckType, PipelineConfig } from "./types";
+import { onlyShown, recordCommands, type RefusalOf } from "./shown";
+import type { ChangedFile, CheckRunResults, CheckType, PipelineConfig } from "./types";
 
 /**
  * The per-session MCP surface of the checks engine: three tools bound to one
@@ -69,6 +71,13 @@ export interface ChecksMcpBinding {
    * base sha. Without it that is the commit the session's diff starts from.
    */
   configRef?: string;
+  /**
+   * Why a command, as plannedCommands words it, may not start, asked right
+   * before run_checks starts it. The daemon sets it for an interactive session
+   * and for a fix session of trusted code. Absent starts whatever the configuration names, at the binding's
+   * trust level. For one run.
+   */
+  refusalOf?: RefusalOf;
 }
 
 export interface ChecksMcpServer {
@@ -272,6 +281,61 @@ function parseRunChecksArgs(args: Record<string, unknown> | undefined): {
   return result;
 }
 
+interface ChecksRun {
+  results: CheckRunResults;
+  trust: TrustLevel;
+  /** What the caller asked for, and what it got. */
+  asked?: "fast" | "full";
+  profile?: "fast" | "full";
+  dropped: string[];
+}
+
+/** One run of the session's checks, as its configuration and its diff are now. */
+async function runSession(
+  binding: ChecksMcpBinding,
+  args: Record<string, unknown> | undefined,
+  run?: CommandRunner,
+): Promise<ChecksRun> {
+  const { only, profile: asked } = parseRunChecksArgs(args);
+  const trust = bindingTrust(binding);
+  const { config, dropped } = await resolveConfig(binding);
+  const diff = await resolveDiff(binding);
+  // An untrusted session is pinned to the fast profile whatever the model
+  // asks for. build and test are refused separately inside the pipeline,
+  // so this is about not spending a full run's time, not about safety.
+  const profile = trust === "untrusted" ? "fast" : asked;
+  const results = await runChecks({
+    cwd: binding.cwd,
+    files: diff.files,
+    base: diff.base,
+    head: diff.head,
+    config,
+    profile,
+    only,
+    trust,
+    run,
+  });
+  return { results, trust, asked, profile, dropped };
+}
+
+/**
+ * The commands that run_checks would start for this session now, as a person
+ * is shown them, in their order. It is the run itself with a runner that
+ * starts nothing, so it cannot name another command than the run would. One
+ * that is only a second try (npm audit after bun audit) is among them.
+ */
+export async function plannedCommands(
+  binding: ChecksMcpBinding,
+  args: Record<string, unknown> | undefined,
+): Promise<string[]> {
+  if (bindingTrust(binding) === "untrusted") {
+    await requireUntrustedGit();
+  }
+  const { run, commands } = recordCommands();
+  await runSession(binding, args, run);
+  return commands;
+}
+
 async function callTool(
   binding: ChecksMcpBinding,
   name: string,
@@ -284,27 +348,13 @@ async function callTool(
   }
   switch (name) {
     case "run_checks": {
-      const { only, profile } = parseRunChecksArgs(args);
-      const trust = bindingTrust(binding);
-      const { config, dropped } = await resolveConfig(binding);
-      const diff = await resolveDiff(binding);
-      // An untrusted session is pinned to the fast profile whatever the model
-      // asks for. build and test are refused separately inside the pipeline,
-      // so this is about not spending a full run's time, not about safety.
-      const effectiveProfile = trust === "untrusted" ? "fast" : profile;
-      const results = await runChecks({
-        cwd: binding.cwd,
-        files: diff.files,
-        base: diff.base,
-        head: diff.head,
-        config,
-        profile: effectiveProfile,
-        only,
-        trust,
-      });
-      const notes: string[] = [];
+      const held = binding.refusalOf && onlyShown(binding.refusalOf);
+      const { results, trust, asked, profile, dropped } = await runSession(binding, args, held?.run);
+      const notes = [...(held?.refused ?? [])].map(
+        ([why, commands]) => `monad did not start these, because ${why}:\n${commands.join("\n")}\nCall run_checks again to have them asked about.`,
+      );
       if (trust === "untrusted") {
-        const downgraded = profile === "full" ? " (your requested full profile was downgraded)" : "";
+        const downgraded = asked === "full" ? " (your requested full profile was downgraded)" : "";
         notes.push(
           `This is an untrusted session: build and test do not run, and the profile is fast${downgraded}.`,
         );
@@ -319,7 +369,7 @@ async function callTool(
         structuredContent: {
           ...(results as unknown as Record<string, unknown>),
           trust,
-          profile: effectiveProfile,
+          profile,
           droppedConfigFields: dropped,
         },
       };

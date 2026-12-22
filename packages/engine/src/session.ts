@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -19,6 +21,7 @@ import type {
   SessionRecord,
   TrustLevel,
 } from "@aaroncx/protocol";
+import { changedSince, plannedCommands, type ProjectState, projectState, type RefusalOf } from "@aaroncx/checks";
 import {
   PROMPT_DEVICE_META_KEY,
   PROMPT_ID_META_KEY,
@@ -26,15 +29,19 @@ import {
   QUESTION_KEY_META_KEY,
   QUEUE_MAX,
 } from "@aaroncx/protocol";
+import { checksBinding } from "./checks-binding.ts";
 import {
   type ContainmentHost,
   containmentOf,
   lexicalPath,
   resolvePhysicalPath,
 } from "./containment.ts";
+import { monadStateDir } from "./paths.ts";
 import {
   type Answerer,
   type AnswerResult,
+  type ChecksPlan,
+  checksNeedLeave,
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
   fixExecAllowlist,
@@ -46,6 +53,7 @@ import {
   type SettledQuestion,
 } from "./policy.ts";
 import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type SessionRun, type SessionStore } from "./store.ts";
+import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
@@ -58,6 +66,9 @@ import { type QueueEntry, textSha256 } from "./writing-tables.ts";
  */
 export const PROMPT_IN_FLIGHT_ERROR_CODE = -32001;
 
+/** JSON-RPC's own code for a request whose content is refused. */
+const INVALID_PARAMS_ERROR_CODE = -32602;
+
 /** How long a vendor process may sit without a turn before it is ended (SessionManagerOptions.idleEndMs). */
 export const IDLE_END_MS = 30 * 60 * 1000;
 
@@ -67,7 +78,7 @@ export const IDLE_END_MS = 30 * 60 * 1000;
  */
 export class SessionWriteError extends Error {
   constructor(
-    readonly code: "session_closed" | "queue_full" | "prompt_id_reused" | "not_queued",
+    readonly code: "session_closed" | "queue_full" | "prompt_id_reused" | "not_queued" | "command_refused",
     message: string,
   ) {
     super(message);
@@ -188,8 +199,10 @@ export interface SessionBackend {
    * session has to be opened again with different options (packages/backends
    * opens a plain interactive session with the user's project config and
    * every other session without it). The manager then restarts the backend
-   * through the factory, which reads the stored mode. Optional: absent means
-   * every mode is taken in place.
+   * through the factory, which reads the stored mode. It asks before each
+   * message too, with the session's own mode: what the options depend on can
+   * have changed in the project. Optional: absent means every mode is taken
+   * in place.
    */
   needsReopenFor?(mode: SessionMode): boolean;
 }
@@ -476,6 +489,8 @@ export class SessionManager {
   private readonly dropping = new Set<Promise<void>>();
   /** Set when shutdown begins; from then on no backend starts. */
   private shuttingDown = false;
+  /** Sessions whose mode is being switched: a second switch would take the first one's mode for the one from before. */
+  private readonly switching = new Set<SessionId>();
   /** Sessions whose close has begun: a message is refused from that moment, not only once the vendor has exited. */
   private readonly closing = new Set<SessionId>();
   private readonly shutdownStartWaitMs: number;
@@ -490,6 +505,11 @@ export class SessionManager {
   private readonly allowlistInputsEdited = new Set<SessionId>();
   private readonly env: Record<string, string | undefined>;
   private readonly containment: ContainmentHost | undefined;
+  /**
+   * The runs of monad-checks that were allowed where checksNeedLeave. Each of their commands may start once, and none
+   * after the turn that asked (finishTurn).
+   */
+  private readonly checksAllowed = new Map<SessionId, ChecksPlan[]>();
   /** Each session's watchers (watch). Not in the live map: they outlive its backend and its close. */
   private readonly watchers = new Map<SessionId, Set<(event: EventRecord) => void>>();
   /** Observers of every session (observe). */
@@ -570,6 +590,16 @@ export class SessionManager {
               execAllowlistInputsEdited: this.editedExecAllowlistInputs(id),
             };
           },
+          checks: {
+            plan: async (id, args) => {
+              // The project first, so that a change while the commands are put together counts as one after the question.
+              const project = await this.projectNow(id);
+              return { project, commands: await plannedCommands(checksBinding(this.mustGet(id)), args) };
+            },
+            allow: (id, plan) => {
+              this.checksAllowed.set(id, [...(this.checksAllowed.get(id) ?? []), plan]);
+            },
+          },
           beforeEditGrant: async (id) => {
             // Fix sessions branch lazily on the first granted edit; sessions
             // without PR metadata (a fix switch on a plain repo) stay on
@@ -584,6 +614,47 @@ export class SessionManager {
           },
         }));
     this.policy = createPolicy(hooks);
+  }
+
+  /** The files of a session's project, but not what monad and Claude Code write for themselves, should it hold that. */
+  private projectNow(id: SessionId): Promise<ProjectState> {
+    const claude = join(homedir(), ".claude");
+    return projectState(this.mustGet(id).cwd, [`${monadStateDir(this.env)}/`, `${claude}/`, `${claude}.json`]);
+  }
+
+  /**
+   * What may start of one run of a session's monad-checks: where checksNeedLeave, only a command that was allowed as
+   * it is now (decision record 0007), which this uses up, and nothing where a file changed since. The files are
+   * looked at once, before the first command, because the commands that a person allowed may write some. Undefined
+   * elsewhere, where the tool runs as it is.
+   */
+  checksRun(id: SessionId): RefusalOf | undefined {
+    if (!checksNeedLeave(this.mustGet(id))) {
+      return undefined;
+    }
+    let looked: Array<{ plan: ChecksPlan; changed?: string }> | undefined;
+    return async (command) => {
+      if (looked === undefined) {
+        const now = await this.projectNow(id);
+        looked = (this.checksAllowed.get(id) ?? []).map((plan) => ({ plan, changed: changedSince(plan.project, now) }));
+      }
+      // The turn can have ended since.
+      const allowed = looked.find(
+        ({ plan, changed }) => changed === undefined && plan.commands.includes(command) && this.checksAllowed.get(id)?.includes(plan),
+      )?.plan;
+      if (allowed !== undefined) {
+        allowed.commands.splice(allowed.commands.indexOf(command), 1);
+        return undefined;
+      }
+      const changed = looked.every((each) => each.changed !== undefined) ? looked.at(-1)?.changed : undefined;
+      if (changed !== undefined) {
+        return `a file changed after the yes: ${changed}`;
+      }
+      // The same command with something else below it: an earlier one of the run can have written a package.json.
+      const [line] = command.split("\n", 1);
+      const allowedOtherwise = looked.some(({ plan }) => !plan.commands.includes(command) && plan.commands.some((each) => each.split("\n", 1)[0] === line));
+      return allowedOtherwise ? "what decides what it runs, such as a package.json, changed after the yes" : "nobody allowed this command as it is now";
+    };
   }
 
   async create(params: CreateSessionParams): Promise<SessionRecord> {
@@ -764,13 +835,33 @@ export class SessionManager {
    * it is refused while one runs.
    *
    * Fails closed: when the live backend cannot take the new vendor mode, it
-   * is stopped (an error event says so) rather than left running in the old
-   * one, and the next prompt starts a backend that sets the stored mode or
-   * fails. When something else stopped or replaced it while the switch ran,
-   * the switch still fails, and adds no reason of its own to the log.
+   * is stopped (an error event says so) rather than left running, and the
+   * session has the mode from before again: whoever is told that a switch to
+   * fix failed must not find its next message changing files unasked. The
+   * next prompt starts a backend that sets that mode or fails. When something
+   * else stopped or replaced it while the switch ran, the switch still fails,
+   * and adds no reason of its own to the log.
+   *
+   * One at a time: a second switch while one runs is refused.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
     this.mustGet(id);
+    if (this.switching.has(id)) {
+      throw new Error(`cannot switch session ${id} to ${mode} while another switch of its mode is running: try again when that one has ended`);
+    }
+    this.switching.add(id);
+    try {
+      return await this.switchMode(id, mode);
+    } finally {
+      this.switching.delete(id);
+    }
+  }
+
+  private async switchMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
+    if (mode === "fix") {
+      // Before the backend is looked for: a message can start one meanwhile, in the mode from before.
+      await this.freezeExecAllowlist(id);
+    }
     const session = this.live.get(id);
     // A backend still starting read the record before this switch, so wait
     // for it and switch it too rather than let it finish in the old mode.
@@ -783,12 +874,13 @@ export class SessionManager {
         `cannot switch session ${id} to ${mode} while a turn is running: the vendor session has to be opened again for that mode`,
       );
     }
-    try {
-      this.store.setMode(id, mode);
+    const store = (to: SessionMode) => {
+      this.store.setMode(id, to);
       this.changed({ sessionId: id, kind: "mode" });
-      if (mode === "fix") {
-        await this.freezeExecAllowlist(id);
-      }
+    };
+    try {
+      const { mode: before } = this.mustGet(id);
+      store(mode);
       if (backend) {
         try {
           if (lock) {
@@ -798,6 +890,10 @@ export class SessionManager {
             await backend.setSessionMode(mode);
           }
         } catch (error) {
+          // Before anything waits, and unless another switch came meanwhile.
+          if (this.get(id)?.mode === mode) {
+            store(before);
+          }
           // An in-place switch explains and stops only a backend that is
           // still the live one. One something else stopped or replaced
           // while the set_mode ran (monad answering a vendor switch, say)
@@ -811,7 +907,7 @@ export class SessionManager {
             // not depend on that write (restoreVendorMode does the same).
             try {
               this.appendAndPublish(id, "error", {
-                message: `switching to ${mode} failed, so the session's vendor process was stopped: ${errorMessage(error)}`,
+                message: `switching to ${mode} failed, so the session's vendor process was stopped and it stays in ${before} mode: ${errorMessage(error)}`,
               });
             } finally {
               await this.dropBackend(id);
@@ -1037,7 +1133,9 @@ export class SessionManager {
    * runs after the backend's turn resolves but before turn_ended is appended;
    * the review playbook uses it to place its review_report event inside the
    * turn (it must never throw). A prompt is a person sending something, so a
-   * queue that waits for one goes on once this turn has ended well.
+   * queue that waits for one goes on once this turn has ended well. A command
+   * that acts without a question is refused, here and in submit, before
+   * anything is logged or sent (refusesCommand).
    */
   async prompt(
     id: SessionId,
@@ -1046,9 +1144,12 @@ export class SessionManager {
     options?: { beforeTurnEnded?: (stopReason: string) => void },
   ): Promise<PromptResponse> {
     const session = this.ensureLive(id);
-    this.mustGet(id);
+    const record = this.mustGet(id);
     if (client) {
       this.markActive(id, client);
+    }
+    if (refusesCommand(record.backend, params.prompt)) {
+      throw new RequestError(INVALID_PARAMS_ERROR_CODE, COMMAND_REFUSED, { sessionId: id });
     }
     if (!session.promptLock.tryAcquire("turn")) {
       throw new RequestError(
@@ -1080,6 +1181,9 @@ export class SessionManager {
     }
     if (record.status === "closed" || this.closing.has(id)) {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
+    }
+    if (refusesCommand(record.backend, phonePrompt(id, prompt).prompt)) {
+      throw new SessionWriteError("command_refused", COMMAND_REFUSED);
     }
     const session = this.ensureLive(id);
     const decides = this.decides(record, prompt.signed);
@@ -1230,7 +1334,11 @@ export class SessionManager {
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
     try {
-      const backend = await this.ensureBackend(id);
+      let backend = await this.ensureBackend(id);
+      if (backend.needsReopenFor?.(this.mustGet(id).mode)) {
+        await this.dropBackend(id);
+        backend = await this.ensureBackend(id);
+      }
       // A cancel while the backend started found nothing to cancel there: the message must not go out after it.
       const response: PromptResponse = session.cancelled
         ? { stopReason: "cancelled" }
@@ -1262,6 +1370,7 @@ export class SessionManager {
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
     session.promptLock.release();
     session.lastTurnAt = Date.now();
+    this.checksAllowed.delete(id);
     try {
       if (this.live.get(id) !== session || this.store.get(id)?.status === "closed") {
         return;
@@ -1305,7 +1414,9 @@ export class SessionManager {
       ) {
         return false;
       }
-      const verdict = record.mode === "fix" && !head.signed ? "hold" : this.judge(record, head);
+      // submit lets none of these wait, but a queue can be older than what it refuses.
+      const refused = refusesCommand(record.backend, phonePrompt(id, head).prompt);
+      const verdict = refused ? "withdraw" : record.mode === "fix" && !head.signed ? "hold" : this.judge(record, head);
       if (verdict === "start") {
         break;
       }
@@ -1315,6 +1426,9 @@ export class SessionManager {
       }
       if (this.store.writing.withdraw(id, head.promptId)) {
         this.changed({ sessionId: id, kind: "queue" });
+        if (refused) {
+          this.appendAndPublish(id, "error", { message: `A waiting message was not sent. ${COMMAND_REFUSED}` });
+        }
       }
     }
     const next = head;
@@ -1992,7 +2106,7 @@ export class SessionManager {
       const record = this.mustGet(id);
       const hooks: BackendHooks = {
         onUpdate: (params) => {
-          this.appendAndPublish(id, "update", params);
+          this.appendAndPublish(id, "update", withoutRefusedCommands(record.backend, params));
         },
         requestPermission: (params, signal) => {
           const live = this.live.get(id);

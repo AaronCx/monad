@@ -18,7 +18,7 @@ import { connectAcp, InteractiveSession } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon, setSessionMode } from "./daemon.ts";
 import { fetchPrMetadata, ghBin, resolveTrust } from "./gh.ts";
 import { postReview } from "./post.ts";
-import { displayLine, displayText, Renderer } from "./render.ts";
+import { displayLine, displayProse, exitPrinted, Renderer } from "./render.ts";
 
 /**
  * monad review <pr>: the CLI half of the review playbook. The playbook lives
@@ -301,15 +301,15 @@ function renderEvent(event: EventRecord, renderer: Renderer): void {
 /**
  * Loads a session on a fresh ACP connection, sends the fix-mode prompt, and
  * hands stdin to the interactive loop. Shared by review --fix and
- * attach --mode fix.
+ * attach --mode fix, which exit with what it returns.
  */
 export async function enterFixLoop(
   handle: DaemonHandle,
   record: SessionRecord,
   options: { prompt?: string } = {},
-): Promise<void> {
+): Promise<number> {
   const renderer = new Renderer({ divider: true, backend: record.backend });
-  const interactive = new InteractiveSession(renderer);
+  const interactive = new InteractiveSession(renderer, record.cwd);
   const session = await connectAcp(handle, renderer, interactive);
   const loaded = await session.connection.agent.request(methods.agent.session.load, {
     sessionId: record.id,
@@ -319,14 +319,17 @@ export async function enterFixLoop(
   const rawCount = loaded?._meta?.[REPLAY_COUNT_META_KEY];
   renderer.beginLive(typeof rawCount === "number" && rawCount >= 0 ? rawCount : 0);
   interactive.bind(session, record.id);
-  await interactive.sendPrompt(FIX_MODE_PROMPT);
+  const told = await interactive.sendPrompt(FIX_MODE_PROMPT);
   if (options.prompt !== undefined) {
-    await interactive.sendPrompt(options.prompt);
+    // As in run and attach: a script must hear that a prompt failed. One that was not told of the mode gets no work.
+    const stopReason = told && (await interactive.sendPrompt(options.prompt));
     session.connection.close();
-    return;
+    const code = interactive.exitCode();
+    return stopReason === undefined ? 1 : code;
   }
   await interactive.runLoop();
   session.connection.close();
+  return interactive.exitCode();
 }
 
 export async function cmdReview(argv: string[]): Promise<void> {
@@ -380,23 +383,20 @@ export async function cmdReview(argv: string[]): Promise<void> {
     },
   );
 
-  renderer.ensureLine();
-  console.log("");
-  console.log(displayText(formatReviewReport(result.report, result.checksTable)));
-  console.log("");
-  console.log(`session: ${result.sessionId}`);
+  // With console.log the rest would be lost in a pipe to a slow reader (exitPrinted).
+  renderer.line(`\n${displayProse(formatReviewReport(result.report, result.checksTable))}\n`);
+  renderer.line(`session: ${result.sessionId}`);
 
   if (flags.post) {
-    await postFromResult(repoRoot, pr.repo, pr.number, result);
+    renderer.line(await postFromResult(repoRoot, pr.repo, pr.number, result));
   }
 
   if (flags.fix) {
     const record = await setSessionMode(handle, result.sessionId, "fix");
-    console.log(`mode: fix (worktree ${record.cwd})`);
-    await enterFixLoop(handle, record);
-    process.exit(0);
+    renderer.line(`mode: fix (worktree ${record.cwd})`);
+    await exitPrinted(await enterFixLoop(handle, record));
   }
-  process.exit(
+  await exitPrinted(
     reviewExitCode({
       structured: result.structured,
       report: result.report,
@@ -409,16 +409,16 @@ export async function cmdReview(argv: string[]): Promise<void> {
  * --post: anchors findings against the same base..head diff the playbook
  * reviewed. The refs are already in the caller's repo (the playbook fetched
  * refs/monad/pr/<n> and the base ref into it), so this needs no network.
+ * Returns what to say about it.
  */
 async function postFromResult(
   repoRoot: string,
   repo: string,
   number: number,
   result: ResultLine,
-): Promise<void> {
+): Promise<string> {
   if (!result.structured) {
-    console.log("not posting: the review report was not structured");
-    return;
+    return "not posting: the review report was not structured";
   }
   const files = await diffBetween(result.baseSha, result.headSha, repoRoot);
   const outcome = await postReview({
@@ -432,11 +432,10 @@ async function postFromResult(
     cwd: repoRoot,
   });
   if (!outcome.posted) {
-    console.log(`not posting: ${outcome.reason ?? "nothing to post"}`);
-    return;
+    return `not posting: ${outcome.reason ?? "nothing to post"}`;
   }
-  console.log(
+  return (
     `posted a COMMENT review on ${repo}#${number}: ${outcome.comments} inline comment(s), ` +
-      `${outcome.unanchored} finding(s) in the body`,
+    `${outcome.unanchored} finding(s) in the body`
   );
 }

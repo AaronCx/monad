@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { agent, methods, PROTOCOL_VERSION, type RequestPermissionResponse } from
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import { REPLAY_COUNT_META_KEY } from "@aaroncx/protocol";
 import { bootDaemon, control, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
-import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
+import { LONG_ANSWER, startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /** The CLI as a user runs it, on a native session: the real monadd, and a fake OpenAI-compatible server. */
@@ -34,8 +34,8 @@ afterAll(async () => {
   await removeDir(root);
 }, 30_000);
 
-/** `typed` answers the first output that contains its key. Without any, stdin is empty. */
-async function monad(args: string[], typed: Record<string, string> = {}, home = daemon.home) {
+/** `typed` answers the first output that contains its key; null only ends stdin there. Without any, stdin is empty. */
+async function monad(args: string[], typed: Record<string, string | null> = {}, home = daemon.home) {
   const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
     cwd,
     // A slow machine must not make the CLI start a monadd of its own, which would be on the user's port.
@@ -50,8 +50,11 @@ async function monad(args: string[], typed: Record<string, string> = {}, home = 
   for await (const chunk of proc.stdout) {
     stdout += decoder.decode(chunk, { stream: true });
     while (waiting[0] && stdout.includes(waiting[0][0])) {
-      proc.stdin.write(`${waiting.shift()?.[1]}\n`);
-      proc.stdin.flush();
+      const line = waiting.shift()?.[1];
+      if (line !== null) {
+        proc.stdin.write(`${line}\n`);
+        proc.stdin.flush();
+      }
     }
     if (waiting.length === 0 && Object.keys(typed).length > 0) {
       proc.stdin.end();
@@ -74,6 +77,36 @@ test("run --backend opens a native session, and attach replays it under its own 
   expect(stdout).toContain(`active backend: ${fake.backend} for session ${sessionId}\n`);
 }, 30_000);
 
+// A shell joins the two, because bun reads what it starts at once.
+test.skipIf(process.platform === "win32")("a long answer reaches a slow reader whole, and a reader that is gone is not waited for", async () => {
+  const go = join(root, "go");
+  const piped = (args: string[], reader: string) =>
+    Bun.spawn(["/bin/sh", "-c", `{ "$@"; echo "ended with $?" >&2; } | { ${reader}; }`, "sh", process.execPath, CLI_MAIN, ...args], {
+      cwd,
+      env: { ...process.env, ROOT: root, MONAD_HOME: daemon.home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  const busy = async () => {
+    const { sessions } = await control<{ sessions: { status: string }[] }>(daemon, "/v1/sessions");
+    return sessions.some(({ status }) => status === "running");
+  };
+  const { stdout: own } = await monad(["run", "--backend", fake.backend, "-p", "hello"]);
+  for (const args of [["run", "--backend", fake.backend], ["attach", /session: (\S+)/.exec(own)?.[1] as string]]) {
+    const asked = fake.requests.length;
+    const slow = piped([...args, "-p", "long please"], 'while [ -d "$ROOT" ] && ! [ -e "$ROOT/go" ]; do sleep 0.1; done; cat');
+    await waitFor(async () => fake.requests.length > asked && !(await busy()), "the turn's end");
+    await Bun.sleep(1000); // It has the answer by now, and would be gone if it did not wait.
+    writeFileSync(go, "");
+    const [stdout, stderr] = await Promise.all([new Response(slow.stdout).text(), new Response(slow.stderr).text()]);
+    expect([args[0], stdout.endsWith(`\n${LONG_ANSWER}\n`), stderr]).toEqual([args[0], true, "ended with 0\n"]);
+    rmSync(go);
+  }
+  const gone = piped(["run", "--backend", fake.backend, "-p", "long please"], "head -c 1 >/dev/null");
+  expect(await new Response(gone.stderr).text()).toContain("ended with ");
+}, 60_000);
+
 test("run with piped output starts at the session label", async () => {
   const run = await monad(["run", "--backend", fake.backend], { "> ": "hello" });
   expect(run.code).toBe(0);
@@ -83,10 +116,13 @@ test("run with piped output starts at the session label", async () => {
   expect(run.stderr).toBe("");
 }, 30_000);
 
+/** The question of a "perm" turn, with what the phone's card shows of it: the file and what goes into it. */
+const heldQuestion = () => `permission requested: Write held.txt\n  ${join(cwd, "held.txt")}\n    + held\n  tool: write_file\n  folder: ${cwd}\n`;
+
 test("a permission question in the line loop is answered with a key, and the call runs", async () => {
   const { code, stdout } = await monad(["attach", sessionId], {
     "--- live ---": "perm please",
-    "permission requested: Write held.txt\n  [1] Yes (allow_once)\n  [2] No (reject_once)\n": "1",
+    [`${heldQuestion()}  [1] Yes (allow_once)\n  [2] No (reject_once)\n`]: "1",
   });
   expect(stdout).toContain("chose: Yes\n");
   expect(stdout).toContain("permission outcome: allowed\n");
@@ -108,7 +144,13 @@ function inTerminal(args: string[], home = daemon.home) {
       },
     },
   });
-  return { proc, screen: () => screen, press: (key: string) => proc.terminal?.write(key) };
+  const press = (key: string) => proc.terminal?.write(key);
+  /** Presses a key once a person can have read the question that is on the screen. */
+  const answer = async (key: string) => {
+    await Bun.sleep(750);
+    press(key);
+  };
+  return { proc, screen: () => screen, press, answer };
 }
 
 test.skipIf(process.platform === "win32")("run --prompt in a terminal starts at the session label", async () => {
@@ -148,8 +190,9 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
     const [history = "", question = "", ...more] = next.screen().split("--- live ---\r\n");
     expect(more).toEqual([]);
     expect(history).toContain("you: perm please");
-    expect(question).toBe(`permission requested: Write held.txt\r\n  [1] Yes (allow_once)\r\n  [2] No (reject_once)\r\n${HINT}`);
-    next.press("1");
+    const asked = `${heldQuestion()}  [1] Yes (allow_once)\n  [2] No (reject_once)\n`;
+    expect(question.replaceAll("\r\n", "\n")).toBe(`${asked}${HINT}`);
+    await next.answer("1");
     await waitFor(() => next.screen().includes("chose: Yes"), "the answer to be taken");
     await waitFor(() => next.screen().includes("permission outcome: allowed"), "the turn to go on");
     // The line loop still takes a prompt afterwards.
@@ -158,6 +201,92 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
     next.proc.kill("SIGKILL");
     await next.proc.exited;
   }
+}, 60_000);
+
+test.skipIf(process.platform === "win32")("Ctrl-C at a question stops the turn and keeps the prompt, and Ctrl-D stops it and leaves", async () => {
+  const HINT = "press 1-2, or q to cancel: ";
+  const status = async (id: string) => {
+    const { sessions } = await control<{ sessions: { id: string; status: string }[] }>(daemon, "/v1/sessions");
+    return sessions.find((session) => session.id === id)?.status;
+  };
+  const run = inTerminal(["run", "--backend", fake.backend]);
+  try {
+    await waitFor(() => run.screen().includes("> "), "the prompt");
+    const id = /session: (\S+)/.exec(run.screen())?.[1] as string;
+    run.press("perm please\r");
+    await waitFor(() => run.screen().includes(HINT), "the question");
+    const asked = fake.requests.length;
+    run.press("\x03");
+    await waitFor(() => stripVTControlCharacters(run.screen()).includes("(cancelled)\r\n"), "the turn's end");
+    // The model never heard an answer, so it did not go on without the call.
+    expect([await status(id), fake.requests.length]).toEqual(["idle", asked]);
+    expect(run.screen()).not.toContain("your answer came too late");
+    run.press("hello again\r");
+    await waitFor(() => run.screen().includes("echo: hello again"), "the next turn");
+    run.press("perm please\r");
+    await waitFor(() => run.screen().split(HINT).length === 3, "the second question");
+    run.press("\x04");
+    expect(await run.proc.exited).toBe(0);
+    await waitFor(async () => (await status(id)) === "idle", "monadd to end the turn");
+    expect(fake.requests.length).toBe(asked + 2); // "hello again" and the call.
+    expect(run.screen()).not.toContain("nobody could answer");
+  } finally {
+    run.proc.kill("SIGKILL");
+    await run.proc.exited;
+  }
+}, 60_000);
+
+test.skipIf(process.platform === "win32")("what was typed before a question answers it neither in run --prompt nor in exec", async () => {
+  for (const args of [["run", "--backend", fake.backend, "--prompt", "perm please"], ["exec", "--backend", fake.backend, "perm please"]]) {
+    const run = inTerminal(args);
+    try {
+      run.press("1"); // Nobody has asked yet.
+      await waitFor(() => run.screen().includes("press 1-2, or q to cancel: "), "the question");
+      await run.answer("2");
+      await waitFor(() => run.screen().includes("chose: "), "the answer to be taken");
+      expect([args[0], stripVTControlCharacters(run.screen()).match(/chose: \w+/g)]).toEqual([args[0], ["chose: No"]]);
+      await run.proc.exited;
+    } finally {
+      run.proc.kill("SIGKILL");
+      await run.proc.exited;
+    }
+  }
+}, 60_000);
+
+test.skipIf(process.platform === "win32")("to say that a key came too soon leaves the question on the screen, also with a long line typed before it", async () => {
+  const run = inTerminal(["run", "--backend", fake.backend]);
+  const HINT = "press 1-2, or q to cancel: ";
+  try {
+    await waitFor(() => run.screen().endsWith("> \x1b[3G"), "the prompt");
+    let after = "";
+    do { // On a slow machine the first key can come late, and counts.
+      const from = run.screen().length;
+      run.press(`perm please\r${"x".repeat(250)}`);
+      await waitFor(() => run.screen().indexOf(HINT, from) !== -1, "the question");
+      run.press("1");
+      after = "";
+      await waitFor(() => {
+        after = run.screen().slice(run.screen().indexOf(HINT, from));
+        return after.includes(`\rtoo soon, press it again\r\n${HINT}`) || after.endsWith("> \x1b[3G");
+      }, "the word about it");
+    } while (!after.includes("too soon"));
+    // readline draws its line anew from two rows further up, which are not the question's by then.
+    expect(after).toStartWith(`${HINT}1\r\n\r\n\r\n\x1b[2A`);
+    await run.answer("2");
+    await waitFor(() => run.screen().includes("chose: No"), "the answer to be taken");
+  } finally {
+    run.proc.kill("SIGKILL");
+    await run.proc.exited;
+  }
+}, 60_000);
+
+test.skipIf(process.platform === "win32")("Ctrl-C at a question of monad exec counts as the signal", async () => {
+  const run = inTerminal(["exec", "--backend", fake.backend, "perm please"]);
+  await waitFor(() => run.screen().includes("press 1-2, or q to cancel: "), "the question");
+  const asked = fake.requests.length;
+  run.press("\x03");
+  expect(await run.proc.exited).toBe(130);
+  expect(fake.requests.length).toBe(asked);
 }, 60_000);
 
 test.skipIf(process.platform === "win32")("a question whose window was closed comes to a window that is already attached", async () => {
@@ -177,7 +306,7 @@ test.skipIf(process.platform === "win32")("a question whose window was closed co
   expect(next.screen()).not.toContain("permission requested:"); // The first one is being asked.
   first.proc.kill("SIGKILL");
   await waitFor(() => next.screen().includes("press 1-2, or q to cancel: "), "the question in the second window");
-  next.press("1");
+  await next.answer("1");
   await waitFor(() => next.screen().includes("permission outcome: allowed"), "the turn to go on");
   next.proc.kill("SIGKILL");
   await next.proc.exited;
@@ -199,7 +328,7 @@ test.skipIf(process.platform === "win32")("two windows that show one question: t
   const [answers, watches] = windows;
   try {
     await waitFor(() => windows.every((window) => window.screen().includes(HINT)), "the question in both");
-    answers.press("1");
+    await answers.answer("1");
     await waitFor(() => windows.every((window) => window.screen().includes("permission outcome: allowed")), "the turn to go on");
     await waitFor(() => watches.screen().includes("answered in another window on this computer: Yes"), "who answered");
     expect(answers.screen()).not.toContain("answered in another window");
@@ -261,7 +390,7 @@ test.skipIf(process.platform === "win32")("a replay that lost an update does not
   const attached = inTerminal(["attach", id], home);
   try {
     await waitFor(() => attached.screen().includes("press 1-1, or q to cancel: "), "the question");
-    attached.press("1");
+    await attached.answer("1");
     await waitFor(() => outcome !== undefined, "the answer");
     expect(outcome).toEqual({ outcome: "selected", optionId: "y" });
   } finally {
@@ -271,14 +400,52 @@ test.skipIf(process.platform === "win32")("a replay that lost an update does not
   }
 }, 30_000);
 
-test("a command cannot redraw the question about it, and a question nobody can answer is a no", async () => {
+test("a command cannot redraw the question about it, and a question nobody can answer is a no that a script sees", async () => {
   const command = "echo one\n\u001b[1A\u001b[2Kecho two";
-  const { code, stdout } = await monad(["run", "--backend", fake.backend, "-p", `shell ${command}`]);
-  expect(stdout).toContain("permission requested: echo one\n    \\u{1b}[1A\\u{1b}[2Kecho two\n  [1] Yes (allow_once)\n");
+  const { code, stdout, stderr } = await monad(["run", "--backend", fake.backend, "-p", `shell ${command}`]);
+  expect(stdout).toContain("permission requested: echo one\n    | \\u{1b}[1A\\u{1b}[2Kecho two\n  tool: shell\n");
   expect(stdout).not.toContain("\u001b");
   // The turn goes on: the model is told, and answers.
-  expect(stdout).toContain("result: The permission request was cancelled; the call did not run.\n");
-  expect(code).toBe(0);
+  expect(stdout).toContain("result: Nobody could answer the permission request, so it was cancelled; the call did not run.\n");
+  const id = /session: (\S+)/.exec(stdout)?.[1] as string;
+  expect(stderr).toBe(unanswered("echo one \\u{1b}[1A\\u{1b}[2Kecho two", id));
+  expect(code).toBe(4);
+
+  // Also where the session runs already, in fix mode too: what fix mode may not decide needs somebody.
+  for (const mode of [[], ["--mode", "fix"]]) {
+    const attach = await monad(["attach", id, ...mode, "-p", "shell echo three"]);
+    expect([attach.code, attach.stderr]).toEqual([4, unanswered("echo three", id)]);
+  }
+}, 60_000);
+
+/** The one line on stderr that says what did not run. */
+const unanswered = (what: string, id: string): string =>
+  `monad: nobody could answer, so this did not run: ${what}. Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${id} --mode fix).\n`;
+
+test("a question that comes after the end of the input counts as one nobody could answer, and a typed q does not", async () => {
+  const late = await monad(["run", "--backend", fake.backend], { "> ": "shell echo late" });
+  const id = /session: (\S+)/.exec(late.stdout)?.[1] as string;
+  expect([late.code, late.stderr]).toEqual([4, unanswered("echo late", id)]);
+  // In a session that is attached to as well, and with the question on the screen as the input ends.
+  const attached = await monad(["attach", id], { "--- live ---": "shell echo late" });
+  expect([attached.code, attached.stderr]).toEqual([4, unanswered("echo late", id)]);
+  const open = await monad(["attach", id], { "--- live ---": "shell echo open", "permission requested: echo open": null });
+  expect([open.code, open.stderr]).toEqual([4, unanswered("echo open", id)]);
+  const refused = await monad(["attach", id], { "--- live ---": "shell echo no", "permission requested: echo no": "q" });
+  expect(refused.stdout).toContain("result: The permission request was cancelled; the call did not run.\n");
+  expect([refused.code, refused.stderr]).toEqual([0, ""]);
+}, 60_000);
+
+test("a prompt that fails ends with 1", async () => {
+  const locked = startFakeOpenAI({ key: "a key that monadd does not have" });
+  try {
+    const run = await monad(["run", "--backend", locked.backend, "-p", "hello"]);
+    expect([run.code, run.stdout.includes("error: ")]).toEqual([1, true]);
+    const id = /session: (\S+)/.exec(run.stdout)?.[1] as string;
+    expect((await monad(["attach", id, "-p", "hello"])).code).toBe(1);
+  } finally {
+    locked.stop();
+  }
 }, 30_000);
 
 test("a backend monad does not know is refused before anything starts, and one monadd refuses says why", async () => {

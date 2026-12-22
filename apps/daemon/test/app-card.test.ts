@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema, UNREAD_META_KEY } from "@aaroncx/protocol";
-import { questionCard } from "../src/app/card.ts";
+import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import { questionCard } from "@aaroncx/engine";
 import { wellFormedText } from "../src/app/http.ts";
 
 /** An array in an array in an array, so many times, around a 1: as text of two characters for each. */
@@ -233,6 +233,15 @@ describe("where the files of a call lead, which its paths do not say", () => {
     }
     const { card } = questionCard({ sessionId: "s", toolCall: write(join(link, "docs", "a"), { title: "Write" }), options: CHOICES } as unknown as RequestPermissionRequest, link);
     expect(card.title).toBe(`Write (${join("docs", "a")} -> ${join(root, "home", "a")})`);
+  });
+
+  test("a call that may run in a git worktree of the folder says so where the folder stands", () => {
+    const toolCall = { toolCallId: "c", name: "Bash", kind: "execute", title: "ls", rawInput: { command: "ls" } };
+    const at = (_meta: unknown) => questionCard({ sessionId: "s", toolCall, options: CHOICES, _meta } as RequestPermissionRequest, folder).card.folder;
+    expect(at({ [WORKTREE_META_KEY]: true })).toBe(`${folder}, or a git worktree of it`);
+    for (const none of [{}, null, { [WORKTREE_META_KEY]: false }]) {
+      expect(at(none)).toBe(folder);
+    }
   });
 
   test("a folder that monad cannot place is said to be missing, for a command too", () => {

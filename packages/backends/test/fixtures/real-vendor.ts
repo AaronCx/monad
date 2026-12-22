@@ -62,7 +62,7 @@ export interface VendorOptions {
 
 /** The options vendorSessionMeta gives an untrusted review. */
 export function untrustedOptions(): VendorOptions {
-  const meta = vendorSessionMeta({ mode: "review", trust: "untrusted", pr: PR }) as {
+  const meta = vendorSessionMeta({ mode: "review", trust: "untrusted", pr: PR, fromPhone: false }) as {
     claudeCode: { options: VendorOptions };
   };
   return meta.claudeCode.options;
@@ -72,12 +72,18 @@ export function untrustedOptions(): VendorOptions {
 export interface ToolCall {
   name: string;
   input: Record<string, unknown>;
+  /** Kept for a conversation whose first message has this text: a helper agent's own. */
+  in?: string;
 }
 
 export interface FakeModelApi {
   url: string;
   /** The text of every tool result the vendor sent back, in order. */
   results: string[];
+  /** The name of every tool the vendor offered the model. */
+  offered: Set<string>;
+  /** Everything the vendor sent a model, as it came. */
+  sent: string[];
   stop(): void;
 }
 
@@ -93,6 +99,9 @@ function sse(events: Array<{ type: string; [field: string]: unknown }>): Respons
  */
 export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const results: string[] = [];
+  const offered = new Set<string>();
+  const sent: string[] = [];
+  const answered = new Set<string>();
   let next = 0;
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -105,16 +114,22 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       if (pathname.includes("count_tokens")) {
         return Response.json({ input_tokens: 1 });
       }
-      const body = (await request.json()) as {
+      const text = await request.text();
+      sent.push(text);
+      const body = JSON.parse(text) as {
         model?: string;
         stream?: boolean;
         tools?: Array<{ name: string }>;
         messages?: Array<{ content?: unknown }>;
       };
-      const last = body.messages?.at(-1)?.content;
-      for (const block of Array.isArray(last) ? last : []) {
-        const { type, content } = block as { type?: string; content?: unknown };
-        if (type === "tool_result") {
+      for (const tool of body.tools ?? []) {
+        offered.add(tool.name);
+      }
+      // Each once, by the id of its call: the vendor can put a message of its own behind a result.
+      for (const block of (body.messages ?? []).flatMap(({ content }) => (Array.isArray(content) ? content : []))) {
+        const { type, content, tool_use_id: id = "" } = block as { type?: string; content?: unknown; tool_use_id?: string };
+        if (type === "tool_result" && !answered.has(id)) {
+          answered.add(id);
           results.push(typeof content === "string" ? content : JSON.stringify(content));
         }
       }
@@ -129,7 +144,8 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         usage: { input_tokens: 1, output_tokens: 1 },
       };
       const mainLoop = (body.tools ?? []).some((tool) => tool.name === "Bash");
-      const call = mainLoop ? calls[next] : undefined;
+      const due = mainLoop ? calls[next] : undefined;
+      const call = JSON.stringify(body.messages?.[0] ?? "").includes(due?.in ?? "") ? due : undefined;
       if (!body.stream) {
         return Response.json({ ...message, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" });
       }
@@ -162,7 +178,21 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       ]);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, results, stop: () => server.stop(true) };
+  return { url: `http://127.0.0.1:${server.port}`, results, offered, sent, stop: () => server.stop(true) };
+}
+
+/** What the vendor's process gets: `home`, so that no setting or login of this machine applies, and the fake model. */
+export function vendorEnv(home: string, api: FakeModelApi): Record<string, string | undefined> {
+  return {
+    HOME: home,
+    PATH: process.env.PATH,
+    GIT_CONFIG_NOSYSTEM: "1",
+    ANTHROPIC_BASE_URL: api.url,
+    ANTHROPIC_API_KEY: "fake",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    DISABLE_AUTOUPDATER: "1",
+    DISABLE_TELEMETRY: "1",
+  };
 }
 
 /**
@@ -194,17 +224,7 @@ export async function runVendor(input: {
   ];
   const proc = Bun.spawn([VENDOR as string, ...args], {
     cwd: input.cwd,
-    env: {
-      HOME: input.home,
-      PATH: process.env.PATH,
-      GIT_CONFIG_NOSYSTEM: "1",
-      ANTHROPIC_BASE_URL: input.api.url,
-      ANTHROPIC_API_KEY: "test-key-for-a-loopback-api",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      DISABLE_AUTOUPDATER: "1",
-      DISABLE_TELEMETRY: "1",
-      ...input.env,
-    },
+    env: { ...vendorEnv(input.home, input.api), ...input.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

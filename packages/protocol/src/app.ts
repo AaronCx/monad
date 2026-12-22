@@ -64,6 +64,7 @@ export const APP_ERROR_CODES = [
   "queue_full",
   "prompt_id_reused",
   "not_queued",
+  "command_refused",
   "project_unavailable",
   "backend_unavailable",
   "model_unavailable",

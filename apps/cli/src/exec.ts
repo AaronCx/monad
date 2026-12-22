@@ -221,7 +221,7 @@ export async function cmdExec(argv: string[]): Promise<void> {
       },
       createPolicy: sandbox ? (hooks) => createSandboxPolicy(hooks, process.env) : undefined,
     });
-    const human = new InteractiveSession(renderer); // A key on a TTY; otherwise every question is cancelled.
+    const human = new InteractiveSession(renderer, process.cwd()); // A key on a TTY; otherwise every question is cancelled.
     const client: SessionClient = {
       onEvent: (event) => {
         if (event.kind === "update") {

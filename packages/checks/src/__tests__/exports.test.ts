@@ -86,7 +86,13 @@ describe("Engine public exports", () => {
       // The git those need, and what tests answer for its version.
       "requireUntrustedGit",
       "setGitVersion",
+      // A project's file that is read before anybody was asked: the vendor's settings too.
+      "readSmallFile",
       "createChecksMcpServer",
+      // What a person is shown before an interactive run, decision record 0007.
+      "plannedCommands",
+      "projectState",
+      "changedSince",
       "formatChecksTable",
       "formatChecksMarkdown",
       "describeFinding",

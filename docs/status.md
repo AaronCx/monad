@@ -27,6 +27,106 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5 | | not started: model changes, usage and file changes need host support |
 | 7 to 10 | | not started |
 
+## Claude asks before it acts (2026-12-22)
+
+Branch `fix/claude-asks-first`, from `21c6401`. Measured before it: in an interactive and a fix session Claude Code ran
+`ls`, `git status` and `echo` with no question, and an allow rule, the sandbox setting or a hook in the user's or the
+project's settings let it do the rest. Now no command, change of a file or foreign tool runs there before monad was
+asked. Decision record 0007, "Interactive and fix sessions ask first", has the settings, the tools and what is left open.
+
+What a user of monad will notice:
+
+- More questions than before: one for each `ls`, each `git status`, each search (`grep`, `find`, `rg`), each web page
+  and each helper agent, also at the phone. A question offers Yes and No, and no "don't ask again", but for a file that
+  Claude wants to read outside the folder. The terminal shows under a question what the phone's card shows.
+- With nobody there the work stops: a fix session without a client waits at its first `ls` or `grep`, and `monad run -p`
+  with piped input cancels every question, says on stderr what did not run, and exits with 4. `monad attach` does too.
+  `monad attach <id> --mode fix -p` exits with 1 when its prompt failed.
+- An interactive session asks before monad's own checks start a command of the repository, and shows the commands. Fix
+  mode asks too, unless each command is a `lint`, `typecheck`, `test` or `build` script that the session left alone. A
+  yes is void when a file that git lists and does not ignore changed since the question; without git, and in a
+  repository inside this one, a change is not seen, and the question says so. What a script stands for is shown for a
+  plain `bun run`, `npm run` or `yarn run`, not with pnpm, not through a version manager's shims, and not beside a
+  `.npmrc`, a `bunfig.toml` or a file like them.
+- A key counts from 0.7 seconds after a question appeared, and monad says when one came too soon. A second switch of the
+  mode is refused while one runs.
+- Messages that act without a question are refused in every Claude session: `/plugin`, `/marketplace`,
+  `/remote-control`, `/mcp`, `/config`, `/settings`, `/output-style`, `/autocompact` and more, also where they would only
+  show something, and the prompts of MCP servers. An `@` with a path attaches no file any more, in the folder neither.
+- A review loads no plugin, and an allow rule of the user's lets nothing run there. Deny and ask rules still hold. No
+  review reads a web page or has the Agent tool; a skill of the user's own with `context: fork` still starts a helper.
+- An interactive session in the user's own folder on the computer has the project's `CLAUDE.md` and rules, but not a
+  rule with `paths:`, not the `CLAUDE.md` of another folder, and none of them where a link leads them out of the folder.
+  It has none of the project's skills, agents, commands, `.mcp.json` servers or settings but the deny and ask rules. Of
+  the user's own MCP servers it has those of the scope `user`, not one that was added for this folder.
+- `/loop` is refused in every session. Ctrl-C at a question stops the turn and not only the question.
+- The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
+  guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
+  text in it ends with a message.
+- The user's Claude Code plugins are off in these sessions, because one can start a language server, a program that
+  nothing asks about and that can run code of the repository.
+- A session started from the phone in a registered folder loads the user's settings only, as one in a copy did already:
+  no `CLAUDE.md`, skills or `.mcp.json` of the project's, and no MCP server of the user's.
+- `monad attach <id> --mode fix` on a review opens the vendor session again, so it is refused while a turn runs.
+- The card of Claude's Monitor tool shows its command as a command. A card names the folder a command starts in, whatever
+  an earlier `cd` did, and says so when it may be a git worktree of that folder.
+
+An attack on the first version found the last four, and they were closed on the same branch: a run of the checks that
+started a changed script with no question, messages that installed a plugin or changed settings, a review that ran a pull
+request's code by an allow rule or a plugin, and an exit code of 0 for a run in which nothing ran.
+
+Two readers then attacked it again. What they found is closed on the branch as well: `@` with a path put any file before
+the model, `/mcp__server__prompt` ran a server's prompt, a review could have another session of the user's run a command,
+the checks card could show another script than the one that ran, a trusted fix session ran a command that the agent had
+written into `.monad.yml`, a project's settings could send the conversation and the login to another server, and its
+allow rules let the agent read and fetch. Decision record 0007 has each with its price.
+
+Two more readers looked at the result, and their findings are closed on the branch too: a link in place of `CLAUDE.md`,
+`.claude` or `.claude/loop.md` put any file of the computer before the model; the text of a command, a reason or a script
+could push the real question out of a terminal of 24 lines and show another; a script behind a pattern, an `.NPMRC` in
+capitals, a repository inside the repository and other ways to start a runner were not on the checks card, or not held to
+the yes; many links to one large file held monadd up; a switch of mode that failed left the session in the new mode; and
+Ctrl-C at a question let the agent go on with nobody there.
+
+One more reader looked at that, and what was found is closed on the branch too: the checks card could show a script that
+was not the one that ran (a path in the place of a name, pnpm's other manifests, yarn's `.env.yarn`, a shell in
+`node_modules/.bin`), and a yes covered what changed after it; a key pressed before a question answered it; two switches
+of mode that both failed left fix mode on; a link that took the place of `CLAUDE.md` between two messages put its file
+before the model after `/compact`; a slow pipe lost the end of a long answer or report; and characters that show nothing
+stood in a question unseen. Left open: such a link made in the middle of a turn, where the vendor may compact by itself;
+what git ignores, such as the programs in `node_modules/.bin`, after a yes to the checks.
+
+That reader tried the fixes again, and a few more points are closed: a version manager's shim could put a program of the
+project in the place of the runner whose script the card showed; a session folder that is a link had the scripts of the
+wrong package.json; the card said only under some commands that without git a yes covers no change; a key that was
+dropped looked like an answer; a no-break space passed for a space in a question; and a command that no longer started
+because an earlier one of its run had written a package.json was said to be one that nobody allowed.
+
+Open, for the owner: whether a person may let a project's own Claude Code configuration in, once for each folder, and
+whether monad's own lint, type check and audit commands may run in fix mode with no question.
+
+After the first four, on the development Mac, one test file at a time: `bun run lint` and `bun run typecheck` pass; all 173 test
+files of the engine, the backends, the checks, the protocol, the command line and the daemon pass on bun 1.3.10; every
+changed one passes on 1.3.14. There `app-writing-monadd` failed once, in its first start of a session, and passed the 81
+runs after it; its message was not kept, so the reason is not known. The live acceptance was not run.
+
+After the two readers' findings, on the same Mac and one test file at a time: lint and typecheck pass, all 168 test files of
+the engine, the backends, the checks, the command line and the daemon pass on bun 1.3.10, and the 29 that the branch
+changes on 1.3.14. The live acceptance, whose expectations changed with the project's settings, was not run.
+
+After the last two readers' findings, in the same way: lint and typecheck pass, all 168 test files pass on bun 1.3.10, and
+the 12 that this last round changed on 1.3.14. The live acceptance was not run, and nothing was run on Windows.
+
+After this reader's findings, in the same way: lint and typecheck pass, 167 of the 168 test files pass on bun 1.3.10, and
+the 10 that this round changed on 1.3.14. The other one, `app-reading`, failed once in "a phone that stops reading is cut
+off, and comes back by number", at its 30 seconds' wait for the rest of the log, and passed all 12 runs of the whole file
+after that; the reason is not known. It is the wait at which another test of the file failed once before (Milestone 3b).
+The live acceptance was not run, and nothing was run on Windows.
+
+After the few more points, in the same way: lint and typecheck pass, all 118 test files of the checks, the engine and the
+command line, with three of the daemon's that run checks, pass on bun 1.3.10, and the 6 that these points changed on
+1.3.14. Neither the live acceptance nor anything on Windows was run.
+
 ## Proof on both sides: the computer's side
 
 Built 2026-12-22 on `app/proof-daemon`. Whoever held the app port while monadd's door was down got a phone's token, its
@@ -3115,8 +3215,7 @@ None.
   #   expect "trust: untrusted (--no-trust)", a review report, then "mode: fix (worktree ...)",
   #   after which monad's fix prompt sets the agent to work on the review's findings.
   #   expect: an edit inside the worktree lands with no question; every command the agent asks
-  #   to run (git add, bun run test alike) shows a permission question. A command the vendor
-  #   counts as read-only (git status, echo) may run without one: that is baseline finding 6.
+  #   to run (git add, git status, bun run test alike) shows a permission question.
   #   If it asks none, type: Add one comment line at the top of README.md, then run git add README.md
   #   Answer at least one question, then press Ctrl+C at the empty prompt to leave.
   Test-Path .claude\worktrees      # expect False: the vendor's worktree tools are off
@@ -3183,7 +3282,8 @@ None.
 - Decide whether to run `monad review` once against an open fork PR on a public repository, to see
   it resolve untrusted on its own. It spends usage on a stranger's code and has never been done.
 - Decide whether shell commands the vendor runs without asking (finding 6) should be confined, for
-  example by sandboxing the vendor process, or accepted as a documented limit. Unit 1 measured
+  example by sandboxing the vendor process, or accepted as a documented limit. Since 2026-12-22 this
+  is about reviews only: in interactive and fix sessions every command asks. Unit 1 measured
   it in plan mode as well and wrote it into decision record 0009. Unit 2 took the pull request's
   code out of the git among them in untrusted sessions; the commands themselves still run
   unasked.
