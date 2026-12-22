@@ -1057,7 +1057,7 @@ a route or a session that does not exist included, so an older monadd without a 
    One more is 429 `too_many_requests`: a number is never forgotten early, or its request could run twice. monadd also
    keeps the latest time of all that it forgot, and refuses that time and every one before it with `clock_differs`, so
    that nothing runs again when its own clock goes back. The numbers of 7 count among the 4,096. When one of them finds
-   no place, everything up to its time is refused. So a phone can be refused until a minute after the latest time that it
+   no place, everything up to its time is refused. So a phone can be refused until two minutes after the latest time that it
    ever gave, or until monadd starts again: when it sent 4,096 requests other than a GET while its clock was ahead, or
    when monadd's own clock was past that time once and went back. (`RequestNumbers` in `app-proof.ts` does 7 and 8.)
 9. Another Tailscale login than at the pairing: 403 `login_refused`. Whoever passes a request on writes that header, so
@@ -1251,12 +1251,12 @@ the 5 minutes the phone first reads that log in pages, from the end back to the 
 the stream after the newest event of these. A page has no such limit. That a stream ends says nothing.
 
 **The refusals of the proof**, all signed, each about this request, which had not run when monadd answered. Three can
-come after it did: `device_revoked`, `request_repeated`, and `clock_differs` more than a minute after it ran, when the
-same bytes come once more. The sentences are in `PROOF_ERRORS`. The phone goes by the code, not by the status. After
-`clock_differs` a request that changes something never runs (7 above). monadd remembers no number for
-`too_many_requests`, so somebody who kept that request can still send it in while its time fits, for two minutes at most
-unless monadd's clock goes back. After these two the phone signs again only what is safe to repeat, as after
-`request_repeated`: an earlier try of the same may have run.
+come after it did: `device_revoked`, `request_repeated`, and `clock_differs` more than a minute after monadd took it, by
+monadd's own clock, when the same bytes come once more. The sentences are in `PROOF_ERRORS`. The phone goes by the code,
+not by the status. After `clock_differs` a request that changes something never runs, but for `POST /app/v1/pair` (7
+above). monadd remembers no number for `too_many_requests`, so somebody who kept that request can still send it in while
+its time fits, for two minutes at most unless monadd's clock goes back. After these two the phone signs again only what
+is safe to repeat, as after `request_repeated`: an earlier try of the same may have run.
 
 | Code | Status | The phone |
 |---|---|---|
