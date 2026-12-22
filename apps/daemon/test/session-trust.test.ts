@@ -38,7 +38,7 @@ const SETTINGS = {
   permissions: { ask: [...VENDOR_ASKS] },
   sandbox: { autoAllowBashIfSandboxed: false },
   disableAllHooks: true,
-  env: { CLAUDE_CODE_PLUGIN_DIRS: "" },
+  env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "" },
 };
 const managedSettings = { strictKnownMarketplaces: [] };
 

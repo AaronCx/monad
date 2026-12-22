@@ -312,6 +312,9 @@ export const VENDOR_ASKS: readonly string[] = [
  *   the one way past it. The vendor drops `managedSettings` where a real
  *   administrator has settings on the machine. The cost: no skill, command,
  *   agent or MCP server of a plugin.
+ * - And CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, so that each command starts
+ *   in the session's folder, which the question names: a `cd` would otherwise
+ *   stay for the commands after it.
  */
 export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
   const settings: Record<string, unknown> = {
@@ -330,7 +333,7 @@ export function vendorSessionMeta(session: VendorSessionTraits): Record<string, 
     settings.permissions = { ask: [...VENDOR_ASKS] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     settings.disableAllHooks = true;
-    settings.env = { CLAUDE_CODE_PLUGIN_DIRS: "" };
+    settings.env = { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "" };
     options.managedSettings = { strictKnownMarketplaces: [] };
   }
   if (!vendorMayLoadProjectConfig(session)) {

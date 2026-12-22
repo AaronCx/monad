@@ -63,6 +63,12 @@ export const QUESTION_KEY_META_KEY = "monad.sh/questionKey";
 export const UNREAD_META_KEY = "monad.sh/unread";
 
 /**
+ * _meta key of a permission request's params: true when the call may run in a git worktree of the session's folder
+ * and not in the folder itself. The agent does not say which. Absent when it runs in the folder.
+ */
+export const WORKTREE_META_KEY = "monad.sh/worktree";
+
+/**
  * Extension notification to a client that was asked a permission question which someone else settled: another
  * client, a paired phone, a cancel, or the agent that took it back. The request itself is then cancelled the way
  * ACP has it (`$/cancel_request`), which is all that a client which does not know this method gets.

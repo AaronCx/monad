@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { isMonadChecksTool, pathWithin, permissionToolNameTrusted, resolvePhysicalPath, VENDOR_MUTATING_TOOL_KINDS, vendorOpensAsWritten } from "@aaroncx/engine";
-import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY } from "@aaroncx/protocol";
+import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 import { wellFormedText } from "./http.ts";
 
 /**
@@ -335,7 +335,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
     ...(tool === undefined ? {} : { tool }),
     ...(kind === undefined ? {} : { kind }),
     ...(command === undefined ? {} : { command }),
-    folder: folderShown(folder, places.root),
+    folder: folderShown(folder, places.root) + (params._meta?.[WORKTREE_META_KEY] === true ? ", or a git worktree of it" : ""),
     ...(reason === undefined ? {} : { reason }),
     ...(changes.length === 0 ? {} : { changes }),
     ...(paths.length === 0 ? {} : { paths }),
