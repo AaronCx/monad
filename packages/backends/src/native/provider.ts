@@ -338,7 +338,7 @@ function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: 
 }
 
 /** Every key configured for any provider: what must never be logged or reach a tool. */
-const configuredKeys = (config: ProvidersConfig, env: Env): string[] =>
+export const configuredKeys = (config: ProvidersConfig, env: Env): string[] =>
   NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env));
 
 /**
@@ -381,8 +381,6 @@ export interface NativeModel {
   /** Whether the server's chat template may take no two calls at once (callsApart in history.ts). */
   oneCallEach: boolean;
   baseURL: string;
-  /** configuredKeys(). */
-  secrets: string[];
 }
 
 /**
@@ -463,7 +461,6 @@ export function buildNativeModel(
     },
     oneCallEach: compatible,
     baseURL,
-    secrets: configuredKeys(config, env),
   };
 }
 

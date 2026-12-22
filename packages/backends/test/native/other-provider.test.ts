@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, type Mock, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, type Mock, setDefaultTimeout, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionStore } from "@aaroncx/engine";
@@ -249,6 +249,30 @@ test("a key that monad learned only after it was said is in no request", async (
     expect(raw).not.toContain(SECRET);
   }
   expect([nemo.requests.length, claude.requests.length]).toEqual([2, 2]);
+});
+
+test("a key that was set up while the session was open is known to its next turn", async () => {
+  const run = await session([], real({ backend: nemoAt(nemo) }));
+  readme(run, `the key is ${SECRET}\n`);
+  await run.prompt(`my key is ${SECRET}`);
+  expect(nemo.requests[0]?.raw).toContain(SECRET);
+  const file = join(run.root, "home", "providers.json");
+  const before = run.log().length;
+  const providers = { ...KEYS.providers, "openai-compatible": { baseURL: "https://models.example/v1", apiKey: SECRET } };
+  writeFileSync(file, JSON.stringify({ providers }));
+  await run.prompt("read it");
+  expect(heard(nemo)).toEqual(["my key is [redacted]", "read it"]);
+  const later = [...nemo.requests.slice(1).map(({ raw }) => raw), JSON.stringify(run.log().slice(before))];
+  expect(later.map((text) => text.includes(SECRET))).toEqual([false, false, false]);
+  expect(nemo.requests.at(-1)?.raw).toContain("the key is [redacted]");
+  // One that is being written, or has a mistake, ends no session that runs.
+  writeFileSync(file, "{");
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+  const logged = log.mock.calls.flat();
+  log.mockRestore();
+  expect(logged).toEqual([`monad native: ${file} is not valid JSON; keys that are new in it are not known`]);
+  expect(errors(run.log())).toEqual([]);
 });
 
 test("a word that a local server was given for a key stays in what the person says", async () => {

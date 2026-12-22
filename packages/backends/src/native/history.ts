@@ -153,7 +153,8 @@ export interface History {
  * The conversation, rebuilt from a session's prompt and update events, which are its only store. `ownCalls`
  * are the calls the running backend made: what any other left in the background is gone, and the model is
  * told so. `limit` is for what the model wrote, as in SAID_LIMIT. `keys` are those known now: one that somebody said
- * before monad had it is still in the log. They are taken out before anything is cut, so that no part of one is left.
+ * before monad had it is still in the log. They are taken out before anything is cut here. Where a tool's output was cut
+ * before it was logged, a part of such a key can be left.
  */
 export function messagesFromLog(
   events: EventRecord[],

@@ -6,6 +6,7 @@ import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
 import {
   buildNativeModel,
+  configuredKeys,
   idBaseUrlRefusal,
   isListening,
   loadProvidersConfig,
@@ -449,7 +450,7 @@ describe("where a key goes", () => {
     const openai = await requestFrom("openai/gpt-x", { OPENAI_API_KEY: ` ${SECRET}\n` });
     expect(openai.url).toBe("https://api.openai.com/v1/responses");
     expect(openai.headers.get("authorization")).toBe(`Bearer ${SECRET}`);
-    expect(openai.native.secrets.sort()).toEqual([SECRET, "sk-file-anthropic", "sk-file-openai"].sort());
+    expect(configuredKeys(loadProvidersConfig(env), { ...env, OPENAI_API_KEY: SECRET }).sort()).toEqual([SECRET, "sk-file-anthropic", "sk-file-openai"].sort());
   });
 
   test("a configured base URL gets that provider's key", async () => {
@@ -470,7 +471,7 @@ describe("where a key goes", () => {
     expect(other.url).toBe("http://127.0.0.1:9/v1/chat/completions");
     expect(JSON.stringify([...other.headers, other.body])).not.toContain(SECRET);
     // Still kept out of the log and the tools.
-    expect(other.native.secrets).toEqual([SECRET]);
+    expect(configuredKeys(loadProvidersConfig(env), env)).toEqual([SECRET]);
     write({});
     const unbound = await requestFrom("openai-compatible/qwen@http://127.0.0.1:9/v1", { [COMPATIBLE]: SECRET });
     expect(unbound.headers.get("authorization")).toBeNull();

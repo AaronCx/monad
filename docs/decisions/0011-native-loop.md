@@ -322,9 +322,13 @@ every request: as an escape in JSON, strict servers refuse the whole request for
   apart teach Claude not to make any. In the running turn they stay together for every server, because a one-shot run
   must send what it sent before. A Llama model that itself makes two calls at once still fails there at the next step,
   and the message after that is taken.
-- The keys that `providers.json` and the environment have now are taken out of all of it once more, before anything is
-  cut, the person's own messages included. One that somebody typed before it was set up is in the log as it was
-  typed, and the next provider would have got it. A placeholder of a server on this computer ("ollama") is left in what
+- The keys that `providers.json` and the environment have at the start of the turn are taken out of all of it once more,
+  before anything is cut, the person's own messages included. One that somebody typed before it was set up is in the
+  log as it was typed, and the next provider would have got it. A key that is set up while a session is open is known
+  from its next turn on, in what its tools print too. The address and the model stay ("Another model", above). When the
+  file cannot be read then, monadd's log says so and the session goes on with the keys that it knew. One thing stays: a
+  long output was cut before it went into the log, and a key that nobody knew then and that the cut went through has left
+  a part of itself there, which no later look finds. A placeholder of a server on this computer ("ollama") is left in what
   was said, as in a mixed turn (record 0015).
 
 This is no tuning, which rule 1 of the brief leaves to the benchmark: each repairs a request that fails today or that
@@ -544,7 +548,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   words but for a 401.
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
-  7 of its characters can show when something interrupts it or the answer ends there. Keys under 8
+  7 of its characters can show when something interrupts it or the answer ends there. What was logged before a
+  key was set up keeps it in the log, and requests leave it out ("A history that every provider takes"). Keys under 8
   characters and encoded copies are not caught, and background logs on disk hold raw output. What
   keeps keys out of a tool's reach is upstream: no key in the shell's environment, and the file tools
   refuse the state directory.

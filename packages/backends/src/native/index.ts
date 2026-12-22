@@ -13,6 +13,7 @@ import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
 import {
   buildNativeModel,
+  configuredKeys,
   loadProvidersConfig,
   type NativeModel,
   type ProvidersConfig,
@@ -147,9 +148,8 @@ export class NativeBackend implements SessionBackend {
       throw new Error(`"${backend}" is not a native backend id`);
     }
     const { env = process.env } = this.options;
-    const { model, settings, oneCallEach, baseURL, secrets } = buildNativeModel(spec, config, env, this.options);
-    this.secrets.add(secrets);
-    this.keys.add(secretKeys(config, env));
+    const { model, settings, oneCallEach, baseURL } = buildNativeModel(spec, config, env, this.options);
+    this.learnKeys(config);
     return {
       model: this.options.model ?? model,
       settings,
@@ -159,6 +159,12 @@ export class NativeBackend implements SessionBackend {
         return this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500);
       },
     };
+  }
+
+  private learnKeys(config: ProvidersConfig): void {
+    const { env = process.env } = this.options;
+    this.secrets.add(configuredKeys(config, env));
+    this.keys.add(secretKeys(config, env));
   }
 
   /**
@@ -182,6 +188,11 @@ export class NativeBackend implements SessionBackend {
   async prompt(): Promise<PromptResponse> {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
+    }
+    try {
+      this.learnKeys(loadProvidersConfig(this.options.env ?? process.env)); // One may be new since the last turn.
+    } catch (error) {
+      console.error(`monad native: ${(error as Error).message}; keys that are new in it are not known`);
     }
     try {
       this.turn = new Turn(this.agent);
