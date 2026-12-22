@@ -297,7 +297,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             #expect(rows.contains("-a\r") && rows.contains("+a"), "\(old.debugDescription)")
         }
         #expect(LineDiff(from: "a\r\nb", to: "a\r\nc").aboutLineEnds == nil)
-        #expect(LineDiff(from: nil, to: "a").aboutLineEnds == nil)
+        #expect(LineDiff(from: nil, to: "a\n").aboutLineEnds == nil)
         let accents = LineDiff(from: "caf\u{E9}", to: "cafe\u{301}")
         #expect((accents.added, accents.removed) == (1, 1))
     }
@@ -415,11 +415,11 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         for _ in 0..<4 { texts += texts.flatMap { text in ["a", "\r", "\n"].map { text + $0 } } }
         texts = Array(Set(texts.map { Array($0.utf8) })).map { String(decoding: $0, as: UTF8.self) }
         #expect(texts.count == 121)
-        for old in texts where !old.isEmpty {
+        for old in texts.map(Optional.some) + [nil] {
             let cards = texts.map { new in
                 let diff = LineDiff(from: old, to: new)
                 let rows = diff.hunks.flatMap(\.lines).map { "\($0.kind) \($0.new ?? $0.old ?? 0) \($0.shown(onCard: true))" }
-                return rows + (0...diff.hunks.count).map { diff.aboutLeftOut(before: $0) ?? "" } + [diff.aboutLineEnds ?? ""]
+                return rows + (0...diff.hunks.count).map { diff.aboutLeftOut(before: $0) ?? "" } + [diff.aboutOldText ?? "", diff.aboutLineEnds ?? ""]
             }
             #expect(Set(cards).count == texts.count, "\(old.debugDescription)")
         }
@@ -455,8 +455,15 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(words("a\nb", "a\r\nb\r\n") == "The last line now ends with a line break.")
         #expect(words("a\nb\n", "a\nc") == "The last line no longer ends with a line break.")
         // Of the others nothing is said: they are on the card.
-        for (old, new) in [("a\nb\n", "a\r\nb\r\n"), ("a\nb\nc\n", "a\nb\r\nd\n"), ("a\nb", "a\nc"), ("a\nb", ""), ("", "a"), (nil, "a\r\n")] {
+        for (old, new) in [("a\nb\n", "a\r\nb\r\n"), ("a\nb\nc\n", "a\nb\r\nd\n"), ("a\nb", "a\nc"), ("a\nb", ""), ("", "a\n"), (nil, "a\r\n"), (nil, "")] {
             #expect(words(old, new) == nil, "\(new.debugDescription)")
+        }
+        // What is added to a new file later goes on in its last line, or begins one of its own.
+        for old in [nil, ""] {
+            #expect(words(old, "a\nb") == "The last line does not end with a line break.")
+            #expect(words(old, "a\r") == "The last line does not end with a line break.")
+            #expect(LineDiff(from: old, to: "a\nb", onCard: false).aboutLineEnds == nil)
+            #expect(LineDiff(from: old, to: "a").aboutLeftOut(before: 1) == nil)
         }
     }
 

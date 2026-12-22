@@ -34,6 +34,8 @@ public struct LineDiff: Hashable, Sendable {
     private let isConverted: Bool
     /// True where the last line gets a line end, false where it loses it.
     private let lastEnd: Bool?
+    /// The last line of a new file has no line end, on a card. Apart from the one above: no line that is left out has a part in it.
+    private let isNewOneOpen: Bool
 
     /// Above this many lines that differ on both sides, they are shown as gone and new, without looking for what they share:
     /// that takes time with the square of them.
@@ -58,6 +60,7 @@ public struct LineDiff: Hashable, Sendable {
         // Where nothing was before or after, there was no last line either.
         let isEnded = [olds, news].compactMap { $0.last.map { $0.end != .none } }
         lastEnd = isEnded.count == 2 && isEnded[0] != isEnded[1] ? isEnded[1] : nil
+        isNewOneOpen = onCard && olds.isEmpty && news.last?.end == Source.End.none
         // Each line that is another one gets a number, once, and then only the numbers are compared: two lines can begin with
         // the same thousand letters.
         var numbers: [Source: Int] = [:]
@@ -123,6 +126,7 @@ public struct LineDiff: Hashable, Sendable {
     /// What no line shows, in words.
     public var aboutLineEnds: String? {
         if isConverted { return "The line ends change too." }
+        if isNewOneOpen { return "The last line does not end with a line break." }
         return lastEnd.map { $0 ? "The last line now ends with a line break." : "The last line no longer ends with a line break." }
     }
 
