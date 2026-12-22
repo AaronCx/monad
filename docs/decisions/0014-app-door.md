@@ -921,7 +921,8 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
   replaces a file is shown as the agent sends it, which for Claude is the new text without the old.
 - **Where a command runs.** `folder` is the session's folder. Claude's shell stays where its last `cd` left it, and its
   request does not say where that is, so `rm -rf ./*` can be about another folder than the one on the card. The
-  computer's own prompt says nothing of it either.
+  computer's own prompt says nothing of it either. The same goes for a session that was started through a link which
+  leads somewhere else since: its new cards name the new place, and Claude's process still stands in the old one.
 - **What is looked up on the disk, and when.** The changes and places of a call are; a path inside a command or among the
   arguments of an MCP tool is not. A yes is checked against the disk as it is given. Whoever can change the folder in the
   moment between that and the agent's write can still move the file; monad's own loop looks once more before it writes,

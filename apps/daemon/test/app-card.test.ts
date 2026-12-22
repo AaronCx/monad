@@ -230,6 +230,20 @@ describe("where the files of a call lead, which its paths do not say", () => {
     expect(card.title).toBe(`Write (${join("docs", "a")} -> ${join(root, "home", "a")})`);
   });
 
+  test("a folder that monad cannot place is said to be missing, for a command too", () => {
+    for (const lost of [join(root, "nowhere", "at", "all\0"), "app"]) {
+      const { card } = questionCard({ sessionId: "s", toolCall: { toolCallId: "c", name: "Bash", kind: "execute", title: "ls", rawInput: { command: "ls" } }, options: CHOICES } as RequestPermissionRequest, lost);
+      expect(card.missing).toBe("where its folder is");
+    }
+  });
+
+  test.skipIf(process.platform !== "darwin")("a folder and a file that spell one accent in two ways are no link", () => {
+    const [composed, decomposed] = ["Caf\u00e9", "Cafe\u0301"];
+    mkdirSync(join(root, composed));
+    const { card } = questionCard({ sessionId: "s", toolCall: write(join(root, decomposed, "x"), { title: "Write x" }), options: CHOICES } as unknown as RequestPermissionRequest, join(root, composed));
+    expect([card.title, card.missing]).toEqual(["Write x", undefined]);
+  });
+
   test("an argument with '..' is on the card, because a link leads it past where its letters say", () => {
     const path = join(folder, "a.txt");
     const { title } = at(write(path, { rawInput: { file_path: "docs/../a.txt", content: "b" } }));

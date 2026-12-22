@@ -174,7 +174,7 @@ function whereFilesLead(files: string[], tool: string | undefined, folder: strin
       continue;
     }
     const real = pathWithin(root, place);
-    if (![folder, root].some((base) => spelling(pathWithin(base, file)) === spelling(real))) {
+    if (![folder, root].some((base) => pathWithin(spelling(base), spelling(file)) === spelling(real))) {
       led.push([pathWithin(folder, file), real]);
     }
   }
@@ -287,6 +287,10 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
   const files = [...changes.map(({ path }) => path), ...paths, ...named].filter((path) => !isBlank(path));
   const places = whereFilesLead(files, tool, folder);
   const { led, unknown } = places;
+  if (places.root === undefined) {
+    // Nor could monad tell that it leads somewhere else by the time of the yes, which is about a command as well.
+    missing.push("where its folder is");
+  }
   // To a read, and to a search, whose place can be a pattern, it is only said where monad can tell.
   const changed = new Set(changes.map(({ path }) => path));
   const unsure = alters ? unknown : unknown.filter((path) => changed.has(path));

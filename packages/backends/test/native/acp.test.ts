@@ -258,6 +258,20 @@ describe("calls that do not run", () => {
     }
   });
 
+  test.skipIf(process.platform === "win32")("a folder that containment cannot place is told apart by what it is on the disk", async () => {
+    const { ctx: made, cwd, outside } = makeSession();
+    const odd = join(cwd, "back\\slash");
+    mkdirSync(odd);
+    const { outlet } = record(async () => {
+      renameSync(odd, `${odd}-moved`);
+      symlinkSync(outside, odd);
+      return selected("allow-once");
+    });
+    const outcome = await outlet.call(tool("shell"), { command: "echo x > a.txt" }, { ...made, cwd: odd }, NEVER);
+    expect(outcome.ok).toBe(false);
+    expect(existsSync(join(outside, "a.txt"))).toBe(false);
+  });
+
   test("a path that leads elsewhere by the time it is approved", async () => {
     const { ctx, cwd, outside } = makeSession();
     mkdirSync(join(cwd, "dir"));

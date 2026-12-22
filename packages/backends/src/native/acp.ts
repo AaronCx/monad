@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk";
 import { type BackendHooks, resolvePhysicalPath } from "@aaroncx/engine";
@@ -11,6 +12,12 @@ const OPTIONS: PermissionOption[] = [
 ];
 
 export const TURN_ENDED = "The turn ended before this call ran.";
+
+/** Where a folder is, to see whether it is still the same: its real path, and what it is on the disk where that has none. */
+function placeOf(folder: string): string {
+  const { dev, ino } = statSync(folder, { bigint: true, throwIfNoEntry: false }) ?? {};
+  return `${resolvePhysicalPath(folder)} ${dev}:${ino}`;
+}
 
 /** A finished call as it was logged. The history is built from this, so it always equals a rebuild. */
 export interface CallOutcome extends ToolResult {
@@ -130,7 +137,7 @@ export class AcpOutlet {
     if (view.refuse !== undefined) {
       return this.reject(toolCallId, view.refuse, input, view.title);
     }
-    const folder = resolvePhysicalPath(ctx.cwd);
+    const folder = placeOf(ctx.cwd);
     const title = this.secrets.scrub(view.title);
     const shown = { toolCallId, title, rawInput: input, ...(view.locations && { locations: view.locations }) };
     this.send({ sessionUpdate: "tool_call_update", ...shown });
@@ -141,7 +148,7 @@ export class AcpOutlet {
       return this.finish(toolCallId, { ok: false, text: denied }, input);
     }
     // The title says where a file is from the session's folder on, so the folder itself is looked at too.
-    if (tool.view(input, ctx).title !== view.title || resolvePhysicalPath(ctx.cwd) !== folder) {
+    if (tool.view(input, ctx).title !== view.title || placeOf(ctx.cwd) !== folder) {
       const text = "What this call would touch changed while it waited for permission; it did not run.";
       return this.finish(toolCallId, { ok: false, text }, input);
     }
