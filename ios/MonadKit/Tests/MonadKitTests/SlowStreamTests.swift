@@ -80,6 +80,14 @@ import Testing
         }
     }
 
+    /// Said on the stream and heard.
+    private func say(_ events: some Sequence<LogEvent>) async throws {
+        for event in events {
+            await line.send("id: \(event.seq)\nevent: event\ndata: \(String(decoding: try JSONEncoder().encode(event), as: UTF8.self))\n\n")
+        }
+        try await eventually("heard") { await line.isHeard }
+    }
+
     private func opens(_ ids: String...) async throws {
         try await eventually("streams after \(ids)") { await line.opened == ids }
     }
@@ -294,6 +302,32 @@ import Testing
         try await eventually("all of it") { await screen(seen.items) == build(log) }
         #expect(await line.opened == ["4", "6"])
         try await leave(feed, seen)
+    }
+
+    /// The same on a disk that takes nothing, where most of the copy was only in memory. The part on disk is no place to go on from: the
+    /// stream is past it, and what is between the two would never come.
+    @Test func aCopyThatGoesOnAFullDiskLeavesNoHole() async throws {
+        let use = update(5, ["sessionUpdate": "usage_update", "used": 1, "size": 1000])
+        let log = [asks(1, "go"), says(2, "One.", "m0"), calls(3, "t"), says(4, "The "), use, says(6, "wheel "), says(7, "lands."), asks(8, "more"), says(9, "Yes.", "m2")]
+        await store.begin("s", with: EventPage(events: Array(log[..<2]), isFirst: true))
+        try await store.refuse()
+        let (feed, seen) = await feed()
+        try await opens("2")
+        try await say(log[2..<6])
+        var joined = says(7, "wheel lands.")
+        joined.firstSeq = 6
+        // The whole log is one page.
+        await machine.write(EventPage(events: log[..<5] + [joined, log[7]], isFirst: true))
+        try await eventually("taken in") { try await store.place(of: "s")?.cursor == 6 }
+        try await isTooSlow()
+        try await opens("2", "8")
+        try await store.refuse(false)
+        try await say(log[8...])
+        try await eventually("all of it") { await screen(seen.items) == build(log) }
+        #expect(try await store.rows(of: "s") == build(log))
+        #expect(await machine.asked == [nil, nil])
+        try await leave(feed, seen)
+        #expect(try await store.rows(of: "s") == build(log))
     }
 
     /// While the phone is locked no page can be asked for, and that is no loss. The same at the beginning, where there is nothing yet.

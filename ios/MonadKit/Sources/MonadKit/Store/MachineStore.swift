@@ -42,6 +42,9 @@ public actor MachineStore {
     private var db: SQLite
     private let file: URL?
     private var open: [String: Open] = [:]
+    /// Conversations whose copy went, until a new one is on disk. The old one can still be there, because the disk takes no change while it
+    /// is full. It ends before what the screen had, so whoever went on from it would miss what is between.
+    private var dropped: Set<String> = []
     /// How often the file was made anew.
     private var restarts = 0
     /// How many screens have a conversation open.
@@ -185,7 +188,7 @@ public actor MachineStore {
         }
         guard restarts == before else { throw Missing() }
         if now.builder.isUnclear {
-            try drop(session)
+            drop(session)
             throw Missing()
         }
         defer { open[session] = now }
@@ -219,6 +222,7 @@ public actor MachineStore {
             }
         }
         (open[session]!.unsaved, open[session]!.gone, open[session]!.isAnew) = ([:], [], false)
+        dropped.remove(session)
     }
 
     /// Puts a page before what is here. Where a page ends, a call or a plan can be in two halves, or have its end several
@@ -437,6 +441,10 @@ public actor MachineStore {
         let pages = try db.query("PRAGMA page_count") { $0.integer(0) }.first ?? 0
         _ = try db.query("PRAGMA max_page_count = \(isFull ? pages : 1 << 30)") { $0.integer(0) }
     }
+
+    /// For tests: a disk that takes nothing, not even that something goes. One without any room is like that, because SQLite writes a
+    /// change beside the database first.
+    func refuse(_ refuses: Bool = true) throws { try db.script("PRAGMA query_only = \(refuses ? "ON" : "OFF")") }
     #endif
 
     // MARK: Rows
@@ -452,7 +460,8 @@ public actor MachineStore {
     }
 
     private func stored(_ session: String) throws -> Place? {
-        try onAnyDisk {
+        if dropped.contains(session) { return nil }
+        return try onAnyDisk {
             try $0.query("SELECT cursor, has_start FROM sessions WHERE id = ?", .text(session)) {
                 $0.isNull(0) ? nil : Place(cursor: $0.integer(0), hasStart: $0.integer(1) == 1)
             }.first ?? nil
@@ -493,7 +502,7 @@ public actor MachineStore {
         try? save(session: session)
         let now = open[session]
         var found = Self.byPosition((now?.unsaved ?? [:]).values.filter { isIn($0.position) })
-        if now?.isAnew != true {
+        if now?.isAnew != true, !dropped.contains(session) {
             let gone = now?.gone ?? []
             let some = Int64(limit.addingReportingOverflow(gone.count).overflow ? .max : limit + gone.count)
             let stored = try read(session, "SELECT body FROM rows WHERE session = ?1 AND \(part) LIMIT ?3", .integer(border), .integer(some))
@@ -539,14 +548,16 @@ public actor MachineStore {
             return try JSONDecoder().decode(type, from: data)
         } catch {
             restarts += 1
-            try drop(session)
+            drop(session)
             throw Missing()
         }
     }
 
-    private func drop(_ session: String) throws {
+    /// Whether the disk takes it or not, nobody finds this copy again.
+    private func drop(_ session: String) {
         open[session] = nil
-        try onAnyDisk { db in
+        dropped.insert(session)
+        try? onAnyDisk { db in
             try db.transaction {
                 try db.run("DELETE FROM rows WHERE session = ?", .text(session))
                 try db.run("UPDATE sessions SET cursor = NULL, has_start = 0, state = NULL WHERE id = ?", .text(session))

@@ -265,6 +265,47 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try await store.rows(of: "s", limit: 1000).map(\.position) == Array(1...400))
     }
 
+    /// A copy that is good for nothing any more goes, also when the disk does not even let go of it. What is there is older than what was on
+    /// the screen, so it does not come back, and the new copy takes its place as soon as there is room.
+    @Test(arguments: [true, false]) func aCopyGoesAlsoWhenTheDiskKeepsIt(isUnclear: Bool) async throws {
+        let file = temporaryFile()
+        let store = try MachineStore(file: file)
+        let use = update(5, ["sessionUpdate": "usage_update", "used": 1, "size": 2])
+        let events = [asks(1, "go"), says(2, "One."), calls(3, "t"), says(4, "The "), use, says(6, "wheel "), says(7, "lands.")]
+        for session in ["s", "other"] { await store.begin(session, with: EventPage(events: Array(events[..<2]), isFirst: true)) }
+        if !isUnclear {
+            try await store.release("s")
+            try await store.spoil("s")
+        }
+        try await store.refuse()
+        if isUnclear { try await store.apply(Array(events[2..<6]), to: "s") }
+        var joined = says(7, "wheel lands.")
+        joined.firstSeq = 6
+        await #expect(throws: MachineStore.Missing()) { try await store.apply([joined], to: "s") }
+        func isGone() async throws {
+            #expect(try await store.place(of: "s") == nil)
+            #expect(try await store.rows(of: "s").isEmpty)
+            await #expect(throws: MachineStore.Missing()) { try await store.apply([says(8, "x")], to: "s") }
+            await #expect(throws: MachineStore.Missing()) { try await store.context(of: "s") }
+        }
+        try await isGone()
+        #expect(try await store.rows(of: "other") == build(Array(events[..<2])))
+        // The new one is in memory, and goes with whoever leaves it.
+        await store.begin("s", with: EventPage(events: events, isFirst: true))
+        #expect(try await store.rows(of: "s") == build(events))
+        #expect(try await store.place(of: "s")?.cursor == 7)
+        try? await store.release("s")
+        try await isGone()
+        try await store.refuse(false)
+        try await isGone()
+        // With room again it is on disk, and is read from there.
+        await store.begin("s", with: EventPage(events: events, isFirst: true))
+        try await store.release("s")
+        #expect(try await store.rows(of: "s") == build(events))
+        await store.close()
+        #expect(try await MachineStore(file: file).rows(of: "s") == build(events))
+    }
+
     @Test func forgettingAMachineLeavesNothing() async throws {
         let file = temporaryFile()
         var store: MachineStore? = try MachineStore(file: file)
