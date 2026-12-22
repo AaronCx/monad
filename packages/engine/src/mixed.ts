@@ -267,8 +267,8 @@ export class MixedSessions {
     // The phone takes no larger answer: the page ends before the event with which it would be one.
     const room = ANSWER_MAX_BYTES - Buffer.byteLength(JSON.stringify({ session, events: [], nextAfter: Number.MAX_SAFE_INTEGER }));
     let held = 0;
-    const events: Omit<LoggedEvent, "size">[] = [];
-    for (const { size: _size, ...row } of page.slice(0, EVENT_PAGE)) {
+    const events: LoggedEvent[] = [];
+    for (const row of page.slice(0, EVENT_PAGE)) {
       const { event, bytes } = fitEvent(row.kind === "session_created" ? { ...row, payload: { id } } : row, room);
       held += bytes;
       if (held > room) break;
