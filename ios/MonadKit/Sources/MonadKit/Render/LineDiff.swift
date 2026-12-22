@@ -42,13 +42,14 @@ public struct LineDiff: Hashable, Sendable {
     static let limit = 1500
 
     public init(_ change: FileChange, onCard: Bool = true) {
-        self.init(from: change.old, to: change.new, skipped: change.skipped ?? 0, onCard: onCard)
+        self.init(from: change.old, to: change.new, skipped: change.skipped ?? 0, onCard: onCard, isWhole: change.whole == .bool(true))
     }
 
     /// `skipped`: how many lines of the file are before both texts.
     /// `onCard`: a line that only gets or loses its carriage return is a changed one, also where all do. An agent chooses how
     /// much of a file it sends, so all can be two. In a conversation nothing is allowed, and there a sentence says it.
-    public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0, onCard: Bool = true) {
+    /// `isWhole`: the computer says that both texts are whole lines of the file.
+    public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0, onCard: Bool = true, isWhole: Bool = false) {
         isOldKnown = old != nil
         let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
         // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
@@ -78,13 +79,13 @@ public struct LineDiff: Hashable, Sendable {
         var after = numbered(news)
         // The next line of the file joins this one, or the rest of its own line leaves it. So it is another one, also with the
         // same text, and no line that is left out.
-        if onCard, lastEnd != nil { after[after.count - 1].number = -1 }
+        if onCard, !isWhole, lastEnd != nil { after[after.count - 1].number = -1 }
         var start = 0
         while start < before.count, start < after.count, before[start].number == after[start].number { start += 1 }
         var end = 0
         while end < before.count - start, end < after.count - start, before[before.count - 1 - end].number == after[after.count - 1 - end].number { end += 1 }
         // Where the first line is the same and both texts end with a line end, nothing around the change is touched.
-        isPart = !olds.isEmpty && (start == 0 || [olds, news].contains { $0.last.map { $0.end == .none } ?? true })
+        isPart = !isWhole && !olds.isEmpty && (start == 0 || [olds, news].contains { $0.last.map { $0.end == .none } ?? true })
         let gone = Array(before[start..<(before.count - end)])
         let come = Array(after[start..<(after.count - end)])
 

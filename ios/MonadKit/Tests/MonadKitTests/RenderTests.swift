@@ -403,6 +403,28 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(LineDiff(from: "a\n", to: "a", onCard: false).hunks.isEmpty)
     }
 
+    /// monadd read the file, and the change has all of each line that it touches: also the next one, where that moves up. A last
+    /// line that ends otherwise is then the last one of the file.
+    @Test func aChangeOfWholeLinesIsNoPartOfLongerOnes() throws {
+        func diff(_ change: String) throws -> LineDiff {
+            let card = try QuestionCard(reading: #"{"title":"Edit a","kind":"edit","folder":"/w","changes":[{"path":"a",\#(change)}],"choices":[]}"#)
+            #expect(card.isWhole)
+            return LineDiff(try #require(card.changes?.first))
+        }
+        for change in [#""old":"rm -rf ./build\n","new":"rm -rf ~/work\n""#, #""old":"a\nb","new":"a\nc""#, #""old":"rm \\\nls\n","new":"rm ls\n""#, #""old":"a\n","new":"""#] {
+            #expect(try diff(change).aboutOldText?.hasPrefix(Self.part) == true)
+            #expect(try diff(change + #","whole":true"#).aboutOldText?.contains(Self.part) != true)
+        }
+        // Of a last line that gets its end or loses it only the text stays.
+        for (old, new, end) in [("a\nb", "a\nb\n", "The last line now ends with a line break."), ("a\nb\n", "a\nb", "The last line no longer ends with a line break.")] {
+            let diff = LineDiff(from: old, to: new, isWhole: true)
+            #expect(diff.hunks.isEmpty && diff.aboutLineEnds == end)
+            #expect(diff.aboutLeftOut(before: 0) == "2 lines are not shown, their text stays as it is.")
+        }
+        // Of a new file, or one that is replaced, it says nothing new.
+        #expect(try diff(#""new":"a","whole":true"#).aboutOldText == diff(#""new":"a""#).aboutOldText)
+    }
+
     private func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
 
     /// After a backslash, or after the last word of a heredoc, it decides what a script does.
@@ -453,7 +475,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     }
 
     /// Two changes of one text that are not the same never look the same on a card.
-    @Test func aCardSaysWhichChangeItIs() {
+    @Test(arguments: [false, true]) func aCardSaysWhichChangeItIs(isWhole: Bool) {
         var texts = [""]
         for _ in 0..<4 { texts += texts.flatMap { text in ["a", "\r", "\n"].map { text + $0 } } }
         texts = Array(Set(texts.map { Array($0.utf8) })).map { String(decoding: $0, as: UTF8.self) }
@@ -461,7 +483,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         var seen: [[String]: String] = [:]
         for old in texts.map(Optional.some) + [nil] {
             let cards = texts.map { new in
-                let diff = LineDiff(from: old, to: new)
+                let diff = LineDiff(from: old, to: new, isWhole: isWhole)
                 let rows = diff.hunks.flatMap(\.lines).map { "\($0.kind) \($0.new ?? $0.old ?? 0) \(Exact.pieces($0.text))" }
                 let leftOut = (0...diff.hunks.count).map { diff.aboutLeftOut(before: $0) ?? "" }
                 let card = rows + leftOut + [diff.aboutOldText ?? "", diff.aboutLineEnds ?? ""]

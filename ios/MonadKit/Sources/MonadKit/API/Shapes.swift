@@ -347,7 +347,7 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         let choiceKinds: Set<Choice.Kind> = [.allowOnce, .allowAlways, .rejectOnce, .rejectAlways]
         return has(card, only: Set(CodingKeys.allCases.map(\.rawValue)))
             && ["kind", "command", "changes", "paths"].allSatisfy { card[$0] != .null }
-            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new"]) }
+            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new", "whole"]) && [nil, .bool(true)].contains($0["whole"]) }
             && (card["choices"]?.array ?? []).allSatisfy { has($0, only: ["id", "name", "kind"]) }
             && choices.allSatisfy { choiceKinds.contains($0.kind) }
     }
