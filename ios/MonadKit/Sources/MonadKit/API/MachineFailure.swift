@@ -20,12 +20,18 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// monadd's word for a signature that does not hold. Nearly always its number was used, or is older than a minute.
     static let signatureInvalid = "signature_invalid"
 
-    /// Trying again gives the same answer.
+    /// Refusals that are about one request or one moment: another try gets another number, or comes when it is over.
+    private static let passing: Set<String> = [
+        "door_changed", "clock_differs", "request_repeated", "nonce_refused", signatureInvalid, "login_refused", "request_timeout",
+        "too_many_requests", "too_many_streams", "too_many_cancels", "too_many_failures", "mixed_preview_limit",
+    ]
+
+    /// Trying again gives the same answer. The code says so and not the status, which several codes share. From 500 on it is a
+    /// fault on the computer, whatever its code, and the next try can be a good one.
     public var isFinal: Bool {
         switch self {
         case .unpaired: true
-        case .refused(_, Self.signatureInvalid, _): false
-        case .refused(let status, _, _): (400..<500).contains(status) && status != 408 && status != 429
+        case .refused(let status, let code, _): status < 500 && !Self.passing.contains(code) && !Self.isWordless(code)
         case .unreachable, .unreadable, .notConfirmed: false
         }
     }
@@ -42,7 +48,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
     }
 
     /// Not one of monadd's codes. It gives one with every refusal, so an answer without one is of somebody else at its address,
-    /// who cannot know what the computer did.
+    /// who cannot know what the computer did or will say.
     private static func isWordless(_ code: String) -> Bool { code.hasPrefix(wordless) }
     private static let wordless = "http_"
 

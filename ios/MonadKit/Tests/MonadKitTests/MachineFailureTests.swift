@@ -33,4 +33,35 @@ import Testing
         #expect(Self.refusal(status, page).mayHaveRun)
         #expect(Self.refusal(status, Self.word("not_found")).mayHaveRun == (status >= 500))
     }
+
+    /// What monadd says of a request that gets the same answer each time. The last one is of a later monadd.
+    private static let forGood = [
+        "not_found", "host_refused", "browser_refused", "funnel_refused", "body_too_large", "invalid_request", "pairing_invalid", "pairing_used",
+        "pairing_expired", "pairing_failed", "software_key_refused", "seal_refused", "signature_required", "not_writable", "session_closed", "queue_full",
+        "prompt_id_reused", "not_queued", "project_unavailable", "backend_unavailable", "model_unavailable", "effort_unavailable", "mode_refused",
+        "question_gone", "card_changed", "choice_unknown", "always_refused", "needs_computer", "mixed_busy", "a_new_one",
+    ]
+    /// And what is over after a while, or with another number, door or login.
+    private static let forNow = [
+        "door_changed", "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "request_timeout",
+        "too_many_requests", "too_many_streams", "too_many_cancels", "too_many_failures", "mixed_preview_limit",
+    ]
+
+    /// Several codes share a status, and some of them are final and some are not. From 500 on it is a fault, whatever its code.
+    @Test(arguments: [0, 400, 401, 403, 404, 408, 409, 410, 413, 421, 429, 500, 502, 503]) func whatIsFinalGoesByTheCode(status: Int) {
+        for code in Self.forGood { #expect(Self.refused(status, code).isFinal == (status < 500), "\(code)") }
+        for code in Self.forNow { #expect(!Self.refused(status, code).isFinal, "\(code)") }
+    }
+
+    @Test(arguments: [
+        (MachineFailure.unpaired, true), (.unreachable("x"), false), (.noMonadd, false), (.unreadable("x"), false), (.notConfirmed("x"), false),
+    ])
+    func whatIsFinalWithoutACode(failure: MachineFailure, isFinal: Bool) {
+        #expect(failure.isFinal == isFinal)
+    }
+
+    /// The computer can be back at its address at any moment.
+    @Test(arguments: [302, 401, 403, 404, 408, 413, 429, 500, 502], ["", "<html>", "{}"]) func aPageOfSomebodyElseIsNeverFinal(status: Int, page: String) {
+        #expect(!Self.refusal(status, page).isFinal)
+    }
 }

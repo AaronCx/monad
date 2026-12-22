@@ -217,6 +217,7 @@ struct MachineNotice: View {
     private func what(_ failure: MachineFailure) -> String {
         switch failure {
         case .noMonadd: "does not answer"
+        case .refused(_, "login_refused", _): "refused the connection"
         case .refused where failure.isFinal: "refused the connection"
         default: "cannot be reached"
         }

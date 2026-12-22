@@ -78,6 +78,8 @@ public final class ConversationModel: Identifiable {
 
     public private(set) var items: [ConversationItem] = []
     public private(set) var link = Link.connecting
+    /// While it is lost: it goes on by itself, but not before somebody signs in to Tailscale, so it has to be said.
+    public private(set) var isLoginRefused = false
     /// Nothing is known yet, not even an old copy.
     public private(set) var isEmpty = true
     public private(set) var isAtStart = false
@@ -340,6 +342,7 @@ public final class ConversationModel: Identifiable {
         case .disconnected(let failure, _):
             queueRevision = UUID()
             link = .lost(Words.of(failure, machine.name))
+            isLoginRefused = if case .refused(_, "login_refused", _) = failure { true } else { false }
         case .ended(let failure): link = .ended(Words.of(failure, machine.name))
         }
     }

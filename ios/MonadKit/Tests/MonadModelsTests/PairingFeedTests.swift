@@ -656,7 +656,9 @@ actor Between: Transport {
         await app.end()
     }
 
-    private static let refusal = Between.Reply.says(403, Between.refusal("login_refused"))
+    /// The computer has another address now than the one that this phone asks.
+    private static let refusal = Between.Reply.says(421, Between.refusal("host_refused"))
+    private static let refused = MachineFailure.refused(status: 421, code: "host_refused", message: "Fixture")
     private func isOff(_ machine: MachineModel) -> Bool { if case .off = machine.reach { true } else { false } }
 
     /// A refusal for good ends the stream, but whatever caused it can be put right on the computer.
@@ -701,7 +703,7 @@ actor Between: Transport {
             await talk.close()
             await talk.open()
         }
-        let words = Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")
+        let words = Words.of(Self.refused, "Studio")
         try await eventually("refused") { talk.link == .ended(words) && (theComputerToo ? isOff(machine) : machine.reach == .online) }
         // What is older can still be read meanwhile.
         let first = try #require(talk.items.first?.id)
@@ -732,7 +734,7 @@ actor Between: Transport {
         let events = "GET /sessions/\(session)/events"
         for _ in 0..<100 { await between.next(events, Self.refusal) }
         await studio.hangUp()
-        let refused = ConversationModel.Link.ended(Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio"))
+        let refused = ConversationModel.Link.ended(Words.of(Self.refused, "Studio"))
         try await eventually("refused") { talk.link == refused }
         let rows = talk.items.map(\.id)
         #expect(rows.count == 300 && !talk.isAtStart && !talk.isAtEnd)

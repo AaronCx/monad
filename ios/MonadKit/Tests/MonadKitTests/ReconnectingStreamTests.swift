@@ -149,8 +149,8 @@ actor Line {
         #expect(await line.opened.count == 1)
     }
 
-    @Test(arguments: [429, 500, 503]) func goesOnWhenTheMachineIsBusyOrBroken(status: Int) async throws {
-        await line.refuse(with: .refused(status: status, code: "x", message: ""))
+    @Test(arguments: [(429, "too_many_streams"), (500, "x"), (503, "x")]) func goesOnWhenTheMachineIsBusyOrBroken(status: Int, code: String) async throws {
+        await line.refuse(with: .refused(status: status, code: code, message: ""))
         let (stream, seen) = await stream()
         try await eventually("a loss") { await seen.items.count == 1 }
         try await eventually("a pause") { clock.sleeping > 0 }

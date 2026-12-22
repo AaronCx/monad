@@ -183,14 +183,14 @@ struct ChatScreen: View {
     /// Only when something is wrong, and what was there stays readable.
     @ViewBuilder private var connection: some View {
         switch talk.link {
-        case .lost where !talk.items.isEmpty:
+        case .lost where !talk.items.isEmpty && !talk.isLoginRefused:
             HStack(spacing: Look.Gap.small) {
                 ProgressView().controlSize(.mini)
                 Text("Not connected. It goes on by itself.")
             }
             .font(.caption).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.medium).padding(.vertical, 6)
             .background(Look.raised, in: .capsule).overlay { Capsule().strokeBorder(Look.line) }.padding(.top, Look.Gap.small)
-        case .ended(let why) where !talk.items.isEmpty:
+        case .lost(let why) where !talk.items.isEmpty, .ended(let why) where !talk.items.isEmpty:
             Text(why).font(.caption).foregroundStyle(Look.ink).padding(Look.Gap.medium).card().padding(Look.Gap.small)
         default: EmptyView()
         }
