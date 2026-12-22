@@ -32,7 +32,7 @@ import {
   streamProofText,
   TIME_HEADER,
 } from "@aaroncx/protocol";
-import { ANSWER_STALLED_MS, errorBody, LAST_READ_MS, LINGER_BYTES, LINGER_MS, PROVEN_BODY_TIMEOUT_MS, readBody } from "../src/app/http.ts";
+import { ANSWER_STALLED_MS, errorBody, LAST_READ_MS, LINGER_BYTES, LINGER_MS, PIECE_BYTES, PROVEN_BODY_TIMEOUT_MS, readBody } from "../src/app/http.ts";
 import { PAIRING_KEPT_MS, PAIRING_LIFE_MS } from "../src/app/pairing.ts";
 import { type Claim, claimFits, DRAINS_PER_SENDER, newNumber, OpenDoor, openRequestBody, readClaim } from "../src/app/proof.ts";
 import { type Proven, Reply } from "../src/app/reply.ts";
@@ -242,7 +242,7 @@ test("the times and sizes are those that decision record 0014 names", () => {
   expect({ PAIRING_LIFE_MS, PAIRING_KEPT_MS }).toEqual({ PAIRING_LIFE_MS: 300_000, PAIRING_KEPT_MS: 60_000 });
   expect({ APP_REQUEST_TIMEOUT_MS, PROVEN_BODY_TIMEOUT_MS }).toEqual({ APP_REQUEST_TIMEOUT_MS: 10_000, PROVEN_BODY_TIMEOUT_MS: 30_000 });
   expect({ LINGER_MS, LINGER_BYTES }).toEqual({ LINGER_MS: 500, LINGER_BYTES: 262_144 });
-  expect({ LAST_READ_MS, ANSWER_STALLED_MS }).toEqual({ LAST_READ_MS: 5_000, ANSWER_STALLED_MS: 315_000 });
+  expect({ LAST_READ_MS, ANSWER_STALLED_MS, PIECE_BYTES }).toEqual({ LAST_READ_MS: 5_000, ANSWER_STALLED_MS: 315_000, PIECE_BYTES: 65_536 });
 });
 
 describe("the claim of a request", () => {
@@ -565,6 +565,28 @@ describe("a reply to a request whose proof fits", () => {
       expect(await (await ask(slow, "/app/v1/small"))()).toBe(1);
       await until(() => told === 5);
     }
+  }, 60_000);
+
+  test("goes to its connection a piece at a time, and the next one only when nothing of the last one waits", async () => {
+    // Windows takes a write of any size whole, for a phone that reads nothing too. No other system shows what that does.
+    const writes: Array<{ size: number; behind: number }> = [];
+    const { port } = await listen((req, res) => {
+      const write = res.write.bind(res) as (bytes: Uint8Array) => boolean;
+      res.write = ((bytes: Uint8Array) => {
+        writes.push({ size: bytes.length, behind: res.writableLength });
+        return write(bytes);
+      }) as typeof res.write;
+      new Reply(req, res, prove(phone, door, req)).json(200, "x".repeat(16 * MIB));
+    });
+    const wire = await Wire.open(port);
+    const made = phone.request("GET", "/app/v1/large");
+    await wire.send(headOf(made, 0));
+    const answer = await wire.answer();
+    expect(opened(made, answer, door.id).json.length).toBe(16 * MIB);
+    expect(Math.max(...writes.map(({ size }) => size))).toBe(PIECE_BYTES);
+    expect(writes.filter(({ behind }) => behind > 0)).toEqual([]);
+    // The rest goes with the end: nobody has an answer whole before that.
+    expect(answer.body.length - writes.reduce((sum, { size }) => sum + size, 0)).toBe(1024);
   }, 60_000);
 
   test("does not wait for ever for a phone that takes nothing of it", async () => {

@@ -178,8 +178,16 @@ export interface MadeAnswer {
   body: Uint8Array;
 }
 
-/** So much of an answer is left for its end when the connection does not take all of it at once. */
+/** So much of an answer is left for its end (endWhenTaken). */
 const LAST_PIECE_BYTES = 1024;
+
+/**
+ * No more goes to a connection in one write, and the next one only when it took that (a stream: when it has room again).
+ * Windows takes a write of any size whole while its buffer has room for the first byte (measured: 32 MiB for a peer that
+ * reads nothing). Nothing says then that the phone does not read, and the kernel keeps all of it, also when the
+ * connection is closed.
+ */
+export const PIECE_BYTES = 64 * 1024;
 
 /**
  * How long an answer may wait for a phone that takes nothing of it. A stream waits as long for one while a large event is
@@ -198,28 +206,35 @@ export function sendMade(
   stalledMs = ANSWER_STALLED_MS,
 ): void {
   res.writeHead(status, { ...APP_HEADERS, ...headers });
-  const first = body.subarray(0, -LAST_PIECE_BYTES);
-  const last = body.subarray(first.length);
-  if (first.length === 0 || res.write(first)) {
-    endAnswer(res, last);
-  } else {
-    // A copy: the connection has its own of the rest, and the whole answer must not be kept for its last piece.
-    endWhenTaken(req, res, Buffer.from(last), stalledMs);
-  }
+  endWhenTaken(req, res, body, stalledMs);
 }
 
 /**
- * Ends an answer once the connection took all that it was given of it. Bun calls an answer finished as soon as it is
- * ended, also when the phone has read nothing of 20 MiB, and then nothing says any more that it waits (measured on 1.3.10
- * and 1.3.14): a revocation would not find it. `last` goes out with the end, so that no phone has the answer whole before
- * that. Its next request on the connection would come too early, and Bun drops the connection then.
+ * Hands the rest of an answer to its connection, a piece at a time, and ends it once all was taken. Bun calls an answer
+ * finished as soon as it is ended, also when the phone has read nothing of 20 MiB, and then nothing says any more that it
+ * waits (measured on 1.3.10 and 1.3.14): a revocation would not find it. The last piece goes out with the end, so that no
+ * phone has the answer whole before that. Its next request on the connection would come too early, and Bun drops the
+ * connection then.
  */
-export function endWhenTaken(req: IncomingMessage, res: ServerResponse, last?: Uint8Array, stalledMs = ANSWER_STALLED_MS): void {
-  let left = res.writableLength;
-  let since = performance.now();
+export function endWhenTaken(req: IncomingMessage, res: ServerResponse, bytes?: Uint8Array, stalledMs = ANSWER_STALLED_MS): void {
+  let rest = bytes;
+  let left = Number.POSITIVE_INFINITY;
+  let since = 0;
+  let writing = false;
   const look = (): void => {
-    const now = res.writableLength;
-    if (now > 0 && !res.destroyed) {
+    // Bun says "drain" inside res.write too.
+    if (writing) {
+      return;
+    }
+    writing = true;
+    while (rest && rest.length > LAST_PIECE_BYTES && res.writableLength === 0 && !res.destroyed) {
+      const piece = rest.subarray(0, Math.min(PIECE_BYTES, rest.length - LAST_PIECE_BYTES));
+      rest = rest.subarray(piece.length);
+      res.write(piece);
+    }
+    writing = false;
+    if (res.writableLength > 0 && !res.destroyed) {
+      const now = res.writableLength + (rest?.length ?? 0);
       if (now !== left) {
         left = now;
         since = performance.now();
@@ -231,7 +246,7 @@ export function endWhenTaken(req: IncomingMessage, res: ServerResponse, last?: U
     clearInterval(timer);
     res.off("drain", look);
     if (!res.destroyed) {
-      endAnswer(res, last);
+      endAnswer(res, rest);
     }
   };
   // The timer too: when a phone leaves after its request's body was read, Bun says so nowhere (endAnswer).

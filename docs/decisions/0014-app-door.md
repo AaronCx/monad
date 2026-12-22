@@ -383,7 +383,8 @@ it is never asked a question, never the most recently active client, handed no h
 nothing it did not ask for. It is kept apart from the session's live entry, so it outlives a backend that ends
 and the session's close, whose `closed` event it gets. `attach` is as it was for ACP clients.
 
-**Back-pressure.** A stream hands at most 64 KiB at a time to its connection, and one event more however large;
+**Back-pressure.** A stream hands its connection the next event while at most 64 KiB wait there, and a larger event in
+pieces of 64 KiB, as every answer goes too;
 what comes meanwhile waits in monadd, in order. A backlog is handed over a frame at a time, when the connection
 has room, so it never piles up in monadd; events that come live while it is sent wait behind it. Between two
 batches of 200 the event loop turns, so a reader that takes everything at once does not hold monadd for a whole
@@ -1564,8 +1565,9 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
 - **A paired phone that asks for much and reads nothing.** monadd holds each answer until the phone took it, or took
   none of it for 5 minutes, and an answer can have 32 MiB. How many wait is not limited: that would be one more refusal
   for the phone to know. After `monad device revoke` its connections are closed after five seconds, and of what it was
-  sent it can still read only what the system's buffers had by then. It can open others, as anybody in the tailnet can:
-  they get refusals, and one that asked something stays open for as long as its other side likes.
+  sent it can still read only what the system's buffers had by then: about 1 MiB for a connection, and 2 on macOS after
+  the phone read fast. It can open others, as anybody in the tailnet can: they get refusals, and one that asked
+  something stays open for as long as its other side likes.
 - **A program that waits on all addresses.** While the door is open on 127.0.0.1 nobody else can listen there, but one
   that listens on `0.0.0.0` or `::` with the same port is allowed to, before or after monadd, and monadd does not see it
   (measured with Bun 1.3.10 and 1.3.14 on macOS). It gets nothing while the door is open and every connection from the
@@ -1848,11 +1850,16 @@ solve" there.
   event says so. So an answer that did not end destroys its response, which gives the "close" that the door waits for.
 - `drain` can come inside `res.write`, before that returns.
 - An answer is called finished as soon as `res.end` was called, also when the peer has read nothing of 20 MiB, and its
-  `writableLength` is 0 from then on. After `res.write` alone it says what waits. So an answer that is not taken at once
-  is written but for its last KiB, and that goes out with `res.end` when nothing waits any more (`sendMade`).
+  `writableLength` is 0 from then on. After `res.write` alone it says what waits. So an answer is written but for its
+  last KiB, and that goes out with `res.end` when nothing waits any more (`endWhenTaken`).
 - Behind an answer that is out nothing says that the other side went away: no event comes, and `destroyed` stays false.
   Only the socket's `remotePort` is undefined then, so `DeviceConnections` goes by that. A socket that is destroyed
   there is closed in order, and the other side can still read what the system's buffers had.
+- Windows takes a write of any size whole while its buffer has room: 32 MiB in one `res.write` were gone in 2 to 7 ms
+  for a peer that read nothing, `writableLength` was 0 and `drain` came at once. They are in the kernel's memory that
+  is never paged out, on monadd's account (8 such answers: 257 MiB), and destroying the socket frees nothing: they stay
+  until the peer reads them or goes, and it can still read them all. In pieces of 64 KiB, each written when nothing
+  waits, 450 to 640 KiB went out for a peer that read nothing, and 800 to 1,350 on macOS.
 - A request that comes on a connection before the answer to the one before it was ended closes that connection. So no
   phone may have an answer whole before `res.end`.
 - What is given to `res.end` goes out behind the answer to a `HEAD` too. So such an answer is made without a body.

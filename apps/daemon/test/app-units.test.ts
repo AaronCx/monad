@@ -9,7 +9,7 @@ import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { NONCE_HEADER, PROOF_ERRORS, type ProofErrorCode, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
-import { dropUnlessRead, endWhenTaken, errorBody } from "../src/app/http.ts";
+import { dropUnlessRead, endWhenTaken, errorBody, PIECE_BYTES } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { Reply } from "../src/app/reply.ts";
@@ -357,6 +357,16 @@ describe("an answer that its phone takes slowly", () => {
       }
       expect({ destroyed: res.destroyed, ended: res.writableEnded }).toEqual({ destroyed: false, ended: true });
 
+      // In pieces the connection holds as much at each look, but less is left.
+      const pieces = waiting();
+      endWhenTaken(pieces.req, pieces.out, Buffer.alloc(10 * PIECE_BYTES), 1000);
+      for (let sent = 0; sent <= 10; sent += 1) {
+        expect({ sent, written: pieces.res.written.length, destroyed: pieces.res.destroyed, ended: pieces.res.writableEnded }).toEqual({ sent, written: sent, destroyed: false, ended: false });
+        now += 900;
+        pieces.res.take(PIECE_BYTES);
+      }
+      expect({ destroyed: pieces.res.destroyed, ended: pieces.res.writableEnded }).toEqual({ destroyed: false, ended: true });
+
       const stalled = waiting();
       endWhenTaken(stalled.req, stalled.out, undefined, 1000);
       now += 1001;
@@ -467,12 +477,15 @@ class FakeResponse extends EventEmitter {
   writeHead(): this {
     return this;
   }
-  write(text: string): boolean {
-    this.written.push(text);
+  write(text: string | Uint8Array): boolean {
+    this.written.push(typeof text === "string" ? text : Buffer.from(text).toString("latin1"));
     this.writableLength += text.length;
     return true;
   }
-  end(): this {
+  end(text?: Uint8Array): this {
+    if (text) {
+      this.write(text);
+    }
     this.writableEnded = true;
     return this;
   }
@@ -591,6 +604,57 @@ describe("an event stream's back-pressure", () => {
     expect(stream.isEnded).toBe(false);
     stream.send(`4${"x".repeat(999)}`);
     expect({ ended: stream.isEnded, destroyed: res.destroyed }).toEqual({ ended: true, destroyed: true });
+
+    // So it is while the large one is on its way in pieces.
+    const pieces = eventStream({ limit: 1000 });
+    pieces.stream.send(`1${"x".repeat(3 * PIECE_BYTES)}`);
+    pieces.stream.send(`2${"y".repeat(899)}`);
+    pieces.stream.send(`3${"x".repeat(99)}`);
+    expect({ ended: pieces.stream.isEnded, sent: pieces.res.written.length }).toEqual({ ended: false, sent: 1 });
+    pieces.stream.send(`4${"x".repeat(999)}`);
+    expect({ ended: pieces.stream.isEnded, destroyed: pieces.res.destroyed }).toEqual({ ended: true, destroyed: true });
+  });
+
+  test("a large event goes a piece at a time, all of it before the next one, also when nothing says that some was taken", async () => {
+    // Windows takes a write of any size whole, so nothing would say there that the phone does not read.
+    const { res, stream } = eventStream({ limit: 1_000_000 });
+    const large = `1${"x".repeat(3 * PIECE_BYTES)}2`;
+    stream.send(large);
+    stream.send("3");
+    let room = false;
+    void stream.room().then(() => {
+      room = true;
+    });
+    const sizes = [PIECE_BYTES, PIECE_BYTES, PIECE_BYTES, 2, 1];
+    for (const count of [1, 2, 3]) {
+      await Bun.sleep(0);
+      expect({ sizes: res.written.map((text) => text.length), room }).toEqual({ sizes: sizes.slice(0, count), room: false });
+      // The first time the phone says it, and then the connection is only empty.
+      if (count === 1) {
+        res.take(PIECE_BYTES);
+      } else {
+        res.writableLength = 0;
+        await waitUntil(() => res.written.length > count, 20_000);
+      }
+    }
+    await waitUntil(() => room, 20_000);
+    expect(res.written.map((text) => text.length)).toEqual(sizes);
+    expect(res.written.join("")).toBe(`${large}3`);
+    stream.end();
+  }, 60_000);
+
+  test("a stream that ends in the middle of a large event sends the rest of it to a phone that reads, and nothing behind it", async () => {
+    const { res, stream } = eventStream({ limit: 1_000_000 });
+    const large = `1${"x".repeat(3 * PIECE_BYTES)}2`;
+    stream.send(large);
+    stream.send("3");
+    stream.end();
+    expect({ written: res.written.length, ended: res.writableEnded }).toEqual({ written: 1, ended: false });
+    while (!res.writableEnded) {
+      expect(res.writableLength).toBeGreaterThan(0);
+      res.take(PIECE_BYTES);
+    }
+    expect(res.written.join("")).toBe(large);
   });
 
   test("the first live event behind a backlog may be larger than the limit too", () => {
@@ -755,14 +819,14 @@ describe("an event stream's back-pressure", () => {
 
   test("waits 21 signs of life for a phone while a large event is on its way, and two again once the connection took all of it", async () => {
     // Counted in signs of life and not in time: whenever the timer fires, the count is the same.
-    const cutAfter = async (onSign?: (count: number, res: FakeResponse) => void, highWater = 100) => {
+    const cutAfter = async (onSign?: (count: number, res: FakeResponse) => void, highWater = 100, size = 1000) => {
       const { res, stream, signs } = eventStream({ keepaliveMs: 2, highWater, onSign });
       // As Bun counts it, with the frame of each chunk: 1,007 for the large event.
       res.write = (text: string) => {
         res.writableLength += text.length + text.length.toString(16).length + 4;
         return true;
       };
-      stream.send(`1${"x".repeat(999)}`);
+      stream.send(`1${"x".repeat(size - 1)}`);
       stream.send(`2${"y".repeat(49)}`);
       await waitUntil(() => res.destroyed, 20_000);
       expect(stream.isEnded).toBe(true);
@@ -776,6 +840,9 @@ describe("an event stream's back-pressure", () => {
     // All of it is gone. What waits now is small.
     expect(await cutAfter((count, res) => count === 15 && res.take(1007))).toBe(15 + 1);
     expect(await cutAfter(undefined, 1000)).toBe(1);
+    // One that goes in pieces is on its way from the first of them to the last.
+    expect(await cutAfter(undefined, 100, 3 * PIECE_BYTES)).toBe(20);
+    expect(await cutAfter((count, res) => count <= 2 && res.take(PIECE_BYTES + 9), 100, 3 * PIECE_BYTES)).toBe(2 + 20);
   });
 });
 

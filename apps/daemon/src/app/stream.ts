@@ -12,7 +12,7 @@ import {
   type StreamHello,
   type QueueNews,
 } from "@aaroncx/protocol";
-import { APP_HEADERS, dropAnswer, dropUnlessRead, endWhenTaken, wireJson } from "./http.ts";
+import { APP_HEADERS, dropAnswer, dropUnlessRead, endWhenTaken, PIECE_BYTES, wireJson } from "./http.ts";
 import type { Reply } from "./reply.ts";
 
 /** A sign of life every 15 seconds, for the phone to notice a dead stream; injectable for tests. */
@@ -69,15 +69,18 @@ export interface EventStreamDeps {
 
 /**
  * A text/event-stream to one phone, with back-pressure. At most STREAM_HIGH_WATER is handed to the connection
- * at a time (and one event more, however large); what comes meanwhile waits here, in order, and goes when the
+ * at a time (and PIECE_BYTES more, also of a larger event); what comes meanwhile waits here, in order, and goes when the
  * connection takes it. A phone for which more than STREAM_WAITING_LIMIT waits here, or which took nothing of
  * what waited for two signs of life (STALLED_SIGNS_LARGE while a large event is on its way), is cut off: it comes
  * back by number. monadd cannot see a phone go away (its connection ends at `tailscale serve` on this computer),
  * so a stream that takes nothing has to end this way.
  */
-/** A frame that waits in monadd, and whether it counts against the limit: what came live does, a backlog not. */
+/**
+ * A frame that waits in monadd, and whether it counts against the limit: what came live does, a backlog not. Bytes are
+ * what is left of one that goes in pieces, sealed already.
+ */
 interface Waiting {
-  text: string;
+  text: string | Buffer;
   counted: boolean;
 }
 
@@ -215,8 +218,9 @@ export class EventStream {
   }
 
   /**
-   * Ends it as a stream that is done. What was handed to the connection still goes, but only for LAST_READ_MS: a stream
-   * ends because its device was revoked or the door closes, and a phone that does not read must not keep it.
+   * Ends it as a stream that is done. What was handed to the connection still goes, with the rest of an event that went in
+   * part, but only for LAST_READ_MS: a stream ends because its device was revoked or the door closes, and a phone that does
+   * not read must not keep it.
    */
   end(): void {
     if (this.ended) {
@@ -230,12 +234,13 @@ export class EventStream {
     this.res.off("finish", this.onClose);
     this.req.socket?.off("close", this.onClose);
     this.res.off("drain", this.onDrain);
+    const next = this.waiting[0]?.text;
     this.waiting.length = 0;
     this.held = undefined;
     this.waitingBytes = 0;
     if (!this.res.writableEnded && !this.res.destroyed) {
       dropUnlessRead(this.req, this.res);
-      endWhenTaken(this.req, this.res);
+      endWhenTaken(this.req, this.res, typeof next === "string" ? undefined : next);
     }
     for (const wake of this.roomWaiters.splice(0)) {
       wake();
@@ -272,11 +277,23 @@ export class EventStream {
     try {
       while (this.waiting.length > 0 && this.res.writableLength <= this.highWater) {
         const { text, counted } = this.waiting.shift() as Waiting;
+        if (typeof text !== "string") {
+          if (text.length > PIECE_BYTES) {
+            this.waiting.unshift({ text: text.subarray(PIECE_BYTES), counted });
+          }
+          this.res.write(text.subarray(0, PIECE_BYTES));
+          this.behindLarge = 0;
+          continue;
+        }
         if (counted) {
           this.waitingBytes -= text.length;
         }
         const sent = this.deps.sealed ? this.deps.sealed.seal(text) : text;
         const bytes = Buffer.byteLength(sent);
+        if (bytes > PIECE_BYTES) {
+          this.waiting.unshift({ text: Buffer.from(sent), counted: false });
+          continue;
+        }
         this.res.write(sent);
         // writableLength counts the frame of a chunk too: its length in hex and two line breaks.
         this.behindLarge = bytes > this.highWater ? 0 : this.behindLarge + bytes + bytes.toString(16).length + 4;
