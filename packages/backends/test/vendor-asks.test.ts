@@ -565,7 +565,7 @@ describe("monad's own checks", () => {
         store,
         createBackend: createClaudeBackend({
           command: [process.execPath, resolveClaudeAgentBin()],
-          env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: VENDOR },
+          env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor },
           stderr: "ignore",
           checksMcp: () => ({ port: checks.port, mountToken: "test-mount" }),
         }),
@@ -591,7 +591,7 @@ describe("monad's own checks", () => {
         expect(by).toEqual([...names.map(() => `policy:${mode}`), mode === "review" ? "policy:review" : "human"]);
         expect(place.made()).toEqual([]);
       } finally {
-        await closeVendor(place.home, () => manager.shutdown());
+        await closeVendor(place, () => manager.shutdown());
         store.close();
         checks.stop();
         api.stop();

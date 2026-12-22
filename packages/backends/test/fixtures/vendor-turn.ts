@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
@@ -26,6 +26,8 @@ export interface Place {
   cwd: string;
   /** Where the programs of a test say that they ran. */
   marks: string;
+  /** Starts VENDOR, and notes its process number for closeVendor before the vendor does anything. */
+  vendor: string;
   put(path: string, content: unknown): void;
   /** Every file and folder in cwd and marks that the test did not put there, or that changed since. */
   made(): string[];
@@ -38,6 +40,8 @@ export function makePlace(): Place {
   for (const dir of [join(home, ".claude"), cwd, marks]) {
     mkdirSync(dir, { recursive: true });
   }
+  const vendor = join(root, "vendor");
+  writeFileSync(vendor, `#!/bin/sh\necho $$ >> '${vendor}.pids'\nexec '${VENDOR}' "$@"\n`, { mode: 0o755 });
   git(cwd, "init", "-q");
   git(cwd, "commit", "-q", "--allow-empty", "-m", "first");
   const known = new Map<string, string>();
@@ -55,6 +59,7 @@ export function makePlace(): Place {
     home,
     cwd,
     marks,
+    vendor,
     put(path, content) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), typeof content === "string" ? content : JSON.stringify(content));
@@ -77,12 +82,12 @@ function alive(pid: number): boolean {
 
 /**
  * Closes a session, and waits for the vendor's own process as well: it ends a moment after the adapter that started it,
- * and writes logs into its HOME as it does. Its number is the name of a file there.
+ * and writes logs into its HOME as it does.
  */
-export async function closeVendor(home: string, close: () => Promise<void>): Promise<void> {
-  const sessions = join(home, ".claude", "sessions");
-  const pids = (existsSync(sessions) ? readdirSync(sessions) : []).flatMap((name) => /^(\d+)\.json$/.exec(name)?.slice(1).map(Number) ?? []);
+export async function closeVendor({ vendor }: Place, close: () => Promise<void>): Promise<void> {
   await close();
+  const file = `${vendor}.pids`;
+  const pids = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(Number) : [];
   while (pids.some(alive)) {
     await Bun.sleep(20);
   }
@@ -138,7 +143,7 @@ export async function vendorTurn(
     monadSessionId: "vendor-turn",
     sessionMeta: meta,
     stderr: "ignore",
-    env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: VENDOR, ...turn.env },
+    env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor, ...turn.env },
     hooks: {
       onUpdate() {},
       onError() {},
@@ -171,7 +176,7 @@ export async function vendorTurn(
       await Bun.sleep(50);
     }
   } finally {
-    await closeVendor(place.home, () => backend.close());
+    await closeVendor(place, () => backend.close());
     api.stop();
   }
   return { asked, results: api.results, offered: api.offered, sessionId: sessionId as string };
