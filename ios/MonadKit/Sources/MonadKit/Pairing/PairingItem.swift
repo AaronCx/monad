@@ -192,9 +192,7 @@ public struct EndedCodes: Codable, Hashable, Sendable {
         let sha256: String
         let readAt: Int64
 
-        init(_ text: String, readAt: Int64) { (sha256, self.readAt) = (Self.sha256(text), readAt) }
-
-        fileprivate static func sha256(_ text: String) -> String { SHA256.hex(Data(text.utf8)) }
+        init(_ text: String, readAt: Int64) { (sha256, self.readAt) = (SHA256.hex(Data(text.utf8)), readAt) }
     }
 
     /// In the order in which they ended, the newest last. The clock can have been set since.
@@ -207,13 +205,12 @@ public struct EndedCodes: Codable, Hashable, Sendable {
 
     public func data() throws -> Data { try JSONEncoder().encode(self) }
 
-    func has(_ text: String) -> Bool {
-        let sha256 = Mark.sha256(text)
-        return marks.contains { $0.sha256 == sha256 }
-    }
+    func has(_ text: String) -> Bool { has(Mark(text, readAt: 0)) }
+
+    func has(_ mark: Mark) -> Bool { marks.contains { $0.sha256 == mark.sha256 } }
 
     mutating func add(_ mark: Mark) {
-        guard !marks.contains(where: { $0.sha256 == mark.sha256 }) else { return }
+        guard !has(mark) else { return }
         marks = (marks + [mark]).suffix(Self.most)
     }
 }
