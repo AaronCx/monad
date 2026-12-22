@@ -35,7 +35,7 @@ test.skipIf(process.platform === "win32")("a git that never says its version is 
   const bin = mkdtempSync(join(tmpdir(), "monad-held-git-"));
   try {
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
-    writeFileSync(join(bin, "git"), `#!/bin/sh\necho $$ > '${bin}/pid'\nexec sleep 60\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ntrap '' TERM\necho $$ > '${bin}/pid'\nexec sleep 60\n`, { mode: 0o755 });
     expect(await gitVersion(env, 1000)).toBeUndefined();
     expect(() => process.kill(Number(readFileSync(join(bin, "pid"), "utf8")), 0)).toThrow();
     const held = gitVersion(env, 1000);

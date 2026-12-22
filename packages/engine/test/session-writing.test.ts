@@ -522,6 +522,14 @@ describe("a waiting message, judged again as it starts", () => {
       return verdict;
     });
     const { id } = await manager.create({ cwd: "/tmp/repo" });
+    // Nobody hears of the message in a queue that seems to go on.
+    const unheld: string[][] = [];
+    manager.observe(({ kind }) => {
+      const queue = manager.queue(id);
+      if (kind === "queue" && verdict === "hold" && !queue.held) {
+        unheld.push(queue.prompts.map(({ promptId }) => promptId));
+      }
+    });
     const first = backends[0] as Backend;
     if (how === "starts") {
       Object.assign(first, { ended: true });
@@ -540,6 +548,7 @@ describe("a waiting message, judged again as it starts", () => {
     });
     expect([manager.queue(id).held, manager.queue(id).prompts.map(({ promptId }) => promptId)]).toEqual([true, ["p1", "p2"]]);
     expect(manager.submit(id, message("p1"))).toEqual({ state: "queued" });
+    expect(unheld).toEqual([]);
 
     verdict = "start";
     manager.submit(id, message("p3"));
