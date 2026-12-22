@@ -359,7 +359,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(try words(#""new":"one line""#) == unknown)
         #expect(try words(#""old":null,"new":"""#) == unknown + " The new text is empty.")
         #expect(try words(#""old":"","new":"one line""#) == nil)
-        #expect(try words(#""old":"a\n","new":"one line\n""#) == Self.part)
+        #expect(try words(#""old":"a\n","new":"one line\n""#) == "\(Self.part) \(Self.numbers)")
     }
 
     static let part = "This can be a part of longer lines. What is before and after it in the file is not shown."
@@ -401,6 +401,21 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         }
         // In a conversation nothing is allowed, and the words below the lines are enough.
         #expect(LineDiff(from: "a\n", to: "a", onCard: false).hunks.isEmpty)
+    }
+
+    static let numbers = "The numbers count from the start of this part, not of the file."
+
+    /// They tell a new line from one that goes on below, but line 1 here can be line 200 there.
+    @Test func theNumbersOfAChangeAreNotThoseOfTheFile() {
+        for isWhole in [false, true] {
+            for (old, new) in [("a\nb\n", "a\nc\n"), ("a\n", "b\n"), ("a", "")] {
+                #expect(LineDiff(from: old, to: new, isWhole: isWhole).aboutOldText?.hasSuffix(Self.numbers) == true, "\(old.debugDescription)")
+            }
+            #expect(LineDiff(from: "a\nb\n", to: "a\nc\n", isWhole: isWhole).aboutOldText == Self.numbers)
+            // Nothing is before a new file, and here no line has a number.
+            for old in [nil, ""] { #expect(LineDiff(from: old, to: "a\n", isWhole: isWhole).aboutOldText?.contains(Self.numbers) != true) }
+        }
+        #expect(LineDiff(from: "a", to: "a\n", isWhole: true).aboutOldText == nil)
     }
 
     /// monadd read the file, and the change has all of each line that it touches: also the next one, where that moves up. A last

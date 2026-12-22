@@ -26,6 +26,8 @@ public struct LineDiff: Hashable, Sendable {
     public private(set) var leftOutAtEnd = 0
     /// Without the old text all lines are new, as in a file that was not there.
     private let isOldKnown: Bool
+    /// The numbers are not those of the file: of the lines before the old text nothing is known.
+    private let countsAnew: Bool
     /// The old text can begin or end within a line of the file, or the line after it can move up to its last one.
     private let isPart: Bool
     public private(set) var added = 0
@@ -51,6 +53,7 @@ public struct LineDiff: Hashable, Sendable {
     /// `isWhole`: the computer says that both texts are whole lines of the file.
     public init(from old: String?, to new: String, context: Int = 3, skipped: Int = 0, onCard: Bool = true, isWhole: Bool = false) {
         isOldKnown = old != nil
+        countsAnew = old?.isEmpty == false && skipped == 0
         let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
         // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
         // of one. Only in a conversation is it left out, where every line has it and keeps it.
@@ -116,8 +119,11 @@ public struct LineDiff: Hashable, Sendable {
     public var aboutOldText: String? {
         // An agent chooses how much of a file it sends, and nothing says where that begins and ends. With `./old` and its line end
         // for nothing, the line `rm -rf ./old` takes the next one, and that can be `~/work`.
-        if isPart { return "This can be a part of longer lines. What is before and after it in the file is not shown." }
-        return isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
+        let part = isPart ? "This can be a part of longer lines. What is before and after it in the file is not shown." : nil
+        let numbers = countsAnew && !hunks.isEmpty ? "The numbers count from the start of this part, not of the file." : nil
+        let unknown = isOldKnown ? nil : "The old text is not known. If this file exists, all of it is replaced." + (hunks.isEmpty ? " The new text is empty." : "")
+        let words = [part, numbers, unknown].compactMap(\.self)
+        return words.isEmpty ? nil : words.joined(separator: " ")
     }
 
     /// For a card, before the hunk with this index, or after the last one.
