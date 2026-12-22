@@ -276,7 +276,9 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   out. The burst is audited once.
 - Revoking a device (`DELETE /v1/app/devices/:id`, or `DELETE /app/v1/device` by itself) drops its nonces, and at once
   ends its streams and answers its requests in flight with a signed `device_revoked` ("A request in flight"). What it
-  was sent before and has not read has five seconds more to go out. Then its connection is closed.
+  was sent before and has not read has five seconds more to go out. Then every connection is closed whose last request
+  was its own, also where monadd is done with the answer: it cannot tell what of that the phone has read. One on which
+  another phone's request came since stays, because `tailscale serve` sends the requests of all down the same ones.
   monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same computer), so
   nothing waits for that.
 - A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
@@ -1561,7 +1563,9 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
   without HTTP), and no limit counts those: a program that sends thousands a second keeps monadd's thread busy.
 - **A paired phone that asks for much and reads nothing.** monadd holds each answer until the phone took it, or took
   none of it for 5 minutes, and an answer can have 32 MiB. How many wait is not limited: that would be one more refusal
-  for the phone to know. After `monad device revoke` what it has not read is cut after five seconds.
+  for the phone to know. After `monad device revoke` its connections are closed after five seconds, and of what it was
+  sent it can still read only what the system's buffers had by then. It can open others, as anybody in the tailnet can:
+  they get refusals, and one that asked something stays open for as long as its other side likes.
 - **A program that waits on all addresses.** While the door is open on 127.0.0.1 nobody else can listen there, but one
   that listens on `0.0.0.0` or `::` with the same port is allowed to, before or after monadd, and monadd does not see it
   (measured with Bun 1.3.10 and 1.3.14 on macOS). It gets nothing while the door is open and every connection from the
@@ -1601,10 +1605,11 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
 ### The rules that tests hold
 
 The examples hold the bytes. What monadd does with them is held in `apps/daemon/test/`: by `app-proof-units.test.ts`
-(one request, one answer, one stream), `app-proof-door.test.ts` (the order, the endings, the pairing, what is there at
-a start), `app-pairing.test.ts` (every rule of a pairing on a clock that the test moves), `app-door.test.ts` and
-`app-proof-monadd.test.ts` (a real monadd, and somebody in between), `app-server.test.ts` and `app-reading.test.ts`,
-and by `device-pair.test.ts` and `device-expose.test.ts` of the command line:
+(one request, one answer, one stream), `app-units.test.ts` (answers and connections that wait), `app-proof-door.test.ts`
+(the order, the endings, the pairing, what is there at a start), `app-pairing.test.ts` (every rule of a pairing on a
+clock that the test moves), `app-door.test.ts` and `app-proof-monadd.test.ts` (a real monadd, and somebody in between),
+`app-server.test.ts` and `app-reading.test.ts`, and by `device-pair.test.ts` and `device-expose.test.ts` of the command
+line:
 
 - A target that a proxy rewrites is refused. No app route is on the master listener. Every route's answers are signed
   and sealed, refusals too. Two answers to one request have two numbers. Every stream has `text/event-stream`.
@@ -1639,7 +1644,10 @@ and by `device-pair.test.ts` and `device-expose.test.ts` of the command line:
   audit. `monad device pair` shows them until the phone is paired or the pairing ends, and never the six.
 - A revocation answers a request in flight with `device_revoked`, that of the last device too, before the door closes,
   and one that the phone still makes in its pairing's name; the phone's own `DELETE` gets its answer; a door that closes
-  answers none. A revoked phone that does not read loses its connections, and no other phone loses one with it.
+  answers none. A revoked phone that does not read loses its connections, also where the system's buffers took the whole
+  answer, and no other phone loses one with it. monadd remembers no connection whose other side went away.
+- An answer of which the phone takes some now and then goes on, however long all of it takes, and one of which it takes
+  nothing for 5 minutes and 15 seconds is cut.
 - With another key file in the place of the first nobody is paired any more, from the next start on, or from the next
   pairing on, before its code is there.
 - A log with an event of 33 MiB, and with many large turns, is read whole in pages and as a stream, but for that
@@ -1842,10 +1850,14 @@ solve" there.
 - An answer is called finished as soon as `res.end` was called, also when the peer has read nothing of 20 MiB, and its
   `writableLength` is 0 from then on. After `res.write` alone it says what waits. So an answer that is not taken at once
   is written but for its last KiB, and that goes out with `res.end` when nothing waits any more (`sendMade`).
+- Behind an answer that is out nothing says that the other side went away: no event comes, and `destroyed` stays false.
+  Only the socket's `remotePort` is undefined then, so `DeviceConnections` goes by that. A socket that is destroyed
+  there is closed in order, and the other side can still read what the system's buffers had.
 - A request that comes on a connection before the answer to the one before it was ended closes that connection. So no
   phone may have an answer whole before `res.end`.
 - What is given to `res.end` goes out behind the answer to a `HEAD` too. So such an answer is made without a body.
-- A kept connection without a request is closed by Bun's server after about 12 seconds (1.3.10).
+- A connection on which no request ever came is closed by Bun's server after about 12 seconds. One that had a request
+  is not (still open after 400 seconds, 1.3.10 and 1.3.14).
 - `JSON.stringify` writes a lone surrogate as an escape, `\ud800`, which decodes to the half again.
 - `hkdfSync` takes an info text of 1,024 bytes at most and throws for one more (1.3.10 and 1.3.14), so a request's
   target has at most 512. `diffieHellman` keeps the zeros at the front of a shared secret.
