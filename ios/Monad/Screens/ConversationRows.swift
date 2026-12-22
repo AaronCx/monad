@@ -157,21 +157,10 @@ struct ToolStep: View {
                 Spacer(minLength: 0)
                 if !item.diffs.isEmpty { Counts(added: item.added, removed: item.removed) }
             }
-            if let verdict { Label(verdict.text, systemImage: verdict.symbol).font(.footnote).foregroundStyle(verdict.isBad ? Look.failed : Look.quiet) }
+            if let note = CallNote(call, mine: deviceId) { Label(note.words, systemImage: note.symbol).font(.footnote).foregroundStyle(note.isBad ? Look.failed : Look.quiet) }
             if let purpose = call.purpose { Said(text: purpose).font(.footnote).foregroundStyle(Look.quiet).lineLimit(2) }
         }
         .contentShape(.rect)
-    }
-
-    /// What became of a question about it. The app says this, and what the agent says is in quotes.
-    private var verdict: (text: String, symbol: String, isBad: Bool)? {
-        if let allowed = call.allowedInstead { return ("Not what you allowed, which was: \(Exact.quoted(Exact.shown(allowed)))", "exclamationmark.triangle", true) }
-        return switch call.permission?.outcome {
-        case .denied: ("Denied \(Words.who(call.permission?.by, device: call.permission?.deviceId, mine: deviceId))", "hand.raised", true)
-        case .allowed where !call.isOver: ("Allowed, running", "checkmark", false)
-        case .unclear: ("Answered. The log does not say how.", "questionmark.circle", false)
-        default: nil
-        }
     }
 
     @ViewBuilder private var details: some View {

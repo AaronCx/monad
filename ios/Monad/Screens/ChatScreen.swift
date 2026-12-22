@@ -354,7 +354,8 @@ struct ChatScreen: View {
             PromptBubble(text: one.prompt.text).opacity(0.6)
             HStack(spacing: Look.Gap.medium) {
                 switch one.state {
-                case .sending, .sent: Text("Sending").foregroundStyle(Look.quiet)
+                case .sending: Text("Sending").foregroundStyle(Look.quiet)
+                case .sent: Text("Sent").foregroundStyle(Look.quiet)
                 case .queued:
                     Text("Queued. See Waiting messages in Session. Sending can resume earlier work. Outside fix mode, taking a message back can too.").foregroundStyle(Look.quiet)
                     Button("Take back") { Task { await talk.takeBack(one.id) } }
