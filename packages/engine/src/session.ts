@@ -103,6 +103,17 @@ export class SessionOptionError extends Error {
   }
 }
 
+/**
+ * The project's settings hold rules of what the agent may not do, and the file cannot be read: thrown by the backend
+ * while it starts, because without them it would do what they forbid. The message names the file.
+ */
+export class ProjectRulesError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProjectRulesError";
+  }
+}
+
 /** What a backend said it offers: its models, each with its efforts where they are known. */
 export interface BackendOffer {
   models: Array<{ id: string; name: string; description?: string; efforts?: string[] }>;

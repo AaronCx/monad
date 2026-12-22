@@ -9,6 +9,7 @@ import {
   hasChanges,
   oneLine,
   type ProjectRow,
+  ProjectRulesError,
   type Projects,
   type QueueEntry,
   refusesCommand,
@@ -81,6 +82,14 @@ function choices(offer: unknown): ModelChoice[] | undefined {
         ]
       : [],
   );
+}
+
+/** The app API's code for why a session's backend did not start. */
+function startRefusal(error: unknown): AppErrorCode {
+  if (error instanceof SessionOptionError) {
+    return `${error.option}_unavailable`;
+  }
+  return error instanceof ProjectRulesError ? "project_rules_unreadable" : "start_failed";
 }
 
 /**
@@ -259,8 +268,7 @@ export class AppWriting {
     try {
       await manager.activate(sessionId);
     } catch (error) {
-      const code: AppErrorCode = error instanceof SessionOptionError ? `${error.option}_unavailable` : "start_failed";
-      return await this.failStart(device, body, sessionId, code);
+      return await this.failStart(device, body, sessionId, startRefusal(error));
     }
     if (!devices.isActive(device.id)) {
       return await this.failStart(device, body, sessionId, "unauthorized");

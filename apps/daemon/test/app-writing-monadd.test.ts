@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,8 +15,9 @@ import { bootDaemon, connectClient, initialize, type TestDaemon, waitFor } from 
  * Writing against a real monadd (decision record 0014, milestone 3b): src/main.ts under bun with a MONAD_HOME of
  * its own, the fake ACP agent as its vendor (logging what each of its processes is asked), test mode, and a phone
  * with a software key. A folder registered over the master listener; a session started with a model, which every
- * vendor process it runs on is set to; its vendor ended for idleness and woken; a crash in a turn with a queue,
- * and what monadd makes of it at its next start; starts and messages repeated across the restart.
+ * vendor process it runs on is set to; its vendor ended for idleness and woken; what of the project's instructions
+ * and rules each kind of start gets; a crash in a turn with a queue, and what monadd makes of it at its next start;
+ * starts and messages repeated across the restart.
  */
 
 setDefaultTimeout(90_000);
@@ -50,7 +51,22 @@ interface Logged {
   model?: string;
   text?: string;
   /** What monad told the vendor as it opened the session. */
-  options?: { options: { settingSources?: string[]; strictMcpConfig?: boolean; additionalDirectories?: string[] } };
+  options?: {
+    options: {
+      settingSources?: string[];
+      strictMcpConfig?: boolean;
+      additionalDirectories?: string[];
+      managedSettings?: { permissions: { deny: string[] } };
+    };
+  };
+}
+
+/** What each vendor session was opened with, from the call after the first `skip` on: the settings, no server of the user's, the instructions. */
+function opened(skip = 0): unknown[][] {
+  return vendorCalls().slice(skip).flatMap(({ method, options }) => {
+    const { settingSources, strictMcpConfig, additionalDirectories } = options?.options ?? {};
+    return options ? [[method, settingSources, strictMcpConfig, additionalDirectories]] : [];
+  });
 }
 
 function vendorCalls(): Logged[] {
@@ -212,26 +228,107 @@ describe("writing to a real monadd", () => {
     watcher.close();
   });
 
-  test("a session the phone started is given no instructions of the project's, also once it wakes; one of the computer's in that folder is", async () => {
-    const opened = () =>
-      vendorCalls().flatMap(({ method, options }) => {
-        const { settingSources, strictMcpConfig, additionalDirectories } = options?.options ?? {};
-        return options ? [[method, settingSources, strictMcpConfig, additionalDirectories]] : [];
-      });
+  test("a session the phone started is given the project's instructions, also once it wakes, but no server of the user's; one of the computer's in that folder has both", async () => {
     // The session of the test before this one, new and woken.
     expect(opened()).toEqual([
-      ["session/new", ["user"], true, undefined],
-      ["session/load", ["user"], true, undefined],
+      ["session/new", ["user"], true, ["."]],
+      ["session/load", ["user"], true, ["."]],
     ]);
+    const before = vendorCalls().length;
     const computer = connectClient(daemon, "computer");
     await initialize(computer);
     await computer.connection.agent.request(methods.agent.session.new, { cwd: folder, mcpServers: [] });
-    expect(opened()[2]).toEqual(["session/new", ["user"], undefined, ["."]]);
+    expect(opened(before)).toEqual([["session/new", ["user"], undefined, ["."]]]);
     computer.connection.close();
   });
 
-  test("a crash in a turn with a queue: idle at the next start, one event, the queue held; repeats run nothing", async () => {
+  test("so is one in a copy, in both modes, with the rules that git does not carry into it; a chat has none", async () => {
     const project = (await phone.send("GET", "/app/v1/projects")).json.projects[0];
+    mkdirSync(join(folder, ".claude"));
+    writeFileSync(join(folder, ".claude", "settings.local.json"), JSON.stringify({ permissions: { deny: ["Read(./mine)"] } }));
+    const start = async (id: string, more: Record<string, unknown>) => {
+      const before = vendorCalls().length;
+      const started = await signedStart(phone, { backend: "claude-acp", mode: "interactive", ...more, prompt: { id, text: id } });
+      expect(started.status).toBe(200);
+      const deny = vendorCalls().slice(before).find(({ options }) => options)?.options?.options.managedSettings?.permissions.deny;
+      return [opened(before), deny?.includes("Read(./mine)")];
+    };
+    const instructed = [[["session/new", ["user"], true, ["."]]], true];
+    expect(await start("a-copy", { projectId: project.id, ownCopy: true })).toEqual(instructed);
+    expect(await start("a-fix", { projectId: project.id, ownCopy: true, mode: "fix" })).toEqual(instructed);
+    expect(await start("a-chat", {})).toEqual([[["session/new", ["user"], true, undefined]], false]);
+    rmSync(join(folder, ".claude"), { recursive: true });
+  });
+
+  /** Another registered folder, with these files committed. */
+  async function registered(name: string, fill: (at: string) => void): Promise<{ at: string; id: string }> {
+    const at = join(root, "work", name);
+    mkdirSync(join(at, ".claude"), { recursive: true });
+    git(at, "init", "-q", "-b", "main");
+    fill(at);
+    git(at, "add", "-A");
+    git(at, "commit", "-q", "-m", "first");
+    return { at, id: (await master("POST", "/v1/projects", { path: at })).json.project.id };
+  }
+
+  // Making a link needs a right of its own on Windows.
+  test.skipIf(process.platform === "win32")("instructions that a link leads out of the folder are left out of a copy, and the log says so at the start and at each wake", async () => {
+    writeFileSync(join(root, "outside.md"), "x");
+    const { id: projectId } = await registered("linked", (at) => symlinkSync(join(root, "outside.md"), join(at, "CLAUDE.md")));
+    const before = vendorCalls().length;
+    const body = { projectId, backend: "claude-acp", mode: "interactive", ownCopy: true, prompt: { id: "linked", text: "linked" } };
+    const { id } = (await signedStart(phone, body)).json;
+    const idle = async () => (await phone.send("GET", `/app/v1/sessions/${id}`)).json.state === "idle";
+    const log = async () => (await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`)).json.events as Array<{ kind: string; payload: { message?: string } }>;
+    const ended = async (turns: number) => (await log()).filter(({ kind }) => kind === "turn_ended").length === turns;
+    const errors = async () => (await log()).filter(({ kind }) => kind === "error").map(({ payload }) => payload.message);
+    await waitFor(() => ended(1), "the first turn");
+    const { cwd } = (await master("GET", "/v1/sessions")).json.sessions.find((record: { id: string }) => record.id === id);
+    const notice = `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): ${join(cwd, "CLAUDE.md")} is a link that leads out of the folder, or nowhere`;
+    expect(await errors()).toEqual([notice]);
+    await waitFor(idle, "the end of the first turn");
+    const { pid } = vendorCalls().slice(before).find(({ method }) => method === "session/new") as Logged;
+    await waitFor(() => !alive(pid), "the idle end", 20_000);
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: "linked-wake", text: "again" } })).json.state).toBe("started");
+    await waitFor(() => ended(2), "the second turn");
+    expect(await errors()).toEqual([notice, notice]);
+    await waitFor(idle, "the end of the second turn");
+    expect(opened(before)).toEqual([
+      ["session/new", ["user"], true, undefined],
+      ["session/load", ["user"], true, undefined],
+    ]);
+  });
+
+  test("rules of the project's that cannot be read refuse the start with a code of its own, and once they are fixed a new message id starts", async () => {
+    const { at, id: projectId } = await registered("strict", (into) => writeFileSync(join(into, ".claude", "settings.json"), "{ // a note\n }"));
+    const sessions = async () => (await master("GET", "/v1/sessions")).json.sessions as Array<{ id: string; status: string }>;
+    const known = new Set((await sessions()).map(({ id }) => id));
+    const body = (id: string, ownCopy: boolean) => ({ projectId, backend: "claude-acp", mode: "interactive", ownCopy, prompt: { id, text: id } });
+    const unreadable = {
+      error: {
+        code: "project_rules_unreadable",
+        message: "monad cannot read the permission rules in this project's .claude folder. Fix the file on the computer, then start again.",
+      },
+    };
+    const refusal = async (id: string, ownCopy: boolean) => {
+      const { status, json } = await signedStart(phone, body(id, ownCopy));
+      return [status, json];
+    };
+    expect(await refusal("strict-copy", true)).toEqual([409, unreadable]);
+    expect(await refusal("strict-folder", false)).toEqual([409, unreadable]);
+    expect(vendorCalls().filter(({ text }) => text?.startsWith("strict"))).toEqual([]);
+    const made = (await sessions()).filter(({ id }) => !known.has(id));
+    expect(made.map(({ status }) => status)).toEqual(["closed", "closed"]);
+    writeFileSync(join(at, ".claude", "settings.json"), "{}");
+    git(at, "commit", "-q", "-a", "-m", "fixed");
+    // The refusal is the answer to that message id for good.
+    expect(await refusal("strict-copy", true)).toEqual([409, unreadable]);
+    expect(await sessions()).toHaveLength(known.size + 2);
+    expect((await signedStart(phone, body("strict-again", true))).status).toBe(200);
+  });
+
+  test("a crash in a turn with a queue: idle at the next start, one event, the queue held; repeats run nothing", async () => {
+    const project = (await phone.send("GET", "/app/v1/projects")).json.projects.find(({ name }: { name: string }) => name === "App");
     const body = {
       projectId: project.id,
       backend: "claude-acp",

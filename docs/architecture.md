@@ -150,10 +150,10 @@ and of the user's rules only those that deny or ask count there, which monad rea
 settings file and sends along; the user's hooks still run. It has no helper agents, and what else of the
 vendor's acts by itself asks there too, and is refused. Every session loads the
 user's settings only, never a project's, so neither a pull request nor a folder of the user's own can bring
-hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the user's
-own project along, and in a plain interactive session there (trusted, no pull request) that the computer
-started the vendor still reads the project's `CLAUDE.md` and rules, unless a link leads them out of the
-folder. A path with `@` in a message puts no
+hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the project
+along, in a trusted folder and in every session that a phone started. The vendor still reads the project's
+`CLAUDE.md` and rules in a trusted folder and in monadd's own copy of a registered one, unless a link leads
+them out of the folder. A review and a session of a pull request get neither. A path with `@` in a message puts no
 file before the model in any session. monadd runs one adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.

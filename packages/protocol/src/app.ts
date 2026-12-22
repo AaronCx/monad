@@ -75,6 +75,7 @@ export const APP_ERROR_CODES = [
   "effort_unavailable",
   "mode_refused",
   "start_failed",
+  "project_rules_unreadable",
   "too_many_changes",
   // Milestone 4, questions.
   "question_gone",

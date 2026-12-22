@@ -408,10 +408,12 @@ wrong on 0.70.0 already.
 
 (Since 2026-12-22 stricter: every session has `settingSources: ["user"]`, the user's own in their own
 folder too, because the project's settings there sent the conversation and the login elsewhere, started
-programs and opened files with no question. The function is now vendorMayLoadProjectInstructions, needs
-a session that no phone started, and gives the model the project's `CLAUDE.md` and rules and nothing
-else. The project's deny and ask rules are read by monad and still count. Decision 0007, "What a project
-brings". What follows is the rule as it was, and holds for every other session.)
+programs and opened files with no question. The function is now two. vendorMayLoadProjectInstructions gives
+the model the project's `CLAUDE.md` and rules and nothing else, in a trusted folder and in monadd's copy
+of a registered one, in fix mode and from a phone too, but not in a review or a session of a pull
+request. vendorMayStartUserServers decides about the user's own MCP servers by the rule below, and needs
+a session that no phone started. The project's deny and ask rules are read by monad and still count.
+Decision 0007, "What a project brings". What follows is the rule as it was.)
 
 RULE packages/backends/src/claude.ts. vendorMayLoadProjectConfig(session) is true only for mode
 interactive, trust "trusted" and no pull request. vendorSessionMeta adds

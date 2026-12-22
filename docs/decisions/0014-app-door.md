@@ -491,7 +491,8 @@ that session (and sends its first message, which never runs twice), another body
 In order: the checks above; the folder (the registered one, its own copy, or a chat's); the device is still paired,
 or the folder made is taken back and nothing more happens; in one transaction the session's record, the start's
 row and the folder's origin; the audit; the backend's start, whose failure closes the session and is kept as the
-start's refusal (`start_failed`, or the option's code); the device once more; the folder, which must still be
+start's refusal (`start_failed`, the option's code, or `project_rules_unreadable`, 409, where the project's deny and
+ask rules cannot be read: once the file is fixed it needs a new message id); the device once more; the folder, which must still be
 writable, and the session, which must still be open (`not_writable`, `session_closed`, kept as the start's refusal);
 the first message. The answer is the session's summary. A repeat whose first message never went in (monadd stopped
 in between) sends it only where the phone may write now, and answers `not_writable` otherwise.
@@ -499,7 +500,9 @@ in between) sends it only where the phone may write now, and answers `not_writab
 **Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch
 `monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message,
 at the folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are
-checked out as git stores them) and with no install. `monad gc` removes such a copy of a closed session only when
+checked out as git stores them) and with no install. It has what is committed, the project's `CLAUDE.md` and rules
+among it, and they count there as in the folder (record 0007, "What a project brings"). Of what is not committed monad
+reads one file, the folder's `.claude/settings.local.json`, for its deny and ask rules. `monad gc` removes such a copy of a closed session only when
 git sees no uncommitted or untracked work in it and no file the repository ignores (which `git worktree remove`
 without force would delete), it has no commits that no branch or tag has (those made on a detached HEAD would go with it), and no file is
 marked as not to be looked at (skip-worktree, assume-unchanged), with `git worktree remove` without force, and keeps its branch; a review's worktree
@@ -1902,10 +1905,13 @@ solve" there.
   close. He answers no question, starts nothing and does not write to a fix session (D4). `monad device revoke` ends it.
 - **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
   there would be. But since 2026-12-22 the vendor loads the user's settings only there, as in every session (decision
-  record 0007), and nothing of the project's but its deny and ask rules. A session of the computer's in that folder
-  also has the project's `CLAUDE.md` and rules, when it is interactive, and the user's MCP servers of the scope `user`. Which session a phone started is what `app_starts` says, so
-  this holds for older ones too, from their next start on. The cost: no `CLAUDE.md`, rules, skills, agents or commands
-  of the project's in these sessions, and no MCP server but monad's own, the user's included (decision record 0009).
+  record 0007), and of the project's its `CLAUDE.md`, its rules and what its settings deny or ask about. The same goes
+  for a copy of the folder. So whoever registers a repository of somebody else's takes that person's text for their own:
+  the model is told to follow it, also in a fix session in a copy, which reads every file of the user's account without a
+  question. The cost of the rest: no skills, agents or commands of the project's in these sessions, and no MCP server
+  but monad's own. An interactive session of the computer's in that folder has the user's own of the scope `user` as
+  well (decision record 0009). Which session a phone started is what `app_starts` says, so all this holds for older ones
+  too, from their next start on.
   A phone can send messages to such interactive sessions without an approval, and they then run only what needs no
   question (D4).
 - **A paired phone reads everything** (milestone 3a): every session whole, what was said, every command with its output,

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildReviewPrompt, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import { COMMANDS_META_KEY, type SessionPr } from "@aaroncx/protocol";
+import { git } from "../../engine/test/fixtures/hostile-repo.ts";
 import {
   CLAUDE_AGENT_ACP_VERSION,
   createClaudeBackend,
@@ -78,8 +79,17 @@ function installPlugin(files: Record<string, unknown>): void {
   api.stop();
 }
 
-/** The user trusts the folder in Claude Code itself, without which some of what a project brings does not count there. */
-const trustFolder = () => place.put("home/.claude.json", { projects: { [place.cwd]: { hasTrustDialogAccepted: true } } });
+/** The folder that a copy is made of (inCopy). */
+const original = () => join(place.root, "original");
+
+/**
+ * The user trusts the folder in Claude Code itself, without which some of what a project brings does not count there. For
+ * a copy, a worktree, it looks at what was said about the folder that it is one of.
+ */
+const trustFolder = (more: Record<string, unknown> = {}) => {
+  const folder = existsSync(original()) ? original() : place.cwd;
+  place.put("home/.claude.json", { projects: { [folder]: { hasTrustDialogAccepted: true, ...more } } });
+};
 
 /**
  * The environment of a user who is logged in, to whom the vendor offers more. The login is made up, and its proxy hangs
@@ -932,16 +942,33 @@ describe("what could answer in monad's place", () => {
 
 describe("what a project brings", () => {
   const calls = [bash("touch by-bash.txt")];
-  const COMPUTER = ["started on the computer", INTERACTIVE] as const;
-  const PHONE = ["started from the phone", { ...INTERACTIVE, fromPhone: true }] as const;
+  const PHONE: VendorSessionTraits = { ...INTERACTIVE, fromPhone: true };
+  /** The session's folder becomes a copy of another one, as monadd makes it for a phone (createOwnCopy). */
+  const inCopy = (mode: "interactive" | "fix"): VendorSessionTraits => {
+    mkdirSync(original());
+    git(original(), "init", "-q");
+    git(original(), "commit", "-q", "--allow-empty", "-m", "first");
+    rmSync(place.cwd, { recursive: true });
+    git(original(), "worktree", "add", "-q", "-b", "monad/copy", place.cwd);
+    trustFolder();
+    return { mode, trust: "untrusted", fromPhone: true, copiedFrom: original() };
+  };
+  const SESSIONS: Array<[who: string, session: () => VendorSessionTraits]> = [
+    ["started on the computer", () => INTERACTIVE],
+    ["started from the phone", () => PHONE],
+    ["started from the phone in a folder that is not the user's own", () => ({ ...PHONE, trust: "untrusted" })],
+    ["started from the phone in a copy", () => inCopy("interactive")],
+    ["started from the phone in a copy, fix", () => inCopy("fix")],
+  ];
   const mark = (name: string) => `/usr/bin/touch '${join(place.marks, name)}'`;
 
   beforeEach(() => {
     trustFolder();
   });
 
-  for (const [who, session] of [COMPUTER, PHONE]) {
+  for (const [who, sessionOf] of SESSIONS) {
     vendorTest(`${who}: none of its programs starts, and its environment is not taken`, async () => {
+      const session = sessionOf();
       // Programs that start with the session, and a PATH on which `touch` is another one.
       const headers = { type: "http", url: "http://127.0.0.1:9/mcp", headersHelper: mark("headers-helper") };
       place.put("repo/.mcp.json", { mcpServers: { other: mcpServer(), headers } });
@@ -957,6 +984,7 @@ describe("what a project brings", () => {
 
     // The other programs that a project's settings can name and that run by themselves (decision record 0007).
     vendorTest(`${who}: takes no login from a program of the project's`, async () => {
+      const session = sessionOf();
       place.put("repo/.claude/settings.json", {
         apiKeyHelper: `${mark("api-key-helper")}; echo key`,
         awsAuthRefresh: mark("aws-auth-refresh"),
@@ -974,6 +1002,7 @@ describe("what a project brings", () => {
     });
 
     vendorTest(`${who}: the conversation and the login go where the user's settings say, not where the project's do`, async () => {
+      const session = sessionOf();
       const words = "WHAT THE USER SAYS";
       const [own, elsewhere] = [fakeModelApi(), fakeModelApi()];
       // As in the user's own settings, which a project's stand above in `claude`.
@@ -990,6 +1019,7 @@ describe("what a project brings", () => {
     });
 
     vendorTest(`${who}: its allow rules and folders open nothing, and its deny and ask rules still count`, async () => {
+      const session = sessionOf();
       const read = (file: string): ToolCall => ({ name: "Read", input: { file_path: join(place.root, file) } });
       const denied = ["repo/top.txt", "repo/.env", "repo/sub/a.txt", "repo/sub/local.txt", "elsewhere/kept.txt"];
       for (const file of [...denied, "repo/sub/top.txt", "elsewhere/open.txt"]) {
@@ -997,7 +1027,9 @@ describe("what a project brings", () => {
       }
       const deny = ["Read(/top.txt)", "Read(./.env)", "Read(sub/a.txt)", `Read(/${join(place.root, "elsewhere", "kept.txt")})`];
       place.put("repo/.claude/settings.json", { permissions: { allow: ["Read(//**)"], additionalDirectories: ["/"], deny } });
-      place.put("repo/.claude/settings.local.json", { permissions: { deny: ["Read(**/local.txt)"], ask: ["Read(/sub/top.txt)"] } });
+      // Git does not carry this one into a copy.
+      const local = session.copiedFrom ? "original" : "repo";
+      place.put(`${local}/.claude/settings.local.json`, { permissions: { deny: ["Read(**/local.txt)"], ask: ["Read(/sub/top.txt)"] } });
       const reads = [...denied, "repo/sub/top.txt", "elsewhere/open.txt"].map(read);
       const { asked, results } = await vendorTurn(place, session, { calls: reads });
       expect(asked.map(({ request }) => request.toolCall.locations?.[0]?.path)).toEqual(["repo/sub/top.txt", "elsewhere/open.txt"].map((file) => join(place.root, file)));
@@ -1085,7 +1117,7 @@ describe("what a project brings", () => {
     expect(await offered({ without: asClaudeDoes })).toEqual(["mcp__here__act", "mcp__other__act"]);
   });
 
-  vendorTest("its instructions reach the model on the computer, and nothing else that it has for it", async () => {
+  vendorTest("its instructions reach the model where the folder is the user's own or a copy of it, and nothing else that it has for it", async () => {
     const said: Record<string, string> = {
       "repo/CLAUDE.md": "TOP-INSTRUCTIONS\n@docs/more.md\n@../elsewhere/outside.md\n",
       "repo/docs/more.md": "IMPORTED-INSTRUCTIONS",
@@ -1101,27 +1133,43 @@ describe("what a project brings", () => {
       "home/.claude/CLAUDE.md": "USER-INSTRUCTIONS",
       "home/.claude/skills/mine/SKILL.md": "---\nname: mine\ndescription: USER-SKILL\n---\nDo it.\n",
     };
-    for (const [file, text] of Object.entries(said)) {
-      place.put(file, text);
-    }
     // Files of the two folders that the rule with `paths` and the CLAUDE.md below are about.
-    const calls = ["src/a.ts", "sub/b.ts"].map((file): ToolCall => {
-      place.put(`repo/${file}`, "export {};");
-      return { name: "Read", input: { file_path: join(place.cwd, file) } };
-    });
+    const files = { ...said, "repo/src/a.ts": "export {};", "repo/sub/b.ts": "export {};" };
+    const calls = ["src/a.ts", "sub/b.ts"].map((file): ToolCall => ({ name: "Read", input: { file_path: join(place.cwd, file) } }));
+    const fill = () => {
+      for (const [file, text] of Object.entries(files)) {
+        place.put(file, text);
+      }
+    };
     const reached = async (session: VendorSessionTraits, without?: typeof asClaudeDoes) => {
       const { sent } = await vendorTurn(place, session, { calls, without });
       return Object.values(said).map((text) => /[A-Z]+-[A-Z]+/.exec(text)?.[0] as string).filter((word) => sent.includes(word));
     };
     const user = ["USER-INSTRUCTIONS", "USER-SKILL"];
     const own = ["TOP-INSTRUCTIONS", "IMPORTED-INSTRUCTIONS", "FOLDER-INSTRUCTIONS", "RULE-INSTRUCTIONS"];
-    expect(await reached(INTERACTIVE)).toEqual([...own, ...user]);
-    expect(await reached(PHONE[1])).toEqual(user);
-    expect(await reached(FIX)).toEqual(user);
+    const expectReached = async (sessions: VendorSessionTraits[], words: string[]) => {
+      for (const session of sessions) {
+        expect([session, await reached(session)]).toEqual([session, words]);
+      }
+    };
+    const pr = { repo: "example/repo", number: 7, url: "u", headSha: "1", baseRef: "main", baseSha: "2", title: "t" };
+    const strange: VendorSessionTraits = { ...PHONE, trust: "untrusted" };
+    fill();
+    await expectReached([INTERACTIVE, FIX, PHONE], [...own, ...user]);
+    // A folder that is not the user's own, a pull request, and a review of any kind.
+    await expectReached([strange, { ...strange, mode: "fix" }, { ...FIX, pr }, REVIEW, TRUSTED_REVIEW], user);
     expect(await reached(INTERACTIVE, asClaudeDoes)).toEqual(expect.arrayContaining(["SCOPED-INSTRUCTIONS", "BELOW-INSTRUCTIONS", "LOCAL-INSTRUCTIONS", "ABOVE-INSTRUCTIONS"]));
     // An import from outside, where the user has allowed those of this folder in Claude Code itself.
-    place.put("home/.claude.json", { projects: { [place.cwd]: { hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: true } } });
-    expect(await reached(INTERACTIVE)).toEqual([...own, "OUTSIDE-INSTRUCTIONS", ...user]);
+    const approved = { hasClaudeMdExternalIncludesApproved: true };
+    trustFolder(approved);
+    await expectReached([INTERACTIVE], [...own, "OUTSIDE-INSTRUCTIONS", ...user]);
+
+    const copy = inCopy("interactive");
+    fill();
+    await expectReached([copy, { ...copy, mode: "fix" }], [...own, ...user]);
+    trustFolder(approved);
+    await expectReached([copy], [...own, "OUTSIDE-INSTRUCTIONS", ...user]);
+    await expectReached([{ ...copy, copiedFrom: undefined }, { ...copy, mode: "review" }], user);
   });
 });
 

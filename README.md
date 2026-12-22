@@ -126,25 +126,29 @@ No session loads a project's Claude Code settings, not even one in your own fold
 There they could send your conversation and your login to another server, start programs and open
 files, with no question. What a project still brings:
 
-- In an interactive session you start in your own folder on the computer: its `CLAUDE.md`,
-  `.claude/CLAUDE.md` and `.claude/rules`, with the files of the folder that these import, and those
-  outside it that you allowed for this folder in `claude` itself. Not `CLAUDE.local.md`, not a rule that
-  has `paths:`, and not the `CLAUDE.md` of a folder above or below. None of it in fix mode. None of it
-  either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out of the folder: such a
-  link can put any file of your computer before the model, so monad leaves it out and says so. It
-  looks again before each message.
-- In a session in your own folder, from the phone too: the deny and ask rules of its
-  `.claude/settings.json` and `.claude/settings.local.json`, as they were when the session started.
-  When monad cannot read one of these files, the session does not start. The computer names the file; the
-  phone says only that the session's agent could not start.
+- In a session in your own folder, interactive or fix, and in the copy of it that a session from the phone
+  can have: its `CLAUDE.md`, `.claude/CLAUDE.md` and `.claude/rules`, with the files of the folder that
+  these import, and those outside it that you allowed for this folder in `claude` itself. Not
+  `CLAUDE.local.md`, not a rule that has `paths:`, and not the `CLAUDE.md` of a folder above or below. An
+  `AGENTS.md` counts only when `CLAUDE.md` imports it. None of it in a review or a session of a pull
+  request. None of it either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out
+  of the folder: such a link can put any file of your computer before the model, so monad leaves it out
+  and says so. It looks again before each message.
+- In the same sessions: the deny and ask rules of its `.claude/settings.json` and
+  `.claude/settings.local.json`, as they were when the session started. When monad cannot read one of these
+  files, the session does not start. The computer names the file; the phone says that it is one in the
+  project's `.claude` folder.
+
+So register a repository of somebody else's only when you would follow what its `CLAUDE.md` says: the model
+takes it for yours. A copy has only what is committed, but for the rules in `.claude/settings.local.json`,
+which monad reads in your folder.
 
 Its skills, agents and commands, the servers in its `.mcp.json` and its other settings are not there. Only
 `availableModels` in them still decides which models you can choose for a session in that folder.
 Your own `CLAUDE.md` and skills are. So are your own MCP servers in an interactive session you start in
 your own folder on the computer, but only those of the scope `user`: `claude mcp add` without a scope adds
 a server for one folder alone, and monad does not load that one. Add it with `claude mcp add --scope user`.
-A session you start from the phone has no MCP server and none of the project's
-instructions.
+A session you start from the phone has none of your MCP servers.
 
 An agent can ask for permission between turns. If no client is connected, use `monad ls`
 to find the session and `monad attach <id>` to answer. After the last held question,

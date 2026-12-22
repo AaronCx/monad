@@ -256,6 +256,16 @@ export class WritingTables {
     };
   }
 
+  /** The registered folder that monadd copied for a session, also when it was taken off the list since. */
+  copiedFrom(sessionId: SessionId): string | undefined {
+    return this.db
+      .query<{ path: string }, { sessionId: string }>(
+        `SELECT p.path FROM session_origins o JOIN projects p ON p.id = o.project_id
+         WHERE o.session_id = $sessionId AND o.kind = 'copy'`,
+      )
+      .get({ sessionId })?.path;
+  }
+
   /** The newest activity of the sessions a folder holds: those monadd made from it, and those opened in it. */
   lastSessionAt(project: ProjectRow): string | undefined {
     const row = this.db
@@ -473,7 +483,7 @@ export class WritingTables {
       : undefined;
   }
 
-  /** Whether a phone started this session: what it may load of the project's own configuration depends on it. */
+  /** Whether a phone started this session: then no MCP server of the user's starts with it, and what the project forbids counts. */
   startedByPhone(sessionId: SessionId): boolean {
     return this.db.query("SELECT 1 FROM app_starts WHERE session_id = $sessionId LIMIT 1").get({ sessionId }) !== null;
   }

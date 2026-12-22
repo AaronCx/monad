@@ -4,7 +4,7 @@ import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { isPathInside, monadStateDir, NO_LAZY_FETCH, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness } from "./harness.ts";
@@ -125,6 +125,8 @@ export interface ClaudeBackendOptions {
   checksMcp?: (sessionId: string) => { port: number; mountToken: string } | undefined;
   /** Whether a phone started the session (VendorSessionTraits.fromPhone). Without it none is taken for one. */
   startedByPhone?: (sessionId: string) => boolean;
+  /** VendorSessionTraits.copiedFrom of a session. Without it none is taken for a copy. */
+  copiedFrom?: (sessionId: string) => string | undefined;
 }
 
 /**
@@ -152,23 +154,27 @@ export function checksMcpServerEntry(input: {
 
 /** The session fields that decide what a vendor session may load. */
 export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust" | "pr"> {
-  /** Started from a phone, where nobody sees what the project's own configuration starts. */
+  /** Started from a phone: no server of the user's starts with it, and what the project forbids counts at any trust. */
   fromPhone: boolean;
+  /**
+   * The registered folder that the session's own folder is monadd's copy of. The copy is untrusted for all that runs,
+   * but the text in it is the person's own project (decision record 0014).
+   */
+  copiedFrom?: string;
   /** Where the project's instructions are not in its folder (instructionsLedOut). They are left out then. */
   ledOut?: string;
 }
 
 /**
  * Whether the vendor may give the model the instructions of the session's own
- * folder (`CLAUDE.md`, `.claude/CLAUDE.md` and `.claude/rules`), and start the
- * user's own MCP servers.
+ * folder (`CLAUDE.md`, `.claude/CLAUDE.md` and `.claude/rules`).
  *
- * Only in a plain interactive session in the user's own directory, started on
- * the computer: mode interactive, trust "trusted", no pull request, not from a
- * phone. Not in a review or fix session whatever its trust level, in a session
- * that carries a pull request in any mode, in one whose trust is not "trusted"
- * (a record written before the trust field reads back untrusted), nor in one
- * that a phone started.
+ * Where the folder is the person's own: trust "trusted", or monadd's copy of a
+ * registered folder. In a fix session too, and from a phone. Not in a review,
+ * not in a session that carries a pull request, and not in any other session
+ * whose trust is not "trusted" (a record written before the trust field reads
+ * back untrusted): the vendor hands the text over as instructions that the
+ * model must follow, and there somebody else may have written it.
  *
  * Decision record 0009: content in a directory monad does not own the trust
  * of may be read and shown to a model but may never decide what runs. So this
@@ -176,6 +182,20 @@ export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust
  * its folder (vendorSessionMeta).
  */
 export function vendorMayLoadProjectInstructions(session: VendorSessionTraits): boolean {
+  return (
+    session.mode !== "review" &&
+    session.pr === undefined &&
+    (session.trust === "trusted" || session.copiedFrom !== undefined)
+  );
+}
+
+/**
+ * Whether the vendor may start the user's own MCP servers: only in a plain
+ * interactive session in the user's own directory, started on the computer. A
+ * server is a program or a connection that starts with no question, and at a
+ * phone nobody asked for it.
+ */
+export function vendorMayStartUserServers(session: VendorSessionTraits): boolean {
   return (
     session.mode === "interactive" &&
     session.trust === "trusted" &&
@@ -281,7 +301,7 @@ export interface RefusingRules {
 const NO_RULES: RefusingRules = { deny: [], ask: [] };
 
 /** The deny and ask rules in the settings file at `path`, or none where there is no file. */
-function rulesIn(path: string, starts: string): RefusingRules {
+function rulesIn(path: string, starts: "review" | "session"): RefusingRules {
   if (!existsSync(path)) {
     return NO_RULES;
   }
@@ -297,7 +317,8 @@ function rulesIn(path: string, starts: string): RefusingRules {
     return { deny: rulesOf(permissions?.deny), ask: rulesOf(permissions?.ask) };
   } catch {
     // No more than the file's name, since the file can hold secrets.
-    throw new Error(`monad cannot read the permission rules in ${path}, and starts no ${starts} without the ones that deny. Fix the file and try again.`);
+    const message = `monad cannot read the permission rules in ${path}, and starts no ${starts} without the ones that deny. Fix the file and try again.`;
+    throw starts === "review" ? new Error(message) : new ProjectRulesError(message);
   }
 }
 
@@ -314,18 +335,27 @@ function userRules(env: Record<string, string | undefined>): RefusingRules {
   return { deny: deny.map(fromHome), ask: ask.map(fromHome) };
 }
 
-/** The deny and ask rules of the project's two settings files, in the session's folder. */
-function projectRules(cwd: string): RefusingRules {
-  const files = ["settings.json", "settings.local.json"].map((name) => rulesIn(join(cwd, ".claude", name), "session"));
+/**
+ * The deny and ask rules of the project's two settings files, in the session's
+ * folder. For a copy also those of the registered folder's
+ * `settings.local.json`, which git does not carry into it.
+ */
+function projectRules(cwd: string, copiedFrom?: string): RefusingRules {
+  const files = [
+    join(cwd, ".claude", "settings.json"),
+    join(cwd, ".claude", "settings.local.json"),
+    ...(copiedFrom === undefined ? [] : [join(copiedFrom, ".claude", "settings.local.json")]),
+  ].map((path) => rulesIn(path, "session"));
   return { deny: files.flatMap(({ deny }) => deny), ask: files.flatMap(({ ask }) => ask) };
 }
 
 /**
  * The rules that the options of a session take away with something else, and
  * that vendorSessionMeta puts back: the user's in a review, and the project's
- * in a session in the user's own folder. Not a pull request's, which could keep
- * a file from its reviewer. A file that cannot be read stops the session:
- * without its rules the vendor would do what they forbid.
+ * in a trusted session and in every one that a phone started, since they only
+ * refuse. Not a pull request's, which could keep a file from its reviewer. A
+ * file that cannot be read stops the session: without its rules the vendor
+ * would do what they forbid.
  */
 export function refusingRules(
   session: VendorSessionTraits,
@@ -335,7 +365,8 @@ export function refusingRules(
   if (session.mode === "review") {
     return userRules(env);
   }
-  return session.trust === "trusted" && session.pr === undefined ? projectRules(cwd) : NO_RULES;
+  const count = session.pr === undefined && (session.trust === "trusted" || session.fromPhone);
+  return count ? projectRules(cwd, session.copiedFrom) : NO_RULES;
 }
 
 /**
@@ -377,11 +408,11 @@ export function refusingRules(
  *   gives the model although it loads nothing else of the project's. The cost:
  *   not `CLAUDE.local.md`, a rule with `paths`, nor the `CLAUDE.md` of a folder
  *   below or above. Not where a link leads them out of the folder
- *   (instructionsLedOut). Elsewhere
- *   `strictMcpConfig: true` stops every MCP server monad did not pass in
- *   mcpServers, the user's own included. monad-checks arrives through
- *   mcpServers and keeps working (its permission requests still name source
- *   "dynamic").
+ *   (instructionsLedOut).
+ * - Except where vendorMayStartUserServers, `strictMcpConfig: true` stops every
+ *   MCP server monad did not pass in mcpServers, the user's own included.
+ *   monad-checks arrives through mcpServers and keeps working (its permission
+ *   requests still name source "dynamic").
  * - CLAUDE_CODE_DISABLE_FILE_MENTIONS, because an `@` with a path in a message
  *   puts that file or folder, wherever it is, before the model with no
  *   question, and the message can hold a stranger's words, such as those of a
@@ -463,9 +494,10 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
     settings.disableAllHooks = true;
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
-  if (!vendorMayLoadProjectInstructions(session)) {
+  if (!vendorMayStartUserServers(session)) {
     options.strictMcpConfig = true;
-  } else if (session.ledOut === undefined) {
+  }
+  if (vendorMayLoadProjectInstructions(session) && session.ledOut === undefined) {
     options.additionalDirectories = ["."];
     env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD = "1";
   }
@@ -813,7 +845,12 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
-    const traits = { ...record, fromPhone: options.startedByPhone?.(record.id) ?? false, ledOut: instructionsLedOut(record.cwd) };
+    const traits: VendorSessionTraits = {
+      ...record,
+      fromPhone: options.startedByPhone?.(record.id) ?? false,
+      copiedFrom: options.copiedFrom?.(record.id),
+      ledOut: instructionsLedOut(record.cwd),
+    };
     if (traits.ledOut !== undefined && vendorMayLoadProjectInstructions(traits)) {
       hooks.onError({
         message: `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): ${traits.ledOut} is a link that leads out of the folder, or nowhere`,
