@@ -45,9 +45,6 @@ import {
   TIME_HEADER,
   toBase64Url,
 } from "@aaroncx/protocol";
-import { type ServerSentEvent, SseParser } from "./test-phone.ts";
-
-export { type ServerSentEvent, SseParser };
 
 /**
  * A phone for tests that proves itself and has monadd prove itself (decision record 0014, "Proof on both sides"): two
@@ -400,6 +397,78 @@ export class Connection {
 
   resume(): void {
     this.socket.resume();
+  }
+}
+
+// ---------------------------------------------------------------- the events of a stream, once they opened
+
+/** One event of a text/event-stream. */
+export interface ServerSentEvent {
+  id?: string;
+  name: string;
+  data: string;
+}
+
+/**
+ * A reader of text/event-stream as the HTML standard has it, like the phone's own (SSEParser.swift): bytes cut
+ * anywhere, also inside a character or a line end; comments skipped; an event only once its blank line came.
+ */
+export class SseParser {
+  private readonly decoder = new TextDecoder("utf-8");
+  private line = "";
+  private skipLineFeed = false;
+  private atStart = true;
+  private id: string | undefined;
+  private name = "";
+  private data: string[] | undefined;
+
+  feed(bytes: Uint8Array): ServerSentEvent[] {
+    const events: ServerSentEvent[] = [];
+    for (const char of this.decoder.decode(bytes, { stream: true })) {
+      if (this.skipLineFeed) {
+        this.skipLineFeed = false;
+        if (char === "\n") {
+          continue;
+        }
+      }
+      if (char === "\r" || char === "\n") {
+        this.skipLineFeed = char === "\r";
+        this.endLine(events);
+      } else {
+        this.line += char;
+      }
+    }
+    return events;
+  }
+
+  private endLine(events: ServerSentEvent[]): void {
+    let line = this.line;
+    this.line = "";
+    if (this.atStart) {
+      this.atStart = false;
+      line = line.replace(/^\ufeff/, "");
+    }
+    if (line === "") {
+      if (this.data !== undefined) {
+        events.push({ ...(this.id === undefined ? {} : { id: this.id }), name: this.name || "message", data: this.data.join("\n") });
+      }
+      this.name = "";
+      this.data = undefined;
+      return;
+    }
+    const colon = line.indexOf(":");
+    if (colon === 0) {
+      return;
+    }
+    const field = colon === -1 ? line : line.slice(0, colon);
+    const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
+    if (field === "data") {
+      this.data = [...(this.data ?? []), value];
+    } else if (field === "event") {
+      this.name = value;
+    } else if (field === "id" && !value.includes("\0")) {
+      this.id = value;
+    }
   }
 }
 
