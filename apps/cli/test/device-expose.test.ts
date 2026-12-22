@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
@@ -265,6 +265,24 @@ describe("monad device expose", () => {
     expect(terminal.output).toContain("already publishes port 7443 to http://127.0.0.1:7332");
     expect(changes()).toEqual([]);
     expect(readAppConfig(configPath)?.address).toBe(ADDRESS);
+  });
+
+  test("puts its address in place of one that monad does not take any more, keeping the machine id and name", async () => {
+    mkdirSync(join(dir, "home"));
+    writeFileSync(configPath, JSON.stringify({ machineId: MACHINE, name: "Desk", address: "https://100.64.0.1:7443" }), { mode: 0o600 });
+    expect(() => readAppConfig(configPath)).toThrow("address");
+    expect((await expose(new FakeTerminal(), { yes: true })).code).toBe(0);
+    expect(readAppConfig(configPath)).toEqual({ machineId: MACHINE, name: "Desk", address: ADDRESS });
+  });
+
+  test("a name that begins with xn--, which no phone's request can carry: says so, and changes nothing", async () => {
+    const name = "xn--bcher-kva.example.ts.net";
+    status({ Self: { DNSName: `${name}.` }, CertDomains: [name] });
+    const terminal = new FakeTerminal();
+    expect((await expose(terminal, { yes: true })).code).toBe(1);
+    expect(terminal.output).toContain(`https://${name}:7443 cannot be monad's address for phones.`);
+    expect(changes()).toEqual([]);
+    expect(existsSync(configPath)).toBe(false);
   });
 
   test("when tailscale serve fails, nothing is saved", async () => {

@@ -12,9 +12,9 @@ import {
 } from "node:crypto";
 import { z } from "zod";
 import {
+  AppAddressSchema,
   Base64Url32Schema,
   DeviceNameSchema,
-  FUNNEL_PORTS,
   fromBase64Url,
   KeyKindSchema,
   NonceSchema,
@@ -108,20 +108,8 @@ export const ProofSchema = bytesSchema(64);
 /** A SHA-256 as it is written everywhere in this contract. */
 const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, { error: "expected a SHA-256 as 64 hex digits in lower case" });
 
-/** One label of a host. An "xn--" label is refused: URL parsers decode it, and do not agree on which are right. */
-const LABEL = "(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
-/** The last label begins with a letter, or a parser takes the host for an IPv4 address and writes it another way. */
-const HOST = `(?:${LABEL}\\.)*(?=[a-z])${LABEL}`;
-const ADDRESS = new RegExp(`^https://(${HOST}):([1-9][0-9]{0,4})$`);
-
-/** The computer's public address in a link and in every text: narrower than AppAddressSchema, and one spelling of each. */
-export const ProofAddressSchema = z.string().refine(
-  (text) => {
-    const [, host = "", port = ""] = ADDRESS.exec(text) ?? [];
-    return host !== "" && host.length <= 253 && Number(port) <= 65_535 && !(FUNNEL_PORTS as readonly number[]).includes(Number(port));
-  },
-  { error: "expected https://<host>:<port>, with a port other than 443, 8443 and 10000" },
-);
+/** The computer's public address in a link and in every text: the one that app.json takes too, spelled in one way. */
+export const ProofAddressSchema = AppAddressSchema;
 
 /** Letters, digits and "-._~", and every other byte as "%" and two capital hex digits: what no HTTP library rewrites. */
 const TARGET_CHARACTER = "(?:[A-Za-z0-9._~-]|%(?!2[DE]|3[0-9]|4[1-9A-F]|5[0-9AF]|6[1-9A-F]|7[0-9AE])[0-9A-F]{2})";

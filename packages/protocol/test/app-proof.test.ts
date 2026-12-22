@@ -9,7 +9,7 @@ import {
   AnswerSchema,
   APP_ERROR_CODES,
   APP_SIGNATURE_DOMAIN,
-  AppAddressSchema,
+  AppConfigSchema,
   AppSearchRequestSchema,
   BODY_HEADER,
   answerDoorFits,
@@ -230,9 +230,19 @@ describe("what has one spelling", () => {
     }
   });
 
-  test("an address is one for app.json too, and a target what a URL parser leaves alone", () => {
+  test("app.json takes only the address that the proof can sign", () => {
+    const { machineId } = vectors.links[0] as ProofPairingLink;
+    const taken = (address: string) => ({ address, taken: AppConfigSchema.safeParse({ machineId, address }).success });
     for (const address of vectors.addresses.right) {
-      expect(AppAddressSchema.safeParse(address).success).toBe(true);
+      expect(taken(address)).toEqual({ address, taken: true });
+    }
+    for (const { value } of vectors.addresses.wrong) {
+      expect(taken(value)).toEqual({ address: value, taken: false });
+    }
+  });
+
+  test("a URL parser leaves a right address and a right target alone", () => {
+    for (const address of vectors.addresses.right) {
       for (const target of vectors.targets.right) {
         const url = new URL(`${address}${target}`);
         expect([url.origin, `${url.pathname}${url.search}`]).toEqual([address, target]);

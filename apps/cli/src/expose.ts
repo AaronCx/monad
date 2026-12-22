@@ -1,4 +1,4 @@
-import { appConfigPath, ensureAppConfig, readAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { appConfigPath, readAppConfig, saveAppAddress, writeAppConfig } from "@aaroncx/engine";
 import { APP_DEFAULT_PORT, AppAddressSchema } from "@aaroncx/protocol";
 import { pidAlive, readDaemonInfo } from "./daemon.ts";
 import {
@@ -194,8 +194,7 @@ export async function exposeDoor(deps: DoorDeps & ExposeFlags): Promise<number> 
     say(`tailscale serve already publishes port ${SERVE_PORT} to ${target}.`);
   }
 
-  const saved = ensureAppConfig(deps.configPath);
-  writeAppConfig({ ...saved, address }, deps.configPath);
+  saveAppAddress(address, deps.configPath);
   say(`Saved ${address} as this computer's address for phones.`);
   if (deps.probe) {
     say("Checking that it answers. The first time, Tailscale gets the certificate now, which can take a minute.");

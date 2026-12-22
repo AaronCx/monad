@@ -343,24 +343,26 @@ export function appSignedText(fields: SignedRequestFields): string {
 
 // ---------------------------------------------------------------- app.json and the pairing link
 
+/** One label of a host. An "xn--" label is refused: URL parsers decode it, and do not agree on which are right. */
+const LABEL = "(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+/** The last label begins with a letter, or a parser takes the host for an IPv4 address and writes it another way. */
+const HOST = `(?:${LABEL}\\.)*(?=[a-z])${LABEL}`;
+const ADDRESS = new RegExp(`^https://(${HOST}):([1-9][0-9]{0,4})$`);
+
 /**
- * The public address: an https origin with an explicit port that Funnel cannot use, written exactly as the
- * URL parser prints it (lowercase host, no path, no trailing slash). Its host and port are the only Host the
- * app listener accepts.
+ * The public address: https, a host name in lower case and a port that Funnel cannot use, and nothing behind
+ * them. Its host and port are the only Host the app listener accepts. Every request of a phone signs it as text
+ * (app-proof.ts), so each address has one spelling, and it is the one that a URL parser prints.
  */
 export const AppAddressSchema = z.string().refine(
-  (raw) => {
-    try {
-      const url = new URL(raw);
-      return (
-        url.protocol === "https:" &&
-        url.origin === raw &&
-        url.port !== "" &&
-        !(FUNNEL_PORTS as readonly number[]).includes(Number(url.port))
-      );
-    } catch {
-      return false;
-    }
+  (text) => {
+    const [, host = "", port = ""] = ADDRESS.exec(text) ?? [];
+    return (
+      host !== "" &&
+      host.length <= 253 &&
+      Number(port) <= 65_535 &&
+      !(FUNNEL_PORTS as readonly number[]).includes(Number(port))
+    );
   },
   { error: "expected https://<host>:<port>, with a port other than 443, 8443 and 10000" },
 );

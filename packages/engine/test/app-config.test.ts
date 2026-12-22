@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appConfigPath, ensureAppConfig, readAppConfig, writeAppConfig } from "../src/app-config.ts";
+import { appConfigPath, ensureAppConfig, readAppConfig, saveAppAddress, writeAppConfig } from "../src/app-config.ts";
 import { checkOwnFile, replaceOwnFile } from "../src/own-file.ts";
 
 let dirs: string[] = [];
@@ -74,6 +74,61 @@ describe("app.json", () => {
     expect(() => writeAppConfig({ machineId, address: "https://machine.example.ts.net:443" }, path)).toThrow();
     writeFileSync(path, JSON.stringify({ machineId, address: "http://machine.example.ts.net:7443" }), { mode: 0o600 });
     expect(thrown(() => readAppConfig(path))).toBe(`${path} has settings monad does not understand: address (custom)`);
+  });
+
+  // Everything the phone signs names the address, so monadd must have it in the one spelling that the proof takes.
+  test("refuses an address with xn--, an IP address, a capital letter or a port of Funnel", () => {
+    const path = join(tempHome(), "app.json");
+    const { machineId } = ensureAppConfig(path);
+    for (const address of [
+      "https://xn--bcher-kva.example.ts.net:7443",
+      "https://100.64.0.1:7443",
+      "https://Machine.example.ts.net:7443",
+      "https://machine.example.ts.net:8443",
+    ]) {
+      expect(() => writeAppConfig({ machineId, address }, path)).toThrow();
+      writeFileSync(path, JSON.stringify({ machineId, address }), { mode: 0o600 });
+      expect(thrown(() => readAppConfig(path))).toBe(`${path} has settings monad does not understand: address (custom)`);
+    }
+  });
+
+  test("saves an address in place of one that it does not take, and keeps the machine id and the name", () => {
+    const path = join(tempHome(), "app.json");
+    const address = "https://machine.example.ts.net:7443";
+    const machineId = crypto.randomUUID();
+    for (const old of ["https://100.64.0.1:7443", "https://xn--bcher-kva.example.ts.net:7443", address, undefined]) {
+      writeFileSync(path, JSON.stringify({ machineId, name: "Desk", address: old }), { mode: 0o600 });
+      saveAppAddress(address, path);
+      expect(readAppConfig(path)).toEqual({ machineId, name: "Desk", address });
+    }
+  });
+
+  test("saves an address where there is no app.json yet, with a new machine id", () => {
+    const path = join(tempHome(), "app.json");
+    saveAppAddress("https://machine.example.ts.net:7443", path);
+    expect(readAppConfig(path)).toEqual({
+      machineId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      address: "https://machine.example.ts.net:7443",
+    });
+  });
+
+  test("saves no address over a file that is wrong in another way, and none that it does not take", () => {
+    const path = join(tempHome(), "app.json");
+    const address = "https://machine.example.ts.net:7443";
+    const machineId = crypto.randomUUID();
+    const wide = "https://100.64.0.1:7443";
+    for (const text of [
+      '{"machineId":',
+      JSON.stringify({ machineId: "not-an-id", address: wide }),
+      JSON.stringify({ machineId, address: wide, extra: 1 }),
+    ]) {
+      writeFileSync(path, text, { mode: 0o600 });
+      expect(() => saveAppAddress(address, path)).toThrow();
+      expect(readFileSync(path, "utf8")).toBe(text);
+    }
+    writeAppConfig({ machineId, address }, path);
+    expect(() => saveAppAddress(wide, path)).toThrow();
+    expect(readAppConfig(path)).toEqual({ machineId, address });
   });
 
   test("refuses unknown settings and broken JSON without quoting them", () => {
