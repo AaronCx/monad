@@ -763,6 +763,12 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             // A letter of katakana like a dash, an x or a slash, beside a Latin letter or a digit, or where it could be the sign.
             ("\u{30B5}\u{30FC}v2", "\u{30B5}\\u{30FC}v2"), ("\u{30A2}\u{30CB}\u{30E1}2", "\u{30A2}\u{30CB}\\u{30E1}2"), ("my\u{30E1}\u{30E2}", "my\\u{30E1}\u{30E2}"),
             ("~\u{30CE}\u{30DB}", "~\\u{30CE}\u{30DB}"), ("\u{30DB}\u{30CE}.x", "\u{30DB}\\u{30CE}.x"), ("a/\u{30FC}\u{30C9}", "a/\\u{30FC}\u{30C9}"),
+            // Behind a slash one like a slash is read as the second of an address, and what is behind it as another computer.
+            ("curl https:/\u{30CE}\u{30DB}\u{30C6}\u{30EB}.jp", "curl https:/\\u{30CE}\u{30DB}\u{30C6}\u{30EB}.jp"), ("~/\u{30CE}\u{6771}", "~/\\u{30CE}\u{6771}"),
+            // Like T and L, and in Latin words or alone like < L || ^ Z U C and P.
+            ("npm run \u{4E05}est", #"npm run \u{4E05}est"#), ("ls \u{4E5A}OG", #"ls \u{4E5A}OG"#), ("bash \u{304F} x", #"bash \u{304F} x"#),
+            ("ls \u{3057}OG", #"ls \u{3057}OG"#), ("a \u{5202} b", #"a \u{5202} b"#), ("HEAD\u{3078}", #"HEAD\u{3078}"#), ("\u{4E59}2", #"\u{4E59}2"#),
+            ("\u{51F5}RL", #"\u{51F5}RL"#), ("\u{531A} -f x", #"\u{531A} -f x"#), ("$\u{5369}ATH", #"$\u{5369}ATH"#), ("cat \u{304F}\u{304F} x", #"cat \u{304F}\u{304F} x"#),
             // A Chinese one like a dash at the end of a name.
             ("\u{7B2C}\u{4E00}.txt", "\u{7B2C}\\u{4E00}.txt"),
             ("\u{E1}\u{43E}\u{436}", "\u{E1}\\u{43E}\\u{436}"), ("\u{915}\u{301}\u{916}", "\u{915}\\u{301}\u{916}"),
@@ -808,6 +814,8 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         "\u{30B5}\u{30FC}\u{30D0}\u{30FC}\u{3078} \u{30CE}\u{30FC}\u{30C8} \u{30E1}\u{30E2} \u{3082}\u{3046}\u{4E00}\u{3064}",
         // Files with everyday names: memo, note, server, error, anime and list.
         "~/\u{30E1}\u{30E2}.txt", "~/\u{30CE}\u{30FC}\u{30C8}.txt", "\u{30B5}\u{30FC}\u{30D0}\u{30FC}.md", "\"\u{30A8}\u{30E9}\u{30FC}.log\"",
+        // To go, a talk, to the server, and the second of two parties.
+        "\u{884C}\u{304F}.txt", "\u{306F}\u{306A}\u{3057}.txt", "\u{30B5}\u{30FC}\u{30D0}\u{30FC}\u{3078}.md", "\u{7532}\u{4E59}.txt",
         "'\u{30E1}\u{30E2}'", "\u{30A2}\u{30CB}\u{30E1}/1.mp4", "~/\u{4E00}\u{89A7}.txt",
         "\u{6771}\u{4EAC}tokyo", "\u{D55C}\u{AE00}.txt", "\u{30C7}\u{30FC}\u{30BF} \u{30B5}\u{30FC}\u{30D0}\u{30FC} x", "\u{7B2C}\u{4E00}\u{7AE0}", "\u{4EBA}\u{3005}",
         "\u{300C}\u{6771}\u{300D}\u{3001}\u{3002}\u{300E}\u{300F}\u{3010}\u{3011}\u{300A}\u{300B}", "ok \u{1F600} \u{1F44D}\u{1F3FD}",
@@ -868,7 +876,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         ("7B2C 4E00 7AE0", "7B2C -30FC 7AE0"), ("5915 65B9", "-30BF 65B9"), ("5165 53E3", "5165 -30ED"), ("2D 30C7 30FC 30BF", "-30FC 30C7 30FC 30BF"),
         // Parts of characters, which are no words, and the ri of hiragana.
         ("30A4 30F3 30AF", "-4EBB 30F3 30AF"), ("30E1 30E2", "-4E42 30E2"), ("30D2 30F3 30C8", "-5315 30F3 30C8"), ("30CD 30C3 30C8", "-793B 30C3 30C8"),
-        ("30A2 30D7 30EA", "30A2 30D7 -308A"), ("5165 308A 53E3", "5165 30EA -53E3"),
+        ("30A2 30D7 30EA", "30A2 30D7 -308A"), ("5165 308A 53E3", "5165 -30EA -53E3"), ("30D8 -30EA", "3078 308A"), ("30EA 30B9 30C8", "-308A 30B9 30C8"),
     ]) func oneSpellingOfAWordStays(one: String, other: String) {
         for (text, shown) in [letters(one), letters(other)] {
             #expect(Exact.forApproval(text).utf8.elementsEqual(shown.utf8), "\(Exact.forApproval(text))")
@@ -879,7 +887,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     @Test func noTwoJapaneseWordsHaveTheSameShapes() {
         // Each with the letter of katakana first, and three with one shape: kana, Chinese and katakana.
         let shapes = [
-            "\u{30FC}\u{4E00}", "\u{30CB}\u{4E8C}", "\u{30ED}\u{53E3}\u{56D7}", "\u{30D8}\u{3078}", "\u{3042}", "\u{6771}", "\u{30B9}",
+            "\u{30FC}\u{4E00}", "\u{30CB}\u{4E8C}", "\u{30ED}\u{53E3}\u{56D7}", "\u{30D8}\u{3078}", "\u{30EA}\u{308A}", "\u{3042}", "\u{6771}", "\u{30B9}",
         ].map { Array($0.unicodeScalars) }
         var words: [(text: [Unicode.Scalar], shapes: [Int])] = [([], [])]
         var (from, staying) = (0, [[Int]: String]())

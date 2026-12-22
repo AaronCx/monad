@@ -20,8 +20,9 @@ public enum Exact {
         var word: [Unicode.Scalar] = []
         // Whether a sign is right before the word, which could be read together with it.
         var isTouched = false
+        var isBehindSlash = false
         func endWord(isTouchedAfter: Bool) {
-            if !word.isEmpty { out.append(contentsOf: written(word, isTouched: (isTouched, isTouchedAfter))) }
+            if !word.isEmpty { out.append(contentsOf: written(word, isTouched: (isTouched, isTouchedAfter), isBehindSlash: isBehindSlash)) }
             word.removeAll(keepingCapacity: true)
             isTouched = isTouchedAfter
         }
@@ -33,7 +34,8 @@ public enum Exact {
             let isApart = scalar == " " || scalar == "\n" || eastAsianSigns.contains(scalar)
             endWord(isTouchedAfter: !isApart)
             // Behind a slash a name begins, as behind a blank.
-            if scalar == "/" { isTouched = false }
+            isBehindSlash = scalar == "/"
+            if isBehindSlash { isTouched = false }
             let stays = isApart || ("!"..."~").contains(scalar) || isPicture(scalar)
             if stays { out.append(scalar) } else { out.append(contentsOf: escape(scalar)) }
         }
@@ -205,16 +207,18 @@ public enum Exact {
     private static let likeLatin = Set(
         ("\u{5D5}\u{5D6}\u{5D9}\u{5DD}\u{5DF}\u{5E1}\u{627}\u{623}\u{625}\u{622}\u{647}\u{629}\u{93D}\u{CBD}\u{B20}\u{D1F}\u{D20}\u{D31}"
             + "\u{DA7}\u{DBB}\u{E2D}\u{E32}\u{E40}\u{E41}\u{10D8}\u{10E1}\u{10EB}\u{10EE}").unicodeScalars)
-    /// East Asian ones that are drawn like - / O = + x T I or Y.
+    /// East Asian ones that are drawn like - / O = + x T I Y or L.
     private static let likeSigns = Set(
-        "\u{4E00}\u{30FC}\u{30CE}\u{3007}\u{4E8C}\u{30CB}\u{5341}\u{30E1}\u{4E01}\u{5DE5}\u{30A8}\u{4E2B}".unicodeScalars)
+        "\u{4E00}\u{30FC}\u{30CE}\u{3007}\u{4E8C}\u{30CB}\u{5341}\u{30E1}\u{4E01}\u{4E05}\u{5DE5}\u{30A8}\u{4E2B}\u{4E5A}".unicodeScalars)
+    /// And like < L || ^ [ U P or Z. Everyday names end with some of them, so beside a sign these stay.
+    private static let likeSignsAlone = Set("\u{304F}\u{3057}\u{5202}\u{3078}\u{531A}\u{51F5}\u{5369}\u{4E59}".unicodeScalars)
     /// Chinese ones that are drawn like a letter of katakana, and in the same order these letters: the long mark, ni, e, ka, ro,
     /// ta, to, ha, chi and o.
     private static let likeKatakana = Set("\u{4E00}\u{4E8C}\u{5DE5}\u{529B}\u{53E3}\u{5915}\u{535C}\u{516B}\u{5343}\u{624D}".unicodeScalars)
     private static let likeChinese = Set("\u{30FC}\u{30CB}\u{30A8}\u{30AB}\u{30ED}\u{30BF}\u{30C8}\u{30CF}\u{30C1}\u{30AA}".unicodeScalars)
 
-    /// A word of letters, marks and digits. `isTouched`: by a sign before it, and by one after it.
-    private static func written(_ word: [Unicode.Scalar], isTouched: (Bool, Bool)) -> String.UnicodeScalarView {
+    /// A word of letters, marks and digits. `isTouched`: by a sign before it, and by one after it, without a slash before it.
+    private static func written(_ word: [Unicode.Scalar], isTouched: (Bool, Bool), isBehindSlash: Bool) -> String.UnicodeScalarView {
         var out = String.UnicodeScalarView()
         let alphabets = word.map(alphabet)
         let foreign = Set(alphabets.compactMap(\.self)).subtracting([.latin, .eastAsian])
@@ -243,14 +247,19 @@ public enum Exact {
             // East Asian letters stand beside Latin ones. Those that are like a sign stay among others, and beside nothing else.
             let run = word[index...].prefix { alphabet($0) == .eastAsian }
             let isOnlySigns = run.allSatisfy(likeSigns.contains)
+            let isAlone = run.allSatisfy { likeSigns.contains($0) || likeSignsAlone.contains($0) }
             for (place, scalar) in zip(run.indices, run) {
                 let (before, next) = (place > run.startIndex ? run[place - 1] : nil, place + 1 < run.endIndex ? run[place + 1] : nil)
                 // A dash, two lines or an x beside another letter of katakana are a part of the word, whatever sign is on the other
                 // side. A stroke like a slash is not: with a sign before it a path would begin there.
                 let isOfWord = isKatakana(scalar) && scalar != "\u{30CE}" && (isKatakana(before) || isKatakana(next))
-                let isTouched = before == nil && (index > 0 || isTouched.0 && !isOfWord)
-                    || next == nil && (run.endIndex < word.count || isTouched.1 && !isOfWord)
-                let isSign = likeSigns.contains(scalar) && (isOnlySigns || isTouched)
+                let isInLatin = before == nil && index > 0 || next == nil && run.endIndex < word.count
+                let isTouched = before == nil && isTouched.0 && !isOfWord || next == nil && isTouched.1 && !isOfWord
+                // `https:/` and that stroke would read as `https://` and another computer. Before a long mark, as in the word for
+                // a note, it stays: behind a real slash that mark is written out.
+                let isSecondSlash = scalar == "\u{30CE}" && index == 0 && before == nil && isBehindSlash && next != "\u{30FC}"
+                let isSign = likeSigns.contains(scalar) && (isOnlySigns || isInLatin || isTouched || isSecondSlash)
+                    || likeSignsAlone.contains(scalar) && (isAlone || isInLatin)
                 if isSign || isTwin(scalar, between: before, and: next) { out.append(contentsOf: escape(scalar)) } else { out.append(scalar) }
             }
             index = run.endIndex
@@ -313,9 +322,10 @@ public enum Exact {
         case 0x30D8...0x30DA: !looksIt(next)
         // No word begins with the long mark, but many go on behind it.
         case 0x30FC: !looksIt(before)
-        // Ri: the one of hiragana can stand beside a Chinese one, in the word for an entrance.
+        // Ri: the one of hiragana can stand beside a Chinese one, in the word for an entrance. That of katakana stays only beside a
+        // letter that says for sure that the word is katakana.
         case 0x308A: isKatakana(before) || isKatakana(next)
-        case 0x30EA: !looksIt(before) && !looksIt(next)
+        case 0x30EA: !hasNoTwin(before) && !hasNoTwin(next)
         case _ where likeKatakana.contains(scalar): looksIt(before) || looksIt(next)
         case _ where likeChinese.contains(scalar): !looksIt(before) && !looksIt(next)
         default: false
@@ -325,6 +335,11 @@ public enum Exact {
     /// Without the small ka and ke, which stand among Chinese ones: in the word for one month.
     private static func isKatakana(_ letter: Unicode.Scalar?) -> Bool {
         letter.map { (0x30A1...0x30F4).contains($0.value) || $0 == "\u{30FC}" } ?? false
+    }
+
+    /// A letter of katakana that no other one is drawn like: not he, be, pe or ri.
+    private static func hasNoTwin(_ letter: Unicode.Scalar?) -> Bool {
+        letter.map { (0x30A1...0x30F4).contains($0.value) && !likeChinese.contains($0) && !(0x30D8...0x30DA).contains($0.value) && $0 != "\u{30EA}" } ?? false
     }
 
     /// Whether nobody can take the word for a Latin one, or for signs.
