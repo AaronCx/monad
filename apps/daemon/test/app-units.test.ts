@@ -495,6 +495,52 @@ describe("an event stream's back-pressure", () => {
     expect(tracked()).toBe(0);
   });
 
+  test("a single event larger than the limit waits for a slow phone, and only what is behind it counts", () => {
+    const { res, stream } = eventStream({ limit: 1000 });
+    stream.send(`0${"x".repeat(200)}`);
+    stream.send(`1${"x".repeat(4999)}`);
+    stream.send(`2${"y".repeat(899)}`);
+    expect({ ended: stream.isEnded, sent: res.written.length }).toEqual({ ended: false, sent: 1 });
+    res.take(200);
+    expect(res.written.map((text) => text[0])).toEqual(["0", "1"]);
+    // The phone reads the large one now. Another one waits for its turn like the first.
+    stream.send(`3${"x".repeat(99)}`);
+    expect(stream.isEnded).toBe(false);
+    stream.send(`4${"x".repeat(999)}`);
+    expect({ ended: stream.isEnded, destroyed: res.destroyed }).toEqual({ ended: true, destroyed: true });
+  });
+
+  test("the first live event behind a backlog may be larger than the limit too", () => {
+    const { res, stream } = eventStream({ limit: 1000 });
+    stream.hold();
+    stream.sendAhead(`b${"y".repeat(199)}`);
+    stream.sendAhead(`b${"y".repeat(199)}`);
+    stream.send(`l${"z".repeat(4999)}`);
+    stream.send(`l${"z".repeat(999)}`);
+    expect(stream.isEnded).toBe(false);
+    stream.release();
+    stream.send(`l${"z".repeat(9)}`);
+    expect({ ended: stream.isEnded, destroyed: res.destroyed }).toEqual({ ended: true, destroyed: true });
+  });
+
+  test("sends what waited in one go when the connection takes all of it, as Bun's does", () => {
+    const { res, stream } = eventStream({ limit: 1_000_000 });
+    // Bun says "drain" inside each write that is taken whole; a write inside the one before would overflow the stack.
+    res.write = (text: string) => {
+      res.written.push(text);
+      res.emit("drain");
+      return true;
+    };
+    stream.hold();
+    const frames = Array.from({ length: 20_000 }, (_, index) => String(index));
+    for (const text of frames) {
+      stream.send(text);
+    }
+    stream.release();
+    expect(res.written).toEqual(frames);
+    stream.end();
+  });
+
   test("frames sent ahead never count against the limit, however many wait", () => {
     const { res, stream } = eventStream({ limit: 1000 });
     stream.hold();

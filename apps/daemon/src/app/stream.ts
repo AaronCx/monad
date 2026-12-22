@@ -20,7 +20,11 @@ export const KEEPALIVE_MS = 15_000;
 /** What a stream hands to its connection at a time; what comes while that much waits there, waits in monadd. */
 export const STREAM_HIGH_WATER = 64 * 1024;
 
-/** A phone for which more than this waits in monadd has stopped reading: its stream is closed. */
+/**
+ * A phone for which more than this waits in monadd has stopped reading: its stream is closed. The event that goes next
+ * does not count, only what is behind it: a single one can be larger than this, and a phone that is cut because of it
+ * would come back to the same one.
+ */
 export const STREAM_WAITING_LIMIT = 1024 * 1024;
 
 /** One server-sent event: an id when it has a number, its name, and its data as JSON on one line. */
@@ -62,6 +66,8 @@ export class EventStream {
   /** What waits that counts against the limit. */
   private waitingBytes = 0;
   private ended = false;
+  /** Whether flush runs: Bun says "drain" inside res.write, once for each write that the connection took whole. */
+  private flushing = false;
   private readonly endings: Array<() => void> = [];
   private readonly forget: () => void;
   private readonly timer: ReturnType<typeof setInterval>;
@@ -131,7 +137,9 @@ export class EventStream {
     (this.held ?? this.waiting).push({ text, counted: true });
     this.waitingBytes += text.length;
     this.flush();
-    if (this.waitingBytes > this.limit) {
+    // What came live goes in this order, held or not.
+    const next = this.waiting.find((frame) => frame.counted) ?? this.held?.[0];
+    if (this.waitingBytes - (next?.text.length ?? 0) > this.limit) {
       this.cut();
     }
   }
@@ -224,16 +232,21 @@ export class EventStream {
 
   /** Hands what waits to the connection while it has room. */
   private flush(): void {
-    if (this.ended) {
+    if (this.ended || this.flushing) {
       return;
     }
     this.noteTaken();
-    while (this.waiting.length > 0 && this.res.writableLength <= this.highWater) {
-      const { text, counted } = this.waiting.shift() as Waiting;
-      if (counted) {
-        this.waitingBytes -= text.length;
+    this.flushing = true;
+    try {
+      while (this.waiting.length > 0 && this.res.writableLength <= this.highWater) {
+        const { text, counted } = this.waiting.shift() as Waiting;
+        if (counted) {
+          this.waitingBytes -= text.length;
+        }
+        this.res.write(text);
       }
-      this.res.write(text);
+    } finally {
+      this.flushing = false;
     }
     this.lastLength = this.res.writableLength;
     if (this.hasRoom()) {
