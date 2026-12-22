@@ -1,13 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ProjectFolderError, type Projects, projectUsable } from "@aaroncx/engine";
+import { areaUsable, ProjectFolderError, type Projects, projectUsable } from "@aaroncx/engine";
 import { AddProjectRequestSchema, type ProjectRecord } from "@aaroncx/protocol";
 import { BodyError, readBody } from "./app/http.ts";
 import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./app/server.ts";
 
 /**
  * The master listener's /v1/projects (decision record 0014, milestone 3b), behind its daemon token and its
- * loopback Host check: what `monad project add`, `list` and `remove` call. A phone can never register a folder:
- * the app listener has no such route. Answers say the path, which the computer's own person typed.
+ * loopback Host check: what `monad project add`, `list` and `remove` call, for the registered folders and the areas. A
+ * phone can never register a folder nor name an area: the app listener has no such route. Answers say the path, which
+ * the computer's own person typed.
  */
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -37,11 +38,12 @@ async function add(projects: Projects, req: IncomingMessage, res: ServerResponse
   }
   const parsed = AddProjectRequestSchema.safeParse(json);
   if (!parsed.success) {
-    refuse(res, 400, "invalid_request", 'expected {"path": "<absolute path>", "name"?: "<name>"}');
+    refuse(res, 400, "invalid_request", 'expected {"path": "<absolute path>", "name"?: "<name>", "area"?: true}');
     return;
   }
+  const { path, name, area } = parsed.data;
   try {
-    send(res, 201, { project: recordOf(projects.add(parsed.data.path, parsed.data.name), true) });
+    send(res, 201, { project: recordOf(area ? await projects.addArea(path, name) : projects.add(path, name), true) });
   } catch (error) {
     if (error instanceof ProjectFolderError) {
       refuse(res, 400, "folder_refused", error.message);
@@ -62,7 +64,10 @@ export function createProjectControlRoute(projects: Projects) {
     const one = /^\/v1\/projects\/([0-9a-f-]{36})$/.exec(pathname);
     const answer = async (): Promise<void> => {
       if (pathname === "/v1/projects" && method === "GET") {
-        send(res, 200, { projects: projects.all().map((project) => recordOf(project, projectUsable(project))) });
+        send(res, 200, {
+          projects: projects.all().map((project) => recordOf(project, projectUsable(project))),
+          areas: projects.areas().map((area) => recordOf(area, areaUsable(area))),
+        });
       } else if (pathname === "/v1/projects" && method === "POST") {
         await add(projects, req, res);
       } else if (one && method === "DELETE") {
@@ -70,7 +75,7 @@ export function createProjectControlRoute(projects: Projects) {
         if (removed) {
           send(res, 200, { removed: true, project: recordOf(removed, false) });
         } else {
-          refuse(res, 404, "unknown_project", "no registered folder has this id");
+          refuse(res, 404, "unknown_project", "no registered folder or area has this id");
         }
       } else {
         refuse(res, 404, "not_found", "not found");

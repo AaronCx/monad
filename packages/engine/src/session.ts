@@ -125,8 +125,8 @@ export interface SubmittedPrompt {
   text: string;
   deviceId?: string;
   /**
-   * Whether the device signed it. Only a signed message is a person's decision about a held queue of a session in
-   * fix mode, and a message that waits unsigned never starts while its session is in fix mode.
+   * Whether the device signed it. Where messages are signed (SessionManager.signsMessages), only a signed one is a
+   * person's decision about a held queue, and one that waits unsigned never starts.
    */
   signed?: boolean;
   /**
@@ -1271,7 +1271,7 @@ export class SessionManager {
 
   /**
    * Takes a waiting message back: it never runs, and a repeat of its id does not queue it again. Taking one back
-   * is a person deciding about the queue (in fix mode only when it is signed), so a queue that waited for one goes
+   * is a person deciding about the queue (where messages are signed only when it is), so a queue that waited for one goes
    * on with the rest, also after a restart. Throws SessionWriteError "not_queued" for a message that started (or
    * never waited).
    */
@@ -1318,16 +1318,24 @@ export class SessionManager {
 
   /**
    * How the daemon judges a waiting message as it starts, besides the engine's own rule (a message that was not
-   * signed never starts while its session is in fix mode): whether the phone may still write there, and whether
+   * signed never starts where messages are signed): whether the phone may still write there, and whether
    * its device is still paired. A gate that throws holds the queue.
    */
   gateQueue(gate: (record: SessionRecord, entry: QueueEntry) => QueueVerdict): void {
     this.queueGate = gate;
   }
 
-  /** Whether a phone's act is a person's decision about a held queue: in fix mode only a signed one is. */
+  /**
+   * Whether a phone signs its messages to a session (decision record 0014, D4): in fix mode, where edits need no yes, and
+   * in a picked folder that was no repository, where the agent reads without a question whatever a person keeps there.
+   */
+  signsMessages({ id, mode }: SessionRecord): boolean {
+    return mode === "fix" || this.store.writing.origin(id)?.kind === "folder";
+  }
+
+  /** Whether a phone's act is a person's decision about a held queue: where messages are signed, only a signed one is. */
   private decides(record: SessionRecord, signed: boolean | undefined): boolean {
-    return signed === true || record.mode !== "fix";
+    return signed === true || !this.signsMessages(record);
   }
 
   /**
@@ -1449,7 +1457,7 @@ export class SessionManager {
    * step. Which are offered is the caller's to know; that the harness and the provider stay, and an address that the id
    * names, is checked here. Where the provider's address is in providers.json, the file decides, as at a start. A
    * vendor's process is neither started nor asked. A queue that waits because the vendor refused the last
-   * choice goes on, except in fix mode, where only a signed message is a person's decision about it.
+   * choice goes on, except where only a signed message is a person's decision about it (decides).
    */
   setOptions(id: SessionId, options: RunOptions, by: Answerer = { kind: "computer" }): void {
     const record = this.mustGet(id);
@@ -1524,7 +1532,7 @@ export class SessionManager {
   /**
    * Starts the oldest waiting message, if no turn runs, the queue is not held and the session is not closing: its
    * prompt goes in as it leaves the queue, in one step. The message is judged again first, as it starts now: one
-   * that was not signed never starts while the session is in fix mode, and the daemon's gate may hold the queue
+   * that was not signed never starts where messages are signed, and the daemon's gate may hold the queue
    * or take the message back. Returns whether a turn started.
    */
   private startNext(id: SessionId, session: LiveSession): boolean {
@@ -1545,7 +1553,7 @@ export class SessionManager {
       }
       // submit lets none of these wait, but a queue can be older than what it refuses.
       const refused = refusesCommand(record.backend, phonePrompt(id, head).prompt);
-      const verdict = refused ? "withdraw" : record.mode === "fix" && !head.signed ? "hold" : this.judge(record, head);
+      const verdict = refused ? "withdraw" : !this.decides(record, head.signed) ? "hold" : this.judge(record, head);
       if (verdict === "start") {
         break;
       }

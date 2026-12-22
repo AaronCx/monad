@@ -69,7 +69,7 @@ export interface QueueEntry {
   text: string;
   deviceId?: string;
   queuedAt: string;
-  /** Whether the device signed it: one that was not never starts while its session is in fix mode. */
+  /** Whether the device signed it: one that was not never starts where messages are signed (SessionManager.signsMessages). */
   signed: boolean;
 }
 

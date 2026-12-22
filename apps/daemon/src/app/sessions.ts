@@ -61,9 +61,10 @@ export class AppSessions {
     readonly projects: Projects,
   ) {}
 
-  /** A session's mode as stored, for the dispatcher's question whether a message to it must be signed. */
-  modeOf(id: SessionId): string | undefined {
-    return this.store.get(id)?.mode;
+  /** Whether a message to a session must be signed (SessionManager.signsMessages), for the dispatcher. */
+  signsMessages(id: SessionId): boolean {
+    const record = this.store.get(id);
+    return record !== undefined && this.manager.signsMessages(record);
   }
 
   /** The summary of one listing: what a list, the machine stream and PATCH answer with. */
@@ -102,6 +103,7 @@ export class AppSessions {
       pinned: listing.pinned,
       archived: listing.archived,
       writable,
+      signsMessages: record !== undefined && this.manager.signsMessages(record),
       lastSeq: summary.seq,
     };
   }

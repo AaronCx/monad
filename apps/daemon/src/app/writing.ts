@@ -8,6 +8,7 @@ import {
   discardOwnCopy,
   hasChanges,
   oneLine,
+  type PickedFolder,
   type ProjectRow,
   ProjectRulesError,
   type Projects,
@@ -16,6 +17,7 @@ import {
   type RunOptions,
   type SessionManager,
   SessionOptionError,
+  type SessionOrigin,
   type SessionStore,
   SessionWriteError,
 } from "@aaroncx/engine";
@@ -23,6 +25,9 @@ import {
   type AppErrorCode,
   CANCELS_PER_MINUTE,
   type ChangeOptions,
+  FOLDER_LEVEL_MAX,
+  type FolderLevel,
+  type FolderRef,
   type HarnessEntry,
   type MachineBackend,
   type ModelChoice,
@@ -36,6 +41,7 @@ import {
   type QueuedPrompt,
   type QueueQuery,
   type QueueWithSignatures,
+  RECENT_FOLDERS_MAX,
   type SessionId,
   type SessionOptions,
   type SessionRecord,
@@ -92,11 +98,18 @@ function startRefusal(error: unknown): AppErrorCode {
   return error instanceof ProjectRulesError ? "project_rules_unreadable" : "start_failed";
 }
 
+/** The folder of a new session: how it goes again when the session does not come, and what is written down of it. */
+interface SessionFolder {
+  cwd: string;
+  discard: () => Promise<void>;
+  origin?: Pick<SessionOrigin, "kind" | "branch">;
+}
+
 /**
  * What a paired phone writes (decision record 0014, milestone 3b): a new session in a registered folder, a copy
- * of one or a plain chat; a message, and the queue of those that wait; another model or effort; a cancel and a
- * close. Every write asks Projects.writable at the time it is made, says in the audit which device made it, and
- * never says a path.
+ * of one, a folder picked in an area or a plain chat; a message, and the queue of those that wait; another model or
+ * effort; a cancel and a close. Every write asks Projects.writable at the time it is made, says in the audit which
+ * device made it, and never says a path.
  */
 export class AppWriting {
   /** Starts in progress, by device and first message id: a repeat waits for the first and gets what it made. */
@@ -135,7 +148,7 @@ export class AppWriting {
     }));
   }
 
-  /** GET /app/v1/projects: the registered folders that are usable now, without their paths. */
+  /** GET /app/v1/projects: the registered folders that are usable now, the areas and the last picks, without their paths. */
   projectList(): Promise<ProjectList> {
     if (this.listing === undefined) {
       const listing = this.readProjects().finally(() => {
@@ -149,17 +162,27 @@ export class AppWriting {
   }
 
   private async readProjects(): Promise<ProjectList> {
-    const usable = this.options.projects.usable();
-    const changes = await Promise.all(usable.map((project) => hasChanges(project.path)));
+    const { projects } = this.options;
+    const look = projects.look();
+    const changes = await Promise.all(look.projects.map((project) => hasChanges(project.path)));
     return {
-      projects: usable.map((project, index) => ({
+      projects: look.projects.map((project, index) => ({
         id: project.id,
         name: project.name,
         branch: branchOf(project.path) ?? null,
         hasChanges: changes[index] ?? null,
         lastSessionAt: this.options.store.writing.lastSessionAt(project) ?? null,
+        folder: projects.place(project.path, look) ?? null,
       })),
+      areas: look.areas.map(({ id, name }) => ({ id, name })),
+      recent: projects.recent(RECENT_FOLDERS_MAX, look),
     };
+  }
+
+  /** POST /app/v1/folders. Why there is nothing to see is not said: that a hidden folder is there, for one. */
+  async folders(ref: FolderRef): Promise<Outcome<FolderLevel>> {
+    const level = await this.options.projects.level(ref, FOLDER_LEVEL_MAX);
+    return level ? ok(level) : no("project_unavailable");
   }
 
   /**
@@ -189,7 +212,7 @@ export class AppWriting {
         this.options.store.writing.promptRow(row.sessionId, body.prompt.id) === undefined &&
         !this.options.projects.writable(record).writable
       ) {
-        return no(record.status === "closed" ? "session_closed" : "not_writable");
+        return no(record.status === "closed" ? "session_closed" : "folder_changed");
       }
       try {
         this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true });
@@ -212,7 +235,7 @@ export class AppWriting {
   private async firstStart(device: DeviceRecord, body: NewSession, bodySha256: string): Promise<Outcome<SessionSummary>> {
     const { manager, store, projects, devices } = this.options;
     const ownCopy = body.ownCopy === true;
-    const chat = body.projectId === undefined || body.projectId === null;
+    const chat = typeof body.projectId !== "string" && !body.folder;
     // Fix mode only in a copy of a registered folder: there its edits need no question (D12).
     if ((body.mode !== "interactive" && body.mode !== "fix") || (body.mode === "fix" && (!ownCopy || chat))) {
       return no("mode_refused");
@@ -228,17 +251,20 @@ export class AppWriting {
     if (refusesCommand(body.backend, [{ type: "text", text: body.prompt.text }])) {
       return no("command_refused");
     }
-    let project: ProjectRow | undefined;
-    if (!chat) {
-      project = projects.usableById(body.projectId as string);
-      if (!project) {
-        return no("project_unavailable");
-      }
+    // A folder named by its place in an area can be a registered one, which counts then.
+    const place = chat ? undefined : body.folder ? projects.pick(body.folder) : projects.usableById(body.projectId as string);
+    if (!chat && !place) {
+      return no("project_unavailable");
+    }
+    const picked = place !== undefined && "kind" in place;
+    // A copy and fix mode take the folder's code for the person's own, which nobody has said of a picked one.
+    if (picked && ownCopy) {
+      return no("not_registered");
     }
     const sessionId = Bun.randomUUIDv7();
-    let folder: { cwd: string; discard: () => Promise<void>; origin?: { kind: "copy" | "chat"; branch?: string } };
+    let folder: SessionFolder;
     try {
-      folder = await this.makeFolder(sessionId, project, ownCopy, body.prompt.text);
+      folder = await this.makeFolder(sessionId, place, ownCopy, body.prompt.text);
     } catch {
       return no("start_failed");
     }
@@ -255,15 +281,17 @@ export class AppWriting {
         backend: body.backend,
         ...(body.model ? { model: body.model } : {}),
         ...(body.effort ? { effort: body.effort } : {}),
+        ...(picked ? { trust: "untrusted" as const } : {}),
       });
       store.writing.recordStart({ deviceId: device.id, promptId: body.prompt.id, bodySha256, sessionId });
       if (folder.origin) {
-        store.writing.setOrigin({ sessionId, path: folder.cwd, ...folder.origin, ...(project ? { projectId: project.id } : {}) });
+        const projectId = place && ("kind" in place ? store.writing.folderId(place.path) : place.id);
+        store.writing.setOrigin({ sessionId, path: folder.cwd, ...folder.origin, ...(projectId ? { projectId } : {}) });
       }
     });
     devices.audit("session_started", {
       deviceId: device.id,
-      detail: { sessionId, promptId: body.prompt.id, mode: body.mode, ownCopy, chat, backend: body.backend },
+      detail: { sessionId, promptId: body.prompt.id, mode: body.mode, ownCopy, chat, picked, backend: body.backend },
     });
     try {
       await manager.activate(sessionId);
@@ -276,7 +304,7 @@ export class AppWriting {
     // The first message is a write like any other: the folder must still be writable, and the session still open.
     const record = manager.get(sessionId);
     if (record === undefined || !projects.writable(record).writable) {
-      return await this.failStart(device, body, sessionId, record?.status === "closed" ? "session_closed" : "not_writable");
+      return await this.failStart(device, body, sessionId, record?.status === "closed" ? "session_closed" : "folder_changed");
     }
     try {
       manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true });
@@ -335,35 +363,35 @@ export class AppWriting {
     return undefined;
   }
 
-  /** The session's folder: the registered one, a copy of it, or a new empty one for a chat. */
+  /** The session's folder: the registered one, a copy of it, the picked one, or a new empty one for a chat. */
   private async makeFolder(
     sessionId: SessionId,
-    project: ProjectRow | undefined,
+    place: ProjectRow | PickedFolder | undefined,
     ownCopy: boolean,
     text: string,
-  ): Promise<{ cwd: string; discard: () => Promise<void>; origin?: { kind: "copy" | "chat"; branch?: string } }> {
-    if (!project) {
+  ): Promise<SessionFolder> {
+    if (!place) {
       const made = chatFolder(sessionId, this.env);
       mkdirSync(made, { recursive: true, mode: 0o700 });
       const cwd = realpathSync.native(made);
       return { cwd, origin: { kind: "chat" }, discard: async () => rmSync(cwd, { recursive: true, force: true }) };
     }
     if (!ownCopy) {
-      return { cwd: project.path, discard: async () => {} };
+      return { cwd: place.path, discard: async () => {}, ...("kind" in place ? { origin: { kind: place.kind } } : {}) };
     }
-    const copy = await createOwnCopy({ repoRoot: project.path, sessionId, title: oneLine(text), env: this.env });
+    const copy = await createOwnCopy({ repoRoot: place.path, sessionId, title: oneLine(text), env: this.env });
     const cwd = realpathSync.native(copy.path);
     return {
       cwd,
       origin: { kind: "copy", branch: copy.branch },
-      discard: () => discardOwnCopy({ repoRoot: project.path, path: copy.path, branch: copy.branch }),
+      discard: () => discardOwnCopy({ repoRoot: place.path, path: copy.path, branch: copy.branch }),
     };
   }
 
   /**
    * POST /app/v1/sessions/:id/prompt. A repeat of a message id it has answers what became of it, also here. `signed`
-   * says whether the dispatcher verified the device's signature: in fix mode only a signed message lets a held queue
-   * go on, and one that waits unsigned never starts in fix mode.
+   * says whether the dispatcher verified the device's signature: where messages are signed, only a signed one lets a held
+   * queue go on, and one that waits unsigned never starts.
    */
   prompt(device: DeviceRecord, id: SessionId, prompt: NewPrompt, signed = false): Outcome<PromptReceipt> {
     const { manager, store, projects, devices } = this.options;
@@ -413,8 +441,8 @@ export class AppWriting {
   }
 
   /**
-   * DELETE /app/v1/sessions/:id/queue/:promptId: a waiting message is taken back, and the rest goes on, except in
-   * fix mode: the route is not signed, so there it lets a held queue go on only once a signed message comes.
+   * DELETE /app/v1/sessions/:id/queue/:promptId: a waiting message is taken back, and the rest goes on, except where
+   * messages are signed: the route is not, so there it lets a held queue go on only once a signed message comes.
    */
   withdraw(device: DeviceRecord, id: SessionId, promptId: string): Outcome<Queue> {
     const record = this.options.manager.get(id);

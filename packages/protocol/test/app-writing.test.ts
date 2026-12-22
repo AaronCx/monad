@@ -4,6 +4,8 @@ import {
   BackendStateSchema,
   ChangeOptionsSchema,
   EventRecordSchema,
+  FolderLevelSchema,
+  FolderRefSchema,
   MachineBackendSchema,
   MachineResponseSchema,
   NewPromptSchema,
@@ -16,6 +18,7 @@ import {
   QueueSchema,
   QueueWithSignaturesSchema,
   SessionOptionsSchema,
+  SessionSummarySchema,
 } from "../src/index.ts";
 
 test("only the opt-in queue shape carries a signature record for each waiting message", () => {
@@ -42,7 +45,7 @@ test("only the opt-in queue shape carries a signature record for each waiting me
 
 /** Each field of a Swift type: true when it is not optional there, so it must be there and not null. */
 const SWIFT: Record<string, Record<string, boolean>> = {
-  Project: { id: true, name: true, branch: false, hasChanges: false, lastSessionAt: false },
+  Project: { id: true, name: true, branch: false, hasChanges: false, lastSessionAt: false, folder: false },
   // The app skips harness, hint and version until its build that shows them.
   Backend: { id: true, name: true, state: true, models: false, harness: false, hint: false, version: false },
   ModelChoice: { id: true, name: true, description: false, efforts: false },
@@ -66,7 +69,9 @@ function expectSwiftReads(type: string, value: unknown): void {
 describe("the shapes of milestone 3b, as the phone reads and sends them", () => {
   test("what monadd answers", () => {
     const list = ProjectListSchema.parse({
-      projects: [{ id: "01a2828f-ee81-7000-82f0-a9a7b63225da", name: "monad", branch: null, hasChanges: null, lastSessionAt: null }],
+      projects: [{ id: "01a2828f-ee81-7000-82f0-a9a7b63225da", name: "monad", branch: null, hasChanges: null, lastSessionAt: null, folder: null }],
+      areas: [],
+      recent: [],
     });
     for (const project of list.projects) {
       expectSwiftReads("Project", project);
@@ -111,6 +116,42 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
       }
     }
     expect([...states].sort()).toEqual([...BackendStateSchema.options].sort());
+  });
+
+  test("the examples of folders-v1, which the app's own tests are to read too", () => {
+    const examples = JSON.parse(readFileSync(new URL("../src/folder-examples.json", import.meta.url), "utf8"));
+    for (const list of [examples.projects, examples.projectsWithoutAnArea]) {
+      expect(ProjectListSchema.parse(list)).toEqual(list);
+    }
+    expect(FolderRefSchema.parse(examples.level.body)).toEqual(examples.level.body);
+    expect(FolderLevelSchema.parse(examples.level.answer)).toEqual(examples.level.answer);
+    expect(NewSessionSchema.parse(examples.start.body)).toEqual(examples.start.body);
+    expect(SessionSummarySchema.parse(examples.start.answer)).toEqual(examples.start.answer);
+  });
+
+  test("a start in a folder of an area: in place of a project, never the area itself, and at most 32 names", () => {
+    const areaId = "a1b2c3d4-0000-4000-8000-000000000001";
+    const body = { backend: "claude-acp", mode: "interactive", prompt: { id: "m1", text: "x" } };
+    const isTaken = (more: object) => NewSessionSchema.safeParse({ ...body, ...more }).success;
+    const folder = { areaId, path: ["github", "monad"] };
+    expect([{ folder }, { folder, projectId: null }, { folder: null }, { folder: null, projectId: areaId }].map(isTaken)).toEqual([true, true, true, true]);
+    expect(isTaken({ folder, projectId: areaId })).toBe(false);
+    expect(isTaken({ folder: { areaId, path: [] } })).toBe(false);
+    // To look into, the area itself is one.
+    expect(FolderRefSchema.safeParse({ areaId, path: [] }).success).toBe(true);
+    const wrong = [
+      { path: ["a"] },
+      { areaId: "a1", path: ["a"] },
+      { areaId, path: "github/monad" },
+      { areaId, path: [""] },
+      { areaId, path: [1] },
+      { areaId, path: ["x".repeat(256)] },
+      { areaId, path: Array.from({ length: 33 }, () => "a") },
+      { ...folder, cwd: "/" },
+    ];
+    for (const ref of wrong) {
+      expect({ ref, look: FolderRefSchema.safeParse(ref).success, start: isTaken({ folder: ref }) }).toEqual({ ref, look: false, start: false });
+    }
   });
 
   test("what the phone sends: its encoder sorts keys and leaves a nil optional out", () => {

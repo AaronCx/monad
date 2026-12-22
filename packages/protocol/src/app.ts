@@ -42,6 +42,8 @@ export const APP_CAPABILITIES = [
   "options-v1",
   // Milestone 4: the open questions, a signed answer to one, and both on the machine stream.
   "questions-v1",
+  // The folders of an area, and a start in one of them; `signsMessages` in a session's summary.
+  "folders-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
@@ -70,6 +72,8 @@ export const APP_ERROR_CODES = [
   "not_queued",
   "command_refused",
   "project_unavailable",
+  "folder_changed",
+  "not_registered",
   "backend_unavailable",
   "model_unavailable",
   "effort_unavailable",

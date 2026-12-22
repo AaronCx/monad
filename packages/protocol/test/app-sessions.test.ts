@@ -45,6 +45,7 @@ const SWIFT: Record<string, SwiftFields> = {
     pinned: true,
     archived: true,
     writable: true,
+    signsMessages: false,
     lastSeq: true,
   },
   ProjectName: { id: true, name: true },
@@ -95,6 +96,7 @@ const summary = {
   pinned: false,
   archived: false,
   writable: false,
+  signsMessages: false,
   lastSeq: 18,
 };
 

@@ -262,7 +262,8 @@ every request:
   vendor agent and must not be monad's master one (decision record 0009). In an interactive session, and in a
   fix session that is not untrusted, a `run_checks` that would start a command of the repository is a question
   first, with the exact commands, and the mount starts only commands that a yes was for (decision record 0007).
-  In fix mode the policy itself says yes to commands on the session's frozen allowlist.
+  In fix mode the policy itself says yes to commands on the session's frozen allowlist. No session in a folder that a
+  phone picked is told of its mount (decision record 0014, "Folders of an area").
 
 A message that the vendor or its adapter would act on by itself, with no tool call and so no question
 (`/plugin`, `/config`, `/mcp`, `/loop` and more), is refused in `SessionManager`, where every message of every client
@@ -373,10 +374,10 @@ Replay reads the status and its events in one SQLite snapshot.
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open, a minute longer when one ended without
-a device, and while a device is paired, and has twenty standard routes under `/app/v1` (the two requests of a pairing,
+a device, and while a device is paired, and has twenty-three standard routes under `/app/v1` (the two requests of a pairing,
 a nonce, the machine, the machine stream, remove itself, since milestone 3a the sessions, their marks, a session's log
-in pages or as a stream, and the search, since milestone 3b the registered folders, a start, a message, the queue,
-cancel and close, and since milestone 4 the open questions and the answer to one); nothing of the master listener
+in pages or as a stream, and the search, since milestone 3b the registered folders and those of an area, a start, a
+message, the queue, the model and effort, cancel and close, and since milestone 4 the open questions and the answer to one); nothing of the master listener
 exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
 (Upgrade) or for a tunnel (CONNECT) is cut on both listeners.
 
@@ -417,18 +418,21 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   session that is not archived and whenever one changes, `session-gone`, since milestone 3b a `queue` whenever the
   queue of a session changes, and since milestone 4 a `question` for every one that waits and as each is asked, and
   `question-settled` with who did;
-- what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths),
-  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain chat; Claude or a native
-  backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the phone's
-  making, signed when the session is in fix mode at that moment), `GET` and
+- what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths, the areas and
+  the folders picked last), `POST /app/v1/folders` (capability `folders-v1`: the names on one level of an area),
+  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude
+  or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
+  phone's making, signed when the session is in fix mode at that moment, or in a picked folder that is no repository), `GET` and
   `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for
   that turn and no other) and `/close`. `GET` and `PUT /app/v1/sessions/<id>/options` (capability `options-v1`) say and
   change the model and effort of the next message (`model`, `effort` or both; ten a minute for one device), never the
   harness or the provider. With the `queue-signatures-v1` capability, only the queue GET accepts
   `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
   carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
-  at the time of each write, in a registered folder, a copy monadd made of one, or a chat's folder
-  (`packages/engine/src/projects.ts`). A cancel too, and ten a minute for one device;
+  at the time of each write, in a registered folder, a copy monadd made of one, a chat's folder, or the folder that a
+  phone picked for this session (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not
+  trusted, asks before every command and change, and has no copy, no fix mode, no project's instructions and no checks
+  tool (decision record 0014, "Folders of an area"). A cancel too, and ten a minute for one device;
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a
@@ -454,7 +458,8 @@ record 0014 has the rules, "Reading".
 The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE /v1/app/pairing/<id>`,
 `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`; when they fit, the answer has the four digits that the person
 types on the phone), `GET /v1/app/devices`, `DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and
-`POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), which only the computer calls.
+`POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), for the registered folders and
+the areas, which only the computer calls.
 The schemas of both are in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, the
 bytes of the proof and of the seal in `app-proof.ts`, with test vectors for the phone in `app-vectors.json`. Record 0014
 has the rules, "Proof on both sides".

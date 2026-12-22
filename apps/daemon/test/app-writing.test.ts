@@ -204,7 +204,7 @@ describe("starting a session", () => {
     const project = s.door.projects.add(folder);
 
     const listed = ProjectListSchema.parse((await phone.send("GET", "/app/v1/projects")).json);
-    expect(listed.projects).toEqual([{ id: project.id, name: "app", branch: "main", hasChanges: false, lastSessionAt: null }]);
+    expect(listed.projects).toEqual([{ id: project.id, name: "app", branch: "main", hasChanges: false, lastSessionAt: null, folder: null }]);
     expect(JSON.stringify(listed)).not.toContain(s.root);
 
     const direct = await start(phone, newSession({ id: "p-direct", text: "Look at the build" }, { projectId: project.id }));
@@ -693,7 +693,7 @@ describe("a waiting message, judged again as it starts", () => {
     s.store.writing.recordStart({ deviceId: phone.deviceId as string, promptId: "crashed", bodySha256: sha256Hex(JSON.stringify(body)), sessionId: record.id });
     s.door.projects.remove(project.id);
     const again = await start(phone, body);
-    expect([again.status, again.json.error?.code]).toEqual([403, "not_writable"]);
+    expect([again.status, again.json.error?.code]).toEqual([409, "folder_changed"]);
     expect(promptsOf(s.store, record.id)).toEqual([]);
   });
 
@@ -736,6 +736,7 @@ describe("authentication of every new route", () => {
     s.store.writing.setCatalog("claude-acp", { models: [{ id: "opus", name: "Opus" }] });
     const routes: Array<[string, string, unknown]> = [
       ["GET", "/app/v1/projects", undefined],
+      ["POST", "/app/v1/folders", { areaId: crypto.randomUUID(), path: [] }],
       ["POST", "/app/v1/sessions", newSession({ id: "second", text: "two" }, { projectId: project.id })],
       ["POST", `/app/v1/sessions/${id}/prompt`, { id: "m", text: "x" }],
       ["GET", `/app/v1/sessions/${id}/queue`, undefined],

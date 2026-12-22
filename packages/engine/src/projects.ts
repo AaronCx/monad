@@ -360,7 +360,7 @@ export class Projects {
     let names: string[];
     try {
       const entries = await readdir(above, { withFileTypes: true });
-      names = entries.filter((entry) => !entry.isFile() && !entry.isSymbolicLink() && !isClosedName(entry.name)).map(({ name }) => name);
+      names = entries.filter((entry) => !entry.isFile() && !isClosedName(entry.name)).map(({ name }) => name);
     } catch {
       return undefined;
     }
