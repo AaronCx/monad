@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { stripVTControlCharacters } from "node:util";
-import { pairingLink } from "@aaroncx/protocol";
+import { proofPairingLink } from "@aaroncx/protocol";
 import { encodeQr, penalty, type QrLevel } from "../src/qr.ts";
 import { drawQr, fittingQuietZone, NARROW_QUIET_ZONE, QUIET_ZONE, qrWidth } from "../src/qr-terminal.ts";
 
@@ -12,6 +12,17 @@ import { drawQr, fittingQuietZone, NARROW_QUIET_ZONE, QUIET_ZONE, qrWidth } from
  * pads by the standard, and zxing-cpp decoded the terminal drawings of 24 links; that harness is not part of
  * the suite because it needs Python.
  */
+
+/** A pairing link as monadd makes it: with any other pairing or keys it is as long. */
+const linkFor = (host: string): string =>
+  proofPairingLink({
+    address: `https://${host}:7443`,
+    pairingId: "0b0e2d4c-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+    secret: "S_-BE-wMfHCCwW80icQ3wPzRJ42YJAuH54DhoL4_Kss",
+    machineId: "402350ca-9dfc-46b6-a887-85ad79ff9b0d",
+    signKey: "BALJA8MwnE02PF9dYewuELPqecJt9DVg1aexx9PKXWDm4lwDsdX776m7qgdA_4XTJfxadceyQEk57lYlYXqabto",
+    agreeKey: "BLa_e7dUAL34dv7IyDYvpnwx8wYBqq64XR08v4pUeTekt8dverjqqB63r-NNh70fHzrYr1HvzpXoczKTyLfbHKI",
+  });
 
 interface ReferenceCase {
   name: string;
@@ -67,12 +78,7 @@ describe("encodeQr's choices", () => {
   });
 
   test("the mask chosen has the lowest penalty of the eight", () => {
-    const text = pairingLink({
-      address: "https://box.example.ts.net:7443",
-      pairingId: "0b0e2d4c-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
-      secret: "S_-BE-wMfHCCwW80icQ3wPzRJ42YJAuH54DhoL4_Kss",
-      machineId: "402350ca-9dfc-46b6-a887-85ad79ff9b0d",
-    });
+    const text = linkFor("box.example.ts.net");
     const chosen = encodeQr(text);
     const scores = Array.from({ length: 8 }, (_, mask) => penalty(encodeQr(text, { mask }).modules));
     expect(penalty(chosen.modules)).toBe(Math.min(...scores));
@@ -97,7 +103,7 @@ describe("encodeQr's choices", () => {
 describe("drawQr", () => {
   const strip = stripVTControlCharacters;
   const glyph: Record<string, [number, number]> = { " ": [0, 0], "▄": [0, 1], "▀": [1, 0], "█": [1, 1] };
-  const code = encodeQr("monad-pair://v1?test");
+  const code = encodeQr("monad-pair://v2?test");
 
   test("two module rows per line, read back exactly, inside a light quiet zone", () => {
     for (const quietZone of [QUIET_ZONE, NARROW_QUIET_ZONE]) {
@@ -140,17 +146,23 @@ describe("drawQr", () => {
     expect(fittingQuietZone(code, qrWidth(code, NARROW_QUIET_ZONE) - 1)).toBeUndefined();
   });
 
-  test("a typical pairing link fits 61 columns with the full quiet zone, and 60 with the narrow one", () => {
-    const link = pairingLink({
-      address: "https://a-machine-name.tail0000ab.example.ts.net:7443",
-      pairingId: "0b0e2d4c-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
-      secret: "S_-BE-wMfHCCwW80icQ3wPzRJ42YJAuH54DhoL4_Kss",
-      machineId: "402350ca-9dfc-46b6-a887-85ad79ff9b0d",
-    });
+  test("the link of a host of 60 characters fits 69 columns with the full quiet zone, and 65 with the narrow one", () => {
+    // The table of decision record 0014, "The code still fits".
+    const link = linkFor("a-machine-name-of-60-characters-xx.tail0000ab.example.ts.net");
+    expect(link.length).toBe(309);
     const typical = encodeQr(link);
-    expect(typical.version).toBe(9);
-    expect(qrWidth(typical, QUIET_ZONE)).toBe(61);
-    expect(fittingQuietZone(typical, 60)).toBe(NARROW_QUIET_ZONE);
-    expect(drawQr(typical).length).toBe(31);
+    expect(typical.version).toBe(11);
+    expect(fittingQuietZone(typical, 69)).toBe(QUIET_ZONE);
+    expect(drawQr(typical).length).toBe(35);
+    expect(fittingQuietZone(typical, 68)).toBe(NARROW_QUIET_ZONE);
+    expect(fittingQuietZone(typical, 65)).toBe(NARROW_QUIET_ZONE);
+    expect(drawQr(typical, NARROW_QUIET_ZONE).length).toBe(33);
+    expect(fittingQuietZone(typical, 64)).toBeUndefined();
+  });
+
+  test("up to a host of 72 characters the code stays that size, and a window of 80 columns holds longer ones too", () => {
+    const host = (length: number) => `${"m".repeat(length - 26)}.tail0000ab.example.ts.net`;
+    expect([72, 73].map((length) => encodeQr(linkFor(host(length))).version)).toEqual([11, 12]);
+    expect(fittingQuietZone(encodeQr(linkFor(host(73))), 80)).toBe(QUIET_ZONE);
   });
 });
