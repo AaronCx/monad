@@ -270,6 +270,50 @@ private typealias Turns = Studio.Turns
         #expect(studio.requests.count == 3 && door.known == studio.door.id && heard.withLock { $0 } == [studio.door.id])
     }
 
+    /// Two calls go out for one door. One hears of the next, and then the computer opens its door once more and tells the other one.
+    @Test func aCallGoesToTheDoorThatItWasTold() async {
+        let studio = Studio()
+        let first = studio.door.id
+        let second = Mutex<String?>(nil)
+        let door = Door(first)
+        let courier = courier(studio, door)
+        studio.queue([
+            { studio, request in
+                studio.queue([Turns.opensAnew])
+                _ = try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .again)
+                second.withLock { $0 = studio.door.id }
+                #expect(door.known == studio.door.id)
+                studio.door.openAnew()
+                return studio.answer(request)
+            }
+        ])
+        #expect(await send(courier) == .success(Data("{}".utf8)))
+        #expect(studio.requests.map { $0.value(forHTTPHeaderField: "Monad-Door") } == [first, first, second.withLock { $0 }, studio.door.id])
+        // What answered last is what is open, so the next call begins with it.
+        #expect(door.known == studio.door.id)
+    }
+
+    /// Nobody can say which of two doors is the newer one, so both are asked, and that is the end of it.
+    @Test(arguments: [false, true]) func aThirdNewDoorIsTheLast(_ isLate: Bool) async {
+        let studio = Studio()
+        let door = Door(studio.door.id)
+        let courier = courier(studio, door)
+        studio.queue([
+            { studio, request in
+                if isLate { studio.door.openAnew() }
+                let late = studio.answer(request)
+                studio.queue([Turns.opensAnew])
+                _ = try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .again)
+                if !isLate { studio.door.openAnew() }
+                // The one that was late asks at the door of the other call too, before that is closed as well.
+                studio.queue((isLate ? [Turns.answers] : []) + Array(repeating: Turns.opensAnew, count: 3))
+                return isLate ? late : studio.answer(request)
+            }
+        ])
+        #expect(await send(courier) == .failure(.noMonadd))
+        #expect(studio.requests.count == (isLate ? 5 : 4) && door.known == studio.door.id)
+    }
+
     /// Two calls go out for one door. While the answer to the first is under way the computer opens its door twice more, and the second
     /// call hears of the newest.
     @Test func aLateAnswerDoesNotBringTheOldDoorBack() async {
@@ -289,7 +333,8 @@ private typealias Turns = Studio.Turns
             }
         ])
         #expect(await send(courier) == .success(Data("{}".utf8)))
-        #expect(door.known == newest.withLock { $0 } && studio.requests.count == 4)
+        // It asks first at the door that it was told, and then at the one that is known by now.
+        #expect(door.known == newest.withLock { $0 } && studio.requests.count == 5)
         #expect(studio.opened.map(\.asked.fields.request.door) == [studio.door.id, studio.door.id])
     }
 

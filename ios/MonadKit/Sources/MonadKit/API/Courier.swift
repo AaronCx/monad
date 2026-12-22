@@ -29,8 +29,10 @@ struct Courier: Sendable, KeptFromLogs {
         if door.known == nil, !asksForDoor, case .device = line.identity.subject {
             _ = try await send("GET", "/app/v1/machine", body: nil, approval: nil, ifItRan: .again)
         }
-        // Each at most once, so there are three attempts at most.
-        var (hasNewDoor, isRepeated) = (false, false)
+        // The door that `door_changed` named to this call, and the one that another call had heard of by then.
+        var (told, other): (String?, String?) = (nil, nil)
+        // One repeat, one new door, and that other one: four attempts at most.
+        var isRepeated = false
         while true {
             let known: String?
             let proven: ProvenLine.Proven
@@ -38,7 +40,7 @@ struct Courier: Sendable, KeptFromLogs {
                 try await check()
                 known = door.known
                 proven = try await line.attempt(
-                    method, target, body: body, approval: approval, door: isNewPairing ? ProofForm.noDoor : known ?? ProofForm.noDoor)
+                    method, target, body: body, approval: approval, door: isNewPairing ? ProofForm.noDoor : told ?? known ?? ProofForm.noDoor)
             } catch {
                 // Whatever kept this attempt here says nothing of the one before it, which may have run. A caller that ended the pairing
                 // or the question knows that by itself.
@@ -49,9 +51,17 @@ struct Courier: Sendable, KeptFromLogs {
             guard let refusal = proven.refusal else { return proven.body }
             switch refusal.code {
             case "door_changed":
-                // This attempt did not run, so it is repeated whatever it does. A second one: monadd starts again and again.
-                if hasNewDoor { throw .noMonadd }
-                hasNewDoor = true
+                // This attempt did not run, so it is repeated whatever it does, at the door that the answer names. When that one is closed
+                // too, monadd starts again and again. Unless another call had heard of the one that is open now: then the answer before
+                // this one was only late.
+                if told == nil {
+                    other = door.known
+                } else if proven.door == other {
+                    other = nil
+                } else {
+                    throw .noMonadd
+                }
+                told = proven.door
             case "request_repeated",
                 "clock_differs" where proven.age > Self.heldUp:
                 if isRepeated || ifItRan == .never { throw method == "GET" ? Self.unanswered : Self.notSure }

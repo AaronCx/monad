@@ -44,7 +44,7 @@ public final class Door: Sendable {
     /// Nil before the computer has named one.
     public var known: String? { id.withLock { $0 } }
 
-    /// Only from an answer that was proven, and only when nothing newer came since the request named the `old` one.
+    /// Only from an answer that was proven, and only when nothing newer came since its request went out, when the `old` one was known.
     func learn(_ new: String, insteadOf old: String?) {
         let isNew = id.withLock { id in
             guard id == old, id != new else { return false }
