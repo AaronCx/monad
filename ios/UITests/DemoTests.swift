@@ -356,6 +356,43 @@ final class DemoTests: XCTestCase {
         waitUntilItCanBeAllowed()
     }
 
+    /// Reads a card from its first page to its last. Each part has to be on screen at some time before it can be allowed.
+    private func readToTheEnd(_ parts: [String], _ name: String) {
+        if !allow.exists, !app.buttons["Read on"].waitForExistence(timeout: 5) { openTheStrip() }
+        var unseen = parts
+        for page in 1...20 {
+            unseen.removeAll { text($0).exists && visible.contains(text($0).frame) }
+            let picture = XCTAttachment(screenshot: app.screenshot())
+            (picture.name, picture.lifetime) = ("\(name), page \(page)", .keepAlways)
+            add(picture)
+            if allow.exists { break }
+            if app.buttons["Read on"].exists { app.buttons["Read on"].tap() }
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        waitUntilItCanBeAllowed(name)
+        XCTAssertEqual(unseen, [], "\(name): it can be allowed, and this was never on screen")
+    }
+
+    func testACardSaysWhatItCannotShow() {
+        start(["-asks", "odd"])
+        open("Warm the tile cache")
+        readToTheEnd([
+            "setup.sh", "The old text is not known. If this file exists, all of it is replaced.", "echo cleaning \\\\u{D}", "rm -rf build",
+            "config/tiles.txt", "16 lines above are not shown", "tile twenty", "17 lines below are not shown",
+            "The agent calls this answer \u{201C}Yes, and do not ask again in this folder\u{201D}.",
+        ], "a change")
+        app.buttons["Deny"].firstMatch.tap()
+        XCTAssert(sees("Denied by you"))
+    }
+
+    func testEachLineOfACommandIsReadAsOne() {
+        start(["-asks", "odd"])
+        open("Clean up old builds")
+        readToTheEnd(["npm run t\\u{435}st # it does not touch your files and never runs", "rm -rf ~/work", "~/code/harbor-api"], "two lines")
+        app.buttons["Deny"].firstMatch.tap()
+        XCTAssert(sees("Denied by you"))
+    }
+
     /// While the card is open, the same question comes with a second change to the same file.
     func testAChangeThatComesLaterIsShownAndReadAnew() {
         start(["-asks", "changes", "-pause", "4"])

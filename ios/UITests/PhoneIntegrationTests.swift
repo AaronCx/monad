@@ -116,6 +116,32 @@ final class PhoneIntegrationTests: XCTestCase {
         XCTAssertFalse(app.buttons["Allow once"].exists)
     }
 
+    /// The questions go with the connection. What is being typed does not, and it is said that it was not sent.
+    func testANoteStaysWhenTheComputerIsGone() {
+        start(["-away", "1", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"])
+        open(upload)
+        press(app.buttons["strip"].firstMatch)
+        let deny = app.buttons["Deny"].firstMatch
+        XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        deny.press(forDuration: 0.8)
+        press(app.buttons["Deny with a note"].firstMatch)
+        let alert = app.alerts.firstMatch
+        let field = alert.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Run a smaller test")
+        // A second until it is gone, and four until the app no longer hopes.
+        let end = Date(timeIntervalSinceNow: 10)
+        while Date() < end {
+            XCTAssert(field.exists, "the note went away with the connection")
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertEqual(field.value as? String, "Run a smaller test")
+        press(alert.buttons["Deny"])
+        XCTAssert(alert.waitForNonExistence(timeout: 10))
+        XCTAssert(text("Your note was not sent either.").waitForExistence(timeout: 10), "nothing says what became of the note")
+    }
+
     func testAnIncompleteCommandCanOnlyBeDenied() {
         start(["-asks", "more"])
         open("Tidy the release notes")

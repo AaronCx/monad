@@ -139,11 +139,16 @@ final class Demo {
         await settle { await self.studio.open().count == 1 }
         await studio.set(state: .running, of: sessions["map"]!)
         await settle { self.app.questions.count >= 1 || !names.contains("Studio") }
-        // From the moment somebody writes, a line that breaks again and again, as on the way out of a building.
-        let drops = UserDefaults.standard.double(forKey: "drops")
-        if drops > 0 {
+        // From the moment somebody writes: a line that breaks again and again, as on the way out of a building, or a computer
+        // that is gone after so many seconds.
+        let (drops, away) = (UserDefaults.standard.double(forKey: "drops"), UserDefaults.standard.double(forKey: "away"))
+        if drops > 0 || away > 0 {
             Task { [studio] in
                 for await _ in NotificationCenter.default.notifications(named: UIResponder.keyboardDidShowNotification).map({ _ in () }) { break }
+                if away > 0 {
+                    try? await Task.sleep(for: .seconds(away))
+                    return await studio.set(isReachable: false)
+                }
                 while (try? await Task.sleep(for: .seconds(drops))) != nil { await studio.hangUp() }
             }
         }
