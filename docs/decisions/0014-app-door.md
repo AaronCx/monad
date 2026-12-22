@@ -1066,9 +1066,10 @@ a route or a session that does not exist included, so an older monadd without a 
     that he may ask: a phone is known here before anybody has typed its digits.
 
 **The rest of a body that is refused.** A refusal in 5 to 9 does not wait for the body. monadd sends it, reads what
-still comes and throws it away, up to the limit and the 30 seconds of step 10. When the body came whole, the connection
-stays for the next request. At the limit or when the time is over, monadd closes it. `URLSession` loses the answer when
-the connection is cut while it still sends: with 2 MiB, 10 of 30 answers arrived, and 30 of 30 when the rest was read.
+still comes and throws it away, up to the limit and the 30 seconds of step 10. When a body with a length came whole, the
+connection stays for the next request. At the limit or when the time is over, monadd closes it. `URLSession` loses the
+answer when the connection is cut while it still sends: with 2 MiB, 10 of 30 answers arrived, and 30 of 30 when the rest
+was read.
 It also has other requests in line for a connection, and a `POST` of those is lost with it. Of 300 good ones, sent at
 once with 300 that were refused for an old door, 11 to 17 were lost while monadd closed the connection behind each
 refused body, and none when it stayed (all measured by the phone's side).
@@ -1078,6 +1079,13 @@ cut without a word. That costs nothing to who waits for an answer before he send
 piece with the refused request and its body does not run, because its answer would be lost. An answer that waited for the
 end could say it, but would be lost with that cut. Only what a revoked phone gets says it, `door_changed` too: its
 connection is closed behind the body in any case, also when it was revoked while the rest of a body came.
+
+So does the refusal of a body in chunks. Bun takes trailers behind the chunks for the next request and answers that with
+a 400 of its own, unsigned, which a proxy could hand to whoever asks next on that connection; and monadd cannot tell that
+trailers came. This costs the app nothing as far as is known. Measured: `URLSession` on macOS 27.2 names the length of
+every `httpBody`, over HTTP/1.1 (by the phone's side) and over HTTP/2, and the app sends no other body; `ReverseProxy` of
+Go 1.26 passes such a body on with its length, and only one without a length in chunks. Assumed: that an iPhone does the
+same, and that `tailscale serve` passes a body on as `ReverseProxy` does.
 
 monadd reads on for at most four connections of one device or pairing at a time, because somebody who kept one request
 can send it on as many as he likes. A fifth is cut with its answer. So it is in 1 to 4, and for the unsigned refusals of
@@ -1644,7 +1652,7 @@ line:
 - A phone that still sends 2 MiB gets every refusal of steps 5 to 9 whole. monadd stops reading at the limit and at 30
   seconds, and holds nothing of what it reads. It reads on for four connections with one kept request, and cuts a fifth
   with its answer.
-- Behind a refused body that came whole, the next request on the connection is answered, also when it came in one piece
+- Behind a refused body that has a length and came whole, the next request on the connection is answered, also when it came in one piece
   with the end of the body. No byte of a body is taken for a request, and a request behind a body whose connection ends
   with it does not run, also when both came in one piece. A revoked phone's connection ends there,
   and one that stayed ends with a later revocation. A phone that sends on and reads none of its refusals loses it too.
@@ -1882,6 +1890,8 @@ solve" there.
 - A body's `end` comes before Bun looks at what is behind the body, also when both came in one piece, and with a length
   as with chunks. An answer that is ended there is ended in time for the next request. `end` does not come for a body
   whose sender went away or closed his side: the request says `error`, and the socket `close`.
+- Trailers behind the last chunk come after `end`, and Bun reads them as the next request: a bare 400 goes out behind the
+  answer, no handler hears of it, and the connection ends. That is so behind a body that was taken, too.
 - When a request, its body and the next request come in one piece, Bun hands on the next one also when the connection was
   destroyed behind that body. When the headers came before that piece, it does not. So the listener takes no request
   whose socket is destroyed.

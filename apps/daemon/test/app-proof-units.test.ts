@@ -727,20 +727,32 @@ describe("a refusal while the body still comes", () => {
   test("leaves the connection to the next request, which can come in one piece with the end of a slow body", async () => {
     const { door, port, seen } = await refusing(() => "door_changed");
     const wire = await Wire.open(port);
-    for (const chunked of [false, true]) {
-      const made = phone.request("POST", "/app/v1/sessions", words);
-      const head = headOf(made, made.body.length);
-      await wire.send(chunked ? `${head.replace(/Content-Length: \d+/, "Transfer-Encoding: chunked")}${made.body.length.toString(16)}\r\n` : head);
-      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
-      const last = made.body.length - 1000;
-      for (let at = 0; at < last; at += 64 * 1024) {
-        await wire.send(made.body.subarray(at, Math.min(at + 64 * 1024, last)));
-        await Bun.sleep(5);
-      }
-      await askNext(wire, door, Buffer.concat([made.body.subarray(last), Buffer.from(chunked ? "\r\n0\r\n\r\n" : "")]));
-      expect(seen.slice(-2)).toEqual([made.body.length, 0]);
+    const made = phone.request("POST", "/app/v1/sessions", words);
+    await wire.send(headOf(made, made.body.length));
+    expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
+    const last = made.body.length - 1000;
+    for (let at = 0; at < last; at += 64 * 1024) {
+      await wire.send(made.body.subarray(at, Math.min(at + 64 * 1024, last)));
+      await Bun.sleep(5);
     }
+    await askNext(wire, door, made.body.subarray(last));
+    expect(seen).toEqual([made.body.length, 0]);
     expect({ closed: wire.isClosed, more: wire.received.length }).toEqual({ closed: false, more: 0 });
+  }, 30_000);
+
+  test("ends the connection behind a body in chunks, and says so: Bun takes trailers for the next request", async () => {
+    const { door, port, seen } = await refusing(() => "door_changed");
+    for (const trailers of ["", "X-Trailer: v\r\n"]) {
+      const made = phone.request("POST", "/app/v1/sessions", "x");
+      const wire = await Wire.open(port);
+      await wire.send(headOf(made, made.body.length).replace(/Content-Length: \d+/, "Transfer-Encoding: chunked"));
+      const answer = await wire.answer();
+      expect(opened(made, answer, door.id)).toMatchObject(refusal("door_changed"));
+      expect(valuesOf(answer.headers, "connection")).toEqual(["close"]);
+      await wire.send(Buffer.concat([Buffer.from(`${made.body.length.toString(16)}\r\n`), made.body, Buffer.from(`\r\n0\r\n${trailers}\r\n`)]));
+      await wire.closed();
+      expect({ trailers, seen: seen.at(-1), more: wire.received.toString() }).toEqual({ trailers, seen: made.body.length, more: "" });
+    }
   }, 30_000);
 
   test("costs a client that keeps its connections none of them, and no other request", async () => {

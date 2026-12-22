@@ -109,7 +109,8 @@ export class Reply {
   /**
    * A refusal, also in the middle of the body or before it. The connection of a request whose body was not read ends at
    * once for a sender who has proven nothing. Otherwise the rest is read (refuseAndDrain) and the connection stays, but not
-   * that of a phone that was revoked, whatever the refusal says, and also when that happens while the rest comes.
+   * that of a phone that was revoked, whatever the refusal says, and also when that happens while the rest comes; nor one
+   * with a body in chunks. Bun takes trailers behind those for the next request, and answers that with a 400 of its own.
    */
   refuse(code: AppErrorCode, headers: Record<string, string> = {}): void {
     const { req, res, proven } = this;
@@ -134,16 +135,17 @@ export class Reply {
     }
     // The answer goes out in this same step, so whoever waits for the body finds the request answered.
     this.reading.stop();
+    const ends = (): boolean => req.headers["transfer-encoding"] !== undefined || proven.revoked?.() === true;
+    if (ends()) {
+      answer.headers.connection = "close";
+    }
     const leave = proven.door.startDrain(proven.fields.deviceId);
     if (leave) {
       proven.onReadingOn?.();
-      if (proven.revoked?.()) {
-        answer.headers.connection = "close";
-      }
       const limit = proven.bodyLimit - this.reading.size;
       refuseAndDrain(req, res, answer, { limit, timeoutMs: this.bodyTimeLeft }, (whole) => {
         leave();
-        const stays = whole && !proven.revoked?.();
+        const stays = whole && !ends();
         if (stays) {
           proven.onKept?.();
         }
