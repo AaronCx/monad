@@ -91,9 +91,8 @@ lesser ones are fixed there too:
 - Two monadds on one state directory stay unsupported. When a cancelled or failed turn ends beside another monadd's on
   the same session, the queue is still held, which is the safe side, and a question of such a turn does not show in
   the session's status.
-- CI on main: on `e618a9e` and on `6ad40d8` (PR #43) Ubuntu and Windows are green. On macOS one test timed out after
-  60 s on the first (`vendor-startup-git.test.ts`), and its repeats got no runner; the second still waited for one when
-  this was written. The last run of PR #43, which had `e618a9e` in it, was green on all three.
+- CI on main: `6ad40d8` (PR #43) is green on Ubuntu, Windows and macOS. On `e618a9e` before it, one test timed out on
+  macOS after 60 s (`vendor-startup-git.test.ts`), and its repeats got no runner.
 
 ## Milestone 3b: writing
 
