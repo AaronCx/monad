@@ -45,6 +45,17 @@ jobs:
         run: |
           $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Git\\(usr\\|mingw64\\)?bin' }) -join ';'
           if (Get-Command sh -CommandType Application -ErrorAction SilentlyContinue) { throw "sh is still on PATH" }
+          # The tests save to disk many thousand times. C:, where TEMP is, is a network drive here: 2 to 4 ms for
+          # one save of SQLite and up to 2 s for a bad one. The drive of the checkout is in the machine: 0.1 ms.
+          # So the tests get a user profile there, built like the one on C:, with TEMP in it under a short name
+          # (C:\Users\RUNNER~1\AppData\Local\Temp). This drive makes no short names by itself, and tests about them
+          # are skipped where there are none, so they are turned on first.
+          fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0
+          $env:USERPROFILE = (New-Item -ItemType Directory "$env:RUNNER_TEMP\monad-test-profile").FullName
+          $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:USERPROFILE).ShortPath
+          if ($short -notmatch '~') { throw "$env:USERPROFILE has no short name" }
+          $env:TEMP = $env:TMP = "$short\AppData\Local\Temp"
+          New-Item -ItemType Directory $env:TEMP | Out-Null
           # Tests that run git or start monadd take 1 to 3 s here, and on a slow runner three times that. The
           # other systems keep the 5 s, so a test that got slow is still seen.
           bun test --timeout 15000
