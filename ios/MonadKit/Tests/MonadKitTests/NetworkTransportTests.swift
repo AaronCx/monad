@@ -207,6 +207,11 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
             MachineClient(Credentials(machineId: "m", address: String(base.absoluteString), deviceId: "d", token: "t"), key: SoftwareKey(), transport: transport))
         await #expect(throws: MachineFailure.self) { try await client.openMachineStream() }
         for await _ in server.closings { break }
+        // A refusal in the place of a stream is read whole too.
+        let (head, body) = try await transport.open(URLRequest(url: base.appending(path: "no")))
+        #expect(head.statusCode == 500)
+        await #expect(throws: URLError(.dataLengthExceedsMaximum)) { for try await _ in body {} }
+        for await _ in server.closings { break }
     }
 
     @Test(.timeLimit(.minutes(1))) func aStreamThatNobodyReadsIsCut() async throws {
@@ -610,7 +615,7 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         transport.close()
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCancelledCallNeverGivesHalfAnAnswer() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aCancelledCallNeverGivesHalfAnAnswer(asStream: Bool) async throws {
         let server = try Server { _, connection in
             // Without a type its head would come only with its end.
             send("HTTP/1.1 401 No\r\n\(signed)Content-Type: application/octet-stream\r\nConnection: close\r\n\r\nhalf", connection)
@@ -619,12 +624,12 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
             }
         }
         defer { server.stop() }
-        let request = URLRequest(url: try await server.start())
+        let url = try await server.start()
         let transport = NetworkTransport(checksHead: true)
-        #expect(try await transport.send(request).0 == Data("halfhalf".utf8))
+        #expect(try await ask(transport, url, asStream: asStream).0 == Data("halfhalf".utf8))
         var dice = Dice(state: 11)
         for _ in 0..<200 {
-            let call = Task { try await transport.send(request).0 }
+            let call = Task { try await ask(transport, url, asStream: asStream).0 }
             try await Task.sleep(for: .microseconds(Int.random(in: 0...5000, using: &dice)))
             call.cancel()
             do {
@@ -633,6 +638,33 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
                 #expect(error is CancellationError || (error as? URLError)?.code == .cancelled)
             }
         }
+        transport.close()
+    }
+
+    /// Whoever asked for a stream leaves when its refusal is there, and before he has read it.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func aRefusalOfAStreamCountsWhenItsReaderLeaves(checksHead: Bool) async throws {
+        let refusal = Data(#"{"error":{"code":"unauthorized","message":"Fixture"}}"#.utf8)
+        let server = try Server { _, connection in
+            send("HTTP/1.1 401 No\r\n\(signed)Content-Type: application/json\r\nContent-Length: \(refusal.count)\r\n\r\n", connection)
+            connection.send(content: refusal, completion: .idempotent)
+        }
+        defer { server.stop() }
+        let request = URLRequest(url: try await server.start())
+        let transport = NetworkTransport(checksHead: checksHead)
+        // On a busy machine it needs longer until all of it is there.
+        var heard = Data()
+        for wait in [10, 100, 1000, 5000] where heard.isEmpty {
+            heard = try await Task {
+                let (head, body) = try await transport.open(request)
+                #expect(head.statusCode == 401)
+                try await Task.sleep(for: .milliseconds(wait))
+                withUnsafeCurrentTask { $0?.cancel() }
+                var data = Data()
+                for try await chunk in body { data.append(chunk) }
+                return data
+            }.value
+        }
+        #expect(heard == refusal)
         transport.close()
     }
 

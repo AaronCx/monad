@@ -43,7 +43,7 @@ public final class NetworkTransport: Transport {
         self.largestAnswer = largestAnswer ?? (checksHead ? ProofLimit.sealedAnswer : 64 << 20)
         self.checksHead = checksHead
         self.otherAddress = otherAddress
-        requests = Requests(largestAnswer: checksHead ? self.largestAnswer : nil)
+        requests = Requests(largestAnswer: self.largestAnswer, checksHead: checksHead)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
@@ -85,8 +85,20 @@ public final class NetworkTransport: Transport {
     }
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        let (head, reader) = try await begin(request, BodyBuffer(room: ProofLimit.sealedEvent, isStream: true))
-        return (head, AsyncThrowingStream { try await reader.next() })
+        let body = BodyBuffer(room: ProofLimit.sealedEvent, isStream: true)
+        let (head, reader) = try await begin(request, body)
+        guard body.isAnswer else { return (head, AsyncThrowingStream { try await reader.next() }) }
+        // Whoever was cancelled gets nothing out of a stream like that one. This can be a refusal that says that the computer removed
+        // this phone, so it goes into one that still gives what it has.
+        let (answer, parts) = AsyncThrowingStream<Data, any Error>.makeStream()
+        do {
+            while let part = try await reader.next() { parts.yield(part) }
+            // As in `send`, nobody takes a part for all of it.
+            parts.finish(throwing: checksHead && !body.isWhole ? CancellationError() : nil)
+        } catch {
+            parts.finish(throwing: error)
+        }
+        return (head, answer)
     }
 
     /// The request as it goes out, with the time that it may be silent. `ReconnectingStream` is stricter with a stream, and counts
@@ -179,6 +191,9 @@ final class BodyBuffer: Sendable {
         change { ($0.room, $0.makesRoom, $0.missing) = (room, false, length) }
     }
 
+    /// Whether all that comes is one answer. Whoever asked for a stream knows it when the head is there.
+    var isAnswer: Bool { state.withLock { !$0.makesRoom } }
+
     /// False when there is no room for it. That ends it, and what is here already can still be read.
     func add(_ data: Data) -> Bool {
         change { state in
@@ -257,10 +272,10 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
     private let lock = NSLock()
     private var openings: [Int: Opening] = [:]
     private var isClosed = false
-    /// Nil when nobody looks at the head of an answer.
-    private let largestAnswer: Int?
+    private let largestAnswer: Int
+    private let checksHead: Bool
 
-    init(largestAnswer: Int?) { self.largestAnswer = largestAnswer }
+    init(largestAnswer: Int, checksHead: Bool) { (self.largestAnswer, self.checksHead) = (largestAnswer, checksHead) }
 
     func close(_ session: URLSession) {
         lock.withLock { isClosed = true }
@@ -297,7 +312,7 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
             opening?.body.end(.failed(URLError(.badServerResponse)))
             return .cancel
         }
-        if let largestAnswer {
+        if checksHead {
             switch AnswerHead(http, toStream: opening.body.isStream, largest: largestAnswer) {
             case .answer: opening.body.becomesAnswer(upTo: largestAnswer, length: Int(http.expectedContentLength))
             case .stream: break
@@ -307,6 +322,8 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
                 head.resume(returning: http)
                 return .cancel
             }
+        } else if http.statusCode != 200 {
+            opening.body.becomesAnswer(upTo: largestAnswer, length: -1)
         }
         head.resume(returning: http)
         return .allow
