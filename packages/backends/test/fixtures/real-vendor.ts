@@ -188,7 +188,7 @@ export function vendorEnv(home: string, api: FakeModelApi): Record<string, strin
     PATH: process.env.PATH,
     GIT_CONFIG_NOSYSTEM: "1",
     ANTHROPIC_BASE_URL: api.url,
-    ANTHROPIC_API_KEY: "loopback",
+    ANTHROPIC_API_KEY: "fake",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     DISABLE_AUTOUPDATER: "1",
     DISABLE_TELEMETRY: "1",
