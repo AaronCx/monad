@@ -242,8 +242,8 @@ function questionRows(card: QuestionCard, options: PermissionOption[], also: str
     ...rows("  not shown here: ", missing),
   ];
   const choices = options.flatMap(({ name, kind }, index) => rows(`  [${index + 1}] `, `${name} (${kind})`));
-  // One more for the line that says which keys there are.
-  if (question.length + choices.length + 1 > height) {
+  // One more for the line that says which keys there are, and two for a key that came too soon (readChoice).
+  if (question.length + choices.length + 3 > height) {
     question.push(`  ${question.length} lines above, more than the window shows. They begin with`, ...asked.slice(0, 1), ...about.slice(0, 1));
   }
   return [...question, ...choices];
@@ -538,20 +538,33 @@ export class InteractiveSession implements PermissionPrompter {
   }
 
   /**
+   * Begins a row, and takes a keypress out of readline's edit buffer, where it lands as well. readline then draws its
+   * line anew from as many rows further up as that has, which would be the question's.
+   */
+  private clearTyped(): void {
+    process.stdout.write("\n".repeat(1 + (this.rl?.getCursorPos().rows ?? 0)));
+    this.rl?.write(null as unknown as string, { ctrl: true, name: "u" });
+  }
+
+  /**
    * Reads one option choice: a raw single keypress on a TTY, one line
    * otherwise. A key from before `strayUntil` answers nothing: the terminal
    * keeps what was typed before the question, for the question before it or
-   * for what the agent wrote to look like one. Returns the zero-based option index, or null for cancel, also
+   * for what the agent wrote to look like one. Once the next key counts, that
+   * is said. Returns the zero-based option index, or null for cancel, also
    * when the question goes away meanwhile (question.over says so). undefined
    * when nobody can answer.
    */
   private async readChoice(optionCount: number, question: AskedHere, strayUntil: number): Promise<number | null | undefined> {
     const stdin = process.stdin;
     if (stdin.isTTY && typeof stdin.setRawMode === "function") {
-      process.stdout.write(`press 1-${optionCount}, or q to cancel: `);
+      const hint = `press 1-${optionCount}, or q to cancel: `;
+      process.stdout.write(hint);
       const key = await new Promise<string>((resolve) => {
         const wasRaw = stdin.isRaw === true;
+        let tooSoon: ReturnType<typeof setTimeout> | undefined;
         const done = (text: string) => {
+          clearTimeout(tooSoon);
           question.drop = undefined;
           stdin.off("data", onData);
           stdin.setRawMode(wasRaw);
@@ -562,16 +575,19 @@ export class InteractiveSession implements PermissionPrompter {
           // Whatever question they were meant for, these stop the agent.
           if (Date.now() >= strayUntil || stops(pressed)) {
             done(pressed);
+            return;
           }
+          tooSoon ??= setTimeout(() => {
+            this.clearTyped();
+            process.stdout.write(`\rtoo soon, press it again\n${hint}`);
+          }, strayUntil - Date.now());
         };
         stdin.setRawMode(true);
         stdin.resume();
         stdin.on("data", onData);
         question.drop = () => done("q");
       });
-      process.stdout.write("\n");
-      // The keypress also lands in readline's edit buffer; clear it.
-      this.rl?.write(null as unknown as string, { ctrl: true, name: "u" });
+      this.clearTyped();
       if (stops(key)) {
         // Before the answer, so that the agent does not go on with a no and nobody at the keyboard.
         this.asked.delete(String(question.params._meta?.[QUESTION_KEY_META_KEY])); // Nobody else settles it.

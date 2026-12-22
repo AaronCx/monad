@@ -212,6 +212,56 @@ test("a key that was pressed before a question can have been read answers it as 
   }
 });
 
+test("a key that came too soon is said to be none, once, when the next one counts", async () => {
+  const { session, press, answer, restore } = onTerminal();
+  const write = process.stdout.write;
+  let screen = "";
+  try {
+    process.stdout.write = ((text: string) => {
+      screen += text;
+      return true;
+    }) as never;
+    const ask = () => session.ask({ sessionId: "s", toolCall: { toolCallId: "c", title: "ls" }, options: [{ optionId: "y", name: "Yes", kind: "allow_once" }] });
+    const HINT = "press 1-1, or q to cancel: ";
+    const first = ask();
+    await Bun.sleep(5);
+    press("1");
+    press("1");
+    expect(screen).toBe(HINT);
+    await answer("1");
+    expect(await first).toEqual({ outcome: { outcome: "selected", optionId: "y" } });
+    expect(screen).toBe(`${HINT}\n\rtoo soon, press it again\n${HINT}\n`);
+    // A question that went away says nothing more.
+    screen = "";
+    const second = ask();
+    await Bun.sleep(5);
+    press("1");
+    press("\x03");
+    await second;
+    await Bun.sleep(800);
+    expect(screen).toBe(`${HINT}\n`);
+  } finally {
+    process.stdout.write = write;
+    restore();
+  }
+});
+
+test("the beginning of a question is still in the window once a key came too soon", async () => {
+  for (let more = 10; more < 24; more += 1) {
+    const { lines, session, press, restore } = onTerminal();
+    try {
+      const answer = session.ask({ sessionId: "s", toolCall: { toolCallId: "c", title: `${DOWNLOAD}${"\nx".repeat(more)}` }, options: [] });
+      await Bun.sleep(5);
+      // Of its 24 rows the last three are the key that came too soon, the word about it and the keys once more.
+      expect([more, lines.slice(-21).includes(`permission requested: ${DOWNLOAD}`)]).toEqual([more, true]);
+      press("\x03");
+      await answer;
+    } finally {
+      restore();
+    }
+  }
+});
+
 test("what another agent of the session says waits until the question is answered", async () => {
   const renderer = new Renderer();
   renderer.beginLive(0);

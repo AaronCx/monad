@@ -253,6 +253,33 @@ test.skipIf(process.platform === "win32")("what was typed before a question answ
   }
 }, 60_000);
 
+test.skipIf(process.platform === "win32")("to say that a key came too soon leaves the question on the screen, also with a long line typed before it", async () => {
+  const run = inTerminal(["run", "--backend", fake.backend]);
+  const HINT = "press 1-2, or q to cancel: ";
+  try {
+    await waitFor(() => run.screen().endsWith("> \x1b[3G"), "the prompt");
+    let after = "";
+    do { // On a slow machine the first key can come late, and counts.
+      const from = run.screen().length;
+      run.press(`perm please\r${"x".repeat(250)}`);
+      await waitFor(() => run.screen().indexOf(HINT, from) !== -1, "the question");
+      run.press("1");
+      after = "";
+      await waitFor(() => {
+        after = run.screen().slice(run.screen().indexOf(HINT, from));
+        return after.includes(`\rtoo soon, press it again\r\n${HINT}`) || after.endsWith("> \x1b[3G");
+      }, "the word about it");
+    } while (!after.includes("too soon"));
+    // readline draws its line anew from two rows further up, which are not the question's by then.
+    expect(after).toStartWith(`${HINT}1\r\n\r\n\r\n\x1b[2A`);
+    await run.answer("2");
+    await waitFor(() => run.screen().includes("chose: No"), "the answer to be taken");
+  } finally {
+    run.proc.kill("SIGKILL");
+    await run.proc.exited;
+  }
+}, 60_000);
+
 test.skipIf(process.platform === "win32")("Ctrl-C at a question of monad exec counts as the signal", async () => {
   const run = inTerminal(["exec", "--backend", fake.backend, "perm please"]);
   await waitFor(() => run.screen().includes("press 1-2, or q to cancel: "), "the question");
