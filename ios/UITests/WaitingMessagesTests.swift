@@ -33,7 +33,8 @@ final class WaitingMessagesTests: XCTestCase {
             let bar = app.navigationBars["Session"].firstMatch
             let top = bar.exists ? bar.frame.maxY : app.frame.minY + 82
             if id == "session.waiting", button.frame.minY < top {
-                let from = app.textFields["session.name"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                // Two rows below the name: a drag that begins in a text field moves its cursor and not the page.
+                let from = app.textFields["session.name"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).withOffset(CGVector(dx: 0, dy: 88))
                 from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: top - button.frame.minY + 20)), withVelocity: .slow, thenHoldForDuration: 0.1)
                 XCTAssertGreaterThanOrEqual(button.frame.minY, top, "the button is still under the top edge")
             }
