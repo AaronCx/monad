@@ -158,6 +158,8 @@ sessions. Another pairing with the same computer has a different device identity
   - `Wire`: the event stream parser, and a stream that opens itself again from where it was.
   - `API`: the client with its bodies, the network layer, pairing.
   - `Security`: the signed requests, the key in the Secure Enclave, the Keychain, the pairing code.
+  - `Proof`: the bytes of [the proof on both sides](../docs/decisions/0014-app-door.md),
+    which the app does not speak yet: what each side signs and seals, the new link and its digits.
   - `Transcript`: from log events to the rows of a conversation, the window a screen holds, the feed of
     one open session. `MixedTranscript` reads pages into memory and resumes from the latest event.
   - `Store` keeps ordinary transcripts, drafts and the outbox in SQLite.
