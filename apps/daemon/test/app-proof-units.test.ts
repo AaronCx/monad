@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Agent, createServer, type IncomingMessage, request, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { type AddressInfo, connect, type Socket } from "node:net";
 import {
   ANSWER_HEADER,
@@ -664,28 +664,37 @@ describe("a refusal while the body still comes", () => {
   const phone = new Phone();
   const words = "x".repeat(2 * MIB);
 
-  /** A door that refuses every request with `code` before it reads its body, and counts what of the body it sees after that. */
+  /**
+   * A door that refuses every request with `code` before it reads its body. It counts what it sees of each body, and how
+   * much of that was there when the answer began.
+   */
   async function refusing(code: () => AppErrorCode, options: Partial<Proven> = {}) {
     const door = new OpenDoor();
     const seen: number[] = [];
+    const answeredAt: Array<number | undefined> = [];
     const { port, server } = await listen((req, res) => {
       const at = seen.push(0) - 1;
-      new Reply(req, res, prove(phone, door, req, options)).refuse(code());
       req.on("data", (chunk: Buffer) => {
         seen[at] = (seen[at] ?? 0) + chunk.length;
       });
+      const writeHead = res.writeHead.bind(res) as (...given: unknown[]) => ServerResponse;
+      res.writeHead = ((...given: unknown[]) => {
+        answeredAt[at] = seen[at];
+        return writeHead(...given);
+      }) as typeof res.writeHead;
+      new Reply(req, res, prove(phone, door, req, options)).refuse(code());
     });
-    return { door, port, server, seen };
+    return { door, port, server, seen, answeredAt };
   }
 
-  /** Sends one more request on a connection, behind `rest` and in one piece with it, and takes its answer. */
-  async function askNext(wire: Wire, door: OpenDoor, rest: Uint8Array = new Uint8Array()): Promise<void> {
+  /** Sends one more request on a connection, and takes its answer. */
+  async function askNext(wire: Wire, door: OpenDoor): Promise<void> {
     const made = phone.request("GET", "/app/v1/machine");
-    await wire.send(Buffer.concat([rest, Buffer.from(headOf(made, 0))]));
+    await wire.send(headOf(made, 0));
     opened(made, await wire.answer(), door.id);
   }
 
-  test("is whole at the phone before the body is, and behind the body the connection ends only for a phone that was revoked", async () => {
+  test("goes out behind the body and no sooner, and the connection ends only for a phone that was revoked", async () => {
     const codes = [
       "door_changed",
       "device_revoked",
@@ -698,26 +707,28 @@ describe("a refusal while the body still comes", () => {
     ] as const;
     let code: AppErrorCode = "internal";
     let revoked = false;
-    const { door, port, seen } = await refusing(() => code, { revoked: () => revoked });
+    const { door, port, seen, answeredAt } = await refusing(() => code, { revoked: () => revoked });
     for (code of codes) {
       revoked = code === "device_revoked";
+      const at = seen.length;
       const made = phone.request("POST", "/app/v1/sessions", words);
       const wire = await Wire.open(port);
       await wire.send(headOf(made, made.body.length));
       await wire.send(made.body.subarray(0, 100_000));
+      await until(() => seen[at] === 100_000);
+      expect({ code, begun: at in answeredAt, received: wire.received.length }).toEqual({ code, begun: false, received: 0 });
+      await wire.send(made.body.subarray(100_000));
       const answer = await wire.answer();
       expect(opened(made, answer, door.id)).toMatchObject(refusal(code));
       expect({ code, says: valuesOf(answer.headers, "connection").includes("close") }).toEqual({ code, says: revoked });
-      expect(wire.isClosed).toBe(false);
-      await wire.send(made.body.subarray(100_000));
       if (revoked) {
         await wire.closed();
       } else {
         await askNext(wire, door);
       }
-      expect({ code, seen: seen.at(revoked ? -1 : -2), error: wire.error, more: wire.received.length }).toEqual({
+      expect({ code, answeredAt: answeredAt[at], error: wire.error, more: wire.received.length }).toEqual({
         code,
-        seen: made.body.length,
+        answeredAt: made.body.length,
         error: undefined,
         more: 0,
       });
@@ -729,72 +740,74 @@ describe("a refusal while the body still comes", () => {
     const wire = await Wire.open(port);
     const made = phone.request("POST", "/app/v1/sessions", words);
     await wire.send(headOf(made, made.body.length));
-    expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
     const last = made.body.length - 1000;
     for (let at = 0; at < last; at += 64 * 1024) {
       await wire.send(made.body.subarray(at, Math.min(at + 64 * 1024, last)));
       await Bun.sleep(5);
     }
-    await askNext(wire, door, made.body.subarray(last));
+    const next = phone.request("GET", "/app/v1/machine");
+    await wire.send(Buffer.concat([made.body.subarray(last), Buffer.from(headOf(next, 0))]));
+    for (const asked of [made, next]) {
+      expect(opened(asked, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
+    }
     expect(seen).toEqual([made.body.length, 0]);
     expect({ closed: wire.isClosed, more: wire.received.length }).toEqual({ closed: false, more: 0 });
   }, 30_000);
 
   test("ends the connection behind a body in chunks, and says so: Bun takes trailers for the next request", async () => {
-    const { door, port, seen } = await refusing(() => "door_changed");
+    const { door, port, answeredAt } = await refusing(() => "door_changed");
     for (const trailers of ["", "X-Trailer: v\r\n"]) {
       const made = phone.request("POST", "/app/v1/sessions", "x");
       const wire = await Wire.open(port);
       await wire.send(headOf(made, made.body.length).replace(/Content-Length: \d+/, "Transfer-Encoding: chunked"));
+      await wire.send(Buffer.concat([Buffer.from(`${made.body.length.toString(16)}\r\n`), made.body, Buffer.from(`\r\n0\r\n${trailers}\r\n`)]));
       const answer = await wire.answer();
       expect(opened(made, answer, door.id)).toMatchObject(refusal("door_changed"));
       expect(valuesOf(answer.headers, "connection")).toEqual(["close"]);
-      await wire.send(Buffer.concat([Buffer.from(`${made.body.length.toString(16)}\r\n`), made.body, Buffer.from(`\r\n0\r\n${trailers}\r\n`)]));
       await wire.closed();
-      expect({ trailers, seen: seen.at(-1), more: wire.received.toString() }).toEqual({ trailers, seen: made.body.length, more: "" });
+      expect({ trailers, answeredAt: answeredAt.at(-1), more: wire.received.toString() }).toEqual({
+        trailers,
+        answeredAt: made.body.length,
+        more: "",
+      });
     }
   }, 30_000);
 
-  test("costs a client that keeps its connections none of them, and no other request", async () => {
+  test("costs a client that behaves as URLSession none of its connections, and no request in line for them", async () => {
+    // URLSession sends the head of a request and then its body. When a whole answer is there before the body is out, it
+    // closes the connection itself, and the requests in line for that are lost (measured on macOS, see 0014).
     const door = new OpenDoor();
-    const { fields } = phone.request("POST", "/app/v1/sessions");
-    const sockets = new Set<Socket>();
+    const arrived = new Set<string>();
     const listeners = new Set<number>();
     const { port } = await listen(async (req, res) => {
-      sockets.add(req.socket);
       listeners.add(req.socket.listenerCount("close"));
-      // Not by its headers: with its client in the same process, Bun 1.3.10 now and then mixes up their names.
-      const proven = { fields, exchange: machineExchange(fields.oneOffKey, AGREE), door, signPrivateKey: SIGN, bodyLimit: MIB };
-      const reply = new Reply(req, res, proven);
+      const reply = new Reply(req, res, prove(phone, door, req));
       if (req.url === "/refused") {
         reply.refuse("door_changed");
       } else {
-        reply.json(200, (await reply.readBody())?.length);
+        reply.readBody().then((body) => reply.json(200, body?.length));
       }
+      arrived.add(String(req.headers[NUMBER_HEADER]));
     });
-    const agent = new Agent({ keepAlive: true, maxSockets: 4 });
-    cleanups.push(() => agent.destroy());
-    const ask = (path: string) =>
-      new Promise<number | string | undefined>((resolve) => {
-        const asked = request({ agent, host: "127.0.0.1", port, method: "POST", path }, (res) => {
-          res.resume();
-          res.once("end", () => resolve(res.statusCode));
-          res.once("error", (error) => resolve(error.message));
-        });
-        asked.once("error", (error) => resolve(error.message));
-        asked.end(Buffer.alloc(300));
-      });
-    const answers: Array<number | string | undefined> = [];
-    const four = [0, 1, 2, 3].map(async (first) => {
-      for (let turn = first; turn < first + 100; turn += 1) {
-        answers.push(await ask(turn % 2 === 0 ? "/refused" : "/taken"));
+    const answers: number[] = [];
+    const connection = async () => {
+      const wire = await Wire.open(port);
+      for (let turn = 0; turn < 50; turn += 1) {
+        const made = phone.request("POST", turn % 2 === 0 ? "/refused" : "/taken", "x".repeat(300));
+        await wire.send(headOf(made, made.body.length));
+        await until(() => arrived.has(made.fields.number) || wire.isClosed);
+        await Bun.sleep(1);
+        if (wire.isClosed || wire.received.length > 0) {
+          wire.socket.destroy();
+          return;
+        }
+        await wire.send(made.body);
+        answers.push((await wire.answer()).status);
       }
-    });
-    await Promise.all(four);
+    };
+    await Promise.all(Array.from({ length: 6 }, connection));
     const count = (status: number) => answers.filter((answer) => answer === status).length;
-    expect({ asked: answers.length, taken: count(200), refused: count(409) }).toEqual({ asked: 400, taken: 200, refused: 200 });
-    // One for each of the four. A client may open some more, but not one for each refusal.
-    expect(sockets.size).toBeLessThan(20);
+    expect({ refused: count(409), taken: count(200) }).toEqual({ refused: 150, taken: 150 });
     expect(listeners.size).toBe(1);
   }, 60_000);
 
@@ -835,9 +848,9 @@ describe("a refusal while the body still comes", () => {
     expect(new Set(seen)).toEqual(new Set([17 + 16]));
   }, 30_000);
 
-  test("reads no further than the route's limit, takes nothing behind that for a request, and reads all of a body of exactly that size", async () => {
+  test("goes out at the route's limit when the body is larger, with the end of the connection", async () => {
     const limit = 256 * 1024;
-    const { door, port, seen } = await refusing(() => "door_changed", { bodyLimit: limit });
+    const { door, port, seen, answeredAt } = await refusing(() => "door_changed", { bodyLimit: limit });
     const fits = phone.request("POST", "/app/v1/sessions", "x".repeat(limit - 16));
     const wire = await Wire.open(port);
     await wire.send(headOf(fits, fits.body.length));
@@ -846,29 +859,40 @@ describe("a refusal while the body still comes", () => {
     await askNext(wire, door);
     expect(seen).toEqual([limit, 0]);
 
-    const large = phone.request("POST", "/app/v1/sessions", "x".repeat(24 * MIB));
-    const other = await Wire.open(port);
-    await other.send(headOf(large, large.body.length));
-    expect(opened(large, await other.answer(), door.id)).toMatchObject(refusal("door_changed"));
-    await other.send(Buffer.alloc(large.body.length, headOf(phone.request("GET", "/app/v1/machine"), 0)));
-    await other.closed();
-    // What is over the limit is at most what came with one read.
-    expect(seen[2]).toBeGreaterThan(limit);
-    expect(seen[2]).toBeLessThan(4 * MIB);
-    expect(seen.length).toBe(3);
+    const large = phone.request("POST", "/app/v1/sessions", "x");
+    const body = Buffer.alloc(24 * MIB, headOf(phone.request("GET", "/app/v1/machine"), 0));
+    const over = await Wire.open(port);
+    await over.send(headOf(large, body.length));
+    // One byte more, and no other: a connection that is dropped with unread bytes in it can lose the answer.
+    await over.send(body.subarray(0, limit + 1));
+    const answer = await over.answer();
+    expect(opened(large, answer, door.id)).toMatchObject(refusal("door_changed"));
+    expect(valuesOf(answer.headers, "connection")).toEqual(["close"]);
+    await over.closed();
+    expect({ seen: seen[2], answeredAt: answeredAt[2], more: over.received.length }).toEqual({ seen: limit + 1, answeredAt: limit + 1, more: 0 });
+
+    const sendsOn = await Wire.open(port);
+    await sendsOn.send(headOf(large, body.length));
+    await sendsOn.send(body);
+    await sendsOn.closed();
+    // What is over the limit is at most what came with one read, and nothing of it is taken for a request.
+    expect(seen[3]).toBeGreaterThan(limit);
+    expect(seen[3]).toBeLessThan(4 * MIB);
+    expect(seen.length).toBe(4);
   }, 30_000);
 
-  test("waits for the rest as long as a body may take, and no longer", async () => {
-    const { door, port, seen } = await refusing(() => "door_changed", { bodyTimeoutMs: 400 });
+  test("goes out when the time for the body is over, with the end of the connection, and no sooner", async () => {
+    const { door, port, answeredAt } = await refusing(() => "door_changed", { bodyTimeoutMs: 400 });
     const made = phone.request("POST", "/app/v1/sessions", words);
     const wire = await Wire.open(port);
     const before = performance.now();
-    await wire.send(headOf(made, made.body.length));
-    await wire.send(made.body.subarray(0, 1000));
-    expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
-    await wire.closed();
+    await wire.send(Buffer.concat([Buffer.from(headOf(made, made.body.length)), made.body.subarray(0, 1000)]));
+    const answer = await wire.answer();
     expect(performance.now() - before).toBeGreaterThan(390);
-    expect(seen).toEqual([1000]);
+    expect(opened(made, answer, door.id)).toMatchObject(refusal("door_changed"));
+    expect(valuesOf(answer.headers, "connection")).toEqual(["close"]);
+    await wire.closed();
+    expect(answeredAt).toEqual([1000]);
   }, 30_000);
 
   test("is 30 seconds from the headers on, unless a test says otherwise", () => {
@@ -897,26 +921,56 @@ describe("a refusal while the body still comes", () => {
     expect(order).toEqual(["dropped", "200 ms later"]);
   }, 30_000);
 
-  test("comes in the middle of a body too, when the device is revoked while it is read, and nothing is answered after it", async () => {
+  test("comes in the middle of a body too, when the device is revoked while it is read, and is the only answer", async () => {
     const door = new OpenDoor();
     const bodies: Array<Buffer | undefined> = [];
+    let answered: boolean | undefined;
     const { port } = await listen(async (req, res) => {
       const reply = new Reply(req, res, prove(phone, door, req, { revoked: () => true }));
       req.once("data", () => reply.refuse("device_revoked"));
       bodies.push(await reply.readBody());
       reply.json(200, { ran: true });
+      reply.empty(204);
+      answered = res.headersSent;
     });
     const made = phone.request("POST", "/app/v1/sessions", words);
     const wire = await Wire.open(port);
     await wire.send(headOf(made, made.body.length));
     await wire.send(made.body.subarray(0, 100_000));
-    expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("device_revoked"));
     // The reading is over at the refusal, not at the end of the body: monadd holds nothing of what it only throws away.
-    await until(() => bodies.length === 1);
-    expect({ bodies, closed: wire.isClosed }).toEqual({ bodies: [undefined], closed: false });
+    await until(() => answered !== undefined);
+    expect({ bodies, answered, closed: wire.isClosed }).toEqual({ bodies: [undefined], answered: false, closed: false });
     await wire.send(made.body.subarray(100_000));
+    expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("device_revoked"));
     await wire.closed();
     expect({ error: wire.error, more: wire.received.length }).toEqual({ error: undefined, more: 0 });
+  }, 30_000);
+
+  test("says that the phone was revoked when that happens while it waits, but nothing else to a phone from another door", async () => {
+    for (const [first, last] of [
+      ["clock_differs", "device_revoked"],
+      ["door_changed", "door_changed"],
+    ] as const) {
+      const door = new OpenDoor();
+      let revoked = false;
+      let reply: Reply | undefined;
+      const { port } = await listen((req, res) => {
+        reply = new Reply(req, res, prove(phone, door, req, { revoked: () => revoked }));
+        reply.refuse(first);
+      });
+      const made = phone.request("POST", "/app/v1/sessions", words);
+      const wire = await Wire.open(port);
+      await wire.send(headOf(made, made.body.length));
+      await until(() => reply !== undefined);
+      revoked = true;
+      reply?.refuse("device_revoked");
+      await wire.send(made.body);
+      const answer = await wire.answer();
+      expect(opened(made, answer, door.id)).toMatchObject(refusal(last));
+      expect(valuesOf(answer.headers, "connection")).toEqual(["close"]);
+      await wire.closed();
+      expect(wire.received.length).toBe(0);
+    }
   }, 30_000);
 
   test("counts also when the body is just whole: nobody gets to read it", async () => {
@@ -969,17 +1023,16 @@ describe("a refusal while the body still comes", () => {
     const wire = await Wire.open(port);
     await wire.send(headOf(made, made.body.length).replace(/Content-Length: \d+/, "Transfer-Encoding: chunked"));
     await wire.send(`${made.body.length.toString(16)}\r\n`);
-    await wire.send(made.body.subarray(0, 7 * MIB));
-    expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("device_revoked"));
-    await wire.send(made.body.subarray(7 * MIB));
+    await wire.send(made.body);
     await wire.closed();
     // What is over the limit is at most what came with one read.
     expect(seen).toBeGreaterThan(8 * MIB);
     expect(seen).toBeLessThan(12 * MIB);
   }, 30_000);
 
-  test("is out for whoever waits for it when the reading is over or the phone is gone, and not before", async () => {
+  test("is out for whoever waits for it when the body is over or the phone is gone, and not before", async () => {
     const door = new OpenDoor();
+    let arrived = 0;
     let told = 0;
     const { port } = await listen((req, res) => {
       const reply = new Reply(req, res, prove(phone, door, req));
@@ -987,17 +1040,17 @@ describe("a refusal while the body still comes", () => {
         told += 1;
       });
       reply.refuse("device_revoked");
+      arrived += 1;
     });
     for (const [index, stays] of [true, false].entries()) {
       const made = phone.request("POST", "/app/v1/sessions", words);
       const wire = await Wire.open(port);
       await wire.send(headOf(made, made.body.length));
-      await wire.send(made.body.subarray(0, 1000));
-      // The phone has it. But it would lose it if the door closed now.
-      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("device_revoked"));
+      await until(() => arrived === index + 1);
       expect(told).toBe(index);
       if (stays) {
-        await wire.send(made.body.subarray(1000));
+        await wire.send(made.body);
+        expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("device_revoked"));
       } else {
         wire.socket.destroy();
       }
@@ -1005,24 +1058,26 @@ describe("a refusal while the body still comes", () => {
     }
   }, 30_000);
 
-  test("reads on for eight connections of one sender at a time; a ninth is cut with its answer", async () => {
+  test("waits on eight connections of one sender at a time; a ninth is cut with its answer", async () => {
     const other = new Phone();
     const door = new OpenDoor();
     const seen = new Map<string, number>();
     const { port } = await listen((req, res) => {
       const number = String(req.headers[NUMBER_HEADER]);
       new Reply(req, res, prove(req.headers[DEVICE_HEADER] === other.id ? other : phone, door, req)).refuse("door_changed");
+      seen.set(number, 0);
       req.on("data", (chunk: Buffer) => seen.set(number, (seen.get(number) ?? 0) + chunk.length));
     });
     const begin = async (sender: Phone) => {
       const made = sender.request("POST", "/app/v1/sessions", words);
       const wire = await Wire.open(port);
       await wire.send(headOf(made, made.body.length));
-      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
+      await until(() => seen.has(made.fields.number));
       return { made, wire };
     };
     const finish = async ({ made, wire }: { made: Made; wire: Wire }) => {
       await wire.send(made.body);
+      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
       await askNext(wire, door);
       return seen.get(made.fields.number) === made.body.length;
     };
@@ -1030,10 +1085,11 @@ describe("a refusal while the body still comes", () => {
     for (let index = 0; index < 8; index += 1) {
       eight.push(await begin(phone));
     }
-    // Nothing more comes from the phone, and the connection ends all the same.
+    // Nothing more comes from the phone, and it has its answer and the end of the connection all the same.
     const ninth = await begin(phone);
+    expect(opened(ninth.made, await ninth.wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
     await ninth.wire.closed();
-    expect(eight.filter(({ wire }) => wire.isClosed)).toEqual([]);
+    expect(eight.filter(({ wire }) => wire.isClosed || wire.received.length > 0)).toEqual([]);
     expect(await finish(await begin(other))).toBe(true);
     expect(await finish(eight[0] as (typeof eight)[number])).toBe(true);
     // Its place is free again.
@@ -1041,8 +1097,8 @@ describe("a refusal while the body still comes", () => {
     expect(await finish(next)).toBe(true);
   }, 30_000);
 
-  test("frees the place of a phone that went away, and of all when the door closes", async () => {
-    const { door, port, server } = await refusing(() => "door_changed");
+  test("frees the place of a phone that went away, and of all when the door closes, and answers none of them", async () => {
+    const { door, port, server, seen, answeredAt } = await refusing(() => "door_changed");
     const free = () => {
       const places = Array.from({ length: DRAINS_PER_SENDER }, () => door.startDrain(phone.id));
       for (const leave of places) {
@@ -1055,8 +1111,7 @@ describe("a refusal while the body still comes", () => {
       const made = phone.request("POST", "/app/v1/sessions", words);
       const wire = await Wire.open(port);
       await wire.send(headOf(made, made.body.length));
-      await wire.send(made.body.subarray(0, 1000));
-      await wire.answer();
+      await until(() => seen.length === index + 1);
       wires.push(wire);
     }
     expect(free()).toBe(DRAINS_PER_SENDER - 3);
@@ -1064,6 +1119,7 @@ describe("a refusal while the body still comes", () => {
     await until(() => free() === DRAINS_PER_SENDER - 2);
     server.closeAllConnections();
     await until(() => free() === DRAINS_PER_SENDER);
+    expect(answeredAt).toEqual([]);
   }, 30_000);
 
   test("keeps the connection when the body was read before", async () => {

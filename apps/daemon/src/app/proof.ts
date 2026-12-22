@@ -86,9 +86,9 @@ export function newNumber(): string {
 }
 
 /**
- * For so many connections of one device or pairing at a time monadd reads on behind a refusal. One more is cut, which
- * loses the requests in line for it. URLSession opens 6 connections to a host. A proxy in between can open more, but has
- * nothing in line for them.
+ * So many refusals of one device or pairing at a time wait for the end of their body (Reply.refuse). One more goes out at
+ * once and its connection is cut, which loses the requests in line for that. URLSession opens 6 connections to a host. A
+ * proxy in between can open more, but has nothing in line for them.
  */
 export const DRAINS_PER_SENDER = 8;
 

@@ -21,7 +21,7 @@ import {
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
-import { LAST_READ_MS, LINGER_MS } from "../src/app/http.ts";
+import { LAST_READ_MS } from "../src/app/http.ts";
 import { FAILURE_LIMIT } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { PAIRING_KEPT_MS, PAIRING_LIFE_MS, PairingBook, WRONG_SECRETS_ALLOWED } from "../src/app/pairing.ts";
@@ -291,8 +291,8 @@ test("a phone pairs, reads, writes, hears its session, answers a question and ta
 });
 
 describe("the endings", () => {
-  /** A connection of its own that sent these bytes and has the first of an answer. */
-  async function openWith(s: Setup, bytes: Buffer): Promise<{ socket: Socket; status: string; over: boolean }> {
+  /** A connection of its own that sends these bytes: the status of its answer, once there is one, and whether it is over. */
+  function connectWith(s: Setup, bytes: Buffer): { socket: Socket; status: string; over: boolean } {
     const socket = connect(s.door.port as number, "127.0.0.1");
     cleanups.push(() => {
       socket.destroy();
@@ -304,17 +304,34 @@ describe("the endings", () => {
       });
     }
     socket.resume();
-    const first = new Promise((resolve) => socket.once("data", resolve));
+    socket.once("data", (first) => {
+      got.status = String(first).slice(0, "HTTP/1.1 200".length);
+    });
     socket.write(bytes);
-    got.status = String(await first).slice(0, "HTTP/1.1 200".length);
     return got;
   }
 
+  /** The same, once the answer has begun. */
+  async function openWith(s: Setup, bytes: Buffer) {
+    const got = connectWith(s, bytes);
+    await waitFor(() => got.status !== "", "an answer");
+    return got;
+  }
+
+  /** A request that names another door, so it is refused before its body is read. */
+  const fromOldDoor = (phone: TestPhone) =>
+    phone.prepare("POST", "/app/v1/search", { body: { q: "zebra" }, fields: { door: toBase64Url(new Uint8Array(16)) } });
+
   test("a door that closes answers nobody: not a request whose body still comes, and no stream hears of a removal", async () => {
     const s = openDoor(tempHome());
+    const lost = await pairedPhone(s.door, "Lost");
     const phone = await pairedPhone(s.door);
     const stream = await phone.openStream();
     const held = await startHeld(s.door, phone);
+    // Refusals that wait for their body too, also that of a phone which was revoked and would hear it.
+    const refusals = [phone, lost].map((one) => connectWith(s, fromOldDoor(one).bytes.subarray(0, -1)));
+    await waitFor(() => s.door.connections.count(phone.deviceId) === 3 && s.door.connections.count(lost.deviceId) === 1, "the refused requests");
+    s.door.revoke(lost.deviceId as string, "computer");
     // This one is nobody's yet, so no list of a device has its connection.
     const { link, port } = await openPairing(s.door);
     const other = phoneAt(port, "Other");
@@ -326,6 +343,8 @@ describe("the endings", () => {
     await s.door.close();
     expect(await held.answer).toContain("no answer");
     expect(await pairing).toContain("no answer");
+    await waitFor(() => refusals.every(({ over }) => over), "the end of the refused requests");
+    expect(refusals.map(({ status }) => status)).toEqual(["", ""]);
     await stream.ended;
     expect(stream.events.map(({ name }) => name)).toEqual(["hello"]);
     held.rest();
@@ -346,11 +365,19 @@ describe("the endings", () => {
     const phone = await pairedPhone(s.door);
     const stream = await phone.openStream();
     const held = await startHeld(s.door, phone);
+    // So it does on one that was refused for something else and waits for its body.
+    const late = phone.prepare("POST", "/app/v1/search", { body: { q: "zebra" }, fields: { time: String(Date.now() - 120_000) } });
+    const rest = Promise.withResolvers<void>();
+    cleanups.push(() => rest.resolve());
+    const waiting = phone.deliver(late, { hold: { at: late.headBytes, until: rest.promise } });
+    await waitFor(() => s.door.connections.count(phone.deviceId) === 3, "the stream and both requests");
     s.door.revoke(phone.deviceId as string, "computer");
-    expect(said((await held.answer) as PhoneResponse)).toEqual(refused(401, "device_revoked"));
     await stream.ended;
     held.rest();
-    await waitFor(() => s.door.connections.count(phone.deviceId) === 0, "the rest of the body");
+    rest.resolve();
+    for (const answer of [await held.answer, await waiting]) {
+      expect(said(answer as PhoneResponse)).toEqual(refused(401, "device_revoked"));
+    }
     expect(sessionsOf(s)).toEqual([]);
     // With another phone paired the door stays, and says so again; the pairing's id is nobody's any more.
     expect(said(await phone.machine())).toEqual(refused(401, "device_revoked"));
@@ -363,12 +390,14 @@ describe("the endings", () => {
     const phone = await pairedPhone(s.door);
     const { pairingId } = phone.link as ProofPairingLink;
     const request = phone.prepare("POST", "/app/v1/pair/token", { body: { pairingId, reveal: phone.reveal } });
-    const never = Promise.withResolvers<void>();
-    cleanups.push(() => never.resolve());
-    const answer = phone.deliver(request, { hold: { at: request.headBytes, until: never.promise } });
+    const rest = Promise.withResolvers<void>();
+    cleanups.push(() => rest.resolve());
+    const answer = phone.deliver(request, { hold: { at: request.headBytes, until: rest.promise } });
     await waitFor(() => s.door.connections.count(pairingId) === 1, "the request");
     s.door.revoke(phone.deviceId as string, "computer");
-    // The body never comes, so this is not the second look at the device behind it.
+    // It was the last phone, so the door closes unless this request is known to be one of its own.
+    await s.door.refresh();
+    rest.resolve();
     expect(said(await answer)).toEqual(refused(401, "device_revoked"));
   });
 
@@ -392,9 +421,9 @@ describe("the endings", () => {
     s.door.revoke(phone.deviceId as string, "computer");
     // Something else that has the door looked at must not close it either.
     await s.door.refresh();
-    expect(said((await held.answer) as PhoneResponse)).toEqual(refused(401, "device_revoked"));
     expect(s.door.port).toBe(port);
     held.rest();
+    expect(said((await held.answer) as PhoneResponse)).toEqual(refused(401, "device_revoked"));
     await waitFor(() => s.door.port === undefined, "the door");
     expect(sessionsOf(s)).toEqual([]);
     expect(await phoneAt(port).machine({ auth: false }).catch(() => "nobody there")).toBe("nobody there");
@@ -456,11 +485,12 @@ describe("the endings", () => {
     await waitFor(() => s.door.port === undefined, "the door");
   });
 
-  test("a revocation cuts neither the rest of a body behind a refusal nor what somebody else sends on a connection by then", async () => {
+  test("a revocation cuts neither a refused body that still comes nor what somebody else sends on a connection by then", async () => {
     const { s, phone } = await pairedAt({ provenTimeoutMs: 120_000, requestTimeoutMs: 120_000 });
-    // The phone loses the refusal when its connection is cut while it sends. Only the time for a body ends that.
-    const { bytes, headBytes } = phone.prepare("POST", "/app/v1/search", { body: { q: "zebra" }, fields: { door: toBase64Url(new Uint8Array(16)) } });
-    const refused = await openWith(s, bytes.subarray(0, headBytes));
+    // The phone loses the refusal when its connection is cut before the end of its body. Only the time for a body ends that.
+    const { bytes, headBytes } = fromOldDoor(phone);
+    const refused = connectWith(s, bytes.subarray(0, headBytes));
+    await waitFor(() => s.door.connections.count(phone.deviceId) === 1, "the refused request");
     // This one is nobody's before its body is there. Its pairing also keeps the door open, which cuts everything else.
     const { link, port } = await openPairing(s.door);
     const other = phoneAt(port, "Other");
@@ -470,9 +500,10 @@ describe("the endings", () => {
     expect((await phone.machine()).status).toBe(200); // The head before it is there by now.
     s.door.revoke(phone.deviceId as string, "computer");
     await Bun.sleep(LAST_READ_MS + 1000);
-    expect({ refused: refused.over, shared: shared.over }).toEqual({ refused: false, shared: false });
+    expect({ refused: refused.over, status: refused.status, shared: shared.over }).toEqual({ refused: false, status: "", shared: false });
     refused.socket.write(bytes.subarray(headBytes));
     await waitFor(() => refused.over, "the end behind the body");
+    expect(refused.status).toBe("HTTP/1.1 409");
     const answer = new Promise((resolve) => shared.socket.once("data", resolve));
     shared.socket.write(pairing.bytes.subarray(pairing.headBytes));
     expect(String(await answer)).toStartWith("HTTP/1.1 200 OK");
@@ -519,27 +550,24 @@ describe("the endings", () => {
     s.door.devices.wasRevoked = () => {
       throw new Error("disk I/O error");
     };
-    // A place that is not given back is missing for the last one.
+    // A place that is not given back is missing for the last one, which would have its answer at once then.
     for (let time = 0; time <= DRAINS_PER_SENDER; time += 1) {
-      const { bytes, headBytes } = phone.prepare("POST", "/app/v1/search", { body: { q: "x" }, fields: { door: toBase64Url(new Uint8Array(16)) } });
-      const refused = await openWith(s, bytes.subarray(0, headBytes));
-      expect(refused.status).toBe("HTTP/1.1 409");
-      if (time === DRAINS_PER_SENDER) {
-        await Bun.sleep(LINGER_MS + 200); // Without a place it is cut by then.
-        expect(refused.over).toBe(false);
-      }
+      const { bytes, headBytes } = fromOldDoor(phone);
+      const refused = connectWith(s, bytes.subarray(0, headBytes));
+      await waitFor(() => s.door.connections.count(phone.deviceId) === 1, "the refused request");
+      expect((await phone.machine()).status).toBe(200);
+      expect(refused.status).toBe("");
       refused.socket.write(bytes.subarray(headBytes));
       await waitFor(() => refused.over, "the end behind the body");
+      expect(refused.status).toBe("HTTP/1.1 409");
     }
-    expect((await phone.machine()).status).toBe(200);
   });
 
   test("a phone that another process revoked loses its connections once a stream of it finds that out", async () => {
     const s = openDoor(tempHome(), { keepaliveMs: 100 });
     const [other, lost] = [await pairedPhone(s.door, "Other"), await pairedPhone(s.door, "Lost")];
     const open = (phone: TestPhone, path: string) => openWith(s, phone.prepare("GET", path).bytes);
-    const askOldDoor = (phone: TestPhone) =>
-      openWith(s, phone.prepare("POST", "/app/v1/search", { body: { q: "x" }, fields: { door: toBase64Url(new Uint8Array(16)) } }).bytes);
+    const askOldDoor = (phone: TestPhone) => openWith(s, fromOldDoor(phone).bytes);
     // monadd is done with the first three of them, and cannot tell whether the phone read them. One came under the id of
     // the pairing, which has its device by now, and one was refused before its body was read.
     const link = lost.link as ProofPairingLink;

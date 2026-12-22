@@ -279,11 +279,10 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   was sent before and has not read has five seconds more to go out. Then every connection is closed whose last request
   was its own, also where monadd is done with the answer: it cannot tell what of that the phone has read. One on which
   anybody else's request came since stays, because `tailscale serve` sends the requests of all down the same ones. One
-  on which the rest of a body still comes behind a refusal is closed behind that body ("The rest of a body that is
-  refused"). When the door closes with the last phone, there are no five seconds: it closes once that phone's requests
-  in flight are answered, and cuts every connection.
-  monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same computer), so
-  nothing waits for that.
+  on which a refused body still comes is closed behind that body ("The rest of a body that is refused"). When the door
+  closes with the last phone, there are no five seconds: it closes once that phone's requests in flight are answered,
+  and cuts every connection. monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same
+  computer), so nothing waits for that.
 - A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
   seconds, and from there on all is as above. A phone without an open stream keeps the connections it has: nothing tells
   monadd of that revocation. It gets only refusals on them, and one ends behind the first body that is refused on it.
@@ -1066,21 +1065,35 @@ a route or a session that does not exist included, so an older monadd without a 
     other way round is the signed 404 `not_found` of a route that does not exist. That a sender is known does not mean
     that he may ask: a phone is known here before anybody has typed its digits.
 
-**The rest of a body that is refused.** A refusal in 5 to 9 does not wait for the body. monadd sends it, reads what
-still comes and throws it away, up to the limit and the 30 seconds of step 10. When a body with a length came whole, the
-connection stays for the next request. At the limit or when the time is over, monadd closes it. `URLSession` loses the
-answer when the connection is cut while it still sends: with 2 MiB, 10 of 30 answers arrived, and 30 of 30 when the rest
-was read.
-It also has other requests in line for a connection, and a `POST` of those is lost with it. Of 300 good ones, sent at
-once with 300 that were refused for an old door, 11 to 17 were lost while monadd closed the connection behind each
-refused body, and none when it stayed (all measured by the phone's side).
+**The rest of a body that is refused.** A known phone gets a refusal in 5 to 9 behind its body, and so `device_revoked`
+when it is revoked while the body comes. monadd reads what still comes and throws it away. When the body came whole, the
+answer goes out and the connection stays for the next request. When the body is larger than the limit of step 10, or the
+30 seconds are over, the answer goes out there, says `Connection: close`, and the connection ends.
 
-The answer has no `Connection: close`, because nobody knows yet how the body will end. A connection that is cut later is
-cut without a word. That costs nothing to who waits for an answer before he sends the next request. One that came in one
-piece with the refused request and its body does not run, because its answer would be lost. An answer that waited for the
-end could say it, but would be lost with that cut. What a revoked phone gets does say it, `door_changed` too: its
-connection is closed behind the body in any case, also when it was revoked while the rest of a body came. When the
-database cannot say whether it was, it counts as revoked here.
+It does not go out sooner because of `URLSession`, which sends the head of a request and then its body. When a whole
+answer comes before the body is out, it closes the connection itself, and other requests that were in line for that one
+are lost, each `POST` for good. The phone's side measured that with a server that never closes first, with 300 requests
+refused and 300 taken at once and bodies of 40, 900 and 200,000 bytes. With the refusal as soon as the head was there,
+it opened 237 to 265 connections and lost 10 to 20 of the requests to be taken; with the refusal behind the body, 6
+connections and none.
+
+It also measured the app's own code with a monadd that had just started again: 60 requests at once, half of them `POST`,
+12 starts, so 720 requests in a run (Bun 1.3.14). 17 and 21 were lost when monadd closed the connection behind each
+refused body, 0 to 11 when it kept that but sent the refusal early, and none in four runs with a first version of the
+refusal behind the body. For the version that is here, monadd's side sent 1,000 `POST` requests with `URLSession` on
+macOS, 60 or 100 at once and half of them refused: 6 connections each time, and none lost. (Early: 7 to 15 connections,
+and 5 of 180 lost.)
+
+A connection that is cut while `URLSession` still sends can cost the answer too: with 2 MiB, 10 of 30 arrived, and 30 of
+30 when the rest was read (by the phone's side).
+
+The price is that the answer comes as late as the body, and that a phone whose body is over the limit can lose it when
+the connection ends, because more is on its way. The app keeps to the limits itself.
+
+The answer is made when it goes out. A phone that this monadd revoked meanwhile hears `device_revoked` then, unless it
+named another door: from that it takes nothing but `door_changed` (step 5). The connection of a revoked phone ends
+behind the body in any case, and its answer says so. When the database cannot say whether it was revoked, it counts as
+revoked for that.
 
 The refusal of a body in chunks says it too, and its connection ends in the same way. Bun takes trailers behind the
 chunks for the next request and answers that with a 400 of its own, unsigned, which a proxy could hand to whoever asks
@@ -1090,18 +1103,25 @@ HTTP/2, and the app sends no other body; `ReverseProxy` of Go 1.26 passes such a
 without a length in chunks. Assumed: that an iPhone does the same, and that `tailscale serve` passes a body on as
 `ReverseProxy` does.
 
-monadd reads on for at most eight connections of one device or pairing at a time, because somebody who kept one request
-can send it on as many as he likes. A ninth is cut with its answer. `URLSession` opens 6 connections to a host. (There
-were four places first. The phone's side saw 0 to 4 refusals without one in 720 requests, 60 at once.) So it is in 1 to
-4, and for the unsigned refusals of step 10: there monadd reads on for half a second and 256 KiB at most, which is
-enough for a small body, and then closes the connection.
+At most eight refusals of one device or pairing wait at a time, because somebody who kept one request can send it on as
+many connections as he likes. A ninth goes out at once, and its connection is cut half a second later, with what is in
+line for it. A request that came in one piece with the ninth can still run and lose its answer. `URLSession` opens 6
+connections to a host, so it does not get there by itself. (There were four places first. The phone's side saw 0 to 4
+refusals without one in 720 requests, 60 at once.) A proxy that takes HTTP/2 from the phone can open one for each
+request, so there a phone that asks for much at once does. That costs nothing, because such a proxy has nothing in line
+for a connection: with `ReverseProxy` of Go 1.27 in between, 56 of 180 refusals found no place, and none of the 360
+requests was lost.
+
+A refusal in 1 to 4, and an unsigned one of step 10, goes out at once as well. monadd reads on for half a second and 256
+KiB at most, which is enough for a small body, and then closes the connection.
 
 **A request in flight.** When its device is revoked before it was answered, it is answered with `device_revoked`, and
-what it asked for may have been done by then. (The reading of its body ends there, and nothing of what came is kept.)
-Only the phone's own `DELETE /app/v1/device` gets the answer of its route. When the door closes or monadd stops, its
-connection is closed without an answer and never with `device_revoked`: every phone with a request in flight would
-otherwise read, signed, that it was removed. When the last device is revoked, both are true, and the revocation comes
-first: its requests in flight get `device_revoked`, and the door closes once these answers are out.
+what it asked for may have been done by then. (While its body still comes, that answer waits for the end of it, as above
+and 30 seconds at most, but nothing of the body is kept from there on.) Only the phone's own `DELETE /app/v1/device`
+gets the answer of its route. When the door closes or monadd stops, its connection is closed without an answer and never
+with `device_revoked`: every phone with a request in flight would otherwise read, signed, that it was removed. When the
+last device is revoked, both are true, and the revocation comes first: its requests in flight get `device_revoked`, and
+the door closes once these answers are out.
 
 ### An answer
 
@@ -1592,10 +1612,11 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
   with a body for 30 seconds more, by sending that slowly; then it runs after the phone gave up on it. He cannot read,
   change or add anything, use a request twice, or leave one event out of a stream that goes on.
 - **Who kept a request can make monadd work.** Its headers fit for as long as monadd knows the phone's keys, also those
-  of a phone that was revoked. So behind a refusal monadd reads up to 2 MiB, for 30 seconds at most, and throws them
-  away, on eight connections of that phone at a time. That costs no memory, and while he holds all eight, a refusal can
-  get lost for the phone itself. Each refusal is also computed, about 0.1 ms on the development Mac (measured,
-  without HTTP), and no limit counts those: a program that sends thousands a second keeps monadd's thread busy.
+  of a phone that was revoked. So monadd reads up to 2 MiB of a body that it refuses, for 30 seconds at most, and throws
+  them away, on eight connections of that phone at a time. That costs no memory. While he holds all eight, a refusal of
+  the phone itself goes out at once, and it can lose that and what is in line for its connection. Each refusal is also
+  computed, about 0.1 ms on the development Mac (measured, without HTTP), and no limit counts those: a program that
+  sends thousands a second keeps monadd's thread busy.
 - **A paired phone that asks for much and reads nothing.** monadd holds each answer until the phone took it, or took
   none of it for 5 minutes, and an answer can have 32 MiB. How many wait is not limited: that would be one more refusal
   for the phone to know. After `monad device revoke` its connections are closed after five seconds, and of what it was
@@ -1653,16 +1674,19 @@ line:
 - Before the proof fits, no byte of the body is read but at `pair`, and the connection is cut with the refusal. A body
   with another hash is refused unsigned, and not counted by the failure limit. A body whose proof fits has 30 seconds,
   that of `pair` 10. One for a target without a route has 64 KiB at most. No `HEAD` gets a signed answer.
-- A phone that still sends 2 MiB gets every refusal of steps 5 to 9 whole. monadd stops reading at the limit and at 30
-  seconds, and holds nothing of what it reads. It reads on for eight connections with one kept request, and cuts a ninth
-  with its answer.
+- A phone that sends 2 MiB gets every refusal of steps 5 to 9 whole, and no byte of it before the end of the body, or
+  before the limit or the 30 seconds, where the connection ends with it. monadd holds nothing of what it reads. Eight
+  refusals of one sender wait, and a ninth is cut with its answer.
+- A client that closes its connection when an answer comes before its body is out, as `URLSession` does, keeps every
+  connection, and no request in line for one is lost.
 - Behind a refused body that has a length and came whole, the next request on the connection is answered, also when it
   came in one piece with the end of the body. No byte of a body is taken for a request, and a request behind a body
   whose connection ends with it does not run, also when both came in one piece. A revoked phone's connection ends there.
   One that stayed ends with a later revocation, when this monadd made it or a stream of the phone finds it out. A phone
   that sends on and reads none of its refusals loses it too.
-- A device that is revoked while the body of its request still comes gets `device_revoked`, and nothing runs; a pairing
-  that was cancelled then, with the next one open, gets `pairing_failed`.
+- A device that is revoked while the body of its request still comes gets `device_revoked`, also when that request was
+  refused for something else, but not in the place of `door_changed`, and nothing runs; a pairing that was cancelled
+  then, with the next one open, gets `pairing_failed`.
 - A device that was revoked, and one with another login, that know an older door get `door_changed` first and then the
   refusal. A request that was refused for its login does not run afterwards with the right one.
 - A pairing's id gets nothing but `pair/token`, a device's id there the signed 404, and at `pair` the unsigned 403 of an
@@ -1685,10 +1709,10 @@ line:
   audit. `monad device pair` shows them until the phone is paired or the pairing ends, and never the six.
 - A revocation answers a request in flight with `device_revoked`, that of the last device too, before the door closes,
   and one that the phone still makes in its pairing's name; the phone's own `DELETE` gets its answer; a door that closes
-  answers none. A revoked phone that does not read loses its connections, also where the system's buffers took the whole
-  answer, and also when another process revoked it, once a stream finds that out. No other phone loses one with it, not
-  even while only the head of its request is there, and the phone itself still sends the rest of a body behind a
-  refusal. monadd remembers no connection whose other side went away.
+  answers none, no refusal that waits for its body either. A revoked phone that does not read loses its connections,
+  also where the system's buffers took the whole answer, and also when another process revoked it, once a stream finds
+  that out. No other phone loses one with it, not even while only the head of its request is there, nor does the phone
+  itself while a refused body still comes. monadd remembers no connection whose other side went away.
 - An answer of which the phone takes some now and then goes on, however long all of it takes, and one of which it takes
   nothing for 5 minutes and 15 seconds is cut.
 - With another key file in the place of the first nobody is paired any more, from the next start on, or from the next
@@ -1810,7 +1834,7 @@ solve" there.
   notices (the phone says "used", the digits do not fit), but they cannot complete it.
 - **A slow sender of headers.** Bun 1.3.10's `node:http` applies neither `headersTimeout` nor `requestTimeout`
   (measured); it closes a connection whose headers stall after about 10 idle seconds. monad's own limits
-  cover a body it reads, also behind a refusal, and any other refusal before the body closes the connection. The
+  cover a body it reads, also one that it refuses, and any other refusal before the body closes the connection. The
   master listener does neither: a local program can keep a refused request's body trickling there. The app listener's
   only client in practice is `tailscale serve` on the same computer.
 - **The failure limit is shared.** A flood of requests without a proof makes the phone's own failing ones wait; those
@@ -1890,8 +1914,10 @@ solve" there.
   800 KB on macOS), and `drain` comes as the peer reads, also after writes that returned true.
 - Bun's `node:http` client keeps reading its socket when its response is paused, so a test of a phone that
   stops reading uses a socket of its own; a paused socket hears of the other side's close only once it reads.
-- `res.end` ends the reading of a body that still comes, and says that the body is over. So a refusal that lets a phone
-  finish writes its answer, reads on, and ends it last (`refuseAndDrain`).
+- `res.end` ends the reading of a body that still comes, and says that the body is over. So a refused body is read first
+  (`drainBody`), and what `end` says after an answer counts for nothing.
+- Behind an answer with `Connection: close` Bun's server does not close the connection, and it hands on the next request
+  that comes there (1.3.10 and 1.3.14). So the socket is destroyed behind such an answer.
 - A body's `end` comes before Bun looks at what is behind the body, also when both came in one piece, and with a length
   as with chunks. An answer that is ended there is ended in time for the next request. `end` does not come for a body
   whose sender went away or closed his side: the request says `error`, and the socket `close`.
@@ -1917,7 +1943,7 @@ solve" there.
   waits, 192 KiB went out at once for a peer that read nothing, 450 to 640 after five seconds, and 800 to 1,350 on
   macOS. So what waits can go out although nobody reads, and a revocation does not go by whether something waits.
 - A request that comes on a connection before the answer to the one before it was ended closes that connection. So no
-  phone may have an answer whole before `res.end`, unless its own body still comes.
+  phone may have an answer whole before `res.end`.
 - What is given to `res.end` goes out behind the answer to a `HEAD` too. So such an answer is made without a body.
 - A connection on which no request ever came is closed by Bun's server after about 12 seconds. One that had a request
   is not (still open after 400 seconds, 1.3.10 and 1.3.14).

@@ -306,7 +306,7 @@ describe("what exists on the app listener", () => {
     }
   });
 
-  test("a refusal arrives, also when the body it did not wait for is still on its way", async () => {
+  test("a refusal arrives, also while its body is still on its way", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
     const url = `http://127.0.0.1:${s.door.port as number}/app/v1/sessions`;
@@ -317,7 +317,7 @@ describe("what exists on the app listener", () => {
       statuses.push((await fetch(url, { method: "POST", headers, body })).status);
     }
     expect(statuses).toEqual([...Array<number>(10).fill(401), ...Array<number>(30).fill(429)]);
-    // A phone that is known gets its refusal whole while it sends almost 2 MiB.
+    // A phone that is known gets its refusal whole behind almost 2 MiB.
     const large = { body: "word ".repeat(400_000), fields: { time: String(Date.now() - 120_000) } };
     for (let i = 0; i < 5; i += 1) {
       expect(said(await phone.send("POST", "/app/v1/sessions", large))).toEqual(refused(401, "clock_differs"));
@@ -530,7 +530,7 @@ describe("limits", () => {
     }
   });
 
-  test("a signed refusal reads on for the time that a body may take, and then closes the connection too", async () => {
+  test("a signed refusal goes out when the time for its body is over, and closes the connection too", async () => {
     const s = setup();
     const paired = await pairedPhone(s);
     const port = (await reopened(s, { provenTimeoutMs: 300 })).port as number;

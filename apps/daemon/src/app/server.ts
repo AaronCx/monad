@@ -135,7 +135,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
         try {
           return services.devices.wasRevoked(fields.deviceId);
         } catch (error) {
-          // Also asked at the end of a body, where nobody would catch this and monadd would end.
+          // Asked at the end of a body, where nobody would catch this and monadd would end.
           logFailure(error);
           return true;
         }
