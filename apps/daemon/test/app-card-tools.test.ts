@@ -1,11 +1,13 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import type { QuestionCard } from "@aaroncx/protocol";
 import { cleanUp, makeSession, NEVER } from "../../../packages/backends/test/native/helpers.ts";
 import { AcpOutlet } from "../../../packages/backends/src/native/acp.ts";
 import { NATIVE_TOOLS } from "../../../packages/backends/src/native/tools/index.ts";
+import { AcpClientBackend } from "../../../packages/backends/src/acp-client.ts";
 import { questionCard } from "../src/app/card.ts";
 
 /**
@@ -84,17 +86,21 @@ const CLAUDE_CALLS: Array<[name: string, input: Record<string, unknown>]> = [
 ];
 
 /** What the pinned adapter's own code makes of a call, for a client as monad is one. */
-let claudeRequest: (name: string, input: Record<string, unknown>) => Record<string, unknown>;
+let claudeAsks: (name: string, input: Record<string, unknown>) => { toolCall: Record<string, unknown>; options: unknown[]; request: Record<string, unknown> };
+const claudeRequest = (name: string, input: Record<string, unknown>) => claudeAsks(name, input).toolCall;
 
 beforeAll(async () => {
   const manifest = Bun.resolveSync("@agentclientprotocol/claude-agent-acp/package.json", resolve(import.meta.dir, "../../../packages/backends"));
   const { buildClaudePermissionPresentation, permissionToolCallMeta } = await import(pathToFileURL(join(dirname(manifest), "dist/permissions/presentation.js")).href);
-  claudeRequest = (toolName, input) => {
-    const { toolCall } = buildClaudePermissionPresentation({ toolName, input, toolUseID: "c", cwd: FOLDER });
+  const { buildClaudePermissionOptions } = await import(pathToFileURL(join(dirname(manifest), "dist/permissions/options.js")).href);
+  claudeAsks = (toolName, input) => {
+    const { toolCall, ...request } = buildClaudePermissionPresentation({ toolName, input, toolUseID: "c", cwd: FOLDER });
     const server = /^mcp__(.+?)__/.exec(toolName)?.[1];
     const mcpServer = server && { name: server, source: server === "monad-checks" ? "dynamic" : "user" };
     const _meta = permissionToolCallMeta({ toolName, mcpServer, airClient: false });
-    return JSON.parse(JSON.stringify({ ...toolCall, _meta })); // As it goes over the wire.
+    // That one asks its questions in a form where the client has one, and has no choices for it.
+    const options = toolName === "AskUserQuestion" ? OPTIONS : buildClaudePermissionOptions({ toolName, input, cwd: FOLDER, availableModes: ["default", "auto", "plan"] });
+    return JSON.parse(JSON.stringify({ toolCall: { ...toolCall, _meta }, options, request })); // As it goes over the wire.
   };
 });
 
@@ -109,6 +115,38 @@ describe("a call of Claude's, as the pinned adapter asks about it", () => {
       return missing === undefined && cut === undefined ? [] : [[name, missing]];
     });
     expect(lacking).toEqual([]);
+  });
+
+  test("of every tool reaches monad over the wire without a loss, its choices too", async () => {
+    const asked: RequestPermissionRequest[] = [];
+    const backend = await AcpClientBackend.start({
+      command: [process.execPath, fileURLToPath(new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url))],
+      cwd: tmpdir(),
+      monadSessionId: "s",
+      hooks: {
+        onUpdate() {},
+        requestPermission: async (params) => {
+          asked.push(params);
+          return { outcome: { outcome: "cancelled" } };
+        },
+        setAgentSessionId() {},
+        onError() {},
+        onVendorModeChange() {},
+        replayLog: () => [],
+      },
+      env: process.env,
+      sessionMeta: {},
+    });
+    try {
+      await backend.newSession();
+      const calls = CLAUDE_CALLS.map(([name, input]) => claudeAsks(name, input));
+      await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: `fake-agent:ask ${JSON.stringify(calls)}` }] });
+    } finally {
+      await backend.close();
+    }
+    expect(asked).toHaveLength(CLAUDE_CALLS.length);
+    expect(asked.flatMap(({ toolCall, _meta }) => (_meta && Object.keys(_meta).length > 0 ? [[toolCall.name, _meta]] : []))).toEqual([]);
+    expect(asked.flatMap((params) => questionCard(params, FOLDER).card.missing ?? [])).toEqual([]);
   });
 
   test("of every tool, without its arguments, says so, but where the change itself is there", () => {

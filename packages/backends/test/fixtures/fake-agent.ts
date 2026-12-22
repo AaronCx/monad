@@ -101,7 +101,7 @@
  *
  * A prompt containing "fake-agent:ask " and then a JSON array asks that many permission questions at once, each
  * entry an object: `toolCall` over the default one (an execute named Bash, its id "ask_1", "ask_2" and so on) and
- * `options` in place of allow, always and reject. The turn ends once all are answered, each answer said as
+ * `options` in place of allow, always and reject, `request` over the fields of the request itself. The turn ends once all are answered, each answer said as
  * "<toolCallId>: <optionId or cancelled>". With "fake-agent:withdraw=<ms>" the agent takes all of them back after
  * that long ($/cancel_request), as claude-agent-acp does when Claude Code aborts a tool call, and goes on, and with
  * "fake-agent:withdraw-at-file" it does so once a file named "withdraw" is in the session's folder;
@@ -660,6 +660,8 @@ async function notifyUpdate(
 interface Asked {
   toolCall?: Record<string, unknown>;
   options?: PermissionOption[];
+  /** Fields of the request itself, beside the call and the options. */
+  request?: Record<string, unknown>;
 }
 
 /** "fake-agent:ask [...]" (above). */
@@ -692,7 +694,7 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
     setTimeout(() => process.exit(3), exitAfter);
   }
   const asking = Promise.all(
-    questions.map(async ({ toolCall, options }, index) => {
+    questions.map(async ({ toolCall, options, request }, index) => {
       const toolCallId = `ask_${index + 1}`;
       const command = `echo ${index + 1}`;
       const { outcome } = await cx
@@ -706,6 +708,7 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
               { kind: "allow_always", name: "Yes, and don't ask again", optionId: "always" },
               { kind: "reject_once", name: "No", optionId: "reject" },
             ],
+            ...request,
           },
           { cancellationSignal: withdrawn.signal, stopWaitingOnCancel: true },
         )

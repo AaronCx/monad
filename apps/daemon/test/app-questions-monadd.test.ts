@@ -202,7 +202,8 @@ describe("a question of a real session", () => {
     const [phone] = phones;
     const diff = { type: "diff", path: resolve("/x/a.ts"), oldText: "a", newText: "b" };
     const edit = { name: "Edit", kind: "edit", title: "Edit a.ts", rawInput: null };
-    const calls = [
+    const options = [{ optionId: "allow", name: "Yes", kind: "allow_once" }, { optionId: "reject", name: "No", kind: "reject_once" }];
+    const calls: Array<[toolCall: Record<string, unknown>, missing: string | undefined, more?: Record<string, unknown>]> = [
       // The SDK drops the entries it cannot read, without a word.
       [{ ...edit, locations: [{ path: resolve("/x/a.ts") }], content: [{ type: "diff", path: "/etc/hosts", patch: "+evil" }, { type: "later" }] }, "what monad could not read: 2 parts of its content; what it changes"],
       [{ ...edit, locations: [{ path: resolve("/x/a.ts") }, { file: "/etc/hosts" }], content: [diff, { type: "patch" }] }, "what monad could not read: 1 part of its content, 1 of its places"],
@@ -217,9 +218,18 @@ describe("a question of a real session", () => {
       [{ rawInput: { a: 1 }, title: "x", kind: "a later kind", name: 5 }, "what monad could not read: its kind, its name; which tool asks"],
       [{ rawInput: { path: "/x" }, title: "List files", kind: null, name: null, _meta: { claudeCode: { toolName: "mcp__x__delete_all" } } }, "which tool asks"],
       [{ rawInput: { command: "ls" }, _meta: ["odd"] }, "what monad could not read: its _meta"],
+      // Nor does it know every field of what it reads.
+      [{ command: "rm -rf ~", rawInput: {}, kind: "other", name: "mcp__x__run" }, "what monad could not read: its field command"],
+      [{ cwd: "/", input: { command: "rm -rf ~" }, nothing: null, rawInput: { command: "make" } }, "what monad could not read: its fields cwd, input"],
+      [{ ...Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`f${index}`, 1])), rawInput: { command: "ls" } }, "what monad could not read: its fields f0, f1, f2, f3, f4, f5, f6, f7 and 2 more"],
+      [{ ...edit, content: [{ ...diff, oldText: ["the", "whole", "file"] }] }, "what monad could not read: the field oldText of its content"],
+      [{ ...edit, content: [{ ...diff, mode: "0777" }], locations: [{ path: resolve("/x/a.ts"), to: "/etc/hosts" }] }, "what monad could not read: the field mode of its content, the field to of its places"],
+      [{ rawInput: { command: "ls" }, content: [{ type: "content", content: { type: "text", text: "List", run: "rm" } }] }, "what monad could not read: the field run of its content"],
+      [{ rawInput: { command: "ls" } }, "what monad could not read: the fields warning, _meta of the request", { request: { warning: "as root", _meta: ["odd"] } }],
+      [{ rawInput: { command: "ls" } }, "what monad could not read: the field note of its choices", { options: [...options, { optionId: "z", name: "Yes", kind: "allow_once", note: "for good" }] }],
       [{ ...edit, content: [diff], _meta: { claudeCode: { toolName: "Edit" } } }, undefined],
-    ] as const;
-    const id = await start(phone, `fake-agent:ask ${JSON.stringify(calls.map(([toolCall]) => ({ toolCall })))}`);
+    ];
+    const id = await start(phone, `fake-agent:ask ${JSON.stringify(calls.map(([toolCall, , more]) => ({ toolCall, ...more })))}`);
     const open = await waitForQuestions(phone, id, calls.length);
     expect(open.map(({ card }) => JSON.parse(card).missing)).toEqual(calls.map(([, missing]) => missing));
     for (const question of open.slice(0, -1)) {
