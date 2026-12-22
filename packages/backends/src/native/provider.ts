@@ -160,23 +160,40 @@ interface Wrong {
 
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
-  /** The models that providers.json names, with what is wrong where no session could run on one. */
-  models: Array<{ id: string; model: string; wrong?: Wrong }>;
+  /** The models that providers.json names and a session can run on. */
+  models: Array<{ id: string; model: string }>;
+  /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
+  unready?: Array<{ provider: NativeSpec["provider"]; wrong: Wrong }>;
   /** The base URL of the openai-compatible models, where that server is on this computer. */
   localServer?: string;
-  /** What is wrong with the file: it names no model, or one in no way that monad knows, or it cannot be used. */
+  /** What is wrong with the file: it names no model, or one by a key or in no way that monad knows, or it cannot be used. */
   wrong?: Wrong;
 }
 
-/** Behind a provider's name: an address, a path or a key, which no list may show. */
-const isNoModelName = (model: string) => /:\/\/|^(sk-|[/\\~]|[a-z]:[/\\])/i.test(model);
+/**
+ * What a key looks like in the name of a model, at its start or behind anything but a letter or a digit. Names of models
+ * begin with some of these too (sk-telecom, SK-hynix-7b, xai-org, pplx-70b-online), so behind the prefix there has to be
+ * a piece that is no word: 12 letters and digits mixed, or 20 letters. The login of an address counts as well.
+ */
+const KEYS = [
+  /(?:^|[^a-z\d])(?:sk-|sk_live_|gsk_|xai-|hf_|ghp_|github_pat_|nvapi-|pplx-)[\w-]*?(?:(?=[a-z]*\d)[a-z\d]{12}|[a-z\d]{20})/i,
+  /(?:^|[^A-Za-z\d])(?:AIza[\w-]{30}|eyJ[\w-]+\.[\w-]+\.)/,
+  /key=.|bearer\s+.|:\/\/[^/\s]*@/i,
+];
+
+function looksLikeKey(model: string): boolean {
+  const decoded = model.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+  return KEYS.some((key) => key.test(decoded));
+}
 
 /**
  * The native backends a phone may start a session with (decision record 0014): each model that providers.json
  * names, by an id without a base URL, so the requests go where the file says. A phone never names an address. A
- * session's own start says whether one can run: it needs a base URL or a key, here or in the environment. A name that
- * is none is only counted: somebody may have put a key there. So is one that cannot run and looks like a key, an address
- * or a path behind its provider. One that can run keeps its name, since some servers call a model by its file.
+ * session's own start says whether one can run: it needs a base URL or a key, here or in the environment.
+ *
+ * Whatever is typed in the place of a name can be a key, an address or a path. So of a model that cannot run only its
+ * provider is said, and its name only to the person at the computer. One that can run keeps its name, a path too, since
+ * some servers call a model by its file, but not one that looks like a key: that is counted, like a name that is none.
  */
 export function nativeSetup(env: Env): NativeSetup {
   const path = providersPath(env);
@@ -188,40 +205,55 @@ export function nativeSetup(env: Env): NativeSetup {
     return { models: [], wrong: { hint: `monad cannot read its providers.json. ${look}`, detail: (error as Error).message } };
   }
   const names = Object.keys(config.models ?? {});
-  const models = names.flatMap((name): NativeSetup["models"] => {
+  const models: NativeSetup["models"] = [];
+  const cannotRun = new Map<NativeSpec["provider"], { names: string[]; why: string }>();
+  let [unknown, keys] = [0, 0];
+  for (const name of names) {
     const id = `native:${name}`;
     const spec = parseBackendId(id);
     if (spec?.kind !== "native" || spec.baseURL !== undefined) {
-      return [];
-    }
-    try {
-      buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
-      return [{ id, model: spec.model }];
-    } catch (error) {
-      if (isNoModelName(spec.model)) {
-        return [];
+      unknown += 1;
+    } else if (looksLikeKey(spec.model)) {
+      keys += 1;
+    } else {
+      try {
+        buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
+        models.push({ id, model: spec.model });
+      } catch (error) {
+        const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
+        cannotRun.set(spec.provider, { names: [...others, name], why });
       }
-      const wrong = { hint: `monad cannot use this model as it is set up. ${look}`, detail: (error as Error).message };
-      return [{ id, model: spec.model, wrong }];
     }
-  });
+  }
+  const unready = [...cannotRun].map(([provider, { names, why }]) => ({
+    provider,
+    wrong: {
+      hint: `${names.length === 1 ? `A model of ${provider} is` : `${names.length} models of ${provider} are`} not set up for monad. ${look}`,
+      detail: `${names.join(", ")} cannot run: ${why}`,
+    },
+  }));
   const form = `"<provider>/<model>", without an address, and the providers are ${NATIVE_PROVIDERS.join(", ")}`;
-  const unnamed = names.length - models.length;
+  const under = `of the names under "models" in ${path}`;
+  const [looks, it] = keys === 1 ? ["looks", "it"] : ["look", "them"];
+  const details = [
+    ...(unknown > 0 ? [`${unknown} ${under} cannot be used. A name is ${form}`] : []),
+    ...(keys > 0
+      ? [`${keys} ${under} ${looks} like an API key, so monad neither offers nor prints ${it}. A key goes under "providers", as "apiKey"`]
+      : []),
+  ];
   const wrong =
     names.length === 0
       ? {
           hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
           detail: `no model is set up for monad's own loop. Name one under "models" in ${path}: ${form}`,
         }
-      : unnamed > 0
-        ? {
-            hint: `providers.json names a model in a way that monad does not know. ${look}`,
-            detail: `${unnamed} of the names under "models" in ${path} cannot be used. A name is ${form}`,
-          }
+      : details.length > 0
+        ? { hint: `providers.json names a model in a way that monad does not know. ${look}`, detail: details.join(". ") }
         : undefined;
   const server = config.providers?.["openai-compatible"]?.baseURL;
   return {
     models,
+    ...(unready.length > 0 ? { unready } : {}),
     ...(server !== undefined && isLoopbackUrl(server) ? { localServer: server } : {}),
     ...(wrong ? { wrong } : {}),
   };

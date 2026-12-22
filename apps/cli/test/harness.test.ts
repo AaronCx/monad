@@ -86,12 +86,12 @@ test("the command itself", async () => {
   expect(await monad("harness")).toEqual({
     code: 0,
     stdout: [
-      "HARNESS      BACKEND                        STATE          VERSION",
-      "Claude Code  claude-acp                     ready",
-      "monad        native:openai-compatible/qwen  not installed",
-      "monad        native                         not installed",
+      "HARNESS      BACKEND                   STATE          VERSION",
+      "Claude Code  claude-acp                ready",
+      "monad        native:openai-compatible  not installed",
+      "monad        native                    not installed",
       "",
-      `monad: native:openai-compatible needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file}`,
+      `monad: openai-compatible/qwen cannot run: native:openai-compatible needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file}`,
       `monad: 1 of the names under "models" in ${file} cannot be used. A name is "<provider>/<model>", without an address, and the providers are openai-compatible, anthropic, openai`,
       "",
     ].join("\n"),
