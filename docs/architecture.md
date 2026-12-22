@@ -405,7 +405,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a
   denial), always signed, with that number and no other. monadd compares it with the card of the question that waits
-  (`apps/daemon/src/app/card.ts`) and refuses another one, a choice for good, and a yes to a card that was cut or lacks
+  (`packages/engine/src/question-card.ts`) and refuses another one, a choice for good, and a yes to a card that was cut or lacks
   something, or whose files are somewhere else by now. The words of a denial are the session's next message from that device.
 - With `MONAD_APP_MIXED=1` the machine advertises `mixed-v1`. A paired phone reads
   `GET /app/v1/mixed/destinations`, `GET /app/v1/mixed?before=<id>` and

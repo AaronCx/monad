@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
-import { questionCard } from "../src/app/card.ts";
+import { questionCard } from "@aaroncx/engine";
 import { wellFormedText } from "../src/app/http.ts";
 
 /** An array in an array in an array, so many times, around a 1: as text of two characters for each. */

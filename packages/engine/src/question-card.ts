@@ -1,15 +1,15 @@
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { isMonadChecksTool, pathWithin, permissionToolNameTrusted, resolvePhysicalPath, VENDOR_MUTATING_TOOL_KINDS, vendorOpensAsWritten } from "@aaroncx/engine";
 import { COMMANDS_META_KEY, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
-import { wellFormedText } from "./http.ts";
+import { pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
+import { isMonadChecksTool, permissionToolNameTrusted, VENDOR_MUTATING_TOOL_KINDS } from "./policy.ts";
 
 /**
- * A question as a phone shows it (decision record 0014, milestone 4): made from the agent's request, the session's
- * folder and where the files of the call are on the disk, and of nothing else. So the same open question gives the same
- * text for as long as its files are where they were, and an answer that names the text's SHA-256 is about exactly what
- * was read.
+ * A question as a phone shows it (decision record 0014, milestone 4), and `monad` in a terminal: made from the agent's
+ * request, the session's folder and where the files of the call are on the disk, and of nothing else. So the same open
+ * question gives the same text for as long as its files are where they were, and an answer that names the text's SHA-256
+ * is about exactly what was read.
  *
  * What an answer would allow is on the card, or the card says that something is not: `cut` for a part of a question
  * that was too large, `missing` for what there is no place for, in words. Neither can be allowed from a phone.
@@ -358,7 +358,7 @@ const HALF_CHARACTER = /\\ud[89a-f][0-9a-f]{2}/;
 /** Whether every text of a value is well formed: a command can also just say "\\ud800". */
 function isWhole(value: unknown): boolean {
   if (typeof value === "string") {
-    return wellFormedText(value) === value;
+    return !/\p{Surrogate}/u.test(value); // One of a pair is no character of its own there.
   }
   return typeof value !== "object" || value === null || Object.values(value).every(isWhole);
 }

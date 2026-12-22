@@ -137,7 +137,7 @@ async function cmdRun(argv: string[]): Promise<void> {
   const flags = parseRunFlags(argv);
   const handle = await ensureDaemon();
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: false });
-  const interactive = new InteractiveSession(renderer);
+  const interactive = new InteractiveSession(renderer, process.cwd());
   const session = await connectAcp(handle, renderer, interactive);
   let created: { sessionId: string; _meta?: Record<string, unknown> | null };
   try {
@@ -222,7 +222,7 @@ async function cmdAttach(argv: string[]): Promise<void> {
   }
 
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: true, backend: record.backend });
-  const interactive = new InteractiveSession(renderer);
+  const interactive = new InteractiveSession(renderer, record.cwd);
   const session = await connectAcp(handle, renderer, interactive);
   if (session.init.agentCapabilities?.loadSession !== true) {
     fail("daemon does not advertise loadSession; cannot attach");

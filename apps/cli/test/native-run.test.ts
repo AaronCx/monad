@@ -86,10 +86,13 @@ test("run with piped output starts at the session label", async () => {
   expect(run.stderr).toBe("");
 }, 30_000);
 
+/** The question of a "perm" turn, with what the phone's card shows of it: the file and what goes into it. */
+const heldQuestion = () => `permission requested: Write held.txt\n  ${join(cwd, "held.txt")}\n    + held\n  tool: write_file\n  folder: ${cwd}\n`;
+
 test("a permission question in the line loop is answered with a key, and the call runs", async () => {
   const { code, stdout } = await monad(["attach", sessionId], {
     "--- live ---": "perm please",
-    "permission requested: Write held.txt\n  [1] Yes (allow_once)\n  [2] No (reject_once)\n": "1",
+    [`${heldQuestion()}  [1] Yes (allow_once)\n  [2] No (reject_once)\n`]: "1",
   });
   expect(stdout).toContain("chose: Yes\n");
   expect(stdout).toContain("permission outcome: allowed\n");
@@ -151,7 +154,8 @@ test.skipIf(process.platform === "win32")("attach to a held question leaves the 
     const [history = "", question = "", ...more] = next.screen().split("--- live ---\r\n");
     expect(more).toEqual([]);
     expect(history).toContain("you: perm please");
-    expect(question).toBe(`permission requested: Write held.txt\r\n  [1] Yes (allow_once)\r\n  [2] No (reject_once)\r\n${HINT}`);
+    const asked = `${heldQuestion()}  [1] Yes (allow_once)\n  [2] No (reject_once)\n`;
+    expect(question.replaceAll("\r\n", "\n")).toBe(`${asked}${HINT}`);
     next.press("1");
     await waitFor(() => next.screen().includes("chose: Yes"), "the answer to be taken");
     await waitFor(() => next.screen().includes("permission outcome: allowed"), "the turn to go on");
@@ -277,7 +281,7 @@ test.skipIf(process.platform === "win32")("a replay that lost an update does not
 test("a command cannot redraw the question about it, and a question nobody can answer is a no that a script sees", async () => {
   const command = "echo one\n\u001b[1A\u001b[2Kecho two";
   const { code, stdout, stderr } = await monad(["run", "--backend", fake.backend, "-p", `shell ${command}`]);
-  expect(stdout).toContain("permission requested: echo one\n    \\u{1b}[1A\\u{1b}[2Kecho two\n  [1] Yes (allow_once)\n");
+  expect(stdout).toContain("permission requested: echo one\n    \\u{1b}[1A\\u{1b}[2Kecho two\n  tool: shell\n");
   expect(stdout).not.toContain("\u001b");
   // The turn goes on: the model is told, and answers.
   expect(stdout).toContain("result: Nobody could answer the permission request, so it was cancelled; the call did not run.\n");

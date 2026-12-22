@@ -4,12 +4,11 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deriveMountToken, type OpenQuestion, type SessionBackend, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { deriveMountToken, type OpenQuestion, questionCard, type SessionBackend, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import { NOBODY_TO_ASK_META_KEY, type SessionMode } from "@aaroncx/protocol";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { mcpToolRequest } from "../../../packages/engine/test/fixtures/claude-agent-acp-0.117.1.ts";
-import { questionCard } from "../src/app/card.ts";
 import { createMcpRoute } from "../src/mcp.ts";
 
 /**

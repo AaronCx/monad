@@ -8,7 +8,7 @@ import { cleanUp, makeSession, NEVER } from "../../../packages/backends/test/nat
 import { AcpOutlet } from "../../../packages/backends/src/native/acp.ts";
 import { NATIVE_TOOLS } from "../../../packages/backends/src/native/tools/index.ts";
 import { AcpClientBackend } from "../../../packages/backends/src/acp-client.ts";
-import { questionCard } from "../src/app/card.ts";
+import { questionCard } from "@aaroncx/engine";
 
 /**
  * The card of every tool that monad's agents ask about, made from the request that the agent's own code makes (decision

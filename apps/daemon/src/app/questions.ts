@@ -3,8 +3,10 @@ import {
   type AnswerResult,
   type DeviceRecord,
   type DeviceStore,
+  type MadeCard,
   type OpenQuestion,
   type Projects,
+  questionCard,
   refusesCommand,
   type SessionManager,
   type SettledQuestion,
@@ -20,7 +22,6 @@ import {
   type SessionId,
   sha256Hex,
 } from "@aaroncx/protocol";
-import { type MadeCard, questionCard } from "./card.ts";
 import { DeviceLimiter } from "./limiter.ts";
 import type { NonceBook } from "./nonces.ts";
 import { no, type Outcome, ok } from "./writing.ts";

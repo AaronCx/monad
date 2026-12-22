@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { join } from "node:path";
 import { type ToolCall, VENDOR } from "../../../packages/backends/test/fixtures/real-vendor.ts";
 import { makePlace, type Place, type Turn, vendorTurn } from "../../../packages/backends/test/fixtures/vendor-turn.ts";
-import { questionCard } from "../src/app/card.ts";
+import { questionCard } from "@aaroncx/engine";
 
 /**
  * The folder on the card of a command of Claude's is where that command runs, which the command itself says here: `pwd`,

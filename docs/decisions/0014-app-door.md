@@ -676,7 +676,7 @@ most 32 MiB and can leave the newest questions out, without saying so. The machi
 it opens.
 
 **The card** is a JSON text, and that text, byte for byte, is what the phone shows and what an answer is about.
-`questionCard` (`apps/daemon/src/app/card.ts`) makes it from the request, the session's folder and where the files of the
+`questionCard` (`packages/engine/src/question-card.ts`) makes it from the request, the session's folder and where the files of the
 call are on the disk, and of nothing else, so the same question gives the same text for as long as its files are where
 they were. It is made once, when somebody first reads the question, and kept with it until it is settled, or until a yes
 finds a file somewhere else (below), so a phone that lists again and again costs no more than the sending. Its fields are those the phone

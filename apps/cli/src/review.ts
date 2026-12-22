@@ -309,7 +309,7 @@ export async function enterFixLoop(
   options: { prompt?: string } = {},
 ): Promise<number> {
   const renderer = new Renderer({ divider: true, backend: record.backend });
-  const interactive = new InteractiveSession(renderer);
+  const interactive = new InteractiveSession(renderer, record.cwd);
   const session = await connectAcp(handle, renderer, interactive);
   const loaded = await session.connection.agent.request(methods.agent.session.load, {
     sessionId: record.id,

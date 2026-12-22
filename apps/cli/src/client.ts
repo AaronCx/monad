@@ -11,12 +11,13 @@ import {
 } from "@agentclientprotocol/sdk";
 import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
-import { PROMPT_IN_FLIGHT_ERROR_CODE } from "@aaroncx/engine";
+import { PROMPT_IN_FLIGHT_ERROR_CODE, questionCard } from "@aaroncx/engine";
 import {
   COMMANDS_META_KEY,
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
   NOBODY_TO_ASK_META_KEY,
+  type QuestionCard,
   QUESTION_KEY_META_KEY,
   QUESTION_SETTLED_METHOD,
   type QuestionSettledNotification,
@@ -182,6 +183,22 @@ function settledWords({ by, optionId, message }: QuestionSettledNotification, pa
   return by === "computer" ? "cancelled on this computer" : who ? `cancelled ${who}` : `no longer asked: ${displayLine(message ?? "nobody answered")}`;
 }
 
+/** What is under the title of a question: all that the phone's card shows of it (decision record 0014), as lines. */
+function cardLines({ title, tool, command, folder, reason, changes = [], paths = [], missing }: QuestionCard): string[] {
+  const named = (name: string, value: string | undefined) => (value === undefined ? [] : [`  ${name}: ${displayLine(value)}`]);
+  // With a sign on every line, no text of a file passes for a line of monad's.
+  const signed = (sign: string, value: string | undefined) => (value === undefined ? [] : displayText(value).split("\n").map((line) => `    ${sign} ${line}`));
+  return [
+    ...(command === undefined || command === title ? [] : [`  ${displayLine(command)}`]),
+    ...changes.flatMap((change) => [`  ${displayLine(change.path)}`, ...signed("-", change.old), ...signed("+", change.new)]),
+    ...paths.filter((path) => !changes.some((change) => change.path === path)).map((path) => `  ${displayLine(path)}`),
+    ...named("tool", tool),
+    ...named("folder", folder),
+    ...named("reason", reason),
+    ...named("not shown here", missing),
+  ];
+}
+
 /**
  * Owns stdin for run and attach: lines are prompts, and while a permission
  * request is pending one keypress (TTY) or one line (piped stdin) picks an
@@ -189,6 +206,8 @@ function settledWords({ by, optionId, message }: QuestionSettledNotification, pa
  */
 export class InteractiveSession implements PermissionPrompter {
   private readonly renderer: Renderer;
+  /** The session's, which a question is about. */
+  private readonly folder: string;
   private rl?: readline.Interface;
   private state: InputState = "idle";
   /** Whether a turn sent from here runs. A question can outlive it: the state after one follows from this, not from before it. */
@@ -217,8 +236,9 @@ export class InteractiveSession implements PermissionPrompter {
   /** What was asked and cancelled here because nobody could answer. */
   private readonly unanswered: string[] = [];
 
-  constructor(renderer: Renderer) {
+  constructor(renderer: Renderer, folder: string) {
     this.renderer = renderer;
+    this.folder = folder;
   }
 
   bind(session: AcpSession, sessionId: string): void {
@@ -422,13 +442,12 @@ export class InteractiveSession implements PermissionPrompter {
       return this.nobodyToAsk(params);
     }
     this.renderer.ensureLine();
-    const title = params.toolCall?.title ?? "the agent requests permission";
+    const { card } = questionCard(params, this.folder);
     const queued = this.permissionsWaiting - 1;
     const also = queued > 0 ? ` (${queued} more waiting)` : "";
-    this.renderer.line(`permission requested: ${displayLine(title)}${also}`);
-    const commands = params._meta?.[COMMANDS_META_KEY];
-    if (typeof commands === "string") {
-      this.renderer.line(`  ${displayLine(commands)}`);
+    this.renderer.line(`permission requested: ${displayLine(card.title)}${also}`);
+    for (const line of cardLines(card)) {
+      this.renderer.line(line);
     }
     const options = params.options;
     options.forEach((option, index) => {

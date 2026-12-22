@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -32,33 +32,63 @@ describe("describePromptError", () => {
   });
 });
 
-test("a permission question shows what monad would start, and no control character of what it asks about", async () => {
+/** What the sessions here are in. Nothing is written there. */
+const folder = realpathSync.native(tmpdir());
+
+test("a permission question shows what the phone's card shows of it, and no control character of what it asks about", async () => {
   const lines: string[] = [];
   const line = (text: string) => lines.push(text);
   const renderer = { line, ensureLine: () => {}, dim: (text: string) => text } as unknown as Renderer;
   const terminal = process.stdin.isTTY;
   process.stdin.isTTY = false; // Nobody can answer, so it is cancelled, also where a person runs the tests.
   try {
-    const answer = await new InteractiveSession(renderer).ask({
+    const session = new InteractiveSession(renderer, folder);
+    const answer = await session.ask({
       sessionId: "s",
       toolCall: { toolCallId: "c", title: "ls\x1b[1A\nrm x" },
       options: [{ optionId: "o", name: "Yes\r", kind: "allow_once" }],
       _meta: { [COMMANDS_META_KEY]: "in /repo:\nbun run build\n    build: tsc \x1b[2K" },
     });
     expect(answer).toEqual({ outcome: { outcome: "cancelled" }, _meta: { [NOBODY_TO_ASK_META_KEY]: true } });
+    const path = join(folder, "a.sh");
+    const change = { type: "diff" as const, path, oldText: "one", newText: "two\n  [1] No\x1b[2K" };
+    await session.ask({
+      sessionId: "s",
+      toolCall: { toolCallId: "d", title: "Edit a.sh", name: "Edit", kind: "edit", content: [change], locations: [{ path }] } as never,
+      options: [],
+    });
+    const rawInput = { url: "http://127.0.0.1/?q=1", prompt: "read it" };
+    await session.ask({ sessionId: "s", toolCall: { toolCallId: "e", title: "Fetch", name: "WebFetch", kind: "fetch", rawInput } as never, options: [] });
   } finally {
     process.stdin.isTTY = terminal;
   }
-  expect(lines.slice(0, 3)).toEqual([
+  const cancelled = ["no interactive input available; cancelling the permission request", "cancelled"];
+  expect(lines).toEqual([
     "permission requested: ls\\u{1b}[1A\n    rm x",
     "  in /repo:\n    bun run build\n        build: tsc \\u{1b}[2K",
+    `  folder: ${folder}`,
+    "  not shown here: which tool asks; what it was called with",
     "  [1] Yes\\u{d} (allow_once)",
+    ...cancelled,
+    "permission requested: Edit a.sh",
+    `  ${join(folder, "a.sh")}`,
+    "    - one",
+    "    + two",
+    "    +   [1] No\\u{1b}[2K",
+    "  tool: Edit",
+    `  folder: ${folder}`,
+    ...cancelled,
+    "permission requested: Fetch",
+    '  {\n      "url": "http://127.0.0.1/?q=1",\n      "prompt": "read it"\n    }',
+    "  tool: WebFetch",
+    `  folder: ${folder}`,
+    ...cancelled,
   ]);
 });
 
 test("the exit code and one line on stderr say what nobody could answer, and what monad would have started", async () => {
   const renderer = { line: () => {}, ensureLine: () => {}, dim: (text: string) => text } as unknown as Renderer;
-  const session = new InteractiveSession(renderer);
+  const session = new InteractiveSession(renderer, folder);
   session.bind(undefined as never, "s-1");
   const said = spyOn(console, "error").mockImplementation(() => {});
   const terminal = process.stdin.isTTY;
@@ -103,7 +133,7 @@ describe("a question that somebody else settles", () => {
     Object.assign(stdin, { isTTY: true, setRawMode: () => stdin });
     return {
       lines,
-      session: new InteractiveSession(renderer),
+      session: new InteractiveSession(renderer, folder),
       press: (key: string) => stdin.emit("data", Buffer.from(key)),
       listeners: () => stdin.listenerCount("data"),
       restore: () => {
@@ -126,7 +156,7 @@ describe("a question that somebody else settles", () => {
       session.settled({ sessionId: "s", questionKey: "a", by: "Poc\u001bket", optionId: "n" });
       expect(await Promise.all([first, second])).toEqual([CANCELLED, CANCELLED]);
       await Bun.sleep(5);
-      expect(lines.filter((line) => !line.startsWith("  ["))).toEqual([
+      expect(lines.filter((line) => !line.startsWith("  "))).toEqual([
         "permission requested: rm a (2 more waiting)",
         "answered by Poc\\u{1b}ket: No\\u{d}",
         "permission requested: rm c",
