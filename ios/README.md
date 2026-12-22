@@ -80,11 +80,9 @@ that could be a Latin one, digits of other scripts, and an accent that is stored
 letter. Letters with their usual accents stay as they are, as do words that can only be of another
 alphabet, East Asian text and emoji. The short list of what stays is in `Render/Exact.swift`.
 
-So is a carriage return, `\u{D}`: after a backslash in a script it
-makes the next line a command of its own. The card leaves it out only where every line of a
-change has it at its end, before and after. In a command of several lines each has a number,
-and a long line goes on without one. Where lines of a change are not shown, the card says how
-many.
+So is a carriage return, `\u{D}`, on every line that has one: after a backslash in a script it
+makes the next line a command of its own. In a command of several lines each has a number, and a
+long line goes on without one. Where lines of a change are not shown, the card says how many.
 
 Answer ordinary requests on the computer until the host supports phone answers.
 

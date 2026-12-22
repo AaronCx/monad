@@ -50,9 +50,9 @@ public struct LineDiff: Hashable, Sendable {
         isOldKnown = old != nil
         let (olds, news) = (Self.lines(old ?? ""), Self.lines(new))
         // A carriage return before a line feed is a character of its line like others: after a backslash it makes two commands
-        // of one. It is left out only where every line has it and keeps it, because there it says nothing new.
+        // of one. Only in a conversation is it left out, where every line has it and keeps it.
         let (was, will) = (Set(olds.map(\.end)), Set(news.map(\.end)))
-        let isUsual = was == [.returnAndFeed] && !will.contains(.feed)
+        let isUsual = !onCard && was == [.returnAndFeed] && !will.contains(.feed)
         isConverted = !onCard && Set([was.subtracting([.none]), will.subtracting([.none])]) == [[.feed], [.returnAndFeed]]
         let dropsReturns = isUsual || isConverted
         // Where nothing was before or after, there was no last line either.

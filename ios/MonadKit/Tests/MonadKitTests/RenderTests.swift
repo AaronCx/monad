@@ -369,12 +369,12 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         // One line that ends otherwise is enough, also the last one without an end.
         #expect(rows("a\r\nb\nc\r\n", "a\r\nb\nd\r\n") == [#" a\u{D}"#, " b", #"-c\u{D}"#, #"+d\u{D}"#])
         #expect(rows("a\r\nb", "a\r\nc\r\nb") == [#" a\u{D}"#, #"+c\u{D}"#, " b"])
-        // In a file where it is at every end it says nothing new. Anywhere else in a line it does.
-        #expect(rows("a\r\nb\r\n", "a\r\nc\r\n") == [" a", "-b", "+c"])
-        #expect(rows("a\r\n", "a\r\nb\rc\r\nd\r\r\ne\r") == [" a", #"+b\u{D}c"#, #"+d\u{D}"#, #"+e\u{D}"#])
-        #expect(rows("a\r\nb\r\n", "a\r\nb\r\nc\r\n") == [" a", " b", "+c"])
+        // Also where every line has it: the agent chooses how much of the file it sends, and a backslash before it does the same.
+        #expect(rows("a\r\nb\r\n", "a\r\nc\r\n") == [#" a\u{D}"#, #"-b\u{D}"#, #"+c\u{D}"#])
+        #expect(rows("a\r\n", "a\r\nb\rc\r\nd\r\r\ne\r") == [#" a\u{D}"#, #"+b\u{D}c\u{D}"#, #"+d\u{D}\u{D}"#, #"+e\u{D}"#])
+        #expect(rows("a\r\nb\r\n", "a\r\nb\r\nc\r\n") == [#" a\u{D}"#, #" b\u{D}"#, #"+c\u{D}"#])
         #expect(rows("a\r\nb\r\n", "a\r\nb\r\nc\n") == [#" a\u{D}"#, #" b\u{D}"#, "+c"])
-        #expect(rows("a\r\nb\r\n", "") == ["-a", "-b"])
+        #expect(rows("a\r\nb\r\n", "") == [#"-a\u{D}"#, #"-b\u{D}"#])
     }
 
     /// The end of a line decides whether the next one is a part of it, so it is that line that has to be on the card, and not
@@ -403,8 +403,10 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             " set -e", #" echo cleaning \\u{D}"#, "+rm -rf work", " echo done",
         ])
         #expect(rows("set -e\r\necho cleaning \\\r\n", "set -e\r\necho cleaning \\\r\nrm -rf work\r\n") == [
-            " set -e", #" echo cleaning \"#, "+rm -rf work",
+            #" set -e\u{D}"#, #" echo cleaning \\u{D}"#, #"+rm -rf work\u{D}"#,
         ])
+        // In a conversation nothing is allowed, and there it is left out where every line has it.
+        #expect(shown(LineDiff(from: "a\r\nb\r\n", to: "a\r\nc\r\n", onCard: false)) == [[" a", "-b", "+c"]])
     }
 
     /// Two changes of one text that are not the same never look the same on a card.
