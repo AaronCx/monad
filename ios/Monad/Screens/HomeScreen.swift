@@ -152,7 +152,7 @@ struct HomeScreen: View {
             Button { selection = "\(item.machineId) \(item.hit.sessionId)" } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.hit.title ?? "New session").font(.body.weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1)
-                    Text(marked(Exact.quoted(Exact.shown(item.snippet)))).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(3)
+                    Text(marked(Exact.quotedProse(item.snippet))).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(3)
                     Text(verbatim: item.machine).font(.caption.monospaced()).foregroundStyle(Look.quiet)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -259,7 +259,9 @@ struct SessionRow: View {
                     if item.summary.pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Look.quiet) }
                     Text(Ago.text(item.summary.lastActiveAt, now: now)).font(.fact).foregroundStyle(activity == .waiting ? Look.waitsText : Look.quiet)
                 }
-                if let line = item.line, !line.isEmpty { Said(text: line).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(2) }
+                if let line = item.line, !line.isEmpty {
+                    Text(verbatim: Exact.quotedProse(line)).font(.subheadline).foregroundStyle(Look.quiet).lineLimit(2)
+                }
                 Text(verbatim: facts).font(.caption.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
             }
         }

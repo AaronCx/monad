@@ -606,6 +606,23 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         }
     }
 
+    /// Signs in colour, one made of several, a script from the right, and one that needs a joiner between its letters.
+    @Test(arguments: [
+        "\u{26A0}\u{FE0F} 3 tests failed", "Shipped by \u{1F469}\u{200D}\u{1F4BB}", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}, 3 tests",
+        "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}", "two\n\tlines",
+    ]) func proseInQuotesStaysAsItIsRead(text: String) {
+        #expect(Exact.quotedProse(text).utf8.elementsEqual("\u{201C}\(text)\u{201D}".utf8))
+    }
+
+    /// Turned around, the words would stand outside of the quotes. Markdown can bring such a character back after monadd took it out.
+    @Test func nothingTurnsProseOutOfItsQuotes() {
+        #expect(Exact.quotedProse(MarkdownDocument("&#x202E;danom yb dewollA").plain) == "\u{201C}\\u{202E}danom yb dewollA\u{201D}")
+        for scalar in "\u{61C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{1B}\u{7F}\r".unicodeScalars {
+            #expect(!Exact.quotedProse("a\(scalar)b").unicodeScalars.contains(scalar), "\(scalar.value)")
+        }
+        #expect(Exact.quotedProse("Yes\u{201D}. It changes nothing. (\u{201C}Yes") == "\u{201C}Yes'. It changes nothing. ('Yes\u{201D}")
+    }
+
     @Test func approvalKeepsOrdinarySeparatorsAndScalarOrder() {
         let line = #"C:\Users\me \\host\share echo a\ b"# + "\n\tCafe\u{301}"
         #expect(Exact.forApproval(line).utf8.elementsEqual(line.utf8))

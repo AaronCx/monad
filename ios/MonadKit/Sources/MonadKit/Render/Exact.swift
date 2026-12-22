@@ -49,6 +49,17 @@ public enum Exact {
         "\u{201C}\(text.replacing(/[\u{201C}\u{201D}\u{201E}\u{201F}]/.matchingSemantics(.unicodeScalar), with: "'"))\u{201D}"
     }
 
+    /// For words that a person reads and allows nothing by. What joins letters or signs stays, and a script from the right is laid
+    /// out as it is read. Only what steers a line is written out: turned around, its words would stand outside of the quotes.
+    public static func quotedProse(_ text: String) -> String {
+        var prose = ""
+        for scalar in text.unicodeScalars {
+            let isControl = scalar.properties.generalCategory == .control && scalar != "\n" && scalar != "\t"
+            if isControl || scalar.properties.isBidiControl { prose += escape(scalar) } else { prose.unicodeScalars.append(scalar) }
+        }
+        return quoted(prose)
+    }
+
     public static func shown(_ text: String) -> String {
         var out = ""
         var line = ""
