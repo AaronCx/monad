@@ -22,7 +22,7 @@ const SESSION_ID = "0193f0c0-0000-7000-8000-00000000a71e";
 const tool = (name: string) => NATIVE_TOOLS.get(name) as NativeTool<any>;
 const selected = (optionId: string): RequestPermissionResponse => ({ outcome: { outcome: "selected", optionId } });
 
-type Answer = (params: RequestPermissionRequest) => Promise<RequestPermissionResponse>;
+type Answer = (params: RequestPermissionRequest, signal?: AbortSignal) => Promise<RequestPermissionResponse>;
 
 /** An outlet whose updates and requests are recorded, in one list in the order they were made. */
 function record(answer: Answer = async () => selected("allow-once"), keys: string[] = [SECRET]) {
@@ -35,9 +35,9 @@ function record(answer: Answer = async () => selected("allow-once"), keys: strin
         expect(sessionId).toBe(SESSION_ID);
         log.push(update);
       },
-      requestPermission: (params) => {
+      requestPermission: (params, signal) => {
         log.push({ asked: params });
-        return answer(params);
+        return answer(params, signal);
       },
     },
     secrets,
@@ -210,6 +210,22 @@ describe("calls that do not run", () => {
     answer.resolve(selected("allow-once"));
     await Bun.sleep(5);
     expect(existsSync(join(cwd, "a.txt"))).toBe(false);
+  });
+
+  test("the turn ends while the question is open: whoever is asked hears that nobody waits any more", async () => {
+    const { ctx } = makeSession();
+    let asked: AbortSignal | undefined;
+    const { outlet } = record((_params, signal) => {
+      asked = signal;
+      return new Promise(() => {});
+    });
+    const turn = new AbortController();
+    const call = outlet.call(tool("write_file"), { path: "a.txt", content: "x" }, ctx, turn.signal);
+    await Bun.sleep(5);
+    expect(asked?.aborted).toBe(false);
+    turn.abort("cancelled");
+    expect(asked?.aborted).toBe(true);
+    expect((await call).text).toBe(TURN_ENDED);
   });
 
   test("an answer that arrives with the end of the turn does not run the call", async () => {

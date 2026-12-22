@@ -78,6 +78,27 @@ test("the vendor takes two questions back: both end at once, a window that showe
   expect([manager.questions(), manager.get(id)?.status]).toEqual([[], "idle"]);
 });
 
+test("the vendor's process ends and one it started holds its output open: its question ends all the same, at once", async () => {
+  const { store, manager, id, ask, resolved } = await setup();
+  const { ended, over } = await ask("fake-agent:exit=50 fake-agent:leave-child fake-agent:ask [{}]", 1);
+  const child = Number(/child (\d+)/.exec(JSON.stringify(store.replay(id)))?.[1]);
+  const stop = () => {
+    try {
+      process.kill(child);
+    } catch {
+      // It has ended: Windows ends it with its parent.
+    }
+  };
+  cleanup.push(stop);
+  const asked = performance.now();
+  await over;
+  expect(performance.now() - asked).toBeLessThan(8000); // The child holds the output for ten seconds.
+  expect(resolved()).toMatchObject([{ by: "agent", message: "the agent stopped before anyone answered" }]);
+  expect(manager.questions()).toEqual([]);
+  stop();
+  expect(await ended).toContain("ACP connection closed");
+});
+
 test("the vendor's process ends while it asks: its question ends with it, held or not, and the next one is asked", async () => {
   const { manager, id, ask, resolved } = await setup();
   const { ended, over } = await ask("fake-agent:exit=50 fake-agent:ask [{}]", 1);

@@ -144,6 +144,17 @@ describe("the list of open questions", () => {
   });
 });
 
+test("a request that brings a key of its own gets another one: no agent chooses or repeats a question's key", async () => {
+  const { manager, store, id, question } = await setup();
+  const theirs = crypto.randomUUID();
+  void question(ask("one", { _meta: { [QUESTION_KEY_META_KEY]: theirs, vendor: 1 } }));
+  void question(ask("two", { _meta: { [QUESTION_KEY_META_KEY]: theirs } }));
+  const keys = manager.questions().map(({ key }) => key);
+  expect([new Set([...keys, theirs]).size, manager.question(theirs)]).toEqual([3, undefined]);
+  const logged = store.replayKinds(id, ["permission_requested"]).map(({ payload }) => (payload as RequestPermissionRequest)._meta);
+  expect(logged).toEqual([{ [QUESTION_KEY_META_KEY]: keys[0], vendor: 1 }, { [QUESTION_KEY_META_KEY]: keys[1] }]);
+});
+
 describe("an answer by key", () => {
   // Who answers first, of a command line and two phones that are all asked at once; the others come right after,
   // in the same step, as at the same moment.
@@ -327,6 +338,16 @@ describe("a question that nobody waits for any more", () => {
     expect(window.told.map(({ key, by }) => [key, by])).toEqual(keys.map((key) => [key, PHONE]));
     expect(window.shown.every(({ signal }) => signal.aborted)).toBe(true);
     expect([manager.questions(), manager.get(id)?.status]).toEqual([[], "idle"]);
+  });
+
+  test("a cancel at the computer names the request where the tool call alone does not", async () => {
+    const { manager, id, question, resolved } = await setup();
+    void question(ask("same"));
+    void question(ask("same"));
+    const second = manager.questions()[1] as OpenQuestion;
+    await manager.cancel(id);
+    const both = { ...CANCELLED, by: "human", toolCallId: "same", message: "cancelled" };
+    expect(resolved()).toEqual([both, { ...both, requestSeq: second.seq }]);
   });
 
   test("ends with nobody's name when monad stops the agent itself, and with the computer's when the session is closed there", async () => {

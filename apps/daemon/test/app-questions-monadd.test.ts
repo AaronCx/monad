@@ -237,6 +237,22 @@ describe("a question of a real session", () => {
     );
   });
 
+  test("a turn that fails with questions open tells its client what became of each, and then that it failed", async () => {
+    const [phone] = phones;
+    const id = await start(phone, "hello");
+    await waitFor(async () => (await said(phone, id)).includes("echo: hello"), "the first turn");
+    const client = await attach(id, "terminal");
+    await waitFor(async () => (await phone.send("GET", `/app/v1/sessions/${id}`)).json.state === "idle", "its end");
+    let settled = -1;
+    await client.connection.agent
+      .request(methods.agent.session.prompt, { sessionId: id, prompt: [{ type: "text", text: "fake-agent:exit=200 fake-agent:ask [{},{},{}]" }] })
+      .catch(() => {
+        settled = client.settled.length;
+      });
+    expect(settled).toBe(3);
+    client.connection.close();
+  });
+
   test("a no with words in a fix session: they are its next message, though the vendor ends the turn over the no", async () => {
     const [phone] = phones;
     const id = await start(phone, "fake-agent:stop-after-denial fake-agent:ask [{}]", { mode: "fix", ownCopy: true });

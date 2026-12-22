@@ -105,7 +105,8 @@
  * "<toolCallId>: <optionId or cancelled>". With "fake-agent:withdraw=<ms>" the agent takes all of them back after
  * that long ($/cancel_request), as claude-agent-acp does when Claude Code aborts a tool call, and goes on, and with
  * "fake-agent:withdraw-at-file" it does so once a file named "withdraw" is in the session's folder;
- * "fake-agent:exit=<ms>" ends its process that long after it asked; "fake-agent:stop-after-denial" ends the turn
+ * "fake-agent:exit=<ms>" ends its process that long after it asked, and with "fake-agent:leave-child" a process that it
+ * started, named in a message ("child <pid>"), holds its stdout for ten seconds more; "fake-agent:stop-after-denial" ends the turn
  * "cancelled" when an answer is no; "fake-agent:do-not-wait" ends the turn at once, as when a background task of Claude's
  * asks, and says the answers later.
  *
@@ -682,6 +683,10 @@ async function askQuestions(cx: AgentContext, sessionId: string, text: string): 
         withdrawn.abort();
       }
     }, 20);
+  }
+  if (text.includes("fake-agent:leave-child")) {
+    const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 10_000)"], { stdin: "ignore", stdout: "inherit", stderr: "ignore" });
+    await notifyUpdate(cx, sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `child ${child.pid}` } });
   }
   if (exitAfter !== undefined) {
     setTimeout(() => process.exit(3), exitAfter);
