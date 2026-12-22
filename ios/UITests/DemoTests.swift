@@ -35,8 +35,10 @@ extension XCUIElement {
     func waitForValue(_ text: String) -> Bool { waits(NSPredicate(format: "value == %@", text)) }
     func waitForValue(containing text: String) -> Bool { waits(NSPredicate(format: "value CONTAINS %@", text)) }
 
+    /// One look into the app takes seconds on a busy machine. The time can be over before the first one has ended, so what
+    /// counts is the last look and not the clock.
     private func waits(_ condition: NSPredicate) -> Bool {
-        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: condition, object: self)], timeout: 10) == .completed
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: condition, object: self)], timeout: 10) == .completed || condition.evaluate(with: self)
     }
 }
 
