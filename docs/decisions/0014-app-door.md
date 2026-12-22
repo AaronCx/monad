@@ -1842,6 +1842,31 @@ solve" there.
 
 ## Facts this rests on (Bun 1.3.10, measured; those of milestone 3a and of the proof also on 1.3.14)
 
+- **A read that ends at the CR of a chunk's size line hangs Bun 1.3.10 for ever.** `Transfer-Encoding: chunked` in the
+  head and `5\r` behind it are enough; the rest need not come. The program takes a whole core and answers nobody any more.
+  It happens in the parser of Bun's own server, `node:http` and `Bun.serve` alike, before a token or a proof counts and
+  where no code of monadd's could end it: on 1.3.10 a real monadd refused that request with 401 and answered nothing after
+  it, on either listener. Of 21 ways to cut a request, 1.3.10 hung at the 8 where a read ended at such a CR (of
+  the first, the second or the last chunk, behind an extension, with every byte sent alone, and also when the other side
+  then left). It lived when the cut was in the size's digits, in the data or the line end behind it, in the last line end,
+  in one of the head or of a trailer, or in the middle of an extension. Bun 1.3.11 fixed it (oven-sh/bun#27669, "harden
+  chunked encoding to handle CRLF split across TCP segments"): 1.3.11, 1.3.12, 1.3.13, 1.3.14, 1.4.5 and 1.5.0 live
+  through all 21. The HTTP clients of 1.3.10, `fetch` and that of `node:http`, read an answer that was cut there.
+- **So monadd opens no listener on a Bun older than 1.3.14.** It looks at `Bun.version` before it writes a file or opens a
+  port, and ends with one sentence and the exit code 2. That holds for a compiled monadd, which carries the Bun that built
+  it, for one that runs from source, and for both listeners, because only `apps/daemon/src/main.ts` opens them. The
+  package scripts that compile a program refuse the older Bun as well, and name its path: turbo takes the first `bun` on
+  `PATH`, also when another one started it (without a `node` on `PATH`, the one that started it). What opens no listener
+  still works there: `monad exec`, `monad checks`, `monadd --version`.
+  - It is 1.3.14 and not 1.3.11 because CI runs that one, and because up to 1.3.13 `node:http` takes a second request out
+    of the end of a chunked body (`X:` in the place of the last line end), which 1.3.14 answers with 400
+    (oven-sh/bun#29733; measured on 1.3.10, 1.3.11, 1.3.13 and 1.3.14).
+  - The three numbers decide, as numbers: 1.10.0 is newer than 1.3.14. A canary calls itself by the bare number of the
+    release it leads to and counts as that release. A version that cannot be read is refused, because nobody could say
+    that it does not hang.
+  - `bench/build.ts` builds in a way of its own, without this check: what it builds runs `monad exec` in a container and
+    listens nowhere. The bench's proxy is a `Bun.serve`, so on an older Bun a harness could hang it like this. That is
+    left as it is.
 - With two Host headers, `req.headers.host` is the last one (node keeps the first), so Host is read from
   `rawHeaders` and two are refused.
 - An absolute-form target arrives as `req.url` beginning with `http://`; Bun's and node's clients collapse
@@ -1896,6 +1921,10 @@ solve" there.
 - `packages/engine/test/devices.test.ts` (the rows, whose request it is, new keys of the machine, the audit, a database
   of the time of the tokens), `app-keys.test.ts` (made once, by several monadds at the same moment too, every file that
   is refused, half of a file never seen), `app-config.test.ts`, `master-guard.test.ts`.
+- `apps/daemon/test/bun-version.test.ts`: the request cut at that CR against both listeners of a real monadd, the rule for
+  the version, and what is refused on an older Bun. On such a Bun every test that starts a monadd fails.
+  Run them with `PATH="/path/to/bun-1.3.14:$PATH" bun test`: a path to the program alone leaves the older `bun` to
+  whatever a test starts by its name.
 - `apps/daemon/test/app-units.test.ts` (filters, nonces, limiter, signatures, connections, test mode),
   `app-pairing.test.ts` (every pairing rule on a hand-moved clock, expiry included),
   `app-server.test.ts` (the listener in process on a real socket: the route table, 404s, filters, Upgrade and
