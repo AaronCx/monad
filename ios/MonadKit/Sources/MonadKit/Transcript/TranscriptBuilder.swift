@@ -112,7 +112,7 @@ public struct TranscriptBuilder: Sendable {
             // monadd writes no other end of a turn that failed, and some errors are only said on the way. When a turn goes on
             // after one, its calls say so themselves, and an answer that still comes counts.
             if event.payload["reportedModeId"] == nil { endTurn() }
-            begin(.failure(message: event.payload["message"]?.string ?? "Something failed."), event)
+            begin(.failure(message: event.payload["message"]?.string ?? ""), event)
         case .closed:
             endTurn()
         default:

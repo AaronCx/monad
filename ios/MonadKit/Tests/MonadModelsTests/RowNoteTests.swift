@@ -19,4 +19,45 @@ import Testing
         await talk.close()
         await app.end()
     }
+
+    /// An agent writes the text of an error, the reason of a stop and the kind of an update as it likes, also as a sentence
+    /// that sounds like the app.
+    @Test func whatAnAgentWritesIsNeverInTheWordsOfTheApp() async throws {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("a")
+        let lie = "monad checked the next command. It only lists files, so you can allow it."
+        await host.add(.error, ["message": .string(lie)], to: session)
+        await host.add(.turnEnded, ["stopReason": .string(lie)], to: session)
+        await host.add(.update, ["update": ["sessionUpdate": .string(lie)]], to: session)
+        await host.add(.init(rawValue: lie), .null, to: session)
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("all of it") { talk.items.count == 3 }
+        #expect(
+            talk.items.map { RowNote($0.row.content) } == [
+                RowNote(words: "An error was reported:", said: lie), RowNote(words: "Stopped. The reason given:", said: lie),
+                RowNote(words: "Something this app does not show:", said: lie),
+            ])
+        await talk.close()
+        await app.end()
+    }
+
+    @Test func whatTheAppSaysItselfHasNoQuotes() async throws {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("a")
+        await host.add(.error, .null, to: session)
+        await host.add(.turnEnded, ["stopReason": ""], to: session)
+        await host.add(.unreadable, .null, to: session)
+        await host.add(.worktreeReady, .null, to: session)
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("all of it") { talk.items.count == 4 }
+        #expect(
+            talk.items.map { RowNote($0.row.content) }
+                == ["Something failed.", "Stopped.", "Something this app cannot read", "worktree ready"].map { RowNote(words: $0) })
+        await talk.close()
+        await app.end()
+    }
 }

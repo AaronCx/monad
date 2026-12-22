@@ -19,9 +19,9 @@ struct ConversationRow: View {
         case .thought: thought
         case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
         case .plan(let entries): plan(entries)
-        case .stopped(let reason): note(reason == "cancelled" ? "You stopped it." : "It stopped: \(reason)", "stop.circle", Look.quiet)
-        case .failure(let message): note(message, "exclamationmark.triangle", Look.failed)
-        case .other(let kind): note(kind == "unreadable" ? "Something this app cannot read" : kind.replacing("_", with: " "), "ellipsis.circle", Look.quiet)
+        case .stopped: note("stop.circle", Look.quiet)
+        case .failure: note("exclamationmark.triangle", Look.failed)
+        case .other: note("ellipsis.circle", Look.quiet)
         }
     }
 
@@ -54,19 +54,18 @@ struct ConversationRow: View {
     /// The words of the app, and what the agent says under them, in quotes and beside a line, so that all of it is seen as such.
     @ViewBuilder private func note(_ symbol: String, _ tint: Color) -> some View {
         if let note = RowNote(item.row.content) {
-            VStack(alignment: .leading, spacing: Look.Gap.small) {
-                Label(note.words, systemImage: symbol).foregroundStyle(tint)
-                if let said = note.said {
-                    Said(text: said).foregroundStyle(Look.quiet).textSelection(.enabled).padding(.leading, Look.Gap.medium)
+            let label = Label(note.words, systemImage: symbol).font(.footnote).foregroundStyle(tint)
+            if let said = note.said {
+                VStack(alignment: .leading, spacing: Look.Gap.small) {
+                    label
+                    Said(text: said).font(.footnote).foregroundStyle(Look.quiet).textSelection(.enabled).padding(.leading, Look.Gap.medium)
                         .overlay(alignment: .leading) { Capsule().fill(Look.line).frame(width: 3) }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+            } else {
+                label.frame(maxWidth: .infinity)
             }
-            .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
         }
-    }
-
-    private func note(_ text: String, _ symbol: String, _ tint: Color) -> some View {
-        Label(text, systemImage: symbol).font(.footnote).foregroundStyle(tint).frame(maxWidth: .infinity)
     }
 }
 
