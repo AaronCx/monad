@@ -1,0 +1,134 @@
+# 0016: Harnesses: one table of what can run a session, and how each one stands
+
+Date: 2026-12-22
+Status: accepted
+Context: the person picks on the phone what a session runs on. Until now a backend was an id with the word `ready` or
+`unknown` beside it, and monad knew one vendor's program by its name in several places. Record 0005 has how that program
+is started, 0007 its modes, 0011 monad's own loop, 0014 the phone's door.
+
+## Question
+
+A **harness** is the program that does the work in a session: it holds the conversation, runs the tools and asks for
+permission. Today that is Claude Code, behind its ACP adapter, or monad's own loop. A model is not a harness, and a
+harness can have many models. Codex is to come next. What does monad have to know of a harness before it offers one to
+somebody who sits far from the computer, and how does that person learn that one is not ready, and why?
+
+## Decisions
+
+- **One table, one row for each harness,** in `packages/backends/src/harness.ts`. Its keys are the kinds of the backend
+  ids in the protocol. What starts a session, sets its mode, names its options or asks for its login reads the row.
+- **Without a row nothing starts.** `createBackendFactory` names every kind and refuses the rest, so a session record with
+  an id from a later monad is listed and read, and never runs on Claude instead. The control API, an ACP client, a phone
+  and the command line are refused the same way. A kind that is new in the protocol does not compile without its row and
+  its case.
+- **A list that says how each one stands,** for the phone in `GET /app/v1/machine`, and for the person at the computer in
+  `monad harness`. A harness that is not ready stays in the list, with a sentence about what to do. One that vanished would
+  leave a person on the road guessing.
+- **Nobody waits for a vendor.** The state is asked for in the background and kept.
+- **What is wrong is said twice.** The phone gets a `hint`, the computer's own person also a `detail`, with the paths,
+  addresses and commands that a phone never gets.
+
+## What a row needs before it may be offered
+
+Each point is a promise to somebody who cannot look at the computer, and each has a test.
+
+| The row says | Because |
+|---|---|
+| The one version that monad starts, and how that is checked | Every other point was measured on that version. Between the last two the adapter's modes changed (record 0007) |
+| The command line that starts it, by an absolute path that never goes through the session's folder; and what is missing, where it cannot be started | A pull request could bring a program of the same name (record 0009) |
+| The vendor's mode for each of monad's: interactive, review, fix | monad's policy is worth nothing in a mode in which the vendor decides by itself. A harness that has no asking mode for one of the three is not offered. Left alone, the pinned Claude adapter starts in `auto` |
+| The vendor's names of the options for the model and the effort | They are set before every prompt (record 0014). A wrong name would run another model than the phone shows |
+| How to ask whether it is signed in | It may cost no model request and open no login: it is asked again and again, with nobody there. A program without such a question may not be guessed at by a small prompt. It stays `unknown` |
+| That all of this is so, by a test against the program itself | `vendor-harness.test.ts` runs the pinned version with a home folder of its own and a model server that only counts who asks |
+
+monad's own loop has a shorter row. It runs inside monadd, so it has no command, login or modes of a vendor, and monad's
+version is its version.
+
+## The states
+
+| `state` | Claude Code | monad's own loop | Can be chosen |
+|---|---|---|---|
+| `ready` | Signed in, or needs no login | The model is in `providers.json`, and the server, where it is on this computer, listens | yes |
+| `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet | yes |
+| `not_signed_in` | It says so | never | no |
+| `not_installed` | The pinned version is not there, or no Node.js for it | No model is set up, or `providers.json` cannot be used | no |
+| `unreachable` | It does not start, or ends before it answers | Nothing listens at the server's address on this computer | no |
+
+A word of the vendor's that monad does not know is `unknown`, and an app takes a state that it does not know for one that
+cannot be chosen.
+
+**The state is advice.** monadd never refuses a start because of it. It can be five minutes old, the person may have signed
+in since, and a start that fails says itself what is wrong. What monadd does refuse is a backend that is not in the list,
+and `native`, the id of the loop's entry while no model is set up: it names nothing that could run.
+
+## How it is asked
+
+**Claude Code.** monadd starts the adapter in its own state folder, sends `initialize` and `auth/status`, takes the one word
+`state` of the answer, and ends it. Measured with adapter 0.117.1 on the development Mac, with a home folder of the test's
+own: 0.4 to 1 second in all, and no request to the model's address, signed in or not. The folder is monad's own because the
+vendor reads the settings of the folder it starts in.
+
+The answer also names the account, and the adapter sends the same in a notification. Neither leaves
+`packages/backends/src/acp-client.ts`: nothing of it is kept, logged or sent, and what the program prints meanwhile is
+thrown away, because it can name the account too. When it does not start, the detail says which command that was, not what
+the program said.
+
+**A model server** gets a TCP connection that is closed at once: no request, no key, no question for a model. Only a server
+on this computer is looked at. One elsewhere, a hosted one among them, would learn each time that somebody opened an app, so
+its models are `ready` once they are configured.
+
+**When.** The first look begins with the app listener, so a computer that nobody paired asks nothing. After that a request
+of a phone starts a new look when the last is too old, and gets the old answer: after 5 minutes when it was good, after 30
+seconds otherwise, because somebody may be putting it right just then. One look runs at a time. `monad harness` waits for a
+new one. When monadd ends, it ends the program that it is asking.
+
+## What the phone gets
+
+Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, beside `id`, `name`, `state` and `models`:
+
+- `harness`: `{"id":"claude-code","name":"Claude Code"}` or `{"id":"monad","name":"monad"}`. Entries of the same harness
+  belong together. The id stays when the name changes.
+- `hint`: plain text of monad's own, at most two sentences, where there is something to do. Never a path, an address or the
+  name of an account.
+- `version`: of the vendor's program. Not there when somebody put another in its place (`MONAD_BACKEND_CMD`).
+
+All three are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
+takes the first entry it can use. The phone sends nothing new. Whole answers are in
+`packages/protocol/src/machine-examples.json`, which monadd's tests build and the app's tests read.
+
+`GET /v1/harness`, on the master listener, answers `{"backends":[...]}` after a new look: the same entries with `detail`.
+
+## What was rejected
+
+- **A small prompt to see if the login works.** It costs the person's limit each time, and says no more than the vendor's
+  own answer does.
+- **Reading the vendor's login files.** monad never opens them (record 0005), and their form is the vendor's business.
+- **A look in the request itself.** Half a second at best, and 30 when the vendor hangs, for a phone that only opens a sheet.
+- **A timer that keeps the state fresh.** It would start a vendor's program all day for nobody.
+- **Hiding a harness that is not ready.** Then nobody learns that one command is missing.
+- **Refusing a start by the state.** See above: it is old by nature.
+- **Plugins, or rows in a settings file.** A row is a promise with a test. One that a file on the computer adds has none.
+
+## What this does not cover
+
+- That a login exists does not say that the plan has something left, or that the vendor's servers answer.
+- A server that listens can still lack the model, or be another program.
+- `monad attach` still calls every agent that is not monad's own loop "claude", and the engine knows a vendor only as "not
+  native". That is right as long as there is one vendor, and Codex's pull request has to change it.
+- Models and effort in a session that runs, permission modes, and finding model servers are pull requests of their own.
+- The app in `ios/` does not show any of this yet.
+
+## Tests
+
+`packages/backends/test/harness.test.ts` (every state from a fake adapter; no account, path or address in a hint; the
+environment and the folder it starts in; an end while it is asked), `vendor-harness.test.ts` (the pinned program),
+`native/factory.test.ts` and `native/provider.test.ts` (an id without a row, the loop's models and its server),
+`packages/protocol/test/app-writing.test.ts` (the examples), `apps/daemon/test/harnesses.test.ts` (the examples as monadd
+makes them, what is kept and for how long), `harnesses-monadd.test.ts` (a real monadd and a phone: what is said to whom, and
+the log), `apps/cli/test/harness.test.ts`.
+
+## Revisit when
+
+- a second vendor's program gets a row: what of its login, modes and options does not fit this one;
+- a vendor can say how much of a plan is left without a model request;
+- the pinned version of a harness moves: its row is measured again.

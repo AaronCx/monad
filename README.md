@@ -45,6 +45,11 @@ mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/clau
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
 sessions work without the Claude adapter.
 
+Run `monad harness` to see what sessions can run on here: Claude Code, and each model that
+`~/.monad/providers.json` sets up for monad's [own loop](#the-native-loop). It says whether Claude Code
+is installed and signed in and whether a local model server listens, and prints the command or the
+reason for what is missing. It starts Claude Code to ask, and costs no model request.
+
 ## Start a coding session
 
 Run `monad run` in your project, or choose a [native backend](#the-native-loop). When both
@@ -255,6 +260,11 @@ In an ordinary conversation, tap the session ring, then
 **[Waiting messages](ios/README.md#waiting-messages)**. See the first message and the ones
 behind it in queue order. In fix mode, a message with no signature on record cannot start.
 Older computers may lack that information. This read-only view does not release a hold.
+
+The computer also tells the phone which programs can do the work, and whether each is ready, not signed
+in, not installed or not answering, with a sentence about what to do. The app does not show that yet;
+`monad harness` does, at the computer. [Decision record 0016](docs/decisions/0016-harnesses.md) says what
+monad needs to know of a program before it offers it.
 
 Select a computer before searching if the words should go only there. **All** searches every
 online paired computer. Changing the filter clears the search. If a computer refuses access,

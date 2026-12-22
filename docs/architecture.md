@@ -209,7 +209,10 @@ activity.
   transport module is the only place allowed to import the SDK's experimental exports.
 - `packages/backends`: what can serve a session. `@aaroncx/backends` is the ACP client
   adapter around spawned vendor agents, plus `factory.ts`, the one place a session's backend is
-  chosen, by the id on its record. `@aaroncx/backends/native` is the native loop
+  chosen, by the id on its record, and `harness.ts`, the table with one row for each program that
+  can do the work (decision record 0016): its pinned version, how it starts, its modes under
+  monad's, its names for the model and the effort, and how to ask whether it is signed in. An id
+  without a row starts nothing. `@aaroncx/backends/native` is the native loop
   (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
   under `tools/`, the system prompt in `prompt.md`). It loads the model SDK, so only monadd and
   `monad exec` import it.
@@ -234,6 +237,9 @@ every request:
   close the server and the store, remove `monadd.json` and
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
+- `GET /v1/harness` (decision record 0016): what sessions can run on here, how each stands (`ready`, `not_signed_in`,
+  `not_installed`, `unreachable`, `unknown`) and why, after a new look at each. `monad harness` prints it. A paired
+  phone gets the same list in `GET /app/v1/machine`, as it was last seen and without paths and addresses.
 - `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.
@@ -379,7 +385,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 - `POST /app/v1/pair` (the secret of the pairing, the phone's two public keys, the hash of a random number) and
   `POST /app/v1/pair/token` (that number; the answer is `waiting`, `confirmed` with a nonce once the person typed the
   phone's six digits on the computer, and `paired` once the approval key signed);
-- `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`;
+- `POST /app/v1/challenge`, `GET /app/v1/machine`, `GET /app/v1/stream`, `DELETE /app/v1/device`. The machine's answer
+  has the list of harnesses (capability `harness-v1`, decision record 0016), which `apps/daemon/src/harnesses.ts` keeps:
+  a request gets what was last seen at once, and starts a new look in the background when that is old;
 - what a phone reads (milestone 3a): `GET /app/v1/sessions?cursor=&limit=&archived=` (summaries, newest activity first,
   at most 100 a page), `GET /app/v1/sessions/<id>` (one summary), `PATCH /app/v1/sessions/<id>` (`title`, `pinned`,
   `archived`), `GET /app/v1/sessions/<id>/events?before=<seq|end>&limit=` (a page, the words of a message joined,

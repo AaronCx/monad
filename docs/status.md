@@ -3,7 +3,8 @@
 Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
 every open question and answer it. Phone and computer now prove themselves to each other, on the computer's side: the
-app cannot pair with this monadd before it does its part. The phone's general screens, the one for questions among
+app cannot pair with this monadd before it does its part. monadd says which programs can do the work and how each
+stands, which the app does not show yet. The phone's general screens, the one for questions among
 them, are in this source tree, and were used on simulators. The R1 brief and the app's brief are the plans; this file
 is where the work stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
@@ -24,8 +25,55 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract is merged (PR #68). The computer's side is built on `app/proof-daemon` and not merged yet: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
+| The choice of the harness | `app/harness-options` | the list is built on the computer's side and not merged: see below. Models and effort in a session that runs come next on the same branch. The app's side is not in the source tree |
 | 5 | | not started: model changes, usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## The choice of the harness: the computer's side
+
+Built 2026-12-22 on `app/harness-options`, from `b7d764f`. The phone is to let a person choose what does the work: Claude
+Code or monad's own loop, and Codex later. monadd now has one table of these programs, refuses whatever has no row in it,
+and tells a phone how each one stands and what to do where one is not ready. Decision record 0016 has what a harness is,
+what a row needs before it may be offered, and why.
+
+### Gates
+
+Measured on the development Mac, one test file at a time, beside other work.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 428 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/protocol`, `packages/backends`, `apps/cli` and `apps/daemon` but `e2e`, on Bun 1.3.10 and on 1.3.14 | on each 1,782 pass, 3 skip, 0 fail (86 files) |
+| 17 mutations of the guards (a detail for the phone, an unknown word as ready, a program that outlives monadd, a hosted model behind the local server, and so on) | 16 caught at first; for the other one, a hung program that outlives monadd, the test was made harder, and catches it |
+
+`e2e` is left out because it runs on a real login. `packages/engine` did not change, and its tests were not run.
+
+### What landed
+
+- The table (`packages/backends/src/harness.ts`) with Claude Code's row and the loop's; the factory names each kind of
+  backend and refuses the rest. The modes and option names of the vendor moved out of the ACP client into the row.
+- The question for the sign-in state, `auth/status` of the pinned adapter, in a process of its own.
+- `GET /app/v1/machine` with `harness`, `hint`, `version` and the state `not_installed`, under the capability `harness-v1`;
+  monad's own loop is in the list without a model too, and its model server on this computer is looked at.
+- `GET /v1/harness` on the master listener and `monad harness`, with the paths and addresses that a phone does not get.
+- `packages/protocol/src/machine-examples.json`: whole answers for the tests of both sides.
+
+### What a user of monad will notice
+
+- `monad harness`, and that it prints the command that signs Claude Code in when nobody is signed in.
+- While a phone is paired and asks, monadd starts Claude Code for about a second, at most every five minutes, or every 30
+  seconds while something is wrong. It asks no model.
+
+### Limits that remain
+
+- The real Claude Code was asked with a home folder of the tests' own only, signed in with a made-up key or not at all. How
+  it answers with a real subscription login was not tried.
+- The test against the real program needs Node.js and does not run on Windows. Nothing of this has run on GitHub's
+  machines yet, on Linux or on Windows.
+- The app does not read the new fields. It shows an entry as before, and takes one that is not ready as one that cannot be
+  chosen; that was read in its code and not tried.
+- Codex, permission modes, and finding model servers are pull requests of their own.
 
 ## Proof on both sides: the computer's side
 
@@ -97,7 +145,7 @@ Measured on the development Mac, one test file at a time, beside other work.
   with the app's change.
 - The key file is made with a hard link; a state directory on a file system without them was not tried.
 - What part 2 of the agreement with the app's side has (whole lines on a card, what a question came before, the hold and
-  release of a queue, the harness and permission modes) is a pull request of its own.
+  release of a queue, permission modes) is a pull request of its own. The harness is above.
 
 ## Milestone 4: questions from anywhere
 

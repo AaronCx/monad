@@ -160,9 +160,10 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `app.json` or the host name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`,
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
-and `mixed-v1` only while the owner has opted in to mixed sessions) so that an app can ask an older monadd what it has.
-Since milestone 3b it also lists the backends it starts sessions with (section "Writing"). Nothing about accounts,
-paths or sessions.
+`mixed-v1` only while the owner has opted in to mixed sessions, and `harness-v1`) so that an app can ask an older monadd
+what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"), and with
+`harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016). Nothing about
+accounts, paths or sessions. The answer waits for no vendor.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
 
@@ -177,6 +178,7 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b) |
 | `POST /v1/projects` | `{"path", "name"?}`: registers a folder (milestone 3b); 400 `folder_refused` with the reason |
 | `DELETE /v1/projects/:id` | Takes one off the list (milestone 3b) |
+| `GET /v1/harness` | The phone's list of backends after a new look at each, with the paths and addresses that no phone gets (record 0016) |
 
 Their errors have the control API's shape plus a code: `{"error":"...","code":"..."}`.
 
