@@ -136,3 +136,43 @@ holdout trial may be read, and nothing of one is kept but its row.
   before now went on until the time was up: the median trial took 576 s instead of 184 s. The expected +5 points came out as +5.6, which
   is what chance alone gives in more than one run of four. A model that spends 10,000 tokens on one answer mostly does it again when it is
   asked for a smaller step. The next idea should make such answers rarer, not add more of them after they happened.
+
+### 2. A step rule after the task
+
+- Date: written and committed 2026-12-21. Run: not yet.
+- Seen before this was written: all results of the runs 2026-12-16 and 2026-12-20, with the transcripts of their dev trials. The idea
+  comes from them, so the dev suite has already been used once to find it. The run makes new trials, but on the same tasks that suggested
+  the change, so a good result here says less than one for an idea from elsewhere. Only the holdout has not seen it.
+- Hypothesis: trials are lost because the model tries to solve the task in one long thought and hits the output limit (10,000 tokens
+  here). A short rule right after the task (look first, then small steps, each with a call) makes such answers rarer, and a trial without
+  one passes as often as other trials do.
+- Change, in one sentence: when the messages for the model are built, one fixed note of 437 characters (about 110 tokens) stands after the
+  text of every prompt, in the same message; the system prompt, the tools, the loop and the limits stay as they are.
+- What speaks for it: 39 of the 84 failed trials of the two baseline builds ended as `max_tokens`. mini-swe-agent has such a rule after the
+  task. Without two tasks on which nearly every harness was cut (picked after seeing the results; no harness solved them, nor four
+  others), it had a cut answer in 2 of 66 trials and monad in 29 of 132; by task it had fewer on 12 and more on none.
+- What speaks against it: codex has nearly the same rule in its system prompt, and on the four tasks where monad's first answers were cut, 10
+  of its 12 first answers were cut too. That the place after the task matters is a guess from one harness. mini-swe-agent also has a
+  single tool and keeps the model's thoughts, and the data cannot separate these. Shorter first thoughts can cost passes: on two tasks
+  monad passed more often than mini-swe-agent (2 of 6 against 1 of 3, and 4 of 6 against 0 of 3). The gain depends on a model that thinks
+  long and on a low output limit; with other models the note may be only a cost, and a holdout run with the same model would not show
+  that. The note says nothing about the limit, because telling the model about it showed no visible effect in a few cases.
+- Expected effect, with a number: +3 to +6 passed trials of 72 (+4 to +8 points), if 30% to 60% of the cut answers are avoided. It can
+  touch about 8 tasks, with real weight on 6, and at least five have to get better with none worse. Median tokens per task: 1.08 to 1.29
+  times the baseline. In a simulation from the trials of both runs, rules 1 and 2 are met in 10% to 28% of runs, the token rule in 45% to
+  69% (76% for a build with no change), and all three in 5% to 15%. These are upper estimates: the simulation takes a rescued trial for
+  one of the trials that were never cut, and cut trials may be the harder ones. So the most likely verdict is drop, even if the change
+  helps.
+- A second reading, fixed now, which does not change the verdict: in how many trials at least one answer was cut at the output limit,
+  read from the transcripts, the run summaries and the server's log, because the rows do not have it. The two baseline builds had 20 and
+  21 of 72 (20 and 19 trials ended as `max_tokens`, which is given beside it). With 15 or more for the change, the hypothesis is wrong,
+  whatever the pass rate says. With 10 or fewer and the verdict drop, the rule did what it should, and the idea is not disproven. In
+  between, it says nothing, and also if the baseline of the same run has fewer than 15 itself.
+- Known and left as it is: the note stands after every prompt of a conversation and is never shortened, so 50 prompts carry about 5,500
+  tokens of it. The benchmark has one prompt per trial and cannot show that.
+- Builds: baseline 8b7ab26c (`main` when this was written), change 385da4d4 (one commit on exactly that, branch `r1/exp-step-rule`). If the
+  code of `main` has moved before the run starts, both move with it, and this line says so before the run.
+- Run, and earlier runs of the same builds with the reason they do not count: not run yet. No earlier run of these builds.
+- Result:
+- Verdict:
+- What it means, and what to try next:
