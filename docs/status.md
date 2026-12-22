@@ -47,12 +47,17 @@ Measured on the development Mac, one test file at a time, beside other work.
 |---|---|
 | `bun run lint` | ok, 449 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.10 | 3,504 pass, 17 skip, 0 fail (190 files) |
-| the 14 test files that changed on this branch, on Bun 1.3.14 | 323 pass, 2 skip, 0 fail |
-| 23 mutations of the guards (a link followed, the folders on the way not looked at, a pick that is trusted, a pick that opens fix mode, the checks tool, the last look before the first message, and so on) | 22 caught. The other one took out a check that a second one made too, and it is gone |
+| every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.10 | 3,516 pass, 17 skip, 0 fail (190 files) |
+| the 16 test files that changed on this branch, on Bun 1.3.14 | 407 pass, 2 skip, 0 fail |
+| 40 mutations of the guards (a link followed, the folders on the way not looked at, a pick that is trusted, a pick that opens fix mode, the checks tool, the last look before the first message, and so on) | 39 caught. The other one took out a check that a second one made too, and it is gone |
 
-`e2e` is left out because it runs on a real login. After the full run only the sorting of an area's names changed; the
-tests of it and four other files ran again.
+`e2e` is left out because it runs on a real login. After the full run only one line of a test changed, and that file ran
+again.
+
+Two readers who had not written it went over the branch. What they found is settled in the commits from `bddbb09` on: a
+repository whose config is a pipe held a start up for good, a `git log` that somebody allowed ran the program that a
+stranger's config names for signatures, a picked repository stayed open when another folder took its place, and smaller
+things.
 
 ### What landed
 
