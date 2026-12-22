@@ -709,6 +709,8 @@ describe("what a failed turn says", () => {
     ["a share on Windows", 500, gpt(null, "open \\\\nas\\models: access denied"), inTheLog(500)],
     ["an option", 400, gpt("unsupported_parameter", "Unsupported parameter: 'reasoning.effort' is not supported with this model."), "Unsupported parameter: 'reasoning.effort' is not supported with this model."],
     ["a place in the request", 400, claude("invalid_request_error", "messages.1.content.0.text: text content blocks must be non-empty"), "messages.1.content.0.text: text content blocks must be non-empty"],
+    ["Ollama, a model without tools", 400, gpt(null, "registry.ollama.ai/library/gemma3:latest does not support tools"), "registry.ollama.ai/library/gemma3:latest does not support tools"],
+    ["OpenAI, the other interface", 400, gpt(null, "This model is not supported in /v1/chat/completions. Use /v1/responses."), "This model is not supported in /v1/chat/completions. Use /v1/responses."],
     ["words with a slash and a time", 400, gpt(null, "no image and/or audio before 12:30:00 (model meta-llama/Llama-3.1-8B:latest)"), "no image and/or audio before 12:30:00 (model meta-llama/Llama-3.1-8B:latest)"],
     ["a rate limit", 429, gpt("rate_limit_exceeded", "Rate limit reached for requests"), "Rate limit reached for requests"],
     ["a model that is not there", 404, gpt("model_not_found", "model not found"), "model not found"],
