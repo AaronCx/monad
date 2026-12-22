@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type FolderHost, Projects, readAppConfig, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { type FolderHost, Projects, readAppConfig, SessionManager, SessionOptionError, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import {
   APP_CAPABILITIES,
   type AppErrorCode,
@@ -24,6 +24,7 @@ import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-o
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
 import { APP_ERRORS } from "../src/app/http.ts";
+import { harnessList } from "../src/harnesses.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, type TestDaemon, waitFor } from "./helpers.ts";
 
@@ -87,8 +88,11 @@ async function setup(host: FolderHost = {}) {
     store,
     env,
     idleEndMs: 0,
-    createBackend: async () => {
+    createBackend: async ({ model }) => {
       await gate.wait;
+      if (model === "refused-by-vendor") {
+        throw new SessionOptionError("model", "the vendor does not offer it");
+      }
       agents += 1;
       const agent = agents;
       return {
@@ -105,7 +109,12 @@ async function setup(host: FolderHost = {}) {
     },
   });
   const projects = new Projects(store, { env, home: join(root, "home"), ...host });
-  const door = new AppDoor({ manager, store, projects, env, dbPath, configPath, port: 0, testMode: false, version: "0", log: () => {} });
+  const harnesses = () =>
+    harnessList({ state: "unknown" }, {
+      models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
+      unready: [{ provider: "openai", wrong: { hint: "", detail: "" } }],
+    });
+  const door = new AppDoor({ manager, store, projects, env, harnesses, dbPath, configPath, port: 0, testMode: false, version: "0", log: () => {} });
   cleanups.push(async () => {
     await door.close();
     await manager.shutdown().catch(() => {});
@@ -231,6 +240,7 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     const s = await setup();
     const { id: areaId } = await s.projects.addArea(s.work);
     const folder = { areaId, path: ["github", "app"] };
+    const missing = { areaId, path: ["github", "gone"] };
     const refused: Array<[object, number, AppErrorCode]> = [
       [{ folder, ownCopy: true }, 400, "not_registered"],
       [{ folder, ownCopy: true, mode: "fix" }, 400, "not_registered"],
@@ -242,12 +252,41 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
       [{ folder, trust: "trusted" }, 400, "invalid_request"],
       [{ folder, cwd: "/" }, 400, "invalid_request"],
       [{ folder, backend: "claude-other" }, 400, "backend_unavailable"],
+      [{ folder, backend: "native:openai" }, 400, "backend_unavailable"],
+      [{ folder, backend: "native:openai-compatible/qwen", model: "llama" }, 400, "model_unavailable"],
+      [{ folder, backend: "native:openai-compatible/qwen", effort: "high" }, 400, "effort_unavailable"],
+      // What is wrong with several things at once: the mode, then the agent and its model, then the folder, then the copy.
+      [{ folder: missing, backend: "native:openai", mode: "fix" }, 400, "mode_refused"],
+      [{ folder: missing, backend: "native:openai" }, 400, "backend_unavailable"],
+      [{ folder, backend: "native:openai-compatible/qwen", model: "llama", ownCopy: true }, 400, "model_unavailable"],
+      [{ folder: missing, ownCopy: true }, 404, "project_unavailable"],
     ];
     for (const [body, ...expected] of refused) {
       expect({ body, refusal: refusal(await s.start(body, "same")) }).toEqual({ body, refusal: expected });
     }
+    expect(refusal(await s.start({ folder: missing }, "same", "/plugin install x"))).toEqual([400, "command_refused"]);
     expect([s.manager.list(), (await s.list()).recent]).toEqual([[], []]);
     expect((await s.start({ folder }, "same")).status).toBe(200);
+  });
+
+  test("the agent, its model and its effort are chosen in a picked folder as in any other, where Claude's own start checks them", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const folder = { areaId, path: ["github", "app"] };
+    const native = await s.started({ folder, backend: "native:openai-compatible/qwen", model: "qwen" });
+    expect(native).toMatchObject({ backend: "native:openai-compatible/qwen", writable: true });
+    // The computer's list is for a start in any folder. The settings of this one can offer another model.
+    s.store.writing.setCatalog("claude-acp", { models: [{ id: "opus", name: "Opus", efforts: ["low"] }] });
+    expect(refusal(await s.start({ model: "of-this-folder" }))).toEqual([400, "model_unavailable"]);
+    expect(await s.started({ folder, model: "of-this-folder", effort: "high" })).toMatchObject({ model: "of-this-folder", effort: "high" });
+    // One that Claude does not take there is refused with the code of a chat's, and that stays with the message's id.
+    for (const id of ["first", "first", "second"]) {
+      expect(refusal(await s.start({ folder, model: "refused-by-vendor" }, id))).toEqual([400, "model_unavailable"]);
+    }
+    expect(s.manager.list().map(({ model, status }) => [model, status]).filter(([, status]) => status === "closed")).toEqual([
+      ["refused-by-vendor", "closed"],
+      ["refused-by-vendor", "closed"],
+    ]);
   });
 
   test("what is not shown can neither be looked into nor started in, by whatever name", async () => {
@@ -581,7 +620,7 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     const registered = repository(join(work, "registered"));
     const { id: areaId } = (await master("POST", "/v1/projects", { path: work, area: true })).json.project;
     const { id: projectId } = (await master("POST", "/v1/projects", { path: registered })).json.project;
-    return { root, work, fake, phone, master, picked, registered, places: { picked: { folder: { areaId, path: ["picked"] } }, registered: { projectId } }, ...calls(phone) };
+    return { root, work, fake, phone, master, daemon, vendorLog, picked, registered, places: { picked: { folder: { areaId, path: ["picked"] } }, registered: { projectId } }, ...calls(phone) };
   }
 
   test("the computer names an area and takes it away; a phone has no such route", async () => {
@@ -643,6 +682,53 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     const { sessions } = (await s.phone.send("GET", "/app/v1/sessions")).json as { sessions: SessionSummary[] };
     expect(sessions.map(({ state, writable }) => [state, writable])).toEqual(Object.keys(shapes).map(() => ["closed", false]));
     expect((await s.list()).projects).toMatchObject([{ id: s.places.registered.projectId, hasChanges: null }]);
+  });
+
+  test("a start that somebody closes while git waits in a picked folder is refused at once, and neither it nor a shutdown leaves that git", async () => {
+    const s = await monadd();
+    const at = repository(join(s.work, "waits"));
+    rmSync(join(at, ".git", "config"));
+    execFileSync("mkfifo", [join(at, ".git", "config")]);
+    /** The gits that this monadd runs and that read a config. */
+    const gits = () =>
+      execFileSync("ps", ["-axo", "ppid=,pid=,command="], { encoding: "utf8" })
+        .split("\n")
+        .map((line) => line.trim().split(/\s+/))
+        .filter(([parent, , ...command]) => Number(parent) === s.daemon.proc.pid && command[0]?.endsWith("git") && command.includes("config"))
+        .map(([, pid]) => Number(pid));
+    const isAlive = (pid: number) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const place = { folder: { ...s.places.picked.folder, path: ["waits"] } };
+    const waiting = async (id: string) => {
+      const before = (await s.phone.send("GET", "/app/v1/sessions")).json.sessions.length;
+      const answer = s.start(place, id);
+      await waitFor(() => gits().length > 0, "git");
+      const { sessions } = (await s.phone.send("GET", "/app/v1/sessions")).json as { sessions: SessionSummary[] };
+      expect(sessions).toHaveLength(before + 1);
+      return { answer, pids: gits(), session: sessions[0] as SessionSummary };
+    };
+    const first = await waiting("closed");
+    const from = Date.now();
+    const closed = await s.phone.send("POST", `/app/v1/sessions/${first.session.id}/close`, { body: {} });
+    expect([closed.status, closed.json.state, refusal(await first.answer)]).toEqual([200, "closed", [409, "session_closed"]]);
+    expect(Date.now() - from).toBeLessThan(5000); // git has ten seconds, and so has a close.
+    await waitFor(() => !first.pids.some(isAlive), "the end of that git", 3000);
+    const { events } = (await s.phone.send("GET", `/app/v1/sessions/${first.session.id}/events?before=end`)).json;
+    expect(events.map(({ kind }: { kind: string }) => kind)).toEqual(["session_created", "error", "closed"]);
+    expect(refusal(await s.start(place, "closed"))).toEqual([409, "session_closed"]);
+
+    const second = await waiting("shutdown");
+    second.answer.catch(() => {});
+    s.daemon.proc.kill("SIGTERM");
+    await s.daemon.proc.exited;
+    await waitFor(() => !second.pids.some(isAlive), "the end of that git", 3000);
+    // At most the harness list's own process started: none in that folder, nor with a session.
+    expect(existsSync(s.vendorLog) ? readFileSync(s.vendorLog, "utf8") : "").not.toMatch(/"session\/|\/waits"/);
   });
 
   test("neither Claude nor monad's own loop gets the checks tool there, which runs what the folder's own files name", async () => {

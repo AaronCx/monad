@@ -490,22 +490,24 @@ each model `providers.json` names and that could run (record 0016), never with a
 address. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
 `mode_refused`. A model or effort that the backend is known not to offer is refused next, before anything is made
 (`model_unavailable`, `effort_unavailable`); for a chat with Claude that is known by what it said it offers. What it
-never said, and what is chosen in a registered folder, whose settings decide too, is checked with the same codes when
-its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below) comes after
+never said, and what is chosen in a registered or a picked folder, whose settings decide too, is checked with the same
+codes when its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below) comes after
 these and before the folder is looked at. The start is safe to repeat: `app_starts`
 keeps, by device and first message id, the session it made and the SHA-256 of the body; the same body again gives
 that session (and sends its first message, which never runs twice), another body under the same id is
 `prompt_id_reused`, and a start that failed gives its refusal again. Ten at once wait for the first.
 
-In order: the checks above; the folder (the registered one, its own copy, or a chat's); the device is still paired,
-or the folder made is taken back and nothing more happens; in one transaction the session's record, the start's
-row and the folder's origin; the audit; the backend's start, whose failure closes the session and is kept as the
-start's refusal (`start_failed`, the option's code, or `project_rules_unreadable`, 409, where the project's deny and
-ask rules cannot be read: once the file is fixed it needs a new message id); the device once more; the folder, which must still be
-writable, and the session, which must still be open (`folder_changed`, `session_closed`, kept as the start's refusal);
-the first message. The answer is the session's summary. A repeat whose first message never went in (monadd stopped
-in between) sends it only where the phone may write now, and answers `folder_changed` otherwise. Until 2026-12-22 both
-said `not_writable`, "A phone can read this session but not write to it", to somebody who had asked for a new one.
+In order: the checks above; the folder (the registered one, its own copy, a picked one, or a chat's), where a picked
+one is found first (`project_unavailable`) and then refuses an own copy (`not_registered`); the device is still
+paired, or the folder made is taken back and nothing more happens; in one transaction the session's record, the
+start's row and the folder's origin; the audit; the backend's start, whose failure closes the session and is kept as
+the start's refusal (`start_failed`, the option's code, `session_closed` where somebody closed it while it started, or
+`project_rules_unreadable`, 409, where the project's deny and ask rules cannot be read: once the file is fixed it
+needs a new message id); the device once more; the folder, which must still be writable, and the session, which must
+still be open (`folder_changed`, `session_closed`, kept as the start's refusal); the first message. The answer is the
+session's summary. A repeat whose first message never went in (monadd stopped in between) sends it only where the
+phone may write now, and answers `folder_changed` otherwise. Until 2026-12-22 both said `not_writable`, "A phone can
+read this session but not write to it", to somebody who had asked for a new one.
 
 **Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch
 `monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message, at the
@@ -550,11 +552,10 @@ Every waiting message is judged again as it is about to start. One with no signa
 never starts where messages are signed (it may have waited while the session was interactive), and one in a
 folder where the phone may no longer write does not start either (`Projects.writable`, asked then). Either holds
 the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for the person,
-who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered again and sends
-something. The folder is looked at once more where the vendor had to start for a phone's message, after the idle end say,
-or was opened again for it, because that process stands in the folder as it was then. Where the phone may not write there
-any more the message is not sent: that process ends, an error event says why, and the message goes back to the front of the
-queue, which is held. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
+who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered again and
+sends something. The folder is looked at once more where the vendor had to start for a phone's message, after the idle end say,
+or was opened again for it, because that process stands in the folder as it was then. Where the phone may not write there any more the message is not sent: that process ends, an error event says why, and the
+message goes back to the front of the queue, which is held. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
 and one that still comes up at its turn is taken back then: the machine stream says each as a change of the queue,
 and a repeat of its id answers `withdrawn`.
 
@@ -662,15 +663,16 @@ the file anew, so one that the owner has changed there since holds from then on 
   An error event says the vendor's reason and what to do, and in the same transaction the message goes back to the front
   of the queue, which is held. For an app the event has `"refused":"model"` or `"effort"`, the message's id as
   `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a signed message too
-  (where messages are signed: in fix mode, and in a picked folder that is no repository). Without `"waits"` another choice was made meanwhile and the message goes on by itself, unless the phone may
-  not write there any more, where it stays held, or was revoked, where it is taken back. `"waits"` says what held at that
-  moment, which can be over at once: a switch of the mode that waited for this very start ends after it, one that fails
-  takes the mode back, and a choice made through another monadd sends nothing. So an app reads the summary's
-  `signsMessages`, and whether the queue is `held`, beside it. Choosing another model sends the message, and for
-  a refused effort another effort does too; where messages are signed a signed one is needed too, since the change is
-  not signed. After a restart or a cancel a message is needed everywhere. The log then has two prompts with one `monad.sh/promptId`,
-  of which the vendor got the second. Until it starts again a repeat of the message answers `queued`, and it can be
-  taken back. When somebody chose another model while the vendor was still starting, the message goes on by itself.
+  (where messages are signed: in fix mode, and in a picked folder that is no repository). Without `"waits"` another choice
+  was made meanwhile and the message goes on by itself, unless the phone may not write there any more, where it stays
+  held, or was revoked, where it is taken back. `"waits"` says what held at that moment, which can be over at once: a
+  switch of the mode that waited for this very start ends after it, one that fails takes the mode back, and a choice made
+  through another monadd sends nothing. So an app reads the summary's `signsMessages`, and whether the queue is `held`,
+  beside it. Choosing another model sends the message, and for a refused effort another effort does too. Where messages
+  are signed a signed one is needed too, since the change is not signed. After a restart or a cancel a message is needed
+  everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the vendor got the second. Until it
+  starts again a repeat of the message answers `queued`, and it can be taken back. When somebody chose another model while
+  the vendor was still starting, the message goes on by itself, but not where messages are signed.
 - *Beside a switch of the mode.* A model chosen while the session's mode is being switched is kept at once, and whether
   it sends a message that waits is decided when the switch has ended, by the mode that the session has then: until then
   a switch that fails still takes the mode back (record 0007). A switch that has to open the vendor again fails when the
