@@ -635,8 +635,10 @@ the file anew, so one that the owner has changed there since holds from then on 
   before it acts as before (record 0007), in the same process, and in one that starts again with the other model.
 - *A model that the vendor refuses.* The list can be old, so the refusal can come as the next message starts: Claude
   Code does not take the value of the option. That message never reached the vendor, so a phone's message is not lost.
-  An error event says the vendor's reason and what to do, with `"refused":"model"` or `"effort"`, and in the same
-  transaction the message goes back to the front of the queue, which is held. Choosing another model sends it, and for
+  An error event says the vendor's reason and what to do, and in the same transaction the message goes back to the front
+  of the queue, which is held. For an app the event has `"refused":"model"` or `"effort"`, the message's id as
+  `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a signed message too
+  (fix mode). It says what held at that moment. Without `"waits"` the message goes on by itself. Choosing another model sends it, and for
   a refused effort another effort does too; in fix mode a signed message is needed too, since the change is
   not signed, and the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`,
   of which the vendor got the second. Until it starts again a repeat of the message answers `queued`, and it can be

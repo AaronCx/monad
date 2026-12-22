@@ -139,3 +139,16 @@ export const ErrorPayloadSchema = z.looseObject({
   message: z.string(),
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
+
+/**
+ * Payload of the error event for a phone's message that the vendor did not get, because it refused the session's model
+ * or effort (decision record 0014, "Model and effort"). The message is at the front of the queue again.
+ */
+export const OptionRefusedPayloadSchema = ErrorPayloadSchema.extend({
+  refused: z.enum(["model", "effort"]),
+  /** The message's id. */
+  promptId: z.string(),
+  /** What sends it: another choice alone, or a signed message too. Absent when it goes on by itself. */
+  waits: z.enum(["choice", "message"]).optional(),
+});
+export type OptionRefusedPayload = z.infer<typeof OptionRefusedPayloadSchema>;

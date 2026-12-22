@@ -221,6 +221,8 @@ describe("Claude's model and effort", () => {
       message:
         'the vendor does not offer model "opus" (offered: default, sonnet, haiku). The message waits: choose another model, and it is sent.',
       refused: "model",
+      promptId: "while-it-runs",
+      waits: "choice",
     });
     // Another folder may have it still, so the list for starts keeps it.
     expect(listed("claude-acp")).toEqual(["default", "opus", "sonnet", "haiku"]);

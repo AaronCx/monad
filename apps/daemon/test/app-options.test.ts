@@ -283,6 +283,8 @@ describe("a change", () => {
       payload: {
         message: 'the vendor does not offer model "opus". The message waits: choose another model, and it is sent.',
         refused: "model",
+        promptId: "one",
+        waits: "choice",
       },
     });
     await put(phone, id, { model: "sonnet" });

@@ -310,7 +310,7 @@ describe("a model that the vendor refuses as a message starts", () => {
     expect(errorsOf(monad, id)).toEqual([
       'the vendor does not offer model "gone". The message waits: choose another model, and it is sent.',
     ]);
-    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model" });
+    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "choice" });
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
     expect(manager.submit(id, message("p1"))).toEqual({ state: "queued" });
     expect(store.get(id)?.status).toBe("idle");
@@ -377,7 +377,8 @@ describe("a model that the vendor refuses as a message starts", () => {
     await until(() => seen.turns.length === 1, "the message");
     seen.turns[0]?.end();
     await idle(monad, id);
-    expect(errorsOf(monad, id)).toEqual(['the vendor does not offer model "gone"']);
+    const payload = { message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1" };
+    expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([payload]);
     expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
   });
@@ -388,6 +389,7 @@ describe("a model that the vendor refuses as a message starts", () => {
     manager.submit(id, message("p1", true));
     await until(() => errorsOf(monad, id).length === 1, "the refusal");
     expect(errorsOf(monad, id)[0]).toEndWith("The message waits: choose another model and send a message, and both are sent.");
+    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "message" });
     manager.setOptions(id, claude("sonnet"), phone);
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
     manager.submit(id, message("p2", true));
@@ -480,7 +482,8 @@ describe("a model that the vendor refuses as a message starts", () => {
     const { manager, id } = monad;
     const prompt = { sessionId: id, prompt: [{ type: "text" as const, text: "from the computer" }] };
     await expect(manager.prompt(id, prompt)).rejects.toThrow('the vendor does not offer model "gone"');
-    expect(errorsOf(monad, id)).toEqual(['the vendor does not offer model "gone"']);
+    // No message of an app waits, so the event names none.
+    expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([{ message: 'the vendor does not offer model "gone"' }]);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
   });
 });

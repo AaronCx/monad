@@ -193,6 +193,8 @@ test("a model that has no effort any more: the message waits, and naming the mod
   expect(events.at(-1)?.payload).toEqual({
     message: 'the vendor does not offer effort "high" (offered: none). The message waits: choose another effort or a model, and it is sent.',
     refused: "effort",
+    promptId: "third",
+    waits: "choice",
   });
   // No effort is offered any more, so none can be chosen that would be refused again.
   expect(await effortsOf("opus")).toEqual([]);

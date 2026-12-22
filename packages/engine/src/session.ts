@@ -16,6 +16,7 @@ import type {
   ErrorPayload,
   EventKind,
   EventRecord,
+  OptionRefusedPayload,
   OptionsChangedPayload,
   SessionId,
   SessionMode,
@@ -1422,13 +1423,19 @@ export class SessionManager {
    */
   private putBack(id: SessionId, session: LiveSession, message: SubmittedPrompt, refused: RunOptions, error: SessionOptionError): boolean {
     const record = this.mustGet(id);
-    const goesOn = this.decides(record, false) && !isDeepStrictEqual(runOptions(record), refused);
+    const choiceSends = this.decides(record, false);
+    const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), refused);
     // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
     const other = error.option === "effort" ? "another effort or a model" : "another model";
-    const next = this.decides(record, false)
+    const next = choiceSends
       ? `The message waits: choose ${other}, and it is sent.`
       : `The message waits: choose ${other} and send a message, and both are sent.`;
-    const payload = { message: goesOn ? error.message : `${error.message}. ${next}`, refused: error.option };
+    const payload: OptionRefusedPayload = {
+      message: goesOn ? error.message : `${error.message}. ${next}`,
+      refused: error.option,
+      promptId: message.promptId,
+      ...(goesOn ? {} : { waits: choiceSends ? "choice" : "message" }),
+    };
     this.appendAndPublish(id, "error", payload, () => {
       this.store.writing.requeue(id, message);
       if (!goesOn) {
