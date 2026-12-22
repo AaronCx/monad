@@ -933,6 +933,10 @@ export class SessionManager {
     session.switching = running;
     try {
       return await this.switchMode(session, running, mode);
+    } catch (error) {
+      // Its vendor process may have run all the time.
+      const closed = error instanceof SessionWriteError && error.code === "session_closed";
+      throw closed ? new SessionWriteError("session_closed", "the session was closed before the switch of its mode had ended") : error;
     } finally {
       session.switching = undefined;
       if (running.chose) {
@@ -1870,9 +1874,9 @@ export class SessionManager {
   }
 
   /** For what waited and now goes on: throws session_closed when the session was closed since, opened again or not. */
-  private mustBeOpen(session: LiveSession): void {
+  private mustBeOpen(session: LiveSession, why = CLOSED_MEANWHILE): void {
     if (this.closedSince(session)) {
-      throw new SessionWriteError("session_closed", CLOSED_MEANWHILE);
+      throw new SessionWriteError("session_closed", why);
     }
   }
 
@@ -1882,7 +1886,7 @@ export class SessionManager {
    */
   stillOpen(id: SessionId): () => void {
     const session = this.ensureLive(id);
-    return () => this.mustBeOpen(session);
+    return () => this.mustBeOpen(session, "the session was closed meanwhile");
   }
 
   /** Whether the session's row is no longer this monadd's to write: it is closed, or another live one's claim. */

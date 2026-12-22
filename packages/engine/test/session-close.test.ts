@@ -278,7 +278,7 @@ describe("a session that is closed while its vendor", () => {
       const closing = manager.close(id);
       go();
       await closing;
-      expect(await switched).toBe("the session was closed before its vendor process had started");
+      expect(await switched).toBe("the session was closed before the switch of its mode had ended");
       expect(seen).toMatchObject({ starts: what === "closing" ? 1 : 2, running: 0 });
       expect([kinds(monad, id), store.get(id)?.status, store.get(id)?.mode]).toEqual([["session_created", "closed"], "closed", "interactive"]);
     }
@@ -648,7 +648,8 @@ describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs",
     await until(asked, "git");
     const from = Date.now();
     await manager.close(id);
-    expect(await switched).toMatchObject({ code: "session_closed" }); // It does not wait for git, which is ended.
+    // It does not wait for git, which is ended. Its vendor process ran all the time.
+    expect(await switched).toMatchObject({ code: "session_closed", message: "the session was closed before the switch of its mode had ended" });
     await until(() => !hangs(), "the end of that git");
     expect(Date.now() - from).toBeLessThan(5000); // Not at the ten seconds that git has for its config anyway.
     void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "write it" }] }).catch(() => {});
