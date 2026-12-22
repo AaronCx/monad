@@ -18,6 +18,8 @@ public final class PairingModel {
     public private(set) var goesOn = false
     /// What the computer will call this phone. It can differ from the name of the phone by what nobody sees.
     public let phoneName: String
+    /// What the person has typed so far of the computer's four digits. It goes with its code.
+    public var four = ""
 
     private var notice: PairingNotice?
     private var trouble: PairingTrouble?
@@ -104,7 +106,10 @@ public final class PairingModel {
     public func replace(_ isYes: Bool) { happen(.mayReplace(isYes)) }
 
     /// What the person typed as the computer's four digits.
-    public func enter(_ four: String) { happen(.entered(four)) }
+    public func enter(_ four: String) {
+        self.four = ""
+        happen(.entered(four))
+    }
 
     public func computerShowsNoCode() { happen(.computerShowsNoCode) }
 
@@ -181,6 +186,8 @@ public final class PairingModel {
         case .storing, .scan, .approving: if wantsAnother { wantsAnother = false }
         default: break
         }
+        // Every new code begins here, and what was typed was for the one before.
+        if flow.state == .storing, !four.isEmpty { four = "" }
         if state != flow.state { state = flow.state }
         if isHeld != flow.isHeld { isHeld = flow.isHeld }
         if trouble != flow.trouble { trouble = flow.trouble }

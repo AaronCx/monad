@@ -761,6 +761,45 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// Beside the digits of another code one tap on "Continue" would cost a try.
+    @Test func whatIsTypedIsForItsOwnCode() async throws {
+        let (studio, tower, clock) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"), Hands())
+        let app = try await phone(with: studio, tower) { $0.now = { clock.time } }
+        let (pairing, key) = (app.pairing, SoftwareKey())
+        try await app.add(tower.device(named: "Duo", key: key), name: "Tower", key: key)
+        pairing.take(await studio.openPairing())
+        _ = try await theSix(pairing)
+        pairing.four = "123"
+        // It stays while the code does: under the camera, under a question that gets a no, and when the screen is closed.
+        pairing.readAnother()
+        pairing.take("https://example.com")
+        pairing.take(await tower.openPairing())
+        try await eventually("the question") { pairing.isAsked }
+        pairing.replace(false)
+        pairing.closed()
+        pairing.opened()
+        #expect(pairing.six != nil && pairing.four == "123")
+        // The five minutes are over.
+        clock.turn(by: 301)
+        await app.becomeActive()
+        #expect(pairing.state == .scan)
+        pairing.take(await studio.openPairing())
+        let six = try await theSix(pairing)
+        #expect(pairing.four == "")
+        // Another code is read.
+        pairing.four = "1234"
+        pairing.readAnother()
+        pairing.take(await studio.openPairing())
+        try await eventually("the other digits") { pairing.six != nil && pairing.six != six }
+        #expect(pairing.four == "")
+        // An entry is no longer in the field.
+        pairing.four = others(than: try await theFour(of: studio, for: pairing))
+        pairing.enter(pairing.four)
+        #expect(pairing.four == "")
+        try await eventually("it counts") { pairing.problem?.contains("2 tries") == true }
+        await app.end()
+    }
+
     @Test func theComputerShowsNoCode() async throws {
         let studio = FakeMachine(name: "Studio")
         let app = try await phone(with: studio)

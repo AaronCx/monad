@@ -4,11 +4,10 @@ import SwiftUI
 
 /// Adding a computer, step by step. The pairing goes on without this screen, which only shows it and tells it what the person does.
 struct PairScreen: View {
-    var pairing: PairingModel
+    @Bindable var pairing: PairingModel
     @State private var isAllowed = CodeCamera.isAllowed
     @State private var link = ""
     @State private var isPasting = false
-    @State private var four = ""
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.phoneCovered) private var isCovered
@@ -149,13 +148,13 @@ struct PairScreen: View {
             VStack(spacing: Look.Gap.medium) {
                 Text(PairingWords.thenTheFour).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
                 // Not a field for a code out of a message: these digits come from the computer's own terminal, and nothing else may offer some.
-                TextField("Four digits", text: $four, prompt: Text(verbatim: "\u{2022}\u{2022}\u{2022}\u{2022}").foregroundStyle(Look.line))
+                TextField("Four digits", text: $pairing.four, prompt: Text(verbatim: "\u{2022}\u{2022}\u{2022}\u{2022}").foregroundStyle(Look.line))
                     .keyboardType(.numberPad).textContentType(.none).autocorrectionDisabled().focused($isTyping)
                     .font(.largeTitle.monospaced().weight(.semibold)).foregroundStyle(Look.ink).multilineTextAlignment(.center)
                     .frame(maxWidth: 190, minHeight: 62).card().accessibilityIdentifier("pair.four")
-                    .onChange(of: four) {
-                        let digits = String(four.filter { $0.isASCII && $0.isNumber }.prefix(4))
-                        if four != digits { four = digits }
+                    .onChange(of: pairing.four) {
+                        let digits = String(pairing.four.filter { $0.isASCII && $0.isNumber }.prefix(4))
+                        if pairing.four != digits { pairing.four = digits }
                     }
                 problem
                 small(PairingWords.fromThereOnly)
@@ -188,11 +187,7 @@ struct PairScreen: View {
                 }
                 .buttonStyle(MainButton(isQuiet: true))
             case .comparing:
-                Button("Continue") {
-                    pairing.enter(four)
-                    four = ""
-                }
-                .buttonStyle(MainButton()).disabled(four.count < 4)
+                Button("Continue") { pairing.enter(pairing.four) }.buttonStyle(MainButton()).disabled(pairing.four.count < 4)
                 if !isTyping {
                     Button(PairingWords.noCode) { pairing.computerShowsNoCode() }.buttonStyle(MainButton(isQuiet: true))
                     another
