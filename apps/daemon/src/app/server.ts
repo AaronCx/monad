@@ -131,7 +131,15 @@ export function createAppServer(options: AppServerOptions): AppServer {
       signPrivateKey: keys.signPrivateKey,
       bodyLimit: limit + SEAL_OVERHEAD_BYTES,
       onReadingOn: () => connections.forget(req.socket),
-      revoked: () => services.devices.wasRevoked(fields.deviceId),
+      revoked: () => {
+        try {
+          return services.devices.wasRevoked(fields.deviceId);
+        } catch (error) {
+          // Also asked at the end of a body, where nobody would catch this and monadd would end.
+          logFailure(error);
+          return true;
+        }
+      },
       onKept: () => connections.remember(req.socket, fields.deviceId),
       bodyTimeoutMs: options.provenTimeoutMs,
     });

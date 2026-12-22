@@ -1078,7 +1078,8 @@ The answer has no `Connection: close`, because nobody knows yet how the body wil
 cut without a word. That costs nothing to who waits for an answer before he sends the next request. One that came in one
 piece with the refused request and its body does not run, because its answer would be lost. An answer that waited for the
 end could say it, but would be lost with that cut. Only what a revoked phone gets says it, `door_changed` too: its
-connection is closed behind the body in any case, also when it was revoked while the rest of a body came.
+connection is closed behind the body in any case, also when it was revoked while the rest of a body came. When the
+database cannot say whether it was, it counts as revoked here.
 
 So does the refusal of a body in chunks. Bun takes trailers behind the chunks for the next request and answers that with
 a 400 of its own, unsigned, which a proxy could hand to whoever asks next on that connection; and monadd cannot tell that

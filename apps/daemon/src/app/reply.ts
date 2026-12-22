@@ -44,7 +44,7 @@ export interface Proven {
   bodyLimit: number;
   /** Runs when a refusal goes on reading the body. Until that is over, no revocation may close its connection. */
   onReadingOn?: () => void;
-  /** Whether the phone was revoked by now. Its connection does not stay behind a body that was refused. */
+  /** Whether the phone was revoked by now. Its connection does not stay behind a body that was refused. Never throws. */
   revoked?: () => boolean;
   /** Runs when the connection stays behind such a body, for the next request. */
   onKept?: () => void;

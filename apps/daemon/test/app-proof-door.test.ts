@@ -21,7 +21,7 @@ import {
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
-import { LAST_READ_MS } from "../src/app/http.ts";
+import { LAST_READ_MS, LINGER_MS } from "../src/app/http.ts";
 import { FAILURE_LIMIT } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { PAIRING_KEPT_MS, PAIRING_LIFE_MS, PairingBook, WRONG_SECRETS_ALLOWED } from "../src/app/pairing.ts";
@@ -510,6 +510,27 @@ describe("the endings", () => {
     // Whatever came with them has had its turn before this one.
     expect((await other.send("GET", "/app/v1/listed")).status).toBe(200);
     expect(asked).toEqual(["Other"]);
+  });
+
+  test("a database that cannot be read costs a refused phone its connection, and neither its places nor monadd", async () => {
+    const s = openDoor(tempHome());
+    const phone = await pairedPhone(s.door);
+    s.door.devices.wasRevoked = () => {
+      throw new Error("disk I/O error");
+    };
+    // monadd reads on for four at a time, so a place that is not given back is missing for the fifth.
+    for (let time = 1; time <= 5; time += 1) {
+      const { bytes, headBytes } = phone.prepare("POST", "/app/v1/search", { body: { q: "x" }, fields: { door: toBase64Url(new Uint8Array(16)) } });
+      const refused = await openWith(s, bytes.subarray(0, headBytes));
+      expect(refused.status).toBe("HTTP/1.1 409");
+      if (time === 5) {
+        await Bun.sleep(LINGER_MS + 200); // Without a place it is cut by then.
+        expect(refused.over).toBe(false);
+      }
+      refused.socket.write(bytes.subarray(headBytes));
+      await waitFor(() => refused.over, "the end behind the body");
+    }
+    expect((await phone.machine()).status).toBe(200);
   });
 
   test("a phone that another process revoked loses its connections once a stream of it finds that out", async () => {
