@@ -95,20 +95,31 @@ function changeOf(args: Json, path: string | undefined): QuestionChange | undefi
   return { path: named, ...(before === undefined ? {} : { old: before }), new: after };
 }
 
+/** Whether an argument is a part of this change: its path, also one written from the folder, or its old or new text. */
+function isPartOf(change: QuestionChange, key: string, value: unknown, folder: string): boolean {
+  if (typeof value !== "string") {
+    return false;
+  }
+  return (
+    (PATH_KEYS.includes(key) && (value === change.path || resolve(folder, value) === change.path)) ||
+    (OLD_KEYS.includes(key) && value === change.old) ||
+    (NEW_KEYS.includes(key) && value === change.new)
+  );
+}
+
 /** The arguments that are not on the card yet. */
-function notShown(args: Json, shown: { command?: string; reason?: string; changes: QuestionChange[]; path?: string }): Json {
-  const one = (keys: string[], key: string, value: unknown, values: Array<string | undefined>) =>
-    keys.includes(key) && typeof value === "string" && values.includes(value);
-  const { command, reason, changes, path } = shown;
+function notShown(args: Json, shown: { command?: string; reason?: string; changes: QuestionChange[]; folder: string }): Json {
+  const { command, reason, changes, folder } = shown;
+  const given = Object.entries(args).filter(([, value]) => value !== undefined);
+  // Of several changes the arguments are about one, whole: a path of one with the text of another is on no change.
+  const parts = given.filter(([key]) => [...PATH_KEYS, ...OLD_KEYS, ...NEW_KEYS].includes(key));
+  const change = changes.length === 1 ? changes[0] : changes.find((each) => parts.every(([key, value]) => isPartOf(each, key, value, folder)));
   return Object.fromEntries(
-    Object.entries(args).filter(
+    given.filter(
       ([key, value]) =>
-        value !== undefined &&
         !(key === "command" && value === command) &&
-        !one(REASON_KEYS, key, value, [reason]) &&
-        !(changes.length > 0 && one(PATH_KEYS, key, value, [...changes.map((change) => change.path), path])) &&
-        !one(OLD_KEYS, key, value, changes.map((change) => change.old)) &&
-        !one(NEW_KEYS, key, value, changes.map((change) => change.new)) &&
+        !(REASON_KEYS.includes(key) && typeof value === "string" && value === reason) &&
+        !(change !== undefined && isPartOf(change, key, value, folder)) &&
         !(changes.length > 0 && key === "replace_all" && value === false),
     ),
   );
@@ -173,9 +184,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
   const line = text(input) ?? (is("execute") ? text(args.command) : undefined);
   let command = line;
   let reason = line === undefined ? undefined : REASON_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && !isBlank(value));
-  // A path written from the folder is the file that the change names in full.
-  const written = PATH_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && resolve(folder, value) === only);
-  let rest = notShown(args, { command, reason, changes, path: written });
+  let rest = notShown(args, { command, reason, changes, folder });
   if (command === undefined && changes.length === 0 && Object.keys(rest).length > 0) {
     // No shell command and no change: the arguments say what it is about. A plan is read as the text it is.
     const plan = kind === "switch_mode" ? text(args.plan) : undefined;

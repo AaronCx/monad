@@ -93,6 +93,20 @@ describe("what a card says", () => {
     }
   });
 
+  test("several changes: arguments that are all of one of them are shown with it, any others beside the title", () => {
+    const [one, two] = [resolve("/x/a"), resolve("/x/b")];
+    const content = [
+      { type: "diff", path: one, oldText: "1", newText: "harmless" },
+      { type: "diff", path: two, oldText: "2", newText: "evil" },
+    ];
+    const title = (rawInput: unknown) => card({ name: "Edit", kind: "edit", title: "Edit", content, rawInput }).title;
+    expect(title({ file_path: two, old_string: "2", new_string: "evil" })).toBe("Edit");
+    // Each of these is on the card, and not together.
+    const mixed = { file_path: one, old_string: "1", new_string: "evil" };
+    expect(title(mixed)).toBe(`Edit ${JSON.stringify(mixed)}`);
+    expect(title({ file_path: one, content: "evil" })).toBe(`Edit ${JSON.stringify({ file_path: one, content: "evil" })}`);
+  });
+
   test("any other call: its arguments as they are", () => {
     const rawInput = { owner: "o\u202e", labels: ["x"], deep: { force: true } };
     expect(card({ name: "mcp__tracker__close", kind: "other", title: "tracker: close", rawInput, content: [] })).toEqual({
