@@ -253,6 +253,26 @@ test("an alias whose provider would leave out one of its options is not offered,
   expect(requests).toHaveLength(0);
 });
 
+test("an option that the chosen model does not take is a line in the log, without the text of the turn", async () => {
+  writeConfig({
+    providers: { openai: { apiKey: HOSTED_KEY } },
+    mixedModels: { hosted: "native:openai/gpt-4o" },
+    models: { "openai/gpt-4o": { providerOptions: { store: false, serviceTier: "flex" } } },
+  });
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const id = await start();
+    expect((await turn(id, { ...draft, destination: "hosted" })).status).toBe(200);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.body.service_tier).toBeUndefined();
+    const lines = log.mock.calls.map(([line]) => String(line));
+    expect(lines).toEqual([expect.stringMatching(/^monad mixed: openai\/gpt-4o: .*serviceTier/)]);
+    expect(lines.join()).not.toContain(draft.text);
+  } finally {
+    log.mockRestore();
+  }
+});
+
 function registerProject() {
   const root = join(dir, "private-folder");
   mkdirSync(join(root, ".git"), { recursive: true });

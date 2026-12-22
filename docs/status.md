@@ -84,7 +84,8 @@ lesser ones are fixed there too:
   `fix/mixed-and-recovery` and is refused after it: no native session starts until it is corrected. The error and
   monadd's log name the option.
 - An ordinary session still runs with an option that the SDK of `openai` or `anthropic` leaves out; only the log says
-  so. monad knows the options of gateways by name, so one that it does not know can still bring another model into a
+  so. A mixed destination is refused for a name that its SDK does not know; what the model itself does not take is left
+  out there too, with a line in the log. monad knows the options of gateways by name, so one that it does not know can still bring another model into a
   mixed turn (decision record 0015).
 - The ordinary native loop still repeats a request that failed before any answer, twice, by the SDK's retries: also
   one whose connection dropped after the server had read it (decision record 0011). Mixed turns do not.

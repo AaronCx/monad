@@ -61,7 +61,9 @@ An OpenAI-compatible endpoint gets the options in its request body as they are. 
 `anthropic` providers take the options their SDK knows, by its names (`store`, `inferenceGeo`), and
 leave out any other, such as `inference_geo` or a gateway's `provider`. A model with one that would be
 left out is not offered as a mixed destination, and the reason lists the names that its provider
-takes. The preview does not show the options.
+takes. Only the names at the top are compared. An option with a known name that the chosen model does
+not take is left out by the SDK, and monadd's log says so; a wrong name inside an option is not
+noticed. The preview does not show the options.
 
 Two more kinds are refused. A name that Monad writes into the request itself (`model`, `messages`,
 `input`, `prompt`, `system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`,

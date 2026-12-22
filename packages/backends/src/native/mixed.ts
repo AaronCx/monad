@@ -165,6 +165,12 @@ function buildDestination(
           inTime();
           throw failure(error);
         }
+        // An option that this model does not take is left out by the SDK, which says so only here. The log gets the name
+        // or the SDK's sentence, nothing of the request.
+        for (const warning of result.warnings) {
+          const what = "feature" in warning ? `${warning.type} ${warning.feature}` : warning.message;
+          console.error(`monad mixed: ${spec.provider}/${spec.model}: the provider's SDK warns: ${what}`);
+        }
         cancel.throwIfAborted();
         inTime();
         const { unified } = result.finishReason;
