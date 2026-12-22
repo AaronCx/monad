@@ -29,8 +29,57 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract is merged (PR #68). The computer's side is built on `app/proof-daemon` and not merged yet: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
 | Claude asks before it acts | `fix/claude-asks-first` | built, and not merged by itself: it is in `app/harness-options`. See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side and not merged: see below. The app's side is not in the source tree |
+| Folders for the phone's sessions | `app/folders` | begun: the first two steps are built and not merged: see below. A phone cannot pick a folder yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## The project's instructions in the phone's sessions
+
+Built 2026-12-22 on `app/folders`, from `8540444`. A phone is to start a session in any folder that the person picks,
+inside areas named on the computer. These are the two steps that come before that. Decision records 0007, 0009 and 0014
+have the rules.
+
+### Gates
+
+Measured on the development Mac, one test file at a time, beside other work.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 447 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.10 | 3,473 pass, 17 skip, 0 fail (189 files) |
+| the 8 test files that changed, on Bun 1.3.14 | 213 pass, 2 skip, 0 fail |
+| `make test` in `ios/` | 224 tests pass |
+| 9 mutations of the guards (a copy without the folder's own rules, rules only where trusted, a folder off the list forgotten, a protocol that an alias can name, and so on) | all caught |
+
+`e2e` is left out because it runs on a real login.
+
+### What landed
+
+- monad's own git fetches no missing object where nothing has to be fetched: in the look at the registered folders, for a
+  session's own copy, and in `monad gc`. Measured before: in a clone made with `--filter` that misses an object each of
+  them ran the program that the repository's `.git/config` names for its remote. An unpacked archive can bring both.
+- The project's `CLAUDE.md` and rules reach the model in fix sessions, in the phone's sessions in a registered folder and
+  in monadd's copies of one. Not in a review, a session of a pull request, or any other folder.
+- The project's deny and ask rules hold in every session that a phone started, those of the registered folder's
+  `settings.local.json` in its copies too. The user's own MCP servers stay out of them, as before.
+- The code `project_rules_unreadable` for a phone, and the app's list of the refusals that stay with a message id has it.
+
+### What a user of monad will notice
+
+- A session from the phone follows the project's `CLAUDE.md`, and so does one in the user's own folder in fix mode.
+- One whose project has a settings file that is not valid JSON is refused with a sentence that says so. A session in a
+  copy started before this, without the rules in that file.
+
+### Limits that remain
+
+- The text of a registered folder counts as the person's own. Whoever registers a stranger's repository gives the model
+  that stranger's instructions, also in a fix session, which reads every file of the user's account without a question.
+- A copy has what is committed, so a `CLAUDE.md` that is not committed is missing there.
+- Git before 2.45 does not know the variable that the agent of an untrusted session gets, so a git command that somebody
+  allowed there can still fetch a missing object with the repository's program. monad's checks can on every git.
+- No model of a vendor was asked: the pinned Claude Code ran against a fake server on this computer. Nothing of this has
+  run on Linux or on Windows yet, and the app's line was tested by its engine's tests only.
 
 ## The choice of the harness: the computer's side
 
@@ -158,7 +207,8 @@ What a user of monad will notice:
 - An interactive session in the user's own folder on the computer has the project's `CLAUDE.md` and rules, but not a
   rule with `paths:`, not the `CLAUDE.md` of another folder, and none of them where a link leads them out of the folder.
   It has none of the project's skills, agents, commands, `.mcp.json` servers or settings but the deny and ask rules. Of
-  the user's own MCP servers it has those of the scope `user`, not one that was added for this folder.
+  the user's own MCP servers it has those of the scope `user`, not one that was added for this folder. (Fix sessions and
+  the phone's have the `CLAUDE.md` and rules too by now: see "The project's instructions in the phone's sessions".)
 - `/loop` is refused in every session. Ctrl-C at a question stops the turn and not only the question.
 - The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
   guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
@@ -166,7 +216,8 @@ What a user of monad will notice:
 - The user's Claude Code plugins are off in these sessions, because one can start a language server, a program that
   nothing asks about and that can run code of the repository.
 - A session started from the phone in a registered folder loads the user's settings only, as one in a copy did already:
-  no `CLAUDE.md`, skills or `.mcp.json` of the project's, and no MCP server of the user's.
+  no skills or `.mcp.json` of the project's, and no MCP server of the user's. It had no `CLAUDE.md` either, which has
+  changed since.
 - `monad attach <id> --mode fix` on a review opens the vendor session again, so it is refused while a turn runs.
 - The card of Claude's Monitor tool shows its command as a command. A card names the folder a command starts in, whatever
   an earlier `cd` did, and says so when it may be a git worktree of that folder.
@@ -3268,8 +3319,10 @@ None.
 
 ## Human steps
 
-- Decide whether review and fix sessions should get the project's `CLAUDE.md` or the user's own
-  MCP servers back. Keeping a pull request's hooks and servers out currently costs both.
+- Decide whether the review and the fix session of a pull request should get the project's `CLAUDE.md`,
+  and whether any review or fix session should get the user's own MCP servers back. Keeping a pull
+  request's hooks and servers out currently costs both. Fix sessions in the user's own folders have the
+  `CLAUDE.md` since 2026-12-22.
 - Zed: open the agent panel with `monad` configured as an agent server and send one prompt.
 - **Acceptance on the physical Windows PC.** The brief keeps this human: CI runs the daemon on
   Windows with a fake agent only. Prerequisites: Git for Windows 2.38 or later (with Git Bash;
