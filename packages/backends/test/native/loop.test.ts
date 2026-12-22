@@ -16,6 +16,7 @@ import {
   client,
   errors,
   finish,
+  type Part,
   type Request,
   restart,
   results,
@@ -600,6 +601,23 @@ describe("a model that fails", () => {
     const logged = log.mock.calls.flat();
     log.mockRestore();
     expect(logged).toEqual(["monad native: the API key was refused (HTTP 401, http://127.0.0.1:9/v1)"]);
+  });
+
+  test("a warning of the SDK is in monadd's log without the part of the request that it quotes", async () => {
+    const part = JSON.stringify({ type: "reasoning", text: "", providerOptions: { openai: { reasoningEncryptedContent: "sealed" } } });
+    const warnings = [
+      // As @ai-sdk/openai has it for an empty part of what the model thought.
+      { type: "other", message: `Cannot append empty reasoning part to existing reasoning sequence. Skipping reasoning part: ${part}.` },
+      { type: "unsupported", feature: "topP" },
+    ];
+    const run = await session([[{ type: "stream-start", warnings } as Part, ...say("ok"), finish()]]);
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    await run.prompt("go");
+    const logged = log.mock.calls.flat();
+    log.mockRestore();
+    expect(logged).toEqual([
+      'monad native: warning: [{"type":"other","message":"Cannot append empty reasoning part to existing reasoning sequence. Skipping reasoning part: "},{"type":"unsupported","feature":"topP"}]',
+    ]);
   });
 
   test("silence is an error: before the first output, and in the middle", async () => {

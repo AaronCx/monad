@@ -359,7 +359,7 @@ export class Turn {
         maxRetries: 2,
         maxOutputTokens: settings.maxOutputTokens,
         providerOptions: settings.providerOptions,
-        onWarning: ({ warnings }) => console.error(`monad native: warning: ${JSON.stringify(warnings)}`),
+        onWarning: ({ warnings }) => console.error(`monad native: warning: ${JSON.stringify(warnings, unquoted)}`),
         onError: () => {}, // It is also a part of the stream.
       });
       for await (const part of stream) {
@@ -411,6 +411,9 @@ export class Turn {
     return { ...step, text: text.text, calls };
   }
 }
+
+/** For JSON.stringify: a warning of the SDK can quote a whole part of the request, sealed thinking included. */
+const unquoted = (_: string, value: unknown) => (typeof value === "string" ? value.split("{", 1)[0] : value);
 
 /** Cuts an old tool output to one line, unless that would not make it shorter. */
 function elide(result: TextResult): void {

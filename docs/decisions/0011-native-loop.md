@@ -597,7 +597,8 @@ calibration request, and the checks tools in `monad exec`.
   `providers.json`. Paid runs need a dedicated key with a provider-side limit, rotated after the run;
   local runs need no key.
 - A key that begins with another configured key is only partly redacted. A `providers.json` saved
-  with a byte order mark is refused as invalid JSON. SDK warnings go to stderr at every step.
+  with a byte order mark is refused as invalid JSON. SDK warnings go to stderr at every step, up to the first `{` of
+  each text: one can quote a part of the request, with thinking that OpenAI sealed.
 - No request has gone to a real Anthropic or OpenAI endpoint, or to Ollama; the 600 s silence limit
   rests on reading Ollama's source. A real provider can have a rule that its pages do not name.
 
