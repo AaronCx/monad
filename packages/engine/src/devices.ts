@@ -42,6 +42,10 @@ export const AUDIT_KINDS = [
   "prompt_withdrawn",
   "session_cancelled",
   "session_closed",
+  // Milestone 4: an answer to a question, with the question, its number in the log, the choice and the card's hash;
+  // and one that did nothing, with why.
+  "question_answered",
+  "answer_refused",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 /** What an audit row may say. Never a secret: no token, pairing secret, nonce or digits. */

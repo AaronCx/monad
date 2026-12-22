@@ -95,6 +95,9 @@ export interface TestClient {
   /** Never answer: the request stays open until the connection dies. */
   holdPermissions?: boolean;
   permissionRequests: RequestPermissionRequest[];
+  /** What monadd said of questions that somebody else settled, and the calls of those whose request it cancelled. */
+  settled: Array<Record<string, unknown>>;
+  withdrawn: string[];
 }
 
 /** One connection per client over the HTTP transport, exactly like the CLI. */
@@ -106,7 +109,9 @@ export function connectClient(
   const updates: SessionNotification[] = [];
   const errors: Array<Record<string, unknown>> = [];
   const permissionRequests: RequestPermissionRequest[] = [];
-  const holder: TestClient = { updates, errors, permissionRequests, permissionAnswer } as TestClient;
+  const settled: Array<Record<string, unknown>> = [];
+  const withdrawn: string[] = [];
+  const holder: TestClient = { updates, errors, permissionRequests, settled, withdrawn, permissionAnswer } as TestClient;
   const stream = createHttpStream(`http://127.0.0.1:${port}/acp`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -117,8 +122,12 @@ export function connectClient(
     .onNotification("_monad.sh/error", (params: unknown) => params as Record<string, unknown>, (ctx) => {
       errors.push(ctx.params);
     })
+    .onNotification("_monad.sh/question_settled", (params: unknown) => params as Record<string, unknown>, (ctx) => {
+      settled.push(ctx.params);
+    })
     .onRequest(methods.client.session.requestPermission, (ctx) => {
       permissionRequests.push(ctx.params);
+      ctx.signal.addEventListener("abort", () => withdrawn.push(ctx.params.toolCall.toolCallId));
       if (holder.holdPermissions) {
         return new Promise<RequestPermissionResponse>(() => {});
       }

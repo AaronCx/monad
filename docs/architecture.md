@@ -261,6 +261,16 @@ request is held and goes at once to the next attached client that was not asked 
 once. A cancel, a close or a dropped backend settles every open request as cancelled, also one a
 client is being asked right now; what that client answers later changes nothing.
 
+Beside that routing, every request is a question of its own (decision record 0014, "Questions"). It
+has a key that never comes again, in the request's `_meta["monad.sh/questionKey"]`, in the log and
+toward the clients. The policy lists the open ones, asked or held, and settles one by its key for
+whoever is not a client: a paired phone, today. The first answer wins, wherever it comes from. Every
+client that was asked and did not answer is told by whom it was settled (`_monad.sh/question_settled`)
+and gets ACP's `$/cancel_request`; the CLI takes the question off the screen and says who answered. A
+question ends as cancelled at once when the vendor takes its request back or its process ends. The
+log's `permission_resolved` names the request it resolves (`requestSeq`) and who did: `human` at the
+computer, a device by its name and id, a policy, or `agent` when nobody answered.
+
 monad extensions on top of ACP, all under the `monad.sh` prefix: the `_meta` keys
 `monad.sh/replayCount` (session/load response) and `monad.sh/status` (session/list entries),
 plus the `_monad.sh/error` notification carrying appended error events (for example a failed
@@ -337,10 +347,10 @@ Replay reads the status and its events in one SQLite snapshot.
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open or a device is paired,
-and has eighteen standard routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
+and has twenty standard routes under `/app/v1` (pair, collect the token, a nonce, the machine, the machine
 stream, remove itself, since milestone 3a the sessions, their marks, a session's log in pages or as a
-stream, and the search, and since milestone 3b the registered folders, a start, a message, the queue, cancel and
-close); nothing of the master listener exists on it, and everything else is 404. A request to
+stream, and the search, since milestone 3b the registered folders, a start, a message, the queue, cancel and
+close, and since milestone 4 the open questions and the answer to one); nothing of the master listener exists on it, and everything else is 404. A request to
 switch protocols (Upgrade) or for a tunnel (CONNECT) is cut on both listeners. Every other request
 meets the same filters first (Host exactly the saved address, no browser headers, no Funnel, a Tailscale
 login), then the device token, then a signature where the route declares one. A phone holds a token of
@@ -365,7 +375,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   joined, starting where a turn does), `GET /app/v1/sessions/<id>/events?after=<seq>` (every event after it,
   then live, one `event: live` between the two, as `text/event-stream`), `GET /app/v1/search?q=&limit=`. The
   machine stream says `hello`, then a `session` for each session that is not archived and whenever one
-  changes, `session-gone`, and since milestone 3b a `queue` whenever the queue of a session changes;
+  changes, `session-gone`, since milestone 3b a `queue` whenever the queue of a session changes, and since
+  milestone 4 a `question` for every one that waits and as each is asked, and `question-settled` with who did;
 - what a phone writes (milestone 3b), with the device token: `GET /app/v1/projects` (the registered folders,
   without their paths), `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain
   chat; Claude or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message
@@ -375,7 +386,13 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   message's stored signature flag. The machine stream's queue events still carry only the session id,
   hold flag, message ids and times. A phone writes only where `Projects.writable` permits it at the time
   of each write, in a registered folder, a copy monadd made of one,
-  or a chat's folder (`packages/engine/src/projects.ts`).
+  or a chat's folder (`packages/engine/src/projects.ts`). A cancel too, and ten a minute for one device;
+- the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
+  every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
+  and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a
+  denial), always signed, with that number and no other. monadd compares it with the card of the question that waits
+  (`apps/daemon/src/app/card.ts`) and refuses another one, a choice for good, and a yes to a card that was cut or lacks
+  something, or whose files are somewhere else by now. The words of a denial are the session's next message from that device.
 - With `MONAD_APP_MIXED=1` the machine advertises `mixed-v1`. A paired phone reads
   `GET /app/v1/mixed/destinations`, `GET /app/v1/mixed?before=<id>` and
   `GET /app/v1/mixed/<id>` with an optional `before` or `after` event number. Only sessions
@@ -396,7 +413,7 @@ The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and 
 /v1/app/pairing/<id>`, `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`), `GET /v1/app/devices`,
 `DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and `POST /v1/projects` and `DELETE
 /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), which only the computer calls. The schemas of both are
-in `packages/protocol/src/app.ts` and `app-writing.ts`, with the test vectors for the phone in `app-vectors.json`.
+in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, with the test vectors for the phone in `app-vectors.json`.
 
 The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same

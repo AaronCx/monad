@@ -61,7 +61,8 @@ withholds the message from the agent. Cancellation cannot recall a message alrea
 An agent can ask for permission between turns. If no client is connected, use `monad ls`
 to find the session and `monad attach <id>` to answer. After the last held question,
 the session returns to `idle` unless a turn is still running. Answering a question
-doesn't start a new turn.
+doesn't start a new turn. If the agent takes a question back, or its process ends, the
+question ends with it.
 
 After a daemon crash, check `monad ls` and use `monad attach <id>` to see the interruption.
 On restart, monad returns an abandoned ordinary session to idle and holds its queued
@@ -243,6 +244,7 @@ coding sessions and the mixed-session screen have different capabilities.
 |---|---|
 | Host pairing and [MonadKit](ios/README.md) | Per-device credentials, signed requests, transcript and connection handling |
 | Ordinary session API | List, follow, page, search, rename, pin and archive. Choose an available backend and model at startup, send or queue a message, stop a turn and close a session. The general coding screens are still in development. |
+| Questions API | Read every permission question that waits on this computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. The screen for it is still in development. |
 | Opt-in mixed API and screen | Start a text session, choose the model and role each turn, preview and sign a handoff, follow the transcript, see reported token counts and stop a specific turn. |
 
 To offer mixed sessions to a paired device, start the daemon with `MONAD_APP_MIXED=1` in its
@@ -277,6 +279,11 @@ monad project list
 ```
 
 Use `monad project remove <name or id>` to withdraw write access to that folder.
+
+A phone answers questions only in sessions it may write to, once, and never for good: "always" stays at
+the computer, and so does a yes to a question that is too large to show whole or that leaves out what it
+is about. When a phone answers one that a `monad` window still shows, the window drops it and says who
+answered.
 
 ### Inspect a waiting message
 
@@ -334,14 +341,14 @@ is available in source. The ordinary iPhone screen still needs to display it.
 - **M2** added local checks, review worktrees, `monad review` and opt-in GitHub comments.
 - **R1** brought the native loop, Windows CI, tighter restrictions on tools in untrusted reviews, and a
   scoreboard (below).
-- **R2 and R4** are being built together. The host has pairing and ordinary session read and
-  write APIs. The Swift app includes MonadKit and the opt-in mixed text workflow described above.
+- **R2 and R4** are being built together. The host has pairing, ordinary session read and write APIs, and signed
+  answers to permission questions. The Swift app includes MonadKit and the opt-in mixed text workflow described above.
 
 ### What's next
 
 - Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
-- Build out the ordinary coding-session screens and add support for answering questions, changing
-  models during a session and showing usage on the phone. Wake-on-LAN and notifications are planned.
+- Build out the ordinary coding-session screens, answering questions among them, and add support for
+  changing models during a session and showing usage on the phone. Wake-on-LAN and notifications are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.
 

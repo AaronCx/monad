@@ -1,8 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  MACHINE_STREAM_QUESTION,
+  type MACHINE_STREAM_QUESTION_SETTLED,
   MACHINE_STREAM_QUEUE,
   MACHINE_STREAM_SESSION,
   type MACHINE_STREAM_SESSION_GONE,
+  type Question,
+  type QuestionSettledNews,
   type SessionGone,
   type SessionSummary,
   type StreamHello,
@@ -268,8 +272,14 @@ export class EventStream {
   };
 }
 
-/** What the machine stream is told after its hello: a session that is new or changed, or one that left the list. */
+/**
+ * What the machine stream is told after its hello: a session that is new or changed, or one that left the list; its
+ * queue; a question that waits now, by its key, because each device gets it with a number of its own; or that it
+ * was settled.
+ */
 export type MachineNews =
+  | { name: typeof MACHINE_STREAM_QUESTION; key: string }
+  | { name: typeof MACHINE_STREAM_QUESTION_SETTLED; data: QuestionSettledNews }
   | { name: typeof MACHINE_STREAM_SESSION; data: SessionSummary }
   | { name: typeof MACHINE_STREAM_SESSION_GONE; data: SessionGone }
   | { name: typeof MACHINE_STREAM_QUEUE; data: QueueNews };
@@ -280,6 +290,10 @@ export interface MachineSource {
   snapshot(): SessionSummary[];
   /** The queues that have messages now (milestone 3b), told after the snapshot. */
   queues?(): QueueNews[];
+  /** The keys of the questions that wait for a person now (milestone 4), told after the queues. */
+  questions?(): string[];
+  /** An open question for one device, made as it is sent: it holds a one-time number. Undefined once it is settled. */
+  question?(key: string, deviceId: string): Question | undefined;
   /** Every change from now on; gives how to stop. */
   subscribe(listener: (news: MachineNews) => void): () => void;
 }
@@ -287,7 +301,8 @@ export interface MachineSource {
 /**
  * GET /app/v1/stream: "hello", then a "session" for each session that is not archived (the newest 200), then
  * a "session" whenever one changes and a "session-gone" when one leaves the list, and a comment at every sign
- * of life.
+ * of life. The open questions come after what was there, one by one as the connection has room, because a card can
+ * be large: they never count against the stream's limit, and what comes meanwhile waits behind them.
  */
 export function openMachineStream(
   req: IncomingMessage,
@@ -305,7 +320,36 @@ export function openMachineStream(
   for (const queue of source.queues?.() ?? []) {
     stream.send(frame(MACHINE_STREAM_QUEUE, queue));
   }
-  const stop = source.subscribe((news) => stream.send(frame(news.name, news.data)));
+  const question = (key: string): string | undefined => {
+    const made = source.question?.(key, hello.deviceId);
+    return made && frame(MACHINE_STREAM_QUESTION, made);
+  };
+  const open = source.questions?.() ?? [];
+  if (open.length > 0) {
+    stream.hold();
+  }
+  const stop = source.subscribe((news) => {
+    const text = news.name === MACHINE_STREAM_QUESTION ? question(news.key) : frame(news.name, news.data);
+    if (text !== undefined) {
+      stream.send(text);
+    }
+  });
   stream.onEnd(stop);
+  if (open.length > 0) {
+    const pump = async (): Promise<void> => {
+      for (const key of open) {
+        if (!(await stream.room())) {
+          return;
+        }
+        const text = question(key);
+        if (text !== undefined) {
+          stream.sendAhead(text);
+        }
+      }
+      stream.release();
+    };
+    // Only a store that closes, as monadd stops, gets here.
+    pump().catch(() => stream.end());
+  }
   return stream;
 }

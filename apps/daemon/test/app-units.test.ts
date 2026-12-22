@@ -5,10 +5,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
-import { NONCE_HEADER, SIGNATURE_HEADER } from "@aaroncx/protocol";
+import { NONCE_HEADER, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
-import { FailureLimiter } from "../src/app/limiter.ts";
+import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
 import { verifySignedRequest } from "../src/app/signature.ts";
@@ -110,6 +110,68 @@ describe("NonceBook", () => {
     expect(nonces.spend(a, "d")).toBe(false);
     expect(nonces.spend(b, "e")).toBe(true);
   });
+});
+
+describe("the numbers of questions", () => {
+  const [question, other] = [crypto.randomUUID(), crypto.randomUUID()];
+
+  test("one is bound to its question and its device, both ways, and lives fifteen minutes", () => {
+    const time = clock();
+    const nonces = new NonceBook({ now: time.now });
+    const issue = () => nonces.issue("device-a", question);
+    expect(nonces.spend(issue(), "device-a", question)).toBe(true);
+    expect(nonces.spend(issue(), "device-a", other)).toBe(false);
+    expect(nonces.spend(issue(), "device-b", question)).toBe(false);
+    expect(nonces.spend(issue(), "device-a")).toBe(false);
+    expect(nonces.spend(nonces.issue("device-a"), "device-a", question)).toBe(false);
+    const [early, late] = [issue(), issue()];
+    time.advance(QUESTION_NONCE_TTL_MS - 1);
+    expect(nonces.spend(early, "device-a", question)).toBe(true);
+    time.advance(1);
+    expect(nonces.spend(late, "device-a", question)).toBe(false);
+    expect(nonces.size()).toBe(0);
+  });
+
+  test("a device has a few for each question, apart from its other ones", () => {
+    const nonces = new NonceBook();
+    const mine = Array.from({ length: QUESTION_NONCES_PER_DEVICE + 1 }, () => nonces.issue("d", question));
+    nonces.issue("d", other);
+    nonces.issue("d");
+    nonces.issue("e", question);
+    expect([nonces.size("d"), nonces.size("e")]).toEqual([QUESTION_NONCES_PER_DEVICE + 2, 1]);
+    expect(nonces.spend(mine[0] as string, "d", question)).toBe(false);
+    expect(nonces.spend(mine[1] as string, "d", question)).toBe(true);
+    nonces.forget("d");
+    expect(nonces.size()).toBe(1);
+  });
+
+  test("the answer to a request is kept for the very same request, a while, and for so many", () => {
+    const time = clock();
+    const nonces = new NonceBook({ now: time.now });
+    const reply = { status: 200, body: { accepted: true } };
+    nonces.keepReply("n1", "d", "request", reply);
+    expect(nonces.reply("n1", "d", "request")).toBe(reply);
+    expect([nonces.reply("n1", "d", "another"), nonces.reply("n1", "e", "request"), nonces.reply("n2", "d", "request")]).toEqual([undefined, undefined, undefined]);
+    for (let index = 0; index < 32; index += 1) {
+      nonces.keepReply(`more-${index}`, "d", "request", reply);
+    }
+    expect([nonces.reply("n1", "d", "request"), nonces.reply("more-0", "d", "request")]).toEqual([undefined, reply]);
+    time.advance(QUESTION_NONCE_TTL_MS);
+    expect(nonces.reply("more-31", "d", "request")).toBeUndefined();
+    nonces.keepReply("n3", "d", "request", reply);
+    nonces.forget("d");
+    expect(nonces.reply("n3", "d", "request")).toBeUndefined();
+  });
+});
+
+test("a device may do something only so often within a minute, whatever the others do", () => {
+  const time = clock();
+  const limiter = new DeviceLimiter(2, 60_000, time.now);
+  expect([limiter.take("a"), limiter.take("a"), limiter.take("a"), limiter.take("b")]).toEqual([true, true, false, true]);
+  time.advance(59_999);
+  expect(limiter.take("a")).toBe(false);
+  time.advance(1);
+  expect(limiter.take("a")).toBe(true);
 });
 
 describe("FailureLimiter", () => {
