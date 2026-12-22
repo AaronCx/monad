@@ -445,13 +445,16 @@ public final class ConversationModel: Identifiable {
     }
 
     /// A message leaves the queue also when somebody else takes it back or closes the session, and nothing in the conversation
-    /// says so. One that started comes with the news.
+    /// says so. One that has just started comes with the news.
     private func checkQueued() async {
         let waiting = outbox.filter { $0.state == .queued }
         guard screens > 0, !waiting.isEmpty, let queue = try? await machine.client.queue(in: session, signatures: false) else { return }
         for one in waiting where !queue.prompts.contains(where: { $0.id == one.id }) {
-            guard case .absent = await lookUp(one.id, after: one.after), outbox.contains(one) else { continue }
-            set(.failed("This message does not wait on \(machine.name) any more."), of: one.id)
+            switch await lookUp(one.id, after: one.after) {
+            case .started(let seq): _ = letGo(one.id, startedAt: seq)
+            case .absent where outbox.contains(one): set(.failed("This message does not wait on \(machine.name) any more."), of: one.id)
+            case .back, .absent, .unknown: break
+            }
         }
     }
 
@@ -556,7 +559,10 @@ public final class ConversationModel: Identifiable {
             // It can be in the log already.
             guard receipt.id == one.id else { set(.unsure(Self.unsure), of: one.id); return }
             switch receipt.state {
-            case .queued: set(.queued, of: one.id)
+            case .queued:
+                set(.queued, of: one.id)
+                // It can have left the queue again before this was read, and then the news of that are over.
+                await checkQueued()
             case .started: set(.sent, of: one.id)
             case .withdrawn:
                 restore(one)

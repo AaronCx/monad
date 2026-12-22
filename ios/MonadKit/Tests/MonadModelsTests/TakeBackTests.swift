@@ -788,6 +788,54 @@ private actor BadLine: Transport {
         await screen.app.end()
     }
 
+    /// The conversation did not load when it went out, and much was said since: the news do not bring it.
+    @Test func aMessageThatRanLongAgoIsNotShownAsQueued() async throws {
+        let screen = try await open()
+        do {
+            let talk = screen.talk
+            await screen.line.set([.pages])
+            await talk.open()
+            await send("first", in: talk)
+            await send("second", in: talk)
+            #expect(talk.outbox.last?.state == .queued)
+            await talk.close()
+        }
+        try await goOn(screen)
+        for index in 0..<700 { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
+        await screen.line.set([])
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("nothing waits") { talk.outbox.allSatisfy { $0.state != .queued } }
+        #expect(talk.outbox.allSatisfy { $0.prompt.text != "second" } && talk.problem == nil && talk.draft.isEmpty)
+        #expect(await screen.prompts().prefix(2) == ["first", "second"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// The news of it come while the receipt is still on its way, and nothing else would say it.
+    @Test func aMessageThatWasTakenAwayBeforeItsReceiptIsNotShownAsQueued() async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        await send("first", in: talk)
+        await screen.host.hold("/prompt")
+        let sending = Task { await send("second", in: talk) }
+        try await eventually("the receipt is on its way") { await screen.host.isHolding }
+        let sent = try #require(talk.outbox.last)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Other", key: key), key: key, transport: screen.host))
+        let revision = talk.queueRevision
+        try await other.withdraw(prompt: sent.id, from: screen.session)
+        try await eventually("the news of it") { talk.queueRevision != revision }
+        #expect(talk.outbox.last == sent)
+        await screen.host.letGo()
+        await sending.value
+        #expect(talk.outbox.last == .init(prompt: sent.prompt, state: .failed("This message does not wait on Studio any more."), after: sent.after))
+        await talk.close()
+        await screen.app.end()
+    }
+
     /// Without an answer nobody knows, so nothing is said.
     @Test(arguments: [BadLine.Gap.queue, .pages]) private func aMessageStaysQueuedWhenTheComputerDoesNotSay(gap: BadLine.Gap) async throws {
         let screen = try await open()
