@@ -826,6 +826,8 @@ actor Between: Transport {
         #expect(machine.reach == .online)
 
         await app.becomeInactive()
+        // One that had just begun is cancelled, and a real connection does not send it any more. Here it is still counted.
+        try await Task.sleep(for: .milliseconds(50))
         let before = await between.count("GET /machine")
         try await Task.sleep(for: .milliseconds(150))
         #expect(await between.count("GET /machine") == before)
