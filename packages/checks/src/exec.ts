@@ -151,7 +151,7 @@ function envValue(name: string): string | undefined {
   return Object.entries(process.env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
 }
 
-function realPath(path: string): string | undefined {
+export function realPath(path: string): string | undefined {
   try {
     return realpathSync.native(path);
   } catch {

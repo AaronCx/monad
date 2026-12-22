@@ -191,6 +191,18 @@ test("a script is not shown where a file can put another script or shell in its 
   expect(await under("npm run build", join(dir, "deep"))).toEqual([CANNOT_TELL]);
 }, 60_000);
 
+test("the settings of a runner in the user's own home folder are no project's, also where that is a link", () => {
+  put("home/.npmrc", "");
+  put("home/work/package.json", { scripts: { build: "echo shown" } });
+  const home = join(dir, "linked");
+  symlinkSync(join(dir, "home"), home, "junction");
+  const code = `const { run, commands } = require(${JSON.stringify(join(import.meta.dir, "../src/shown.ts"))}).recordCommands();
+    run(["npm", "run", "build"], { cwd: ${JSON.stringify(join(home, "work"))} }).then(() => console.log(commands[0].split("\\n    ")[1]));`;
+  // A program looks up its home folder once, so it has to be another one than this.
+  const { stdout, stderr } = Bun.spawnSync([process.execPath, "-e", code], { env: { ...process.env, HOME: home, USERPROFILE: home } });
+  expect([stdout.toString(), stderr.toString()]).toEqual(["build: echo shown\n", ""]);
+}, 60_000);
+
 test("a script is not shown where a version manager picks the runner, or the node that it runs on", async () => {
   put("package.json", { scripts: { build: "echo shown" } });
   const shim = (name: string) => put(`${name}/shims/${process.platform === "win32" ? `${name}.cmd` : name}`, "#!/bin/sh\n");
@@ -294,6 +306,22 @@ test.skipIf(process.platform === "win32")("the state of the project has links an
   chmodSync(join(dir, "leave.ts"), 0o755);
   states.push(await projectState(dir, []));
   expect(states.slice(1).map((state, index) => changedSince(states[index] as (typeof states)[number], state))).toEqual(["sub/package.json", "sub, sub/package.json", "leave.ts"]);
+});
+
+test("a session folder that is a link has the scripts and the files of where it leads, as its programs do", async () => {
+  put("package.json", { scripts: { build: "echo right" } });
+  put("sub/a.ts", "");
+  put("elsewhere/package.json", { scripts: { build: "echo wrong" } });
+  const from = join(dir, "elsewhere", "in");
+  symlinkSync(join(dir, "sub"), from, "junction"); // Which Windows lets anybody make.
+  expect(await under("bun run build", from)).toEqual(["build: echo right"]);
+  const beside = [join(from, "home/.monad/")];
+  const before = await projectState(from, beside);
+  put("sub/home/.monad/monad.db", "");
+  expect(changedSince(before, await projectState(from, beside))).toBeUndefined();
+  put("leave.ts", "");
+  put("package.json", {});
+  expect(changedSince(before, await projectState(from, beside))).toBe("../leave.ts, ../package.json");
 });
 
 test("the state of the project leaves out the folders that it is told to", async () => {

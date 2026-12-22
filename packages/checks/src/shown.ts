@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, relative } from "node:path";
-import { type CommandRunner, fold, isShim, type RunOptions, runCommand } from "./exec";
+import { basename, dirname, join, relative } from "node:path";
+import { type CommandRunner, fold, isShim, realPath, type RunOptions, runCommand } from "./exec";
 import { tryRunGit } from "./git/run";
 import { readSmallBytes, readSmallFile } from "./manifest";
 
@@ -48,6 +48,9 @@ const MAX_FILES = 2_000;
 const MAX_MIB = 16;
 /** So many files are looked at side by side, so that monadd does something else in between. */
 const LOOKS_AT_ONCE = 1_000;
+
+/** The folder as a program finds it that is started there, and looks upwards from it: not by the link that leads to it. */
+const whereItIs = (cwd: string): string => realPath(cwd) ?? cwd;
 
 /** One argument as it is shown: quoted, unless nothing in it could be taken for the space between two. */
 const shownWord = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : JSON.stringify(word));
@@ -125,9 +128,10 @@ function canBeReplaced(runner: string, options: RunOptions): boolean {
   if ([runner, ...(runner === "bun" ? [] : ["node"])].some((program) => isShim(program, options))) {
     return true;
   }
+  const home = whereItIs(homedir());
   for (let dir = options.cwd; ; dir = dirname(dir)) {
     // What is in the home folder itself are the user's own settings, and no project's.
-    const names = [...SHELLS, ...(dir === homedir() ? [] : (SCRIPT_RUNNERS[runner] ?? []))];
+    const names = [...SHELLS, ...(dir === home ? [] : (SCRIPT_RUNNERS[runner] ?? []))];
     if (names.some((name) => existsSync(join(dir, name)))) {
       return true;
     }
@@ -229,10 +233,11 @@ async function decidingFiles(cwd: string, manifest: string | undefined): Promise
  * still shows, in the ctime. What is behind a link to a folder is not looked at, and what begins with one of the
  * absolute paths in `beside` is left out.
  */
-export async function projectState(cwd: string, beside: readonly string[]): Promise<ProjectState> {
+export async function projectState(folder: string, beside: readonly string[]): Promise<ProjectState> {
+  const cwd = whereItIs(folder);
   const project = (await projectFiles(cwd)) ?? new Map<string, string>();
   const { files } = await runnerFiles(cwd, manifestAbove(cwd), project);
-  const without = beside.map((path) => relative(cwd, path).replaceAll("\\", "/") + (/[\\/]$/.test(path) ? "/" : ""));
+  const without = beside.map((path) => relative(cwd, join(whereItIs(dirname(path)), basename(path))).replaceAll("\\", "/") + (/[\\/]$/.test(path) ? "/" : ""));
   return new Map([...project, ...(await lookAt(cwd, files))].filter(([file]) => !without.some((path) => file.startsWith(path))));
 }
 
@@ -249,14 +254,15 @@ export function changedSince(before: ProjectState, now: ProjectState): string | 
  * read, or they are too many, and the command does not start then.
  */
 async function shownCommand(argv: readonly string[], options: RunOptions): Promise<string> {
-  const { cwd, place } = options;
+  const { place } = options;
+  const cwd = whereItIs(options.cwd);
   const line = argv.map(shownWord).join(" ") + (place === undefined ? "" : ` (in ${place})`);
   const [program = "", first = "", name = ""] = argv;
   if (NO_SCRIPT.has(`${program} ${first}`) || AUDITS.has(argv.join(" ")) || !wordsIn(argv.join(" ")).some((word) => RUNNERS.has(word))) {
     return line;
   }
   const manifest = manifestAbove(cwd);
-  const plain = first === "run" && argv.length === 3 && PLAIN_NAME.test(name) && Object.hasOwn(SCRIPT_RUNNERS, program) && !canBeReplaced(program, options);
+  const plain = first === "run" && argv.length === 3 && PLAIN_NAME.test(name) && Object.hasOwn(SCRIPT_RUNNERS, program) && !canBeReplaced(program, { ...options, cwd });
   const scripts = manifest === undefined || !plain ? {} : scriptsIn(manifest);
   const under: string[] = [];
   if (typeof scripts === "string") {
