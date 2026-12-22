@@ -84,8 +84,8 @@ git executes code too, and takes part of it from the directory it runs in: hooks
 checkout (git 2.54 on), a `core.fsmonitor` command, the config of a directory built like a bare
 repository. The git commands monad runs for itself (fetching, `worktree add`, the fix branch, the
 diffs the checks read) therefore run no hook and no fsmonitor, the user's own included, and refuse
-such a directory, in every session. The vendor of an untrusted session gets the same settings in its environment, because it runs read-only git such as
-`git status` without asking monad; a commit a human approves in such a session runs no hook either.
+such a directory, in every session. The vendor of an untrusted session gets the same settings in its environment, because in a review it runs
+read-only git such as `git status` without asking monad; a commit a human approves in such a session runs no hook either.
 git has no switch for all config-defined hooks, so monad turns each off by the name it reads from
 the config at that moment: for the vendor, when it starts.
 
@@ -112,7 +112,7 @@ user's repository: the pull request's tree written outside its worktree with no 
 session's vendor is therefore started without those three tools, so it has no subagents and no
 workflows. A shell startup file of the user's that sets `GIT_CONFIG_COUNT`,
 `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL` changes the settings for every command the vendor's shell
-runs; that is the user's own code, like the user's own Claude Code hooks, and it is not covered.
+runs; that is the user's own code, and it is not covered.
 
 The vendor of a trusted session gets none of these settings. Its worktree already runs code with no human (the install, the
 checks, `bun run test`), so there code the agent or the pull request wrote can also run through
@@ -140,10 +140,15 @@ alone, so reading it buys running that session's own checks and nothing else. De
 monad also decides how the vendor session is opened. Every session gets Remote Control off, the
 vendor's auto mode off and `bypassPermissions` removed, and monad sets the vendor mode (`plan`
 for review, `default` for fix and interactive) before any prompt reaches the vendor; a session
-whose mode cannot be set does not start. Only a plain interactive session in the user's own
-directory (trusted, no pull request) lets the vendor load that directory's own settings, hooks
-and `.mcp.json`. Every other session loads the user's settings only, so a pull request cannot
-bring hooks or MCP servers into its own review. monadd runs one adapter version, the pinned one,
+whose mode cannot be set does not start. In interactive and fix sessions the vendor asks monad before
+every command, file change and foreign tool: ask rules, the user's sandbox setting and
+`disableAllHooks` go with the session in the settings tier above the user's and the project's, so
+no allow rule, hook or plugin of theirs answers in monad's place. A review keeps the vendor's own
+idea of what only reads, because its policy refuses every command that asks. Only a plain
+interactive session in the user's own directory (trusted, no pull request) that the computer started
+lets the vendor load that directory's own settings and `.mcp.json`. Every other session loads the
+user's settings only, so a pull request cannot bring hooks or MCP servers into its own review, and
+a session from the phone starts no program of the project's. monadd runs one adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
 

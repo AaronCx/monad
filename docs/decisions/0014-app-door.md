@@ -1785,7 +1785,11 @@ its phone. What is left open is under "What it does not solve" there.
   cancels use up the minute. Nothing is allowed by it, the computer answers as always, and `monad device revoke` ends
   it.
 - **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
-  there would be: the vendor loads the folder's own settings, hooks and `.mcp.json`. A copy and a chat are untrusted.
+  there would be. But since 2026-12-22 the vendor loads the user's settings only there, as in a copy and a chat, which
+  are untrusted: the folder's `.mcp.json` would start programs that nobody sees on a phone, and its `env` can put
+  another program behind the name of a command on a card. Which session a phone started is what `app_starts` says, so
+  this holds for older ones too, from their next start on. The cost: no `CLAUDE.md`, rules, skills, agents or commands
+  of the project's in these sessions, and no MCP server but monad's own, the user's included (decision record 0009).
   A phone with a token can send messages to such interactive sessions, which then run only what needs no question
   (D4).
 - **A token reads everything** (milestone 3a). A paired phone, or whoever holds its token, reads every session

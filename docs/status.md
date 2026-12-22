@@ -1,6 +1,6 @@
 # monad status
 
-Updated 2026-12-21: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
+Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
 every open question and answer it. The phone's general screens, the one for questions among them, are being built. The
 R1 brief and the app's brief are the plans; this file is where the work stands: what landed, the numbers, open
@@ -22,6 +22,23 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | done on the computer's side, reviewed twice and checked twice more, its findings fixed: see below. Its screen comes with 6b, and so does showing which waiting messages have a signature on record (PR #61) |
 | 5, 7 to 10 | | not started |
+
+## Claude asks before it acts (2026-12-22)
+
+Branch `fix/claude-asks-first`, from `21c6401`. Measured before it: in an interactive and a fix session Claude Code ran
+`ls`, `git status` and `echo` with no question, and an allow rule, the sandbox setting or a hook in the user's or the
+project's settings let it do the rest. Now no command, change of a file or foreign tool runs there before monad was
+asked. Decision record 0007, "Interactive and fix sessions ask first", has the settings, the tools and what is left open.
+
+What a user of monad will notice:
+
+- More questions than before: one for each `ls`, each `git status` and each helper agent, also at the phone.
+- The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A slash
+  command or skill with shell text in it ends with a message.
+- A session started from the phone in a registered folder loads the user's settings only, as one in a copy did already:
+  no `CLAUDE.md`, skills or `.mcp.json` of the project's, and no MCP server of the user's.
+- `monad attach <id> --mode fix` on a review opens the vendor session again, so it is refused while a turn runs.
+- The card of Claude's Monitor tool shows its command as a command.
 
 ## Milestone 4: questions from anywhere
 
@@ -3020,8 +3037,7 @@ None.
   #   expect "trust: untrusted (--no-trust)", a review report, then "mode: fix (worktree ...)",
   #   after which monad's fix prompt sets the agent to work on the review's findings.
   #   expect: an edit inside the worktree lands with no question; every command the agent asks
-  #   to run (git add, bun run test alike) shows a permission question. A command the vendor
-  #   counts as read-only (git status, echo) may run without one: that is baseline finding 6.
+  #   to run (git add, git status, bun run test alike) shows a permission question.
   #   If it asks none, type: Add one comment line at the top of README.md, then run git add README.md
   #   Answer at least one question, then press Ctrl+C at the empty prompt to leave.
   Test-Path .claude\worktrees      # expect False: the vendor's worktree tools are off
@@ -3088,7 +3104,8 @@ None.
 - Decide whether to run `monad review` once against an open fork PR on a public repository, to see
   it resolve untrusted on its own. It spends usage on a stranger's code and has never been done.
 - Decide whether shell commands the vendor runs without asking (finding 6) should be confined, for
-  example by sandboxing the vendor process, or accepted as a documented limit. Unit 1 measured
+  example by sandboxing the vendor process, or accepted as a documented limit. Since 2026-12-22 this
+  is about reviews only: in interactive and fix sessions every command asks. Unit 1 measured
   it in plan mode as well and wrote it into decision record 0009. Unit 2 took the pull request's
   code out of the git among them in untrusted sessions; the commands themselves still run
   unasked.

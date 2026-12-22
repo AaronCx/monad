@@ -158,6 +158,9 @@ These add to the Decision above; they are RULEs unless marked otherwise.
      the start mode and the list.
    - `settingSources: ["user"]` and `strictMcpConfig: true`, unless vendorMayLoadProjectConfig
      allows the project config. Decision 0009.
+   - Since 2026-12-22, in every mode but review: `settings.permissions.ask`,
+     `settings.sandbox.autoAllowBashIfSandboxed: false` and `settings.disableAllHooks: true`. See
+     "Interactive and fix sessions ask first" below.
 3. When the vendor leaves the mode monad set. acp-client.ts, handleUpdate: once a set_mode has
    succeeded, a current_mode_update outside monad's own set_mode that names a mode
    vendorModeAllowed refuses (anything but VENDOR_MODE_FOR, or `plan` in an interactive session)
@@ -177,9 +180,9 @@ These add to the Decision above; they are RULEs unless marked otherwise.
    through the factory (session/load, then set_mode). A report still disallowed when monad's own
    set_mode returns is answered after that event, under the same bound.
 4. When a mode switch needs other session options. claude.ts, `needsReopenFor`: it compares
-   vendorSessionMeta for the new mode with the options the session opened with, and only a
-   trusted session without a pull request moving between interactive and review or fix
-   differs. SessionManager.setMode then stops that backend and starts a new one through the
+   vendorSessionMeta for the new mode with the options the session opened with. They differ for
+   every switch to or from a review (since 2026-12-22), and for a trusted session without a pull
+   request that a computer started moving between interactive and fix. SessionManager.setMode then stops that backend and starts a new one through the
    factory (a new adapter process, session/load with the new options, then set_mode) while
    holding the prompt lock, so it is refused while a turn runs. Every other switch is a set_mode
    in place, and AcpClientBackend refuses an in-place switch that would need a reopen. A reopen
@@ -284,6 +287,8 @@ RULE policy.ts, decisionKind and lessTrusted:
 
 ### Read-only shell commands the vendor runs without asking
 
+(Since 2026-12-22 only in a review; see "Interactive and fix sessions ask first" below.)
+
 MEASURED: in `default` mode `echo hi` ran with no permission request (probe S4b,
 s4b-default-mode.jsonl:50), while `touch shell-probe.txt && ls -la shell-probe.txt` and `touch`
 alone asked (probe S4c). In `auto` everything ran unasked (probe S4a). In `plan` mode a compound
@@ -326,3 +331,69 @@ The MCP result changed: in plan mode a monad-checks call now raises a permission
 only `allow-once` and `reject` (MEASURED, probe S6b, s6b-plan-mcp.jsonl:39). The review policy
 allows it with allow-once when isMonadChecksTool recognizes it (decision 0006); the call then
 ran and the turn ended `end_turn`.
+
+## Interactive and fix sessions ask first (2026-12-22)
+
+The rule: in an interactive and a fix session no command, no change of a file and no foreign tool
+runs before monad was asked. monad's policy or a person can then still say yes at once.
+
+MEASURED on adapter 0.117.1 (Claude Code 2.1.341) with a fake model on loopback, before this
+change: `ls`, `git status` and `echo` ran unasked; an allow rule of the user's let `touch`, Write,
+Monitor (which runs a shell command) and MCP tools run; the user's own sandbox setting let every
+command run; a PermissionRequest hook of the user's or the project's said yes while monad's
+question was still open, and the question was taken back; a module of an installed plugin said yes
+before there was a question; EnterWorktree made a worktree in the user's checkout.
+
+RULE packages/backends/src/claude.ts, vendorSessionMeta: three settings go with every such
+session, in the settings tier above the files of the user and the project.
+
+- `permissions.ask` with VENDOR_ASKS. An ask rule wins over every allow rule and over what the
+  vendor takes for reading. There is no exception for commands that only look.
+- `sandbox.autoAllowBashIfSandboxed: false`, without which the sandbox goes past the ask rules.
+- `disableAllHooks: true`, which stops hooks from every file and from plugins, and the plugins'
+  modules. The adapter's own callbacks are not hooks of a file, and still report plan mode and a
+  changed model.
+
+Besides the tools that run a command or change a file, VENDOR_ASKS has those that were MEASURED to
+act unasked by another way: Agent, because an agent's own file can ask for a worktree in the user's
+checkout, where no rule about the call sees it; Workflow, whose agents can have one too;
+ExitWorktree, which removes one; CronCreate and CronDelete, which write
+`.claude/scheduled_tasks.json`; SendMessage, because another session of the user's that has an allow
+rule ran a command on being told to; and ReadMcpResourceTool, which `mcp__*` does not cover.
+
+monad-checks keeps working in all three modes: `mcp__*` makes its tools ask, and the policy allows
+them by itself (isMonadChecksTool), with no person asked. MEASURED through SessionManager.
+
+What it costs:
+
+- More questions than before, one for each `ls` and each helper agent.
+- The user's own hooks do not run in these sessions, and `/goal`, which needs them, is refused.
+- Shell text in a slash command or a skill (`` !`...` ``) does not run: the vendor has no question for
+  it, and ends the command with a message.
+- A switch between review and fix opens the vendor session again (point 4 above), so it is refused
+  while a turn runs.
+
+A review has none of the three. Its policy refuses every command that asks, so it would lose
+`git diff` and `git log`.
+
+packages/backends/test/vendor-asks.test.ts measures each of these on the pinned vendor, beside the
+same turn without the setting, and answers late: a test that answers at once cannot see something
+that answers in monad's place. It also says of every tool the vendor offers why it asks or why it
+need not, so a new tool in a later version fails it.
+
+Residuals:
+
+- Settings an administrator manages stand above monad's. Hooks and modules from there still run, and
+  can say yes. READ in the vendor's documentation, not measured.
+- WebFetch and WebSearch are not on the list. They ask unless the user has an allow rule for them.
+- Tools that need a login at claude.ai (Artifact, RemoteTrigger and others) were never offered to the
+  fake model, so nothing about them is measured.
+- In a session that the computer started in the user's own folder, the project's `env` can put
+  another program behind the name in a question, and its `.mcp.json` servers start with the session.
+- In a trusted fix session the policy allows an Agent call by itself, because the vendor gives it the
+  kind `think`; the worktree such an agent can get is then made with a decision on record and no
+  person asked. An untrusted session has no Agent tool.
+- Not measured on Windows, and PowerShell nowhere.
+
+Revisit when a new adapter is pinned, or when the owner wants a short list of commands that need no
+question.

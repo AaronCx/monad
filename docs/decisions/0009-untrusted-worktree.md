@@ -407,7 +407,8 @@ wrong on 0.70.0 already.
 ### The rule monad now applies
 
 RULE packages/backends/src/claude.ts. vendorMayLoadProjectConfig(session) is true only for mode
-interactive, trust "trusted" and no pull request. vendorSessionMeta adds
+interactive, trust "trusted" and no pull request, and since 2026-12-22 only when no phone started
+the session (decision 0014). vendorSessionMeta adds
 `settingSources: ["user"]` and `strictMcpConfig: true` to `_meta.claudeCode.options` for every
 other session: review and fix sessions whatever their trust, any session carrying a pull
 request, and any session whose trust is not "trusted" (a record written before the trust field
@@ -450,9 +451,12 @@ The cost, for every session that gets these options:
   rule in `.claude/settings.json` had not applied without the options either). Nothing else in
   those files was measured, and the adapter's own SettingsManager still reads both (see the
   residuals below).
-- The project's CLAUDE.md memory files are not loaded. READ only, not measured: the Agent SDK's
+- The project's CLAUDE.md memory files are not loaded. READ: the Agent SDK's
   documentation of `settingSources` says it "must include 'project' to load CLAUDE.md files"
-  (sdk.d.ts in @anthropic-ai/claude-agent-sdk 0.3.341).
+  (sdk.d.ts in @anthropic-ai/claude-agent-sdk 0.3.341). MEASURED 2026-12-22, by what the model was
+  sent: `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules` and the project's skills,
+  agents and commands were in it without these options and not with them; the user's own
+  `~/.claude/CLAUDE.md` and skills stayed.
 - strictMcpConfig also keeps out the user's own MCP servers and plugin MCP tools, not only the
   project's. MEASURED, probe S9f: the deferred tool count fell to 20, from 327 to 329 in runs
   without it, and the user servers' prompts left the command list while user skills stayed. READ:
@@ -460,6 +464,8 @@ The cost, for every session that gets these options:
   naming the project `.mcp.json`, user settings, plugins and agent frontmatter.
 - The user tier still applies, by design: the user's own hooks and allow rules keep working
   (REPORTED, Unit 1 verify; facts.md notes the user's Stop hook ran after the probe's turns).
+  Since 2026-12-22 only in a review: in an interactive and a fix session no hook runs and no allow
+  rule takes a question away (decision 0007).
 
 ### Default trust for a session created without a trust level
 
@@ -545,7 +551,9 @@ reads back untrusted, does not make the user's own repository untrusted.
   decision. So the rule that every command goes to a human once `package.json` has been edited
   covers only the commands the vendor asks about. Confining the rest is a design decision, since
   the classification is the vendor's. (R1 Unit 2: still so. In an untrusted session the git among
-  them now runs no code from the worktree, see What git may run below.)
+  them now runs no code from the worktree, see What git may run below. Since 2026-12-22 closed for
+  fix and interactive sessions, where these commands ask as well, and as it was for a review;
+  decision 0007.)
 - Requests of unknown kind in fix mode go to a human, who may approve them. RULE policy.ts,
   decideFixPermission: a request with no kind, or one whose vendor name claims leave its kind
   unknown, is forwarded, never answered above what its own kind gets; with nobody attached it is

@@ -58,6 +58,25 @@ Before each message in an ordinary Claude session, monad restores your chosen mo
 effort if the agent changed them. If monad receives a cancellation during that step, it
 withholds the message from the agent. Cancellation cannot recall a message already sent.
 
+In an interactive or fix session Claude asks monad before every command, `ls` and `git status`
+included, before every change of a file, before it starts a helper agent, and before every call of
+an MCP server's tool. In an interactive session the question goes to you; in fix mode monad
+answers what its policy allows, and you the rest. Nothing in your own Claude Code settings
+changes that, and monad has no switch for it:
+
+- An allow rule of yours, or an "always allow", answers nothing here.
+- Your Claude Code hooks do not run in these sessions, and `/goal`, which needs them, is off.
+- A slash command or skill with shell text in it (`` !`...` ``) stops with a message instead of
+  running it.
+
+A review does not ask you. monad refuses its commands there, but Claude Code runs the ones it takes
+for reading without a word to monad.
+
+A session you start in your own folder on the computer loads the project's Claude Code
+configuration, so its `.mcp.json` servers start and its `env` applies. One you start from the
+phone loads your user settings only: it works without the project's `CLAUDE.md` and skills, and
+without MCP servers, your own included.
+
 An agent can ask for permission between turns. If no client is connected, use `monad ls`
 to find the session and `monad attach <id>` to answer. After the last held question,
 the session returns to `idle` unless a turn is still running. Answering a question
