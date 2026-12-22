@@ -22,7 +22,7 @@ const SESSION_ID = "0193f0c0-0000-7000-8000-00000000a71e";
 const tool = (name: string) => NATIVE_TOOLS.get(name) as NativeTool<any>;
 const selected = (optionId: string): RequestPermissionResponse => ({ outcome: { outcome: "selected", optionId } });
 
-type Answer = (params: RequestPermissionRequest) => Promise<RequestPermissionResponse>;
+type Answer = (params: RequestPermissionRequest, signal?: AbortSignal) => Promise<RequestPermissionResponse>;
 
 /** An outlet whose updates and requests are recorded, in one list in the order they were made. */
 function record(answer: Answer = async () => selected("allow-once"), keys: string[] = [SECRET]) {
@@ -35,9 +35,9 @@ function record(answer: Answer = async () => selected("allow-once"), keys: strin
         expect(sessionId).toBe(SESSION_ID);
         log.push(update);
       },
-      requestPermission: (params) => {
+      requestPermission: (params, signal) => {
         log.push({ asked: params });
-        return answer(params);
+        return answer(params, signal);
       },
     },
     secrets,
@@ -212,6 +212,22 @@ describe("calls that do not run", () => {
     expect(existsSync(join(cwd, "a.txt"))).toBe(false);
   });
 
+  test("the turn ends while the question is open: whoever is asked hears that nobody waits any more", async () => {
+    const { ctx } = makeSession();
+    let asked: AbortSignal | undefined;
+    const { outlet } = record((_params, signal) => {
+      asked = signal;
+      return new Promise(() => {});
+    });
+    const turn = new AbortController();
+    const call = outlet.call(tool("write_file"), { path: "a.txt", content: "x" }, ctx, turn.signal);
+    await Bun.sleep(5);
+    expect(asked?.aborted).toBe(false);
+    turn.abort("cancelled");
+    expect(asked?.aborted).toBe(true);
+    expect((await call).text).toBe(TURN_ENDED);
+  });
+
   test("an answer that arrives with the end of the turn does not run the call", async () => {
     const { ctx, cwd } = makeSession();
     const turn = new AbortController();
@@ -225,6 +241,35 @@ describe("calls that do not run", () => {
     const { outlet: late, asked } = record();
     expect((await late.call(tool("write_file"), args, ctx, turn.signal)).text).toBe(TURN_ENDED);
     expect(asked()).toBe(0);
+  });
+
+  test("the session's own folder leads elsewhere by the time a file or a command is approved", async () => {
+    for (const [name, args] of [["write_file", { path: "a.txt", content: "x" }], ["shell", { command: "echo x > a.txt" }]] as const) {
+      const { ctx, cwd, outside } = makeSession();
+      const { outlet } = record(async () => {
+        renameSync(cwd, `${cwd}-moved`);
+        symlinkSync(outside, cwd, "junction");
+        return selected("allow-once");
+      });
+      const outcome = await outlet.call(tool(name), args, ctx, NEVER);
+      expect([name, outcome.ok]).toEqual([name, false]);
+      expect(outcome.text).toContain("changed while it waited for permission");
+      expect(existsSync(join(outside, "a.txt"))).toBe(false);
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("a folder that containment cannot place is told apart by what it is on the disk", async () => {
+    const { ctx: made, cwd, outside } = makeSession();
+    const odd = join(cwd, "back\\slash");
+    mkdirSync(odd);
+    const { outlet } = record(async () => {
+      renameSync(odd, `${odd}-moved`);
+      symlinkSync(outside, odd);
+      return selected("allow-once");
+    });
+    const outcome = await outlet.call(tool("shell"), { command: "echo x > a.txt" }, { ...made, cwd: odd }, NEVER);
+    expect(outcome.ok).toBe(false);
+    expect(existsSync(join(outside, "a.txt"))).toBe(false);
   });
 
   test("a path that leads elsewhere by the time it is approved", async () => {

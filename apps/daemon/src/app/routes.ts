@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
 import {
+  type AnswerReceipt,
+  AnswerSchema,
   APP_CAPABILITIES,
   type AppErrorCode,
   AppUpdateSessionRequestSchema,
@@ -18,6 +20,7 @@ import {
   PairRequestSchema,
   PairTokenRequestSchema,
   PromptIdSchema,
+  QuestionKeySchema,
   type QueueQuery,
   QueueQuerySchema,
   type SearchQuery,
@@ -28,11 +31,12 @@ import {
   sha256Hex,
   WRITE_BODY_LIMIT_BYTES,
 } from "@aaroncx/protocol";
-import { sendError, sendJson } from "./http.ts";
-import type { NonceBook } from "./nonces.ts";
+import { errorBody, sendError, sendJson } from "./http.ts";
+import type { KeptReply, NonceBook } from "./nonces.ts";
 import type { PairingBook } from "./pairing.ts";
+import type { AppQuestions } from "./questions.ts";
 import type { AppSessions } from "./sessions.ts";
-import type { AppWriting, Outcome } from "./writing.ts";
+import { type AppWriting, no, type Outcome } from "./writing.ts";
 
 /**
  * Who may call a route, and whether the dispatcher checks a signature before the handler runs:
@@ -45,8 +49,17 @@ import type { AppWriting, Outcome } from "./writing.ts";
  *   `signatureWhen` says so for the request: a message to a session that is in fix mode at that moment (D4).
  *   Without the signature's headers it is refused with its own code, "signature_required", so the phone can
  *   sign and send it again.
+ * - "device+signature-on-question": a device token, and a signature by the device's key whose number came with the
+ *   question that `questionOf` names, and with no other question and for nothing else (milestone 4). The same signed
+ *   request again gets the answer it got.
  */
-export type RouteAuth = "pairing" | "pairing+signature" | "device" | "device+signature" | "device+signature-in-fix";
+export type RouteAuth =
+  | "pairing"
+  | "pairing+signature"
+  | "device"
+  | "device+signature"
+  | "device+signature-in-fix"
+  | "device+signature-on-question";
 
 /** The kinds of streams a device holds, each with a cap of its own. */
 export type StreamKind = "machine" | "log";
@@ -66,6 +79,7 @@ export interface AppServices {
   nonces: NonceBook;
   sessions: AppSessions;
   writing: AppWriting;
+  questions: AppQuestions;
   /** How many streams of a kind a device holds now. */
   streamCount(deviceId: string, kind: StreamKind): number;
   openMachineStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string): void;
@@ -89,12 +103,14 @@ export interface RouteContext {
   query: unknown;
   /** Whether the dispatcher verified a signature of this request (a route of a signed kind, or one whose signature was due). */
   signed: boolean;
+  /** For "device+signature-on-question": keeps what this request is answered, for the same one again. The first counts. */
+  keepReply?: (reply: KeptReply) => void;
   /** Refuses as a failed authentication: counted, and 429 once there were too many. */
   refuseAuth(code: AppErrorCode): void;
 }
 
 /** The kinds of path parameters: one segment each, of one character class, never decoded. */
-export type ParamKind = "session-id" | "prompt-id";
+export type ParamKind = "session-id" | "prompt-id" | "question-key";
 
 /** The part of a zod schema the dispatcher uses; the daemon does not depend on zod itself. */
 export interface Schema<T> {
@@ -121,6 +137,11 @@ export interface AppRoute {
    * arrived, right before the handler, which then runs in the same step.
    */
   signatureWhen?: (params: Record<string, string>, services: AppServices) => boolean;
+  /**
+   * For "device+signature-on-question": the key of the question this request answers, asked in the same step as the
+   * signature's check and the handler; undefined when no such question waits, or was settled lately: 410.
+   */
+  questionOf?: (params: Record<string, string>, services: AppServices) => string | undefined;
   /** A body larger than the listener's 64 KiB that this route takes (a message's text). */
   bodyLimitBytes?: number;
   /** May be async: the dispatcher awaits it, so a failure later is still answered 500 and logged without its text. */
@@ -132,6 +153,7 @@ const PARAM_SHAPES: Record<ParamKind, (segment: string) => boolean> = {
   "session-id": (segment) => /^[0-9A-Fa-f-]{36}$/.test(segment) && SessionIdSchema.safeParse(segment).success,
   // A message's id: the characters of PromptIdSchema only, which a path carries as they are.
   "prompt-id": (segment) => PromptIdSchema.safeParse(segment).success,
+  "question-key": (segment) => QuestionKeySchema.safeParse(segment).success,
 };
 
 /**
@@ -199,8 +221,8 @@ export function readQuery(raw: string): Record<string, string> | undefined {
   return query;
 }
 
-/** A JSON body of the right type and shape, or an answer already sent. */
-export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
+/** A JSON body of the right type and shape; undefined for any other. */
+function readJson<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
   const type = ctx.req.headers["content-type"] ?? "";
   let json: unknown;
   try {
@@ -209,11 +231,16 @@ export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefine
     json = undefined;
   }
   const parsed = schema.safeParse(json);
-  if (!parsed.success || parsed.data === undefined) {
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** A JSON body of the right type and shape, or an answer already sent. */
+export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
+  const body = readJson(ctx, schema);
+  if (body === undefined) {
     sendError(ctx.res, "invalid_request");
-    return undefined;
   }
-  return parsed.data;
+  return body;
 }
 
 function device(ctx: RouteContext): DeviceRecord {
@@ -493,6 +520,37 @@ export const APP_ROUTES: readonly AppRoute[] = [
       if (parseBody(ctx, EmptyBodySchema)) {
         answer(ctx, await ctx.services.writing.close(device(ctx), param(ctx, "id")));
       }
+    },
+  },
+  // Milestone 4: questions from anywhere.
+  {
+    method: "GET",
+    path: "/app/v1/permissions",
+    auth: "device",
+    handle(ctx) {
+      sendJson(ctx.res, 200, ctx.services.questions.list(device(ctx).id));
+    },
+  },
+  {
+    method: "POST",
+    path: "/app/v1/sessions/:id/permissions/:key",
+    params: { id: "session-id", key: "question-key" },
+    auth: "device+signature-on-question",
+    questionOf: ({ id, key }, services) => (id !== undefined && key !== undefined && services.questions.isKnown(id, key) ? key : undefined),
+    // A denial can carry a message.
+    bodyLimitBytes: WRITE_BODY_LIMIT_BYTES,
+    handle(ctx) {
+      const { questions } = ctx.services;
+      const [from, id, key] = [device(ctx), param(ctx, "id"), param(ctx, "key")];
+      const body = readJson(ctx, AnswerSchema);
+      if (!body) {
+        questions.refused(from, id, key, "invalid_request");
+      }
+      const outcome = body ? questions.answer(from, id, key, body) : no<AnswerReceipt>("invalid_request");
+      // Kept with its number for the same request again, a refusal too; the dispatcher keeps a failure.
+      const reply: KeptReply = outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code);
+      ctx.keepReply?.(reply);
+      sendJson(ctx.res, reply.status, reply.body);
     },
   },
 ];

@@ -1,5 +1,6 @@
 import type { FileSink, Subprocess } from "bun";
 import {
+  type AnyMessage,
   client,
   type ClientConnection,
   type InitializeResponse,
@@ -21,7 +22,93 @@ import {
   SessionOptionError,
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
-import type { SessionId, SessionMode } from "@aaroncx/protocol";
+import { type SessionId, type SessionMode, UNREAD_META_KEY } from "@aaroncx/protocol";
+
+/** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
+const SENT_META_KEY = "monad.sh/sent";
+
+type Json = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const isThere = (value: unknown): boolean => value !== undefined && value !== null;
+const amount = (value: unknown): number => (Array.isArray(value) ? value.length : isThere(value) ? 1 : 0);
+
+/** Names of fields that a card can show: a few, and not a long one whole. */
+function named(fields: string[]): string {
+  const names = [...new Set(fields)].map((name) => (name.length > 64 ? `${name.slice(0, 64)}...` : name));
+  const more = names.length - 8;
+  return `${names.length === 1 ? "field" : "fields"} ${names.slice(0, 8).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+/** The names of the fields that something was sent with, at any depth, and that are not in what the SDK made of it. */
+function lostFields(sent: unknown, read: unknown): string[] {
+  // What the SDK leaves as it is, the arguments above all, is the very same value, so this never goes deep into one.
+  if (sent === read) {
+    return [];
+  }
+  if (Array.isArray(sent) && Array.isArray(read)) {
+    return sent.flatMap((each, index) => lostFields(each, read[index]));
+  }
+  if (!isRecord(sent) || !isRecord(read)) {
+    return [];
+  }
+  return Object.keys(sent).flatMap((key) => {
+    if (!isThere(sent[key])) {
+      return [];
+    }
+    return Object.hasOwn(read, key) && read[key] !== undefined ? lostFields(sent[key], read[key]) : [key];
+  });
+}
+
+/** The parts of a tool call that the SDK knows and leaves out where it cannot read them, and what to call them. */
+const CALL_PARTS = { kind: "its kind", title: "its title", name: "its name", _meta: "its _meta" };
+
+/** What a permission request was sent with and the SDK did not take over, in words. */
+function unreadOf(sent: Json, read: Json): string[] {
+  const [{ content, locations, ...call }, got] = [sent.toolCall, read.toolCall] as [Json, Json];
+  const [parts, places] = [amount(content) - amount(got.content), amount(locations) - amount(got.locations)];
+  const lost = lostFields(call, got);
+  const others = lost.filter((name) => !Object.hasOwn(CALL_PARTS, name));
+  const { toolCall: _call, options, _meta, ...own } = sent;
+  const beside: Array<[fields: string[], owner: string]> = [
+    // Entry by entry where all are there; where one is not, that is said already.
+    [parts > 0 ? [] : lostFields(content, got.content), "its content"],
+    [places > 0 ? [] : lostFields(locations, got.locations), "its places"],
+    [lostFields(options, read.options), "its choices"],
+    [[...lostFields(own, read), ...(isThere(_meta) && !isRecord(_meta) ? ["_meta"] : [])], "the request"],
+  ];
+  return [
+    ...(parts > 0 ? [`${parts} ${parts === 1 ? "part" : "parts"} of its content`] : []),
+    ...(places > 0 ? [`${places} of its places`] : []),
+    ...Object.entries(CALL_PARTS).flatMap(([name, words]) => (lost.includes(name) ? [words] : [])),
+    ...(others.length > 0 ? [`its ${named(others)}`] : []),
+    ...beside.flatMap(([fields, owner]) => (fields.length > 0 ? [`the ${named(fields)} of ${owner}`] : [])),
+  ];
+}
+
+/**
+ * The SDK leaves out an entry or a field that it cannot read or does not know, one of a later adapter say, without a
+ * word, and whoever decides about the call would take the rest for all of it. So a permission request keeps what was
+ * sent beside what the SDK reads (this), and what is not there any more is said afterwards (withUnread).
+ */
+function withSent(message: AnyMessage): AnyMessage {
+  const { method, params } = message as { method?: unknown; params?: unknown };
+  if (method !== methods.client.session.requestPermission || !isRecord(params) || !isRecord(params.toolCall)) {
+    return message;
+  }
+  const { _meta } = params;
+  return { ...message, params: { ...params, _meta: { ...(isRecord(_meta) ? _meta : {}), [SENT_META_KEY]: params } } } as AnyMessage;
+}
+
+/** The request as the vendor sent it, and beside it what of it was left out (UNREAD_META_KEY), if anything was. */
+function withUnread(params: RequestPermissionRequest): RequestPermissionRequest {
+  const { [SENT_META_KEY]: sent, [UNREAD_META_KEY]: _theirs, ..._meta } = params._meta ?? {};
+  const unread = isRecord(sent) ? unreadOf(sent, params) : [];
+  return { ...params, _meta: unread.length === 0 ? _meta : { ..._meta, [UNREAD_META_KEY]: unread.join(", ") } };
+}
 
 /**
  * The vendor session mode each monad mode layers on (decision 0007): review
@@ -171,6 +258,8 @@ export class AcpClientBackend implements SessionBackend {
   private restoring = false;
   /** Set by the first close(); settles once the vendor process has exited. */
   private closing?: Promise<void>;
+  /** Aborts once the vendor process has exited. */
+  private readonly exited = new AbortController();
   /**
    * Mode ids the vendor offered in its last session/new or session/load
    * response (`modes.availableModes`), undefined when it offered none.
@@ -198,6 +287,10 @@ export class AcpClientBackend implements SessionBackend {
   ) {
     this.options = options;
     this.proc = proc;
+    proc.exited.then(
+      () => this.exited.abort(),
+      () => this.exited.abort(),
+    );
   }
 
   /** Spawns the vendor agent, connects, and runs initialize. */
@@ -214,13 +307,15 @@ export class AcpClientBackend implements SessionBackend {
       windowsHide: true,
     });
     const backend = new AcpClientBackend(options, proc);
-    const stream = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
+    const { writable, readable } = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
+    const noting = new TransformStream<AnyMessage, AnyMessage>({ transform: (message, out) => out.enqueue(withSent(message)) });
+    const stream = { writable, readable: readable.pipeThrough(noting) };
     backend.connection = client({ name: "monad-daemon" })
       .onNotification(methods.client.session.update, (ctx) => {
         backend.handleUpdate(ctx.params);
       })
       .onRequest(methods.client.session.requestPermission, (ctx) =>
-        backend.handlePermission(ctx.params),
+        backend.handlePermission(ctx.params, ctx.signal),
       )
       .connect(stream);
     options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
@@ -518,13 +613,18 @@ export class AcpClientBackend implements SessionBackend {
     }
   }
 
+  /**
+   * `signal` aborts when the vendor takes the request back (`$/cancel_request`) or its connection ends. The end of
+   * its process counts too: a program it started can hold the vendor's stdout open after it.
+   */
   private handlePermission(
     params: RequestPermissionRequest,
+    signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
-    return this.options.hooks.requestPermission({
-      ...params,
-      sessionId: this.options.monadSessionId,
-    });
+    return this.options.hooks.requestPermission(
+      { ...withUnread(params), sessionId: this.options.monadSessionId },
+      AbortSignal.any([signal, this.exited.signal]),
+    );
   }
 
   private requireVendorSessionId(): string {

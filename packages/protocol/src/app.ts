@@ -39,6 +39,8 @@ export const APP_CAPABILITIES = [
   "projects-v1",
   // The optional signature flag on a queue GET.
   "queue-signatures-v1",
+  // Milestone 4: the open questions, a signed answer to one, and both on the machine stream.
+  "questions-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
@@ -71,6 +73,14 @@ export const APP_ERROR_CODES = [
   "effort_unavailable",
   "mode_refused",
   "start_failed",
+  // Milestone 4, questions.
+  "question_gone",
+  "nonce_refused",
+  "card_changed",
+  "choice_unknown",
+  "always_refused",
+  "needs_computer",
+  "too_many_cancels",
   "mixed_busy",
   "mixed_unavailable",
   "mixed_provider_failed",

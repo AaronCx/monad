@@ -141,7 +141,7 @@ function raw(port: number, text: string, waitMs = 3000): Promise<{ text: string;
 }
 
 describe("what exists on the app listener", () => {
-  test("exactly eighteen routes, each with the authentication it declares", () => {
+  test("exactly twenty routes, each with the authentication it declares", () => {
     expect(APP_ROUTES.map(({ method, path, auth }) => `${method} ${path} ${auth}`)).toEqual([
       "POST /app/v1/pair pairing",
       "POST /app/v1/pair/token pairing+signature",
@@ -161,6 +161,8 @@ describe("what exists on the app listener", () => {
       "DELETE /app/v1/sessions/:id/queue/:promptId device",
       "POST /app/v1/sessions/:id/cancel device",
       "POST /app/v1/sessions/:id/close device",
+      "GET /app/v1/permissions device",
+      "POST /app/v1/sessions/:id/permissions/:key device+signature-on-question",
     ]);
   });
 

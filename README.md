@@ -62,7 +62,8 @@ withholds the message from the agent. Cancellation cannot recall a message alrea
 An agent can ask for permission between turns. If no client is connected, use `monad ls`
 to find the session and `monad attach <id>` to answer. After the last held question,
 the session returns to `idle` unless a turn is still running. Answering a question
-doesn't start a new turn.
+doesn't start a new turn. If the agent takes a question back, or its process ends, the
+question ends with it.
 
 After a daemon crash, check `monad ls` and use `monad attach <id>` to see the interruption.
 On restart, monad returns an abandoned ordinary session to idle and holds its queued
@@ -243,6 +244,7 @@ It connects to paired computers over HTTPS inside your Tailscale network.
 | Where to start | What this source tree supports |
 |---|---|
 | **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer and a project or **No project**. Check the model, backend and permissions before **Start**. Send or queue messages and stop the current turn. |
+| **Questions** | Read every permission question that waits on a paired computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. Both halves are here and have their own tests; a phone and a computer have not answered one together yet. |
 | **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
 In an ordinary conversation, tap the session ring, then
@@ -296,6 +298,11 @@ monad project list
 ```
 
 Use `monad project remove <name or id>` to withdraw write access to that folder.
+
+A phone answers questions only in sessions it may write to, once, and never for good: "always" stays at
+the computer, and so does a yes to a question that is too large to show whole or that leaves out what it
+is about. When a phone answers one that a `monad` window still shows, the window drops it and says who
+answered.
 
 ### Inspect a waiting message
 
@@ -358,15 +365,16 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 - **M2** added local checks, review worktrees, `monad review` and opt-in GitHub comments.
 - **R1** brought the native loop, Windows CI, tighter restrictions on tools in untrusted reviews, and a
   scoreboard (below).
-- **R2 and R4** are being built together. The host has pairing and ordinary session read and
-  write APIs. The Swift app combines MonadKit, ordinary coding screens and opt-in mixed text sessions.
+- **R2 and R4** are being built together. The host has pairing, ordinary session read and write APIs, and signed
+  answers to permission questions. The Swift app combines MonadKit, ordinary coding screens and opt-in mixed text
+  sessions.
 
 ### What's next
 
 - Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
-- Connect answers to permission questions, model changes during a session, file changes and usage on the
-  phone to the host. Verify the app on a physical phone before distribution. Wake-on-LAN and notifications
-  are planned.
+- Try answers to permission questions between a phone and a computer, and verify the app on a physical phone
+  before distribution. Changing models during a session, file changes and usage on the phone need support on the
+  host. Wake-on-LAN and notifications are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.
 

@@ -49,3 +49,34 @@ export const MonadErrorNotificationSchema = z.looseObject({
   message: z.string(),
 });
 export type MonadErrorNotification = z.infer<typeof MonadErrorNotificationSchema>;
+
+/**
+ * _meta key of a permission request's params, in the log and on the request monadd sends its clients: the
+ * question's key (QuestionKeySchema), unique across restarts (decision record 0014, milestone 4).
+ */
+export const QUESTION_KEY_META_KEY = "monad.sh/questionKey";
+
+/**
+ * _meta key of a permission request's params, beside the question's key: what of the request monad could not read and
+ * left out, in words ("1 part of its content, its kind, its field cwd"). Absent when nothing was.
+ */
+export const UNREAD_META_KEY = "monad.sh/unread";
+
+/**
+ * Extension notification to a client that was asked a permission question which someone else settled: another
+ * client, a paired phone, a cancel, or the agent that took it back. The request itself is then cancelled the way
+ * ACP has it (`$/cancel_request`), which is all that a client which does not know this method gets.
+ */
+export const QUESTION_SETTLED_METHOD = "_monad.sh/question_settled";
+
+export const QuestionSettledNotificationSchema = z.looseObject({
+  sessionId: z.string(),
+  questionKey: z.string(),
+  /** "computer", a device's name, or null when nobody answered. */
+  by: z.string().nullable(),
+  /** The option that was chosen; absent when none was. */
+  optionId: z.string().optional(),
+  /** Why nobody chose one, in words. */
+  message: z.string().optional(),
+});
+export type QuestionSettledNotification = z.infer<typeof QuestionSettledNotificationSchema>;

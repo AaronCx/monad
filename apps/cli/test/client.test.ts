@@ -7,7 +7,8 @@ import {
   claudeAgentSearchRoots,
   resolveClaudeAgentBin,
 } from "@aaroncx/backends";
-import { RequestError } from "@agentclientprotocol/sdk";
+import { RequestError, type RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import { QUESTION_KEY_META_KEY } from "@aaroncx/protocol";
 import { claudeAgentBinHint, commandForEntry, describePromptError, InteractiveSession } from "../src/client.ts";
 import type { Renderer } from "../src/render.ts";
 
@@ -50,6 +51,98 @@ test("a permission question shows no control character of what it asks about", a
     "permission requested: ls\\u{1b}[1A\n    rm x",
     "  [1] Yes\\u{d} (allow_once)",
   ]);
+});
+
+describe("a question that somebody else settles", () => {
+  const CANCELLED = { outcome: { outcome: "cancelled" as const } };
+  const question = (key: string): RequestPermissionRequest => ({
+    sessionId: "s",
+    toolCall: { toolCallId: key, title: `rm ${key}` },
+    options: [
+      { optionId: "y", name: "Yes", kind: "allow_once" },
+      { optionId: "n", name: "No\r", kind: "reject_once" },
+    ],
+    _meta: { [QUESTION_KEY_META_KEY]: key },
+  });
+
+  /** An InteractiveSession on a terminal that is not there: what it prints, and keys pressed on it. */
+  function onTerminal() {
+    const lines: string[] = [];
+    const renderer = { line: (text: string) => lines.push(text), ensureLine: () => {}, dim: (text: string) => text } as unknown as Renderer;
+    const { stdin } = process;
+    const before = Object.getOwnPropertyDescriptors({ isTTY: stdin.isTTY, setRawMode: stdin.setRawMode });
+    Object.assign(stdin, { isTTY: true, setRawMode: () => stdin });
+    return {
+      lines,
+      session: new InteractiveSession(renderer),
+      press: (key: string) => stdin.emit("data", Buffer.from(key)),
+      listeners: () => stdin.listenerCount("data"),
+      restore: () => {
+        Object.assign(stdin, { isTTY: before.isTTY?.value, setRawMode: before.setRawMode?.value });
+        stdin.pause();
+      },
+    };
+  }
+
+  test("goes off the screen and says by whom; a key that was meant for it does not answer the next one", async () => {
+    const { lines, session, press, listeners, restore } = onTerminal();
+    const listening = listeners();
+    try {
+      const first = session.ask(question("a"));
+      const second = session.ask(question("b"));
+      const third = session.ask(question("c"));
+      await Bun.sleep(5);
+      // One that is still behind another is never shown.
+      session.settled({ sessionId: "s", questionKey: "b", by: "Pocket", optionId: "y" });
+      session.settled({ sessionId: "s", questionKey: "a", by: "Poc\u001bket", optionId: "n" });
+      expect(await Promise.all([first, second])).toEqual([CANCELLED, CANCELLED]);
+      await Bun.sleep(5);
+      expect(lines.filter((line) => !line.startsWith("  ["))).toEqual([
+        "permission requested: rm a (2 more waiting)",
+        "answered by Poc\\u{1b}ket: No\\u{d}",
+        "permission requested: rm c",
+      ]);
+      press("1");
+      await Bun.sleep(720);
+      press("2");
+      expect(await third).toEqual({ outcome: { outcome: "selected", optionId: "n" } });
+      // It was answered here, and somebody was faster.
+      session.settled({ sessionId: "s", questionKey: "c", by: "computer", optionId: "y" });
+      expect(lines.at(-1)).toBe("your answer came too late, it was answered in another window on this computer: Yes");
+      expect(listeners()).toBe(listening);
+    } finally {
+      restore();
+    }
+  });
+
+  test("goes when the agent withdraws the request, and when nobody answered it", async () => {
+    const { lines, session, restore } = onTerminal();
+    try {
+      const withdrawn = new AbortController();
+      const plain = session.ask({ ...question("a"), _meta: null }, withdrawn.signal);
+      await Bun.sleep(5);
+      withdrawn.abort();
+      expect(await plain).toEqual(CANCELLED);
+      expect(lines.at(-1)).toBe("no longer asked");
+      const named = session.ask(question("b"), withdrawn.signal);
+      await Bun.sleep(5);
+      session.settled({ sessionId: "s", questionKey: "b", by: null, message: "the agent took the question back" });
+      expect(await named).toEqual(CANCELLED);
+      expect(lines.at(-1)).toBe("no longer asked: the agent took the question back");
+      const cancelled = session.ask(question("c"));
+      await Bun.sleep(5);
+      session.settled({ sessionId: "s", questionKey: "c", by: "Pocket", message: "cancelled" });
+      expect(await cancelled).toEqual(CANCELLED);
+      expect(lines.at(-1)).toBe("cancelled by Pocket");
+      const stopped = session.ask(question("d"));
+      await Bun.sleep(5);
+      session.settled({ sessionId: "s", questionKey: "d", by: "computer", message: "cancelled" });
+      expect(await stopped).toEqual(CANCELLED);
+      expect(lines.at(-1)).toBe("cancelled on this computer");
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe("claudeAgentBinHint", () => {

@@ -1,7 +1,7 @@
 // @aaroncx/engine: sessions, event log, policy, auth, transport adapter.
 export * from "./app-config.ts";
 export * from "./auth.ts";
-export { containmentOf, isPathInside, resolvePhysicalPath } from "./containment.ts";
+export { containmentOf, isPathInside, pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
 export * from "./indexer.ts";
 export * from "./devices.ts";
 export * from "./http-guard.ts";

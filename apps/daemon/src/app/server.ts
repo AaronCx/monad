@@ -3,10 +3,11 @@ import { cutProtocolSwitches, type DeviceRecord, singleHeader } from "@aaroncx/e
 import { type AppConfig, type AppErrorCode, NONCE_HEADER, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
-import { announcesBody, BodyError, readBody, refuseAndClose, sendError } from "./http.ts";
+import { announcesBody, BodyError, errorBody, readBody, refuseAndClose, sendError, sendJson } from "./http.ts";
 import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
+import type { KeptReply } from "./nonces.ts";
 import { type AppRoute, type AppServices, matchRoute, readQuery } from "./routes.ts";
-import { type Signer, verifySignedRequest } from "./signature.ts";
+import { type Signer, verifySignedAnswer, verifySignedRequest } from "./signature.ts";
 
 export const APP_BODY_LIMIT_BYTES = 64 * 1024;
 export const APP_REQUEST_TIMEOUT_MS = 10_000;
@@ -195,22 +196,61 @@ export function createAppServer(options: AppServerOptions): AppServer {
         return;
       }
     }
-    if (device) {
-      services.devices.touch(device.id);
+    let keepReply: ((reply: KeptReply) => void) | undefined;
+    if (route.auth === "device+signature-on-question") {
+      const { id = "", key = "" } = matched?.params ?? {};
+      const refuseAnswer = (code: AppErrorCode) => {
+        if (device) {
+          services.questions.refused(device, id, key, code);
+        }
+        sendError(res, code);
+      };
+      const question = device && route.questionOf?.(matched?.params ?? {}, services);
+      if (!device || question === undefined) {
+        refuseAnswer("question_gone");
+        return;
+      }
+      const signed = { method: req.method ?? "", target, rawHeaders: req.rawHeaders, body };
+      const verdict = verifySignedAnswer(signed, { machineId, subjectId: device.id, publicKey: device.publicKey }, services.nonces, question);
+      if ("refused" in verdict) {
+        refuseAnswer(verdict.refused);
+        return;
+      }
+      if ("again" in verdict) {
+        sendJson(res, verdict.again.status, verdict.again.body);
+        return;
+      }
+      let kept = false;
+      keepReply = (reply) => {
+        if (!kept) {
+          kept = true;
+          verdict.keep(reply);
+        }
+      };
     }
-    await route.handle({
-      req,
-      res,
-      body,
-      login: screened.login,
-      device,
-      machineId,
-      services,
-      params: matched?.params ?? {},
-      query: parsedQuery.data ?? {},
-      signed: signatureDue,
-      refuseAuth: (code) => refuseAuth(refuse, code),
-    });
+    try {
+      if (device) {
+        services.devices.touch(device.id);
+      }
+      await route.handle({
+        req,
+        res,
+        body,
+        login: screened.login,
+        device,
+        machineId,
+        services,
+        params: matched?.params ?? {},
+        query: parsedQuery.data ?? {},
+        signed: signatureDue || keepReply !== undefined,
+        keepReply,
+        refuseAuth: (code) => refuseAuth(refuse, code),
+      });
+    } catch (error) {
+      // Its number is spent, so the same request again must find this answer, whatever failed since.
+      keepReply?.(errorBody("internal"));
+      throw error;
+    }
   }
 
   const server = createServer((req, res) => {

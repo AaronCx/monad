@@ -10,12 +10,15 @@ import { SessionIdSchema, TimestampSchema } from "./session.ts";
  * - update: the ACP session/update notification params, verbatim. This
  *   includes non-message kinds such as available_commands_update and
  *   usage_update; the log must never assume message or tool updates only.
- * - permission_requested: the ACP session/request_permission params, verbatim
+ * - permission_requested: the ACP session/request_permission params, verbatim,
+ *   with the question's key added as _meta["monad.sh/questionKey"], and
+ *   what the SDK could not read of it, if anything, as _meta["monad.sh/unread"]
  * - permission_resolved: the ACP session/request_permission response
- *   (outcome) plus resolution metadata: by ("human" or "policy:review" or
- *   "policy:fix"), optionId, toolCallId, and an optional message explaining
- *   a policy rejection. M1 events carried the bare response; readers must
- *   treat the metadata as optional.
+ *   (outcome) plus resolution metadata (PermissionResolutionMetaSchema): by,
+ *   optionId, toolCallId, requestSeq, deviceId, and an optional message
+ *   explaining a policy rejection or a question that nobody answered. M1
+ *   events carried the bare response; readers must treat the metadata as
+ *   optional.
  * - worktree_ready: review playbook step 1 (WorktreeReadyPayload)
  * - checks: review playbook step 2, the full CheckRunResults
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
@@ -55,12 +58,15 @@ export const EventRecordSchema = z.object({
 export type EventRecord = z.infer<typeof EventRecordSchema>;
 
 /**
- * Who resolved a permission request. Policies stamp policy:interactive,
- * policy:review or
- * policy:fix; anything a human answered (including forwarded fix-mode
- * executes) is stamped human. policy:sandbox is the allow-everything policy
+ * Who resolved a permission request, besides a paired device (deviceLabel).
+ * Policies stamp policy:interactive, policy:review or
+ * policy:fix; anything a human at the computer answered (including forwarded
+ * fix-mode executes) is stamped human, and so is a cancel there.
+ * policy:sandbox is the allow-everything policy
  * of `monad exec` in a disposable container, never of a daemon session. A
- * policy never picks allow_always or reject_always; only a human can.
+ * policy never picks allow_always or reject_always; only a human can, at the
+ * computer. "agent" is a question that nobody answered: the agent took it back,
+ * or its process ended, also as monadd stopped.
  */
 export const PermissionResolvedBySchema = z.enum([
   "human",
@@ -68,8 +74,21 @@ export const PermissionResolvedBySchema = z.enum([
   "policy:review",
   "policy:fix",
   "policy:sandbox",
+  "agent",
 ]);
 export type PermissionResolvedBy = z.infer<typeof PermissionResolvedBySchema>;
+
+/** What `by` says for anyone but a device, and "this" and "computer" of AnswerReceipt. */
+const RESERVED_BY = new Set(["human", "computer", "this", "agent"]);
+
+/**
+ * How a paired device is named where a question says who answered it: by its name, which the phone chose. A name
+ * that means someone else there ("computer", "policy:fix", in any case) is quoted, so no phone passes for one.
+ */
+export function deviceLabel(name: string): string {
+  const folded = name.toLowerCase();
+  return RESERVED_BY.has(folded) || folded.startsWith("policy:") ? `phone "${name}"` : name;
+}
 
 /**
  * Metadata merged into the permission_resolved event payload beside the ACP
@@ -77,10 +96,15 @@ export type PermissionResolvedBy = z.infer<typeof PermissionResolvedBySchema>;
  * have no optionId; some requests carry no toolCall).
  */
 export const PermissionResolutionMetaSchema = z.object({
-  by: PermissionResolvedBySchema,
+  /** PermissionResolvedBySchema, or the device that answered or cancelled (deviceLabel). */
+  by: z.string(),
   optionId: z.string().optional(),
   toolCallId: z.string().optional(),
-  /** Human-readable reason for a policy rejection, for the transcript. */
+  /** The seq of the permission_requested this resolves: two requests can name one tool call. */
+  requestSeq: z.number().int().positive().optional(),
+  /** Set when a paired device answered or cancelled (decision record 0014): its id, which no name can imitate. */
+  deviceId: z.string().optional(),
+  /** Human-readable reason for a policy rejection, or why nobody answered, for the transcript. */
   message: z.string().optional(),
 });
 export type PermissionResolutionMeta = z.infer<typeof PermissionResolutionMetaSchema>;

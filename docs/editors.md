@@ -35,6 +35,8 @@ Notes:
 - The daemon replays history through `session/load`. The replay count rides the response
   `_meta["monad.sh/replayCount"]`; editors that ignore `_meta` still render the replayed
   updates correctly, they just cannot draw a replay divider.
+- A permission question that somebody else answered, in another client or on a paired phone, is cancelled in the
+  editor with ACP's `$/cancel_request`. A `_monad.sh/question_settled` extension notification says who answered.
 - monad's error events reach editors as `_monad.sh/error` extension notifications. SDK-based
   clients silently drop unknown notifications, so editors that do not know monad are safe.
 

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -22,6 +23,7 @@ import {
   PROMPT_DEVICE_META_KEY,
   PROMPT_ID_META_KEY,
   parseBackendId,
+  QUESTION_KEY_META_KEY,
   QUEUE_MAX,
 } from "@aaroncx/protocol";
 import {
@@ -31,13 +33,17 @@ import {
   resolvePhysicalPath,
 } from "./containment.ts";
 import {
+  type Answerer,
+  type AnswerResult,
   editedExecAllowlistInputs,
   execAllowlistFromManifest,
   fixExecAllowlist,
   ModeAwarePermissionPolicy,
+  type OpenQuestion,
   type PermissionClient,
   type PermissionPolicy,
   type PermissionPolicyHooks,
+  type SettledQuestion,
 } from "./policy.ts";
 import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type SessionRun, type SessionStore } from "./store.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
@@ -98,6 +104,11 @@ export interface SubmittedPrompt {
    * fix mode, and a message that waits unsigned never starts while its session is in fix mode.
    */
   signed?: boolean;
+  /**
+   * The words of a person who just denied a question of the running turn: what they want instead. An agent may end
+   * the turn over the denial, and then this goes on, where a queue would wait for a person after such a turn.
+   */
+  withDenial?: boolean;
 }
 
 /**
@@ -131,6 +142,9 @@ export interface SessionClient extends PermissionClient {
 export type SessionChange =
   | { sessionId: SessionId; kind: "event"; event: EventRecord }
   | { sessionId: SessionId; kind: "status" | "mode" | "title" | "marks" | "questions" | "queue" };
+
+/** What happened to a question (SessionManager.observeQuestions): it waits for a person now, or it is settled. */
+export type QuestionChange = { asked: OpenQuestion } | { settled: SettledQuestion };
 
 /**
  * A reader of one session's log that is never a client (SessionManager.watch):
@@ -203,8 +217,11 @@ export interface SetSessionModeOptions {
 export interface BackendHooks {
   /** Store a session/update notification verbatim and fan it out. */
   onUpdate(params: SessionNotification): void;
-  /** Route an agent-side session/request_permission through the policy. */
-  requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse>;
+  /**
+   * Route an agent-side session/request_permission through the policy. `signal` aborts when nobody waits for the
+   * answer any more: the agent took the request back, or its process ended. The question is then settled at once.
+   */
+  requestPermission(params: RequestPermissionRequest, signal?: AbortSignal): Promise<RequestPermissionResponse>;
   /** Record the vendor adapter's own session id for restore-on-restart. */
   setAgentSessionId(agentSessionId: string): void;
   /**
@@ -320,6 +337,11 @@ interface LiveSession {
   cancelled?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
+  /**
+   * The messages in which a person who denied questions of the running turn said what to do instead: while one of them
+   * waits, the queue goes on, also when a denial ended the turn.
+   */
+  wordsWithDenials?: string[];
 }
 
 export interface SessionManagerOptions {
@@ -470,6 +492,8 @@ export class SessionManager {
   private readonly watchers = new Map<SessionId, Set<(event: EventRecord) => void>>();
   /** Observers of every session (observe). */
   private readonly observers = new Set<(change: SessionChange) => void>();
+  /** Observers of every question (observeQuestions). */
+  private readonly questionObservers = new Set<(change: QuestionChange) => void>();
   /** Events appended and not yet handed out, and whether a call hands them out now (appendAndPublish). */
   private readonly toPublish: EventRecord[] = [];
   private publishing = false;
@@ -486,8 +510,12 @@ export class SessionManager {
     this.pid = options.pid ?? process.pid;
     this.processAlive = options.processAlive ?? processRuns;
     const hooks: PermissionPolicyHooks = {
-      persistRequested: (id, params) => {
-        this.appendAndPublish(id, "permission_requested", params);
+      persistRequested: (id, params, logged) => {
+        const event = this.appendAndPublish(id, "permission_requested", params);
+        if (logged) {
+          logged.seq = event.seq;
+          logged.askedAt = event.ts;
+        }
       },
       persistResolved: (id, response, meta) => {
         this.appendAndPublish(id, "permission_resolved", { ...response, ...meta });
@@ -509,6 +537,8 @@ export class SessionManager {
         const others = [...(live?.subscribers ?? [])].filter((client) => !asked.has(client));
         return others.find((client) => client === live?.lastActive) ?? others.at(-1);
       },
+      asked: (question) => this.questionChanged({ asked: question }),
+      settled: (settled) => this.questionChanged({ settled }),
     };
     const createPolicy =
       options.createPolicy ??
@@ -836,6 +866,41 @@ export class SessionManager {
     return this.policy.openCount?.(id) ?? 0;
   }
 
+  /** Every question that waits for a person, of every session, oldest first (decision record 0014, milestone 4). */
+  questions(): OpenQuestion[] {
+    return this.policy.questions?.() ?? [];
+  }
+
+  /** An open question by its key. */
+  question(key: string): OpenQuestion | undefined {
+    return this.policy.question?.(key);
+  }
+
+  /** What became of a question that was settled lately. */
+  settledQuestion(key: string): SettledQuestion | undefined {
+    return this.policy.settledQuestion?.(key);
+  }
+
+  /**
+   * Answers an open question by its key, for a person who is not a client of the session: the first answer wins,
+   * whoever gives it (PermissionPolicy.answer). Who may answer, and what they were shown, is the caller's to check.
+   */
+  answerQuestion(key: string, optionId: string, by: Answerer): AnswerResult {
+    return this.policy.answer?.(key, optionId, by) ?? { state: "unknown" };
+  }
+
+  /**
+   * Tells `listener` of every question as it starts to wait for a person and as it is settled, whoever settles
+   * it, synchronously and in that order. As `observe`: quick, skipped when it throws. Returns how to stop.
+   */
+  observeQuestions(listener: (change: QuestionChange) => void): () => void {
+    const own = (change: QuestionChange) => listener(change);
+    this.questionObservers.add(own);
+    return () => {
+      this.questionObservers.delete(own);
+    };
+  }
+
   /**
    * Follows a session's log without being a client: in one synchronous step,
    * notes the newest event and adds the listener, so the backlog (the events
@@ -1025,6 +1090,9 @@ export class SessionManager {
       if (decides) {
         this.releaseHold(id, false);
         session.actedAfterCancel = session.cancelled === true;
+        if (prompt.withDenial) {
+          session.wordsWithDenials = [...(session.wordsWithDenials ?? []), prompt.promptId];
+        }
       }
       this.changed({ sessionId: id, kind: "queue" });
       if (!session.promptLock.held) {
@@ -1133,6 +1201,7 @@ export class SessionManager {
       session.vendorModeRestores = undefined;
       session.cancelled = false;
       session.actedAfterCancel = false;
+      session.wordsWithDenials = undefined;
       clearTimeout(session.idleTimer);
       append(() => this.store.setStatus(id, "running", this.pid));
       this.changed({ sessionId: id, kind: "status" });
@@ -1184,6 +1253,7 @@ export class SessionManager {
    * ended well (end_turn) and nobody cancelled it, so a message that arrives meanwhile goes behind it. A turn that
    * failed, or ended otherwise without a cancel, holds a queue that has messages: it waits for a person. A cancelled
    * turn holds it too, unless a person sent or took back a message after the cancel, which is the person deciding.
+   * So is a denial with words: a turn that the agent ends over it does not hold them, unless all were taken back.
    * Never throws: it runs where a turn ends.
    */
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
@@ -1196,7 +1266,8 @@ export class SessionManager {
       const writing = this.store.writing;
       if (writing.queueLength(id) > 0) {
         const decided = session.cancelled === true && session.actedAfterCancel === true;
-        const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok");
+        const wordsWait = session.wordsWithDenials?.some((words) => writing.promptRow(id, words)?.state === "queued") === true;
+        const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok" && !wordsWait);
         if (holds || writing.held(id)) {
           this.holdQueue(id);
         } else if (!this.takenOver(id) && this.startNext(id, session)) {
@@ -1308,9 +1379,10 @@ export class SessionManager {
    * Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. The
    * turn that this process runs is always reached. The row may be another live monadd's all the same, one on this
    * state directory that wrote it since, or closed by one: its claim and its queue stay as they are, and closed
-   * stays closed.
+   * stays closed. `by` is who cancelled, for the questions it settles: the person at the computer when absent,
+   * nobody when null.
    */
-  async cancel(id: SessionId): Promise<void> {
+  async cancel(id: SessionId, by?: Answerer | null): Promise<void> {
     const session = this.live.get(id);
     const run = this.store.sessionRun(id);
     if (!run) return;
@@ -1330,7 +1402,7 @@ export class SessionManager {
       this.holdQueue(id, run);
     }
     try {
-      this.policy.cancel(id);
+      this.policy.cancel(id, by);
     } finally {
       await session?.backend?.cancel();
       // The turn may already have set itself idle while the backend acknowledged the cancel.
@@ -1343,9 +1415,10 @@ export class SessionManager {
 
   /**
    * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, and
-   * a phone's message is refused from the moment the close begins, while the vendor still exits.
+   * a phone's message is refused from the moment the close begins, while the vendor still exits. `by` is who closed
+   * it, for the questions that settles: the person at the computer when absent, nobody when null.
    */
-  async close(id: SessionId): Promise<void> {
+  async close(id: SessionId, by?: Answerer | null): Promise<void> {
     const session = this.live.get(id);
     if (session) {
       clearTimeout(session.idleTimer);
@@ -1353,7 +1426,7 @@ export class SessionManager {
     this.closing.add(id);
     try {
       try {
-        this.policy.cancel(id);
+        this.policy.cancel(id, by);
       } finally {
         if (session?.backend) {
           await this.closeLiveBackend(session.backend);
@@ -1368,6 +1441,11 @@ export class SessionManager {
     } finally {
       this.closing.delete(id);
     }
+  }
+
+  /** Whether a session is being closed: it takes no message any more, though its vendor may still ask while it exits. */
+  isClosing(id: SessionId): boolean {
+    return this.closing.has(id);
   }
 
   /** Whether the session's row is no longer this monadd's to write: it is closed, or another live one's claim. */
@@ -1489,7 +1567,8 @@ export class SessionManager {
   /**
    * Stops a session's live backend and forgets it, leaving the session open:
    * the next prompt starts a fresh backend through the factory. Held
-   * permission requests are cancelled, since the process that asked is gone.
+   * permission requests are cancelled, by nobody, since the process that asked
+   * is gone, and a session that waited for one between turns is idle again.
    * The close is kept in `dropping` until it ends, so a shutdown meanwhile
    * waits for it.
    */
@@ -1502,7 +1581,11 @@ export class SessionManager {
     session.backend = undefined;
     session.backendStarting = undefined;
     try {
-      this.policy.cancel(id);
+      this.policy.cancel(id, null);
+      // A turn that runs says how it ended. Between turns nobody else ends the wait for a question that is gone.
+      if (!session.promptLock.inTurn && this.store.clearPermissionWait(id, this.pid)) {
+        this.changed({ sessionId: id, kind: "status" });
+      }
     } finally {
       if (backend) {
         const closing = backend.close().catch(() => {});
@@ -1854,6 +1937,16 @@ export class SessionManager {
     }
   }
 
+  private questionChanged(change: QuestionChange): void {
+    for (const observer of this.questionObservers) {
+      try {
+        observer(change);
+      } catch {
+        // As above.
+      }
+    }
+  }
+
   private ensureLive(id: SessionId): LiveSession {
     let session = this.live.get(id);
     if (!session) {
@@ -1885,9 +1978,11 @@ export class SessionManager {
         onUpdate: (params) => {
           this.appendAndPublish(id, "update", params);
         },
-        requestPermission: (params) => {
+        requestPermission: (params, signal) => {
           const live = this.live.get(id);
-          const answer = this.policy.request(id, params, live?.lastActive);
+          // Its key goes in here, over whatever the agent put there, so the log and every client have the same one.
+          const keyed = { ...params, _meta: { ...params._meta, [QUESTION_KEY_META_KEY]: randomUUID() } };
+          const answer = this.policy.request(id, keyed, live?.lastActive, signal);
           // The count of open questions moved, and moves again when this one is settled.
           this.changed({ sessionId: id, kind: "questions" });
           const settled = () => this.changed({ sessionId: id, kind: "questions" });

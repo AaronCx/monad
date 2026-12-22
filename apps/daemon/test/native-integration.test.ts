@@ -494,7 +494,8 @@ describe("a permission request held while monadd goes away", () => {
 
   test("a graceful stop cancels it, whichever backend asked", async () => {
     const { seen, told } = await restartWhileHeld(shutDown);
-    const cancelled = { outcome: { outcome: "cancelled" }, by: "human", message: "cancelled" };
+    // Nobody decided it: monadd stopped, and with it the agent (decision record 0014, "Who answered").
+    const cancelled = { outcome: { outcome: "cancelled" }, by: "agent", message: "the agent stopped before anyone answered", requestSeq: expect.any(Number) };
     const answers = [["permission_requested"], ["permission_resolved", cancelled]];
     const expected = { ...askedAfresh, status: "idle", answers };
     expect(seen).toEqual([expected, expected] as typeof seen);

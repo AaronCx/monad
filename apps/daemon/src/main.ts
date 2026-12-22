@@ -395,10 +395,11 @@ async function shutdown(reason: string): Promise<void> {
   console.log(`monadd: ${reason} received, shutting down`);
   try {
     // Cancel in-flight turns (this also resolves held permission requests
-    // with a cancelled outcome) before closing backends.
+    // with a cancelled outcome, by nobody: monadd stops, and no person
+    // decided about them) before closing backends.
     for (const record of manager.list()) {
       if (record.status === "running" || record.status === "waiting_for_permission") {
-        await manager.cancel(record.id).catch(() => {});
+        await manager.cancel(record.id, null).catch(() => {});
       }
     }
     await manager.shutdown().catch(() => {});

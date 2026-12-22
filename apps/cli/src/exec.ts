@@ -230,7 +230,7 @@ export async function cmdExec(argv: string[]): Promise<void> {
           renderer.onError({ sessionId: event.sessionId, ...(event.payload as ErrorPayload) });
         }
       },
-      requestPermission: (params) => human.ask(params),
+      requestPermission: (params, question) => human.ask(params, question?.signal),
     };
     // The container's tree is the person's own, as idBaseUrl says; there monad's state may not even be readable.
     const trust = sandbox ? ("trusted" as const) : undefined;

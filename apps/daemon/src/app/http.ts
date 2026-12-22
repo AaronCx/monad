@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AppErrorCode } from "@aaroncx/protocol";
+import type { AppError, AppErrorCode } from "@aaroncx/protocol";
 
 /**
  * What every answer of the app listener carries: nothing is cached, nothing is sniffed, and there is no CORS
@@ -36,6 +36,13 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   effort_unavailable: { status: 400, message: "That effort is not offered for this model." },
   mode_refused: { status: 400, message: "A phone starts interactive sessions, or fix sessions in their own copy." },
   start_failed: { status: 502, message: "The session's agent could not start." },
+  question_gone: { status: 410, message: "This question does not wait for an answer any more." },
+  nonce_refused: { status: 401, message: "That took too long, or was sent before. Look at the question again and answer once more." },
+  card_changed: { status: 409, message: "The question is not the one that was shown. Look at it again." },
+  choice_unknown: { status: 400, message: "The question does not offer that answer." },
+  always_refused: { status: 403, message: "Only the computer can allow or deny something for good." },
+  needs_computer: { status: 403, message: "This question cannot be shown whole here, so it can only be allowed on the computer." },
+  too_many_cancels: { status: 429, message: "This device stopped too many turns. Wait a minute and try again." },
   mixed_busy: { status: 409, message: "The mixed session changed or is still working. Refresh it before trying again." },
   mixed_unavailable: { status: 503, message: "The mixed destination is unavailable." },
   mixed_provider_failed: { status: 502, message: "The mixed destination failed." },
@@ -97,9 +104,15 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   res.end(text);
 }
 
-export function sendError(res: ServerResponse, code: AppErrorCode, headers: Record<string, string> = {}): void {
+/** A refusal's status and body. */
+export function errorBody(code: AppErrorCode): { status: number; body: AppError } {
   const { status, message } = APP_ERRORS[code];
-  sendJson(res, status, { error: { code, message } }, headers);
+  return { status, body: { error: { code, message } } };
+}
+
+export function sendError(res: ServerResponse, code: AppErrorCode, headers: Record<string, string> = {}): void {
+  const { status, body } = errorBody(code);
+  sendJson(res, status, body, headers);
 }
 
 /** How long, and for how many bytes, a refused request may go on sending before its connection is cut. */
