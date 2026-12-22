@@ -177,7 +177,8 @@ public actor SessionFeed<C: Clock> where C.Duration == Duration {
             guard let page = await page(before: before), !startsAnew else { return nil }
             missed = page.events + missed
             before = page.isFirst ? nil : page.start
-        } while before.map { $0 > cursor } ?? false
+            // One that begins right behind what is known leaves nothing out, and the one before it has nothing new.
+        } while before.map { $0 > cursor + 1 } ?? false
         waiting += missed.filter { $0.seq > cursor }
         await flush()
         return max(cursor, missed.last?.seq ?? cursor)

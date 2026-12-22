@@ -230,6 +230,20 @@ import Testing
         try await leave(feed, seen)
     }
 
+    /// Where a page begins right behind what is known, nothing is missing. The one before it would only take time.
+    @Test func noPageIsReadThatHasNothingNew() async throws {
+        await store.begin("s", with: Self.known)
+        await writePages()
+        await machine.write(EventPage(events: Array(Self.log[3..<8]), isFirst: false, startsInTurn: true), before: 9)
+        let (feed, seen) = await feed()
+        try await opens("3")
+        try await isTooSlow()
+        try await opens("3", "13")
+        #expect(await machine.asked == [nil, 12, 9])
+        #expect(try await store.rows(of: "s") == build(Self.log))
+        try await leave(feed, seen)
+    }
+
     /// Slow again and again, and the log has nothing that is new: there is a pause before each other stream, and a longer one each time.
     @Test func whatIsSlowAndNotInTheLogIsNotARace() async throws {
         await store.begin("s", with: Self.known)
@@ -300,9 +314,12 @@ import Testing
         await store.begin("s", with: EventPage(events: Array(log[..<4]), isFirst: true))
         var joined = says(5, "wheel lands.")
         joined.firstSeq = 4
-        if isLost { joined = log[4] }
-        await machine.write(EventPage(events: [joined, log[5]], isFirst: false, startsInTurn: true))
-        if isLost { await machine.write(EventPage(events: Array(log[..<4]), isFirst: true), before: 5) }
+        if isLost {
+            await machine.write(EventPage(events: [log[5]], isFirst: false))
+            await machine.write(EventPage(events: Array(log[..<5]), isFirst: true), before: 6)
+        } else {
+            await machine.write(EventPage(events: [joined, log[5]], isFirst: false, startsInTurn: true))
+        }
         let (feed, seen) = await feed()
         try await opens("4")
         await machine.hold(true)
