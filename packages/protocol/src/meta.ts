@@ -57,6 +57,12 @@ export type MonadErrorNotification = z.infer<typeof MonadErrorNotificationSchema
 export const QUESTION_KEY_META_KEY = "monad.sh/questionKey";
 
 /**
+ * _meta key of a permission request's params, beside the question's key: what of its tool call monad could not read
+ * and left out, in words ("1 part of its content, its kind"). Absent when nothing was.
+ */
+export const UNREAD_META_KEY = "monad.sh/unread";
+
+/**
  * Extension notification to a client that was asked a permission question which someone else settled: another
  * client, a paired phone, a cancel, or the agent that took it back. The request itself is then cancelled the way
  * ACP has it (`$/cancel_request`), which is all that a client which does not know this method gets.

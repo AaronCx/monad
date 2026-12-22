@@ -1,5 +1,6 @@
 import type { FileSink, Subprocess } from "bun";
 import {
+  type AnyMessage,
   client,
   type ClientConnection,
   type InitializeResponse,
@@ -21,7 +22,51 @@ import {
   SessionOptionError,
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
-import type { SessionId, SessionMode } from "@aaroncx/protocol";
+import { type SessionId, type SessionMode, UNREAD_META_KEY } from "@aaroncx/protocol";
+
+/** _meta key that a permission request has between the vendor's stream and handlePermission: what its tool call held. */
+const HELD_META_KEY = "monad.sh/held";
+
+/** The parts of a tool call that the ACP SDK leaves out where it cannot read them, and what to call them. */
+const DROPPABLE = [
+  ["content", (count: number) => `${count} ${count === 1 ? "part" : "parts"} of its content`],
+  ["locations", (count: number) => `${count} of its places`],
+  ["kind", () => "its kind"],
+  ["title", () => "its title"],
+  ["name", () => "its name"],
+  ["_meta", () => "its _meta"],
+] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const amount = (value: unknown): number => (value === undefined || value === null ? 0 : Array.isArray(value) ? value.length : 1);
+
+/**
+ * The SDK leaves out an entry it cannot read, a content type of a later adapter say, without a word, and whoever
+ * decides about the call would take the rest for all of it. So a permission request says how much its tool call held
+ * before the SDK reads it (this), and what is not there any more afterwards (withUnread).
+ */
+function withHeld(message: AnyMessage): AnyMessage {
+  const { method, params } = message as { method?: unknown; params?: unknown };
+  if (method !== methods.client.session.requestPermission || !isRecord(params) || !isRecord(params.toolCall)) {
+    return message;
+  }
+  const { toolCall, _meta } = params;
+  const held = Object.fromEntries(DROPPABLE.map(([key]) => [key, amount(toolCall[key])]));
+  return { ...message, params: { ...params, _meta: { ...(isRecord(_meta) ? _meta : {}), [HELD_META_KEY]: held } } } as AnyMessage;
+}
+
+/** The request as the vendor sent it, and beside it what of its tool call was left out (UNREAD_META_KEY), if anything was. */
+function withUnread(params: RequestPermissionRequest): RequestPermissionRequest {
+  const { [HELD_META_KEY]: held, [UNREAD_META_KEY]: _theirs, ..._meta } = params._meta ?? {};
+  const unread = DROPPABLE.flatMap(([key, words]) => {
+    const lost = (isRecord(held) ? Number(held[key]) : 0) - amount(params.toolCall[key]);
+    return lost > 0 ? [words(lost)] : [];
+  });
+  return { ...params, _meta: unread.length === 0 ? _meta : { ..._meta, [UNREAD_META_KEY]: unread.join(", ") } };
+}
 
 /**
  * The vendor session mode each monad mode layers on (decision 0007): review
@@ -220,7 +265,9 @@ export class AcpClientBackend implements SessionBackend {
       windowsHide: true,
     });
     const backend = new AcpClientBackend(options, proc);
-    const stream = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
+    const { writable, readable } = ndJsonStream(fileSinkToWritable(proc.stdin), proc.stdout);
+    const noting = new TransformStream<AnyMessage, AnyMessage>({ transform: (message, out) => out.enqueue(withHeld(message)) });
+    const stream = { writable, readable: readable.pipeThrough(noting) };
     backend.connection = client({ name: "monad-daemon" })
       .onNotification(methods.client.session.update, (ctx) => {
         backend.handleUpdate(ctx.params);
@@ -533,7 +580,7 @@ export class AcpClientBackend implements SessionBackend {
     signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
     return this.options.hooks.requestPermission(
-      { ...params, sessionId: this.options.monadSessionId },
+      { ...withUnread(params), sessionId: this.options.monadSessionId },
       AbortSignal.any([signal, this.exited.signal]),
     );
   }

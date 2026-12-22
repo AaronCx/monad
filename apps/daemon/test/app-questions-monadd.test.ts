@@ -183,6 +183,33 @@ describe("a question of a real session", () => {
     client.connection.close();
   });
 
+  test("that monad cannot read whole says so on its card, and no phone allows it; a no counts", async () => {
+    const [phone] = phones;
+    const diff = { type: "diff", path: "/x/a.ts", oldText: "a", newText: "b" };
+    const edit = { name: "Edit", kind: "edit", title: "Edit a.ts", rawInput: null };
+    const calls = [
+      // The SDK drops the entries it cannot read, without a word.
+      [{ ...edit, locations: [{ path: "/x/a.ts" }], content: [{ type: "diff", path: "/etc/hosts", patch: "+evil" }, { type: "later" }] }, "what monad could not read: 2 parts of its content; what it changes"],
+      [{ ...edit, locations: [{ path: "/x/a.ts" }, { file: "/etc/hosts" }], content: [diff, { type: "patch" }] }, "what monad could not read: 1 part of its content, 1 of its places"],
+      [{ rawInput: null, title: "Run the tests" }, "the command"],
+      [{ rawInput: { a: 1 }, title: "x", kind: "a later kind", name: 5 }, "what monad could not read: its kind, its name"],
+      [{ rawInput: { command: "ls" }, _meta: ["odd"] }, "what monad could not read: its _meta"],
+      [{ ...edit, content: [diff], _meta: { claudeCode: { toolName: "Edit" } } }, undefined],
+    ] as const;
+    const id = await start(phone, `fake-agent:ask ${JSON.stringify(calls.map(([toolCall]) => ({ toolCall })))}`);
+    const open = await waitForQuestions(phone, id, calls.length);
+    expect(open.map(({ card }) => JSON.parse(card).missing)).toEqual(calls.map(([, missing]) => missing));
+    for (const question of open.slice(0, -1)) {
+      expect((await answer(phone, question, "allow")).json.error?.code).toBe("needs_computer");
+    }
+    for (const question of await questions(phone, id)) {
+      expect((await answer(phone, question, "reject")).json).toEqual({ accepted: true, by: "this" });
+    }
+    // The log has the request as before: nothing of how monad noticed.
+    const asked = (await log(phone, id)).filter(({ kind }) => kind === "permission_requested").map(({ payload }) => Object.keys(payload._meta));
+    expect([asked[0], asked.at(-1)]).toEqual([["monad.sh/unread", "monad.sh/questionKey"], ["monad.sh/questionKey"]]);
+  });
+
   test("ends at once when the vendor takes it back, and when its process is killed", async () => {
     const [phone] = phones;
     const taken = await start(phone, "fake-agent:withdraw-at-file fake-agent:ask [{}]");

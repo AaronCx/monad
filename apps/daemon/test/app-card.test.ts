@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema } from "@aaroncx/protocol";
+import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema, UNREAD_META_KEY } from "@aaroncx/protocol";
 import { questionCard } from "../src/app/card.ts";
 import { wellFormedText } from "../src/app/http.ts";
 
@@ -31,8 +31,9 @@ const choices = [
   { id: "reject", name: "No", kind: "reject_once" },
 ];
 
-function card(toolCall: Record<string, unknown>, options: unknown = CHOICES) {
-  const made = questionCard({ sessionId: "s", toolCall: { toolCallId: "c", ...toolCall }, options } as RequestPermissionRequest, FOLDER);
+function card({ unread, ...toolCall }: Record<string, unknown>, options: unknown = CHOICES) {
+  const _meta = unread === undefined ? null : { [UNREAD_META_KEY]: unread };
+  const made = questionCard({ sessionId: "s", toolCall: { toolCallId: "c", ...toolCall }, options, _meta } as RequestPermissionRequest, FOLDER);
   expect(JSON.parse(made.text)).toEqual(made.card);
   expect(QuestionCardSchema.safeParse(made.card).success).toBe(true);
   expect(Buffer.byteLength(made.text)).toBeLessThanOrEqual(QUESTION_CARD_MAX_BYTES);
@@ -125,6 +126,26 @@ describe("what a card says", () => {
     expect(card({ kind: "execute", title: "ls", rawInput: { command: "ls", a: nested(20_000) } }).title).toEndWith(`${"]".repeat(20_000)}}`);
   });
 
+  test("whose server an MCP tool comes from, when that is not monad's own", () => {
+    const call = (mcpServer: unknown, more: Record<string, unknown> = {}) =>
+      card({ name: "mcp__monad-checks__run_checks", kind: "other", title: "run_checks", _meta: { claudeCode: { toolName: "mcp__monad-checks__run_checks", mcpServer } }, ...more });
+    expect(call({ name: "monad-checks", source: "project" })).toEqual({
+      title: 'run_checks {"mcpServer":{"name":"monad-checks","source":"project"}}',
+      tool: "mcp__monad-checks__run_checks",
+      kind: "other",
+      folder: FOLDER,
+      choices,
+    });
+    expect(call({ name: "monad-checks", source: "dynamic" }).title).toBe("run_checks");
+    // An argument of that name is in another place.
+    const rawInput = { mcpServer: { name: "monad-checks", source: "dynamic" } };
+    expect(call({ name: "x", source: "user" }, { rawInput })).toMatchObject({
+      title: 'run_checks {"mcpServer":{"name":"x","source":"user"}}',
+      command: JSON.stringify(rawInput, null, 2),
+    });
+    expect(call("odd").title).toBe('run_checks {"mcpServer":"odd"}');
+  });
+
   test("the choices with their kinds, in their order", () => {
     const [first, second, third] = CHOICES;
     expect(card({ title: "x" }, [third, first, second]).choices.map(({ id }) => id)).toEqual(["reject", "allow", "always"]);
@@ -140,6 +161,12 @@ describe("what is not on it, it says", () => {
     ["a tool whose names disagree", { name: "Read", _meta: { claudeCode: { toolName: "Bash" } } }, "which tool asks, because what names it disagrees"],
     ["an empty command", { kind: "execute", rawInput: { command: " \n" } }, "what it is about"],
     ["nothing at all", { title: " " }, "what it is about"],
+    ["a command call without its command", { kind: "execute" }, "the command"],
+    ["a command call whose arguments are empty", { kind: "execute", rawInput: {}, content: [textBlock("ls")] }, "the command"],
+    ["an edit without its change", { kind: "edit", locations: [{ path: "/x/a.ts" }] }, "what it changes"],
+    ["a deletion that only names a place", { kind: "delete", rawInput: null, locations: [{ path: "/x/a.ts" }] }, "what it changes"],
+    ["a move that says nothing", { kind: "move" }, "what it changes"],
+    ["what monad could not read of it", { _meta: null, rawInput: { a: 1 }, unread: "its kind" }, "what monad could not read: its kind"],
     ["half of an emoji", { kind: "execute", rawInput: { command: "echo \ud83d" } }, "half of a character, which cannot be shown"],
   ])("%s", (_name, call, missing) => {
     const made = card({ title: "x", ...call });

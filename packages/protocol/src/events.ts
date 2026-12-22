@@ -11,7 +11,8 @@ import { SessionIdSchema, TimestampSchema } from "./session.ts";
  *   includes non-message kinds such as available_commands_update and
  *   usage_update; the log must never assume message or tool updates only.
  * - permission_requested: the ACP session/request_permission params, verbatim,
- *   with the question's key added as _meta["monad.sh/questionKey"]
+ *   with the question's key added as _meta["monad.sh/questionKey"], and
+ *   what the SDK could not read of it, if anything, as _meta["monad.sh/unread"]
  * - permission_resolved: the ACP session/request_permission response
  *   (outcome) plus resolution metadata (PermissionResolutionMetaSchema): by,
  *   optionId, toolCallId, requestSeq, deviceId, and an optional message

@@ -619,7 +619,7 @@ knows, no other, because the phone allows nothing on a card that has a field it 
 
 | Field | What |
 |---|---|
-| `title`, `kind` | the agent's own; after the title, as JSON, any argument that has no other place (`Bash {"run_in_background":true}`, `Edit a.ts {"replace_all":true}`) |
+| `title`, `kind` | the agent's own; after the title, as JSON, any argument that has no other place (`Bash {"run_in_background":true}`, `Edit a.ts {"replace_all":true}`), and the server of an MCP tool that is not monad's own, with where it comes from (`{"mcpServer":{"name":"tracker","source":"project"}}`), because a repository can name its server as it likes |
 | `tool` | the tool's name, where every field that names it agrees (`permissionToolNameTrusted`) |
 | `command` | the command of a shell call; the plan of a plan approval; for any other call without a change, its arguments as JSON |
 | `folder` | where the session works |
@@ -635,8 +635,12 @@ at most 256 KB. A larger one is cut, its texts and lists, never the id of a choi
 characters and entries are gone. Arguments are on lines of their own down to 16 levels, and on one line past that,
 because the indentation of deep ones grows with the square of the depth. A card that cannot be made at all is one that
 says so in `missing`, and hides no other question. `missing` alone says that the question holds something a card has no
-place for: a picture, a name of the tool that disagrees with itself, an option that cannot be read, half of a character,
-nothing to say at all. Neither can be allowed from a phone; both can be denied.
+place for (a picture, a name of the tool that disagrees with itself, half of a character), or lacks what it is about: a
+command call without its command, an edit, a deletion or a move that does not say what it changes. Their title is only
+the agent's word for them. It also says what monad could not read. The ACP SDK leaves out an entry of a tool call's
+content or places that it does not know, and an unknown kind, without a word, so `acp-client.ts` counts what a permission
+request holds before the SDK reads it, and puts what is gone into its `_meta["monad.sh/unread"]`, in the log too.
+Neither can be allowed from a phone; both can be denied.
 
 **The numbers.** The nonce of a question (`NonceBook`) is bound to the device, to that question and, through the signed
 text, to the machine. It lives 15 minutes, because a person reads first, and is spent by any use. No other number

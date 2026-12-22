@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { permissionToolNameTrusted } from "@aaroncx/engine";
-import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice } from "@aaroncx/protocol";
+import { isMonadChecksTool, permissionToolNameTrusted } from "@aaroncx/engine";
+import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY } from "@aaroncx/protocol";
 import { wellFormedText } from "./http.ts";
 
 /**
@@ -27,6 +27,8 @@ const isBlank = (value: string): boolean => value.trim() === "";
 const PATH_KEYS = ["file_path", "path", "notebook_path"];
 const OLD_KEYS = ["old_string"];
 const NEW_KEYS = ["new_string", "content", "file_text", "file_content"];
+/** The kinds of calls that change something, which a card that does not say what must not be allowed from. */
+const CHANGING_KINDS = ["edit", "delete", "move"];
 /** What an agent says a command is for. */
 const REASON_KEYS = ["description", "command_description"];
 
@@ -97,6 +99,12 @@ function notShown(args: Json, shown: { command?: string; reason?: string; change
   );
 }
 
+/** The server of an MCP tool as claude-agent-acp says it: its name, and where its definition comes from. */
+function mcpServerOf(call: Json): unknown {
+  const claudeCode = isRecord(call._meta) ? call._meta.claudeCode : undefined;
+  return (isRecord(claudeCode) ? claudeCode.mcpServer : undefined) ?? undefined;
+}
+
 function choicesOf(options: unknown): { choices: QuestionChoice[]; unread: number } {
   const given: unknown[] = Array.isArray(options) ? options : [];
   const choices = given.flatMap((option): QuestionChoice[] => {
@@ -112,6 +120,10 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
   const kind = text(call.kind);
   const missing: string[] = [];
 
+  const left = text(params._meta?.[UNREAD_META_KEY]);
+  if (left !== undefined) {
+    missing.push(`what monad could not read: ${left}`);
+  }
   const tool = permissionToolNameTrusted(params);
   if (tool === undefined && call.name !== undefined && call.name !== null) {
     missing.push("which tool asks, because what names it disagrees");
@@ -157,6 +169,12 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
   if (input !== undefined && input !== null && typeof input !== "string" && !isRecord(input)) {
     command ??= JSON.stringify(input);
   }
+  // Its title is the agent's word for it, and not what runs or changes.
+  if (command === undefined && kind === "execute") {
+    missing.push("the command");
+  } else if (command === undefined && changes.length === 0 && kind !== undefined && CHANGING_KINDS.includes(kind)) {
+    missing.push("what it changes");
+  }
   // Whatever else the agent says about it, once.
   const said = new Set([command, reason, ...Object.values(args)]);
   const more = texts.filter((each) => !isBlank(each) && !said.has(each));
@@ -166,6 +184,11 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
   if (Object.keys(rest).length > 0) {
     // Beside a command or a change there is one more place that is always shown.
     title = `${title === command ? (tool ?? "with") : title} ${JSON.stringify(rest)}`;
+  }
+  const mcpServer = mcpServerOf(call);
+  if (mcpServer !== undefined && !isMonadChecksTool(params)) {
+    // The tool's name has the server's, which a repository can choose, monad's own included. Where it comes from says whose it is.
+    title = `${title} ${JSON.stringify({ mcpServer })}`;
   }
   if (command !== undefined ? isBlank(command) : changes.length > 0 ? changes.some((change) => isBlank(change.path)) : isBlank(title)) {
     missing.push("what it is about");
