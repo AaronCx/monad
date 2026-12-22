@@ -131,6 +131,16 @@ export function createAppServer(options: AppServerOptions): AppServer {
       signPrivateKey: keys.signPrivateKey,
       bodyLimit: limit + SEAL_OVERHEAD_BYTES,
       onReadingOn: () => connections.forget(req.socket),
+      revoked: () => {
+        try {
+          return services.devices.wasRevoked(fields.deviceId);
+        } catch (error) {
+          // Asked at the end of a body, where nobody would catch this and monadd would end.
+          logFailure(error);
+          return true;
+        }
+      },
+      onKept: () => connections.remember(req.socket, fields.deviceId),
       bodyTimeoutMs: options.provenTimeoutMs,
     });
   }
@@ -406,6 +416,11 @@ export function createAppServer(options: AppServerOptions): AppServer {
   }
 
   const server = createServer((req, res) => {
+    // It came in one piece with a refused request, behind whose body the connection was dropped. Bun hands it on all the
+    // same (1.3.10 and 1.3.14), and nobody would get its answer.
+    if (req.socket.destroyed) {
+      return;
+    }
     options.connections.forget(req.socket);
     dispatch(req, res).catch((error: unknown) => {
       logFailure(error);

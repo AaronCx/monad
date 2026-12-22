@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
@@ -17,6 +17,7 @@ import {
   SessionStore,
   type SettledQuestion,
 } from "../src/index.ts";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * Questions as things of their own (decision record 0014, milestone 4), through the real SessionManager: their
@@ -592,7 +593,7 @@ describe("a database of e618a9e", () => {
       expect(schema()).toEqual(before);
       db.close();
     } finally {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await removeDir(dir);
     }
   });
 });

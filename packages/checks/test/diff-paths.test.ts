@@ -1,12 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkFilePatterns } from "../src/checks/file-patterns";
 import { checkSecrets } from "../src/checks/secrets";
 import { commitsBetween, diffBetween, getStagedDiff, loadConfigAtRef } from "../src/index";
 import type { SecretCheckConfig } from "../src/types";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * File names in real git diffs. Every file a pull request adds or changes
@@ -18,9 +19,9 @@ const SECRET_LINE = 'export const api_key = "synthetic-fixture-credential-000";'
 const config: SecretCheckConfig = { enabled: true, severity: "fail" };
 
 const dirs: string[] = [];
-afterAll(() => {
+afterAll(async () => {
   for (const dir of dirs) {
-    rmSync(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 

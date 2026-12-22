@@ -78,7 +78,9 @@ describe("DeviceStore", () => {
     pair(first, "Another");
     const store = openDevices(dbPath);
     expect(store.byRequestId(pairingId)?.id).toBe(id);
+    expect([id, pairingId].map((asked) => store.wasRevoked(asked))).toEqual([false, false]);
     store.revoke(id, "computer");
+    expect([id, pairingId, Bun.randomUUIDv7()].map((asked) => store.wasRevoked(asked))).toEqual([true, true, false]);
     expect(store.byRequestId(pairingId)).toBeUndefined();
     expect(store.byRequestId(id)?.revokedAt).toBeDefined();
   });

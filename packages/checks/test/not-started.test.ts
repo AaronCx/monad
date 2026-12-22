@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCommand } from "../src/exec";
 import { runChecks } from "../src/index";
 import type { CheckType, PipelineConfig } from "../src/index";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * A command that never started is a failing check that says so and why, not
@@ -19,9 +20,9 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "monad-not-started-"));
 });
 
-afterEach(() => {
+afterEach(async () => {
   process.env.PATH = path;
-  rmSync(dir, { recursive: true, force: true });
+  await removeDir(dir);
 });
 
 test("runCommand says why a command never started, and only then", async () => {

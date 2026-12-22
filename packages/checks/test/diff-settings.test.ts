@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkSecrets } from "../src/checks/secrets";
 import { commitsBetween, diffBetween, getStagedDiff } from "../src/index";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * monad parses what `git diff` prints, so it must be the same diff whatever
@@ -83,8 +84,8 @@ beforeAll(() => {
   head = commit("2");
 });
 
-afterAll(() => {
-  rmSync(dir, { recursive: true, force: true });
+afterAll(async () => {
+  await removeDir(dir);
 });
 
 const SETTINGS: Array<[key: string, value: string]> = [

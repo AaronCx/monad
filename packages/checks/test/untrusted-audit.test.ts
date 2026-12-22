@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runChecks } from "../src/index";
 import type { ChangedFile, CheckResult, TrustLevel } from "../src/index";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * The dependency audit of an untrusted pull request (decision record 0009).
@@ -88,7 +89,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   for (const name of [...HOME_NAMES, "MONAD_TEST_USER_TOKEN", "MONAD_TEST_SECRET"]) {
     if (saved[name] === undefined) {
       delete process.env[name];
@@ -98,7 +99,7 @@ afterEach(() => {
   }
   theirs.stop();
   mine.stop();
-  rmSync(root, { recursive: true, force: true });
+  await removeDir(root);
 });
 
 /** Puts `files` into the worktree, in place of the single project there. */

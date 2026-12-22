@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkSecrets } from "../src/checks/secrets";
 import { diffBetween } from "../src/index";
 import type { ChangedFile, SecretCheckConfig } from "../src/types";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * Carriage returns in real git diffs. monad diffs blob to blob, so a CRLF
@@ -20,9 +21,9 @@ const SECRET_LINE = 'export const api_key = "synthetic-fixture-credential-000";'
 const config: SecretCheckConfig = { enabled: true, severity: "fail" };
 
 const dirs: string[] = [];
-afterAll(() => {
+afterAll(async () => {
   for (const dir of dirs) {
-    rmSync(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 
