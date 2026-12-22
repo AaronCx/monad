@@ -275,7 +275,8 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   `Retry-After` instead of its 401. A request whose proof fits never asks the limiter, so a flood cannot lock the phone
   out. The burst is audited once.
 - Revoking a device (`DELETE /v1/app/devices/:id`, or `DELETE /app/v1/device` by itself) drops its nonces, and at once
-  ends its streams and answers its requests in flight with a signed `device_revoked` ("A request in flight").
+  ends its streams and answers its requests in flight with a signed `device_revoked` ("A request in flight"). What it
+  was sent before and has not read has five seconds more to go out. Then its connection is closed.
   monadd cannot see a phone go away (its connection ends at `tailscale serve` on the same computer), so
   nothing waits for that.
 - A stream checks its device again at every sign of life, so a revocation by any other way ends it within 15
@@ -391,7 +392,8 @@ by number. So is one that took nothing of what waited for two signs of life, bec
 reading while it caught up would hold its stream otherwise: its backlog waits for room and never counts. While an
 event of more than 64 KiB is on its way, it is cut only after 5 minutes without taking any: what it takes shows in
 steps of up to some MiB (`writableLength` falls as the system's buffers empty), so with two signs of life one that read
-8 MiB at 60 KB/s was cut after 45 seconds, and came back to the same event.
+8 MiB at 60 KB/s was cut after 45 seconds, and came back to the same event. An answer that is no stream is cut after as
+long without taking any of it, and goes on for as long as it takes some, however slowly.
 
 **The machine stream.** `GET /app/v1/stream`: `hello` with `{machineId, deviceId}`, then one `session` (a summary)
 for each of the 200 newest sessions that are not archived, then a `session` whenever a session's summary changes
@@ -1008,7 +1010,8 @@ with the key and IV of the first answer, and he could read the beginning of that
 1. The filters ("Every request"). Refused: unsigned. So is every request, with `host_refused`, while `app.json` has no
    address: without one there is no text to check. (Without the machine's keys the door does not open at all.)
 2. The seven headers, `Monad-Nonce` and `Monad-Signature`, and the target: their forms. Refused: 401 `unauthorized`,
-   unsigned. `POST /app/v1/pair` leaves this list here, whatever id it names ("Pairing").
+   unsigned. A `HEAD` is refused here too, for any target: its answer has no body, so under a pairing's id nothing would
+   say whose it is. `POST /app/v1/pair` leaves this list here, whatever id it names ("Pairing").
 3. Whose request it is: a device that is paired, one that was revoked, or the pairing, whose id stands for its device
    once that is made ("Pairing"). Nobody's: 401 `unauthorized`, unsigned.
 4. The proof, which covers headers alone. It does not fit: 401 `unauthorized`, unsigned. The failure limit counts the
@@ -1549,6 +1552,9 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
   away, on four connections of that phone at a time. That costs no memory, and while he holds all four, a refusal can
   get lost for the phone itself. Each refusal is also computed, about 0.1 ms on the development Mac (measured,
   without HTTP), and no limit counts those: a program that sends thousands a second keeps monadd's thread busy.
+- **A paired phone that asks for much and reads nothing.** monadd holds each answer until the phone took it, or took
+  none of it for 5 minutes, and an answer can have 32 MiB. How many wait is not limited: that would be one more refusal
+  for the phone to know. After `monad device revoke` what it has not read is cut after five seconds.
 - **A program that waits on all addresses.** While the door is open on 127.0.0.1 nobody else can listen there, but one
   that listens on `0.0.0.0` or `::` with the same port is allowed to, before or after monadd, and monadd does not see it
   (measured with Bun 1.3.10 and 1.3.14 on macOS). It gets nothing while the door is open and every connection from the
@@ -1597,7 +1603,8 @@ and by `device-pair.test.ts` and `device-expose.test.ts` of the command line:
   and sealed, refusals too. Two answers to one request have two numbers. Every stream has `text/event-stream`.
 - A relay over a connection from before the door reads nothing and adds nothing.
 - Before the proof fits, no byte of the body is read but at `pair`, and the connection is cut with the refusal. A body
-  with another hash is refused unsigned. A body whose proof fits has 30 seconds, that of `pair` 10.
+  with another hash is refused unsigned, and not counted by the failure limit. A body whose proof fits has 30 seconds,
+  that of `pair` 10. One for a target without a route has 64 KiB at most. No `HEAD` gets a signed answer.
 - A phone that still sends 2 MiB gets every refusal of steps 5 to 9 whole. monadd stops reading at the limit and at 30
   seconds, and holds nothing of what it reads. It reads on for four connections with one kept request, and cuts a fifth
   with its answer.
@@ -1607,8 +1614,9 @@ and by `device-pair.test.ts` and `device-expose.test.ts` of the command line:
   refusal. A request that was refused for its login does not run afterwards with the right one.
 - A pairing's id gets nothing but `pair/token`, a device's id there the signed 404, and at `pair` the unsigned 403 of an
   id that nobody knows.
-- At a pairing, a body whose seal does not open is not counted as a wrong secret, nor is one that opens once a phone has
-  taken the pairing; a changed proof is refused unsigned, and the right request still runs once; 5,000 requests with
+- At a pairing, a body whose seal does not open is not counted as a wrong secret, nor is an empty one, nor one that
+  opens once a phone has taken the pairing. Another pairing's id in the seal, and two keys that are one, get
+  `invalid_request`. A changed proof is refused unsigned, and the right request still runs once; 5,000 requests with
   other keys do not keep the phone's own from being answered.
 - `random` is the same in every `requested` of a pairing. The same keys with another `commit` get `pairing_used`, and
   another `reveal` gets `invalid_request`; neither changes anything.
@@ -1621,8 +1629,11 @@ and by `device-pair.test.ts` and `device-expose.test.ts` of the command line:
   of his own ends with other digits on the two sides, and the computer shows no four.
 - The four digits are in the answer of `confirm` to six that fit, and in no other answer, no refusal, no log and no
   audit. `monad device pair` shows them until the phone is paired or the pairing ends, and never the six.
-- A revocation answers a request in flight with `device_revoked`, that of the last device too, before the door closes;
-  the phone's own `DELETE` gets its answer; a door that closes answers none.
+- A revocation answers a request in flight with `device_revoked`, that of the last device too, before the door closes,
+  and one that the phone still makes in its pairing's name; the phone's own `DELETE` gets its answer; a door that closes
+  answers none. A revoked phone that does not read loses its connections, and no other phone loses one with it.
+- With another key file in the place of the first nobody is paired any more, from the next start on, or from the next
+  pairing on, before its code is there.
 - A log with an event of 33 MiB, and with many large turns, is read whole in pages and as a stream, but for that
   payload; a full queue of control characters is answered whole. Questions that do not fit into the list are all on the
   stream.
@@ -1818,6 +1829,12 @@ solve" there.
 - When the peer is gone, `res.end` does nothing and `writableEnded` stays false, and once the request's body was read no
   event says so. So an answer that did not end destroys its response, which gives the "close" that the door waits for.
 - `drain` can come inside `res.write`, before that returns.
+- An answer is called finished as soon as `res.end` was called, also when the peer has read nothing of 20 MiB, and its
+  `writableLength` is 0 from then on. After `res.write` alone it says what waits. So an answer that is not taken at once
+  is written but for its last KiB, and that goes out with `res.end` when nothing waits any more (`sendMade`).
+- A request that comes on a connection before the answer to the one before it was ended closes that connection. So no
+  phone may have an answer whole before `res.end`.
+- What is given to `res.end` goes out behind the answer to a `HEAD` too. So such an answer is made without a body.
 - A kept connection without a request is closed by Bun's server after about 12 seconds (1.3.10).
 - `JSON.stringify` writes a lone surrogate as an escape, `\ud800`, which decodes to the half again.
 - `hkdfSync` takes an info text of 1,024 bytes at most and throws for one more (1.3.10 and 1.3.14), so a request's

@@ -43,10 +43,8 @@ Measured on the development Mac, one test file at a time, beside other work.
 |---|---|
 | `bun run lint` | ok, 419 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages/protocol`, `packages/engine`, `apps/cli` and `apps/daemon`, Bun 1.3.10 | 2,041 pass, 12 skip, 0 fail (105 files) |
-| every test file of `apps/daemon`, Bun 1.3.14 | 553 pass, 1 skip, 0 fail (29 files) |
-
-Without `app-proof-monadd.test.ts`, which was still being written when these ran.
+| every test file of `packages/protocol`, `packages/engine`, `apps/cli` and `apps/daemon`, and the native loop's of `packages/backends`, Bun 1.3.10 | 2,317 pass, 12 skip, 0 fail (119 files) |
+| every test file of `apps/daemon`, Bun 1.3.14 | 574 pass, 1 skip, 0 fail (30 files) |
 
 ### What landed
 
@@ -70,9 +68,10 @@ Without `app-proof-monadd.test.ts`, which was still being written when these ran
 
 - By the tests that decision record 0014 names ("The rules that tests hold"): with a phone that makes every check of the
   contract, and with somebody in between, against a real monadd. All in test mode or over loopback, with software keys.
-- Two agents that did not write the parts read and attacked them before the listener used them. They found no way in;
-  what they found beside that is settled in the code or its tests. The whole, as the listener uses it now, had no such
-  review when this was written.
+- Two agents that did not write the parts read and attacked them before the listener used them, and two more the whole,
+  as the listener uses it now. They found no way in; what they found beside that is settled in the code or its tests. In
+  the whole that was: a revoked phone that did not read kept its connections, a `HEAD` got a signed answer without a
+  body, `monad device pair` showed the link of an older monadd, and some rules had no test.
 
 ### What a user of monad will notice
 
@@ -82,6 +81,8 @@ Without `app-proof-monadd.test.ts`, which was still being written when these ran
 - An address in `app.json` that does not end in `.ts.net` is refused; `monad device expose` sets a right one.
 - A phone that was paired with a token is taken off the list when monadd starts, with a line in the audit.
 - `$MONAD_HOME/app-keys.json` appears with the first pairing. Without it every phone has to pair again.
+- The monadd that runs during an update goes on as it was. `monad device pair` does not show its code, which no phone
+  takes, and says to run `monad daemon stop` first; the next command starts the new one.
 
 ### Limits that remain
 
