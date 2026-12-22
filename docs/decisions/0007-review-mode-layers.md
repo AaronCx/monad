@@ -128,7 +128,7 @@ These add to the Decision above; they are RULEs unless marked otherwise.
 
 1. Every session gets its vendor mode before any prompt. packages/backends/src/claude.ts,
    createClaudeBackend: after session/new or session/load, and before the backend is handed
-   back, setSessionMode(record.mode), with VENDOR_MODE_FOR (packages/backends/src/acp-client.ts):
+   back, setSessionMode(record.mode), with CLAUDE_HARNESS.modes (packages/backends/src/claude.ts):
    review to `plan`, fix and interactive to `default`. AcpClientBackend.setSessionMode fails
    closed: it throws when the mode was not in the session/new or session/load response, when
    session/set_mode is refused, or when a current_mode_update naming another mode arrives while
@@ -160,7 +160,7 @@ These add to the Decision above; they are RULEs unless marked otherwise.
      allows the project config. Decision 0009.
 3. When the vendor leaves the mode monad set. acp-client.ts, handleUpdate: once a set_mode has
    succeeded, a current_mode_update outside monad's own set_mode that names a mode
-   vendorModeAllowed refuses (anything but VENDOR_MODE_FOR, or `plan` in an interactive session)
+   vendorModeAllowed refuses (anything but the mode monad sets, or `plan` in an interactive session)
    goes to SessionManager.restoreVendorMode (packages/engine/src/session.ts), even when the
    store could not append that update. That sets the mode again on the live backend, tolerating
    a late report of the mode being left (`leavingVendorModeId`), and, if that backend is still

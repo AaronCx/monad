@@ -6,6 +6,7 @@ import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
 import { monadStateDir, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend } from "./acp-client.ts";
+import type { AcpHarness } from "./harness.ts";
 
 /**
  * claude-agent-acp backend wiring: command-line resolution, fresh-session
@@ -269,6 +270,8 @@ const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
  * out.
  */
 export const CLAUDE_AGENT_ACP_VERSION = "0.117.1";
+/** The Claude Code that the pinned adapter brings along and runs: what a person knows the version of. */
+export const CLAUDE_CODE_VERSION = "2.1.341";
 
 /**
  * What `root` holds: the pinned adapter's entry, read from the package's own
@@ -530,6 +533,25 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Claude Code behind claude-agent-acp: its row in the table of harnesses. */
+export const CLAUDE_HARNESS: AcpHarness = {
+  id: "claude-code",
+  name: "Claude Code",
+  version: CLAUDE_CODE_VERSION,
+  command: resolveBackendCommand,
+  /**
+   * Decision record 0007: review runs in plan mode (the vendor's own read-only
+   * discipline under monad's review policy); fix and interactive run in
+   * default so monad's policy is the thing granting each edit and the
+   * transcript shows every grant. Every session gets its mode set explicitly:
+   * left alone, claude-agent-acp 0.117.1 starts a session in "auto", where the
+   * vendor decides file writes and shell commands itself and no permission
+   * request reaches monad.
+   */
+  modes: { interactive: "default", review: "plan", fix: "default" },
+  options: { model: "model", effort: "effort" },
+};
+
 /**
  * BackendFactory for SessionManager. Per session it spawns the vendor agent
  * and either creates a fresh vendor session (session/new) or, when the
@@ -550,6 +572,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const sessionMeta = vendorSessionMeta(record);
     const env = options.env ?? defaultChildEnv(options);
     const backend = await AcpClientBackend.start({
+      harness: CLAUDE_HARNESS,
       command,
       cwd: record.cwd,
       env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env)) },

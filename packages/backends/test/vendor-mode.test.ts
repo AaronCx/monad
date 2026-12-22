@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
-import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
+import { CLAUDE_HARNESS, createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -234,7 +234,7 @@ describe("vendorModeAllowed", () => {
       ["fix", "acceptEdits", false],
     ];
     for (const [mode, vendorMode, allowed] of table) {
-      expect([mode, vendorMode, vendorModeAllowed(mode, vendorMode)]).toEqual([
+      expect([mode, vendorMode, vendorModeAllowed(CLAUDE_HARNESS.modes, mode, vendorMode)]).toEqual([
         mode,
         vendorMode,
         allowed,

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Subprocess } from "bun";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
-import { AcpClientBackend, createClaudeBackend } from "../src/index.ts";
+import { AcpClientBackend, CLAUDE_HARNESS, createClaudeBackend } from "../src/index.ts";
 
 /**
  * Review finding G-2 against real vendor processes. monadd exits as soon as
@@ -107,6 +107,7 @@ describe("a vendor start shutdown has already aborted", () => {
     const abort = new AbortController();
     abort.abort(new Error("monad is shutting down"));
     const started = await AcpClientBackend.start({
+      harness: CLAUDE_HARNESS,
       command: [process.execPath, FIXTURE],
       cwd: process.cwd(),
       monadSessionId: "monad-session",

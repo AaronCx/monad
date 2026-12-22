@@ -4,3 +4,4 @@
 export * from "./acp-client.ts";
 export * from "./claude.ts";
 export * from "./factory.ts";
+export * from "./harness.ts";

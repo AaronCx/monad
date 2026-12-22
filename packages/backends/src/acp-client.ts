@@ -23,6 +23,7 @@ import {
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
 import { type SessionId, type SessionMode, UNREAD_META_KEY } from "@aaroncx/protocol";
+import type { AcpHarness } from "./harness.ts";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
 const SENT_META_KEY = "monad.sh/sent";
@@ -111,24 +112,9 @@ function withUnread(params: RequestPermissionRequest): RequestPermissionRequest 
 }
 
 /**
- * The vendor session mode each monad mode layers on (decision 0007): review
- * runs in plan mode (the vendor's own read-only discipline under monad's
- * review policy); fix and interactive run in default so monad's policy is
- * the thing granting each edit and the transcript shows every grant. Every
- * session gets its mode set explicitly: left alone, claude-agent-acp 0.117.1
- * starts a session in "auto", where the vendor decides file writes and
- * shell commands itself and no permission request reaches monad.
- */
-export const VENDOR_MODE_FOR: Record<SessionMode, string> = {
-  interactive: "default",
-  review: "plan",
-  fix: "default",
-};
-
-/**
  * Whether a vendor mode the vendor switched to on its own (a
  * current_mode_update monad did not ask for) is one a session in monad's
- * `mode` may run in: the mode monad sets for it (VENDOR_MODE_FOR), or plan in
+ * `mode` may run in: the mode monad sets for it (AcpHarness.modes), or plan in
  * an interactive session. In interactive mode a human answers the vendor's
  * plan approvals, so entering plan mode and leaving it for default are both
  * a human's honest choice. Every other mode (auto, acceptEdits,
@@ -140,8 +126,8 @@ export const VENDOR_MODE_FOR: Record<SessionMode, string> = {
  * auto, exit-plan-accept-edits to acceptEdits, exit-plan-bypass to
  * bypassPermissions.
  */
-export function vendorModeAllowed(mode: SessionMode, vendorModeId: string): boolean {
-  return vendorModeId === VENDOR_MODE_FOR[mode] || (mode === "interactive" && vendorModeId === "plan");
+export function vendorModeAllowed(modes: AcpHarness["modes"], mode: SessionMode, vendorModeId: string): boolean {
+  return vendorModeId === modes[mode] || (mode === "interactive" && vendorModeId === "plan");
 }
 
 /**
@@ -172,6 +158,8 @@ function fileSinkToWritable(sink: FileSink): WritableStream<Uint8Array> {
 }
 
 export interface AcpClientBackendOptions {
+  /** What the vendor calls its modes and options, from its row in the table of harnesses. */
+  harness: Pick<AcpHarness, "modes" | "options">;
   /**
    * argv of the vendor ACP agent, absolute paths preferred. The child is
    * spawned once per monad session and owns exactly one vendor session.
@@ -431,7 +419,7 @@ export class AcpClientBackend implements SessionBackend {
         `monad's ${mode} mode needs the vendor session opened again with other options; it cannot be switched in place`,
       );
     }
-    const modeId = VENDOR_MODE_FOR[mode];
+    const modeId = this.options.harness.modes[mode];
     if (!this.offeredModes?.includes(modeId)) {
       const offered = this.offeredModes?.length ? this.offeredModes.join(", ") : "none";
       throw new Error(
@@ -458,7 +446,7 @@ export class AcpClientBackend implements SessionBackend {
     this.appliedMode = mode;
     // Only a report of the mode being left can still be disallowed here:
     // any other report but modeId threw above.
-    return reported !== undefined && !vendorModeAllowed(mode, reported) ? reported : undefined;
+    return reported !== undefined && !this.modeAllowed(mode, reported) ? reported : undefined;
   }
 
   /**
@@ -472,8 +460,9 @@ export class AcpClientBackend implements SessionBackend {
   async applyOptions(wanted: { model?: string; effort?: string }): Promise<void> {
     this.wantedOptions = wanted.model === undefined && wanted.effort === undefined ? undefined : wanted;
     const sessionId = this.requireVendorSessionId();
-    for (const configId of ["model", "effort"] as const) {
-      const value = wanted[configId];
+    for (const name of ["model", "effort"] as const) {
+      const configId = this.options.harness.options[name];
+      const value = wanted[name];
       if (value === undefined) {
         continue;
       }
@@ -481,7 +470,7 @@ export class AcpClientBackend implements SessionBackend {
       const values = option && selectValues(option);
       if (!option || !values?.some((offered) => offered.value === value)) {
         const offered = values?.map((entry) => entry.value).join(", ") || "none";
-        throw new SessionOptionError(configId, `the vendor does not offer ${configId} "${value}" (offered: ${offered})`);
+        throw new SessionOptionError(name, `the vendor does not offer ${name} "${value}" (offered: ${offered})`);
       }
       if (option.currentValue !== value) {
         let response: { configOptions?: SessionConfigOption[] | null };
@@ -492,25 +481,26 @@ export class AcpClientBackend implements SessionBackend {
             value,
           });
         } catch (error) {
-          throw new SessionOptionError(configId, `the vendor refused ${configId} "${value}": ${errorMessage(error)}`);
+          throw new SessionOptionError(name, `the vendor refused ${name} "${value}": ${errorMessage(error)}`);
         }
         this.configOptions = response.configOptions ?? this.configOptions;
       }
       const now = this.configOptions?.find((candidate) => candidate.id === configId);
       if (now?.currentValue !== value) {
-        throw new SessionOptionError(configId, `the vendor did not take ${configId} "${value}"`);
+        throw new SessionOptionError(name, `the vendor did not take ${name} "${value}"`);
       }
     }
   }
 
   /** What the vendor offers of models and efforts, from its config options: the efforts of its current model. */
   offer(): BackendOffer | undefined {
-    const model = this.configOptions?.find((option) => option.id === "model");
+    const { options: ids } = this.options.harness;
+    const model = this.configOptions?.find((option) => option.id === ids.model);
     const models = model && selectValues(model);
     if (!model || !models) {
       return undefined;
     }
-    const effort = this.configOptions?.find((option) => option.id === "effort");
+    const effort = this.configOptions?.find((option) => option.id === ids.effort);
     const efforts = effort && selectValues(effort)?.map((entry) => entry.value);
     return {
       models: models.map((entry) => ({
@@ -606,7 +596,7 @@ export class AcpClientBackend implements SessionBackend {
         update.sessionUpdate === "current_mode_update" &&
         !this.settingMode &&
         this.appliedMode !== undefined &&
-        !vendorModeAllowed(this.appliedMode, update.currentModeId)
+        !this.modeAllowed(this.appliedMode, update.currentModeId)
       ) {
         this.options.hooks.onVendorModeChange(update.currentModeId);
       }
@@ -625,6 +615,10 @@ export class AcpClientBackend implements SessionBackend {
       { ...withUnread(params), sessionId: this.options.monadSessionId },
       AbortSignal.any([signal, this.exited.signal]),
     );
+  }
+
+  private modeAllowed(mode: SessionMode, vendorModeId: string): boolean {
+    return vendorModeAllowed(this.options.harness.modes, mode, vendorModeId);
   }
 
   private requireVendorSessionId(): string {

@@ -8,6 +8,7 @@ import { cleanUp, makeSession, NEVER } from "../../../packages/backends/test/nat
 import { AcpOutlet } from "../../../packages/backends/src/native/acp.ts";
 import { NATIVE_TOOLS } from "../../../packages/backends/src/native/tools/index.ts";
 import { AcpClientBackend } from "../../../packages/backends/src/acp-client.ts";
+import { CLAUDE_HARNESS } from "../../../packages/backends/src/claude.ts";
 import { questionCard } from "../src/app/card.ts";
 
 /**
@@ -120,6 +121,7 @@ describe("a call of Claude's, as the pinned adapter asks about it", () => {
   test("of every tool reaches monad over the wire without a loss, its choices too", async () => {
     const asked: RequestPermissionRequest[] = [];
     const backend = await AcpClientBackend.start({
+      harness: CLAUDE_HARNESS,
       command: [process.execPath, fileURLToPath(new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url))],
       cwd: tmpdir(),
       monadSessionId: "s",
