@@ -1,0 +1,13 @@
+# The only Python in this repo: Harbor (the Terminal-Bench runner) and monad's
+# agent adapter for it. Everything else under bench/ is TypeScript.
+[project]
+name = "monad-bench"
+version = "0.0.0"
+description = "Harbor, pinned, plus monad's agent adapter"
+requires-python = "==3.12.*"
+dependencies = ["harbor==0.28.0"]
+
+[tool.uv]
+# harbor_monad is found through PYTHONPATH (bench/src/harbor.ts sets it). A
+# build step here would pull a build backend that uv.lock does not pin.
+package = false

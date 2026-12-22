@@ -5,3 +5,6 @@ dist/
 *.db-wal
 *.db-shm
 .DS_Store
+.venv/
+__pycache__/
+bench/.jobs/

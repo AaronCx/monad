@@ -24,7 +24,7 @@ final class WaitingMessagesTests: XCTestCase {
                 XCTAssert(field.wait(for: \.isHittable, toEqual: true, timeout: 10))
                 field.tap()
                 field.typeText("123")
-                XCTAssert((field.value as? String)?.contains("123") == true)
+                XCTAssert(field.waitForValue(containing: "123"), "it says \(String(describing: field.value))")
             }
             let button = app.buttons[id].firstMatch
             XCTAssert(button.waitForExistence(timeout: 10))

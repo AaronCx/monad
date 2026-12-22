@@ -52,7 +52,7 @@ input and output are terminals, a new interactive session opens with a ring of z
 the monad name. The name moves below the ring at 19 to 26 columns and stands alone at 5 to 18.
 Smaller windows, pipes, `run -p`, `run --prompt` and `attach` skip the banner.
 
-Set `NO_COLOR` or `TERM=dumb` for plain text. The banner uses 24-bit colour when
+Set `NO_COLOR` to anything, or `TERM=dumb`, for plain text. The banner uses 24-bit colour when
 `COLORTERM` is `truecolor` or `24bit`, and the nearest 256-colour shades otherwise.
 
 Before each message in an ordinary Claude session, monad restores your chosen model and
@@ -69,9 +69,9 @@ On restart, monad returns an abandoned ordinary session to idle and holds its qu
 messages for you. Private lock files in `~/.monad/session-runners/` (or under `MONAD_HOME`)
 let monad recognize a stopped runner even when another program gets its process ID.
 Keep the state directory local and private. Leave the lock files in place and avoid
-linking them into a project. An unreadable or changed lock leaves the session untouched.
-Older turns and turns started without a lock still rely on the process ID and can appear
-busy while that ID is in use.
+linking them into a project. A missing, unreadable or changed lock, older turns and turns
+started without a lock leave only the process ID: monad recovers the session when no
+process has it, and shows it as busy while one does.
 
 ## How it works
 
@@ -222,7 +222,9 @@ tool call goes through the same policy. The loop has four tools (`shell`, `read_
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
 per-model settings (`contextWindow`, which must match the server's context size,
 `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. A key is sent only to
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
+`anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
+`inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
 the base URL it is configured for. monadd takes a base URL in the id only on loopback or when it is
 the one configured in `providers.json`. If a monadd from before the native loop is still running,
 `monad run --backend` stops without sending anything; run `monad daemon stop` first.
@@ -354,17 +356,40 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 - **M1** added the daemon, CLI, Claude via `claude-agent-acp`, SQLite replay and the stdio
   bridge for editors such as Zed.
 - **M2** added local checks, review worktrees, `monad review` and opt-in GitHub comments.
-- **R1** brought the native loop, Windows CI and tighter restrictions on tools in untrusted reviews.
+- **R1** brought the native loop, Windows CI, tighter restrictions on tools in untrusted reviews, and a
+  scoreboard (below).
 - **R2 and R4** are being built together. The host has pairing and ordinary session read and
   write APIs. The Swift app combines MonadKit, ordinary coding screens and opt-in mixed text sessions.
 
 ### What's next
 
-- Continue evaluating and improving the native loop. Codex and Gemini support over ACP is planned.
-- Connect ordinary permission answers, changes, model controls and usage screens to the host.
-  Verify the app on a physical phone before distribution. Wake-on-LAN and notifications are planned.
+- Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
+- Connect answers to permission questions, model changes during a session, file changes and usage on the
+  phone to the host. Verify the app on a physical phone before distribution. Wake-on-LAN and notifications
+  are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.
+
+## How the native loop does
+
+`bench/` runs monad's own loop and five other open harnesses on the same tasks of Terminal-Bench 2.1, with one
+local model (Qwen3.8-27B on a 16 GB graphics card), the same limits and one token counter for all. The first
+result, from December 2026, is 24 tasks with three trials each:
+
+| Harness | Passed | Tokens per task (median) |
+|---|---|---|
+| terminus-2 | 42 of 72 | 121,598 |
+| mini-swe-agent | 41 of 72 | 177,204 |
+| pi | 36 of 72 | 182,344 |
+| opencode | 31 of 72 | 192,519 |
+| **monad** | **29 of 72** | **80,698** |
+| codex | 27 of 72, see the note | 161,247 |
+
+monad uses the fewest tokens and passes fewer tasks than the best. Nearly half of its failed trials end
+because one answer runs into the output limit. The intervals are wide, codex was held back by our setup, and the
+time limit makes the numbers unlike those of the public leaderboard: [the report](bench/REPORT.md) has all of
+it. A change to the loop is kept only when a rule that was fixed beforehand says so, and
+[the journal](bench/JOURNAL.md) lists every try, kept or not. So far one was tried and dropped.
 
 ## Lineage
 

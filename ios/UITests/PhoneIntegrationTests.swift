@@ -116,6 +116,32 @@ final class PhoneIntegrationTests: XCTestCase {
         XCTAssertFalse(app.buttons["Allow once"].exists)
     }
 
+    /// The questions go with the connection. What is being typed does not, and it is said that it was not sent.
+    func testANoteStaysWhenTheComputerIsGone() {
+        start(["-away", "1", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"])
+        open(upload)
+        press(app.buttons["strip"].firstMatch)
+        let deny = app.buttons["Deny"].firstMatch
+        XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        deny.press(forDuration: 0.8)
+        press(app.buttons["Deny with a note"].firstMatch)
+        let alert = app.alerts.firstMatch
+        let field = alert.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Run a smaller test")
+        // A second until it is gone, and four until the app no longer hopes.
+        let end = Date(timeIntervalSinceNow: 10)
+        while Date() < end {
+            XCTAssert(field.exists, "the note went away with the connection")
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertEqual(field.value as? String, "Run a smaller test")
+        press(alert.buttons["Deny"])
+        XCTAssert(alert.waitForNonExistence(timeout: 10))
+        XCTAssert(text("Your note was not sent either.").waitForExistence(timeout: 10), "nothing says what became of the note")
+    }
+
     func testAnIncompleteCommandCanOnlyBeDenied() {
         start(["-asks", "more"])
         open("Tidy the release notes")
@@ -169,7 +195,7 @@ final class PhoneIntegrationTests: XCTestCase {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
         }
         field.typeText(value)
-        XCTAssertEqual(field.value as? String, value)
+        XCTAssert(field.waitForValue(value), "it says \(String(describing: field.value))")
     }
 
     private func preview(_ instruction: String, hosted: Bool = false, sharing: Bool = false) {
@@ -235,7 +261,21 @@ final class PhoneIntegrationTests: XCTestCase {
         }
         let field = app.descendants(matching: .any).matching(identifier: "mixed.role").firstMatch
         field.typeText("er")
-        XCTAssertEqual(field.value as? String, "drafter")
+        XCTAssert(field.waitForValue("drafter"), "it says \(String(describing: field.value))")
+    }
+
+    func testScrollingLeavesTheKeyboardAndTheFocus() {
+        startMixed()
+        choose("destination", "synthetic-local · demo-local")
+        type("draft", into: "role")
+        let form = app.descendants(matching: .any).matching(identifier: "mixed.form").firstMatch
+        let from = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -40)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertFalse(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the keyboard went away by itself")
+        // Without another tap.
+        let field = app.descendants(matching: .any).matching(identifier: "mixed.role").firstMatch
+        field.typeText("er")
+        XCTAssert(field.waitForValue("drafter"), "it says \(String(describing: field.value))")
     }
 
     func testARefusalStandsAtTheButtonAndASwipeKeepsTheText() {
@@ -248,7 +288,8 @@ final class PhoneIntegrationTests: XCTestCase {
         press(review)
         let refusal = app.staticTexts["mixed.outcome"].firstMatch
         XCTAssert(refusal.waitForExistence(timeout: 10), "nothing says why there is no preview")
-        XCTAssert(review.isHittable, "the page moved away from the button")
+        // The keyboard goes away with the tap, and the page comes to rest after it.
+        XCTAssert(review.wait(for: \.isHittable, toEqual: true, timeout: 5), "the page moved away from the button")
         XCTAssert(refusal.wait(for: \.isHittable, toEqual: true, timeout: 5), "the reason is out of sight")
         XCTAssert(refusal.label.contains("role"), refusal.label)
 

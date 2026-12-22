@@ -169,7 +169,8 @@ struct MixedSession: View {
         .disabled(busy != nil)
         // Pulled down too far, the sheet would take the text along.
         .interactiveDismissDisabled(!instruction.isEmpty || !excerpt.isEmpty)
-        .scrollDismissesKeyboard(.immediately)
+        // Not at once: the page moves by itself to the field that was tapped, and that must not take its keyboard away again.
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Mixed session")
         .onChange(of: scenePhase) {
             if scenePhase == .background {

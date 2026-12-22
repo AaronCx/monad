@@ -1,0 +1,79 @@
+{
+  "plan": {
+    "split": "dev",
+    "tasks": 24,
+    "left_out": [
+      "mteb-leaderboard"
+    ],
+    "trials": 3,
+    "agent_timeout_cap_s": 900,
+    "max_attempts": 3,
+    "dataset": "terminal-bench/terminal-bench-2-1",
+    "dataset_version": "sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a",
+    "dataset_release": "2.0.2, revision 6",
+    "model": "qwen3.8-27b-ud-iq3-s",
+    "context_window": 49152,
+    "max_output_tokens": 10000,
+    "settings": {
+      "temperature": 1,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0,
+      "presence_penalty": 0,
+      "repeat_penalty": 1,
+      "reasoning_effort": "medium",
+      "chat_template_kwargs": {
+        "reasoning_effort": "medium"
+      }
+    },
+    "serial_requests": true,
+    "load": {
+      "start": 1.5,
+      "void": 2,
+      "cpus": 10
+    },
+    "server": {
+      "kind": "llama-server",
+      "build": "b13171-88405c1af",
+      "context_window": 49152,
+      "slots": 1,
+      "where": "a machine the server command chose"
+    },
+    "harnesses": [
+      {
+        "id": "monad-native",
+        "version": "db030c9cd07e45518f371cec85ff885aa5ed6280",
+        "code": "98b433f9053c697b1bbfd30504f612a64a73b0aa8ae20e4dd848624b1e577ce4"
+      },
+      {
+        "id": "monad-native",
+        "version": "861fd29375036e7ea63ec0fb9d1fff26684c1348",
+        "code": "a26662455e4fd3e1b158fdc758ced0787bdb160e12b7ad0a35c1b80d1053dd28"
+      }
+    ],
+    "excluded": {}
+  },
+  "machine": {
+    "processor": "Apple M4",
+    "memory_gb": 16,
+    "system": "darwin 27 arm64",
+    "docker": "Docker 29.10.1, aarch64, 10 CPUs, 7.7 GiB"
+  },
+  "tooling_commit": "37be698131aebe83dfec6b9e9cb4cfdd76792d6e",
+  "started_at": "2026-12-20T06:08:39.419Z",
+  "finished_at": "2026-12-21T05:12:20.210Z",
+  "repeats": {},
+  "voids": {
+    "monad-native db030c9cd07e45518f371cec85ff885aa5ed6280": {
+      "server": 7,
+      "load": 0
+    },
+    "monad-native 861fd29375036e7ea63ec0fb9d1fff26684c1348": {
+      "server": 4,
+      "load": 0
+    }
+  },
+  "dropped": {},
+  "server_errors": {},
+  "repairs": []
+}

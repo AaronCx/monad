@@ -1,0 +1,135 @@
+{
+  "monad-native": {
+    "version": "$commit",
+    "runs_on": "container",
+    "agent": {
+      "import_path": "harbor_monad.agent:MonadAgent",
+      "model_name": "openai/$model",
+      "skip_model_parsing": true,
+      "kwargs": {
+        "version": "$commit",
+        "dist_dir": "$dist_dir",
+        "model": "$model",
+        "endpoint": "$base_url",
+        "agent_timeout_sec": "$agent_timeout_sec",
+        "context_window": "$context_window",
+        "max_output_tokens": "$max_output_tokens"
+      }
+    }
+  },
+  "terminus-2": {
+    "version": "2.0.0",
+    "runs_on": "host",
+    "agent": {
+      "name": "terminus-2",
+      "model_name": "openai/$model",
+      "base_url": "$base_url",
+      "model_api_key_name": "$api_key_env",
+      "model_api_format": "openai_chat_completions",
+      "kwargs": {
+        "model_info": {
+          "max_input_tokens": "$context_window",
+          "max_output_tokens": "$max_output_tokens",
+          "input_cost_per_token": 0,
+          "output_cost_per_token": 0
+        },
+        "llm_call_kwargs": { "timeout": "$request_timeout_sec" },
+        "record_terminal_session": false
+      }
+    }
+  },
+  "opencode": {
+    "version": "1.19.6",
+    "runs_on": "container",
+    "agent": {
+      "name": "opencode",
+      "model_name": "local/$model",
+      "base_url": "$base_url",
+      "model_api_key_name": "$api_key_env",
+      "model_api_format": "openai_chat_completions",
+      "env": { "OPENCODE_DISABLE_MODELS_FETCH": "1" },
+      "kwargs": {
+        "version": "$version",
+        "disable_web_search": true,
+        "opencode_config": {
+          "share": "disabled",
+          "autoupdate": false,
+          "snapshot": false,
+          "provider": {
+            "local": {
+              "options": { "timeout": false, "headerTimeout": false, "chunkTimeout": false },
+              "models": {
+                "$model": {
+                  "limit": { "context": "$context_window", "output": "$max_output_tokens" }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "pi": {
+    "version": "1.10.0",
+    "runs_on": "container",
+    "agent": {
+      "name": "pi",
+      "model_name": "openai/$model",
+      "base_url": "$base_url",
+      "model_api_key_name": "$api_key_env",
+      "model_api_format": "openai_chat_completions",
+      "env": { "PI_OFFLINE": "1" },
+      "kwargs": {
+        "version": "$version",
+        "context_window": "$context_window",
+        "max_output_tokens": "$max_output_tokens"
+      }
+    }
+  },
+  "mini-swe-agent": {
+    "version": "2.4.6",
+    "runs_on": "container",
+    "agent": {
+      "name": "mini-swe-agent",
+      "model_name": "openai/$model",
+      "base_url": "$base_url",
+      "model_api_key_name": "$api_key_env",
+      "model_api_format": "openai_chat_completions",
+      "kwargs": {
+        "version": "$version",
+        "max_tokens": "$max_output_tokens"
+      }
+    }
+  },
+  "codex": {
+    "version": "0.177.4",
+    "runs_on": "container",
+    "agent": {
+      "name": "codex",
+      "model_name": "$model",
+      "skip_model_parsing": true,
+      "base_url": "$base_url",
+      "model_api_key_name": "$api_key_env",
+      "kwargs": {
+        "version": "$version",
+        "disable_web_search": true,
+        "config": {
+          "model_provider": "bench",
+          "model_providers": {
+            "bench": {
+              "name": "bench",
+              "env_key": "$api_key_env",
+              "wire_api": "responses",
+              "supports_websockets": false,
+              "stream_idle_timeout_ms": "$request_timeout_ms"
+            }
+          },
+          "model_context_window": "$context_window",
+          "check_for_update_on_startup": false,
+          "analytics": { "enabled": false },
+          "feedback": { "enabled": false }
+        }
+      }
+    }
+  }
+}

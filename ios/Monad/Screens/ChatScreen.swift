@@ -10,6 +10,7 @@ struct ChatScreen: View {
     /// It follows the end until the person scrolls away from it.
     @State private var isFollowing = true
     @State private var isTouched = false
+    @State private var left = 0
     @State private var isNearEnd = true
     @State private var footHeight = 0
     @State private var isNearTop = false
@@ -63,7 +64,7 @@ struct ChatScreen: View {
             .scrollTargetLayout()
             .frame(maxWidth: Look.readingWidth)
             .padding(.horizontal, Look.Gap.large).padding(.top, Look.Gap.medium)
-            .frame(maxWidth: .infinity, minHeight: [2, 8].contains(Trial.number) ? max(0, room - CGFloat(footHeight) - 2 * Look.Gap.small) : nil, alignment: .bottom)
+            .frame(maxWidth: .infinity)
         }
         .accessibilityIdentifier("conversation")
         .scrollPosition($position)
@@ -85,15 +86,16 @@ struct ChatScreen: View {
         // is folded, it is brought back once.
         .onChange(of: Below(room: Int(room), foot: footHeight)) { old, new in
             Trial.note("below \(old.room)/\(old.foot) -> \(new.room)/\(new.foot) following \(isFollowing) near end \(isNearEnd) touched \(isTouched)")
-            guard isFollowing else { return }
-            switch Trial.number {
-            case 3, 9: Task { try? await Task.sleep(for: .milliseconds(500)); position.scrollTo(edge: .bottom) }
-            case 4: position = ScrollPosition(idType: Int64.self, edge: .bottom)
-            case 6: break
-            default: position.scrollTo(edge: .bottom)
-            }
+            if isFollowing, Trial.number == 0 { position.scrollTo(edge: .bottom) }
         }
-        .modifier(Trial.Watch())
+        .onScrollGeometryChange(for: Int.self) {
+            Trial.number == 10 ? Int(($0.contentSize.height - $0.contentOffset.y - $0.containerSize.height + $0.contentInsets.bottom).rounded()) : 0
+        } action: { left = $1 }
+        .task(id: Below(room: Int(room), foot: footHeight)) {
+            guard Trial.number == 10, (try? await Task.sleep(for: .milliseconds(300))) != nil, isFollowing, !isTouched, abs(left) > 1 else { return }
+            Trial.note("corrected by \(left)")
+            position.scrollTo(edge: .bottom)
+        }
         .task { await Trial.probe() }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
@@ -528,9 +530,10 @@ struct ChangesScreen: View {
     }
 }
 
-/// Only on the branch that looks for the reason why the rows stay behind the field when the keyboard comes.
+/// Only on the branch that looks for the right way to stay at the end.
 @MainActor enum Trial {
     static let number = UserDefaults.standard.integer(forKey: "trial")
+    static var ask: (() async -> Void)?
     static func note(_ text: String) {
         let line = "TRIAL \(number) \(String(format: "%.2f", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1000))) \(text)\n"
         guard let file = fopen("/tmp/monad-trial.log", "a") else { return }
@@ -539,24 +542,19 @@ struct ChangesScreen: View {
     }
     /// Reads the scroll views from outside, so that SwiftUI does not know that anybody looks.
     static func probe() async {
-        for _ in 0..<60 {
+        let asks = UserDefaults.standard.integer(forKey: "trialask")
+        for turn in 0..<100 {
+            if turn == asks * 2 { note("STEP question"); await ask?() }
             try? await Task.sleep(for: .milliseconds(500))
             if Task.isCancelled { return }
             let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
             var views: [UIView] = windows
             while let view = views.popLast() {
                 views += view.subviews
-                guard let scroll = view as? UIScrollView, scroll.bounds.height > 300, scroll.window != nil else { continue }
-                let (a, c) = (scroll.adjustedContentInset, scroll.contentInset)
-                note("scroll \(type(of: scroll)) offset \(Int(scroll.contentOffset.y)) content \(Int(scroll.contentSize.height)) bounds \(Int(scroll.bounds.height)) adjusted \(Int(a.top))/\(Int(a.bottom)) own \(Int(c.top))/\(Int(c.bottom)) safe \(Int(scroll.safeAreaInsets.bottom))")
+                guard let scroll = view as? UIScrollView, scroll.accessibilityIdentifier == "conversation" || scroll.bounds.height > 250, scroll.window != nil else { continue }
+                let a = scroll.adjustedContentInset
+                note("scroll \(Int(scroll.contentOffset.x)) offset \(Int(scroll.contentOffset.y)) content \(Int(scroll.contentSize.height)) bounds \(Int(scroll.bounds.height)) adjusted \(Int(a.top))/\(Int(a.bottom))")
             }
-        }
-    }
-    struct Watch: ViewModifier {
-        func body(content: Content) -> some View {
-            if Trial.number == 5 {
-                content.onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, _ in }
-            } else { content }
         }
     }
 }
