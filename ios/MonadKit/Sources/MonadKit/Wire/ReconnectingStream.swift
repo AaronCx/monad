@@ -29,7 +29,7 @@ public struct Backoff: Sendable {
 
 /// What one connection of a stream says of itself, in the order in which it comes.
 public enum StreamPart: Equatable, Sendable {
-    /// A request goes out for it. That happens twice when the first one is refused in a way that says to ask again.
+    /// A request goes out for it, and another one after each refusal that says to ask again: four at most. Each has its own time.
     case sent
     /// The computer that this phone knows is the one that sends it. Nothing before this says so, not the headers either.
     case proven
