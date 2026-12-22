@@ -357,6 +357,12 @@ public final class MachineModel: Identifiable {
             // What is on later pages stays as it was.
             let oldest = page.next == nil ? nil : page.sessions.last?.lastActiveAt
             let ids = Set(page.sessions.map(\.id))
+            // One that was archived while the phone could not hear of it is only missing in the list. Its conversation, when it is
+            // open, goes on with what is known until the computer has said what it is now.
+            for (session, conversation) in conversations where conversation.model != nil {
+                others[session] = sessions.first { $0.id == session } ?? others[session]
+                Task { await find(session) }
+            }
             sessions = sorted(page.sessions + sessions.filter { known in oldest.map { known.lastActiveAt < $0 } ?? false && !ids.contains(known.id) })
             questions = (list?.questions ?? []).sorted { $0.seq < $1.seq }
             knowsQuestions = true
@@ -632,9 +638,10 @@ public final class MachineModel: Identifiable {
 
     public func summary(of session: String) -> SessionSummary? { sessions.first { $0.id == session } ?? others[session] }
 
-    /// What a session is has to be known before anything is sent to it. Nothing is told of an archived one, so it is asked for again.
+    /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing
+    /// of an archived one, so that is asked for again.
     func find(_ session: String) async {
-        guard summary(of: session)?.archived != false, let found = try? await client.session(session) else { return }
+        guard !sessions.contains(where: { $0.id == session }), let found = try? await client.session(session) else { return }
         others[session] = found
     }
 

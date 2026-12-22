@@ -925,6 +925,46 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    enum Break: CaseIterable, Sendable { case away, line, listFailsAtFirst }
+
+    /// Archived on another phone while this one could not hear of it. The new list is only without the session, and the
+    /// conversation that is open can be written to all the same.
+    @Test(arguments: Break.allCases) func aSessionThatWasArchivedInABreak(how: Break) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("go", [.say("done")])])
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let other = try await MonadModelsTests.app(with: studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        if how == .line {
+            for _ in 0..<500 { await between.next("GET /stream", .lost) }
+            await studio.hangUp()
+            try await eventually("the line is gone") { await between.count("GET /stream") > 2 }
+        } else {
+            await app.becomeInactive()
+        }
+        #expect(await other.machines[0].mark(session, archived: true) == nil)
+        await studio.hold("/sessions/\(session)")
+        switch how {
+        case .away: await app.becomeActive()
+        case .line: await between.forget("GET /stream")
+        case .listFailsAtFirst:
+            await between.next("GET /sessions", .says(500, Between.refusal("internal")))
+            await app.becomeActive()
+        }
+        try await eventually("off the list") { app.sessions.isEmpty }
+        #expect(talk.canSend && talk.summary?.title == "a")
+        await studio.letGo()
+        try await eventually("what it is now") { talk.summary?.archived == true }
+        talk.draft = "more"
+        await talk.send()
+        try await eventually("the answer") { talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: more"] }
+        await talk.close()
+        await app.end()
+        await other.end()
+    }
+
     /// A computer that is asleep does not refuse, it says nothing at all, and what it said the last time is no answer.
     @Test func nothingWaitsOnlyWhenEveryComputerHasSaidSo() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
