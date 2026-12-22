@@ -1379,9 +1379,10 @@ export class SessionManager {
    * Cancels the in-flight turn and resolves any held permission request. A queue waits for a person after it. The
    * turn that this process runs is always reached. The row may be another live monadd's all the same, one on this
    * state directory that wrote it since, or closed by one: its claim and its queue stay as they are, and closed
-   * stays closed. `by` is who cancelled, for the questions it settles: the person at the computer when absent.
+   * stays closed. `by` is who cancelled, for the questions it settles: the person at the computer when absent,
+   * nobody when null.
    */
-  async cancel(id: SessionId, by?: Answerer): Promise<void> {
+  async cancel(id: SessionId, by?: Answerer | null): Promise<void> {
     const session = this.live.get(id);
     const run = this.store.sessionRun(id);
     if (!run) return;

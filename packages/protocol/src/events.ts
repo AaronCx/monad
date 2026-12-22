@@ -66,7 +66,7 @@ export type EventRecord = z.infer<typeof EventRecordSchema>;
  * of `monad exec` in a disposable container, never of a daemon session. A
  * policy never picks allow_always or reject_always; only a human can, at the
  * computer. "agent" is a question that nobody answered: the agent took it back,
- * or its process ended.
+ * or its process ended, also as monadd stopped.
  */
 export const PermissionResolvedBySchema = z.enum([
   "human",

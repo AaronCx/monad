@@ -726,7 +726,7 @@ follows.
 |---|---|---|
 | a person at the computer, by an answer, a cancel or a close | `human` | `computer` |
 | a paired device, by an answer, a cancel or a close | its name, with `deviceId` | its name; `this` in a receipt to itself |
-| nobody: the agent took it back, or its process ended, also when monad stopped it | `agent`, with `message` | `null` |
+| nobody: the agent took it back, or its process ended, also when monad stopped it or was itself stopped | `agent`, with `message` | `null` |
 | a policy of monad's | `policy:interactive`, `policy:review`, `policy:fix` | never asked |
 
 The contract has `computer` in the log as well. The log keeps `human`, which it has said since the first version and
@@ -991,7 +991,7 @@ session and the prompt's number, never a text; a confirmation that cannot be aud
   races, another card, another question's, session's, device's or machine's signature, replays, a restart, a
   revocation and a folder removed in between, "always", cut cards, notes in both modes, the cancel's limit),
   `app-questions-monadd.test.ts` (a real monadd, the fake agent, a client and two phones, calls that monad cannot read
-  whole, a vendor killed, a monadd killed), `apps/cli/test/client.test.ts`, `question-elsewhere.test.ts` and `native-run.test.ts` (the command line that
+  whole, a vendor killed, a monadd killed or stopped), `apps/cli/test/client.test.ts`, `question-elsewhere.test.ts` and `native-run.test.ts` (the command line that
   drops a question).
 - Mixed sessions: `apps/daemon/test/app-server.test.ts` (the seven routes with their authentication and body limit,
   each POST without a signature, one phone from another, a revocation and a new token during a turn, a confirmation

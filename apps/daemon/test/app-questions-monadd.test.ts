@@ -15,7 +15,7 @@ import { bootDaemon, connectClient, initialize, type TestClient, type TestDaemon
  * Questions from anywhere against a real monadd (decision record 0014, milestone 4): src/main.ts under bun with a
  * MONAD_HOME of its own, the fake ACP agent as its vendor, a client over HTTP as the command line is one, and two
  * phones. Who is first, who is told, a vendor that takes its question back or dies, a denial with words in a fix
- * session, and a monadd that dies with a question open. Nothing here waits on more than one stream of a phone.
+ * session, and a monadd that dies or is stopped with a question open. Nothing here waits on more than one stream of a phone.
  */
 
 setDefaultTimeout(90_000);
@@ -105,6 +105,21 @@ async function attach(id: string, name: string): Promise<TestClient> {
   await client.connection.agent.request(methods.agent.session.load, { sessionId: id, cwd: folder, mcpServers: [] });
   return client;
 }
+
+/** monadd again on the same state directory, once it has ended. */
+async function bootAgain(): Promise<void> {
+  daemon = await bootDaemon(home, env, ["--app-port", "0"]);
+  await waitFor(() => appPort() !== undefined, "the app listener");
+}
+
+/** A phone as it finds the monadd that runs now. */
+const again = (phone: TestPhone): TestPhone =>
+  Object.assign(new TestPhone({ baseUrl: `http://127.0.0.1:${appPort()}`, name: phone.name, login: LOGIN }), {
+    token: phone.token,
+    deviceId: phone.deviceId,
+    link: phone.link,
+    privateKey: phone.privateKey,
+  });
 
 const settledOn = (stream: PhoneEventStream, key: string) =>
   stream.events.filter(({ name }) => name === "question-settled").map(({ data }) => JSON.parse(data)).filter((news) => news.key === key);
@@ -291,10 +306,8 @@ describe("a question of a real session", () => {
     const [question] = (await waitForQuestions(phone, id)) as [Question];
     daemon.proc.kill("SIGKILL");
     await daemon.proc.exited;
-    daemon = await bootDaemon(home, env, ["--app-port", "0"]);
-    await waitFor(() => appPort() !== undefined, "the app listener");
-    const back = new TestPhone({ baseUrl: `http://127.0.0.1:${appPort()}`, name: phone.name, login: LOGIN });
-    Object.assign(back, { token: phone.token, deviceId: phone.deviceId, link: phone.link, privateKey: phone.privateKey });
+    await bootAgain();
+    const back = again(phone);
     expect(await questions(back, id)).toEqual([]);
     const refused = await answer(back, question, "allow");
     expect([refused.status, refused.json.error.code]).toEqual([410, "question_gone"]);
@@ -305,5 +318,23 @@ describe("a question of a real session", () => {
     expect(next.key).not.toBe(question.key);
     expect((await answer(back, next, "allow")).json).toEqual({ accepted: true, by: "this" });
     await waitFor(async () => (await said(back, id)).includes("ask_1: allow"), "the turn's end");
+  });
+
+  test("a monadd that is stopped answers nobody's question: the log and a phone's stream say that nobody did", async () => {
+    const phone = again(phones[0]);
+    const id = await start(phone, "fake-agent:ask [{},{}]");
+    const open = await waitForQuestions(phone, id, 2);
+    const stream = await phone.openEvents("/app/v1/stream");
+    await waitFor(() => stream.events.filter(({ name }) => name === "question").length === 2, "the questions on the stream");
+    // The same way as a signal on POSIX, and the one that Windows has too.
+    await master("POST", "/v1/shutdown");
+    expect(await daemon.proc.exited).toBe(0);
+    await stream.ended;
+    for (const { key } of open) {
+      expect(settledOn(stream, key)).toEqual([{ key, by: null }]);
+    }
+    await bootAgain();
+    const resolved = (await log(again(phone), id)).filter(({ kind }) => kind === "permission_resolved").map(({ payload }) => payload);
+    expect(resolved).toMatchObject(open.map(({ seq }) => ({ by: "agent", outcome: { outcome: "cancelled" }, requestSeq: seq, message: "the agent stopped before anyone answered" })));
   });
 });
