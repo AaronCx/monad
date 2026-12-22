@@ -114,6 +114,8 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var asks: [String: Task<Answer, Never>] = [:]
     /// Where the newest row began that ever came. What is before it does not come with the news any more.
     @ObservationIgnored private var newest: Int64 = 0
+    /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
+    @ObservationIgnored private var turn: Int64?
     /// Messages that the computer is asked to give back.
     public private(set) var withdrawing: Set<String> = []
     @ObservationIgnored private var isEnded = false
@@ -320,6 +322,7 @@ public final class ConversationModel: Identifiable {
             window = TranscriptWindow(newest: rows)
             rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
             show()
+            turn = rows.last(where: \.isPrompt)?.position
             arrived(rows)
             isEmpty = false
             let hasStart = (try? await machine.store.place(of: session)?.hasStart) ?? false
@@ -333,6 +336,7 @@ public final class ConversationModel: Identifiable {
             if window.rows.count == window.limit, window.rows.first?.position != first { isAtStart = false }
             for item in items { rendered[item.id] = item }
             show()
+            turn = rows.last(where: \.isPrompt)?.position ?? turn
             arrived(rows)
         case .context(let now): context = now
         case .commands(let now): commands = now
@@ -697,8 +701,19 @@ public final class ConversationModel: Identifiable {
         Task { [session, store = machine.store] in try? await store.save(outbox: data, for: session) }
     }
 
+    /// Ends the turn that is on the screen. Where the phone does not know which one runs, it ends whichever it is.
     public func stop() async {
-        do { try await machine.client.cancel(session) } catch { problem = Words.of(error, machine.name) }
+        problem = nil
+        let turn = link == .live && !isCatchingUp ? turn : nil
+        do {
+            let now = try await machine.client.cancel(session, turn: turn)
+            // The next message can have started before the news of it came, and that turn was not meant. One that is about to end can
+            // still be said to run, so the log says which one it is.
+            guard let turn, let now, [.running, .waiting].contains(now.state),
+                let page = try? await machine.client.events(of: session, limit: 20), page.events.contains(where: { $0.kind == .prompt && $0.seq > turn })
+            else { return }
+            problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
+        } catch { problem = Words.of(error, machine.name) }
     }
 
     public func loadOptions() async {

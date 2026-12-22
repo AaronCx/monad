@@ -41,6 +41,13 @@ private final class PhoneLock: Sendable {
         let session: String
 
         func count(_ request: String) async -> Int { await studio.requests.count { $0 == request } }
+        /// What came there with a request of this kind, once it was opened.
+        func bodies(_ request: String) async -> [JSONValue] {
+            await studio.bodies.filter { $0.request == request }.compactMap { try? JSONDecoder().decode(JSONValue.self, from: $0.body) }
+        }
+        func prompts() async -> [String] {
+            await studio.log(of: session).filter { $0.kind == .prompt }.compactMap { $0.payload["_meta"]?["monad.sh/promptId"]?.string }
+        }
     }
 
     /// The conversation is open, and what is in it is on the screen. "first" waits for an answer, and everything else is over at once.
@@ -227,6 +234,41 @@ private final class PhoneLock: Sendable {
         await studio.work(on: "news", in: screen.session)
         try await eventually("news") { talk.items.contains { if case .prompt(let text, _) = $0.row.content { text == "news" } else { false } } }
         #expect(!talk.isCatchingUp && talk.link == .live)
+        await leave(screen)
+    }
+
+    // MARK: Stopping
+
+    /// The turn that is on the screen, and no other one that began meanwhile. Where nobody knows which one that is, whichever runs.
+    @Test func stopEndsTheTurnThatIsOnTheScreen() async throws {
+        let screen = try await screen()
+        let (studio, talk) = (screen.studio, screen.talk)
+        let path = "POST /sessions/\(screen.session)/cancel"
+        func turn() async -> Int64? { await studio.log(of: screen.session).last { $0.kind == .prompt }?.seq }
+        await studio.work(on: "first", in: screen.session)
+        try await eventually("it runs") { talk.isWorking && talk.items.contains { if case .prompt = $0.row.content { true } else { false } } }
+        let first = try #require(await turn())
+        await talk.stop()
+        #expect(await screen.bodies(path) == [["promptSeq": .integer(first)]])
+        try await eventually("stopped") { !talk.isWorking }
+        #expect(talk.problem == nil)
+        // Another one begins, and the news of it do not come.
+        await studio.withhold("event")
+        await studio.work(on: "first", in: screen.session)
+        try await eventually("it runs too") { talk.isWorking }
+        await talk.stop()
+        #expect(await screen.bodies(path).last == ["promptSeq": .integer(first)])
+        #expect(await studio.summary(of: screen.session)?.state == .waiting)
+        #expect(talk.problem?.hasPrefix("Studio works on another message by now.") == true, "\(talk.problem ?? "")")
+        // Without a line the phone cannot know what runs.
+        await studio.withhold(nil)
+        await studio.refuse("GET /sessions/*/events", 429, "too_many_requests")
+        await studio.hangUp()
+        try await eventually("no line") { if case .lost = talk.link { true } else { false } }
+        await talk.stop()
+        #expect(await screen.bodies(path).last == [:])
+        #expect(await studio.summary(of: screen.session)?.state == .idle)
+        #expect(talk.problem == nil)
         await leave(screen)
     }
 
