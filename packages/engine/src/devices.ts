@@ -47,6 +47,7 @@ export const AUDIT_KINDS = [
   "prompt_withdrawn",
   "session_cancelled",
   "session_closed",
+  "options_changed",
   // Milestone 4: an answer to a question, with the question, its number in the log, the choice and the card's hash;
   // and one that did nothing, with why.
   "question_answered",

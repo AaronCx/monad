@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -13,6 +14,7 @@ import type {
   ErrorPayload,
   EventKind,
   EventRecord,
+  OptionsChangedPayload,
   SessionId,
   SessionMode,
   SessionPr,
@@ -20,6 +22,7 @@ import type {
   TrustLevel,
 } from "@aaroncx/protocol";
 import {
+  deviceLabel,
   PROMPT_DEVICE_META_KEY,
   PROMPT_ID_META_KEY,
   parseBackendId,
@@ -45,7 +48,7 @@ import {
   type PermissionPolicyHooks,
   type SettledQuestion,
 } from "./policy.ts";
-import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type SessionRun, type SessionStore } from "./store.ts";
+import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
@@ -76,8 +79,8 @@ export class SessionWriteError extends Error {
 }
 
 /**
- * A model or effort that a session asks for and its backend does not offer: thrown by the backend while it starts,
- * so that the session never runs on another one without a word.
+ * A model or effort that a session asks for and its backend does not offer: thrown by the backend while it starts, or
+ * before a prompt goes to the vendor, so that the session never runs on another one without a word.
  */
 export class SessionOptionError extends Error {
   constructor(
@@ -169,6 +172,12 @@ export interface SessionWatch {
  * around a spawned vendor ACP agent.
  */
 export interface SessionBackend {
+  /**
+   * What the next prompt runs on. Called before every prompt and never during one, with the options that the session
+   * had as the prompt went into its log. The backend's kind and provider are always the ones it was started with.
+   * Optional: absent means a backend that has nothing to choose.
+   */
+  useOptions?(options: RunOptions): void;
   prompt(params: PromptRequest): Promise<PromptResponse>;
   cancel(): Promise<void>;
   close(): Promise<void>;
@@ -314,6 +323,12 @@ const SHUTDOWN_START_WAIT_MS = 10_000;
 /** Why a start is aborted, or refused, once shutdown has begun. */
 const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 
+interface TurnOptions {
+  beforeTurnEnded?: (stopReason: string) => void;
+  /** The phone's message that the turn began with. */
+  message?: SubmittedPrompt;
+}
+
 interface LiveSession {
   id: SessionId;
   backend?: SessionBackend;
@@ -344,6 +359,8 @@ interface LiveSession {
    * waits, the queue goes on, also when a denial ended the turn.
    */
   wordsWithDenials?: string[];
+  /** The queue waits because the vendor refused the session's model or effort: choosing another lets it go on. */
+  optionRefused?: boolean;
 }
 
 export interface SessionManagerOptions {
@@ -407,7 +424,7 @@ export interface CreateSessionParams {
   id?: SessionId;
   cwd: string;
   mode?: SessionMode;
-  /** Which backend serves the session, for good. Absent means claude-acp. */
+  /** Which backend serves the session: its kind and provider for good. Absent means claude-acp. */
   backend?: BackendId;
   /**
    * Decision record 0009. Interactive sessions from `monad run` are trusted
@@ -1106,7 +1123,7 @@ export class SessionManager {
     session.promptLock.tryAcquire("turn");
     this.releaseHold(id, false);
     const params = phonePrompt(id, prompt);
-    this.startTurn(id, session, (claim) => this.appendAndPublish(id, "prompt", params, claim), params).catch(() => {
+    this.startTurn(id, session, (claim) => this.appendAndPublish(id, "prompt", params, claim), params, { message: prompt }).catch(() => {
       // In the log already: the error event of the turn.
     });
     return { state: "started" };
@@ -1197,16 +1214,20 @@ export class SessionManager {
     session: LiveSession,
     append: (claim: () => void) => EventRecord,
     params: PromptRequest,
-    options?: { beforeTurnEnded?: (stopReason: string) => void },
+    options?: TurnOptions,
   ): Promise<PromptResponse> {
+    let runsOn: RunOptions;
     try {
       // A new turn: the vendor may leave the mode and be set back again.
       session.vendorModeRestores = undefined;
       session.cancelled = false;
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
+      session.optionRefused = false;
       clearTimeout(session.idleTimer);
       session.promptSeq = append(() => this.store.setStatus(id, "running", this.pid)).seq;
+      // Read in the step that put the prompt in the log: a change from now on is for the next one.
+      runsOn = runOptions(this.mustGet(id));
       this.changed({ sessionId: id, kind: "status" });
     } catch (error) {
       try {
@@ -1219,18 +1240,20 @@ export class SessionManager {
       }
       throw error;
     }
-    return this.runTurn(id, session, params, options);
+    return this.runTurn(id, session, params, runsOn, options);
   }
 
   private async runTurn(
     id: SessionId,
     session: LiveSession,
     params: PromptRequest,
-    options?: { beforeTurnEnded?: (stopReason: string) => void },
+    runsOn: RunOptions,
+    options?: TurnOptions,
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
     try {
-      const backend = await this.ensureBackend(id);
+      const backend = await this.ensureBackend(id, runsOn);
+      backend.useOptions?.(runsOn);
       // A cancel while the backend started found nothing to cancel there: the message must not go out after it.
       const response: PromptResponse = session.cancelled
         ? { stopReason: "cancelled" }
@@ -1241,13 +1264,81 @@ export class SessionManager {
       ended = response.stopReason === "end_turn" ? "ok" : "stopped";
       return response;
     } catch (error) {
-      this.appendAndPublish(id, "error", {
-        message: error instanceof Error ? error.message : String(error),
-      });
+      if (
+        error instanceof SessionOptionError &&
+        options?.message !== undefined &&
+        !session.cancelled &&
+        this.live.get(id) === session &&
+        !this.closing.has(id) &&
+        !this.takenOver(id)
+      ) {
+        ended = this.putBack(id, session, options.message, runsOn, error) ? "ok" : "failed";
+      } else {
+        this.appendAndPublish(id, "error", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
       this.turnOver(id);
       throw error;
     } finally {
       this.finishTurn(id, session, ended);
+    }
+  }
+
+  /**
+   * The vendor refused the session's model or effort before it got the message, so the message waits again, at the
+   * front of the queue, until a person chooses another one (setOptions). True when somebody did while the vendor
+   * started: then it goes on at once.
+   */
+  private putBack(id: SessionId, session: LiveSession, message: SubmittedPrompt, refused: RunOptions, error: SessionOptionError): boolean {
+    const record = this.mustGet(id);
+    const goesOn = this.decides(record, false) && !isDeepStrictEqual(runOptions(record), refused);
+    const next = this.decides(record, false)
+      ? `The message waits: choose another ${error.option}, and it is sent.`
+      : `The message waits: choose another ${error.option} and send a message, and both are sent.`;
+    const payload = { message: goesOn ? error.message : `${error.message}. ${next}`, refused: error.option };
+    this.appendAndPublish(id, "error", payload, () => {
+      this.store.writing.requeue(id, message);
+      if (!goesOn) {
+        this.store.writing.setHeld(id, true);
+      }
+    });
+    session.optionRefused = !goesOn;
+    this.changed({ sessionId: id, kind: "queue" });
+    return goesOn;
+  }
+
+  /**
+   * Another model or effort for a session (decision record 0014, "Model and effort"): it holds from the next prompt
+   * on, a waiting message's included, and a running turn goes on with what it has. In the log and on the record in one
+   * step. Which are offered is the caller's to know; that the harness, the provider and its address stay is checked
+   * here. A vendor's process is neither started nor asked. A queue that waits because the vendor refused the last
+   * choice goes on, except in fix mode, where only a signed message is a person's decision about it.
+   */
+  setOptions(id: SessionId, options: RunOptions, by: Answerer = { kind: "computer" }): void {
+    const record = this.mustGet(id);
+    if (record.status === "closed" || this.closing.has(id)) {
+      throw new SessionWriteError("session_closed", `session ${id} is closed`);
+    }
+    const [was, is] = [parseBackendId(record.backend), parseBackendId(options.backend)];
+    if (was === undefined || is === undefined || !isDeepStrictEqual({ ...was, model: "" }, { ...is, model: "" })) {
+      throw new Error(`session ${id} stays on its harness and provider: ${record.backend} cannot become ${options.backend}`);
+    }
+    const model = is.kind === "native" ? is.model : options.model;
+    const payload: OptionsChangedPayload = {
+      backend: options.backend,
+      ...(model === undefined ? {} : { model }),
+      ...(options.effort === undefined ? {} : { effort: options.effort }),
+      ...(by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
+    };
+    this.appendAndPublish(id, "options_changed", payload, () => this.store.setOptions(id, options));
+    const session = this.live.get(id);
+    if (session?.optionRefused && this.decides(record, false)) {
+      session.optionRefused = false;
+      this.releaseHold(id);
+      if (!this.takenOver(id)) {
+        this.startNext(id, session); // Otherwise the other monadd goes on with the queue as its turn ends.
+      }
     }
   }
 
@@ -1333,6 +1424,7 @@ export class SessionManager {
           return event;
         },
         params,
+        { message: next },
       ).catch(() => {
         // In the log already.
       });
@@ -1413,6 +1505,9 @@ export class SessionManager {
     }
     if (session?.promptLock.held) {
       session.cancelled = true;
+    }
+    if (session) {
+      session.optionRefused = false; // The queue waits for a person now, whatever it waited for.
     }
     if (ours && this.store.writing.queueLength(id) > 0) {
       this.holdQueue(id, run);
@@ -1973,7 +2068,8 @@ export class SessionManager {
     return session;
   }
 
-  private async ensureBackend(id: SessionId): Promise<SessionBackend> {
+  /** `runsOn` is what the turn that needs the backend runs on, which can have changed on the record since. */
+  private async ensureBackend(id: SessionId, runsOn?: RunOptions): Promise<SessionBackend> {
     const session = this.ensureLive(id);
     if (session.backend) {
       return session.backend;
@@ -1989,7 +2085,7 @@ export class SessionManager {
       if (this.shuttingDown) {
         throw new Error(SHUTTING_DOWN);
       }
-      const record = this.mustGet(id);
+      const record = { ...this.mustGet(id), ...runsOn };
       const hooks: BackendHooks = {
         onUpdate: (params) => {
           this.appendAndPublish(id, "update", params);
@@ -2067,6 +2163,10 @@ export class SessionManager {
     }
     return record;
   }
+}
+
+function runOptions({ backend, model, effort }: SessionRecord): RunOptions {
+  return { backend, model, effort };
 }
 
 /** The prompt of a phone's message: one text block, and its id and device in _meta (decision record 0014). */

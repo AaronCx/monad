@@ -359,6 +359,29 @@ export class WritingTables {
     });
   }
 
+  /**
+   * Puts a message that started back at the front of its session's queue: its vendor never got it. The caller appends
+   * the reason in the same transaction.
+   */
+  requeue(sessionId: SessionId, entry: { promptId: string; text: string; deviceId?: string; signed?: boolean }): void {
+    this.db
+      .query(
+        `INSERT INTO prompt_queue (position, session_id, prompt_id, text, device_id, queued_at, signed)
+         VALUES ((SELECT COALESCE(MIN(position), 1) - 1 FROM prompt_queue), $sessionId, $promptId, $text, $deviceId, $now, $signed)`,
+      )
+      .run({
+        sessionId,
+        promptId: entry.promptId,
+        text: entry.text,
+        deviceId: entry.deviceId ?? null,
+        now: new Date().toISOString(),
+        signed: entry.signed === true ? 1 : 0,
+      });
+    this.db
+      .query("UPDATE app_prompts SET state = 'queued' WHERE session_id = $sessionId AND prompt_id = $promptId")
+      .run({ sessionId, promptId: entry.promptId });
+  }
+
   /** Takes a message out of the queue, as it starts (the caller appends its prompt in the same transaction). */
   dequeue(sessionId: SessionId, promptId: string): boolean {
     return (
