@@ -171,6 +171,33 @@ private struct InterruptedKey: DeviceKey {
         #expect(await studio.requests == ["POST /challenge"])
     }
 
+    /// Something else was refused before the replies were read. They still say what the computer took.
+    @Test func whatTheComputerTookCountsAlsoWhenThePairingWasRefusedMeanwhile() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let key = SoftwareKey()
+        let client = try #require(MachineClient(await studio.device(named: "Duo", key: key), key: key, transport: studio))
+        @MainActor final class Pairing { var current = true }
+        let pairing = Pairing()
+        let scoped = client.whilePaired { pairing.current }
+        await studio.hold("/mixed")
+        let starting = Task { try await scoped.startMixedSession() }
+        try await eventually("the reply to the start is on its way") { await studio.isHolding }
+        pairing.current = false
+        await studio.letGo()
+        let session = try await starting.value
+        #expect(try await client.mixedSessions().map(\.id) == [session])
+
+        pairing.current = true
+        let preview = try await scoped.previewMixedTurn(MixedTurn(destination: "synthetic-local", role: "drafter", text: "Draft"), in: session)
+        await studio.hold("/confirm")
+        let sending = Task { try await scoped.confirmMixedTurn(preview) { true } }
+        try await eventually("the reply to the turn is on its way") { await studio.isHolding }
+        pairing.current = false
+        await studio.letGo()
+        let receipt = try await sending.value
+        #expect(try await client.mixedEvents(in: session).events.contains { $0.kind == .prompt && $0.seq == receipt.promptSeq })
+    }
+
     @Test func aLateAnswerReceiptCannotInvalidateARestoredPairing() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("A question")

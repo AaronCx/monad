@@ -75,8 +75,12 @@ private actor Replies: Transport {
 
     private let host: FakeMachine
     private var replies: [Reply]
+    /// Happens while a refusal is on its way.
+    private let meanwhile: @Sendable () async -> Void
 
-    init(_ host: FakeMachine, _ replies: Reply...) { (self.host, self.replies) = (host, replies) }
+    init(_ host: FakeMachine, _ replies: Reply..., meanwhile: @escaping @Sendable () async -> Void = {}) {
+        (self.host, self.replies, self.meanwhile) = (host, replies, meanwhile)
+    }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard request.httpMethod == "POST", request.url?.path() == "/app/v1/sessions", !replies.isEmpty else { return try await host.send(request) }
@@ -85,6 +89,7 @@ private actor Replies: Transport {
             _ = try await host.send(request)
             throw URLError(.networkConnectionLost)
         case .refused(let status, let code):
+            await meanwhile()
             let body = Data(#"{"error":{"code":"\#(code)","message":"The computer said why"}}"#.utf8)
             return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
@@ -229,6 +234,35 @@ private actor Replies: Transport {
         #expect(new.problem == "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions.")
         finger.isAway = false
         #expect(await new.start() != nil && new.problem == nil)
+        await app.end()
+    }
+
+    /// The computer refused something else before the reply to the start was read. The session runs there all the same.
+    @Test func aStartIsNotForgottenWhenThePairingWasRefusedMeanwhile() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, new) = try await ready(studio, Replies(studio))
+        await studio.hold("/sessions")
+        let starting = Task { await new.start() }
+        try await eventually("the reply is on its way") { await studio.isHolding }
+        app.machines[0].refusedPairing()
+        await studio.letGo()
+        #expect(await starting.value?.summary.title == "Remove the old migrations")
+        #expect(new.problem == nil && app.machines[0].reach == .unpaired)
+        await app.end()
+    }
+
+    /// An error of a proxy does not say what became of the start, and a refusal of something else does not either. A refusal of the
+    /// start itself does.
+    @Test(arguments: [502, 401]) func whetherItStartedWhenThePairingWasRefusedMeanwhile(status: Int) async throws {
+        let studio = FakeMachine(name: "Studio")
+        @MainActor final class Computer { var machine: MachineModel? }
+        let computer = Computer()
+        let replies = Replies(studio, .refused(status, "unauthorized")) { await computer.machine?.refusedPairing() }
+        let (app, new) = try await ready(studio, replies)
+        computer.machine = app.machines[0]
+        #expect(await new.start() == nil)
+        #expect(app.machines[0].reach == .unpaired)
+        #expect(new.problem?.hasSuffix(Self.unsure) == (status == 502))
         await app.end()
     }
 

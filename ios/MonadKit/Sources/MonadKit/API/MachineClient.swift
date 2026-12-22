@@ -177,7 +177,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private var onRefusal: (@MainActor @Sendable () -> Void)?
     private var stillPending: (@MainActor @Sendable () -> Bool)?
     private var stillReviewed: (@MainActor @Sendable () -> Bool)?
-    /// Set for a message: its receipt is read also when the pairing was refused meanwhile, because it answers this very one.
+    /// Set for a message and for a start, which can go on without the phone. What the computer says of it counts also when the
+    /// pairing was refused meanwhile, because it answers this very one.
     private var readsReceipt = false
     /// Called right before a signed request itself goes out. The one for its number was sent before, and starts nothing.
     private var onSending: (@MainActor @Sendable () -> Void)?
@@ -223,7 +224,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private func refuse(_ status: Int, _ body: Data) async throws(MachineFailure) -> Never {
         let failure = MachineFailure.refusal(status, body)
         if failure == .unpaired { await onRefusal?() }
-        try await checkPairing()
+        if !readsReceipt { try await checkPairing() }
         throw failure
     }
 
@@ -325,6 +326,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         _ session: NewSession, onSending: (@MainActor @Sendable () -> Void)? = nil
     ) async throws(MachineFailure) -> SessionSummary {
         var scoped = self
+        scoped.readsReceipt = true
         scoped.onSending = onSending
         return try await scoped.signed("POST", "sessions", session, reason: "Start a session")
     }
@@ -448,7 +450,9 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             let projectId: String?
         }
         let reason = projectId.map { "Start a mixed session for project \(Self.mixedReasonLabel($0))" } ?? "Start a mixed session"
-        let created: Created = try await signed("POST", "mixed", Start(projectId: projectId), reason: reason)
+        var scoped = self
+        scoped.readsReceipt = true
+        let created: Created = try await scoped.signed("POST", "mixed", Start(projectId: projectId), reason: reason)
         guard created.projectId == projectId else {
             throw .unreadable("The computer did not confirm the mixed session's project.")
         }
@@ -483,6 +487,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let model = Self.mixedReasonLabel(route.model)
         let scope = route.configuredScope.map { ", configured \($0.kind.rawValue) \(Self.mixedReasonLabel($0.label))" } ?? ""
         var scoped = self
+        scoped.readsReceipt = true
         scoped.stillReviewed = ifCurrent
         return try await scoped.signed(
             "POST", "mixed/\(segment(preview.sessionId))/confirm", ["confirmation": confirmation, "previewSha256": preview.previewSha256],
