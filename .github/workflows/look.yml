@@ -19,11 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The second takes what the first leaves, also a file of tests that is new.
         include:
-          - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests" }
-          - { part: pictures }
+          - { part: far 1, ui: "-only-testing:MonadUITests/DemoTests/testMeasureFar" }
+          - { part: far 2, ui: "-only-testing:MonadUITests/DemoTests/testMeasureFar" }
+          - { part: near, ui: "-only-testing:MonadUITests/DemoTests/testMeasureNear" }
     name: ${{ matrix.part }}
     runs-on: xcode-27
     timeout-minutes: 60
@@ -61,7 +60,7 @@ jobs:
         run: |
           set -o pipefail
           for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
-          make uitest UI="${{ matrix.ui }}" | grep -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
+          make uitest UI="${{ matrix.ui }}" | grep -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:|^NEWEST|^TRACE"
       - name: Draw
         if: matrix.part == 'pictures'
         run: scripts/gallery.sh "$RUNNER_TEMP/gallery"

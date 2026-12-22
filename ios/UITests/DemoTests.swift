@@ -274,6 +274,32 @@ final class DemoTests: XCTestCase {
     }
 
     /// Rows that were not there come above those on screen, and nothing jumps.
+    /// Throwaway: how often the button ends somewhere else.
+    private func measureNewest(_ times: Int, _ name: String, _ away: () -> Void) {
+        start(["-long", "YES"])
+        XCTAssert(app.staticTexts["A long talk"].waitForExistence(timeout: 20))
+        open("A long talk")
+        XCTAssert(sees("Answer 400."))
+        let rows = app.scrollViews["conversation"].firstMatch
+        for time in 1...times {
+            away()
+            guard app.buttons["To the newest"].waitForExistence(timeout: 5) else { print("NEWEST \(name) \(time) no button"); continue }
+            app.buttons["To the newest"].tap()
+            Thread.sleep(forTimeInterval: 2)
+            let last = text("Answer 400.")
+            let there = last.exists && !last.frame.isEmpty
+            let (gap, side) = there ? (composer.frame.minY - last.frame.maxY, last.frame.minX - rows.frame.minX) : (-1, -1)
+            let isRight = (0...80).contains(gap) && side > 8
+            print("NEWEST \(name) \(time) \(isRight ? "right" : "WRONG") gap \(Int(gap)) side \(Int(side)) button \(app.buttons["To the newest"].exists)")
+            if !isRight || time < 3 { print("TRACE \(name) \(time) \(app.staticTexts["trace"].firstMatch.label)") }
+        }
+    }
+
+    func testMeasureNear() { measureNewest(24, "near") { app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast) } }
+    func testMeasureFar() {
+        measureNewest(10, "far") { for _ in 0..<12 { app.swipeUp(velocity: .fast); app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast) } }
+    }
+
     func testFarBackAndToTheEndAgain() {
         start(["-long", "YES"])
         XCTAssert(app.staticTexts["A long talk"].waitForExistence(timeout: 20))

@@ -2,11 +2,22 @@ import MonadKit
 import MonadModels
 import SwiftUI
 
+/// Throwaway.
+@MainActor enum Trace {
+    static var began: Date?
+    static var lines: [String] = []
+    static func begin() { began = .now; lines = [] }
+    static func add(_ text: String) { if let began { lines.append("\(Int(Date.now.timeIntervalSince(began) * 1000)) \(text)") } }
+}
+
 struct ChatScreen: View {
+    @State private var trace = ""
     @Bindable var talk: ConversationModel
     /// Rows that the person opened.
     @State private var opened: Set<Int64> = []
     @State private var position = ScrollPosition(idType: Int64.self)
+    /// Counts how often the scroll view was made anew.
+    @State private var beginning = 0
     /// It follows the end until the person scrolls away from it.
     @State private var isFollowing = true
     @State private var isTouched = false
@@ -83,7 +94,11 @@ struct ChatScreen: View {
             if isTouched, isFollowing != isNear { isFollowing = isNear }
         }
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 600 } action: { isNearTop = $1 }
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, g in
+            Trace.add("x\(Int(g.contentOffset.x)) y\(Int(g.contentOffset.y)) h\(Int(g.contentSize.height)) c\(Int(g.containerSize.height)) t\(Int(g.contentInsets.top)) b\(Int(g.contentInsets.bottom)) l\(Int(g.contentInsets.leading)) r\(Int(g.contentInsets.trailing))")
+        }
         .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height < $0.containerSize.height } action: { isShort = $1 }
+        .id(beginning)
         // Only for someone who went up: while a conversation opens, its top is near for a moment, and what is loaded then takes
         // the place of its end.
         .task(id: Top(isNear: isNearTop && (!isFollowing || isShort), first: talk.items.first?.id)) {
@@ -94,6 +109,7 @@ struct ChatScreen: View {
         .overlay { if talk.isEmpty, talk.items.isEmpty { empty } }
         .overlay(alignment: .top) { connection }
         .overlay(alignment: .bottomTrailing) { down }
+        .overlay(alignment: .topLeading) { Text(verbatim: trace).font(.system(size: 1)).lineLimit(1).frame(width: 4, height: 4).accessibilityIdentifier("trace") }
         .bottomBar { foot }
         .measuresVisibleArea(isCovered: sheet != nil || noting != nil) { if abs(room - $0.height) >= 1 { room = $0.height } }
         .asksForNote($noting) { item, note in Task { await talk.machine.answer(item, yes: false, note: note) } }
@@ -155,6 +171,14 @@ struct ChatScreen: View {
         if let top, !isFollowing { position.scrollTo(id: top, anchor: .top) }
     }
 
+    /// A new scroll view opens at the end. Scrolling the old one there counts the room that is taken below twice, and what was meant
+    /// to put that right again did not always do so.
+    private func beginAtTheEnd() {
+        position = ScrollPosition(idType: Int64.self)
+        (isFollowing, isNearEnd, isNearTop, isTouched) = (true, true, false, false)
+        beginning += 1
+    }
+
     private func isStep(_ index: Int) -> Bool { talk.items.indices.contains(index) && talk.items[index].row.call != nil }
 
     @ViewBuilder private var empty: some View {
@@ -191,11 +215,12 @@ struct ChatScreen: View {
         // With a question and very large letters there is no room for it.
         if !isFollowing || !talk.isAtEnd, talk.questions.isEmpty || !type.isAccessibilitySize {
             Button("To the newest", systemImage: "arrow.down") {
+                Trace.begin()
+                Task { try? await Task.sleep(for: .seconds(1.5)); trace = Trace.lines.joined(separator: "; "); Trace.began = nil }
                 Task {
                     await talk.jumpToEnd()
-                    isFollowing = true
-                    // There, it is let go again. A position that is held at the edge counts room that is taken below twice.
-                    withAnimation { position.scrollTo(edge: .bottom) } completion: { position = ScrollPosition(idType: Int64.self) }
+                    Trace.add("rows")
+                    beginAtTheEnd()
                 }
             }
             .labelStyle(.iconOnly).font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink)
