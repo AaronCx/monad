@@ -614,8 +614,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         do {
             return try await confirmed(number())
         } catch .refused(_, "nonce_refused", _) {
-            // It took too long, or monadd was started again and forgot its numbers. The courier passes this on only when nothing can have
-            // run, so the person can confirm the same once more.
+            // It took too long, or monadd was started again and forgot its numbers. The courier passes this on only when no earlier try can
+            // have used the approval, so nothing ran, and the person can confirm the same once more.
             await onSending?(false)
             return try await confirmed(number())
         }

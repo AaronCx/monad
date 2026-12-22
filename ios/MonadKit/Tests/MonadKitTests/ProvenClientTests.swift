@@ -309,17 +309,41 @@ private final class CountedKey: DeviceKey {
         ]
         for (route, read) in reads {
             for _ in 0..<2 { await phone.machine.sayTwice(route) }
-            do {
-                try await read(phone.client)
-                Issue.record("\(route) worked")
-            } catch {
-                guard let error = error as? MachineFailure, case .unreachable(let words) = error else { Issue.record("\(route): \(error)"); continue }
-                #expect(!error.isDoubt && !words.contains("session"), "\(route)")
-            }
-            // Once is not too often.
+            await getsNoAnswer(route) { try await read(phone.client) }
+            // Once is not too often, unless the first one used an approval up.
             await phone.machine.sayTwice(route)
-            try await read(phone.client)
+            if !route.hasSuffix("/preview") { try await read(phone.client) } else { await getsNoAnswer(route) { try await read(phone.client) } }
         }
+    }
+
+    private func getsNoAnswer(_ route: String, _ read: () async throws -> Void) async {
+        do {
+            try await read()
+            Issue.record("\(route) worked")
+        } catch {
+            guard let error = error as? MachineFailure, case .unreachable(let words) = error else { Issue.record("\(route): \(error)"); return }
+            #expect(!error.isDoubt && !words.contains("session"), "\(route)")
+        }
+    }
+
+    /// The first one ran and used the approval up, so only its answer is missing. One press is one finger: whoever wants the preview all the
+    /// same presses again.
+    @Test func aPreviewAsksForOneFinger() async throws {
+        let phone = try await Phone()
+        let mixed = try await phone.client.startMixedSession()
+        let turn = MixedTurn(destination: "synthetic-local", role: "drafter", text: "Draft")
+        let (fingers, before) = (phone.key.asked, phone.between.targets.count)
+        await phone.machine.sayTwice("POST /mixed/*/preview")
+        await getsNoAnswer("preview") { _ = try await phone.client.previewMixedTurn(turn, in: mixed) }
+        let path = "POST /app/v1/mixed/\(mixed)/preview"
+        #expect(Array(phone.between.targets.dropFirst(before)) == ["POST /app/v1/challenge", path, path])
+        #expect(phone.key.asked == fingers + 1)
+        _ = try await phone.client.previewMixedTurn(turn, in: mixed)
+        #expect(phone.key.asked == fingers + 2)
+        // A number that was too old before anything ran is another matter.
+        await phone.machine.refuse("POST /mixed/*/preview", 401, "nonce_refused")
+        _ = try await phone.client.previewMixedTurn(turn, in: mixed)
+        #expect(phone.key.asked == fingers + 4)
     }
 
     /// Both read as if something may have run, and nothing did: whoever writes the message again must not be told to look first.

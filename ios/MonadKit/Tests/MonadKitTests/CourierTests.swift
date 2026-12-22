@@ -143,7 +143,8 @@ private typealias Turns = Studio.Turns
             for (method, target) in [("GET", "/app/v1/projects"), ("POST", "/app/v1/search")] {
                 let read = courier(Studio(Turns.passedOnTwice, Turns.refuses(status, code)))
                 let came = await send(read, method, target, body: method == "GET" ? nil : Data("{}".utf8), ifItRan: .nothing)
-                #expect(came == .failure(Self.refused(status, code)), "\(code)")
+                // This one says that the approval was used, and only the first one had it. So the answer to that one is what is missing.
+                #expect(came == .failure(code == "nonce_refused" ? Self.unanswered : Self.refused(status, code)), "\(code)")
             }
         }
         // What the routes say is about the thing itself, so it holds for both.

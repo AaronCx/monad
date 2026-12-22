@@ -136,6 +136,9 @@ struct Courier: Sendable, KeptFromLogs {
                 isRepeated = true
             default:
                 if isRepeated, !isRead, Courier.isAboutTheTry.contains(refusal.code) { throw Courier.notSure }
+                // The first one ran with this approval, and its answer is lost. Whoever hears this code asks the person for another approval,
+                // and nobody pressed anything again.
+                if isRepeated, refusal.code == "nonce_refused" { throw Courier.unanswered }
                 throw refusal.message.map { .refused(status: proven.status, code: refusal.code, message: $0) }
                     ?? .wordless(proven.status, code: refusal.code)
             }
