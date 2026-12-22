@@ -188,6 +188,28 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         await app.end()
     }
 
+    /// The copy of a computer is kept by its id, and that is in every link. An ordinary new pairing takes it over, and one with other keys
+    /// can be of somebody else.
+    @Test func whatIsKeptOfAComputerIsForTheSameKeysOnly() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let other = FakeMachine(name: "Studio", address: "studio-2", id: studio.id)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
+        let app = AppModel(environment([studio, other], folder: folder))
+        var (closed, talks): ([String], [ConversationModel]) = ([], [])
+        app.onOtherKeys = { closed.append($0) }
+        for (machine, draft) in [(studio, ""), (studio, "half a tho"), (other, "")] {
+            let key = SoftwareKey()
+            try await app.add(machine.device(named: "Duo", key: key), name: "Studio", key: key)
+            let talk = app.machines[0].conversation("s")
+            talks.append(talk)
+            await talk.open()
+            #expect(talk.draft == draft)
+            talk.draft = "half a tho"
+        }
+        #expect(closed == [studio.id])
+        await app.end()
+    }
+
     /// An earlier version had a pairing of its own for the mixed sessions. Nothing opens it any more, and it still holds a secret.
     @Test func theOldMixedItemIsDeletedOnce() async throws {
         let studio = FakeMachine(name: "Studio")

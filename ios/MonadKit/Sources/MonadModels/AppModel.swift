@@ -50,6 +50,9 @@ public final class AppModel {
     public let environment: AppEnvironment
     /// Adding a computer. There is one, whoever looks at it.
     @ObservationIgnored public private(set) lazy var pairing = PairingModel(self)
+    /// Called with the id of a computer right before one with other keys takes its place. What is open of the old one has to be closed
+    /// then, or the same session is asked for at the new one.
+    @ObservationIgnored public var onOtherKeys: (_ machineId: String) -> Void = { _ in }
     private var saved: [SavedMachine] = []
     private var isActive = false
     @ObservationIgnored private(set) var searching: Task<Void, Never>?
@@ -81,8 +84,8 @@ public final class AppModel {
     private func model(of saved: SavedMachine) -> MachineModel? {
         // A copy that cannot be opened is no reason to have no computer.
         let file = environment.folder?.appending(path: "\(saved.credentials.machineId).sqlite")
-        guard let store = (try? MachineStore(file: file)) ?? (try? MachineStore()) else { return nil }
         let phone = saved.credentials
+        guard let store = (try? MachineStore(file: file, owner: phone.computerKeys)) ?? (try? MachineStore()) else { return nil }
         let machine = MachineModel(saved, store: store, environment: environment) { [weak self] door in
             // Two changes can come here in the wrong order, so the newest is read when it is written.
             Task { @MainActor in self?.remember(door: door.known, of: phone) }
@@ -183,8 +186,11 @@ public final class AppModel {
         let all = try savedNow().filter { $0.credentials.machineId != credentials.machineId } + [one]
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { throw NoKeychain() }
         saved = all
-        // The old one lets go of the file first, with what was written and not sent.
-        if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) { await machines.remove(at: old).end() }
+        if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) {
+            if machines[old].computerKeys != credentials.computerKeys { onOtherKeys(credentials.machineId) }
+            // It lets go of the file first, with what was written and not sent.
+            await machines.remove(at: old).end()
+        }
         guard saved.contains(where: { $0.credentials == credentials }), machine(credentials.machineId) == nil else { throw NoKeychain() }
         guard let model = model(of: one) else { throw SigningFailure.unsignable }
         machines.append(model)

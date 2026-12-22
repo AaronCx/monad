@@ -47,6 +47,8 @@ public final class MachineModel: Identifiable {
     }
 
     public let id: String
+    /// Which computer this is, where the id is not enough.
+    let computerKeys: String
     private var ownName: String
     /// Set when another computer of this phone has the same name.
     var isNamesake = false
@@ -142,7 +144,7 @@ public final class MachineModel: Identifiable {
         let transport = environment.transport()
         let requestKey = KeptRequestKey(handle: saved.credentials.proof.requestKey, find: environment.requestKey)
         guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), requestKey: requestKey, transport: transport, onDoor: onDoor) else { return nil }
-        id = saved.credentials.machineId
+        (id, computerKeys) = (saved.credentials.machineId, saved.credentials.computerKeys)
         ownName = saved.name
         host = URL(string: saved.credentials.address)?.host()?.split(separator: ".").first.map(String.init) ?? ""
         pairedClient = client

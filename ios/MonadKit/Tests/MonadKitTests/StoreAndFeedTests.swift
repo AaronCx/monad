@@ -150,6 +150,46 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try !isThere())
     }
 
+    /// The file has the name of the computer's id, and whoever changes a link can write that there. So the keys decide whose it is.
+    @Test func whatAnotherComputerLeftIsNotThere() async throws {
+        let file = temporaryFile()
+        func fill(_ store: MachineStore) async throws {
+            await store.begin("s", with: EventPage(events: [asks(1, "pineapple")], isFirst: true))
+            try await store.save([summary("s")])
+            try await store.save(draft: "pineapple", for: "s")
+            try await store.save(outbox: Data("pineapple".utf8), for: "s")
+            await store.close()
+        }
+        func isEmpty(_ store: MachineStore) async throws -> Bool {
+            let (rows, sessions, place) = (try await store.rows(of: "s"), try await store.sessions(), try await store.place(of: "s"))
+            let (draft, outbox) = (try await store.draft(for: "s"), try await store.outbox(for: "s"))
+            return rows.isEmpty && sessions.isEmpty && place == nil && draft.isEmpty && outbox == nil
+        }
+        try await fill(MachineStore(file: file, owner: "one"))
+        let again = try MachineStore(file: file, owner: "one")
+        #expect(try await again.rows(of: "s").count == 1)
+        #expect(try await again.draft(for: "s") == "pineapple")
+        #expect(try await again.outbox(for: "s") != nil)
+        await again.close()
+        let other = try MachineStore(file: file, owner: "two")
+        #expect(try await isEmpty(other))
+        await other.close()
+        #expect(try Data(contentsOf: file).range(of: Data("pineapple".utf8)) == nil)
+        // It does not come back with the first one either.
+        #expect(try await isEmpty(MachineStore(file: file, owner: "one")))
+
+        // An earlier version of the app did not write down whose it is.
+        try MachineStore.remove(file)
+        try await fill(MachineStore(file: file, owner: "one"))
+        let db = try SQLite(path: file.path(percentEncoded: false))
+        try db.script("DROP TABLE owner; PRAGMA user_version = 2")
+        db.close()
+        let later = try MachineStore(file: file, owner: "one")
+        #expect(try await isEmpty(later))
+        try await fill(later)
+        #expect(try await MachineStore(file: file, owner: "one").draft(for: "s") == "pineapple")
+    }
+
     @Test func theOldestConversationsGoWhenSpaceIsShort() async throws {
         let store = try MachineStore()
         let text = String(repeating: "word ", count: 2000)

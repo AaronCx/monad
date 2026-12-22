@@ -36,6 +36,10 @@ public struct Credentials: Codable, Hashable, Sendable {
             machineId: machineId, address: address, deviceId: deviceId,
             proof: Proof(signKey: proof.signKey, agreeKey: proof.agreeKey, door: door, requestKey: proof.requestKey))
     }
+
+    /// Which computer this is. Its id does not say it: that is in every link, and whoever changes one can put keys of his own beside it
+    /// (decision record 0014, "Proof on both sides").
+    public var computerKeys: String { "\(proof.signKey) \(proof.agreeKey)" }
 }
 
 extension Credentials: CustomStringConvertible, CustomReflectable {
