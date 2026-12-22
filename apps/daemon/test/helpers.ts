@@ -58,6 +58,9 @@ export async function bootDaemon(
     // Short SSE liveness grace window, so a client that dies is noticed fast.
     env: {
       ...process.env,
+      // A review reads the user's own settings of the vendor: none of this machine's here.
+      HOME: home,
+      USERPROFILE: home,
       MONAD_HOME: home,
       MONAD_SSE_GRACE_MS: "250",
       MONAD_BACKEND_CMD: `${process.execPath} --version`,

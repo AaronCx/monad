@@ -165,6 +165,9 @@ async function bootDaemon(home: string, extraEnv: Record<string, string> = {}): 
   const proc = Bun.spawn([process.execPath, DAEMON_MAIN, "--port", "0", "--foreground"], {
     env: {
       ...process.env,
+      // A review reads the user's own settings of the vendor: none of this machine's here.
+      HOME: home,
+      USERPROFILE: home,
       MONAD_HOME: home,
       MONAD_BACKEND_CMD: [process.execPath, FAKE_AGENT, "--review"].join(" "),
       ...extraEnv,

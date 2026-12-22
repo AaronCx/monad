@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, join, posix, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
@@ -174,9 +175,7 @@ export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust
  * these files decide exactly that. A stdio server in them runs the moment
  * the vendor session opens, before any prompt, and their `env` can put
  * another program behind the name of a command that a question shows. In a
- * review, which gets none of the settings that make the vendor ask
- * (vendorSessionMeta), their hooks would run too, and an allow rule would let
- * a command run without a permission request reaching monad's policy.
+ * review, where hooks are not off (vendorSessionMeta), theirs would run too.
  */
 export function vendorMayLoadProjectConfig(session: VendorSessionTraits): boolean {
   return (
@@ -244,6 +243,44 @@ export const VENDOR_ASKS: readonly string[] = [
   "ShareOnboardingGuide",
 ];
 
+/** The rules of the user's that make a review refuse more, as the vendor's settings have them. */
+export interface UserRules {
+  deny?: string[];
+  ask?: string[];
+}
+
+/**
+ * The deny and ask rules of the user's own settings of the vendor, in the
+ * home folder that `env` gives it, for a review (vendorSessionMeta). A path
+ * that begins with one slash is meant from the folder of the settings file, and
+ * where monad puts the rule it would be meant from the session's.
+ *
+ * A file that cannot be read stops the review: without its rules the vendor
+ * would do what the user forbade. It has no more than the file's name in its
+ * message, since the file can hold secrets.
+ */
+export function userRules(env: Record<string, string | undefined>): UserRules {
+  const path = join(envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir(), ".claude", "settings.json");
+  if (!existsSync(path)) {
+    return {};
+  }
+  const rulesOf = (value: unknown): string[] => {
+    if (value !== undefined && !Array.isArray(value)) {
+      throw new Error("not a list");
+    }
+    return (value ?? [])
+      .filter((rule) => typeof rule === "string")
+      .map((rule) => rule.replace(/^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)\/(?!\/)/, "$1~/.claude/"));
+  };
+  try {
+    // The vendor takes a file that begins with a byte order mark.
+    const { permissions } = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+    return { deny: rulesOf(permissions?.deny), ask: rulesOf(permissions?.ask) };
+  } catch {
+    throw new Error(`monad cannot read the permission rules in ${path}, and starts no review without the ones that deny. Fix the file and try again.`);
+  }
+}
+
 /**
  * The `_meta` every vendor session/new and session/load carries, the same on
  * both paths so a restore cannot reopen what a create kept shut.
@@ -303,7 +340,12 @@ export const VENDOR_ASKS: readonly string[] = [
  *   administrator manages stand above this tier. A review has none of these:
  *   its policy refuses every command that asks, so it would lose the ones that
  *   only look.
- * - In the same modes, no plugin. One can bring a language server, which the
+ * - In a review, `managedSettings.allowManagedPermissionRulesOnly`: no allow
+ *   rule of the user's counts there, nor the allowed-tools of a command or skill
+ *   of theirs, which would run the code of a stranger's pull request. It takes
+ *   the user's deny and ask rules away as well, so `rules` puts these back
+ *   (userRules).
+ * - In every mode, no plugin. One can bring a language server, which the
  *   vendor starts after an edit with no word to monad, and which can run code
  *   of the repository (TypeScript's runs the `tsserver.js` it finds there). No
  *   rule and no switch for the tool stops that. `managedSettings` is the tier
@@ -312,29 +354,35 @@ export const VENDOR_ASKS: readonly string[] = [
  *   the one way past it. The vendor drops `managedSettings` where a real
  *   administrator has settings on the machine. The cost: no skill, command,
  *   agent or MCP server of a plugin.
- * - And CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, so that each command starts
- *   in the session's folder, which the question names: a `cd` would otherwise
- *   stay for the commands after it.
+ * - Where the vendor asks, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, so that
+ *   each command starts in the session's folder, which the question names: a
+ *   `cd` would otherwise stay for the commands after it.
  */
-export function vendorSessionMeta(session: VendorSessionTraits): Record<string, unknown> {
+export function vendorSessionMeta(session: VendorSessionTraits, rules: UserRules = {}): Record<string, unknown> {
+  const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "" };
   const settings: Record<string, unknown> = {
     remoteControlAtStartup: false,
     disableAutoMode: "disable",
+    env,
   };
+  const managedSettings: Record<string, unknown> = { strictKnownMarketplaces: [] };
   const options: Record<string, unknown> = {
     settings,
+    managedSettings,
     allowDangerouslySkipPermissions: false,
   };
   if (session.trust !== "trusted") {
     settings.includeGitInstructions = false;
     options.disallowedTools = [...UNTRUSTED_DISALLOWED_TOOLS];
   }
-  if (session.mode !== "review") {
+  if (session.mode === "review") {
+    managedSettings.allowManagedPermissionRulesOnly = true;
+    managedSettings.permissions = rules;
+  } else {
     settings.permissions = { ask: [...VENDOR_ASKS] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     settings.disableAllHooks = true;
-    settings.env = { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "" };
-    options.managedSettings = { strictKnownMarketplaces: [] };
+    env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
   if (!vendorMayLoadProjectConfig(session)) {
     options.settingSources = ["user"];
@@ -652,8 +700,9 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
     const traits = { ...record, fromPhone: options.startedByPhone?.(record.id) ?? false };
-    const sessionMeta = vendorSessionMeta(traits);
     const env = options.env ?? defaultChildEnv(options);
+    const rules = record.mode === "review" ? userRules(env) : {};
+    const sessionMeta = vendorSessionMeta(traits, rules);
     const backend = await AcpClientBackend.start({
       command,
       cwd: record.cwd,
@@ -668,7 +717,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // set_mode, so the engine reopens the vendor session through this
       // factory instead.
       needsReopenFor: (mode) =>
-        !isDeepStrictEqual(vendorSessionMeta({ ...traits, mode }), sessionMeta),
+        !isDeepStrictEqual(vendorSessionMeta({ ...traits, mode }, rules), sessionMeta),
       // A shutdown meanwhile stops this vendor (AcpClientBackendOptions.signal).
       signal,
     });

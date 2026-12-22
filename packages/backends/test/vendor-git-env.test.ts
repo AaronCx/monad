@@ -12,7 +12,7 @@ import {
   makeHostileRepo,
   RUNS_CONFIG_HOOKS,
 } from "../../engine/test/fixtures/hostile-repo.ts";
-import { createClaudeBackend, vendorGitEnv } from "../src/index.ts";
+import { createClaudeBackend, defaultChildEnv, vendorGitEnv } from "../src/index.ts";
 
 /**
  * The git the vendor runs on its own (decision record 0009). Claude Code
@@ -49,7 +49,8 @@ afterEach(() => {
  */
 async function open(
   session: { mode: SessionMode; trust: TrustLevel; withPr: boolean },
-  env?: Record<string, string | undefined>,
+  // With a home of its own: a review reads the user's own settings of the vendor, and none of this machine's here.
+  env: Record<string, string | undefined> = { ...defaultChildEnv({}), HOME: repo.root, USERPROFILE: repo.root },
 ) {
   // The user's fsmonitor script at a path inside the tree; the pull request's
   // post-checkout file stands in for it, which `git status` never runs as a
@@ -103,7 +104,7 @@ describe("git status run by the vendor of an untrusted session", () => {
   test("also when the caller gives the child environment", async () => {
     const { answers, ran } = await open(
       { mode: "review", trust: "untrusted", withPr: true },
-      process.env,
+      { ...process.env, HOME: repo.root, USERPROFILE: repo.root },
     );
     expect(ran).toEqual([]);
     expect(answers.root.code).toBe(0);

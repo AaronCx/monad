@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engin
 import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
   createClaudeBackend,
+  defaultChildEnv,
   vendorMayLoadProjectConfig,
   vendorSessionMeta,
 } from "../src/index.ts";
@@ -18,9 +19,10 @@ import {
  * `_meta.claudeCode.options`: Remote Control and auto mode off and
  * bypassPermissions out of the session always, the user settings tier only
  * plus strict MCP config for every session but a plain interactive one that
- * the computer started in the user's own directory, and in every mode but
- * review the settings that make the vendor ask before it acts (decision
- * record 0007; vendor-asks.test.ts shows what each is for).
+ * the computer started in the user's own directory, no plugin, and in every
+ * mode but review the settings that make the vendor ask before it acts, in a
+ * review those that take the user's allow rules away (decision record 0007;
+ * vendor-asks.test.ts shows what each is for).
  *
  * The fake agent records each session/new and session/load as one JSON line
  * in <cwd>/fake-agent-mcp.jsonl, `_meta` included.
@@ -75,7 +77,7 @@ const ASKING = {
   disableAllHooks: true,
   env: { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1", CLAUDE_CODE_PLUGIN_DIRS: "" },
 };
-/** And no plugin, which could bring a program that nothing asks about. */
+/** And, as in a review, no plugin, which could bring a program that nothing asks about. */
 const NO_PLUGINS = { managedSettings: { strictKnownMarketplaces: [] } };
 
 /** The options a session that may load its directory's config gets. */
@@ -103,9 +105,16 @@ const USER_TIER_ONLY_META = {
   },
 };
 
-/** The options of a trusted review, whose policy refuses whatever asks. */
+/** The options of a trusted review, whose policy refuses whatever asks: none of the user's allow rules counts there. */
 const REVIEW_META = {
-  claudeCode: { options: { settings: SETTINGS, allowDangerouslySkipPermissions: false, ...USER_TIER } },
+  claudeCode: {
+    options: {
+      settings: { ...SETTINGS, env: { CLAUDE_CODE_PLUGIN_DIRS: "" } },
+      managedSettings: { strictKnownMarketplaces: [], allowManagedPermissionRulesOnly: true, permissions: {} },
+      allowDangerouslySkipPermissions: false,
+      ...USER_TIER,
+    },
+  },
 };
 
 /**
@@ -178,11 +187,19 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
+/** The user's home folder of a test, with no settings of the vendor in it unless the test puts them there. */
+let home: string;
+
+beforeEach(() => {
+  home = tempDir("monad-vendor-options-home-");
+});
+
 function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
   const manager = new SessionManager({
     store,
     createBackend: createClaudeBackend({
       command: [process.execPath, FIXTURE, ...flags],
+      env: { ...defaultChildEnv({}), HOME: home, USERPROFILE: home },
       startedByPhone: (id) => store.writing.startedByPhone(id),
     }),
   });
@@ -283,6 +300,42 @@ describe("session options on create and on restore", () => {
       expect(opens[1]?._meta).toEqual(meta);
     });
   }
+});
+
+describe("the user's own rules in a review", () => {
+  const settings = (content: string) => {
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "settings.json"), content);
+  };
+  const open = async (mode: SessionMode) => {
+    const cwd = tempDir("monad-vendor-options-");
+    await managerOver(memoryStore()).create({ cwd, mode, trust: "trusted" });
+    const { claudeCode } = recordedOpens(cwd)[0]?._meta as typeof REVIEW_META;
+    return claudeCode.options.managedSettings;
+  };
+
+  test("those that deny or ask go with it, and those that allow do not", async () => {
+    const deny = ["Bash(rm:*)", "Bash(/usr/bin/env:*)", "Read(~/a)", "Read(//b)", "Read(/c)", "Edit(!/d)", 5];
+    settings(`\uFEFF${JSON.stringify({ permissions: { allow: ["Bash(npm test:*)"], deny, ask: ["Bash(git push:*)"] } })}`);
+    expect(await open("review")).toEqual({
+      strictKnownMarketplaces: [],
+      allowManagedPermissionRulesOnly: true,
+      permissions: {
+        // A path with one slash is meant from the folder of the user's settings.
+        deny: ["Bash(rm:*)", "Bash(/usr/bin/env:*)", "Read(~/a)", "Read(//b)", "Read(~/.claude/c)", "Edit(!~/.claude/d)"],
+        ask: ["Bash(git push:*)"],
+      },
+    });
+  });
+
+  test("no review starts when they cannot be read, and the reason says nothing of the file but its name", async () => {
+    for (const content of ['{ "env": { "KEY": "secret" }, // a note\n }', '{ "permissions": { "deny": "Bash" } }']) {
+      settings(content);
+      const refused = `monad cannot read the permission rules in ${join(home, ".claude", "settings.json")}, and starts no review without the ones that deny. Fix the file and try again.`;
+      await expect(open("review")).rejects.toThrow(refused);
+      expect(await open("fix")).toEqual({ strictKnownMarketplaces: [] } as never);
+    }
+  });
 });
 
 describe("a restored session never comes back with the vendor's default sources", () => {

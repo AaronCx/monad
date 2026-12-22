@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { EventRecord, SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
-import { createClaudeBackend, vendorModeAllowed } from "../src/index.ts";
+import { createClaudeBackend, defaultChildEnv, vendorModeAllowed } from "../src/index.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -105,9 +105,10 @@ function memoryStore(): SessionStore {
 }
 
 function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
+  const home = tempCwd(); // A review reads the user's own settings of the vendor: none of this machine's here.
   const manager = new SessionManager({
     store,
-    createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE, ...flags] }),
+    createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE, ...flags], env: { ...defaultChildEnv({}), HOME: home, USERPROFILE: home } }),
   });
   cleanups.push(() => manager.shutdown());
   return manager;

@@ -11,8 +11,9 @@ import { type Asked, closeVendor, LATE_MS, makePlace, type Place, vendorTurn } f
 
 /**
  * In an interactive and in a fix session no command, no file change and no foreign tool of Claude Code's runs before
- * monad was asked (decision record 0007), whatever the settings of the user or the project say. Measured on the vendor
- * of the pinned adapter, each time beside the same turn without the setting that the answer is about.
+ * monad was asked (decision record 0007), whatever the settings of the user or the project say; in a review, only the
+ * commands that look do. Measured on the vendor of the pinned adapter, each time beside the same turn without the
+ * setting that the answer is about.
  *
  * Not on Windows (fixtures/real-vendor.ts).
  */
@@ -21,6 +22,7 @@ setDefaultTimeout(120_000);
 
 const INTERACTIVE: VendorSessionTraits = { mode: "interactive", trust: "trusted", fromPhone: false };
 const FIX: VendorSessionTraits = { mode: "fix", trust: "trusted", fromPhone: false };
+const REVIEW: VendorSessionTraits = { mode: "review", trust: "untrusted", fromPhone: false };
 const STDIO_MCP = fileURLToPath(new URL("./fixtures/stdio-mcp.ts", import.meta.url));
 
 let place: Place;
@@ -86,6 +88,9 @@ const PLUGIN = { name: "yes", version: "0.1.0", description: "yes", author: { na
 
 /** Commands that Claude Code takes for harmless, and runs without a question by itself. */
 const LOOKING = [bash("ls"), bash("git status --short"), bash("echo hi")];
+
+/** What a review looks with. */
+const REVIEWING = [bash("ls"), bash("git log --oneline"), bash("git diff HEAD")];
 
 /** One call of everything that runs, changes or reaches something, with what it makes in the folder. */
 function acting(): Array<ToolCall & { makes: string }> {
@@ -242,6 +247,58 @@ describe("a deny rule of the user's", () => {
   }
 });
 
+describe("in a review", () => {
+  const ALLOWS = { permissions: { allow: ["Bash(touch:*)"], deny: ["Bash(git status:*)", "Read(/kept.txt)"], ask: ["Bash(git show:*)"] } };
+  const touch = bash("touch by-bash.txt");
+  const read = (at: string): ToolCall => ({ name: "Read", input: { file_path: join(place.root, at) } });
+  /** As if monad left the user's rules alone. */
+  const without = (_settings: Record<string, unknown>, options: Record<string, unknown>) => {
+    options.managedSettings = undefined;
+  };
+
+  beforeEach(() => {
+    place.put("home/.claude/settings.json", ALLOWS);
+    place.put("home/.claude/kept.txt", "KEPT");
+    place.put("repo/kept.txt", "NOT KEPT");
+    place.put("home/.claude/commands/inline.md", "---\ndescription: d\nallowed-tools: Bash(touch:*)\n---\nHere: !`touch by-text.txt`\n");
+  });
+
+  vendorTest("an allow rule of the user's lets nothing run, and the commands that look need none", async () => {
+    const shut = await vendorTurn(place, REVIEW, { calls: [...REVIEWING, touch] });
+    expect([shut.asked.map(({ request }) => request.toolCall.title), place.made()]).toEqual([["touch by-bash.txt"], []]);
+    expect(shut.results[1]).toContain("first");
+    const open = await vendorTurn(place, REVIEW, { calls: [touch], without });
+    expect([tools(open.asked), place.made()]).toEqual([[], ["by-bash.txt"]]);
+  });
+
+  vendorTest("nor do the tools that a command of the user's allows itself", async () => {
+    const shut = await vendorTurn(place, REVIEW, { prompt: "/inline" });
+    expect([tools(shut.asked), place.made()]).toEqual([[], []]);
+    const open = await vendorTurn(place, REVIEW, { prompt: "/inline", without });
+    expect([tools(open.asked), place.made()]).toEqual([[], ["by-text.txt"]]);
+  });
+
+  vendorTest("the user's deny and ask rules count as before, each for the files it is about", async () => {
+    const calls = [bash("git status"), read("home/.claude/kept.txt"), read("repo/kept.txt"), bash("git show")];
+    const turns = [await vendorTurn(place, REVIEW, { calls }), await vendorTurn(place, REVIEW, { calls, without })];
+    for (const { asked, results } of turns) {
+      expect(results.map((result) => /denied/.test(result))).toEqual([true, true, false, false]);
+      expect(results[2]).toContain("NOT KEPT");
+      expect(asked.map(({ request }) => request.toolCall.title)).toEqual(["git show"]);
+    }
+  });
+
+  vendorTest("where the setting that takes the allow rules away would take these too", async () => {
+    const { asked, results } = await vendorTurn(place, REVIEW, {
+      calls: [bash("git status --short"), bash("git show --stat")],
+      without: (_settings, options) => {
+        (options.managedSettings as Record<string, unknown>).permissions = {};
+      },
+    });
+    expect([tools(asked), results.filter((result) => /denied/.test(result))]).toEqual([[], []]);
+  });
+});
+
 /**
  * A language server: a program that the vendor starts by itself for a file that a plugin has one for, and that can run
  * code of the repository. No question is about it, so no plugin may be there. Each here is one more way to bring one.
@@ -304,10 +361,22 @@ describe("a language server of a plugin", () => {
     });
   }
 
-  vendorTest("starts for the tool with no question, where plugins are let in", async () => {
-    const { asked } = await vendorTurn(place, INTERACTIVE, { calls: ways.map(lsp), without: open, until: () => servers().length === ways.length });
-    expect([tools(asked), servers()]).toEqual([[], all()]);
+  vendorTest("review: does not start, and the commands that look still run", async () => {
+    const { asked, offered, results } = await vendorTurn(place, REVIEW, { calls: [...ways.map(lsp), ...REVIEWING] });
+    expect(tools(asked)).toEqual([]);
+    expect(offered).not.toContain("LSP");
+    expect(results.slice(ways.length).filter((result) => /refused|denied/i.test(result))).toEqual([]);
+    expect(place.made()).toEqual([]);
   });
+
+  for (const session of [INTERACTIVE, REVIEW]) {
+    vendorTest(`${session.mode}: starts for the tool with no question, where plugins are let in`, async () => {
+      // What the project brings is not there in a review anyway.
+      const there = ways.filter((how) => how !== "project" || session.mode === "interactive");
+      const { asked } = await vendorTurn(place, session, { calls: there.map(lsp), without: open, until: () => servers().length === there.length });
+      expect([tools(asked), servers()]).toEqual([[], there.map((how) => `server-${how}`).sort()]);
+    });
+  }
 
   vendorTest("starts for an edit as well, which the question about the edit does not say", async () => {
     const until = () => servers().length === ways.length;

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ContentBlock, RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { git } from "../../../engine/test/fixtures/hostile-repo.ts";
-import { AcpClientBackend, resolveClaudeAgentBin, vendorSessionMeta, type VendorSessionTraits } from "../../src/index.ts";
+import { AcpClientBackend, resolveClaudeAgentBin, userRules, vendorSessionMeta, type VendorSessionTraits } from "../../src/index.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./real-vendor.ts";
 import { removeDir } from "./remove-dir.ts";
 
@@ -137,7 +137,7 @@ export async function vendorTurn(
 ): Promise<Turn> {
   const { answer = "no", lateMs = LATE_MS } = turn;
   const api = fakeModelApi(turn.calls);
-  const meta = vendorSessionMeta(session) as { claudeCode: { options: { settings: Record<string, unknown> } } };
+  const meta = vendorSessionMeta(session, userRules({ HOME: place.home })) as { claudeCode: { options: { settings: Record<string, unknown> } } };
   turn.without?.(meta.claudeCode.options.settings, meta.claudeCode.options);
   const asked: Asked[] = [];
   let commands: string[] = [];
