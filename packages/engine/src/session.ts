@@ -1568,7 +1568,7 @@ export class SessionManager {
    * Stops a session's live backend and forgets it, leaving the session open:
    * the next prompt starts a fresh backend through the factory. Held
    * permission requests are cancelled, by nobody, since the process that asked
-   * is gone.
+   * is gone, and a session that waited for one between turns is idle again.
    * The close is kept in `dropping` until it ends, so a shutdown meanwhile
    * waits for it.
    */
@@ -1582,6 +1582,10 @@ export class SessionManager {
     session.backendStarting = undefined;
     try {
       this.policy.cancel(id, null);
+      // A turn that runs says how it ended. Between turns nobody else ends the wait for a question that is gone.
+      if (!session.promptLock.inTurn && this.store.clearPermissionWait(id, this.pid)) {
+        this.changed({ sessionId: id, kind: "status" });
+      }
     } finally {
       if (backend) {
         const closing = backend.close().catch(() => {});

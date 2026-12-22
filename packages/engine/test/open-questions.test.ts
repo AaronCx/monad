@@ -369,6 +369,39 @@ describe("a question that nobody waits for any more", () => {
     expect(resolved().at(-1)).toMatchObject({ by: "human", toolCallId: "two", message: "cancelled" });
   });
 
+  test.each([
+    ["opens it again for another mode", { needsReopenFor: () => true }],
+    ["stops it because it did not take a mode", { setSessionMode: () => Promise.reject(new Error("no such mode")) }],
+  ])("asked between turns: the session is idle once monad %s", async (_name, vendor: Partial<SessionBackend>) => {
+    const { store, manager, id, question } = await setup(vendor);
+    const seen: Array<string | undefined> = [];
+    const answer = question(ask("one"));
+    expect([manager.get(id)?.status, store.writing.runner(id)]).toEqual(["waiting_for_permission", process.pid]);
+    manager.observe(({ kind }) => {
+      if (kind === "status") {
+        seen.push(manager.get(id)?.status);
+      }
+    });
+    await manager.setMode(id, "review").catch(() => {});
+    expect(await answer).toEqual(CANCELLED);
+    expect([manager.questions(), manager.get(id)?.status, store.writing.runner(id), seen]).toEqual([[], "idle", undefined, ["idle"]]);
+    // Nothing ran, so a monadd that starts after a crash finds no turn that did not finish.
+    expect(manager.recoverStates()).toBe(0);
+  });
+
+  test("asked in a turn: the session is not idle before the turn whose agent monad stopped has ended", async () => {
+    const { manager, id, question, turns } = await setup({ setSessionMode: () => Promise.reject(new Error("no such mode")) });
+    const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
+    await Bun.sleep(1);
+    const answer = question(ask("one"));
+    await expect(manager.setMode(id, "review")).rejects.toThrow("no such mode");
+    expect(await answer).toEqual(CANCELLED);
+    expect([manager.inTurn(id), manager.get(id)?.status]).toEqual([true, "waiting_for_permission"]);
+    turns[0]?.("end_turn");
+    await turn;
+    expect(manager.get(id)?.status).toBe("idle");
+  });
+
   test("nobody can answer the second question while the first is told that a cancel settled it", async () => {
     const { manager, id, question, resolved } = await setup();
     const answers = [question(ask("one")), question(ask("two"))];
