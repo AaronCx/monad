@@ -115,6 +115,19 @@ export class Reply {
     return new EventStream(this.req, this.res, this.proven ? { ...deps, sealed: sealedStream(this.proven) } : deps);
   }
 
+  /** Runs once, when the answer is out or its connection is gone. */
+  onSent(then: () => void): void {
+    let ran = false;
+    const run = (): void => {
+      if (!ran) {
+        ran = true;
+        then();
+      }
+    };
+    this.res.once("finish", run);
+    this.res.once("close", run);
+  }
+
   private get answered(): boolean {
     return this.res.headersSent || this.res.writableEnded || this.res.destroyed;
   }

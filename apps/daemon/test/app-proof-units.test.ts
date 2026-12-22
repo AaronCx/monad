@@ -464,6 +464,34 @@ describe("a reply to a request whose proof fits", () => {
     expect(await ask("/empty")).toEqual({ status: 204, body: "", retry: [] });
     expect(await ask("/refused")).toEqual({ status: 429, body: JSON.stringify(errorBody("too_many_failures").body), retry: ["7"] });
   });
+
+  test("says once when it is out, or when its connection is gone before that", async () => {
+    const told: string[] = [];
+    const responses: ServerResponse[] = [];
+    const { port } = await listen((req, res) => {
+      responses.push(res);
+      const reply = new Reply(req, res);
+      reply.onSent(() => told.push(req.url ?? ""));
+      told.push(`before ${req.url}`);
+      if (req.url === "/answered") {
+        reply.empty(204);
+      }
+    });
+    const wire = await Wire.open(port);
+    await wire.send("GET /answered HTTP/1.1\r\nHost: h\r\n\r\n");
+    expect((await wire.answer()).status).toBe(204);
+    await until(() => told.length === 2);
+    await wire.send("GET /gone HTTP/1.1\r\nHost: h\r\n\r\n");
+    await until(() => told.length === 3);
+    responses[1]?.destroy();
+    await until(() => told.length === 4);
+    // A runtime may say both, one after the other.
+    for (const res of responses) {
+      res.emit("finish");
+      res.emit("close");
+    }
+    expect(told).toEqual(["before /answered", "/answered", "before /gone", "/gone"]);
+  });
 });
 
 describe("a refusal while the body still comes", () => {

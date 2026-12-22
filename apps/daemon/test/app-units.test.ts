@@ -11,6 +11,7 @@ import { screenAppRequest } from "../src/app/guard.ts";
 import { errorBody } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
+import { Reply } from "../src/app/reply.ts";
 import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
 import { signedRequestRefusal, verifySignedRequest } from "../src/app/signature.ts";
 import { openLogStream } from "../src/app/log-stream.ts";
@@ -574,7 +575,7 @@ describe("an event stream's back-pressure", () => {
       }
       const res = new FakeResponse();
       const req = { socket: Object.assign(new EventEmitter(), { destroy: () => {} }) } as unknown as IncomingMessage;
-      const stream = openLogStream(req, res as unknown as ServerResponse, { manager, store, id, after: 0 }, {
+      const stream = openLogStream(new Reply(req, res as unknown as ServerResponse), { manager, store, id, after: 0 }, {
         keepaliveMs: 60_000,
         stillPaired: () => true,
         seen: () => {},
@@ -628,7 +629,7 @@ describe("an event stream's back-pressure", () => {
         return true;
       };
       const req = { socket: Object.assign(new EventEmitter(), { destroy: () => {} }) } as unknown as IncomingMessage;
-      const stream = openLogStream(req, res as unknown as ServerResponse, { manager, store, id, after: 0 }, {
+      const stream = openLogStream(new Reply(req, res as unknown as ServerResponse), { manager, store, id, after: 0 }, {
         keepaliveMs: 60_000,
         stillPaired: () => true,
         seen: () => {},

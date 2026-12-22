@@ -10,7 +10,6 @@ import { type OpenPairingResponse, parsePairingLink, sha256Hex } from "@aaroncx/
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor, type AppDoorOptions } from "../src/app/door.ts";
 import { createAppMixedRoutes } from "../src/app/mixed.ts";
-import { sendJson } from "../src/app/http.ts";
 import { APP_ROUTES, type AppRoute } from "../src/app/routes.ts";
 import { TestPhone } from "./fixtures/test-phone.ts";
 import { waitFor } from "./helpers.ts";
@@ -656,7 +655,7 @@ describe("a route that declares a device signature", () => {
     auth: "device+signature",
     // It knows one parameter, so that a signature over its query can be tried.
     query: { safeParse: (value) => ({ success: Object.keys(value as object).every((name) => name === "x"), data: value }) },
-    handle: (ctx) => sendJson(ctx.res, 200, { ok: true, device: ctx.device?.id }),
+    handle: (ctx) => ctx.reply.json(200, { ok: true, device: ctx.device?.id }),
   };
 
   async function signedSetup() {

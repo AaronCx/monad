@@ -1,7 +1,7 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { isSuperseded, type LoggedEvent, type SessionManager, type SessionStore } from "@aaroncx/engine";
 import { ANSWER_MAX_BYTES, type AppEvent, LOG_STREAM_EVENT, LOG_STREAM_LIVE, type LiveMark, type SessionId } from "@aaroncx/protocol";
-import { EventStream, type EventStreamDeps, frame } from "./stream.ts";
+import type { Reply } from "./reply.ts";
+import { type EventStream, type EventStreamDeps, frame } from "./stream.ts";
 
 /** Events read from the log per step while a stream catches up. */
 const BACKLOG_BATCH = 200;
@@ -35,13 +35,12 @@ function eventFrame(event: AppEvent): string {
  * counts against the stream's limit.
  */
 export function openLogStream(
-  req: IncomingMessage,
-  res: ServerResponse,
+  reply: Reply,
   session: { manager: SessionManager; store: SessionStore; id: SessionId; after: number },
   deps: EventStreamDeps,
 ): EventStream {
   const { manager, store, id, after } = session;
-  const stream = new EventStream(req, res, deps);
+  const stream = reply.stream(deps);
   stream.hold();
   const watch = manager.watch(id, after, (event) => stream.send(eventFrame(appEvent(event))));
   // In the same step as the watch, so that it says what is superseded among exactly the events up to `through`.

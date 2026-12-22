@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
 import {
   type AnswerReceipt,
@@ -31,10 +31,11 @@ import {
   sha256Hex,
   WRITE_BODY_LIMIT_BYTES,
 } from "@aaroncx/protocol";
-import { errorBody, sendError, sendJson } from "./http.ts";
+import { errorBody } from "./http.ts";
 import type { KeptReply, NonceBook } from "./nonces.ts";
 import type { PairingBook } from "./pairing.ts";
 import type { AppQuestions } from "./questions.ts";
+import type { Reply } from "./reply.ts";
 import type { AppSessions } from "./sessions.ts";
 import { type AppWriting, no, type Outcome } from "./writing.ts";
 
@@ -82,14 +83,15 @@ export interface AppServices {
   questions: AppQuestions;
   /** How many streams of a kind a device holds now. */
   streamCount(deviceId: string, kind: StreamKind): number;
-  openMachineStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string): void;
-  openLogStream(req: IncomingMessage, res: ServerResponse, device: DeviceRecord, sessionId: string, after: number): void;
-  removeSelf(device: DeviceRecord, res: ServerResponse): void;
+  openMachineStream(reply: Reply, device: DeviceRecord, machineId: string): void;
+  openLogStream(reply: Reply, device: DeviceRecord, sessionId: string, after: number): void;
+  removeSelf(device: DeviceRecord, reply: Reply): void;
 }
 
 export interface RouteContext {
   req: IncomingMessage;
-  res: ServerResponse;
+  /** Every answer goes through it: a handler does not get the response itself. */
+  reply: Reply;
   body: Buffer;
   /** Tailscale-User-Login of this request. */
   login: string | undefined;
@@ -238,7 +240,7 @@ function readJson<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
 export function parseBody<T>(ctx: RouteContext, schema: Schema<T>): T | undefined {
   const body = readJson(ctx, schema);
   if (body === undefined) {
-    sendError(ctx.res, "invalid_request");
+    ctx.reply.refuse("invalid_request");
   }
   return body;
 }
@@ -253,9 +255,9 @@ function device(ctx: RouteContext): DeviceRecord {
 /** An action's answer: 200 with its value, or the refusal of its code. */
 function answer<T>(ctx: RouteContext, outcome: Outcome<T>): void {
   if (outcome.ok) {
-    sendJson(ctx.res, 200, outcome.value);
+    ctx.reply.json(200, outcome.value);
   } else {
-    sendError(ctx.res, outcome.code);
+    ctx.reply.refuse(outcome.code);
   }
 }
 
@@ -284,11 +286,11 @@ export const APP_ROUTES: readonly AppRoute[] = [
       }
       const outcome = ctx.services.pairings.request(body, ctx.login);
       if (outcome.ok) {
-        sendJson(ctx.res, 200, { status: "requested", nonce: outcome.nonce } satisfies PairResponse);
+        ctx.reply.json(200, { status: "requested", nonce: outcome.nonce } satisfies PairResponse);
       } else if (outcome.failedAuth) {
         ctx.refuseAuth(outcome.code);
       } else {
-        sendError(ctx.res, outcome.code);
+        ctx.reply.refuse(outcome.code);
       }
     },
   },
@@ -303,9 +305,9 @@ export const APP_ROUTES: readonly AppRoute[] = [
       }
       const outcome = ctx.services.pairings.collect(body.pairingId, ctx.login);
       if (outcome.ok) {
-        sendJson(ctx.res, 200, outcome.body);
+        ctx.reply.json(200, outcome.body);
       } else {
-        sendError(ctx.res, outcome.code);
+        ctx.reply.refuse(outcome.code);
       }
     },
   },
@@ -318,7 +320,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
         nonce: ctx.services.nonces.issue(device(ctx).id),
         expiresInMs: ctx.services.nonces.lifetimeMs,
       };
-      sendJson(ctx.res, 200, body);
+      ctx.reply.json(200, body);
     },
   },
   {
@@ -334,7 +336,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
         capabilities: [...APP_CAPABILITIES, ...(ctx.services.mixedEnabled ? [MIXED_APP_CAPABILITY] : [])],
         backends: ctx.services.writing.backends(),
       };
-      sendJson(ctx.res, 200, body);
+      ctx.reply.json(200, body);
     },
   },
   {
@@ -343,10 +345,10 @@ export const APP_ROUTES: readonly AppRoute[] = [
     auth: "device",
     handle(ctx) {
       if (ctx.services.streamCount(device(ctx).id, "machine") >= STREAM_CAPS.machine) {
-        sendError(ctx.res, "too_many_streams");
+        ctx.reply.refuse("too_many_streams");
         return;
       }
-      ctx.services.openMachineStream(ctx.req, ctx.res, device(ctx), ctx.machineId);
+      ctx.services.openMachineStream(ctx.reply, device(ctx), ctx.machineId);
     },
   },
   {
@@ -354,7 +356,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/device",
     auth: "device",
     handle(ctx) {
-      ctx.services.removeSelf(device(ctx), ctx.res);
+      ctx.services.removeSelf(device(ctx), ctx.reply);
     },
   },
   {
@@ -365,10 +367,10 @@ export const APP_ROUTES: readonly AppRoute[] = [
     handle(ctx) {
       const page = ctx.services.sessions.list(ctx.query as SessionsQuery);
       if (!page) {
-        sendError(ctx.res, "invalid_request");
+        ctx.reply.refuse("invalid_request");
         return;
       }
-      sendJson(ctx.res, 200, page);
+      ctx.reply.json(200, page);
     },
   },
   {
@@ -379,9 +381,9 @@ export const APP_ROUTES: readonly AppRoute[] = [
     handle(ctx) {
       const summary = ctx.services.sessions.summary(param(ctx, "id"));
       if (summary === undefined) {
-        sendError(ctx.res, "not_found");
+        ctx.reply.refuse("not_found");
       } else {
-        sendJson(ctx.res, 200, summary);
+        ctx.reply.json(200, summary);
       }
     },
   },
@@ -397,11 +399,11 @@ export const APP_ROUTES: readonly AppRoute[] = [
       }
       const summary = ctx.services.sessions.update(param(ctx, "id"), body);
       if (summary === "invalid") {
-        sendError(ctx.res, "invalid_request");
+        ctx.reply.refuse("invalid_request");
       } else if (summary === undefined) {
-        sendError(ctx.res, "not_found");
+        ctx.reply.refuse("not_found");
       } else {
-        sendJson(ctx.res, 200, summary);
+        ctx.reply.json(200, summary);
       }
     },
   },
@@ -417,21 +419,21 @@ export const APP_ROUTES: readonly AppRoute[] = [
       if (query.before !== undefined) {
         const page = ctx.services.sessions.page(id, query.before, query.limit);
         if (page) {
-          sendJson(ctx.res, 200, page);
+          ctx.reply.json(200, page);
         } else {
-          sendError(ctx.res, "not_found");
+          ctx.reply.refuse("not_found");
         }
         return;
       }
       if (ctx.services.sessions.summary(id) === undefined) {
-        sendError(ctx.res, "not_found");
+        ctx.reply.refuse("not_found");
         return;
       }
       if (ctx.services.streamCount(device(ctx).id, "log") >= STREAM_CAPS.log) {
-        sendError(ctx.res, "too_many_streams");
+        ctx.reply.refuse("too_many_streams");
         return;
       }
-      ctx.services.openLogStream(ctx.req, ctx.res, device(ctx), id, query.after ?? 0);
+      ctx.services.openLogStream(ctx.reply, device(ctx), id, query.after ?? 0);
     },
   },
   {
@@ -441,7 +443,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     auth: "device",
     handle(ctx) {
       const query = ctx.query as SearchQuery;
-      sendJson(ctx.res, 200, { hits: ctx.services.sessions.search(query.q, query.limit) });
+      ctx.reply.json(200, { hits: ctx.services.sessions.search(query.q, query.limit) });
     },
   },
   // Milestone 3b: writing.
@@ -450,7 +452,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/projects",
     auth: "device",
     async handle(ctx) {
-      sendJson(ctx.res, 200, await ctx.services.writing.projectList());
+      ctx.reply.json(200, await ctx.services.writing.projectList());
     },
   },
   {
@@ -528,7 +530,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/permissions",
     auth: "device",
     handle(ctx) {
-      sendJson(ctx.res, 200, ctx.services.questions.list(device(ctx).id));
+      ctx.reply.json(200, ctx.services.questions.list(device(ctx).id));
     },
   },
   {
@@ -550,7 +552,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
       // Kept with its number for the same request again, a refusal too; the dispatcher keeps a failure.
       const reply: KeptReply = outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code);
       ctx.keepReply?.(reply);
-      sendJson(ctx.res, reply.status, reply.body);
+      ctx.reply.json(reply.status, reply.body);
     },
   },
 ];

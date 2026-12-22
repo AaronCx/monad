@@ -1,4 +1,3 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { hostname } from "node:os";
 import {
   type DeviceRecord,
@@ -11,7 +10,6 @@ import {
 } from "@aaroncx/engine";
 import { type AppConfig, type OpenPairingResponse, pairingLink, type PairingStatus } from "@aaroncx/protocol";
 import { DeviceConnections } from "./connections.ts";
-import { sendError, sendJson } from "./http.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
 import { MachineFeed } from "./machine-feed.ts";
@@ -288,23 +286,22 @@ export class AppDoor {
       writing: this.writing,
       questions: this.questions,
       streamCount: (deviceId, kind) => (kind === "machine" ? this.streams : this.logStreams).count(deviceId),
-      openMachineStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, machineId: string) => {
-        openMachineStream(req, res, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));
+      openMachineStream: (reply, device, machineId) => {
+        openMachineStream(reply, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));
       },
-      openLogStream: (req: IncomingMessage, res: ServerResponse, device: DeviceRecord, sessionId: string, after: number) => {
+      openLogStream: (reply, device, sessionId, after) => {
         openLogStream(
-          req,
-          res,
+          reply,
           { manager: this.options.manager, store: this.options.store, id: sessionId, after },
           this.streamDeps(device, "log"),
         );
       },
-      removeSelf: (device: DeviceRecord, res: ServerResponse) => {
+      removeSelf: (device, reply) => {
         // Like a revocation, except that this request is answered first: ending the device's connections
         // after the answer leaves this one alone, and the listener, which may have nothing left to serve,
         // closes only once the answer is out.
         if (!this.devices.revoke(device.id, "self")) {
-          sendError(res, "unauthorized");
+          reply.refuse("unauthorized");
           return;
         }
         this.options.manager.withdrawDevice(device.id);
@@ -312,16 +309,10 @@ export class AppDoor {
         this.nonces.forget(device.id);
         this.endStreams(device.id);
         this.devices.audit("device_removed_self", { deviceId: device.id, detail: { name: device.name } });
-        let refreshed = false;
-        const refresh = (): void => {
-          if (!refreshed) {
-            refreshed = true;
-            setImmediate(() => void this.refresh());
-          }
-        };
-        res.once("finish", refresh);
-        res.once("close", refresh);
-        sendJson(res, 200, { removed: true });
+        reply.onSent(() => {
+          setImmediate(() => void this.refresh());
+        });
+        reply.json(200, { removed: true });
         this.connections.endDevice(device.id);
       },
     };

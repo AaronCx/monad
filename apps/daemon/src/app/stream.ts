@@ -13,6 +13,7 @@ import {
   type QueueNews,
 } from "@aaroncx/protocol";
 import { APP_HEADERS, wireJson } from "./http.ts";
+import type { Reply } from "./reply.ts";
 
 /** A sign of life every 15 seconds, for the phone to notice a dead stream; injectable for tests. */
 export const KEEPALIVE_MS = 15_000;
@@ -338,13 +339,12 @@ export interface MachineSource {
  * be large: they never count against the stream's limit, and what comes meanwhile waits behind them.
  */
 export function openMachineStream(
-  req: IncomingMessage,
-  res: ServerResponse,
+  reply: Reply,
   hello: StreamHello,
   source: MachineSource,
   deps: EventStreamDeps,
 ): EventStream {
-  const stream = new EventStream(req, res, deps);
+  const stream = reply.stream(deps);
   stream.send(frame("hello", hello));
   // In one step with the subscription, so that nothing falls between the two.
   for (const summary of source.snapshot()) {

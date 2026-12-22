@@ -3,9 +3,10 @@ import { cutProtocolSwitches, type DeviceRecord, singleHeader } from "@aaroncx/e
 import { type AppConfig, type AppErrorCode, NONCE_HEADER, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
-import { announcesBody, BodyError, errorBody, readBody, refuseAndClose, sendError, sendJson } from "./http.ts";
+import { announcesBody, BodyError, errorBody, readBody, refuseAndClose, sendError } from "./http.ts";
 import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
 import type { KeptReply } from "./nonces.ts";
+import { Reply } from "./reply.ts";
 import { type AppRoute, type AppServices, matchRoute, readQuery } from "./routes.ts";
 import { type Signer, verifySignedAnswer, verifySignedRequest } from "./signature.ts";
 
@@ -25,9 +26,6 @@ export interface AppServerOptions {
   requestTimeoutMs?: number;
   log?: (line: string) => void;
 }
-
-/** Answers a refusal; see dispatch() for when it also closes the connection. */
-type Refuse = (code: AppErrorCode, headers?: Record<string, string>) => void;
 
 export interface AppServer {
   /** Binds 127.0.0.1 only; `tailscale serve` is what puts it on the tailnet. Resolves with the port. */
@@ -49,7 +47,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
   const { routes, services, limiter } = options;
   let boundPort = -1;
 
-  function refuseAuth(refuse: Refuse, code: AppErrorCode): void {
+  function refuseAuth(reply: Reply, code: AppErrorCode): void {
     const wait = limiter.retryAfterSeconds();
     if (limiter.record()) {
       services.devices.audit("auth_failures", {
@@ -58,23 +56,16 @@ export function createAppServer(options: AppServerOptions): AppServer {
       log(`monadd: the app listener saw ${FAILURE_LIMIT} failed authentications within a minute`);
     }
     if (wait === undefined) {
-      refuse(code);
+      reply.refuse(code);
     } else {
-      refuse("too_many_failures", { "retry-after": String(wait) });
+      reply.refuse("too_many_failures", { "retry-after": String(wait) });
     }
   }
 
   async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    let bodyRead = false;
-    // A refusal before the body was read takes the connection with it: the time limit covers only a body
+    // Its refusals before the body was read take the connection with them: the time limit covers only a body
     // that is read, and the rest of one that is not could otherwise trickle in for as long as its sender likes.
-    const refuse: Refuse = (code, headers = {}) => {
-      if (!bodyRead && announcesBody(req)) {
-        refuseAndClose(req, res, code, headers);
-      } else {
-        sendError(res, code, headers);
-      }
-    };
+    const reply = new Reply(req, res);
     const config = options.config();
     const screened = screenAppRequest(req.rawHeaders, {
       address: config?.address,
@@ -82,7 +73,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       port: boundPort,
     });
     if (!screened.ok) {
-      refuse(screened.code);
+      reply.refuse(screened.code);
       return;
     }
     // The target as received; an absolute-form target ("http://...") has no route.
@@ -93,13 +84,13 @@ export function createAppServer(options: AppServerOptions): AppServer {
     const forPairing = route?.auth === "pairing" || route?.auth === "pairing+signature";
     // The pairing routes exist only while a pairing is live, and are unknown otherwise.
     if (!route || (forPairing && !services.pairings.live())) {
-      refuse("not_found");
+      reply.refuse("not_found");
       return;
     }
     const machineId = config?.machineId;
     if (machineId === undefined) {
       log("monadd: the app listener has no machine id; $MONAD_HOME/app.json is missing or unreadable");
-      refuse("internal");
+      reply.refuse("internal");
       return;
     }
 
@@ -110,7 +101,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       device = token === undefined ? undefined : services.devices.authenticate(token);
       // Another Tailscale user than at pairing looks exactly like no token at all.
       if (!device || device.login !== screened.login) {
-        refuseAuth(refuse, "unauthorized");
+        refuseAuth(reply, "unauthorized");
         return;
       }
       const untrack = options.connections.track(device.id, () => {
@@ -144,7 +135,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
           ? route.query.safeParse(fields)
           : { success: Object.keys(fields).length === 0, data: {} };
     if (!parsedQuery?.success) {
-      refuse("invalid_request");
+      reply.refuse("invalid_request");
       return;
     }
 
@@ -153,14 +144,13 @@ export function createAppServer(options: AppServerOptions): AppServer {
       // A GET has no body, and its body is not read: on Bun 1.3.10 a request whose body was read never
       // reports that its peer went away (measured), and a stream must notice that.
       if (announcesBody(req)) {
-        refuse("invalid_request");
+        reply.refuse("invalid_request");
         return;
       }
       body = Buffer.alloc(0);
     } else {
       try {
         body = await readBody(req, route.bodyLimitBytes ?? bodyLimit, timeoutMs);
-        bodyRead = true;
       } catch (error) {
         if (error instanceof BodyError && error.code !== "aborted") {
           refuseAndClose(req, res, error.code);
@@ -175,14 +165,14 @@ export function createAppServer(options: AppServerOptions): AppServer {
       return;
     }
     if (device && !services.devices.stillAuthenticated(device)) {
-      sendError(res, "unauthorized");
+      reply.refuse("unauthorized");
       return;
     }
     // A message to a session in fix mode at this moment must be signed; the handler runs in this same step, so the
     // mode it was judged by is the mode it is taken in.
     const conditional = route.auth === "device+signature-in-fix" && route.signatureWhen?.(matched?.params ?? {}, services) === true;
     if (conditional && (singleHeader(req.rawHeaders, NONCE_HEADER) === undefined || singleHeader(req.rawHeaders, SIGNATURE_HEADER) === undefined)) {
-      sendError(res, "signature_required");
+      reply.refuse("signature_required");
       return;
     }
     const signatureDue = route.auth === "pairing+signature" || route.auth === "device+signature" || conditional;
@@ -192,7 +182,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
         : services.pairings.signer(machineId);
       const signed = { method: req.method ?? "", target, rawHeaders: req.rawHeaders, body };
       if (!signer || !verifySignedRequest(signed, signer, services.nonces)) {
-        sendError(res, "signature_invalid");
+        reply.refuse("signature_invalid");
         return;
       }
     }
@@ -203,7 +193,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
         if (device) {
           services.questions.refused(device, id, key, code);
         }
-        sendError(res, code);
+        reply.refuse(code);
       };
       const question = device && route.questionOf?.(matched?.params ?? {}, services);
       if (!device || question === undefined) {
@@ -217,14 +207,14 @@ export function createAppServer(options: AppServerOptions): AppServer {
         return;
       }
       if ("again" in verdict) {
-        sendJson(res, verdict.again.status, verdict.again.body);
+        reply.json(verdict.again.status, verdict.again.body);
         return;
       }
       let kept = false;
-      keepReply = (reply) => {
+      keepReply = (answer) => {
         if (!kept) {
           kept = true;
-          verdict.keep(reply);
+          verdict.keep(answer);
         }
       };
     }
@@ -234,7 +224,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
       }
       await route.handle({
         req,
-        res,
+        reply,
         body,
         login: screened.login,
         device,
@@ -244,7 +234,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
         query: parsedQuery.data ?? {},
         signed: signatureDue || keepReply !== undefined,
         keepReply,
-        refuseAuth: (code) => refuseAuth(refuse, code),
+        refuseAuth: (code) => refuseAuth(reply, code),
       });
     } catch (error) {
       // Its number is spent, so the same request again must find this answer, whatever failed since.
