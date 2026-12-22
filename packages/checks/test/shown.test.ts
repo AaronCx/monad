@@ -311,17 +311,24 @@ test.skipIf(process.platform === "win32")("the state of the project has links an
 test("a session folder that is a link has the scripts and the files of where it leads, as its programs do", async () => {
   put("package.json", { scripts: { build: "echo right" } });
   put("sub/a.ts", "");
-  put("elsewhere/package.json", { scripts: { build: "echo wrong" } });
-  const from = join(dir, "elsewhere", "in");
-  symlinkSync(join(dir, "sub"), from, "junction"); // Which Windows lets anybody make.
-  expect(await under("bun run build", from)).toEqual(["build: echo right"]);
-  const beside = [join(from, "home/.monad/")];
-  const before = await projectState(from, beside);
-  put("sub/home/.monad/monad.db", "");
-  expect(changedSince(before, await projectState(from, beside))).toBeUndefined();
-  put("leave.ts", "");
-  put("package.json", {});
-  expect(changedSince(before, await projectState(from, beside))).toBe("../leave.ts, ../package.json");
+  // Not in the repository, because git on Windows can take such a link for a folder and list what is behind it.
+  const elsewhere = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-shown-link-")));
+  try {
+    writeFileSync(join(elsewhere, "package.json"), JSON.stringify({ scripts: { build: "echo wrong" } }));
+    const from = join(elsewhere, "in");
+    symlinkSync(join(dir, "sub"), from, "junction"); // Which Windows lets anybody make.
+    expect(await under("bun run build", from)).toEqual(["build: echo right"]);
+    put("sub/home/a.ts", "");
+    const beside = [join(from, "home/.monad/")];
+    const before = await projectState(from, beside);
+    put("sub/home/.monad/monad.db", "");
+    expect(changedSince(before, await projectState(from, beside))).toBeUndefined();
+    put("leave.ts", "");
+    put("package.json", {});
+    expect(changedSince(before, await projectState(from, beside))).toBe("../leave.ts, ../package.json");
+  } finally {
+    rmSync(elsewhere, { recursive: true, force: true });
+  }
 });
 
 test("the state of the project leaves out the folders that it is told to", async () => {
