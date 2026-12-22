@@ -182,7 +182,7 @@ CI uses Xcode 27.1 and XcodeGen 2.45.4. The UI suite needs an installed iPhone D
 ```sh
 make test      # MonadKit, on the Mac, without a simulator
 make build     # the app, for the simulator
-make release   # unsigned Release simulator build, checks that the test key is absent
+make release   # unsigned Release simulator build, checks that nothing of the tests and the demo is in it
 make uitest    # runs the synthetic app UI suite on the simulator
 ```
 
