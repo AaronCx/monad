@@ -903,8 +903,8 @@ final class Counter: Transport, @unchecked Sendable {
             try QuestionCard(reading: #"{"title":"Look at notes.txt","folder":"/w",\#(part)"choices":[]}"#).aboutKind
         }
         for (kind, name) in [
-            ("read", "reading"), ("search", "searching"), ("fetch", "fetching from the web"), ("edit", "changing a file"),
-            ("execute", "running a command"), ("delete", "deleting a file"), ("move", "moving a file"), ("think", "thinking"),
+            ("read", "reading"), ("search", "searching"), ("fetch", "fetching from the web"), ("edit", "changing something"),
+            ("execute", "running a command"), ("delete", "deleting something"), ("move", "moving something"), ("think", "thinking"),
             ("switch_mode", "changing how it works"),
         ] { #expect(try words(#""kind":"\#(kind)","#) == "The agent calls this \(name).") }
         #expect(try words("") == "It does not say what kind of action this is.")
@@ -915,10 +915,11 @@ final class Counter: Transport, @unchecked Sendable {
         // Beside a change it speaks where the agent calls it something else.
         let change = #""changes":[{"path":"a","old":"b","new":""}],"#
         for part in ["", #""kind":"other","#, #""kind":"edit","#] { #expect(try words(part + change) == nil) }
-        for (kind, name) in [("delete", "deleting a file"), ("move", "moving a file"), ("fetch", "fetching from the web")] {
+        for (kind, name) in [("delete", "deleting something"), ("move", "moving something"), ("fetch", "fetching from the web")] {
             #expect(try words(#""kind":"\#(kind)","# + change) == "The agent calls this \(name).")
         }
-        #expect(try words(#""kind":"delete","changes":[{"path":"a","new":""},{"path":"b","new":""}],"#) == "The agent calls this deleting files.")
+        // It is no word of the app how many, and whether these are files or folders.
+        #expect(try words(#""kind":"delete","tool":"remove_directory","command":"{}","#) == "The agent calls this deleting something.")
         // Arguments are no command.
         #expect(try words(#""kind":"read","tool":"Read","command":"{}","#) == "The agent calls this reading.")
         #expect(try words(#""tool":"mcp__a__b","command":"{}","#) == "It does not say what kind of action this is.")

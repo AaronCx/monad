@@ -278,17 +278,17 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     /// else. Its word, and not a fact.
     public var aboutKind: String? {
         guard !runsCommand, !isPlan, command != nil || changes == nil || ![nil, .edit, .other].contains(kind) else { return nil }
-        let files = changedFiles > 1 ? "files" : "a file"
+        // Not what: the agent's word names none, and a folder or several can stand in its arguments.
         let name: String
         switch kind {
         case nil, .other: return "It does not say what kind of action this is."
         case .read: name = "reading"
         case .search: name = "searching"
         case .fetch: name = "fetching from the web"
-        case .edit: name = "changing \(files)"
+        case .edit: name = "changing something"
         case .execute: name = "running a command"
-        case .delete: name = "deleting \(files)"
-        case .move: name = "moving \(files)"
+        case .delete: name = "deleting something"
+        case .move: name = "moving something"
         case .think: name = "thinking"
         case .switchMode: name = "changing how it works"
         case let kind?: name = Exact.quoted(Exact.item(kind.rawValue))
