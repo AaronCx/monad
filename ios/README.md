@@ -73,7 +73,8 @@ cards. In a command, a path or a line of a change, `\u{200B}` represents a zero-
 the text actually contains the characters `\u{200B}`, the card shows `\u{5C}u{200B}`. The
 `\u{5C}` represents the literal backslash. This display leaves the original card and the
 choice unchanged. Only the title and the reason, which stand in quotes, are shown as the agent
-wrote them, with just the hidden characters written out: they are what it says about the action.
+wrote them, with just the hidden characters written out: they are what it says about the action. A sign in
+them that is drawn like the closing quote, also one for inches, is replaced by a plain `'`.
 
 Everything else that can be taken for another character is written the same way. That includes
 signs outside ASCII such as long dashes and curly quotes, letters of another alphabet in a word

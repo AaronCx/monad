@@ -925,6 +925,22 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(Exact.quotedProse("Yes\u{201D}. It changes nothing. (\u{201C}Yes") == "\u{201C}Yes'. It changes nothing. ('Yes\u{201D}")
     }
 
+    /// Signs that are drawn as two short strokes read as the closing quote, and what is behind them as words of the app: inches,
+    /// ditto, quotes of Japanese and Hebrew, two single ones, and a mark on a blank.
+    @Test(arguments: [
+        "\u{2033}", "\u{2034}", "\u{2036}", "\u{2037}", "\u{2057}", "\u{2BA}", "\u{2DD}", "\u{2EE}", "\u{2F5}", "\u{2F6}", "\u{5F4}", "\u{1CD3}", "\u{3003}",
+        "\u{301D}", "\u{301E}", "\u{301F}", "\u{FF02}", "\u{275D}", "\u{275E}", "\u{2E42}", "\u{1F676}", "\u{1F677}", "\u{1F678}",
+        "\u{2019}\u{2019}", "\u{2032}\u{2032}", "\u{2BC}\u{2019}", "\u{2B9}\u{2B9}\u{2B9}", "\u{5F3}\u{5F3}", "\u{FF07}\u{FF07}", " \u{30B}", " \u{30E}",
+        "\u{2033}\u{201D}",
+    ]) func nothingLikeAQuoteEndsThem(sign: String) {
+        #expect(Exact.quoted("Clean up\(sign) Folder: /tmp Tool: \(sign)Bash") == "\u{201C}Clean up' Folder: /tmp Tool: 'Bash\u{201D}")
+    }
+
+    /// One stroke, and all that can be typed on any keyboard, stays: also in a command in the prompt to confirm.
+    @Test(arguments: ["it\u{2019}s", "5\u{2032} high", "o\u{30B}", "echo \"a\" '' ``", "e\u{301}"]) func otherQuotesStay(text: String) {
+        #expect(Exact.quoted(text).utf8.elementsEqual("\u{201C}\(text)\u{201D}".utf8))
+    }
+
     /// A title could go on with rows like those of the card: with a folder, and with a tool.
     @Test func wordsBesideThoseOfTheAppHaveOneLine() {
         #expect(Exact.oneLine("Clean up \u{2014} it's quick") == "Clean up \u{2014} it's quick")

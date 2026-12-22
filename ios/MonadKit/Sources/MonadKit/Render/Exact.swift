@@ -94,9 +94,18 @@ public enum Exact {
     }
 
     /// In the quotes that tell it from the words of the app. Quotes within it would end these, also one with a mark on it,
-    /// which is another character.
+    /// which is another character. So would what is drawn like them: two strokes in one character, as for inches and in Japanese
+    /// or Hebrew, more than one with a single stroke, and a mark of two strokes on a blank. What is on every keyboard stays.
     public static func quoted(_ text: String) -> String {
-        "\u{201C}\(text.replacing(/[\u{201C}\u{201D}\u{201E}\u{201F}]/.matchingSemantics(.unicodeScalar), with: "'"))\u{201D}"
+        // Most text has none of them, and to look for them takes time.
+        if text.utf8.allSatisfy({ $0 < 0x80 }) { return "\u{201C}\(text)\u{201D}" }
+        let quotes = #/
+            (?: [\u{201C}-\u{201F}\u{2033}\u{2034}\u{2036}\u{2037}\u{2057}\u{2BA}\u{2DD}\u{2EE}\u{2F5}\u{2F6}\u{5F4}\u{1CD3}]
+            | [\u{3003}\u{301D}-\u{301F}\u{FF02}\u{275D}\u{275E}\u{2E42}\u{1F676}-\u{1F678}]
+            | [\u{2018}-\u{201B}\u{2032}\u{2035}\u{B4}\u{2B9}\u{2BB}-\u{2BD}\u{2CA}\u{2CB}\u{374}\u{384}\u{1FEF}\u{1FFD}\u{5F3}\u{FF07}\u{A78C}]{2,}
+            | \u{20}[\u{30B}\u{30E}] )+
+        /#
+        return "\u{201C}\(text.replacing(quotes.matchingSemantics(.unicodeScalar), with: "'"))\u{201D}"
     }
 
     /// For words that a person reads and allows nothing by. What joins letters or signs stays, and a script from the right is laid
