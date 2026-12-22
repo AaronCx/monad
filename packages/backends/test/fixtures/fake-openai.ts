@@ -1,6 +1,9 @@
+import { STEP_RULE } from "../../src/native/history.ts";
+
 /**
  * A fake OpenAI-compatible server on a free port: POST <url>/chat/completions, streamed as SSE, with a usage
- * chunk at the end. No key, no network, deterministic. What it answers follows from the last user message:
+ * chunk at the end. No key, no network, deterministic. What it answers follows from the last user message, without
+ * the rule that monad puts after it:
  *
  *   "perm ..."        a write_file call, then "permission outcome: <allowed|denied>" once it has the result
  *   "read ..."        a read_file call for README.md, then "result: <the first line of the output>"
@@ -83,7 +86,7 @@ function acceptance(text: string, before: ChatMessage[], model: string): string 
 /** The deltas of one answer, and why it ends; undefined when it never does. */
 function answer(messages: ChatMessage[], model: string): { deltas: Delta[]; finish?: Finish; noUsage?: boolean } {
   const said = messages.findLastIndex(({ role }) => role === "user");
-  const text = messages[said]?.content ?? "";
+  const text = (messages[said]?.content ?? "").replace(`\n\n${STEP_RULE}`, "");
   const word = text.split(" ", 1)[0] as string;
   const shell: [string, unknown] = ["shell", { command: text.slice("shell ".length) }];
   const results = messages.slice(said).filter(({ role }) => role === "tool");

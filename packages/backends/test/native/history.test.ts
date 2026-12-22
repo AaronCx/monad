@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import type { EventRecord } from "@aaroncx/protocol";
 import type { ModelMessage } from "ai";
-import { cutSaid, messagesFromLog } from "../../src/native/history.ts";
+import { cutSaid, messagesFromLog, STEP_RULE } from "../../src/native/history.ts";
 
 const event = (kind: EventRecord["kind"], payload: unknown): EventRecord => ({
   seq: 1,
@@ -33,7 +33,8 @@ const ended = (toolCallId: string, said: string, status = "completed", rest = {}
   });
 
 const rebuild = (...events: EventRecord[]) => messagesFromLog(events, new Set()).messages;
-const user = (content: string) => ({ role: "user" as const, content });
+/** A prompt as the model gets it: the person's words, then the rule. */
+const user = (text: string) => ({ role: "user" as const, content: `${text}\n\n${STEP_RULE}` });
 const asked = (...calls: [id: string, name: string, input: object][]) =>
   calls.map(([toolCallId, toolName, input]) => ({ type: "tool-call", toolCallId, toolName, input }));
 const answered = (...outputs: [id: string, name: string, value: string, type?: string][]) => ({

@@ -26,6 +26,14 @@ export function historyName(acpName: string): string {
  */
 export const SAID_LIMIT = 64_000;
 
+/**
+ * Stands after the text of every prompt in the messages. The log, and so every client, has the person's words
+ * alone; the messages are always built from the log, so a restart sends the same as before. The last sentence
+ * lets a turn end: a question may need no call at all.
+ */
+export const STEP_RULE =
+  "[Automatic note on how to work: begin by looking at the files and the environment, then go on in small steps. Until the task is done, every reply has a sentence or two on what you found and what comes next, and at least one tool call. When nothing is left for the tools to do, as with a question you can already answer, or when a refused call or a decision that only the person can take stops you, end with your answer and no tool call.]";
+
 /** A text's first `limit` characters and how many more it had, also if it was cut before. */
 function cut(text: string, limit: number): string {
   const before = /\n\[\.\.\. (\d+) characters cut\]$/.exec(text);
@@ -132,7 +140,7 @@ export function messagesFromLog(events: EventRecord[], ownCalls: ReadonlySet<str
       flush();
       const text = Prompt.safeParse(payload).data?.prompt.join("\n");
       history.unreadable += text === undefined ? 1 : 0;
-      messages.push({ role: "user", content: text?.trim() ? text : "(empty message)" });
+      messages.push({ role: "user", content: `${text?.trim() ? text : "(empty message)"}\n\n${STEP_RULE}` });
       continue;
     }
     const event = Update.safeParse((payload as { update?: unknown } | null)?.update).data;

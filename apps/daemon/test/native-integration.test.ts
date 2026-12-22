@@ -14,6 +14,7 @@ import {
 } from "@aaroncx/protocol";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { STEP_RULE } from "../../../packages/backends/src/native/history.ts";
 import {
   bootDaemon,
   connectClient,
@@ -36,6 +37,8 @@ const FAKE_AGENT = fileURLToPath(
   new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url),
 );
 
+/** A prompt as the model gets it. */
+const prompted = (text: string) => ({ role: "user" as const, content: `${text}\n\n${STEP_RULE}` });
 const answer = (optionId: string): RequestPermissionResponse => ({ outcome: { outcome: "selected", optionId } });
 const ALLOW = answer("allow-once");
 
@@ -412,6 +415,7 @@ describe("a native session over the HTTP transport", () => {
     const before = clientA.updates.length;
     const turn = prompt(clientA, sessionId, "stall").catch(() => undefined);
     await waitFor(() => said(clientA, before).endsWith("one moment"), "the turn to start");
+    const live = JSON.stringify(fake.requests.at(-1)?.messages);
     await shutDown(daemon);
     await turn;
     const { record, events } = stored(home, sessionId);
@@ -428,14 +432,15 @@ describe("a native session over the HTTP transport", () => {
     await prompt(next, sessionId, "hello");
     const { messages } = fake.requests.at(-1) ?? { messages: [] };
     expect(messages.slice(1, 4)).toMatchObject([
-      { role: "user", content: "hello" },
+      prompted("hello"),
       { role: "assistant", content: "echo: hello" },
-      { role: "user", content: "again" },
+      prompted("again"),
     ]);
+    expect(JSON.stringify(messages)).toStartWith(live.slice(0, -1));
     expect(messages.slice(-3)).toMatchObject([
-      { role: "user", content: "stall" },
+      prompted("stall"),
       { role: "assistant", content: "one moment" },
-      { role: "user", content: "hello" },
+      prompted("hello"),
     ]);
     const { id } = (await sessionsOf(daemon)).find(({ backend }) => backend.includes("192.0.2.1")) ?? { id: "" };
     const refused = await prompt(next, id, "hello").catch((error) => error.data?.details);
@@ -486,7 +491,7 @@ describe("a permission request held while monadd goes away", () => {
       seen.push({ status, redelivered, ran, answers, stopReason, askedAgain, after: await statusOf(daemon, sessionId) });
       next.connection.close();
     }
-    const { messages } = fake.requests.findLast(({ messages }) => messages.at(-1)?.content === "perm again") ?? {};
+    const { messages } = fake.requests.findLast(({ messages }) => messages.at(-1)?.content === prompted("perm again").content) ?? {};
     return { seen, told: messages?.at(-2)?.content };
   }
 

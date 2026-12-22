@@ -48,7 +48,8 @@ It is not:
   the vendor binary. A key shaped like a subscription token (`sk-ant-oat...`, or a JWT) is refused.
 - a loader of project configuration. It reads no `AGENTS.md`, `CLAUDE.md`, `.monad.yml` prompt,
   `.mcp.json`, hooks or settings from the session directory, at any trust level, and it ignores the
-  `mcpServers` a client sends. Its inputs are the user's prompts, `prompt.md` and `providers.json`.
+  `mcpServers` a client sends. Its inputs are the user's prompts, `prompt.md`, the step rule (see
+  History) and `providers.json`.
   The model may still read any of those files with `read_file`; then they are data.
 - a backend for `monad review` in v0. Review stays on `claude-acp`.
 - a parser of tool calls written as text. A model whose server does not return native tool calls
@@ -211,6 +212,9 @@ could die, into well-formed requests).
 
 - Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
   as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
+- After the text of every prompt, in the same message, stands the step rule (`STEP_RULE` in
+  `history.ts`), one fixed note on how to work. It is added when the messages are built from the log, so
+  the log, the transcript and every client have the person's words alone, and a restart sends the same.
 - Reasoning text is never sent back to any provider, live or rebuilt.
 - A tool name that is not in the table becomes `unknown_tool` in the messages, because providers
   refuse a history with a malformed name and the log would replay it into every later request.
@@ -351,8 +355,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   Diagnostics, the sandbox banner and the reason a backend could not start go to stderr.
 - `scaffold_tokens`: the input tokens the provider reported for the first request, less
   `ceil(instruction characters / 4)`, at least 0. The first request is the system prompt, the tool
-  definitions and the instruction, so this is the scaffold as the model's own tokenizer counts it,
-  with no extra request. When the first step reported no usage it is `ceil((prompt + JSON tool
+  definitions, the instruction and the step rule, so this is the scaffold as the model's own tokenizer
+  counts it, with no extra request. When the first step reported no usage it is `ceil((prompt + JSON tool
   definitions) / 4)`, marked `scaffoldEstimated` in the summary file, with a line on stderr. `null`
   when the backend never started.
 - `--summary-file`: written at start (`running`, 0 steps, `null` tokens), when each model answer is
