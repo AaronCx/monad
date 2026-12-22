@@ -727,7 +727,8 @@ public final class MachineModel: Identifiable {
             }
             var words = Words.of(error, name)
             if isUnsure {
-                words = "\(Self.sentence(words)) Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
+                let doubt = "Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
+                words = error.isDoubt ? doubt : "\(Self.sentence(words)) \(doubt)"
             } else if isRetry, case .notConfirmed = error {
                 words = "Not confirmed. \(notThisTry)"
             } else if case .refused = error, let end {

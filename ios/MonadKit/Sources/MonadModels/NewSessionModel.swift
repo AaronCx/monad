@@ -151,6 +151,7 @@ public final class NewSessionModel {
             return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."
         }
         let doubt = isUnsure ? "The session may have started all the same. Check the list of sessions." : Self.earlier
+        if failure.isDoubt { return doubt }
         return "\(MachineModel.sentence(words)) \(doubt)"
     }
 }

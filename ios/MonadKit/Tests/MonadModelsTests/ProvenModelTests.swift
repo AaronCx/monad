@@ -31,6 +31,27 @@ private final class PhoneLock: Sendable {
     }
 }
 
+/// A line on which monadd starts again right before a request of this kind arrives.
+private actor Restarts: Transport {
+    private let machine: FakeMachine
+    private var end = ""
+    private var isDown = false
+
+    init(_ machine: FakeMachine) { self.machine = machine }
+    func restart(before end: String) { self.end = end }
+    func set(isDown: Bool) { self.isDown = isDown }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if isDown { throw URLError(.timedOut) }
+        if !end.isEmpty, request.url?.path().hasSuffix(end) == true { await machine.openDoor() }
+        return try await machine.send(request)
+    }
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        if isDown { throw URLError(.timedOut) }
+        return try await machine.open(request)
+    }
+}
+
 /// What the person sees of a computer that proves who it is, and of what this phone says to it.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct ProvenModelTests {
     private struct Screen {
@@ -208,6 +229,101 @@ private final class PhoneLock: Sendable {
         await studio.refuse("GET /permissions", 500, "internal")
         await machine.refresh()
         try await eventually("read again") { await screen.count("GET /permissions") == before + 3 }
+        await leave(screen)
+    }
+
+    // MARK: Whether it went out
+
+    /// Both read as if it may have run, and nothing went out. Whoever is told "not sure" looks for a message that is nowhere.
+    @Test(arguments: [true, false]) func aMessageThatNeverWentOutIsNotInDoubt(hasADoor: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let line = Restarts(studio)
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var services = environment([studio], folder: folder)
+        services.transport = { line }
+        var app = AppModel(services)
+        await app.load()
+        let key = SoftwareKey()
+        let known = await studio.device(named: "Duo", key: key)
+        // As it is right after a phone was moved to another door, or paired: nobody has told it the present one.
+        let text = String(decoding: try JSONEncoder().encode(known), as: UTF8.self)
+        let credentials = try JSONDecoder().decode(Credentials.self, from: Data(text.replacing(try #require(known.proof).door, with: "-").utf8))
+        try await app.add(credentials, name: "Studio", key: key)
+        await app.becomeActive()
+        try await eventually("online") { app.machines[0].reach == .online }
+        if hasADoor {
+            await line.restart(before: "/prompt")
+        } else {
+            await app.end()
+            await line.set(isDown: true)
+            app = AppModel(services)
+            await app.load()
+            await app.becomeActive()
+        }
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("known") { talk.canSend }
+        let before = await studio.log(of: session)
+        await send("hello", in: talk)
+        guard case .failed = talk.outbox.first?.state else { Issue.record("\(String(describing: talk.outbox.first))"); return }
+        #expect(await studio.log(of: session) == before)
+        // Once more, and it is there once.
+        await line.restart(before: "nothing")
+        await line.set(isDown: false)
+        await talk.sendAgain(try #require(talk.outbox.first).id)
+        try await eventually("there") { await studio.log(of: session).count { $0.kind == .prompt } == 1 }
+        await talk.close()
+        await app.end()
+    }
+
+    /// Nobody can say whether it is there. So it goes out once more only as it was, with its id and its words, and before it is taken for
+    /// lost somebody looks for it in the conversation on the computer.
+    @Test(arguments: [SessionSummary.Mode.interactive, .fix]) func aMessageOfUnknownEndStaysTheSameOne(mode: SessionSummary.Mode) async throws {
+        let screen = try await screen(mode: mode)
+        let (studio, talk) = (screen.studio, screen.talk)
+        // Nothing of it comes back by itself: its row would settle it.
+        await studio.withhold("event")
+        for _ in 0..<2 { await studio.sayTwice("POST /sessions/*/prompt") }
+        await send("delete the old migrations", in: talk)
+        let first = try #require(talk.outbox.first)
+        #expect(first.state == .unsure("Not sure whether it arrived."))
+        for _ in 0..<2 { await studio.sayTwice("POST /sessions/*/prompt") }
+        await talk.sendAgain(first.id)
+        #expect(talk.outbox.first == first)
+        await talk.sendAgain(first.id)
+        let sent = await studio.bodies.filter { $0.request == "POST /sessions/\(screen.session)/prompt" }.map(\.body)
+        #expect(sent.count >= 5 && Set(sent).count == 1)
+        #expect(await screen.prompts() == [first.id])
+        // It is found, so it is not given back as if it could be sent again.
+        let looked = await screen.count("GET /sessions/\(screen.session)/events")
+        await talk.takeBack(first.id)
+        #expect(talk.draft.isEmpty)
+        if talk.outbox.first?.state != .sent { #expect(await screen.count("GET /sessions/\(screen.session)/events") > looked) }
+        await studio.withhold(nil)
+        await studio.hangUp()
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        #expect(await screen.prompts() == [first.id])
+        await leave(screen)
+    }
+
+    /// Somebody passed the withdrawal on twice. The first one took the message out of the queue, and the second one did not find it.
+    @Test func aWithdrawalThatCameTwiceTookItOut() async throws {
+        let screen = try await screen()
+        let (studio, talk) = (screen.studio, screen.talk)
+        await send("first", in: talk)
+        await send("second", in: talk)
+        try await eventually("queued") { talk.outbox.last?.state == .queued }
+        await studio.sayTwice("DELETE /sessions/*/queue/*")
+        await talk.takeBack(try #require(talk.outbox.last).id)
+        #expect(await studio.requests.count { $0.hasPrefix("DELETE /sessions/") } == 2)
+        #expect(talk.draft == "second" && talk.takenNotice == nil && talk.problem == nil)
+        #expect(talk.outbox.allSatisfy { $0.prompt.text != "second" })
+        // It was there, and the computer does not take the same one again. So the same words are a new message.
+        await talk.send()
+        #expect(talk.outbox.last?.state == .queued && talk.problem == nil)
+        #expect(await Set(screen.bodies("POST /sessions/\(screen.session)/prompt").compactMap { $0["id"]?.string }).count == 3)
         await leave(screen)
     }
 

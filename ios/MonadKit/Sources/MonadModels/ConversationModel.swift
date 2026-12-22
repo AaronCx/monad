@@ -564,13 +564,19 @@ public final class ConversationModel: Identifiable {
     }
 
     private func withdraw(_ id: String, after: Int64?) async -> Answer {
+        // The news that it left the queue can be here before the answer.
+        let didWait = outbox.contains { $0.id == id && $0.state == .queued }
         do {
             try await machine.client.withdraw(prompt: id, from: session)
             return .back
         } catch {
             switch error {
             // It does not wait there: it has started, or it never came.
-            case .refused(_, "not_found", _), .refused(_, "not_queued", _): return await lookUp(id, after: after)
+            case .refused(_, "not_found", _), .refused(_, "not_queued", _):
+                let answer = await lookUp(id, after: after)
+                // Or it did wait there, and somebody took it back. That can have been this phone, when the answer was lost on the way.
+                if case .absent = answer, didWait { return .back }
+                return answer
             case .refused(_, "not_writable", _):
                 // It can still wait there, unless the session is closed: what waited then never runs.
                 switch await lookUp(id, after: after) {
@@ -637,9 +643,8 @@ public final class ConversationModel: Identifiable {
     /// `wasUnsure`: an earlier try can have arrived, whatever becomes of this one.
     private func deliver(_ one: Outgoing, wasUnsure: Bool) async {
         let isSigned = isSigned
-        /// One that is signed needs a number first. What fails while that is asked for says nothing of the message, which is still
-        /// here then.
-        var isSent = !isSigned
+        /// It can need a number first, or a door. What fails while that is asked for says nothing of the message, which is still here then.
+        var isSent = false
         do {
             let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned, onSending: { isSent = $0 })
             // It can be in the log already.
@@ -666,7 +671,7 @@ public final class ConversationModel: Identifiable {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
             } else {
-                set(isUnsure ? .unsure("\(Self.unsure) \(why)") : .failed(why), of: one.id)
+                set(isUnsure ? .unsure(error.isDoubt ? Self.unsure : "\(Self.unsure) \(why)") : .failed(why), of: one.id)
             }
         }
     }
