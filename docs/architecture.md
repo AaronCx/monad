@@ -414,6 +414,8 @@ The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and 
 `DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and `POST /v1/projects` and `DELETE
 /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), which only the computer calls. The schemas of both are
 in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, with the test vectors for the phone in `app-vectors.json`.
+How both sides are to prove themselves, which replaces the token, is decided and not built. Its bytes are in
+`app-proof.ts`, its examples under `proof` in `app-vectors.json`, and record 0014 has the rules, "Proof on both sides".
 
 The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
