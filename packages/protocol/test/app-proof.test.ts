@@ -31,6 +31,7 @@ import {
   type PairingDigitsFields,
   PairingKeysSchema,
   PROOF_DIGITS_DOMAIN,
+  PROOF_DONE_DIGITS_DOMAIN,
   PROOF_ERRORS,
   PROOF_HEADER,
   ProofAddressSchema,
@@ -50,6 +51,7 @@ import {
   PromptReceiptSchema,
   proofFits,
   proofPairingDigits,
+  proofPairingDoneDigits,
   proofPairingLink,
   publicKeyOf,
   QuestionListSchema,
@@ -71,6 +73,7 @@ import {
   streamProofEvent,
   streamProofText,
   streamSealer,
+  TailnetAddressSchema,
   TARGET_MAX_BYTES,
   TIME_HEADER,
   timeFits,
@@ -172,7 +175,7 @@ describe("the vectors (app-vectors.json, proof)", () => {
       ANSWER_HEADER,
     ]);
     const texts = [APP_SIGNATURE_DOMAIN, REQUEST_PROOF_DOMAIN, ANSWER_PROOF_DOMAIN, REQUEST_SEAL_DOMAIN, ANSWER_SEAL_DOMAIN];
-    const domains = [...texts, PAIRING_COMMIT_DOMAIN, PROOF_DIGITS_DOMAIN];
+    const domains = [...texts, PAIRING_COMMIT_DOMAIN, PROOF_DIGITS_DOMAIN, PROOF_DONE_DIGITS_DOMAIN];
     expect(domains).toEqual([
       "monad-app-v1",
       "monad-app-req-v1",
@@ -181,6 +184,7 @@ describe("the vectors (app-vectors.json, proof)", () => {
       "monad-app-res-seal-v1",
       "monad-pair-commit-v1",
       "monad-pair-v3",
+      "monad-pair-done-v1",
     ]);
     expect(Object.values(vectors.domains)).toEqual(domains.slice(1));
   });
@@ -215,6 +219,7 @@ describe("the vectors (app-vectors.json, proof)", () => {
     for (const field of ["secret", "approvalKey", "requestKey", "signKey", "agreeKey", "reveal", "random"]) {
       expect(covered(vectors.wrongDigits, [field])).toEqual({ [field]: "form" });
     }
+    expect(covered(vectors.wrongDone, ["done"])).toEqual({ done: "done" });
   });
 });
 
@@ -222,6 +227,7 @@ describe("what has one spelling", () => {
   test.each([
     ["targets", vectors.targets, RequestTargetSchema],
     ["addresses", vectors.addresses, ProofAddressSchema],
+    ["tailnetAddresses", vectors.tailnetAddresses, TailnetAddressSchema],
     ["ids", vectors.ids, ProofIdSchema],
   ] as const)("%s", (_name, { right, wrong }, schema) => {
     for (const value of right) {
@@ -778,6 +784,13 @@ describe("the pairing link", () => {
     expect(parseProofPairingLink(link.replace(right, () => address))).toBeUndefined();
   });
 
+  test("reads the same with an address of test mode, which no phone takes outside it", () => {
+    const { name: _, link: __, ...fields } = vectors.links[0] as (typeof vectors.links)[number];
+    const made = { ...fields, address: "https://monad-test.example:7443" };
+    expect(parseProofPairingLink(proofPairingLink(made))).toEqual(made);
+    expect([fields, made].map(({ address }) => TailnetAddressSchema.safeParse(address).success)).toEqual([true, false]);
+  });
+
   test("takes every id of its form, and no other", () => {
     const { link, pairingId } = vectors.links[0] as (typeof vectors.links)[number];
     for (const id of vectors.ids.right) {
@@ -826,24 +839,38 @@ describe("the number that the phone fixes before it has seen monadd's", () => {
   });
 });
 
-describe("the six digits", () => {
+describe("the six digits, and the four after them", () => {
   test.each(byName(vectors.digits))("%s", (_name, c) => {
     expect(proofPairingDigits(c)).toBe(c.digits);
+    expect(proofPairingDoneDigits(c)).toBe(c.done);
     expect(c.digits).toMatch(/^\d{6}$/);
+    expect(c.done).toMatch(/^\d{4}$/);
     const parts = [c.secret, c.approvalKey, c.requestKey, c.signKey, c.agreeKey, c.reveal, c.random];
-    const made = Buffer.concat([Buffer.from("monad-pair-v3"), ...parts.flatMap((part) => [Buffer.of(0), bytes(part)])]);
-    expect(made).toHaveLength(13 + 3 * 33 + 4 * 66);
-    expect(String(Number(`0x${sha256Hex(made).slice(0, 8)}`) % 1_000_000).padStart(6, "0")).toBe(c.digits);
+    const all = Buffer.concat(parts.flatMap((part) => [Buffer.of(0), bytes(part)]));
+    expect(all).toHaveLength(3 * 33 + 4 * 66);
+    const number = (domain: string) => Number(`0x${sha256Hex(Buffer.concat([Buffer.from(domain), all])).slice(0, 8)}`);
+    expect(String(number("monad-pair-v3") % 1_000_000).padStart(6, "0")).toBe(c.digits);
+    expect(String(number("monad-pair-done-v1") % 10_000).padStart(4, "0")).toBe(c.done);
   });
 
   test("change with the secret, with each of the four keys, with each side's number and with their places", () => {
-    expect(new Set(vectors.digits.map((c) => c.digits)).size).toBe(vectors.digits.length);
-    expect(vectors.digits.some((c) => c.digits.startsWith("0"))).toBe(true);
+    for (const field of ["digits", "done"] as const) {
+      expect(new Set(vectors.digits.map((c) => c[field])).size).toBe(vectors.digits.length);
+      expect(vectors.digits.some((c) => c[field].startsWith("0"))).toBe(true);
+    }
+  });
+
+  test.each(byName(vectors.wrongDone))("the four are not %s", (_name, wrong) => {
+    const c = changed(vectors.digits, wrong);
+    expect(wrong.refusedBy).toBe("done");
+    expect(c.digits.endsWith(c.done)).toBe(true);
+    expect(proofPairingDoneDigits(c)).not.toBe(c.done);
   });
 
   test.each(byName(vectors.wrongDigits))("are not made with %s", (_name, wrong) => {
     const c: PairingDigitsFields = changed(vectors.digits, wrong);
     expect(() => proofPairingDigits(c)).toThrow();
+    expect(() => proofPairingDoneDigits(c)).toThrow();
   });
 
   test("the examples of a pairing give them: the link, both requests and both answers belong together", () => {
@@ -856,7 +883,8 @@ describe("the six digits", () => {
       expect([asked.pairingId, pair.pairingId, pair.secret]).toEqual([pairingId, pairingId, secret]);
       expect(pairingCommit(reveal)).toBe(pair.commit);
       const { approvalKey, requestKey } = pair;
-      expect(proofPairingDigits({ secret, approvalKey, requestKey, signKey, agreeKey, reveal, random })).toBe(vectors.digits[0]?.digits as string);
+      const fields = { secret, approvalKey, requestKey, signKey, agreeKey, reveal, random };
+      expect([proofPairingDigits(fields), proofPairingDoneDigits(fields)]).toEqual([vectors.digits[0]?.digits as string, vectors.digits[0]?.done as string]);
     }
   });
 });

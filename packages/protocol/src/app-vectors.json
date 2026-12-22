@@ -345,7 +345,7 @@
     ]
   },
   "proof": {
-    "note": "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Two wrong examples begin with a byte order mark (U+FEFF): read this file with something that keeps it, as JSONDecoder does and JSONSerialization does not. Signatures are randomized, so a client verifies them and does not compare.",
+    "note": "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'done': four digits, and not the ones of this pairing. In 'digits', 'digits' are the six that the phone shows and 'done' the four that the computer shows after them, made of the same parts; from a wrong one of 'wrongDigits' neither can be made. 'tailnetAddresses' are the addresses that a link may have outside test mode; a link with another one reads all the same, and only a Debug build of the app takes it. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Two wrong examples begin with a byte order mark (U+FEFF): read this file with something that keeps it, as JSONDecoder does and JSONSerialization does not. Signatures are randomized, so a client verifies them and does not compare.",
     "testKeys": {
       "note": "The private keys were made for these examples, from the words 'monad test key: ' and a label, and are used nowhere else. Never use one for anything but a test. Private: the 32 bytes of the scalar; public: X9.63 uncompressed. The one-off private keys below are made the same way.",
       "approval": {
@@ -387,7 +387,8 @@
       "requestSeal": "monad-app-seal-v1",
       "answerSeal": "monad-app-res-seal-v1",
       "commit": "monad-pair-commit-v1",
-      "digits": "monad-pair-v3"
+      "digits": "monad-pair-v3",
+      "done": "monad-pair-done-v1"
     },
     "limits": {
       "note": "What the phone reads at most before it gives up, in bytes: of an answer's body and of one event of a stream before they are sealed, then as they come. An event is counted from 'data: ' to its empty line, that included; the first event of a stream always has exactly this length.",
@@ -680,6 +681,50 @@
         {
           "value": "https://xn--a.ts.net:7443",
           "reason": "no label begins with xn--: parsers do not agree on them"
+        }
+      ]
+    },
+    "tailnetAddresses": {
+      "right": [
+        "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "https://studio.example.ts.net:7443"
+      ],
+      "wrong": [
+        {
+          "value": "https://monad-test.example:7443",
+          "reason": "a host ends in .ts.net: only a Debug build takes others, for test mode"
+        },
+        {
+          "value": "https://studio.example.ts.net.example:7443",
+          "reason": "a host ends in .ts.net"
+        },
+        {
+          "value": "https://studio.example-ts.net:7443",
+          "reason": "a host ends in .ts.net, its first dot included"
+        },
+        {
+          "value": "https://studio.example.ts-net:7443",
+          "reason": "a host ends in .ts.net, its second dot included"
+        },
+        {
+          "value": "https://studio.example.ts.net.:7443",
+          "reason": "it is an address: no dot is at the end of the host"
+        },
+        {
+          "value": "https://studio.example.TS.NET:7443",
+          "reason": "it is an address: its letters are lower case"
+        },
+        {
+          "value": "https://ts.net:7443",
+          "reason": "something is before .ts.net"
+        },
+        {
+          "value": "https://studio.example.ts.net:443",
+          "reason": "it is an address: 443, 8443 and 10000 are Funnel's"
+        },
+        {
+          "value": "https://studio.example.ts.net:7443\n",
+          "reason": "it is an address: nothing is behind the port"
         }
       ]
     },
@@ -2953,7 +2998,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "173933"
+        "digits": "173933",
+        "done": "0017"
       },
       {
         "name": "digits that begin with a zero",
@@ -2964,7 +3010,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "068403"
+        "digits": "068403",
+        "done": "4584"
       },
       {
         "name": "another secret",
@@ -2975,7 +3022,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "974034"
+        "digits": "974034",
+        "done": "7379"
       },
       {
         "name": "another approval key",
@@ -2986,7 +3034,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "388672"
+        "digits": "388672",
+        "done": "7628"
       },
       {
         "name": "another request key",
@@ -2997,7 +3046,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "069218"
+        "digits": "069218",
+        "done": "5045"
       },
       {
         "name": "another sign key",
@@ -3008,7 +3058,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "283421"
+        "digits": "283421",
+        "done": "2120"
       },
       {
         "name": "another agree key",
@@ -3019,7 +3070,8 @@
         "agreeKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "729749"
+        "digits": "729749",
+        "done": "9584"
       },
       {
         "name": "another number of the phone",
@@ -3030,7 +3082,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u4",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "124276"
+        "digits": "124276",
+        "done": "5211"
       },
       {
         "name": "another number of monadd",
@@ -3041,7 +3094,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs4",
-        "digits": "420002"
+        "digits": "420002",
+        "done": "6192"
       },
       {
         "name": "the phone's keys the other way round",
@@ -3052,7 +3106,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "628776"
+        "digits": "628776",
+        "done": "0861"
       },
       {
         "name": "the machine's keys the other way round",
@@ -3063,7 +3118,8 @@
         "agreeKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
         "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
         "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
-        "digits": "996138"
+        "digits": "996138",
+        "done": "2040"
       },
       {
         "name": "the two numbers the other way round",
@@ -3074,7 +3130,8 @@
         "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
         "reveal": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
         "random": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
-        "digits": "317276"
+        "digits": "317276",
+        "done": "0723"
       }
     ],
     "wrongDigits": [
@@ -3203,6 +3260,17 @@
         },
         "refusedBy": "form",
         "reason": "monadd's number is 32 bytes"
+      }
+    ],
+    "wrongDone": [
+      {
+        "name": "the last four of the six digits",
+        "of": "the pairing of the link",
+        "change": {
+          "done": "3933"
+        },
+        "refusedBy": "done",
+        "reason": "the hash of the four begins with monad-pair-done-v1: behind monad-pair-v3 they would be these, which the phone shows itself"
       }
     ]
   }

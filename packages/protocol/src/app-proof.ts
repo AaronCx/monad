@@ -41,6 +41,7 @@ export const REQUEST_SEAL_DOMAIN = "monad-app-seal-v1";
 export const ANSWER_SEAL_DOMAIN = "monad-app-res-seal-v1";
 export const PAIRING_COMMIT_DOMAIN = "monad-pair-commit-v1";
 export const PROOF_DIGITS_DOMAIN = "monad-pair-v3";
+export const PROOF_DONE_DIGITS_DOMAIN = "monad-pair-done-v1";
 
 /** The seven headers of a request, each exactly once. A signed answer has the door's, its own number's and the proof's. */
 export const DEVICE_HEADER = "monad-device";
@@ -110,6 +111,16 @@ const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/, { error: "expected a SHA
 
 /** The computer's public address in a link and in every text: the one that app.json takes too, spelled in one way. */
 export const ProofAddressSchema = AppAddressSchema;
+
+/**
+ * The address outside test mode, in app.json and in a link: its host ends in ".ts.net", with something before that dot.
+ * Only Tailscale gives such names out, and a phone reaches one on these ports only in a tailnet that it is in, or where
+ * the computer is shared with it. So whoever changes a link needs more than just any server (0014, "Pairing" and "What
+ * it does not solve"). Only a Debug build of the app takes others.
+ */
+export const TailnetAddressSchema = ProofAddressSchema.refine((text) => /\.ts\.net:[0-9]+$/.test(text), {
+  error: "expected a host that ends in .ts.net",
+});
 
 /** Letters, digits and "-._~", and every other byte as "%" and two capital hex digits: what no HTTP library rewrites. */
 const TARGET_CHARACTER = "(?:[A-Za-z0-9._~-]|%(?!2[DE]|3[0-9]|4[1-9A-F]|5[0-9AF]|6[1-9A-F]|7[0-9AE])[0-9A-F]{2})";
@@ -541,7 +552,7 @@ export function parseProofPairingLink(text: string): ProofPairingLink | undefine
   return valid ? (link as ProofPairingLink) : undefined;
 }
 
-// ---------------------------------------------------------------- the six digits
+// ---------------------------------------------------------------- the digits of a pairing: six on the phone, then four on the computer
 
 export const PairingKeysSchema = z
   .object({
@@ -578,6 +589,15 @@ export interface PairingDigitsFields extends PairingKeys {
   random: string;
 }
 
+/** `count` digits of a pairing under this domain: both codes are made of the same bytes. */
+function digitsUnder(domain: string, count: number, fields: PairingDigitsFields): string {
+  const { approvalKey, requestKey, signKey, agreeKey } = PairingKeysSchema.parse(fields);
+  const secret = Base64Url32Schema.parse(fields.secret);
+  const numbers = [Base64Url32Schema.parse(fields.reveal), Base64Url32Schema.parse(fields.random)];
+  const hash = hashOfParts(domain, [secret, approvalKey, requestKey, signKey, agreeKey, ...numbers]);
+  return String(Number.parseInt(hash.slice(0, 8), 16) % 10 ** count).padStart(count, "0");
+}
+
 /**
  * The digits the phone shows and the person types on the computer: the first 8 hex digits of
  * SHA-256("monad-pair-v3" 0x00 secret 0x00 approvalKey 0x00 requestKey 0x00 signKey 0x00 agreeKey 0x00 reveal 0x00
@@ -585,11 +605,17 @@ export interface PairingDigitsFields extends PairingKeys {
  * numbers, whoever changed the link would find keys with the same digits within a second. Throws.
  */
 export function proofPairingDigits(fields: PairingDigitsFields): string {
-  const { approvalKey, requestKey, signKey, agreeKey } = PairingKeysSchema.parse(fields);
-  const secret = Base64Url32Schema.parse(fields.secret);
-  const numbers = [Base64Url32Schema.parse(fields.reveal), Base64Url32Schema.parse(fields.random)];
-  const hash = hashOfParts(PROOF_DIGITS_DOMAIN, [secret, approvalKey, requestKey, signKey, agreeKey, ...numbers]);
-  return String(Number.parseInt(hash.slice(0, 8), 16) % 1_000_000).padStart(6, "0");
+  return digitsUnder(PROOF_DIGITS_DOMAIN, 6, fields);
+}
+
+/**
+ * The digits the computer shows once the six fitted, and the person types on the phone, which compares them with its
+ * own: the same bytes behind "monad-pair-done-v1", modulo 10,000, padded to four. Whoever changed the link has a
+ * computer that shows none, because the six do not fit there. Behind the domain of the six they would be the last four
+ * of those, which the phone shows itself. Throws.
+ */
+export function proofPairingDoneDigits(fields: PairingDigitsFields): string {
+  return digitsUnder(PROOF_DONE_DIGITS_DOMAIN, 4, fields);
 }
 
 // ---------------------------------------------------------------- JSON
@@ -612,7 +638,7 @@ export const ProofPairRequestSchema = z
   .refine((body) => body.approvalKey !== body.requestKey, { error: "expected two different keys" });
 export type ProofPairRequest = z.input<typeof ProofPairRequestSchema>;
 
-/** Its answer: monadd's own random number, the same one each time. The phone computes the digits with it. */
+/** Its answer: monadd's own random number, the same one each time. The phone computes the six digits and the four with it. */
 export const ProofPairResponseSchema = z.strictObject({ status: z.literal("requested"), random: Base64Url32Schema });
 export type ProofPairResponse = z.infer<typeof ProofPairResponseSchema>;
 
@@ -621,8 +647,9 @@ export const ProofPairTokenRequestSchema = z.strictObject({ pairingId: ProofIdSc
 export type ProofPairTokenRequest = z.infer<typeof ProofPairTokenRequestSchema>;
 
 /**
- * Its answer: "waiting" until the person typed the digits; then "confirmed" with a nonce for the approval key, a new
- * one each time; and "paired" once a request with that key's signature made the device. There is no token any more.
+ * Its answer: "waiting" until the person typed the six digits; then "confirmed" with a nonce for the approval key, a new
+ * one each time; and "paired" once a request with that key's signature made the device. The phone goes by "confirmed"
+ * only after the computer's four digits were typed on it. There is no token any more.
  */
 export const ProofPairTokenResponseSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("waiting") }),
