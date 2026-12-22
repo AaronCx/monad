@@ -417,6 +417,19 @@ describe("a waiting message, judged again as it starts", () => {
     expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say signed" }]);
   });
 
+  test("nor in a picked folder that is no repository, whatever put it into the queue", async () => {
+    const { manager, store, backends } = open(join(newDir(), "monad.db"));
+    const record = await manager.create({ cwd: "/tmp/things" });
+    store.writing.setOrigin({ sessionId: record.id, kind: "folder", path: "/tmp/things" });
+    manager.submit(record.id, { ...message("running"), signed: true });
+    store.writing.enqueue(record.id, message("unsigned")); // The door asks for the signature before it takes one.
+    const backend = backends[0] as Backend;
+    await until(() => backend.turns.length === 1, "the turn");
+    backend.turns[0]?.end();
+    await until(() => manager.queue(record.id).held, "the hold");
+    expect([backend.turns.length, manager.queue(record.id).prompts.map(({ promptId }) => promptId)]).toEqual([1, ["unsigned"]]);
+  });
+
   test("in fix mode, taking a message back without a signature does not let a held queue go on", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo", mode: "fix" });
