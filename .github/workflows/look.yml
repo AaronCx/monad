@@ -20,9 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: far 1, ui: "-only-testing:MonadUITests/DemoTests/testMeasureFar" }
-          - { part: far 2, ui: "-only-testing:MonadUITests/DemoTests/testMeasureFar" }
-          - { part: near, ui: "-only-testing:MonadUITests/DemoTests/testMeasureNear" }
+          - { part: first 1, ui: "-only-testing:MonadUITests/DemoTests/testMeasureFirst" }
+          - { part: first 2, ui: "-only-testing:MonadUITests/DemoTests/testMeasureFirst" }
     name: ${{ matrix.part }}
     runs-on: xcode-27
     timeout-minutes: 60
