@@ -3,6 +3,7 @@ import { commitsBetween } from "./git/diff";
 import { getDefaultConfig } from "./config/defaults";
 import type { TrustLevel } from "./config/loader";
 import { deepMerge } from "./config/merge";
+import type { CommandRunner } from "./exec";
 import type {
   ChangedFile,
   CheckProfile,
@@ -32,6 +33,8 @@ export interface RunChecksInput {
    * level explicitly.
    */
   trust?: TrustLevel;
+  /** How the checks start a program (shown.ts). runCommand when absent. */
+  run?: CommandRunner;
   /**
    * Commits feeding the agent_patterns check. When omitted and both base and
    * head are set, they are derived via `git log base..head` in cwd; a staged
@@ -61,6 +64,7 @@ export async function runChecks(input: RunChecksInput): Promise<CheckRunResults>
       profile: input.profile ?? "fast",
       only: input.only,
       trust: input.trust,
+      run: input.run,
     },
   );
 }

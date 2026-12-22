@@ -69,6 +69,13 @@ export const UNREAD_META_KEY = "monad.sh/unread";
 export const WORKTREE_META_KEY = "monad.sh/worktree";
 
 /**
+ * _meta key of a permission request's params: what monad itself says that the call would start, its folder and then the
+ * exact command lines. On a run of monad's own checks tool that a person is asked about; the same text is in the call's
+ * content, for a client that does not know this key.
+ */
+export const COMMANDS_META_KEY = "monad.sh/commands";
+
+/**
  * Extension notification to a client that was asked a permission question which someone else settled: another
  * client, a paired phone, a cancel, or the agent that took it back. The request itself is then cancelled the way
  * ACP has it (`$/cancel_request`), which is all that a client which does not know this method gets.

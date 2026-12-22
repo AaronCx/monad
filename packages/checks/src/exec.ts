@@ -20,11 +20,16 @@ export interface RunResult {
 export interface RunOptions {
   /** The directory it runs in. */
   cwd: string;
+  /** What `cwd` is, in words, where it is a directory made for this one run. */
+  place?: string;
   /** Kill it after this many milliseconds. Without one it may run for ever. */
   timeoutMs?: number;
   /** Its whole environment. Without one it gets this process's. */
   env?: Record<string, string>;
 }
+
+/** How a check starts a program: runCommand, or what whoever runs the checks put in its place (shown.ts). */
+export type CommandRunner = (argv: readonly string[], options: RunOptions) => Promise<RunResult>;
 
 /** Output kept per stream, as every check has kept since M2. */
 const MAX_BUFFER = 10 * 1024 * 1024;

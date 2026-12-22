@@ -22,7 +22,7 @@ import {
   SessionOptionError,
   type SetSessionModeOptions,
 } from "@aaroncx/engine";
-import { type SessionId, type SessionMode, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, type SessionId, type SessionMode, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 
 /** _meta key that a permission request has between the vendor's stream and handlePermission: the request as it was sent. */
 const SENT_META_KEY = "monad.sh/sent";
@@ -105,7 +105,7 @@ function withSent(message: AnyMessage): AnyMessage {
 
 /** The request as the vendor sent it, and beside it what of it was left out (UNREAD_META_KEY), if anything was. */
 function withUnread(params: RequestPermissionRequest): RequestPermissionRequest {
-  const { [SENT_META_KEY]: sent, [UNREAD_META_KEY]: _theirs, ..._meta } = params._meta ?? {};
+  const { [SENT_META_KEY]: sent, [UNREAD_META_KEY]: _theirs, [COMMANDS_META_KEY]: _nor, ..._meta } = params._meta ?? {};
   const unread = isRecord(sent) ? unreadOf(sent, params) : [];
   return { ...params, _meta: unread.length === 0 ? _meta : { ..._meta, [UNREAD_META_KEY]: unread.join(", ") } };
 }

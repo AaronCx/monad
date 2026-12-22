@@ -7,6 +7,7 @@ import type {
   RequestPermissionResponse,
 } from "@agentclientprotocol/sdk";
 import {
+  COMMANDS_META_KEY,
   deviceLabel,
   type PermissionResolutionMeta,
   QUESTION_KEY_META_KEY,
@@ -957,9 +958,10 @@ function byForMode(
 }
 
 /**
- * True only for a call monad can prove is one of its own checks tools. Every
- * mode allows these unconditionally, ahead of mode dispatch, so identity here
- * has to be trustworthy: four conditions, all of them from the vendor.
+ * True only for a call monad can prove is one of its own checks tools. They
+ * are allowed ahead of mode dispatch, but for a run in an interactive session
+ * that would start a command (askAboutChecks), so identity here has to be
+ * trustworthy: four conditions, all of them from the vendor.
  *
  * 1. The kind is one an MCP call actually arrives as. A shell call is
  *    `execute` and can never pass, however it is titled, and a missing kind
@@ -1014,6 +1016,9 @@ export function isMonadChecksTool(params: RequestPermissionRequest): boolean {
     server.source === INJECTED_MCP_SERVER_SOURCE
   );
 }
+
+/** The one tool of monad-checks that starts programs. */
+const RUN_CHECKS_TOOL = `${MONAD_CHECKS_TOOL_PREFIX}run_checks`;
 
 const NATIVE_CHECKS_TOOL_NAMES = new Set(
   [...MONAD_CHECKS_TOOL_NAMES].map((name) => `${MONAD_CHECKS_TOOL_PREFIX}${name}`),
@@ -1977,11 +1982,22 @@ export interface ModeAwarePolicyOptions {
    * Failures reject the edit rather than editing a detached worktree.
    */
   beforeEditGrant?: (sessionId: SessionId) => Promise<void>;
+  /** For run_checks in an interactive session. Without it a person is asked about that tool as about any other. */
+  checks?: ChecksConsent;
+}
+
+/** What monad's own checks tool would start, and what a person said yes to. */
+export interface ChecksConsent {
+  /** The commands that run_checks with these arguments would start now, as a person is shown them. */
+  plan(sessionId: SessionId, args: Record<string, unknown> | undefined): Promise<string[]>;
+  /** A person allowed these, once each. No other command of the tool may start in an interactive session. */
+  allow(sessionId: SessionId, commands: readonly string[]): void;
 }
 
 /**
  * The daemon's default policy: dispatches on the session's stored mode.
- * interactive forwards to the attached human (M1 behavior); review decides
+ * interactive forwards to the attached human (M1 behavior), and so does a
+ * run of monad's own checks that would start a command there; review decides
  * everything itself; fix decides reads, edits and, in a trusted session,
  * allowlisted executes, and forwards the rest to the human. Every decision
  * lands in the log as permission_resolved with by: policy:review /
@@ -1992,11 +2008,15 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
   private readonly resolveContext: ModeAwarePolicyOptions["resolveContext"];
   private readonly beforeEditGrant?: (sessionId: SessionId) => Promise<void>;
   private readonly interactive: InteractivePermissionPolicy;
+  private readonly checks?: ChecksConsent;
+  /** Questions about the checks that monad is still putting together. A cancel reaches them too. */
+  private readonly preparing = new Set<{ sessionId: SessionId; cancelled: boolean }>();
 
   constructor(options: ModeAwarePolicyOptions) {
     this.hooks = options.hooks;
     this.resolveContext = options.resolveContext;
     this.beforeEditGrant = options.beforeEditGrant;
+    this.checks = options.checks;
     this.interactive = new InteractivePermissionPolicy(options.hooks);
   }
 
@@ -2006,16 +2026,20 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     client: PermissionClient | undefined,
     signal?: AbortSignal,
   ): Promise<RequestPermissionResponse> {
+    if (permissionToolNameTrusted(params) === RUN_CHECKS_TOOL) {
+      const context = this.resolveContext(sessionId);
+      if (context?.mode === "interactive" && isOwnChecksTool(params, context)) {
+        return await this.askAboutChecks(sessionId, params, context.cwd, client, signal);
+      }
+    }
     const logged = toBeLogged(params);
     this.hooks.persistRequested(sessionId, params, logged);
     const context = this.resolveContext(sessionId);
     const mode = context?.mode ?? "interactive";
     const native = context?.backendKind === "native";
-    if (isMonadChecksTool(params) || (native && isNativeChecksTool(params))) {
-      // The checks plane is monad's own tool surface, so every policy allows
-      // it unconditionally. Interactive sessions included: without this, a
-      // plain "run the checks" needs a human keypress, and a scripted or
-      // detached session cancels the call outright.
+    if (isOwnChecksTool(params, context)) {
+      // Monad's own tools: these start nothing, or run in a review or in fix
+      // mode, whose rules for the checks are decision record 0009's.
       return this.respond(sessionId, params, logged, byForMode(mode), "allow_once");
     }
     if (context && mode !== "interactive") {
@@ -2067,6 +2091,59 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     return this.interactive.open(sessionId, params, client, logged, signal);
   }
 
+  /**
+   * run_checks in an interactive session. It runs what .monad.yml or package.json names, which the agent may just have
+   * written, so a run that would start anything is a question like that for any other command: it says which commands
+   * and where, it can be allowed for once only, and nothing else starts afterwards (ChecksConsent). A run that starts
+   * nothing goes on without one.
+   */
+  private async askAboutChecks(
+    sessionId: SessionId,
+    params: RequestPermissionRequest,
+    cwd: string,
+    client: PermissionClient | undefined,
+    signal?: AbortSignal,
+  ): Promise<RequestPermissionResponse> {
+    const { rawInput } = params.toolCall;
+    const preparing = { sessionId, cancelled: false };
+    this.preparing.add(preparing);
+    let commands: string[] | undefined;
+    try {
+      commands = await this.checks?.plan(sessionId, isRecord(rawInput) ? rawInput : undefined);
+    } catch {
+      // The run fails for the same reason, and tells the agent. It can start nothing: no command was allowed.
+      commands = [];
+    } finally {
+      this.preparing.delete(preparing);
+    }
+    let asked = params;
+    if (commands === undefined || commands.length > 0) {
+      const text = `in ${cwd}:\n${commands?.join("\n") ?? "monad cannot tell which commands"}`;
+      asked = {
+        ...params,
+        options: params.options.filter(({ kind }) => kind === "allow_once" || kind === "reject_once"),
+        toolCall: { ...params.toolCall, content: [{ type: "content", content: { type: "text", text } }] },
+        _meta: { ...params._meta, [COMMANDS_META_KEY]: text },
+      };
+    }
+    const logged = toBeLogged(asked);
+    this.hooks.persistRequested(sessionId, asked, logged);
+    if (preparing.cancelled) {
+      const meta = metaFor("policy:interactive", asked, CANCELLED, "cancelled", undefined, logged.seq);
+      this.hooks.persistResolved(sessionId, CANCELLED, meta);
+      return CANCELLED;
+    }
+    if (asked === params) {
+      return this.respond(sessionId, params, logged, "policy:interactive", "allow_once");
+    }
+    const response = await this.interactive.open(sessionId, asked, client, logged, signal);
+    const { outcome } = response;
+    if (outcome.outcome === "selected" && asked.options.find(({ optionId }) => optionId === outcome.optionId)?.kind === "allow_once") {
+      this.checks?.allow(sessionId, commands ?? []);
+    }
+    return response;
+  }
+
   deliverPending(
     sessionId: SessionId,
     client: PermissionClient,
@@ -2103,6 +2180,9 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
   }
 
   cancel(sessionId: SessionId, by?: Answerer | null): void {
+    for (const preparing of this.preparing) {
+      preparing.cancelled ||= preparing.sessionId === sessionId;
+    }
     this.interactive.cancel(sessionId, by);
   }
 
@@ -2133,6 +2213,11 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     this.hooks.persistResolved(sessionId, response, meta);
     return response;
   }
+}
+
+/** Whether the call is one of monad's own checks tools, for the kind of backend that the session has. */
+function isOwnChecksTool(params: RequestPermissionRequest, context: PolicySessionContext | undefined): boolean {
+  return isMonadChecksTool(params) || (context?.backendKind === "native" && isNativeChecksTool(params));
 }
 
 function isEditKind(params: RequestPermissionRequest): boolean {

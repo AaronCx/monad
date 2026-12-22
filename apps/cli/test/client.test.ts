@@ -8,7 +8,7 @@ import {
   resolveClaudeAgentBin,
 } from "@aaroncx/backends";
 import { RequestError, type RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { QUESTION_KEY_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, QUESTION_KEY_META_KEY } from "@aaroncx/protocol";
 import { claudeAgentBinHint, commandForEntry, describePromptError, InteractiveSession } from "../src/client.ts";
 import type { Renderer } from "../src/render.ts";
 
@@ -32,7 +32,7 @@ describe("describePromptError", () => {
   });
 });
 
-test("a permission question shows no control character of what it asks about", async () => {
+test("a permission question shows what monad would start, and no control character of what it asks about", async () => {
   const lines: string[] = [];
   const line = (text: string) => lines.push(text);
   const renderer = { line, ensureLine: () => {}, dim: (text: string) => text } as unknown as Renderer;
@@ -43,12 +43,14 @@ test("a permission question shows no control character of what it asks about", a
       sessionId: "s",
       toolCall: { toolCallId: "c", title: "ls\x1b[1A\nrm x" },
       options: [{ optionId: "o", name: "Yes\r", kind: "allow_once" }],
+      _meta: { [COMMANDS_META_KEY]: "in /repo:\nbun run build\n    build: tsc \x1b[2K" },
     });
   } finally {
     process.stdin.isTTY = terminal;
   }
-  expect(lines.slice(0, 2)).toEqual([
+  expect(lines.slice(0, 3)).toEqual([
     "permission requested: ls\\u{1b}[1A\n    rm x",
+    "  in /repo:\n    bun run build\n        build: tsc \\u{1b}[2K",
     "  [1] Yes\\u{d} (allow_once)",
   ]);
 });

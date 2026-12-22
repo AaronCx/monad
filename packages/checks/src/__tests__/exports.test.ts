@@ -87,6 +87,8 @@ describe("Engine public exports", () => {
       "requireUntrustedGit",
       "setGitVersion",
       "createChecksMcpServer",
+      // What a person is shown before an interactive run, decision record 0007.
+      "plannedCommands",
       "formatChecksTable",
       "formatChecksMarkdown",
       "describeFinding",

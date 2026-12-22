@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { runCommand } from "../exec";
+import { type CommandRunner, runCommand } from "../exec";
 import type { CheckResult, BuildCheckConfig } from "../types";
 
 /**
@@ -15,7 +15,9 @@ import type { CheckResult, BuildCheckConfig } from "../types";
  */
 export async function checkBuild(config: BuildCheckConfig): Promise<CheckResult> {
   const timeoutMs = (config.timeout ?? 120) * 1000;
-  const cwd = (config as BuildCheckConfig & { cwd?: string }).cwd ?? process.cwd();
+  const context = config as BuildCheckConfig & { cwd?: string; run?: CommandRunner };
+  const cwd = context.cwd ?? process.cwd();
+  const run = context.run ?? runCommand;
 
   // Detection first, custom command second: a directory with nothing buildable
   // skips even when a command is configured (ported LastGate behavior).
@@ -43,7 +45,7 @@ export async function checkBuild(config: BuildCheckConfig): Promise<CheckResult>
   const command = config.command ?? (hasPackageJson ? "bun run build" : "swift build");
 
   try {
-    const { exitCode, stdout, stderr, timedOut, notStarted } = await runCommand(command.split(/\s+/), {
+    const { exitCode, stdout, stderr, timedOut, notStarted } = await run(command.split(/\s+/), {
       cwd,
       timeoutMs,
     });

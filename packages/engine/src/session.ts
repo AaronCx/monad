@@ -19,6 +19,7 @@ import type {
   SessionRecord,
   TrustLevel,
 } from "@aaroncx/protocol";
+import { plannedCommands } from "@aaroncx/checks";
 import {
   PROMPT_DEVICE_META_KEY,
   PROMPT_ID_META_KEY,
@@ -26,6 +27,7 @@ import {
   QUESTION_KEY_META_KEY,
   QUEUE_MAX,
 } from "@aaroncx/protocol";
+import { checksBinding } from "./checks-binding.ts";
 import {
   type ContainmentHost,
   containmentOf,
@@ -488,6 +490,11 @@ export class SessionManager {
   private readonly allowlistInputsEdited = new Set<SessionId>();
   private readonly env: Record<string, string | undefined>;
   private readonly containment: ContainmentHost | undefined;
+  /**
+   * The commands of monad-checks that a person allowed in an interactive session, as they were shown. Each may start
+   * once, and none after the turn that asked (finishTurn).
+   */
+  private readonly checksAllowed = new Map<SessionId, string[]>();
   /** Each session's watchers (watch). Not in the live map: they outlive its backend and its close. */
   private readonly watchers = new Map<SessionId, Set<(event: EventRecord) => void>>();
   /** Observers of every session (observe). */
@@ -568,6 +575,12 @@ export class SessionManager {
               execAllowlistInputsEdited: this.editedExecAllowlistInputs(id),
             };
           },
+          checks: {
+            plan: (id, args) => plannedCommands(checksBinding(this.mustGet(id)), args),
+            allow: (id, commands) => {
+              this.checksAllowed.set(id, [...(this.checksAllowed.get(id) ?? []), ...commands]);
+            },
+          },
           beforeEditGrant: async (id) => {
             // Fix sessions branch lazily on the first granted edit; sessions
             // without PR metadata (a fix switch on a plain repo) stay on
@@ -582,6 +595,22 @@ export class SessionManager {
           },
         }));
     this.policy = createPolicy(hooks);
+  }
+
+  /**
+   * Whether a command of a session's monad-checks may start: in an interactive session only one that a person was
+   * shown and allowed (decision record 0007), which this uses up. Undefined in a review and in fix mode, whose rules
+   * allow the tool as it is.
+   */
+  checksAllowance(id: SessionId): ((command: string) => boolean) | undefined {
+    if (this.mustGet(id).mode !== "interactive") {
+      return undefined;
+    }
+    return (command) => {
+      const allowed = this.checksAllowed.get(id) ?? [];
+      const at = allowed.indexOf(command);
+      return at !== -1 && allowed.splice(at, 1).length > 0;
+    };
   }
 
   async create(params: CreateSessionParams): Promise<SessionRecord> {
@@ -1259,6 +1288,7 @@ export class SessionManager {
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
     session.promptLock.release();
     session.lastTurnAt = Date.now();
+    this.checksAllowed.delete(id);
     try {
       if (this.live.get(id) !== session || this.store.get(id)?.status === "closed") {
         return;

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createChecksMcpServer } from "@aaroncx/checks";
-import { checkBearer, deriveMountToken, type SessionManager } from "@aaroncx/engine";
+import { checkBearer, checksBinding, deriveMountToken, type SessionManager } from "@aaroncx/engine";
 
 /**
  * Routes /mcp/<sessionId> to that session's checks MCP server.
@@ -72,17 +72,10 @@ export function createMcpRoute(deps: McpRouteDeps) {
       sendJson(res, 404, { error: `no open session ${sessionId}` });
       return true;
     }
-    const server = createChecksMcpServer({
-      cwd: record.cwd,
-      base: record.base,
-      head: record.head,
-      sessionId: record.id,
-      // Decision record 0009: an untrusted session's rules come from the PR
-      // base (record.base), never from the worktree the PR controls, and the
-      // executing fields are stripped from them either way.
-      trust: record.trust,
-      configRef: record.trust === "untrusted" ? record.base : undefined,
-    });
+    // In an interactive session only a command that a person allowed starts, also for a call that
+    // reached this mount without a question, such as one from a program that found the token.
+    const allowed = deps.manager.checksAllowance(record.id);
+    const server = createChecksMcpServer({ ...checksBinding(record), allowed });
     void server.handleRequest(req, res).catch((error) => {
       if (!res.headersSent) {
         sendJson(res, 500, { error: String(error) });

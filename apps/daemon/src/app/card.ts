@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { isMonadChecksTool, pathWithin, permissionToolNameTrusted, resolvePhysicalPath, VENDOR_MUTATING_TOOL_KINDS, vendorOpensAsWritten } from "@aaroncx/engine";
-import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 import { wellFormedText } from "./http.ts";
 
 /**
@@ -250,7 +250,8 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
 
   /** What a shell runs, as it was given. */
   const line = text(input) ?? (is("execute") ? text(args.command) : undefined);
-  let command = line;
+  // Of monad's own checks tool the arguments name no command: monad says which ones it would start.
+  let command = text(params._meta?.[COMMANDS_META_KEY]) ?? line;
   let reason = line === undefined ? undefined : REASON_KEYS.map((key) => text(args[key])).find((value) => value !== undefined && !isBlank(value));
   let rest = notShown(args, { command, reason, changes, folder });
   if (command === undefined && changes.length === 0 && Object.keys(rest).length > 0) {

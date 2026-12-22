@@ -1,0 +1,187 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deriveMountToken, type OpenQuestion, type SessionBackend, SessionManager, SessionStore } from "@aaroncx/engine";
+import type { SessionMode } from "@aaroncx/protocol";
+import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { mcpToolRequest } from "../../../packages/engine/test/fixtures/claude-agent-acp-0.117.1.ts";
+import { questionCard } from "../src/app/card.ts";
+import { createMcpRoute } from "../src/mcp.ts";
+
+/**
+ * A run of monad's own checks in an interactive session (decision record 0007), end to end but for the agent: the
+ * real manager with its policy, the real /mcp mount over HTTP and a real repository, whose commands each leave a file
+ * behind. The agent is a script that asks and calls as Claude Code does, and also does what it should not.
+ */
+
+const DAEMON_TOKEN = "test-daemon-token";
+let root: string;
+let repo: string;
+let store: SessionStore;
+let manager: SessionManager;
+let server: Server;
+/** What the agent does in the turn that runs. */
+let agent: (asks: (params: RequestPermissionRequest) => Promise<string>, id: string) => Promise<void>;
+
+const mark = (name: string): string => `bun leave.ts ${name}`;
+const left = (name: string): boolean => existsSync(join(root, "marks", name));
+
+function scripts(build: string): void {
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x", scripts: { build, test: mark("test") } }));
+}
+
+/** One tools/call to a session's mount, with the token that its agent holds: the text of the answer. */
+async function call(id: string, args: object, name = "run_checks"): Promise<string> {
+  const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp/${id}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${deriveMountToken(DAEMON_TOKEN, id)}`,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const line = (await response.text()).split("\n").find((each) => each.startsWith("data:")) ?? "data:{}";
+  return JSON.stringify(JSON.parse(line.slice("data:".length)));
+}
+
+const FULL = { profile: "full", only: ["build", "test"] };
+const asking = (args: object = FULL): RequestPermissionRequest => {
+  const request = mcpToolRequest();
+  return { ...request, toolCall: { ...request.toolCall, rawInput: args } };
+};
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "monad-checks-question-")));
+  repo = join(root, "repo");
+  mkdirSync(repo);
+  mkdirSync(join(root, "marks"));
+  writeFileSync(join(repo, "leave.ts"), `require("node:fs").writeFileSync(${JSON.stringify(`${root}/marks/`)} + process.argv[2], "");\n`);
+  writeFileSync(join(repo, ".monad.yml"), "checks:\n  build:\n    enabled: true\n  test:\n    enabled: true\n");
+  scripts(mark("build"));
+  store = new SessionStore({ dbPath: ":memory:" });
+  manager = new SessionManager({
+    store,
+    env: { MONAD_HOME: join(root, "monad-home") },
+    createBackend: async ({ id }, hooks): Promise<SessionBackend> => ({
+      prompt: async () => {
+        await agent(async (params) => {
+          const { outcome } = await hooks.requestPermission({ ...params, sessionId: id });
+          return outcome.outcome === "selected" ? outcome.optionId : outcome.outcome;
+        }, id);
+        return { stopReason: "end_turn" };
+      },
+      cancel: async () => {},
+      close: async () => {},
+    }),
+  });
+  const route = createMcpRoute({ manager, daemonToken: DAEMON_TOKEN });
+  server = createServer((req, res) => void route(req, res));
+  return new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+
+afterEach(async () => {
+  await manager.shutdown();
+  store.close();
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  await removeDir(root);
+});
+
+/** Runs one turn, with a person who answers each question with `choice`. Gives the questions that were asked. */
+async function turn(mode: SessionMode, choice: string, does: typeof agent): Promise<OpenQuestion[]> {
+  agent = does;
+  const questions: OpenQuestion[] = [];
+  const { id } = await manager.create({ cwd: repo, mode, trust: "trusted" });
+  const stop = manager.observeQuestions((change) => {
+    if ("asked" in change) {
+      questions.push(change.asked);
+      const { state } = manager.answerQuestion(change.asked.key, choice, { kind: "device", deviceId: "d", name: "Phone" });
+      expect(state).toBe("accepted");
+    }
+  });
+  await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "run the checks" }] });
+  stop();
+  return questions;
+}
+
+test("a person sees the exact commands and their folder on the card, and a yes runs them once", async () => {
+  let [first, again] = ["", ""];
+  const questions = await turn("interactive", "allow-once", async (asks, id) => {
+    expect(await asks(asking())).toBe("allow-once");
+    first = await call(id, FULL);
+    expect([left("build"), left("test")]).toEqual([true, true]);
+    again = await call(id, FULL);
+  });
+  expect(questions).toHaveLength(1);
+  const { card } = questionCard((questions[0] as OpenQuestion).params, repo);
+  expect(card).toMatchObject({
+    title: 'monad-checks: run_checks {"profile":"full","only":["build","test"]}',
+    command: `in ${repo}:\nbun run build\n    build: ${mark("build")}\nbun run test\n    test: ${mark("test")}`,
+    folder: repo,
+    choices: [{ kind: "allow_once" }, { kind: "reject_once" }],
+  });
+  expect(card.missing).toBeUndefined();
+  expect(card.reason).toBeUndefined();
+  expect(first).toContain("Build passed");
+  expect(again).toContain("monad did not start these, because nobody was asked about them as they are now");
+  expect(again).not.toContain("Build passed");
+});
+
+test("a script that changes between the question and the run does not run", async () => {
+  let answer = "";
+  await turn("interactive", "allow-once", async (asks, id) => {
+    await asks(asking());
+    scripts(mark("another"));
+    answer = await call(id, FULL);
+  });
+  expect(answer).toContain(mark("another"));
+  expect(answer).toContain("Call run_checks again");
+  // What did not change was allowed, and runs.
+  expect([left("another"), left("build"), left("test")]).toEqual([false, false, true]);
+});
+
+test("nothing starts after a no, without a question, or in the turn after the yes", async () => {
+  await turn("interactive", "reject", async (asks, id) => {
+    expect(await asks(asking())).toBe("reject");
+    await call(id, FULL);
+  });
+  await turn("interactive", "allow-once", async (_asks, id) => void (await call(id, FULL)));
+  let allowed = "";
+  await turn("interactive", "allow-once", async (asks, id) => {
+    allowed = id;
+    expect(await asks(asking())).toBe("allow-once");
+  });
+  agent = async () => void (await call(allowed, FULL));
+  await manager.prompt(allowed, { sessionId: allowed, prompt: [{ type: "text", text: "again" }] });
+  expect([left("build"), left("test")]).toEqual([false, false]);
+});
+
+test("what starts nothing runs with nobody asked, and so do a review's checks and those in fix mode", async () => {
+  let secrets = "";
+  const none = { profile: "full", only: ["secrets", "dependencies"] };
+  expect(
+    await turn("interactive", "reject", async (asks, id) => {
+      expect(await asks(asking(none))).toBe("allow-once");
+      secrets = await call(id, none);
+      for (const tool of ["list_checks", "check_config"]) {
+        expect(await asks(mcpToolRequest({ tool }))).toBe("allow-once");
+        expect(await call(id, {}, tool)).toContain('"result"');
+      }
+    }),
+  ).toEqual([]);
+  expect(secrets).toContain("Dependency Auditor");
+  for (const mode of ["review", "fix"] as const) {
+    const run = { profile: "full", only: [mode === "review" ? "build" : "test"] };
+    const questions = await turn(mode, "reject", async (asks, id) => {
+      expect(await asks(asking(run))).toBe("allow-once");
+      await call(id, run);
+    });
+    expect(questions).toEqual([]);
+  }
+  expect([left("build"), left("test")]).toEqual([true, true]);
+});

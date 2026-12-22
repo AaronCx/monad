@@ -60,7 +60,7 @@ export {
 export { requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "./git/run";
 
 // Session-bound MCP surface and shared rendering
-export { createChecksMcpServer } from "./mcp";
+export { createChecksMcpServer, plannedCommands } from "./mcp";
 export type { ChecksMcpBinding, ChecksMcpServer } from "./mcp";
 export {
   formatChecksTable,

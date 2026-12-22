@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { COMMANDS_META_KEY } from "@aaroncx/protocol";
 import { CLAUDE_AGENT_ACP_VERSION, createClaudeBackend, resolveClaudeAgentBin, VENDOR_ASKS, type VendorSessionTraits } from "../src/index.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./fixtures/real-vendor.ts";
 import { type Asked, closeVendor, LATE_MS, makePlace, type Place, vendorTurn } from "./fixtures/vendor-turn.ts";
@@ -556,9 +557,13 @@ describe("monad's own checks", () => {
   }
 
   for (const mode of ["interactive", "fix", "review"] as const) {
-    vendorTest(`${mode}: run with no person asked, because monad's policy allows them`, async () => {
-      const names = ["run_checks", "list_checks", "check_config"];
-      const api = fakeModelApi([...names.map((name) => ({ name: `mcp__monad-checks__${name}`, input: {} })), bash("touch by-bash.txt")]);
+    const says = mode === "interactive" ? "with a person asked about the run that would start a command" : "with no person asked";
+    vendorTest(`${mode}: run ${says}, by monad's policy`, async () => {
+      const runs = [{ profile: "fast" }, { profile: "full" }].map((input) => ({ name: "mcp__monad-checks__run_checks", input }));
+      const others = ["list_checks", "check_config"].map((name) => ({ name: `mcp__monad-checks__${name}`, input: {} }));
+      place.put("repo/package.json", { scripts: { build: "touch by-the-build" } });
+      place.put("repo/.monad.yml", "checks:\n  build:\n    enabled: true\n");
+      const api = fakeModelApi([...runs, ...others, bash("touch by-bash.txt")]);
       const checks = checksServer();
       const store = new SessionStore({ dbPath: ":memory:" });
       const manager = new SessionManager({
@@ -572,10 +577,12 @@ describe("monad's own checks", () => {
         env: { MONAD_HOME: join(place.root, "monad-home") },
       });
       const people: Array<string | null | undefined> = [];
+      const shown: unknown[] = [];
       const person: SessionClient = {
         onEvent() {},
-        requestPermission: async ({ toolCall, options }) => {
+        requestPermission: async ({ toolCall, options, _meta }) => {
           people.push(toolCall.name);
+          shown.push(_meta?.[COMMANDS_META_KEY]);
           const no = options.find(({ kind }) => kind === "reject_once");
           return { outcome: { outcome: "selected", optionId: no?.optionId as string } };
         },
@@ -584,11 +591,17 @@ describe("monad's own checks", () => {
         const { id } = await manager.create({ cwd: place.cwd, mode, trust: "trusted" });
         manager.attach(id, person);
         await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] }, person);
-        expect(checks.ran).toEqual(names);
+        // The build is in the full run alone, and the vendor says in its question which run it is.
+        const asks = mode === "interactive";
+        expect(checks.ran).toEqual([...(asks ? ["run_checks"] : ["run_checks", "run_checks"]), "list_checks", "check_config"]);
+        if (asks) {
+          expect(shown).toEqual([`in ${place.cwd}:\nbun run build\n    build: touch by-the-build`, undefined]);
+        }
         // The command beside them is a person's to decide, but in a review, which has none.
-        expect(people).toEqual(mode === "review" ? [] : ["Bash"]);
+        expect(people).toEqual(asks ? ["mcp__monad-checks__run_checks", "Bash"] : mode === "review" ? [] : ["Bash"]);
         const by = store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by?: string }).by);
-        expect(by).toEqual([...names.map(() => `policy:${mode}`), mode === "review" ? "policy:review" : "human"]);
+        const policy = `policy:${mode}`;
+        expect(by).toEqual([policy, asks ? "human" : policy, policy, policy, mode === "review" ? policy : "human"]);
         expect(place.made()).toEqual([]);
       } finally {
         await closeVendor(place, () => manager.shutdown());

@@ -13,6 +13,7 @@ import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends
 import { createHttpStream } from "@aaroncx/engine/transport";
 import { PROMPT_IN_FLIGHT_ERROR_CODE } from "@aaroncx/engine";
 import {
+  COMMANDS_META_KEY,
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
   QUESTION_KEY_META_KEY,
@@ -397,6 +398,10 @@ export class InteractiveSession implements PermissionPrompter {
     const queued = this.permissionsWaiting - 1;
     const also = queued > 0 ? ` (${queued} more waiting)` : "";
     this.renderer.line(`permission requested: ${displayLine(title)}${also}`);
+    const commands = params._meta?.[COMMANDS_META_KEY];
+    if (typeof commands === "string") {
+      this.renderer.line(`  ${displayLine(commands)}`);
+    }
     const options = params.options;
     options.forEach((option, index) => {
       this.renderer.line(`  [${index + 1}] ${displayLine(option.name)} (${option.kind})`);

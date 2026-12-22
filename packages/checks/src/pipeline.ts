@@ -27,6 +27,7 @@ import { getDefaultConfig } from "./config/defaults";
 import type { TrustLevel } from "./config/loader";
 import { deepMerge } from "./config/merge";
 import { DEFAULT_BASELINE_PATH, loadBaseline } from "./config/allowlist";
+import type { CommandRunner } from "./exec";
 
 export interface PipelineInput {
   files: ChangedFile[];
@@ -56,6 +57,8 @@ export interface PipelineOptions {
    * `build` and `test` never execute, whatever the profile or `only` says.
    */
   trust?: TrustLevel;
+  /** How the checks start a program (shown.ts). runCommand when absent. */
+  run?: CommandRunner;
 }
 
 /** The checks that execute the repo's own toolchain wholesale. */
@@ -161,10 +164,11 @@ async function buildCheckEntries(
       : await loadBaseline(baselinePath, cwd, untrusted ? input.base : undefined);
   const sharedContext: CheckContext = { baseline, allow: config.allow, inlineIgnore: !untrusted };
 
-  const withContext = <T extends object>(c: T): T & { cwd: string; trust: TrustLevel } => ({
+  const withContext = <T extends object>(c: T): T & { cwd: string; trust: TrustLevel; run?: CommandRunner } => ({
     ...c,
     cwd,
     trust: trustLevel,
+    run: opts.run,
   });
 
   const all: CheckEntry[] = [
