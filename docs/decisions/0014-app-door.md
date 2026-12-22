@@ -1627,7 +1627,8 @@ its phone. What is left open is under "What it does not solve" there.
   Claude's tools are not monad's.
   monad looks in its one thread, and with a limit on the number of paths but not on the time: a file on a network mount
   whose server is gone can stop monadd until the system gives up. A file on a Windows network share or in WSL cannot be
-  placed, so a change there can be allowed at the computer only.
+  placed, so a change there can be allowed at the computer only, and so can everything that a session whose folder is
+  there asks for, commands included.
 - **Numbers of more than 53 bits.** monad reads the agent's JSON as JavaScript does, so a card, and the log, can have
   9007199254740992 where 9007199254740993 was sent, and null for 1e400. Claude's adapter and monad's own loop run in
   JavaScript and round before they ask, so what they show is what runs.
