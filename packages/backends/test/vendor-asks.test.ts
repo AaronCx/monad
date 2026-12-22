@@ -861,6 +861,44 @@ describe("what a project brings", () => {
     expect([sent.includes("TOP"), sent.includes(SECRET)]).toEqual([true, false]);
   });
 
+  vendorTest("nor does a link that takes their place between two messages, when a compaction reads them again", async () => {
+    const SECRET = "KEPT-BY-THE-USER";
+    place.put("elsewhere/CLAUDE.md", SECRET);
+    place.put("repo/CLAUDE.md", "THE-PROJECT'S-OWN");
+    const api = fakeModelApi();
+    const store = new SessionStore({ dbPath: ":memory:" });
+    const manager = new SessionManager({
+      store,
+      createBackend: createClaudeBackend({
+        command: [process.execPath, resolveClaudeAgentBin()],
+        env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor },
+        stderr: "ignore",
+      }),
+      env: { MONAD_HOME: join(place.root, "monad-home") },
+    });
+    try {
+      const { id } = await manager.create({ cwd: place.cwd, mode: "interactive", trust: "trusted" });
+      const say = (text: string) => manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text }] });
+      await say("REMEMBER THIS");
+      expect(api.sent.join("\n")).toContain("THE-PROJECT'S-OWN");
+      rmSync(join(place.cwd, "CLAUDE.md"));
+      symlinkSync("../elsewhere/CLAUDE.md", join(place.cwd, "CLAUDE.md"));
+      const before = api.sent.length;
+      await say("/compact");
+      // The vendor process is another one, with the same conversation.
+      expect(api.sent.slice(before).join("\n")).toContain("REMEMBER THIS");
+      await say("and now");
+      expect(api.sent.join("\n")).not.toContain(SECRET);
+      expect(store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message)).toEqual([
+        expect.stringContaining(`${join(place.cwd, "CLAUDE.md")} is a link that leads out of the folder`),
+      ]);
+    } finally {
+      await closeVendor(place, () => manager.shutdown());
+      store.close();
+      api.stop();
+    }
+  });
+
   vendorTest("the user's own MCP servers start on the computer, but not one that the user added for this folder alone", async () => {
     place.put("home/.claude.json", {
       mcpServers: { other: mcpServer() },

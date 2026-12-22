@@ -199,8 +199,10 @@ export interface SessionBackend {
    * session has to be opened again with different options (packages/backends
    * opens a plain interactive session with the user's project config and
    * every other session without it). The manager then restarts the backend
-   * through the factory, which reads the stored mode. Optional: absent means
-   * every mode is taken in place.
+   * through the factory, which reads the stored mode. It asks before each
+   * message too, with the session's own mode: what the options depend on can
+   * have changed in the project. Optional: absent means every mode is taken
+   * in place.
    */
   needsReopenFor?(mode: SessionMode): boolean;
 }
@@ -1323,7 +1325,11 @@ export class SessionManager {
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
     try {
-      const backend = await this.ensureBackend(id);
+      let backend = await this.ensureBackend(id);
+      if (backend.needsReopenFor?.(this.mustGet(id).mode)) {
+        await this.dropBackend(id);
+        backend = await this.ensureBackend(id);
+      }
       // A cancel while the backend started found nothing to cancel there: the message must not go out after it.
       const response: PromptResponse = session.cancelled
         ? { stopReason: "cancelled" }

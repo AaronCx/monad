@@ -514,6 +514,37 @@ describe("a vendor mode the session does not allow", () => {
     }
   });
 
+  test("a message goes to a vendor session that was opened again, when the one before no longer has the right options", async () => {
+    const opened: Array<ModalBackend & { stale?: boolean }> = [];
+    const asked: string[] = [];
+    const manager = new SessionManager({
+      store: openStore(),
+      createBackend: (_record, hooks) => {
+        const backend: (typeof opened)[number] = new ModalBackend(hooks);
+        const needsReopenFor = (mode: string) => {
+          asked.push(mode);
+          return backend.stale === true;
+        };
+        opened.push(Object.assign(backend, { needsReopenFor }));
+        return backend;
+      },
+    });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const say = async (to: number) => {
+      const turn = manager.prompt(id, makePrompt(id));
+      while (!opened[to]?.pendingTurns.length) {
+        await Bun.sleep(1);
+      }
+      opened[to].pendingTurns.pop()?.resolve({ stopReason: "end_turn" });
+      await turn;
+    };
+    await say(0);
+    await say(0);
+    Object.assign(opened[0] as ModalBackend, { stale: true });
+    await say(1);
+    expect([opened.map(({ closed }) => closed), asked]).toEqual([[true, false], ["interactive", "interactive", "interactive"]]);
+  });
+
   test("a second switch of the mode is refused while one runs, and when that one fails the mode is the one from before", async () => {
     const held = deferred<string | undefined>();
     class HeldBackend extends ModalBackend {

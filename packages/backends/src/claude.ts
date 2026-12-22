@@ -803,9 +803,11 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // switch whose mode gets other options (to or from a review, or a plain
       // interactive session moved to fix, or back) cannot be applied with
       // set_mode, so the engine reopens the vendor session through this
-      // factory instead.
+      // factory instead. The link is looked for again each time: the vendor
+      // reads the project's instructions once more when it compacts the
+      // conversation, and by then a link can have taken their place.
       needsReopenFor: (mode) =>
-        !isDeepStrictEqual(vendorSessionMeta({ ...traits, mode }, rules), sessionMeta),
+        !isDeepStrictEqual(vendorSessionMeta({ ...traits, mode, ledOut: instructionsLedOut(record.cwd) }, rules), sessionMeta),
       // A shutdown meanwhile stops this vendor (AcpClientBackendOptions.signal).
       signal,
     });
