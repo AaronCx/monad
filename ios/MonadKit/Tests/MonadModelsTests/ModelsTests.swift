@@ -816,6 +816,36 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// Archived on another phone, a session is only off the list: its agent still waits for the answer, and can be written to.
+    @Test func aSessionThatIsArchivedStillAsks() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, other) = (try await app(with: studio), try await app(with: studio))
+        let question = try await asks(studio, app)
+        let (machine, session) = (app.machines[0], question.question.sessionId)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live }
+        #expect(await other.machines[0].mark(session, archived: true) == nil)
+        try await eventually("off the list") { app.sessions.isEmpty }
+        #expect(app.questions == [question] && talk.questions == [question])
+        #expect(talk.canSend && talk.summary?.archived == true)
+        #expect(await machine.answer(question, yes: true) == nil && app.notice == nil)
+        #expect(await studio.open().isEmpty)
+        #expect(app.questions.isEmpty && app.nothingWaits == "Nothing waits for you.")
+        // Nothing is told of it any more, so whoever opens it asks how it is.
+        await studio.set(state: .idle, of: session)
+        #expect(talk.isWorking)
+        await talk.close()
+        await talk.open()
+        #expect(talk.summary?.state == .idle && talk.canSend)
+        // Back on the list, it is one like the others.
+        #expect(await other.machines[0].mark(session, archived: false) == nil)
+        try await eventually("on the list") { app.sessions.map(\.summary.id) == [session] }
+        await talk.close()
+        await app.end()
+        await other.end()
+    }
+
     /// A computer that is asleep does not refuse, it says nothing at all, and what it said the last time is no answer.
     @Test func nothingWaitsOnlyWhenEveryComputerHasSaidSo() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))

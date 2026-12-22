@@ -427,9 +427,12 @@ public final class MachineModel: Identifiable {
         case .session(let summary):
             put(summary)
         case .sessionGone(let id):
+            // It is archived, and that is all: its agent goes on, and what it asks still waits for a person.
             conversations[id]?.model?.queueChanged()
-            sessions.removeAll { $0.id == id }
-            questions.removeAll { $0.sessionId == id }
+            if var summary = sessions.first(where: { $0.id == id }) {
+                summary.archived = true
+                put(summary)
+            }
         case .question(let question):
             questions.removeAll { $0.key == question.key }
             questions.append(question)
@@ -608,9 +611,9 @@ public final class MachineModel: Identifiable {
 
     public func summary(of session: String) -> SessionSummary? { sessions.first { $0.id == session } ?? others[session] }
 
-    /// What a session is has to be known before anything is sent to it.
+    /// What a session is has to be known before anything is sent to it. Nothing is told of an archived one, so it is asked for again.
     func find(_ session: String) async {
-        guard summary(of: session) == nil, let found = try? await client.session(session) else { return }
+        guard summary(of: session)?.archived != false, let found = try? await client.session(session) else { return }
         others[session] = found
     }
 

@@ -52,6 +52,8 @@ public actor FakeMachine: Transport {
 
     private var watchers: [UUID: AsyncThrowingStream<Data, any Error>.Continuation] = [:]
     private var readers: [UUID: (session: String, out: AsyncThrowingStream<Data, any Error>.Continuation)] = [:]
+    /// The streams were told that these are archived. What one of them does later is not told there.
+    private var gone: Set<String> = []
 
     /// How long it takes for a word. Tests have no time.
     public var pace: Duration
@@ -272,6 +274,7 @@ public actor FakeMachine: Transport {
             Task { await self.left(key) }
         }
         if path == ["stream"] {
+            if watchers.isEmpty { gone = [] }
             watchers[key] = out
             out.yield(frame("hello", ["machineId": .string(id)]))
             for session in order where queued[session]?.isEmpty == false { out.yield(queueNews(session)) }
@@ -561,7 +564,13 @@ public actor FakeMachine: Transport {
 
     private func announce(_ session: String) {
         guard let summary = talks[session]?.summary else { return }
-        for out in watchers.values { out.yield(frame("session", value(summary))) }
+        if summary.archived {
+            guard gone.insert(session).inserted else { return }
+            for out in watchers.values { out.yield(frame("session-gone", ["id": .string(session)])) }
+        } else {
+            gone.remove(session)
+            for out in watchers.values { out.yield(frame("session", value(summary))) }
+        }
     }
 
     /// What the stream of the machine says of a queue. The texts are only in the queue itself.
