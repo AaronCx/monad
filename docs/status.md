@@ -91,7 +91,8 @@ Measured on the development Mac, one test file at a time, beside other work.
 
 - The app in `ios/` does not speak the proof, so it has not been paired with this monadd, neither on a simulator nor on
   a phone. Nothing went through the real `tailscale serve`.
-- Not run on Windows or Linux yet; CI will tell.
+- On Windows the daemon's tests ran on Bun 1.3.14 only. Windows takes a large answer whole although nobody reads it, so
+  answers go out in pieces (decision record 0014 has the numbers).
 - `app-vectors.json` still has the "digits" and "tokens" of before, because the app's Swift tests read them. They go
   with the app's change.
 - The key file is made with a hard link; a state directory on a file system without them was not tried.
