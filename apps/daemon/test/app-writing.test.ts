@@ -10,7 +10,8 @@ import {
   type OpenPairingResponse,
   ProjectListSchema,
   PromptReceiptSchema,
-  parsePairingLink,
+  parseProofPairingLink,
+  type ProofPairingLink,
   QueueNewsSchema,
   QueueSchema,
   QueueWithSignaturesSchema,
@@ -19,7 +20,7 @@ import {
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
-import { type SendOptions, TestPhone } from "./fixtures/test-phone.ts";
+import { type PhoneResponse, type SendOptions, TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
 /**
@@ -158,10 +159,10 @@ async function pairedPhone(s: Setup, name = "Phone"): Promise<TestPhone> {
   const answer = await s.door.openPairing();
   const opened = answer.body as OpenPairingResponse;
   const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name, keyKind: "secure-enclave", login: LOGIN, host: ADDRESS_HOST });
-  const link = parsePairingLink(opened.link);
-  expect((await phone.pair(link as NonNullable<typeof link>)).status).toBe(200);
+  expect((await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
+  expect((await phone.collect()).json).toEqual({ status: "waiting" });
   expect(s.door.pairings.confirm(opened.id, phone.digits()).ok).toBe(true);
-  expect((await phone.collectToken()).json?.status).toBe("paired");
+  expect((await phone.collect()).json?.status).toBe("paired");
   return phone;
 }
 
@@ -313,9 +314,7 @@ describe("starting a session", () => {
 async function pairedPhoneAgain(s: Setup, phone: TestPhone): Promise<TestPhone> {
   await s.door.start();
   await waitFor(() => s.door.port !== undefined, "the listener");
-  const next = new TestPhone({ baseUrl: `http://127.0.0.1:${s.door.port}`, name: phone.name, keyKind: "secure-enclave", login: LOGIN, host: ADDRESS_HOST });
-  Object.assign(next, { token: phone.token, deviceId: phone.deviceId, link: phone.link, privateKey: phone.privateKey, publicKey: phone.publicKey });
-  return next;
+  return phone.at(`http://127.0.0.1:${s.door.port}`);
 }
 
 describe("a message", () => {
@@ -374,7 +373,7 @@ describe("a message", () => {
     // A nonce works once.
     const nonce = await phone.challenge();
     expect((await phone.send("POST", target, { body: { id: "f2", text: "x" }, nonce })).status).toBe(200);
-    expect((await phone.send("POST", target, { body: { id: "f3", text: "x" }, nonce })).json.error.code).toBe("signature_invalid");
+    expect((await phone.send("POST", target, { body: { id: "f3", text: "x" }, nonce })).json.error.code).toBe("nonce_refused");
 
     // The mode changes in between: unsigned was fine while interactive, and is refused once it is fix.
     expect((await phone.send("POST", `/app/v1/sessions/${other}/prompt`, { body: { id: "o1", text: "x" } })).status).toBe(200);
@@ -687,33 +686,40 @@ describe("authentication of every new route", () => {
       ["POST", `/app/v1/sessions/${id}/cancel`, {}],
       ["POST", `/app/v1/sessions/${id}/close`, {}],
     ];
-    const stranger = new TestPhone({ baseUrl: phone.baseUrl.href, login: LOGIN, host: ADDRESS_HOST });
-    stranger.token = `mnd_${phone.deviceId}_${"A".repeat(43)}`;
-    const otherLogin = new TestPhone({ baseUrl: phone.baseUrl.href, login: "someone-else@example.com", host: ADDRESS_HOST });
-    Object.assign(otherLogin, { token: phone.token, deviceId: phone.deviceId, link: phone.link });
+    // The phone, but for one thing. Only with another login has it proven who it is, so only that refusal is signed.
+    const but = (other: Partial<TestPhone>) => Object.assign(phone.at(phone.baseUrl.href), other);
+    const stranger = but({ requestKey: phone.approvalKey });
+    const otherLogin = but({ login: "someone-else@example.com" });
+    const noLogin = but({ login: null });
+    const loopback = but({ host: phone.baseUrl.host });
+    // Past ten failed proofs in a minute the listener answers 429 instead of 401: a refusal all the same.
+    const nobody = ["unauthorized", "too_many_failures"];
     for (const [method, target, body] of routes) {
-      const attempts: Array<[string, Promise<{ status: number; json: any }>]> = [
-        ["no token", phone.send(method, target, { body, auth: false })],
-        ["a wrong token", stranger.send(method, target, { body })],
-        ["another login", otherLogin.send(method, target, { body })],
-        ["no login", new TestPhone({ baseUrl: phone.baseUrl.href, login: null, host: ADDRESS_HOST }).send(method, target, { body })],
-        ["the loopback host", new TestPhone({ baseUrl: phone.baseUrl.href, login: LOGIN }).send(method, target, { body })],
-        ["a browser", phone.send(method, target, { body, headers: { origin: "https://evil.example" } })],
-        ["through Funnel", phone.send(method, target, { body, headers: { "tailscale-funnel-request": "?1" } })],
+      const attempts: Array<[string, Promise<PhoneResponse>, codes: string[], known?: boolean]> = [
+        ["no proof", phone.send(method, target, { body, auth: false }), nobody],
+        ["a proof by another key", stranger.send(method, target, { body, unsigned: true }), nobody],
+        ["another login", otherLogin.send(method, target, { body }), ["login_refused"], true],
+        ["no login", noLogin.send(method, target, { body, unsigned: true }), ["login_refused"]],
+        ["the loopback host", loopback.send(method, target, { body, unsigned: true }), ["host_refused"]],
+        ["a browser", phone.send(method, target, { body, headers: { origin: "https://evil.example" }, unsigned: true }), ["browser_refused"]],
+        ["through Funnel", phone.send(method, target, { body, headers: { "tailscale-funnel-request": "?1" }, unsigned: true }), ["funnel_refused"]],
       ];
-      for (const [kind, attempt] of attempts) {
-        const response = await attempt;
-        expect({ method, target, kind, ok: response.status >= 400 }).toEqual({ method, target, kind, ok: true });
-        expect(JSON.stringify(response.json ?? {})).not.toContain(s.root);
+      const responses = await Promise.all(attempts.map(([, attempt]) => attempt));
+      for (const [index, [kind, , codes, known = false]] of attempts.entries()) {
+        const response = responses[index] as PhoneResponse;
+        const code = response.json?.error?.code;
+        expect({ method, target, kind, code, refused: codes.includes(code), signed: response.signed }).toEqual({ method, target, kind, code, refused: true, signed: known });
+        expect(response.status).toBeGreaterThanOrEqual(400);
+        expect(response.text).not.toContain(s.root);
       }
     }
-    // The start without a signature, with a replayed nonce, and signed over another body.
+    // The start without a signature of the approval key, with a replayed nonce, and signed over another body.
     const body = newSession({ id: "second", text: "two" }, { projectId: project.id });
     expect((await phone.send("POST", "/app/v1/sessions", { body })).json.error.code).toBe("signature_invalid");
     const nonce = await phone.challenge();
     const once = await phone.send("POST", "/app/v1/sessions", { body: newSession({ id: "third", text: "3" }), nonce });
     expect(once.status).toBe(200);
-    expect((await phone.send("POST", "/app/v1/sessions", { body, nonce })).json.error.code).toBe("signature_invalid");
+    expect((await phone.send("POST", "/app/v1/sessions", { body, nonce })).json.error.code).toBe("nonce_refused");
     expect((await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge(), signOverrides: { body: "{}" } })).json.error.code).toBe(
       "signature_invalid",
     );
@@ -725,10 +731,9 @@ describe("authentication of every new route", () => {
     // A revoked device: refused alike. A second phone keeps the listener up.
     await pairedPhone(s, "Second");
     s.door.revoke(phone.deviceId as string, "computer");
-    // (Past ten failed authentications in a minute the listener answers 429 instead of 401: a refusal all the same.)
     for (const [method, target, routeBody] of routes) {
       const response = await phone.send(method, target, { body: routeBody });
-      expect({ target, refused: [401, 429].includes(response.status) }).toEqual({ target, refused: true });
+      expect({ target, status: response.status, code: response.json.error?.code }).toEqual({ target, status: 401, code: "device_revoked" });
     }
     // The revocation itself took the device's waiting message back, so that it never runs; the refused requests
     // changed nothing.
@@ -746,15 +751,13 @@ describe("authentication of every new route", () => {
     s.gate.wait = new Promise((resolve) => {
       release = resolve;
     });
-    const pending = start(phone, newSession({ id: "late", text: "never" }, { projectId: project.id })).catch((error: Error) => ({
-      status: 0,
-      json: { error: { code: error.message } },
-    }));
+    const pending = start(phone, newSession({ id: "late", text: "never" }, { projectId: project.id }));
     await waitFor(() => s.manager.list().length === 1, "the session's record");
     s.door.revoke(phone.deviceId as string, "computer");
-    release();
+    // The phone hears it at once, although the start goes on.
     const answer = await pending;
-    expect(answer.status === 401 || answer.status === 0).toBe(true);
+    expect([answer.status, answer.json.error?.code]).toEqual([401, "device_revoked"]);
+    release();
     await waitFor(() => s.manager.list()[0]?.status === "closed", "the session closed");
     expect(promptsOf(s.store, s.manager.list()[0]?.id as string)).toEqual([]);
   });
