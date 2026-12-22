@@ -422,7 +422,13 @@ class FakeResponse extends EventEmitter {
 
 /** `onSign` runs at each sign of life that the stream outlives. */
 function eventStream(
-  options: { keepaliveMs?: number; limit?: number; highWater?: number; onSign?: (count: number, res: FakeResponse) => void } = {},
+  options: {
+    keepaliveMs?: number;
+    limit?: number;
+    highWater?: number;
+    stillPaired?: () => boolean;
+    onSign?: (count: number, res: FakeResponse) => void;
+  } = {},
 ) {
   const res = new FakeResponse();
   const socket = Object.assign(new EventEmitter(), { destroy: () => {} });
@@ -431,7 +437,7 @@ function eventStream(
   let signs = 0;
   const stream = new EventStream(req, res as unknown as ServerResponse, {
     keepaliveMs: options.keepaliveMs ?? 60_000,
-    stillPaired: () => true,
+    stillPaired: options.stillPaired ?? (() => true),
     seen: () => {
       signs += 1;
       options.onSign?.(signs, res);
@@ -672,6 +678,13 @@ describe("an event stream's back-pressure", () => {
     expect(reading.res.written.some((text) => text.startsWith("z"))).toBe(true);
     reading.stream.end();
   });
+
+  test("ends when another process revoked the device, also for a phone that does not read what was sent to it", async () => {
+    const { res, stream } = eventStream({ keepaliveMs: 2, stillPaired: () => false });
+    stream.send("x".repeat(50));
+    await waitUntil(() => stream.isEnded, 20_000);
+    await waitUntil(() => res.destroyed, 30_000);
+  }, 60_000);
 
   test("waits 21 signs of life for a phone while a large event is on its way, and two again once the connection took all of it", async () => {
     // Counted in signs of life and not in time: whenever the timer fires, the count is the same.

@@ -178,14 +178,90 @@ export interface MadeAnswer {
   body: Uint8Array;
 }
 
-export function sendMade(res: ServerResponse, { status, headers, body }: MadeAnswer): void {
+/** So much of an answer is left for its end when the connection does not take all of it at once. */
+const LAST_PIECE_BYTES = 1024;
+
+/**
+ * How long an answer may wait for a phone that takes nothing of it. A stream waits as long for one while a large event is
+ * on its way (STALLED_SIGNS_LARGE of stream.ts), and for the same reason.
+ */
+export const ANSWER_STALLED_MS = 5 * 60_000 + 15_000;
+
+/** How long a phone may still read what monadd sent it before it was revoked. */
+export const LAST_READ_MS = 5_000;
+
+/** `stalledMs` is for tests. */
+export function sendMade(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { status, headers, body }: MadeAnswer,
+  stalledMs = ANSWER_STALLED_MS,
+): void {
   res.writeHead(status, { ...APP_HEADERS, ...headers });
-  endAnswer(res, body);
+  const first = body.subarray(0, -LAST_PIECE_BYTES);
+  const last = body.subarray(first.length);
+  if (first.length === 0 || res.write(first)) {
+    endAnswer(res, last);
+  } else {
+    // A copy: the connection has its own of the rest, and the whole answer must not be kept for its last piece.
+    endWhenTaken(req, res, Buffer.from(last), stalledMs);
+  }
+}
+
+/**
+ * Ends an answer once the connection took all that it was given of it. Bun calls an answer finished as soon as it is
+ * ended, also when the phone has read nothing of 20 MiB, and then nothing says any more that it waits (measured on 1.3.10
+ * and 1.3.14): a revocation would not find it. `last` goes out with the end, so that no phone has the answer whole before
+ * that. Its next request on the connection would come too early, and Bun drops the connection then.
+ */
+export function endWhenTaken(req: IncomingMessage, res: ServerResponse, last?: Uint8Array, stalledMs = ANSWER_STALLED_MS): void {
+  let left = res.writableLength;
+  let since = performance.now();
+  const look = (): void => {
+    const now = res.writableLength;
+    if (now > 0 && !res.destroyed) {
+      if (now !== left) {
+        left = now;
+        since = performance.now();
+      } else if (performance.now() - since > stalledMs) {
+        dropAnswer(req, res);
+      }
+      return;
+    }
+    clearInterval(timer);
+    res.off("drain", look);
+    if (!res.destroyed) {
+      endAnswer(res, last);
+    }
+  };
+  // The timer too: when a phone leaves after its request's body was read, Bun says so nowhere (endAnswer).
+  const timer = setInterval(look, 50);
+  timer.unref?.();
+  res.on("drain", look);
+  look();
+}
+
+/** Drops the connection of an answer or a stream of which something still waits for its phone after LAST_READ_MS. */
+export function dropUnlessRead(req: IncomingMessage, res: ServerResponse): void {
+  const timer = setTimeout(() => {
+    // Not one that is out, whose connection can have another request by now, and not a refusal that reads on.
+    if (res.writableLength > 0) {
+      dropAnswer(req, res);
+    }
+  }, LAST_READ_MS);
+  timer.unref?.();
+}
+
+/** Ends an answer in its middle, and its connection with it. */
+export function dropAnswer(req: IncomingMessage, res: ServerResponse): void {
+  const { socket } = req;
+  res.destroy();
+  socket?.destroy();
 }
 
 /** refuseAndClose with an answer that is made already. */
 export function sendMadeAndClose(req: IncomingMessage, res: ServerResponse, answer: MadeAnswer): void {
-  sendMade(res, { ...answer, headers: { ...answer.headers, connection: "close" } });
+  sendMade(req, res, { ...answer, headers: { ...answer.headers, connection: "close" } });
   cutSoon(req);
 }
 

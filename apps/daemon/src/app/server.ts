@@ -16,7 +16,7 @@ import {
 } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
-import { announcesBody, BodyError, errorBody, readBody, refuseAndClose, sendError } from "./http.ts";
+import { announcesBody, BodyError, dropUnlessRead, errorBody, readBody, refuseAndClose, sendError } from "./http.ts";
 import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
 import type { KeptReply } from "./nonces.ts";
 import { type Claim, claimFits, type OpenDoor, openRequestBody, readClaim } from "./proof.ts";
@@ -200,7 +200,10 @@ export function createAppServer(options: AppServerOptions): AppServer {
       options.connections.track(claim.fields.deviceId, (why) => {
         if (why === "closed") {
           req.socket.destroy();
-        } else if (!reply.answered) {
+        } else if (reply.answered) {
+          // It waits for a phone that does not read, or it is a stream.
+          dropUnlessRead(req, res);
+        } else {
           options.onLastAnswer(reply);
           reply.refuse("device_revoked");
         }

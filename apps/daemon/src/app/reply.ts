@@ -44,6 +44,8 @@ export interface Proven {
   bodyLimit: number;
   /** For tests. */
   bodyTimeoutMs?: number;
+  /** For tests: how long an answer waits for a phone that takes nothing of it. */
+  stalledMs?: number;
 }
 
 /**
@@ -88,13 +90,13 @@ export class Reply {
     if (!this.proven) {
       sendJson(this.res, status, value);
     } else if (!this.answered) {
-      sendMade(this.res, this.made(this.proven, status, wireJson(value)));
+      sendMade(this.req, this.res, this.made(this.proven, status, wireJson(value)), this.proven.stalledMs);
     }
   }
 
   empty(status: number): void {
     if (!this.answered) {
-      sendMade(this.res, this.proven ? this.made(this.proven, status, "") : { status, headers: {}, body: new Uint8Array() });
+      sendMade(this.req, this.res, this.proven ? this.made(this.proven, status, "") : { status, headers: {}, body: new Uint8Array() });
     }
   }
 
@@ -120,7 +122,7 @@ export class Reply {
     const made = this.made(proven, status, wireJson(body));
     const answer = { ...made, headers: { ...made.headers, ...headers } };
     if (!unread) {
-      sendMade(res, answer);
+      sendMade(req, res, answer);
       return;
     }
     // The answer goes out in this same step, so whoever waits for the body finds the request answered.

@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -434,6 +435,84 @@ describe("the endings", () => {
     const confirmed = await fetch(`http://127.0.0.1:${daemon.port}${path}/confirm`, {
       method: "POST",
       headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+  test("a phone that does not read loses its connections when it is revoked, and only then", async () => {
+    const closed: string[] = [];
+    const watched = (path: string, handle: AppRoute["handle"]): AppRoute => ({
+      method: "GET",
+      path,
+      auth: "device",
+      handle(context) {
+        // Its phone cannot tell: a socket that nobody reads hears of no end.
+        const { req } = context.reply as unknown as { req: IncomingMessage };
+        req.socket.once("close", () => closed.push(`${context.device?.name} ${path}`));
+        return handle(context);
+      },
+    });
+    const words = "x".repeat(16 * 1024 * 1024);
+    const page = watched("/app/v1/page", async ({ reply }) => reply.json(200, words));
+    const log = watched("/app/v1/log", async ({ reply, device, services }) => services.openLogStream(reply, device as DeviceRecord, id, 0));
+    const s = openDoor(tempHome(), { routes: [...APP_ROUTES, page, log] });
+    const { id } = await s.manager.create({ cwd: s.home });
+    for (let index = 0; index < 200; index += 1) {
+      s.manager.appendEvent(id, "update", { sessionId: id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "y".repeat(30_000) } } });
+    }
+    const lost = await pairedPhone(s.door, "Lost");
+    const other = await pairedPhone(s.door, "Other");
+    /** A connection of its own. One that does not read stops at the first bytes. */
+    const open = async (phone: TestPhone, target: string, reads: boolean) => {
+      const socket = connect(s.door.port as number, "127.0.0.1");
+      cleanups.push(() => {
+        socket.destroy();
+      });
+      const got = { socket, size: 0, end: "", over: false };
+      socket.on("data", (bytes: Buffer) => {
+        got.size += bytes.length;
+        got.end = (got.end + bytes.toString("latin1", Math.max(0, bytes.length - 2000))).slice(-2000);
+        if (!reads) {
+          socket.pause();
+        }
+      });
+      for (const event of ["end", "close", "error"]) {
+        socket.on(event, () => {
+          got.over = true;
+        });
+      }
+      socket.write(phone.prepare("GET", target).bytes);
+      await waitFor(() => got.size > 0, "the first bytes");
+      return got;
+    };
+    const readOn = (got: Awaited<ReturnType<typeof open>>) => {
+      got.socket.removeAllListeners("data");
+      got.socket.on("data", (bytes: Buffer) => {
+        got.size += bytes.length;
+      });
+      got.socket.resume();
+    };
+    const unread = await open(lost, "/app/v1/page", false);
+    await open(lost, "/app/v1/log", false);
+    const kept = await open(other, "/app/v1/page", false);
+    // This one reads, so its stream ends as it should. `tailscale serve` then has the connection for any phone's requests.
+    const shared = await open(lost, "/app/v1/stream", true);
+    s.door.revoke(lost.deviceId as string, "computer");
+    await waitFor(() => shared.end.endsWith("\r\n0\r\n\r\n"), "the end of the stream");
+    const askThere = async (): Promise<void> => {
+      shared.end = "";
+      shared.socket.write(other.prepare("GET", "/app/v1/machine").bytes);
+      await waitFor(() => shared.end.includes("HTTP/1.1 200 OK"), "an answer to the other phone");
+    };
+    await waitFor(async () => {
+      await askThere();
+      return closed.length === 2;
+    }, "both connections to be cut", 30_000);
+    expect(closed.toSorted()).toEqual(["Lost /app/v1/log", "Lost /app/v1/page"]);
+    await askThere();
+    readOn(unread);
+    await waitFor(() => unread.over, "the end of what was cut");
+    expect(unread.size).toBeLessThan(words.length);
+    readOn(kept);
+    await waitFor(() => kept.size > words.length, "the whole page of the other phone");
+  });
+
       body: JSON.stringify({ digits: phone.digits() }),
     });
     // The four digits are in this answer and in no other.

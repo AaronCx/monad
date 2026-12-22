@@ -496,6 +496,65 @@ describe("a reply to a request whose proof fits", () => {
       listeners.push(req.socket.listenerCount("close"));
       if (how === "unanswered") {
         // Asked once more when it is gone, it says so at once.
+  test("is out only when the phone took it, and the next request on its connection can come at once then", async () => {
+    let arrived = 0;
+    let told = 0;
+    let silent = false;
+    const { port } = await listen((req, res) => {
+      if (silent) {
+        // Bun does not always say it. Then the end comes later than the moment in which the connection took the rest.
+        const on = res.on.bind(res);
+        res.on = ((event: string, listener: () => void) => (event === "drain" ? res : on(event, listener))) as typeof res.on;
+      }
+      const reply = new Reply(req, res, prove(phone, door, req));
+      arrived += 1;
+      reply.onSent(() => {
+        told += 1;
+      });
+      reply.json(200, "x".repeat(req.url === "/app/v1/large" ? 16 * MIB : 1));
+    });
+    const [slow, quick] = [await Wire.open(port), await Wire.open(port)];
+    const ask = async (wire: Wire, target: string) => {
+      const made = phone.request("GET", target);
+      await wire.send(headOf(made, 0));
+      return async () => opened(made, await wire.answer(), door.id).json.length;
+    };
+    for (let round = 0; round < 6; round += 1) {
+      silent = round % 2 === 1;
+      arrived = 0;
+      told = 0;
+      slow.socket.pause();
+      const large = await ask(slow, "/app/v1/large");
+      await until(() => arrived === 1);
+      for (let time = 1; time <= 3; time += 1) {
+        expect(await (await ask(quick, "/app/v1/small"))()).toBe(1);
+        await until(() => told >= time);
+      }
+      expect(told).toBe(3);
+      slow.socket.resume();
+      expect(await large()).toBe(16 * MIB);
+      expect(await (await ask(slow, "/app/v1/small"))()).toBe(1);
+      await until(() => told === 5);
+    }
+  }, 60_000);
+
+  test("does not wait for ever for a phone that takes nothing of it", async () => {
+    let closed = false;
+    const { port } = await listen((req, res) => {
+      req.socket.once("close", () => {
+        closed = true;
+      });
+      new Reply(req, res, prove(phone, door, req, { stalledMs: 100 })).json(200, "x".repeat(16 * MIB));
+    });
+    const wire = await Wire.open(port);
+    wire.socket.pause();
+    await wire.send(headOf(phone.request("GET", "/app/v1/large"), 0));
+    await until(() => closed);
+    wire.socket.resume();
+    await wire.closed();
+    expect(wire.received.length).toBeLessThan(16 * MIB);
+  }, 60_000);
+
         reply.onSent(() => reply.onSent(() => told.push(req.url as string)));
         arrived += 1;
         return;
