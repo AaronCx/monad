@@ -1111,6 +1111,31 @@ private func state(_ place: Place, _ phone: Phone) -> PairingFlow.State {
         }
     }
 
+    /// It would look like the answer to that question. Also when the keys for the other code are still being made.
+    @Test(arguments: [Place.confirming, .asksAgain], [false, true]) fileprivate func noFingerUnderTheQuestionAboutAnother(_ place: Place, _ isEarly: Bool) throws {
+        for isYes in [false, true] {
+            var phone = try Phone.at(place)
+            let (first, other) = (try #require(phone.item), try link(&phone.dice))
+            phone.paired = [try #require(ProofLink(other)).machineId: "Studio"]
+            phone.isByHand = isEarly
+            phone.send(.read(other))
+            phone.answer(.confirmed(nonce: phone.dice.text(32)))
+            phone.finish()
+            phone.isByHand = false
+            #expect(phone.flow.state == .replace(name: "Studio") && phone.news() == ["keys"] && phone.open == nil)
+            phone.send(.mayReplace(isYes))
+            if isYes {
+                #expect(phone.flow.state == .asking && !phone.flow.isHeld && phone.item?.text == other && phone.news() == ["mark", "item", "ask pair"])
+            } else {
+                // The number can be too old by now, and the person says when.
+                #expect(phone.flow.state == .confirming(isLate: false) && phone.flow.isHeld && phone.flow.trouble == .notConfirmed && phone.news() == [])
+                phone.send(.tryAgain)
+                try phone.goOn(from: .confirming)
+                #expect(phone.flow.state == .approving && phone.item == first && phone.news() == ["ask token", "finger"])
+            }
+        }
+    }
+
     /// Without the mark the new one is not begun either.
     @Test func whenTheMarkCannotBeWrittenNothingNewIsBegun() throws {
         var phone = try Phone.at(.comparing)
@@ -1364,6 +1389,7 @@ private struct Watch {
             expect(asked.approvalWentOut || fitted == asked.text, "an approval before the four fitted")
             expect(!isOver(asked, now) || asked.approvalWentOut, "an approval for a code that is over")
             expect(number == nonce, "a number that came too early")
+            if case .replace = state { expect(false, "a finger under the question about another code") }
         case .writeItem(let next, _):
             if let item, item.text == next.text {
                 expect(next.keys == item.keys && next.readAt == item.readAt, "other keys")

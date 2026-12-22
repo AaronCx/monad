@@ -90,6 +90,7 @@ public enum PairingTrouble: Hashable, Sendable {
     case unreadable
     /// Any other signed refusal, by its code. That is not for the screen: whoever changed a link can sign any text.
     case fault(code: String)
+    /// Also when the finger was not asked for, because of another code.
     case notConfirmed
     /// It could not be written, so the step was not taken.
     case keychain
@@ -573,6 +574,11 @@ public struct PairingFlow: Sendable {
             if current == .revealing { return show(item) }
             guard case .confirmed(let nonce) = answer else { return pause(isLate ? 10 : 2, nil) }
             guard ProofForm.isBytes(nonce, 32) else { return hold(.ask, .unreadable) }
+            // Another code was read, and there can be a question about it. A finger for this one would look like the answer to that.
+            guard candidate == nil else {
+                current = .confirming(isLate: isLate)
+                return hold(.ask, .notConfirmed)
+            }
             (current, trouble) = (.approving, nil)
             return [.approve(item, nonce: nonce, number: wait(for: .finger(nonce: nonce)))]
         case .refused(let code): return refuse(code, to: question, seconds)
