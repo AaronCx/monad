@@ -15,14 +15,14 @@ import Testing
         #expect(pairing.phoneName == "Kims Duo")
         await pairing.take("https://example.com")
         #expect(pairing.step == .scan && pairing.problem != nil)
-        await pairing.take(studio.openPairing() + "\n")
+        await pairing.take(studio.openTokenPairing() + "\n")
         guard case .digits(let digits) = pairing.step else { Issue.record("\(pairing.step)"); return }
         #expect(pairing.problem == nil)
         // Too early: nothing is typed yet.
         await pairing.typed()
         #expect(pairing.problem?.contains("has not got them yet") == true)
-        #expect(await studio.type(digits: "000000") == (digits == "000000"))
-        #expect(await studio.type(digits: digits))
+        #expect(await studio.type(tokenDigits: "000000") == (digits == "000000"))
+        #expect(await studio.type(tokenDigits: digits))
         await pairing.typed()
         #expect(pairing.step == .done(machine: "Studio"))
         try await eventually("its sessions") { app.sessions.map(\.summary.title) == ["Old work"] }
@@ -37,7 +37,7 @@ import Testing
 
     @Test func someoneElseWasFaster() async throws {
         let studio = FakeMachine(name: "Studio")
-        let code = await studio.openPairing()
+        let code = await studio.openTokenPairing()
         let first = PairingModel(AppModel(environment([studio])))
         let second = PairingModel(AppModel(environment([studio])))
         await first.take(code)
@@ -62,14 +62,14 @@ import Testing
         #expect(app.machines.isEmpty)
         // While it does not answer, the computer is not even asked.
         let pairing = PairingModel(app)
-        await pairing.take(machines[2].openPairing())
+        await pairing.take(machines[2].openTokenPairing())
         #expect(pairing.step == .scan && pairing.problem?.contains("Keychain") == true)
         #expect(await machines[2].requests.isEmpty)
         secrets.set(isLocked: false)
         let again = PairingModel(app)
-        await again.take(machines[2].openPairing())
+        await again.take(machines[2].openTokenPairing())
         guard case .digits(let digits) = again.step else { Issue.record("\(again.step)"); return }
-        #expect(await machines[2].type(digits: digits))
+        #expect(await machines[2].type(tokenDigits: digits))
         await again.typed()
         #expect(again.step == .done(machine: "Attic"))
         await app.load()
@@ -87,7 +87,7 @@ import Testing
     @Test func aCodeThatIsNoGoodIsAskedOnce() async throws {
         let studio = FakeMachine(name: "Studio")
         // Another one was made since.
-        let (code, good) = (await studio.openPairing(), await studio.openPairing())
+        let (code, good) = (await studio.openTokenPairing(), await studio.openTokenPairing())
         let pairing = PairingModel(AppModel(environment([studio])))
         for _ in 0..<12 { await pairing.take(code) }
         #expect(await studio.requests.count == 1)

@@ -28,7 +28,7 @@ private actor LostPairingReply: Transport {
 @MainActor @Suite struct PairingRecoveryTests {
     private func confirm(_ pairing: PairingModel, on machine: FakeMachine) async throws {
         guard case .digits(let digits) = pairing.step else { Issue.record("Expected a pairing code"); return }
-        let accepted = await machine.type(digits: digits)
+        let accepted = await machine.type(tokenDigits: digits)
         try #require(accepted)
     }
 
@@ -39,7 +39,7 @@ private actor LostPairingReply: Transport {
         phone.transport = { transport }
         let app = AppModel(phone)
         let pairing = PairingModel(app)
-        let code = await studio.openPairing()
+        let code = await studio.openTokenPairing()
         await pairing.take(code)
         #expect(pairing.step == .asking && !pairing.isBusy && pairing.problem != nil)
         await pairing.take(code)
@@ -58,7 +58,7 @@ private actor LostPairingReply: Transport {
         let secrets = FakeSecrets()
         let app = AppModel(environment([studio], secrets: secrets))
         let pairing = PairingModel(app)
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         try await confirm(pairing, on: studio)
         secrets.set(isLocked: true)
         await pairing.typed()
@@ -78,7 +78,7 @@ private actor LostPairingReply: Transport {
         let secrets = FakeSecrets()
         let app = AppModel(environment([studio], secrets: secrets))
         let pairing = PairingModel(app)
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         try await confirm(pairing, on: studio)
         secrets.set(isLocked: true)
         await pairing.typed()
@@ -102,7 +102,7 @@ private actor LostPairingReply: Transport {
         } else { await studio.set(isReachable: false) }
         let app = AppModel(phone)
         let pairing = PairingModel(app)
-        let code = await studio.openPairing()
+        let code = await studio.openTokenPairing()
         await pairing.take(code)
         #expect(pairing.step == .asking && pairing.problem != nil)
         pairing.again()
@@ -120,7 +120,7 @@ private actor LostPairingReply: Transport {
     @Test func startingOverFromTheDigitsNeedsANewCode() async throws {
         let studio = FakeMachine(name: "Studio")
         let pairing = PairingModel(AppModel(environment([studio])))
-        let code = await studio.openPairing()
+        let code = await studio.openTokenPairing()
         await pairing.take(code)
         guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
         pairing.again()
@@ -133,7 +133,7 @@ private actor LostPairingReply: Transport {
         #expect(pairing.problem != Self.newCode)
         await pairing.take(code)
         #expect(pairing.problem == Self.newCode)
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         #expect(pairing.problem == nil)
         guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
     }
@@ -145,7 +145,7 @@ private actor LostPairingReply: Transport {
         var phone = environment([studio])
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
-        let code = await studio.openPairing()
+        let code = await studio.openTokenPairing()
         await between.next("POST /pair", .says(400, Between.refusal("invalid_request")))
         for _ in 0..<12 { await pairing.take(code) }
         #expect(await between.count("POST /pair") == 1)
@@ -162,7 +162,7 @@ private actor LostPairingReply: Transport {
         phone.transport = { between }
         let app = AppModel(phone)
         let pairing = PairingModel(app)
-        let code = await studio.openPairing()
+        let code = await studio.openTokenPairing()
         await between.next(request, .says(refusal.status, Between.refusal(refusal.code)))
         let words = Words.of(.refused(status: refusal.status, code: refusal.code, message: ""), "studio.example.ts.net")
         for _ in 0..<12 { await pairing.take(code) }
@@ -193,7 +193,7 @@ private actor LostPairingReply: Transport {
         var phone = environment([studio])
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
-        let code = await studio.openPairing()
+        let code = await studio.openTokenPairing()
         await between.next(atTheDigits ? "POST /pair/token" : "POST /pair", .says(404, Between.refusal("not_found")))
         await pairing.take(code)
         if atTheDigits {
@@ -204,7 +204,7 @@ private actor LostPairingReply: Transport {
         #expect(pairing.problem == "This code is not good any more. Make a new one on the computer.")
         await pairing.take(code)
         #expect(await between.count("POST /pair") == 1)
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
     }
 
@@ -216,11 +216,11 @@ private actor LostPairingReply: Transport {
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
         await between.next("POST /pair", .says(502, Between.html))
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         #expect(pairing.step == .asking)
         #expect(pairing.problem == "studio.example.ts.net is not waiting for a phone now. Run \"monad device pair\" there again.")
         pairing.again()
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
         #expect(pairing.problem == nil)
     }
@@ -229,14 +229,14 @@ private actor LostPairingReply: Transport {
         let studio = FakeMachine(name: "Studio")
         let app = AppModel(environment([studio]))
         let pairing = PairingModel(app)
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         try await confirm(pairing, on: studio)
         await studio.hold("/machine")
         let first = Task { await pairing.typed() }
         try await eventually("the name request") { await studio.isHolding }
         await pairing.typed()
         pairing.again()
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         await studio.letGo()
         await first.value
         #expect(try app.savedComputer(studio.id) == nil)
@@ -251,7 +251,7 @@ private actor LostPairingReply: Transport {
         let studio = FakeMachine(name: "Studio")
         let app = AppModel(environment([studio]))
         let pairing = PairingModel(app)
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         try await confirm(pairing, on: studio)
         await studio.hold("/pair/token")
         let request = Task { await pairing.typed() }
@@ -268,7 +268,7 @@ private actor LostPairingReply: Transport {
         let studio = FakeMachine(name: "Studio")
         let app = AppModel(environment([studio]))
         let pairing = PairingModel(app)
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         try await confirm(pairing, on: studio)
         await studio.hold("/pair/token")
         let request = Task { await pairing.typed() }
@@ -287,7 +287,7 @@ private actor LostPairingReply: Transport {
         let key = SoftwareKey()
         try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
         let pairing = PairingModel(app)
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         #expect(pairing.step == .replace(machine: "Studio"))
         await pairing.request()
         #expect(await studio.requests.isEmpty)

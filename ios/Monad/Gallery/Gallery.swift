@@ -44,7 +44,7 @@ enum Gallery {
         let new = Demo()
         await new.app.load()
         let pairing = PairingModel(new.app)
-        await pairing.take(new.studio.openPairing())
+        await pairing.take(new.studio.openTokenPairing())
         let idea = NewSessionModel(app, machine: app.machines.first)
         idea.text = "The map flickers when I zoom out quickly. Find out why, and fix it."
         return [

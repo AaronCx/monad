@@ -264,7 +264,7 @@ import Testing
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
         await between.next("POST /pair", .says(404, Between.html))
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         #expect(pairing.step == .asking && pairing.problem == "studio.example.ts.net said no.")
         await pairing.request()
         guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
@@ -376,7 +376,7 @@ import Testing
         phone.transport = { between }
         let pairing = PairingModel(AppModel(phone))
         await between.next("POST /pair", .says(410, Between.refusal("not_found")))
-        await pairing.take(studio.openPairing())
+        await pairing.take(studio.openTokenPairing())
         #expect(pairing.step == .scan && pairing.problem == "This code is not good any more. Make a new one on the computer.")
     }
 }

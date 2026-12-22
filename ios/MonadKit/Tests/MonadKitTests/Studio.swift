@@ -210,7 +210,10 @@ struct Made {
     var hasItsBody = true
     var key: SoftwareRequestKey
 
-    func request(to known: KnownComputer) throws -> URLRequest {
+    func request(to known: KnownComputer) throws -> URLRequest { try sealed(to: known).request }
+
+    /// With what opens its answer.
+    func sealed(to known: KnownComputer) throws -> (request: URLRequest, seal: SealedRequest) {
         let fields = RequestFields(
             method: method, target: target, address: known.address, machineId: known.machineId, deviceId: sender, door: door, time: String(now), number: number)
         let sealed = try #require(SealedRequest(fields, body: Data(body.utf8), to: known, oneOff: .init()))
@@ -227,6 +230,6 @@ struct Made {
         ]
         if let approval { (values[.approvalNonce], values[.approvalSignature]) = (approval.nonce, approval.signature) }
         for (header, value) in values { request.setValue(value, forHTTPHeaderField: header.rawValue) }
-        return request
+        return (request, sealed)
     }
 }

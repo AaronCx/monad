@@ -3,7 +3,11 @@ import CryptoKit
 import Foundation
 
 /// A computer that is not there: it answers the routes of the app API as monadd does, with made-up sessions, and checks
-/// tokens, numbers and signatures like it. For tests, for pictures, and for looking at the app without a computer.
+/// proofs, numbers and signatures like it. For tests, for pictures, and for looking at the app without a computer.
+///
+/// A phone with a token is answered as before decision record 0014 had "Proof on both sides". A request with a proof goes through a
+/// `FakeDoor`, in the order of that record, and its answers and streams are sealed and signed. Not as in monadd: any device may use any
+/// number, a number of `challenge` has no time, nobody counts a phone's streams, and questions and sessions outlive another door.
 public actor FakeMachine: Transport {
     /// What an agent does when it gets a message.
     public enum Step: Sendable {
@@ -29,6 +33,88 @@ public actor FakeMachine: Transport {
         let queuedAt: String
     }
 
+    /// A phone that was paired.
+    private struct Device {
+        let name: String
+        /// Of the approval key.
+        let key: Data
+        /// It has one or the other.
+        var token: String?
+        var requestKey: String?
+        /// The pairing that made it. Its id stands for the device when the phone asks for the end of the pairing again.
+        var pairingId: String?
+        var login = FakeMachine.login
+        /// The row stays, so that the phone hears of it.
+        var isRevoked = false
+    }
+
+    /// `monad device pair`, for as long as the computer knows of it.
+    private struct Pairing {
+        let id = UUID().uuidString.lowercased()
+        let secret = ProofForm.random(32)
+        /// The phone that takes it gets this one each time that it asks.
+        let random = ProofForm.random(32)
+        let openedAt: Int64
+        var phone: FakeDoor.Taken?
+        var name = ""
+        var login = ""
+        var reveal: String?
+        var wrongEntries = 0
+        var isTyped = false
+        /// When it failed or was cancelled.
+        var failedAt: Int64?
+
+        var end: Int64 { failedAt ?? openedAt + 300_000 }
+        func refusal(at now: Int64) -> String? { failedAt != nil ? "pairing_failed" : now >= end ? "pairing_expired" : nil }
+    }
+
+    /// What the computer says to the six digits.
+    public enum Entry: Hashable, Sendable {
+        /// They fit, and it shows these four.
+        case done(String)
+        /// By monadd's code. Only "wrong_digits" was one of the three tries.
+        case refused(String)
+    }
+
+    /// One phone that listens.
+    private struct Listener {
+        let device: String
+        /// Nil for the stream of the computer.
+        let session: String?
+        let out: AsyncThrowingStream<Data, any Error>.Continuation
+        /// Nil for a phone with a token.
+        var sealer: StreamSealer?
+    }
+
+    /// An event as a stream has it.
+    private struct Frame {
+        let name: String
+        let text: String
+    }
+
+    /// Something that a test wants for one request of this kind.
+    private struct Plan {
+        let route: String
+        /// Nil for one that comes twice.
+        let refusal: (status: Int, code: String, ran: Bool)?
+    }
+
+    /// A request as the routes see it: its sender is known, and its body out of the seal.
+    private struct Asking {
+        let method: String
+        let target: String
+        /// Behind "/app/v1".
+        let path: [String]
+        let query: [String: String]
+        let data: Data
+        /// The id of a device, or of the pairing.
+        let sender: String
+        let approval: Approval?
+        var isProven = false
+
+        var body: JSONValue { (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null }
+    }
+
     public nonisolated let id: String
     public nonisolated let name: String
     public nonisolated let address: String
@@ -44,17 +130,31 @@ public actor FakeMachine: Transport {
     private var heldQueues: Set<String> = []
     private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
+    /// What each start made, by the id of its first message.
+    private var starts: [String: (body: Data, session: String)] = [:]
     private var seq: Int64 = 0
     private var clock: Int64 = 0
     private var mixed: FakeMixed?
 
-    private var devices: [String: (token: String, key: Data, name: String)] = [:]
-    /// Numbers that nobody used yet, and the question that one came with, or "".
+    private var devices: [String: Device] = [:]
+    /// Numbers that nobody used yet, and what each is for: a question's key, the id of a pairing, or "" for anything else.
     private var nonces: [String: String] = [:]
-    private var pairing: (id: String, secret: Data, key: Data?, isConfirmed: Bool)?
+    /// What the answer to a question was answered, by its number: the same one again gets the same.
+    private var replies: [String: (asking: Asking, said: (Int, JSONValue))] = [:]
+    private var tokenPairing: (id: String, secret: Data, key: Data?, isConfirmed: Bool)?
+    private var pairing: Pairing?
 
-    private var watchers: [UUID: AsyncThrowingStream<Data, any Error>.Continuation] = [:]
-    private var readers: [UUID: (session: String, out: AsyncThrowingStream<Data, any Error>.Continuation)] = [:]
+    /// Who may come in with a proof.
+    private(set) var door: FakeDoor
+    /// The computer's clock less the phone's, in milliseconds.
+    private var clockOffset: Int64 = 0
+    /// Who is logged in to Tailscale on the phone.
+    private var login = FakeMachine.login
+    public static let login = "owner@example.com"
+    private var plans: [Plan] = []
+    private var withheld: String?
+
+    private var listeners: [UUID: Listener] = [:]
     /// The streams were told that these are archived. What one of them does later is not told there.
     private var gone: Set<String> = []
 
@@ -79,6 +179,7 @@ public actor FakeMachine: Transport {
         self.script = script
         mixed = mixedDemo ? FakeMixed() : nil
         address = "https://\(host ?? name.lowercased()).example.ts.net:7332"
+        door = FakeDoor(ProofComputer(), address: address, machineId: id)
     }
 
     // MARK: What a test or a picture does with it
@@ -89,10 +190,55 @@ public actor FakeMachine: Transport {
     }
 
     /// Ends every stream, as when the network goes away for a moment.
-    public func hangUp() {
-        for out in watchers.values { out.finish(throwing: URLError(.networkConnectionLost)) }
-        for reader in readers.values { reader.out.finish(throwing: URLError(.networkConnectionLost)) }
-        (watchers, readers) = ([:], [:])
+    public func hangUp() { hangUp { _ in true } }
+
+    private func hangUp(_ isOver: (Listener) -> Bool) {
+        for (key, listener) in listeners where isOver(listener) {
+            listener.out.finish(throwing: URLError(.networkConnectionLost))
+            listeners[key] = nil
+        }
+    }
+
+    /// The same, in the middle of an event.
+    public func cut() {
+        for key in listeners.keys {
+            guard let bytes = bytes(Self.signOfLife, for: key) else { continue }
+            listeners[key]?.out.yield(bytes.prefix(bytes.count / 2))
+        }
+        hangUp()
+    }
+
+    /// monadd is started again. Its door has another id, and with the old one went the numbers, the streams and an open pairing.
+    public func openDoor() {
+        door.openAnew()
+        (nonces, replies, pairing) = ([:], [:], nil)
+        hangUp()
+    }
+
+    /// The computer's clock less the phone's. More than a minute is too much.
+    public func set(clockOffset: Duration) {
+        self.clockOffset = clockOffset.components.seconds * 1000 + clockOffset.components.attoseconds / 1_000_000_000_000_000
+    }
+
+    /// Somebody else is logged in to Tailscale on the phone than `FakeMachine.login`, or the same one again.
+    public func set(login: String) { self.login = login }
+
+    /// What the computer itself says to the next requests of this kind that come in with a proof, "POST /sessions/*/prompt" for instance,
+    /// where a star is any one part of the path. They do nothing then, unless they `ran` all the same. Of several plans for a kind each
+    /// is for one request, in their order.
+    public func refuse(_ route: String, _ status: Int, _ code: String, times: Int = 1, ran: Bool = false) {
+        plans += Array(repeating: Plan(route: route, refusal: (status, code, ran)), count: times)
+    }
+
+    /// Somebody in between passes the next request of this kind on twice, and the phone gets the second answer.
+    public func sayTwice(_ route: String) { plans.append(Plan(route: route, refusal: nil)) }
+
+    /// The computer says no event of this name any more, until it is another one or nil.
+    public func withhold(_ event: String?) { withheld = event }
+
+    private static func isOne(_ request: String, of route: String) -> Bool {
+        let (parts, kind) = (request.split(separator: "/"), route.split(separator: "/"))
+        return parts.count == kind.count && zip(parts, kind).allSatisfy { $0 == $1 || $1 == "*" }
     }
 
     public func set(projects: [Project], usage: JSONValue? = nil, limits: JSONValue? = nil) {
@@ -108,9 +254,7 @@ public actor FakeMachine: Transport {
     private var held: (path: String, go: [CheckedContinuation<Void, Never>])?
 
     /// News as a newer computer could write them.
-    public func say(_ name: String, _ fields: JSONValue) {
-        for out in watchers.values { out.yield(frame(name, fields)) }
-    }
+    public func say(_ name: String, _ fields: JSONValue) { tell(frame(name, fields)) }
 
     /// Answers to this path are made and then kept back, as on a slow line.
     public func hold(_ path: String) { held = (path, []) }
@@ -126,22 +270,57 @@ public actor FakeMachine: Transport {
         guard let index = questions.firstIndex(where: { $0.key == key }) else { return }
         questions[index].card = String(decoding: (try? JSONEncoder().encode(card)) ?? Data(), as: UTF8.self)
         questions[index].nonce = nonce(for: key)
-        for out in watchers.values { out.yield(frame("question", value(questions[index]))) }
+        tell(frame("question", value(questions[index])))
     }
 
-    /// `monad device pair`.
+    /// `monad device pair`: the code that it shows. Whatever pairing there was before is forgotten.
     public func openPairing() -> String {
+        let opened = Pairing(openedAt: now)
+        pairing = opened
+        guard let link = door.computer.link(address: address, pairingId: opened.id, secret: opened.secret, machineId: id) else {
+            preconditionFailure("this computer has no address for a link")
+        }
+        return link
+    }
+
+    /// What the person types on the computer. When they are the six digits of the phone, it shows four for the phone.
+    public func type(digits: String) -> Entry {
+        guard var open = pairing else { return .refused("unknown_pairing") }
+        guard let phone = open.phone else { return .refused("no_phone_yet") }
+        guard !open.isTyped, open.refusal(at: now) == nil else { return .refused("not_waiting") }
+        // Nobody can check them before it came, so that is none of the tries.
+        guard let reveal = open.reveal else { return .refused("phone_not_ready") }
+        let parts = PairingParts(
+            secret: open.secret, approvalKey: phone.approvalKey, requestKey: phone.requestKey, signKey: door.computer.signKey,
+            agreeKey: door.computer.agreeKey, reveal: reveal, random: open.random)
+        defer { pairing = open }
+        guard digits == parts.digits, let done = parts.doneDigits else {
+            open.wrongEntries += 1
+            if open.wrongEntries == 3 { open.failedAt = now }
+            return .refused("wrong_digits")
+        }
+        open.isTyped = true
+        return .done(done)
+    }
+
+    /// Ctrl-C there.
+    public func cancelPairing() {
+        if let open = pairing, open.refusal(at: now) == nil, device(madeBy: open.id) == nil { pairing?.failedAt = now }
+    }
+
+    /// The code of a monadd that gives out tokens.
+    public func openTokenPairing() -> String {
         let secret = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
         let id = UUID().uuidString.lowercased()
-        pairing = (id, secret, nil, false)
+        tokenPairing = (id, secret, nil, false)
         let place = address.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(["-", ".", "_"])) ?? ""
         return "monad-pair://v1?u=\(place)&p=\(id)&s=\(Base64URL.encode(secret))&m=\(self.id)"
     }
 
-    /// What the person types on the computer. False when they are not the digits of the phone that asked.
-    public func type(digits: String) -> Bool {
-        guard let now = pairing, let key = now.key, digits == PairingLink.digits(secret: now.secret, publicKey: key) else { return false }
-        pairing?.isConfirmed = true
+    /// What the person types there. False when they are not the digits of the phone that asked.
+    public func type(tokenDigits digits: String) -> Bool {
+        guard let now = tokenPairing, let key = now.key, digits == PairingLink.digits(secret: now.secret, publicKey: key) else { return false }
+        tokenPairing?.isConfirmed = true
         return true
     }
 
@@ -149,14 +328,19 @@ public actor FakeMachine: Transport {
     public func device(named name: String, key: any DeviceKey) -> Credentials {
         let device = UUID().uuidString.lowercased()
         let token = "mnd_\(device)_" + Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
-        devices[device] = (token, key.publicKey, name)
+        devices[device] = Device(name: name, key: key.publicKey, token: token)
         return Credentials(machineId: id, address: address, deviceId: device, token: token)
     }
 
     public func revokeAll() {
-        for device in devices.keys { mixed?.revoke(device) }
-        devices = [:]
+        for device in devices.keys { revoke(device) }
         hangUp()
+    }
+
+    /// A phone with a token is told nothing but that it is not known.
+    private func revoke(_ device: String) {
+        mixed?.revoke(device)
+        if devices[device]?.token == nil { devices[device]?.isRevoked = true } else { devices[device] = nil }
     }
 
     /// A session with a past.
@@ -236,7 +420,7 @@ public actor FakeMachine: Transport {
         talks[session]?.summary.state = .waiting
         talks[session]?.summary.openQuestions = 1
         announce(session)
-        for out in watchers.values { out.yield(frame("question", value(question))) }
+        tell(frame("question", value(question)))
     }
 
     public func log(of session: String) -> [LogEvent] { talks[session]?.log ?? [] }
@@ -261,71 +445,128 @@ public actor FakeMachine: Transport {
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if !isReachable { throw URLError(.cannotConnectToHost) }
-        let path = request.url!.path(percentEncoded: true).dropFirst("/app/v1/".count).split(separator: "/").map { $0.removingPercentEncoding ?? "" }
-        let (status, body) = answer(request, at: path)
-        let data = try JSONEncoder().encode(body)
-        if status == 200, request.httpMethod == "POST", path.count == 3, path[0] == "mixed", path[2] == "preview",
-            let confirmation = body["confirmation"]?.string
-        {
-            mixed?.seal(confirmation, in: path[1], response: data)
-        }
+        let name = note(request)
+        let answer = Self.hasProof(request) ? come(request, name) : withToken(request)
         if let held, request.url?.path().hasSuffix(held.path) == true { await withCheckedContinuation { self.held?.go.append($0) } }
-        return (data, head(request, status, "application/json"))
+        return answer
     }
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         if !isReachable { throw URLError(.cannotConnectToHost) }
-        let path = request.url!.path().dropFirst("/app/v1/".count).split(separator: "/").map(String.init)
-        requests.append("\(request.httpMethod ?? "") /\(path.joined(separator: "/"))")
-        guard device(of: request) != nil else {
-            let body = try JSONEncoder().encode(Self.refusal("unauthorized", "This device is not paired with this computer."))
-            return (head(request, 401, "application/json"), AsyncThrowingStream { $0.yield(body); $0.finish() })
+        let name = note(request)
+        var opened: AsyncThrowingStream<Data, any Error>?
+        let (data, head) = Self.hasProof(request) ? come(request, name, &opened) : withToken(request, &opened)
+        return (head, opened ?? AsyncThrowingStream { $0.yield(data); $0.finish() })
+    }
+
+    private func come(_ request: URLRequest, _ name: String) -> (Data, HTTPURLResponse) {
+        var none: AsyncThrowingStream<Data, any Error>?
+        return come(request, name, &none)
+    }
+
+    /// The whole answer to a request with a proof, or the headers of the stream that it asks for.
+    private func come(_ request: URLRequest, _ name: String, _ stream: inout AsyncThrowingStream<Data, any Error>?) -> (Data, HTTPURLResponse) {
+        let index = plans.firstIndex { Self.isOne(name, of: $0.route) }
+        if let index, plans[index].refusal == nil {
+            plans.remove(at: index)
+            _ = admit(request, &stream)
+            stream = nil
+            return admit(request, &stream)
         }
-        if path.first == "mixed" {
-            let body = try JSONEncoder().encode(Self.refusal("not_found", "There is nothing here."))
-            return (head(request, 404, "application/json"), AsyncThrowingStream { $0.yield(body); $0.finish() })
+        return admit(request, plan: index, &stream)
+    }
+
+    private func admit(_ request: URLRequest, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?) -> (Data, HTTPURLResponse) {
+        switch door.admit(request, now: now, sender) {
+        case .refused(let data, let head): return (data, head)
+        case .admitted(let asked, let body):
+            let asking = asking(asked, body)
+            if let refusal = plan.flatMap({ plans.remove(at: $0).refusal }) {
+                if refusal.ran { _ = answer(asking) }
+                return door.refuse(asked, refusal.status, refusal.code)
+            }
+            if isStream(asking) {
+                let (head, first, sealer) = door.stream(asked)
+                stream = listen(asking, first: first, sealer: sealer)
+                return (Data(), head)
+            }
+            let (status, said) = answer(asking)
+            return door.answer(asked, status: status, body: said)
         }
+    }
+
+    /// By its name in `requests`.
+    private func note(_ request: URLRequest) -> String {
+        requests.append("\(request.httpMethod ?? "GET") /\(Self.path(request.url?.path(percentEncoded: true) ?? "").joined(separator: "/"))")
+        return requests.last ?? ""
+    }
+
+    private static func path(_ path: String) -> [String] {
+        path.dropFirst("/app/v1/".count).split(separator: "/").map { $0.removingPercentEncoding ?? "" }
+    }
+
+    private func head(_ request: URLRequest, _ status: Int, _ type: String = "application/json") -> HTTPURLResponse {
+        HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type])!
+    }
+
+    // MARK: Streams
+
+    private func isStream(_ asking: Asking) -> Bool {
+        guard asking.method == "GET", devices[asking.sender] != nil else { return false }
+        return asking.path == ["stream"] || asking.path.last == "events" && asking.query["after"] != nil && talks[asking.path.dropFirst().first ?? ""] != nil
+    }
+
+    private func listen(_ asking: Asking, first: Data?, sealer: StreamSealer?) -> AsyncThrowingStream<Data, any Error> {
         let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
         let key = UUID()
         // As monadd does. Without a sign of life the phone takes a quiet stream for a dead one after 45 seconds, and opens it anew.
-        let alive = Task { [keepalive] in
-            while (try? await Task.sleep(for: keepalive)) != nil { out.yield(Data(": keepalive\n\n".utf8)) }
+        let alive = Task { [weak self, keepalive] in
+            while (try? await Task.sleep(for: keepalive)) != nil { await self?.emit(Self.signOfLife, to: key) }
         }
         out.onTermination = { _ in
             alive.cancel()
             Task { await self.left(key) }
         }
-        if path == ["stream"] {
-            if watchers.isEmpty { gone = [] }
-            watchers[key] = out
-            out.yield(frame("hello", ["machineId": .string(id)]))
-            for session in order where queued[session]?.isEmpty == false { out.yield(queueNews(session)) }
+        if let first { out.yield(first) }
+        let session = asking.path == ["stream"] ? nil : asking.path[1]
+        if session == nil, !listeners.values.contains(where: { $0.session == nil }) { gone = [] }
+        listeners[key] = Listener(device: asking.sender, session: session, out: out, sealer: sealer)
+        if let session {
+            let after = Int64(asking.query["after"] ?? "") ?? 0
+            for event in talks[session]?.log ?? [] where event.seq > after { emit(frame(event), to: key) }
         } else {
-            let session = path.count > 1 ? path[1] : ""
-            let after = Int64(query(request)["after"] ?? "") ?? 0
-            readers[key] = (session, out)
-            for event in talks[session]?.log ?? [] where event.seq > after { out.yield(frame(event)) }
+            emit(frame("hello", ["machineId": .string(id)]), to: key)
+            for session in order where queued[session]?.isEmpty == false { emit(queueNews(session), to: key) }
         }
-        return (head(request, 200, "text/event-stream"), stream)
+        return stream
     }
 
-    private func left(_ key: UUID) { (watchers[key], readers[key]) = (nil, nil) }
+    private func left(_ key: UUID) { listeners[key] = nil }
 
-    private func head(_ request: URLRequest, _ status: Int, _ type: String) -> HTTPURLResponse {
-        HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type])!
+    /// To everybody who listens to the computer.
+    private func tell(_ frame: Frame) {
+        for (key, listener) in listeners where listener.session == nil { emit(frame, to: key) }
     }
 
-    private func query(_ request: URLRequest) -> [String: String] {
-        let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        return Dictionary(items.map { ($0.name, $0.value ?? "") }) { $1 }
+    /// The only way into a stream. The seal counts, so an event is sealed and sent in one step: its count is its place.
+    private func emit(_ frame: Frame, to key: UUID) {
+        guard frame.name != withheld, let bytes = bytes(frame, for: key) else { return }
+        listeners[key]?.out.yield(bytes)
     }
 
-    private func frame(_ name: String, _ data: JSONValue, id: Int64? = nil) -> Data {
+    private func bytes(_ frame: Frame, for key: UUID) -> Data? {
+        let text = Data(frame.text.utf8)
+        return listeners[key]?.sealer == nil ? text : listeners[key]?.sealer?.seal(text)
+    }
+
+    private static let signOfLife = Frame(name: "", text: ": keepalive\n\n")
+
+    private func frame(_ name: String, _ data: JSONValue, id: Int64? = nil) -> Frame {
         let text = String(decoding: (try? JSONEncoder().encode(data)) ?? Data(), as: UTF8.self)
-        return Data("\(id.map { "id: \($0)\n" } ?? "")event: \(name)\ndata: \(text)\n\n".utf8)
+        return Frame(name: name, text: "\(id.map { "id: \($0)\n" } ?? "")event: \(name)\ndata: \(text)\n\n")
     }
 
-    private func frame(_ event: LogEvent) -> Data { frame("event", value(event), id: event.seq) }
+    private func frame(_ event: LogEvent) -> Frame { frame("event", value(event), id: event.seq) }
 
     private func value(_ body: some Encodable) -> JSONValue {
         (try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(body))) ?? .null
@@ -335,60 +576,156 @@ public actor FakeMachine: Transport {
 
     static func refusal(_ code: String, _ message: String) -> JSONValue { ["error": ["code": .string(code), "message": .string(message)]] }
 
+    private static let unknown = (401, refusal("unauthorized", "This device is not paired with this computer."))
+    private static let nothing = (404, refusal("not_found", "There is nothing here."))
+    private static let reused = (409, refusal("prompt_id_reused", "This message id was already used for another text."))
+    private static let gone = (410, refusal("question_gone", "This question does not wait for an answer any more."))
+    private static let invalid = (400, refusal("invalid_request", "The request is not valid."))
+
+    private static func hasProof(_ request: URLRequest) -> Bool { request.value(forHTTPHeaderField: ProofHeader.proof.rawValue) != nil }
+
+    /// The computer's clock.
+    private var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) + clockOffset }
+
+    /// The device that this pairing made, while it is paired.
+    private func device(madeBy pairing: String) -> Device? { devices.values.first { $0.pairingId == pairing && !$0.isRevoked } }
+
+    /// Who has this id, or nobody. A pairing without a device is known for one more minute than it is good, and one with a device until it
+    /// is over. The device answers for it as long as it is paired.
+    private func sender(_ id: String) -> FakeDoor.Sender? {
+        func sender(_ device: Device) -> FakeDoor.Sender {
+            FakeDoor.Sender(requestKey: device.requestKey, refusal: device.isRevoked ? "device_revoked" : nil, hasOtherLogin: device.login != login)
+        }
+        if let device = devices[id] { return device.requestKey == nil ? nil : sender(device) }
+        let made = device(madeBy: id).map(sender)
+        guard let open = pairing, open.id == id, open.phone?.isPaired == true ? made != nil && now < open.end : now < open.end + 60_000 else { return made }
+        var known = made ?? FakeDoor.Sender(
+            requestKey: open.phone?.requestKey, refusal: open.refusal(at: now), hasOtherLogin: open.phone != nil && open.login != login)
+        (known.secret, known.taken) = (open.secret, open.phone)
+        return known
+    }
+
+    private func withToken(_ request: URLRequest) -> (Data, HTTPURLResponse) {
+        var none: AsyncThrowingStream<Data, any Error>?
+        return withToken(request, &none)
+    }
+
+    private func withToken(_ request: URLRequest, _ stream: inout AsyncThrowingStream<Data, any Error>?) -> (Data, HTTPURLResponse) {
+        func whole(_ answer: (Int, Data)) -> (Data, HTTPURLResponse) { (answer.1, head(request, answer.0)) }
+        if Self.path(request.url?.path(percentEncoded: true) ?? "").first == "pair" {
+            return whole(encoded(pairWithToken(asking(request, by: tokenPairing?.id ?? ""))))
+        }
+        let asking = asking(request, by: device(of: request) ?? "")
+        guard !asking.sender.isEmpty else { return whole(encoded(Self.unknown)) }
+        guard isStream(asking) else { return whole(answer(asking)) }
+        stream = listen(asking, first: nil, sealer: nil)
+        return (Data(), head(request, 200, "text/event-stream"))
+    }
+
     private func device(of request: URLRequest) -> String? {
-        let token = request.value(forHTTPHeaderField: "Authorization")?.dropFirst("Bearer ".count)
-        return devices.first { $0.value.token == token.map(String.init) }?.key
+        guard let token = request.value(forHTTPHeaderField: "Authorization")?.dropFirst("Bearer ".count) else { return nil }
+        return devices.first { $0.value.token == String(token) }?.key
+    }
+
+    private func asking(_ request: URLRequest, by sender: String) -> Asking {
+        let parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
+        let target = (parts?.percentEncodedPath ?? "") + (parts?.percentEncodedQuery.map { "?\($0)" } ?? "")
+        let items = (parts?.queryItems ?? []).map { ($0.name, $0.value ?? "") }
+        let approval = request.value(forHTTPHeaderField: "Monad-Nonce").flatMap { nonce in
+            request.value(forHTTPHeaderField: "Monad-Signature").map { Approval(nonce: nonce, signature: $0) }
+        }
+        return Asking(
+            method: request.httpMethod ?? "GET", target: target, path: Self.path(parts?.percentEncodedPath ?? ""), query: Dictionary(items) { $1 },
+            data: request.httpBody ?? Data(), sender: sender, approval: approval)
+    }
+
+    private func asking(_ asked: FakeDoor.Asked, _ body: Data) -> Asking {
+        let request = asked.fields.request
+        let parts = request.target.split(separator: "?", maxSplits: 1)
+        let pairs = (parts.count == 2 ? parts[1] : "").split(separator: "&").map { pair in
+            let sides = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { $0.removingPercentEncoding ?? "" }
+            return (sides[0], sides.count == 2 ? sides[1] : "")
+        }
+        return Asking(
+            method: request.method, target: request.target, path: Self.path(String(parts[0])), query: Dictionary(pairs) { $1 }, data: body, sender: asked.id,
+            approval: asked.approval, isProven: true)
     }
 
     /// As monadd does it: the number first, which is used up by looking, and then the signature over what arrived. Nil when both
     /// are good. An answer takes a number that came with its question, and no other. That one signs nothing else.
-    private func refusal(of request: URLRequest, by subject: String, with key: Data, answering question: String = "") -> (Int, JSONValue)? {
-        let nonce = request.value(forHTTPHeaderField: "Monad-Nonce") ?? ""
-        let isFresh = nonces.removeValue(forKey: nonce) == question
-        if isSigned(request, by: subject, with: key, nonce) {
+    private func refusal(of asking: Asking, with key: String, for purpose: String = "") -> (Int, JSONValue)? {
+        let isFresh = nonces.removeValue(forKey: asking.approval?.nonce ?? "") == purpose
+        if isSigned(asking, with: key) {
             if isFresh { return nil }
-            if !question.isEmpty { return (401, Self.refusal("nonce_refused", "That took too long, or was sent before. Look at the question again and answer once more.")) }
+            // Before the proof only the answer to a question was told that.
+            if asking.isProven || !purpose.isEmpty {
+                return (401, Self.refusal("nonce_refused", "That took too long, or was sent before. Look at the question again and answer once more."))
+            }
         }
         return (401, Self.refusal("signature_invalid", "The request's signature is not valid."))
     }
 
-    private func isSigned(_ request: URLRequest, by subject: String, with key: Data, _ nonce: String) -> Bool {
-        guard let signature = request.value(forHTTPHeaderField: "Monad-Signature").flatMap(Base64URL.decode),
-            let parts = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
-        else { return false }
-        let target = parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?\($0)" } ?? "")
+    private func isSigned(_ asking: Asking, with key: String) -> Bool {
+        guard let approval = asking.approval else { return false }
         let fields = SignedRequestFields(
-            method: request.httpMethod ?? "", target: target, machineId: id, subjectId: subject, nonce: nonce, body: request.httpBody ?? Data())
-        guard let text = fields.text, let known = try? P256.Signing.PublicKey(x963Representation: key),
-            let proof = try? P256.Signing.ECDSASignature(rawRepresentation: signature)
-        else { return false }
-        return known.isValidSignature(proof, for: Data(text.utf8))
+            method: asking.method, target: asking.target, machineId: id, subjectId: asking.sender, nonce: approval.nonce, body: asking.data)
+        return ProofSignature.fits(approval.signature, of: fields.text, by: key)
     }
 
-    private func nonce(for question: String = "") -> String {
-        let nonce = Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
-        nonces[nonce] = question
+    private func nonce(for purpose: String = "") -> String {
+        let nonce = ProofForm.random(32)
+        nonces[nonce] = purpose
         return nonce
     }
 
     // MARK: Routes
 
-    private func answer(_ request: URLRequest, at path: [String]) -> (Int, JSONValue) {
-        let method = request.httpMethod ?? "GET"
-        requests.append("\(method) /\(path.joined(separator: "/"))")
-        let body = request.httpBody.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) } ?? .null
-        if path.first == "pair" { return pair(path, body, request) }
-        guard let device = device(of: request), let key = devices[device]?.key else {
-            return (401, Self.refusal("unauthorized", "This device is not paired with this computer."))
+    private func encoded(_ answer: (Int, JSONValue)) -> (Int, Data) { (answer.0, (try? JSONEncoder().encode(answer.1)) ?? Data()) }
+
+    /// These bytes and no others go out: a confirmation of a mixed turn has their hash.
+    private func answer(_ asking: Asking) -> (Int, Data) {
+        let said = route(asking)
+        let answer = encoded(said)
+        if answer.0 == 200, asking.method == "POST", asking.path.count == 3, asking.path[0] == "mixed", asking.path[2] == "preview",
+            let confirmation = said.1["confirmation"]?.string
+        {
+            mixed?.seal(confirmation, in: asking.path[1], response: answer.1)
         }
+        return answer
+    }
+
+    /// All that there are for a phone with a proof, each with the names that its query may have.
+    private static let routes: [String: Set<String>] = [
+        "POST /challenge": [], "GET /machine": [], "GET /stream": [], "GET /projects": [], "GET /permissions": [], "GET /limits": [], "POST /search": [],
+        "DELETE /device": [], "GET /usage": ["from", "to"], "GET /sessions": ["cursor", "limit", "archived"], "POST /sessions": [], "GET /sessions/*": [],
+        "PATCH /sessions/*": [], "GET /sessions/*/events": ["before", "after", "limit"], "GET /sessions/*/queue": ["signatures"],
+        "DELETE /sessions/*/queue/*": [], "POST /sessions/*/prompt": [], "POST /sessions/*/cancel": [], "POST /sessions/*/close": [],
+        "GET /sessions/*/options": [], "PUT /sessions/*/options": [], "POST /sessions/*/permissions/*": [], "GET /sessions/*/changes": [],
+        "GET /sessions/*/changes/*": ["version"], "GET /mixed": ["before"], "GET /mixed/destinations": [], "POST /mixed": [],
+        "GET /mixed/*": ["before", "after"], "POST /mixed/*/preview": [], "POST /mixed/*/confirm": [], "POST /mixed/*/cancel": [],
+    ]
+
+    private func route(_ asking: Asking) -> (Int, JSONValue) {
+        let (method, path, query, body, nothing) = (asking.method, asking.path, asking.query, asking.body, Self.nothing)
+        if asking.isProven, method == "POST", path == ["pair"] { return pair(body) }
+        // The id of a pairing may ask for its device and for nothing else, and that of a device for everything but that.
+        guard let key = devices[asking.sender].map({ Base64URL.encode($0.key) }) else {
+            return method == "POST" && path == ["pair", "token"] ? token(asking) : nothing
+        }
+        if path.first == "mixed", mixed == nil { return nothing }
+        if asking.isProven {
+            let name = "\(method) /\(path.joined(separator: "/"))"
+            guard let names = Self.routes.first(where: { Self.isOne(name, of: $0.key) })?.value else { return nothing }
+            guard names.isSuperset(of: query.keys) else { return Self.invalid }
+        }
+        let device = asking.sender
         func signed(answering question: String = "", _ then: () -> (Int, JSONValue)) -> (Int, JSONValue) {
-            refusal(of: request, by: device, with: key, answering: question) ?? then()
+            refusal(of: asking, with: key, for: question) ?? then()
         }
-        let nothing: (Int, JSONValue) = (404, Self.refusal("not_found", "There is nothing here."))
         if path.first == "mixed" {
             let route = Array(path.dropFirst())
             switch method {
-            case "GET": return mixed?.read(route, query: query(request), device: device) ?? nothing
+            case "GET": return mixed?.read(route, query: query, device: device) ?? nothing
             case "POST" where mixed != nil: return signed { mixed?.write(route, body: body, device: device) ?? nothing }
             default: return nothing
             }
@@ -411,25 +748,36 @@ public actor FakeMachine: Transport {
             return (200, ["questions": value(questions)])
         case ("GET", "usage", 1): return (200, usage)
         case ("GET", "limits", 1): return (200, limits)
-        case ("GET", "search", 1): return (200, ["hits": .array(search(query(request)["q"] ?? ""))])
+        case ("GET", "search", 1): return (200, ["hits": .array(search(query["q"] ?? ""))])
+        case ("POST", "search", 1) where asking.isProven:
+            // The words are not in the target, which is not sealed.
+            guard let fields = body.object, let words = fields["q"]?.string, Set(fields.keys).isSubset(of: ["q", "limit"]) else { return Self.invalid }
+            return (200, ["hits": .array(search(words))])
         case ("DELETE", "device", 1):
-            devices[device] = nil
-            mixed?.revoke(device)
+            revoke(device)
+            hangUp { $0.device == device && $0.sealer != nil }
             return (200, [:])
         case ("GET", "sessions", 1):
             let sorted = order.compactMap { talks[$0]?.summary }.filter { !$0.archived }.sorted { ($0.lastActiveAt, $0.id) > ($1.lastActiveAt, $1.id) }
-            let from = Int(query(request)["cursor"] ?? "") ?? 0
-            let limit = Int(query(request)["limit"] ?? "") ?? 50
+            let from = Int(query["cursor"] ?? "") ?? 0
+            let limit = Int(query["limit"] ?? "") ?? 50
             let next: JSONValue = from + limit < sorted.count ? .string(String(from + limit)) : .null
             return (200, ["sessions": value(Array(sorted.dropFirst(from).prefix(limit))), "next": next])
         case ("POST", "sessions", 1):
             return signed {
+                // A start that comes again gives the session that the first one made.
+                let first = body["prompt"]?["id"]?.string ?? ""
+                if let start = starts[first] {
+                    guard start.body == asking.data else { return Self.reused }
+                    return (200, value(talks[start.session]!.summary))
+                }
                 let project = projects.first { $0.id == body["projectId"]?.string }
                 let model = body["model"]?.string
                 let id = make(
                     title: nil, project: project?.name, backend: body["backend"]?.string ?? "", model: model, effort: body["effort"]?.string,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
-                start(NewPrompt(id: body["prompt"]?["id"]?.string ?? "", text: body["prompt"]?["text"]?.string ?? ""), in: id)
+                if !first.isEmpty { starts[first] = (asking.data, id) }
+                start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id)
                 return (200, value(talks[id]!.summary))
             }
         case (_, "sessions", 2...):
@@ -445,17 +793,16 @@ public actor FakeMachine: Transport {
                 announce(id)
                 return (200, value(talk.summary))
             case ("GET", "events", 3):
-                let before = Int64(query(request)["before"] ?? "") ?? .max
-                let limit = Int(query(request)["limit"] ?? "") ?? 300
+                let before = Int64(query["before"] ?? "") ?? .max
+                let limit = Int(query["limit"] ?? "") ?? 300
                 let known = talk.log.filter { $0.seq < before }
                 var from = max(0, known.count - limit)
                 while from > 0, known[from].kind != .prompt { from -= 1 }
                 return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": false])
             case ("GET", "queue", 3):
                 guard queueCapabilities.contains("prompt-v1") else { return nothing }
-                let fields = query(request)
-                let includeSignatures = queueCapabilities.contains("queue-signatures-v1") && fields == ["signatures": "true"]
-                guard fields.isEmpty || includeSignatures else { return (400, Self.refusal("invalid_request", "Unsupported queue query.")) }
+                let includeSignatures = queueCapabilities.contains("queue-signatures-v1") && query == ["signatures": "true"]
+                guard query.isEmpty || includeSignatures else { return (400, Self.refusal("invalid_request", "Unsupported queue query.")) }
                 let prompts = (queued[id] ?? []).map { waiting -> JSONValue in
                     var fields: [String: JSONValue] = [
                         "id": .string(waiting.prompt.id), "text": .string(waiting.prompt.text), "queuedAt": .string(waiting.queuedAt), "deviceId": .null,
@@ -466,7 +813,12 @@ public actor FakeMachine: Transport {
                 return (200, ["sessionId": .string(id), "held": .bool(heldQueues.contains(id)), "prompts": .array(prompts)])
             case ("POST", "prompt", 3):
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                if talk.summary.mode == .fix { return signed { submit(prompt, in: id, isSigned: true) } }
+                if talk.summary.mode == .fix {
+                    if asking.isProven, asking.approval == nil {
+                        return (401, Self.refusal("signature_required", "This request must be signed: the session changes files by itself."))
+                    }
+                    return signed { submit(prompt, in: id, isSigned: true) }
+                }
                 return submit(prompt, in: id, isSigned: false)
             case ("DELETE", "queue", 4):
                 guard talk.summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
@@ -476,8 +828,16 @@ public actor FakeMachine: Transport {
                 guard talk.summary.writable || talk.summary.state == .closed else {
                     return (403, Self.refusal("not_writable", "A phone can read this session but not write to it."))
                 }
-                cancel(id)
-                return (200, [:])
+                guard let fields = body.object else { return Self.invalid }
+                if let turn = fields["promptSeq"] {
+                    guard fields.count == 1, let turn = turn.integer, turn > 0 else { return Self.invalid }
+                    // Another turn than the one that runs, or none at all: nothing is stopped, and that is no error.
+                    if turns[id] != nil, turn == talk.log.last(where: { $0.kind == .prompt })?.seq { cancel(id) }
+                } else {
+                    guard fields.isEmpty else { return Self.invalid }
+                    cancel(id)
+                }
+                return (200, value(talks[id]!.summary))
             case ("POST", "close", 3):
                 // What waits never runs then.
                 for waiting in queued[id] ?? [] { promptReceipts[id]?[waiting.prompt.id]?.state = .withdrawn }
@@ -503,9 +863,15 @@ public actor FakeMachine: Transport {
                 let effort = model?["efforts"] == nil ? JSONValue.null : .string(now.effort ?? "high")
                 return (200, ["models": .array(models), "model": model?["id"] ?? .null, "effort": effort])
             case ("POST", "permissions", 4):
-                return signed(answering: path[3]) {
+                if asking.isProven {
+                    guard settled[path[3]] != nil || questions.contains(where: { $0.key == path[3] && $0.sessionId == id }) else { return Self.gone }
+                    if let last = replies[asking.approval?.nonce ?? ""], last.asking.target == asking.target, last.asking.data == asking.data,
+                        isSigned(asking, with: key)
+                    { return last.said }
+                }
+                let said = signed(answering: path[3]) {
                     guard let question = questions.first(where: { $0.key == path[3] && $0.sessionId == id }) else {
-                        guard let last = settled[path[3]] else { return (410, Self.refusal("question_gone", "This question does not wait for an answer any more.")) }
+                        guard let last = settled[path[3]] else { return Self.gone }
                         return (200, ["accepted": false, "by": last.device == device ? "this" : last.by.map(JSONValue.string) ?? .null])
                     }
                     guard talk.summary.writable else {
@@ -518,6 +884,9 @@ public actor FakeMachine: Transport {
                     settle(question.key, yes: choice.kind == .allowOnce, by: devices[device]?.name ?? "", device: device)
                     return (200, ["accepted": true, "by": "this"])
                 }
+                // A number that was refused is used up too, and has no answer of its own.
+                if asking.isProven, let nonce = asking.approval?.nonce, said.0 != 401 { replies[nonce] = (asking, said) }
+                return said
             case ("GET", "changes", 3): return (200, ["version": "1", "files": .array(changes(of: id).map { ["path": .string($0.path), "status": $0.old == nil ? "added" : "modified", "added": .integer(Int64(LineDiff($0, onCard: false).added)), "removed": .integer(Int64(LineDiff($0, onCard: false).removed))] })])
             case ("GET", "changes", 4):
                 let all = changes(of: id)
@@ -529,23 +898,57 @@ public actor FakeMachine: Transport {
         }
     }
 
-    private func pair(_ path: [String], _ body: JSONValue, _ request: URLRequest) -> (Int, JSONValue) {
-        guard let now = pairing, body["pairingId"]?.string == now.id else { return (403, Self.refusal("pairing_invalid", "This pairing code is not valid. Make a new one on the computer.")) }
-        if path.count == 1 {
+    /// The phone takes the code, or asks once more. Whoever comes with anything else was refused by the door.
+    private func pair(_ body: JSONValue) -> (Int, JSONValue) {
+        guard var open = pairing else { return Self.invalid }
+        if open.phone == nil {
+            func text(_ name: String) -> String { body[name]?.string ?? "" }
+            open.phone = FakeDoor.Taken(approvalKey: text("approvalKey"), requestKey: text("requestKey"), commit: text("commit"))
+            (open.name, open.login) = (DeviceName.clean(text("name")), login)
+            pairing = open
+        }
+        return (200, ["status": "requested", "random": .string(open.random)])
+    }
+
+    /// How the pairing stands, and with the approval key's yes the device. In the order of the contract.
+    private func token(_ asking: Asking) -> (Int, JSONValue) {
+        func paired(_ device: String) -> (Int, JSONValue) { (200, ["status": "paired", "deviceId": .string(device)]) }
+        guard let fields = asking.body.object, fields.count == 2, fields["pairingId"]?.string == asking.sender, let reveal = fields["reveal"]?.string,
+            ProofForm.isBytes(reveal, 32)
+        else { return Self.invalid }
+        if let made = devices.first(where: { $0.value.pairingId == asking.sender && !$0.value.isRevoked }) { return paired(made.key) }
+        guard let open = pairing, let phone = open.phone, PairingParts.commit(to: reveal) == phone.commit else { return Self.invalid }
+        pairing?.reveal = reveal
+        guard asking.approval != nil else {
+            return (200, open.isTyped ? ["status": "confirmed", "nonce": .string(nonce(for: open.id))] : ["status": "waiting"])
+        }
+        // There is no number before the six digits were typed.
+        if let refusal = refusal(of: asking, with: phone.approvalKey, for: open.id) { return refusal }
+        let device = UUID().uuidString.lowercased()
+        devices[device] = Device(
+            name: open.name, key: Base64URL.decode(phone.approvalKey) ?? Data(), requestKey: phone.requestKey, pairingId: open.id, login: open.login)
+        pairing?.phone?.isPaired = true
+        return paired(device)
+    }
+
+    private func pairWithToken(_ asking: Asking) -> (Int, JSONValue) {
+        let body = asking.body
+        guard let now = tokenPairing, body["pairingId"]?.string == now.id else { return (403, Self.refusal("pairing_invalid", "This pairing code is not valid. Make a new one on the computer.")) }
+        if asking.path.count == 1 {
             guard body["secret"]?.string == Base64URL.encode(now.secret), let key = body["publicKey"]?.string.flatMap(Base64URL.decode) else {
                 return (403, Self.refusal("pairing_invalid", "This pairing code is not valid. Make a new one on the computer."))
             }
             if let taken = now.key, taken != key { return (409, Self.refusal("pairing_used", "This pairing code was already used by another device.")) }
-            pairing?.key = key
+            tokenPairing?.key = key
             return (200, ["status": "requested", "nonce": .string(nonce())])
         }
         guard let key = now.key else { return (401, Self.refusal("signature_invalid", "The request's signature is not valid.")) }
-        if let refusal = refusal(of: request, by: now.id, with: key) { return refusal }
+        if let refusal = refusal(of: asking, with: Base64URL.encode(key)) { return refusal }
         guard now.isConfirmed else { return (200, ["status": "waiting", "nonce": .string(nonce())]) }
         let device = UUID().uuidString.lowercased()
-        let token = "mnd_\(device)_" + Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
-        devices[device] = (token, key, "phone")
-        pairing = nil
+        let token = "mnd_\(device)_" + ProofForm.random(32)
+        devices[device] = Device(name: "phone", key: key, token: token)
+        tokenPairing = nil
         return (200, ["status": "paired", "deviceId": .string(device), "token": .string(token)])
     }
 
@@ -598,36 +1001,34 @@ public actor FakeMachine: Transport {
         talks[session]!.summary.lastSeq = seq
         talks[session]!.summary.lastActiveAt = event.ts
         if case .agentText(let text, _) = SessionUpdate(payload: payload), kind == .update { talks[session]!.summary.lastLine = text }
-        for reader in readers.values where reader.session == session { reader.out.yield(frame(event)) }
+        for (key, listener) in listeners where listener.session == session { emit(frame(event), to: key) }
     }
 
     private func announce(_ session: String) {
         guard let summary = talks[session]?.summary else { return }
         if summary.archived {
             guard gone.insert(session).inserted else { return }
-            for out in watchers.values { out.yield(frame("session-gone", ["id": .string(session)])) }
+            tell(frame("session-gone", ["id": .string(session)]))
         } else {
             gone.remove(session)
-            for out in watchers.values { out.yield(frame("session", value(summary))) }
+            tell(frame("session", value(summary)))
         }
     }
 
     /// What the stream of the machine says of a queue. The texts are only in the queue itself.
-    private func queueNews(_ session: String) -> Data {
+    private func queueNews(_ session: String) -> Frame {
         frame("queue", [
             "sessionId": .string(session), "held": .bool(heldQueues.contains(session)),
             "prompts": .array((queued[session] ?? []).map { ["id": .string($0.prompt.id), "queuedAt": .string($0.queuedAt)] }),
         ])
     }
 
-    private func queueChanged(_ session: String) {
-        for out in watchers.values { out.yield(queueNews(session)) }
-    }
+    private func queueChanged(_ session: String) { tell(queueNews(session)) }
 
     private func submit(_ prompt: NewPrompt, in session: String, isSigned: Bool) -> (Int, JSONValue) {
         if let receipt = promptReceipts[session]?[prompt.id] {
             guard receipt.text.utf8.elementsEqual(prompt.text.utf8) else {
-                return (409, Self.refusal("prompt_id_reused", "This message id was already used for another text."))
+                return Self.reused
             }
             return (200, value(PromptReceipt(id: prompt.id, state: receipt.state)))
         }
@@ -752,7 +1153,7 @@ public actor FakeMachine: Transport {
             talks[session]?.summary.state = .waiting
             talks[session]?.summary.openQuestions = 1
             announce(session)
-            for out in watchers.values { out.yield(frame("question", value(question))) }
+            tell(frame("question", value(question)))
             if isPast { return }
             let isAllowed = await withCheckedContinuation { answers[call] = $0 }
             if isAllowed { await pause(6) }
@@ -774,7 +1175,7 @@ public actor FakeMachine: Transport {
         append(.permissionResolved, .object(answer), to: question.sessionId)
         talks[question.sessionId]?.summary.state = .running
         talks[question.sessionId]?.summary.openQuestions = 0
-        for out in watchers.values { out.yield(frame("question-settled", ["key": .string(key), "by": by.map(JSONValue.string) ?? .null])) }
+        tell(frame("question-settled", ["key": .string(key), "by": by.map(JSONValue.string) ?? .null]))
         announce(question.sessionId)
         answers.removeValue(forKey: key)?.resume(returning: yes == true)
     }
