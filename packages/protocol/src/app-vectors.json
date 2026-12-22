@@ -343,5 +343,2780 @@
       "Ann \ud83c\udff4\udb40\udc68\udb40\udc69\udb40\udc7f",
       "\u200d\u06a9\u06cc\u0645"
     ]
+  },
+  "proof": {
+    "note": "Both sides of decision record 0014, 'Proof on both sides'; packages/protocol/test/proof-vectors.ts makes them. A wrong example is the right one named in 'of' with the fields of 'change' put in place, and nothing else changed. 'form': the text, link or digits cannot be made from it, or the signature is not 64 bytes in base64url, and both sides refuse it before they check anything. 'proof': its text can be made and the signature does not fit it. 'body': the signature fits, and the SHA-256 of the body that was sent is not the one in Monad-Body. 'seal': it does not open, with the shared secret and salt that belong to its oneOffKey. 'commit': both have their form, and the commit is not the one of this reveal. 'numbers' and 'wrongStreamEvents' are sequences: one after the other, to one memory and one stream; the latter are of the stream in 'streams', 'opens' says how many open before one does not, after which none does, and 'sent' put together is what comes over the wire. 'laterEvents' are of the same stream, each in the place that 'index' says, for the 8 bytes of the count. Bytes are base64url without padding; body and event are UTF-8. Signatures are randomized, so a client verifies them and does not compare.",
+    "testKeys": {
+      "note": "The private keys were made for these examples, from the words 'monad test key: ' and a label, and are used nowhere else. Never use one for anything but a test. Private: the 32 bytes of the scalar; public: X9.63 uncompressed. The one-off private keys below are made the same way.",
+      "approval": {
+        "privateKey": "co5UTeWkrtwqvLgXKJIUkbLKUYOfchjeRKJO7Z9J8oY",
+        "publicKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA"
+      },
+      "request": {
+        "privateKey": "xSdqLN9DUw6jlSy3mI9DMfawn6yBl3Qe3aK7hzY-OTI",
+        "publicKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U"
+      },
+      "machineSign": {
+        "privateKey": "xK8fNMEfcT0Vinne8RWkS9_2nJm9jegtHD7Sy3t65Mw",
+        "publicKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ"
+      },
+      "machineAgree": {
+        "privateKey": "mV-6YnPLABXQceObGPhBogywoe1V55dUNJqDEMW8e80",
+        "publicKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28"
+      },
+      "other": {
+        "privateKey": "O-x2tjCKqVTIUn8nZ35FMxYX6UhP2ZIcqm1FO_aJVJw",
+        "publicKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI"
+      }
+    },
+    "headers": {
+      "device": "Monad-Device",
+      "door": "Monad-Door",
+      "time": "Monad-Time",
+      "number": "Monad-Number",
+      "oneOffKey": "Monad-Key",
+      "bodySha256": "Monad-Body",
+      "proof": "Monad-Proof",
+      "approvalNonce": "Monad-Nonce",
+      "approvalSignature": "Monad-Signature",
+      "answerNumber": "Monad-Answer"
+    },
+    "domains": {
+      "request": "monad-app-req-v1",
+      "answer": "monad-app-res-v1",
+      "requestSeal": "monad-app-seal-v1",
+      "answerSeal": "monad-app-res-seal-v1",
+      "commit": "monad-pair-commit-v1",
+      "digits": "monad-pair-v3"
+    },
+    "limits": {
+      "note": "What the phone reads at most before it gives up, in bytes: of an answer's body and of one event of a stream before they are sealed, then as they come. An event is counted from 'data: ' to its empty line, that included; the first event of a stream always has exactly this length.",
+      "plain": 33554432,
+      "sealedAnswer": 33554448,
+      "sealedEvent": 44739272,
+      "firstEvent": 185
+    },
+    "targets": {
+      "right": [
+        "/app/v1/machine",
+        "/a",
+        "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "/app/v1/sessions?limit=50&archived=true",
+        "/a.b/..c/-_~",
+        "/a%20b%2Fc",
+        "/a?q=%2B%20%22%5B%5D%C3%BC",
+        "/a?=&="
+      ],
+      "wrong": [
+        {
+          "value": "",
+          "reason": "a target begins with a slash"
+        },
+        {
+          "value": "a",
+          "reason": "a target begins with a slash"
+        },
+        {
+          "value": "https://a.ts.net:7443/a",
+          "reason": "a target is path and query, not a URL"
+        },
+        {
+          "value": "/",
+          "reason": "a path has a segment"
+        },
+        {
+          "value": "/a/",
+          "reason": "no segment is empty"
+        },
+        {
+          "value": "//a",
+          "reason": "no segment is empty"
+        },
+        {
+          "value": "/a//b",
+          "reason": "no segment is empty"
+        },
+        {
+          "value": "/a/./b",
+          "reason": "no segment is . or .."
+        },
+        {
+          "value": "/a/..",
+          "reason": "no segment is . or .."
+        },
+        {
+          "value": "/a/..?b=1",
+          "reason": "no segment is . or .."
+        },
+        {
+          "value": "/a/%2E%2E/b",
+          "reason": "a byte that needs no escape has none, or some parsers read .. here"
+        },
+        {
+          "value": "/a%41",
+          "reason": "a byte that needs no escape has none"
+        },
+        {
+          "value": "/a%2fb",
+          "reason": "an escape is in capitals"
+        },
+        {
+          "value": "/a%2",
+          "reason": "an escape has two digits"
+        },
+        {
+          "value": "/a%zz",
+          "reason": "an escape has two digits"
+        },
+        {
+          "value": "/a?",
+          "reason": "a query is not empty"
+        },
+        {
+          "value": "/a?b?c",
+          "reason": "a question mark in a query is %3F"
+        },
+        {
+          "value": "/a?b=c/d",
+          "reason": "a slash in a query is %2F"
+        },
+        {
+          "value": "/a?b=c+d",
+          "reason": "a plus is %2B and a space %20: a form reads + as a space"
+        },
+        {
+          "value": "/a?b=c:d",
+          "reason": "every other character is escaped"
+        },
+        {
+          "value": "/a?b=c;d",
+          "reason": "every other character is escaped: some proxies drop a query with a semicolon"
+        },
+        {
+          "value": "/a?b=[1]",
+          "reason": "every other character is escaped: URLSession sends it escaped"
+        },
+        {
+          "value": "/a?b=\"<>\\^`{|}",
+          "reason": "every other character is escaped: URLSession sends it escaped"
+        },
+        {
+          "value": "/a#b",
+          "reason": "every other character is escaped"
+        },
+        {
+          "value": "/a b",
+          "reason": "every other character is escaped"
+        },
+        {
+          "value": "/a\n",
+          "reason": "nothing is behind it"
+        },
+        {
+          "value": "/\u00fc",
+          "reason": "a target is ASCII"
+        },
+        {
+          "value": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "reason": "a target has at most 512 bytes"
+        }
+      ]
+    },
+    "addresses": {
+      "right": [
+        "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "https://monad-test.example:7443",
+        "https://a:1",
+        "https://a.b-c.d1:65535",
+        "https://1.a--b.ts.net:7443",
+        "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b:7443",
+        "https://a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a:7443"
+      ],
+      "wrong": [
+        {
+          "value": "http://a.ts.net:7443",
+          "reason": "an address is https"
+        },
+        {
+          "value": "http://127.0.0.1:7332",
+          "reason": "an address is https and names a host, in test mode too"
+        },
+        {
+          "value": "https://a.ts.net",
+          "reason": "an address names its port"
+        },
+        {
+          "value": "https://a.ts.net:",
+          "reason": "an address names its port"
+        },
+        {
+          "value": "https://a.ts.net:0",
+          "reason": "a port is 1 to 65535"
+        },
+        {
+          "value": "https://a.ts.net:65536",
+          "reason": "a port is 1 to 65535"
+        },
+        {
+          "value": "https://a.ts.net:07443",
+          "reason": "a port has no zero in front"
+        },
+        {
+          "value": "https://a.ts.net:443",
+          "reason": "443, 8443 and 10000 are Funnel's"
+        },
+        {
+          "value": "https://a.ts.net:8443",
+          "reason": "443, 8443 and 10000 are Funnel's"
+        },
+        {
+          "value": "https://a.ts.net:10000",
+          "reason": "443, 8443 and 10000 are Funnel's"
+        },
+        {
+          "value": "https://a.ts.net:7443/",
+          "reason": "nothing is behind the port"
+        },
+        {
+          "value": "https://a.ts.net:7443\n",
+          "reason": "nothing is behind the port"
+        },
+        {
+          "value": "https://u@a.ts.net:7443",
+          "reason": "a host is a-z, 0-9, . and -"
+        },
+        {
+          "value": "https://A.ts.net:7443",
+          "reason": "a host is in lower case"
+        },
+        {
+          "value": "https://a_b.ts.net:7443",
+          "reason": "a host is a-z, 0-9, . and -"
+        },
+        {
+          "value": "https://.ts.net:7443",
+          "reason": "no label is empty"
+        },
+        {
+          "value": "https://a..net:7443",
+          "reason": "no label is empty"
+        },
+        {
+          "value": "https://a.ts.net.:7443",
+          "reason": "no label is empty"
+        },
+        {
+          "value": "https://.:7443",
+          "reason": "no label is empty"
+        },
+        {
+          "value": "https://-a.ts.net:7443",
+          "reason": "a label neither begins nor ends with -"
+        },
+        {
+          "value": "https://a-.ts.net:7443",
+          "reason": "a label neither begins nor ends with -"
+        },
+        {
+          "value": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b:7443",
+          "reason": "a label has at most 63 characters"
+        },
+        {
+          "value": "https://a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a:7443",
+          "reason": "a host has at most 253 characters"
+        },
+        {
+          "value": "https://100.64.0.1:7443",
+          "reason": "the last label begins with a letter: no IP address"
+        },
+        {
+          "value": "https://1:7443",
+          "reason": "the last label begins with a letter: a parser makes 0.0.0.1 of it"
+        },
+        {
+          "value": "https://a.0x1:7443",
+          "reason": "the last label begins with a letter: a parser reads a number"
+        },
+        {
+          "value": "https://[::1]:7443",
+          "reason": "no IP address"
+        },
+        {
+          "value": "https://xn--a.ts.net:7443",
+          "reason": "no label begins with xn--: parsers do not agree on them"
+        }
+      ]
+    },
+    "ids": {
+      "right": [
+        "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "00000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "019b2a4c-5d6e-0f80-ca1b-2c3d4e5f6a7b"
+      ],
+      "wrong": [
+        {
+          "value": "",
+          "reason": "an id has 36 characters"
+        },
+        {
+          "value": "3F2B8C1E-6A4D-4E2F-9B7A-1C5D8E0F2A6B",
+          "reason": "an id is in lower case, as UUID().uuidString is not"
+        },
+        {
+          "value": "3f2b8c1e6a4d4e2f9b7a1c5d8e0f2a6b",
+          "reason": "an id has its four dashes"
+        },
+        {
+          "value": "{3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b}",
+          "reason": "an id has 36 characters"
+        },
+        {
+          "value": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n",
+          "reason": "an id has 36 characters and nothing behind them"
+        },
+        {
+          "value": "3g2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+          "reason": "an id is hex digits"
+        },
+        {
+          "value": "\uff13f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+          "reason": "an id is ASCII"
+        }
+      ]
+    },
+    "requests": [
+      {
+        "name": "without a door yet",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "-",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "GET",
+        "target": "/app/v1/machine",
+        "oneOffKey": "BF-0SaKFJuaR2ThGx3sSDyxY2qp_Y3ucQRlGRBtVZ19TLlPJgcnPQ8w5qgEcQeF7t1NzZElb6BQ6h4A6MlTCGd0",
+        "approvalNonce": "-",
+        "approvalSignature": "-",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sentBody": "",
+        "text": "monad-app-req-v1\nGET\n/app/v1/machine\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\n-\n1798000000000\nAAECAwQFBgcICQoLDA0ODw\nBF-0SaKFJuaR2ThGx3sSDyxY2qp_Y3ucQRlGRBtVZ19TLlPJgcnPQ8w5qgEcQeF7t1NzZElb6BQ6h4A6MlTCGd0\n-\n-\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "proof": "w2QcdTYssyM6QL221_LBuQK2a4DARGi2S5LJM8vIncZ03m-k8egDWvdsnsFdYIIn_8vf_sxQB8Voac6jm9N3WQ"
+      },
+      {
+        "name": "without a body",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "GET",
+        "target": "/app/v1/sessions?limit=50&archived=true",
+        "oneOffKey": "BDRkm9sXv5gE5M7DbqG8wRyurpyVvK5Yb86C1csv7cNuNi422-cVfnVKLhEOkFGqodDvj7qtRrMs1Cz4f6ZAmJ0",
+        "approvalNonce": "-",
+        "approvalSignature": "-",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sentBody": "",
+        "text": "monad-app-req-v1\nGET\n/app/v1/sessions?limit=50&archived=true\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nAAECAwQFBgcICQoLDA0ODw\nBDRkm9sXv5gE5M7DbqG8wRyurpyVvK5Yb86C1csv7cNuNi422-cVfnVKLhEOkFGqodDvj7qtRrMs1Cz4f6ZAmJ0\n-\n-\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "proof": "ye2rUu8qtddC89-Jrbl-GB2v6xMwl9lKPlLC0V02oF91STt1k9foqw9NvWhgiWkXeAIv3zr0t-PPR4mySp2Vng"
+      },
+      {
+        "name": "a query with percent signs",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "GET",
+        "target": "/app/v1/sessions?cursor=a%2Fb%252Fc%3D%25&limit=2",
+        "oneOffKey": "BEXj_3blH-Kosow61WqPiV1spR-HM_IjStkV0Wmn6A4e5K9Nuv75Yw1S0tj-NJeJoz_Q1mnYcMlu2u5wrGrcNw4",
+        "approvalNonce": "-",
+        "approvalSignature": "-",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sentBody": "",
+        "text": "monad-app-req-v1\nGET\n/app/v1/sessions?cursor=a%2Fb%252Fc%3D%25&limit=2\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nAAECAwQFBgcICQoLDA0ODw\nBEXj_3blH-Kosow61WqPiV1spR-HM_IjStkV0Wmn6A4e5K9Nuv75Yw1S0tj-NJeJoz_Q1mnYcMlu2u5wrGrcNw4\n-\n-\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "proof": "m9GnMwOaJ2lSkpbAAtrV08deU9mnjvH3J9RoS2mGLVN9R_cAv6FZD2Z1KojbThcga22rQ32gMadu83552QzP9Q"
+      },
+      {
+        "name": "a POST with an empty body",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "POST",
+        "target": "/app/v1/challenge",
+        "oneOffKey": "BHTi7PIpo3gaX6SA1LDNYb4j8xdy7sMaS8CLNQ58_VXwBrv6MilFdan02Y6K51w07WjLr7e1TZLEfuCeCXtUh3w",
+        "approvalNonce": "-",
+        "approvalSignature": "-",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sentBody": "",
+        "text": "monad-app-req-v1\nPOST\n/app/v1/challenge\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nAAECAwQFBgcICQoLDA0ODw\nBHTi7PIpo3gaX6SA1LDNYb4j8xdy7sMaS8CLNQ58_VXwBrv6MilFdan02Y6K51w07WjLr7e1TZLEfuCeCXtUh3w\n-\n-\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "proof": "2GbtYwG0dYaUFxG8GTGMMaQj1Ygm3LVqQiZKroeCp-eX5dZ1OAO3uU_phaNpk2vSmW77GPm7V4FzRBRTB3NJuA"
+      },
+      {
+        "name": "with a body",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "POST",
+        "target": "/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/prompt",
+        "oneOffKey": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCg",
+        "approvalNonce": "-",
+        "approvalSignature": "-",
+        "bodySha256": "c132b9cf5c0bda16522600a26bf3a995077b18afbe482fcca26b070d96d981be",
+        "sentBody": "DDRn3I6GGPWevIz6g8aUgNZsLQj6kxA45rBpFYSzcAuUChGuBu9MmkoMuG-7yGD56vqIxmVDdNuIXlZDeY2b5jQB-PIN3gQQUmIPcdFEZg9ZDb2J4KJ91PThLG4-fnHkIKI",
+        "text": "monad-app-req-v1\nPOST\n/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/prompt\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nAAECAwQFBgcICQoLDA0ODw\nBA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCg\n-\n-\nc132b9cf5c0bda16522600a26bf3a995077b18afbe482fcca26b070d96d981be",
+        "proof": "XoehElhYhUF2MfyBSTFh5kDHIO3Qx7m8LDpRuv8BaZ-KFdxdUL3JvtDzEhsxg6JkxYON_fqTr4WKHCsVh8Ux-A"
+      },
+      {
+        "name": "a body whose shared secret begins with a zero byte",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "EBESExQVFhcYGRobHB0eHw",
+        "method": "POST",
+        "target": "/app/v1/search",
+        "oneOffKey": "BDi0FKTBS4qyVsY-FHMjeSEiG6qDoh36AMjwLDEWF_X7lU68IFQTj2bx6r0aVU4H_CnQ0OGcnFjWKaFT-acNAXg",
+        "approvalNonce": "-",
+        "approvalSignature": "-",
+        "bodySha256": "07d54d7585338953ec2be8574b7916c26cc922a6a725fd35e3682852f3533eb0",
+        "sentBody": "Q2BV1wQG_uKrzjo8AVxUQ4bza4HpnSoN1eO7LUh0pFhgj034KOqCOzlm4cp2aw",
+        "text": "monad-app-req-v1\nPOST\n/app/v1/search\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nEBESExQVFhcYGRobHB0eHw\nBDi0FKTBS4qyVsY-FHMjeSEiG6qDoh36AMjwLDEWF_X7lU68IFQTj2bx6r0aVU4H_CnQ0OGcnFjWKaFT-acNAXg\n-\n-\n07d54d7585338953ec2be8574b7916c26cc922a6a725fd35e3682852f3533eb0",
+        "proof": "OqMirmtheQK4_d-6esEQIpE6Mfhk9aQ7lSmC6p_o0JN83yfv1KWwy_4mRNW4-GUTVMQS24Ou6ibNYE7r0dSoxQ"
+      },
+      {
+        "name": "signed by the approval key too",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "POST",
+        "target": "/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/permissions/5b0c7d3e-1f2a-4b3c-9d4e-6f7a8b9c0d1e",
+        "oneOffKey": "BOH34ZZdwCLE6ztW3HpecZ12c4aRzKkeZGpXeZrAZrI51ar_T7QJyxuy-JJT9qbUB0lg9Kk0YWTzZGSmD1L4pok",
+        "approvalNonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+        "approvalSignature": "gZWZS4fQqRspLxbLAYlI9fpWf8SzyJ8h5n-AGnJ1xMwzYHfghXej2BtiSAn-Qnm5btY1i0St0pJsKdY6XAoAPw",
+        "bodySha256": "2d4f8d149d939f8f9936868a38e2650e775e3b1dee81692c51ef0e4748ee8787",
+        "sentBody": "RWskxw97SAWkQ78m7rdjuGLMMu4KAfr8HGYW07qr1jrQ6iqBrKV39Lr48O0dU5KM4iNcmNTAo0GLqAZQ4BblQfOFM8WO1GsVL63FihLqCqtQgztFYl_9A8QVlh-9Tuz54U7VECVnI_RsZTQ2KUvrh7F6wJk3CWhwKg",
+        "text": "monad-app-req-v1\nPOST\n/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/permissions/5b0c7d3e-1f2a-4b3c-9d4e-6f7a8b9c0d1e\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nAAECAwQFBgcICQoLDA0ODw\nBOH34ZZdwCLE6ztW3HpecZ12c4aRzKkeZGpXeZrAZrI51ar_T7QJyxuy-JJT9qbUB0lg9Kk0YWTzZGSmD1L4pok\nYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8\ngZWZS4fQqRspLxbLAYlI9fpWf8SzyJ8h5n-AGnJ1xMwzYHfghXej2BtiSAn-Qnm5btY1i0St0pJsKdY6XAoAPw\n2d4f8d149d939f8f9936868a38e2650e775e3b1dee81692c51ef0e4748ee8787",
+        "proof": "R5cLcgmFmnKyE0B1laRkgSDc2qXdmLhzJQ_aUz-igNpFHpRQHVGcglu4oyg_eH4B4LQvBG5DJzyZE2udqMj1SA"
+      },
+      {
+        "name": "the first request of a pairing",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "-",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "POST",
+        "target": "/app/v1/pair",
+        "oneOffKey": "BPMRBE9qJeDov2iA5w6NbzDbNpg9OZidA_RIhsimPgQcewPI5YBEt850RbTv9KGMAGRqOchPH3ufuKgzRhrvrNI",
+        "approvalNonce": "-",
+        "approvalSignature": "-",
+        "bodySha256": "ac063b92b63430cde8d3892991873bdbea6fc64828f8cf7131a6e220f875793c",
+        "sentBody": "oL5Qq9tBUzQwK5T-aFYyjdjcVJXKwpi6JJrf4F7TsIIkh8ppWcDuBvFAsdGaGs2rOq5HBuBh3BUB1OkY-zdQ-LTcwtPYwgj-afsIU-4YeF_UaS-5IbRMenjuO0eg93ri6zbS-mK6T7QlB1Dra6pv7hH2n97EIyxvdEM5ZCPU72_0ZYk-ENl_y3JYPxkk8KOw5CdKXjpll5iy4W3sUfCQX0DpcV_OYjYX8ayZ0-iXb-SjTxsP7j6odsvK9qXh2Nca6xjO1jBl42JxsZAcRjOh60c1OvcL-BH76_6DIKAGUJsJOGuI2hCK80MFBdxbAIYhp-VRYZnwmpkkyD90qohIiVUqJyVQhWSor7aLWGoZO0RjZNdwJxwgZohZoSPo8i8Zt9OUVnu7H-N3qNWsJT5K2GzeZ-KMSQJwuFTHYEWWeWwXqSoM1_918HcPk7GUPZFrtvZQMkAEDd_Cz8wLiUQDKVx1dnbpBbNOhgX-lcDfdnetrcgSpzGEzfOSrawSW7Vyx8Wzg7aRaRlHN2n8B6A7MNMR9U027BXvXxTkJdK0xYAexlOzt2UG0xlZDFUyRvkZvy7frx6dygIXDiOxH7me",
+        "text": "monad-app-req-v1\nPOST\n/app/v1/pair\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\n-\n1798000000000\nAAECAwQFBgcICQoLDA0ODw\nBPMRBE9qJeDov2iA5w6NbzDbNpg9OZidA_RIhsimPgQcewPI5YBEt850RbTv9KGMAGRqOchPH3ufuKgzRhrvrNI\n-\n-\nac063b92b63430cde8d3892991873bdbea6fc64828f8cf7131a6e220f875793c",
+        "proof": "R5SDU9toPznspiexj_cJjJwJhTS-Zs6Lmntj7-GCnmhjVc5DZ_GhYgDtobM-qeGbm-8uhu2FFFrg0Slkr3c6Sw"
+      },
+      {
+        "name": "how a pairing stands, asked without the approval key",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "EBESExQVFhcYGRobHB0eHw",
+        "method": "POST",
+        "target": "/app/v1/pair/token",
+        "oneOffKey": "BEYQT5KO-yfY_HAIifKcdyOoa372-Ty_KTwCzNkw0PzT5xS1NNXDdeH2hIFFLuluDTsVYXISu4Rn9KuYm5Tkrkg",
+        "approvalNonce": "-",
+        "approvalSignature": "-",
+        "bodySha256": "11be3553ce7dc98d31fa750d6f250eb7b48df8b2ec74c12800e3a2c21361c6ff",
+        "sentBody": "7MnzkhtKwnPlBgef3LVeGYJD0HwjtkNTNdrPsi9SCrNaZwQTDIaxevgh_SfvKr2I7VVsVZejqQJnDteA0sKe2LP73zDOcrxOhH7MQPnCXn3Vz13AYjmjSiNZeq29zZJO2upHMlj1Qt9jNlFPLZC4UwkHfOkHmZAduwHL",
+        "text": "monad-app-req-v1\nPOST\n/app/v1/pair/token\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nEBESExQVFhcYGRobHB0eHw\nBEYQT5KO-yfY_HAIifKcdyOoa372-Ty_KTwCzNkw0PzT5xS1NNXDdeH2hIFFLuluDTsVYXISu4Rn9KuYm5Tkrkg\n-\n-\n11be3553ce7dc98d31fa750d6f250eb7b48df8b2ec74c12800e3a2c21361c6ff",
+        "proof": "s2so_kvVRTR6X7W0KD_skvk3MG1Hq4DCyorQoDV6OH8dtcKFE5ti5Hly63XZC13RmJ7QcCwDv08AbBXEj3wiNg"
+      },
+      {
+        "name": "the request that makes the device",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "cHFyc3R1dnd4eXp7fH1-fw",
+        "method": "POST",
+        "target": "/app/v1/pair/token",
+        "oneOffKey": "BJrhHD2aX1FuIOsXoQYEFVjvD49terJ5rhnDN59y8G_Y82CLkZ3CshAo3GXHVNMRU7QLcyDq8QCvNoioBZs2Fwk",
+        "approvalNonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+        "approvalSignature": "HLkhiLKEfujJnrKly1n6GPm0Ujz6r3ARbcJh4MzmXgNftuitJOPbtIH1DXld9YQOGGhx05Be0vEn4g32DkhYrQ",
+        "bodySha256": "e30bb06237b69b5e23469711b9c9636ce69dd6cda3890cfe650869c6e9c4b17c",
+        "sentBody": "I9qiols_4kRT8DrGy4gORrvDrYzqboqVMnKk5qOFgVgdm9MhPuRaZw6-SioFcLpvNd1WyX2i1mXbbzykCBQYlQCXeJVzruDzWy6D6v5pW8fewtAb0xf4ZFYjHfKT5a0RjDS0yIUVn3iU0k1JtlEY9MHvvros1lpDHr1G",
+        "text": "monad-app-req-v1\nPOST\n/app/v1/pair/token\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\n1798000000000\ncHFyc3R1dnd4eXp7fH1-fw\nBJrhHD2aX1FuIOsXoQYEFVjvD49terJ5rhnDN59y8G_Y82CLkZ3CshAo3GXHVNMRU7QLcyDq8QCvNoioBZs2Fwk\nYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8\nHLkhiLKEfujJnrKly1n6GPm0Ujz6r3ARbcJh4MzmXgNftuitJOPbtIH1DXld9YQOGGhx05Be0vEn4g32DkhYrQ\ne30bb06237b69b5e23469711b9c9636ce69dd6cda3890cfe650869c6e9c4b17c",
+        "proof": "YPnAIvhdxt-yfJr0gBL9RFCOYDFN3H_MvUI-aJmey9ZybKpFZkDO1GLuT-CDotHhFlZUg96wF6rNo1yqsr5EBw"
+      }
+    ],
+    "wrongRequests": [
+      {
+        "name": "a method in lower case",
+        "of": "with a body",
+        "change": {
+          "method": "post"
+        },
+        "refusedBy": "form",
+        "reason": "a method is 1 to 16 capital letters"
+      },
+      {
+        "name": "another method",
+        "of": "with a body",
+        "change": {
+          "method": "PATCH"
+        },
+        "refusedBy": "proof",
+        "reason": "the method is signed"
+      },
+      {
+        "name": "a target without its slash",
+        "of": "with a body",
+        "change": {
+          "target": "app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/prompt"
+        },
+        "refusedBy": "form",
+        "reason": "a target begins with a slash"
+      },
+      {
+        "name": "a target with a line break",
+        "of": "with a body",
+        "change": {
+          "target": "/app/v1/device\nGET"
+        },
+        "refusedBy": "form",
+        "reason": "a target is of the form in 'targets'"
+      },
+      {
+        "name": "a query added",
+        "of": "with a body",
+        "change": {
+          "target": "/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/prompt?x=1"
+        },
+        "refusedBy": "proof",
+        "reason": "the query is signed"
+      },
+      {
+        "name": "an escape decoded on the way",
+        "of": "a query with percent signs",
+        "change": {
+          "target": "/app/v1/sessions?cursor=a%2Fb%2Fc%3D%25&limit=2"
+        },
+        "refusedBy": "proof",
+        "reason": "the target is signed as it was sent and is never decoded"
+      },
+      {
+        "name": "an escape in small letters on the way",
+        "of": "a query with percent signs",
+        "change": {
+          "target": "/app/v1/sessions?cursor=a%2fb%252Fc%3D%25&limit=2"
+        },
+        "refusedBy": "form",
+        "reason": "a target is of the form in 'targets', and nobody repairs it"
+      },
+      {
+        "name": "a slash doubled on the way",
+        "of": "with a body",
+        "change": {
+          "target": "//app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/prompt"
+        },
+        "refusedBy": "form",
+        "reason": "a target is of the form in 'targets', and nobody repairs it"
+      },
+      {
+        "name": "an address without its port",
+        "of": "with a body",
+        "change": {
+          "address": "https://relay.tail0000ab.example.ts.net"
+        },
+        "refusedBy": "form",
+        "reason": "an address is of the form in 'addresses'"
+      },
+      {
+        "name": "another address",
+        "of": "with a body",
+        "change": {
+          "address": "https://relay.tail0000ab.example.ts.net:7443"
+        },
+        "refusedBy": "proof",
+        "reason": "the address is signed: a phone that a changed link sent to somebody who passes things on does not get through"
+      },
+      {
+        "name": "a machine id in capitals",
+        "of": "with a body",
+        "change": {
+          "machineId": "3F2B8C1E-6A4D-4E2F-9B7A-1C5D8E0F2A6B"
+        },
+        "refusedBy": "form",
+        "reason": "an id is a UUID in lower case"
+      },
+      {
+        "name": "another machine",
+        "of": "with a body",
+        "change": {
+          "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6c"
+        },
+        "refusedBy": "proof",
+        "reason": "the machine is signed"
+      },
+      {
+        "name": "a device id with a line break behind it",
+        "of": "with a body",
+        "change": {
+          "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\n"
+        },
+        "refusedBy": "form",
+        "reason": "an id has 36 characters and nothing behind them"
+      },
+      {
+        "name": "a device id with its dashes elsewhere",
+        "of": "with a body",
+        "change": {
+          "deviceId": "019b2a4-c5d6e-7f80-9a1b-2c3d4e5f6a7b"
+        },
+        "refusedBy": "form",
+        "reason": "an id is a UUID: 8, 4, 4, 4 and 12 digits"
+      },
+      {
+        "name": "another device",
+        "of": "with a body",
+        "change": {
+          "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7c"
+        },
+        "refusedBy": "proof",
+        "reason": "the device is signed"
+      },
+      {
+        "name": "no door where one is needed",
+        "of": "with a body",
+        "change": {
+          "door": "-"
+        },
+        "refusedBy": "form",
+        "reason": "only GET /app/v1/machine and POST /app/v1/pair come without a door"
+      },
+      {
+        "name": "a door where none belongs",
+        "of": "the first request of a pairing",
+        "change": {
+          "door": "oKGio6SlpqeoqaqrrK2urw"
+        },
+        "refusedBy": "form",
+        "reason": "POST /app/v1/pair always comes without a door"
+      },
+      {
+        "name": "a door of 15 bytes",
+        "of": "with a body",
+        "change": {
+          "door": "oKGio6SlpqeoqaqrrK2u"
+        },
+        "refusedBy": "form",
+        "reason": "a door is 16 bytes"
+      },
+      {
+        "name": "another door",
+        "of": "with a body",
+        "change": {
+          "door": "wMHCw8TFxsfIycrLzM3Ozw"
+        },
+        "refusedBy": "proof",
+        "reason": "the door is signed"
+      },
+      {
+        "name": "a time in seconds",
+        "of": "with a body",
+        "change": {
+          "time": "1798000000"
+        },
+        "refusedBy": "form",
+        "reason": "a time has 13 digits"
+      },
+      {
+        "name": "a time that begins with a zero",
+        "of": "with a body",
+        "change": {
+          "time": "0798000000000"
+        },
+        "refusedBy": "form",
+        "reason": "a time has 13 digits, the first of them not 0"
+      },
+      {
+        "name": "a millisecond later",
+        "of": "with a body",
+        "change": {
+          "time": "1798000000001"
+        },
+        "refusedBy": "proof",
+        "reason": "the time is signed"
+      },
+      {
+        "name": "a number of 32 bytes",
+        "of": "with a body",
+        "change": {
+          "number": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        },
+        "refusedBy": "form",
+        "reason": "a number is 16 bytes"
+      },
+      {
+        "name": "a number written another way",
+        "of": "with a body",
+        "change": {
+          "number": "AAECAwQFBgcICQoLDA0ODx"
+        },
+        "refusedBy": "form",
+        "reason": "the last character has bits behind the 16 bytes: a decoder that ignores them would take two spellings for one number"
+      },
+      {
+        "name": "another number",
+        "of": "with a body",
+        "change": {
+          "number": "EBESExQVFhcYGRobHB0eHw"
+        },
+        "refusedBy": "proof",
+        "reason": "the number is signed"
+      },
+      {
+        "name": "a compressed one-off key",
+        "of": "with a body",
+        "change": {
+          "oneOffKey": "Ag81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5"
+        },
+        "refusedBy": "form",
+        "reason": "the one-off key is 65 bytes that begin with 4"
+      },
+      {
+        "name": "a one-off key that is no point of the curve",
+        "of": "with a body",
+        "change": {
+          "oneOffKey": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCk"
+        },
+        "refusedBy": "form",
+        "reason": "the one-off key must be on the curve"
+      },
+      {
+        "name": "somebody else's one-off key",
+        "of": "with a body",
+        "change": {
+          "oneOffKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI"
+        },
+        "refusedBy": "proof",
+        "reason": "the one-off key is signed, or the answer would be sealed to somebody else"
+      },
+      {
+        "name": "an approval without its nonce",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalNonce": "-"
+        },
+        "refusedBy": "form",
+        "reason": "Monad-Nonce and Monad-Signature come together"
+      },
+      {
+        "name": "an approval without its signature",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalSignature": "-"
+        },
+        "refusedBy": "form",
+        "reason": "Monad-Nonce and Monad-Signature come together"
+      },
+      {
+        "name": "another nonce of the approval",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalNonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+        },
+        "refusedBy": "proof",
+        "reason": "the approval's nonce is signed"
+      },
+      {
+        "name": "another signature of the approval",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalSignature": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-Pw"
+        },
+        "refusedBy": "proof",
+        "reason": "the approval's signature is signed"
+      },
+      {
+        "name": "an approval taken off on the way",
+        "of": "signed by the approval key too",
+        "change": {
+          "approvalNonce": "-",
+          "approvalSignature": "-"
+        },
+        "refusedBy": "proof",
+        "reason": "that there is an approval is signed"
+      },
+      {
+        "name": "a hash in capitals",
+        "of": "with a body",
+        "change": {
+          "bodySha256": "C132B9CF5C0BDA16522600A26BF3A995077B18AFBE482FCCA26B070D96D981BE"
+        },
+        "refusedBy": "form",
+        "reason": "the body's hash is 64 hex digits in lower case"
+      },
+      {
+        "name": "another hash",
+        "of": "with a body",
+        "change": {
+          "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "refusedBy": "proof",
+        "reason": "the body's hash is signed"
+      },
+      {
+        "name": "another body",
+        "of": "with a body",
+        "change": {
+          "sentBody": "DDRn3I6HGPWevIz6g8aUgNZsLQj6kxA45rBpFYSzcAuUChGuBu9MmkoMuG-7yGD56vqIxmVDdNuIXlZDeY2b5jQB-PIN3gQQUmIPcdFEZg9ZDb2J4KJ91PThLG4-fnHkIKI"
+        },
+        "refusedBy": "body",
+        "reason": "the proof covers Monad-Body, and the body has to be the one that it names"
+      },
+      {
+        "name": "no body",
+        "of": "with a body",
+        "change": {
+          "sentBody": ""
+        },
+        "refusedBy": "body",
+        "reason": "the proof covers Monad-Body, and the body has to be the one that it names"
+      },
+      {
+        "name": "a body where there was none",
+        "of": "a POST with an empty body",
+        "change": {
+          "sentBody": "e30"
+        },
+        "refusedBy": "body",
+        "reason": "that there is no body is signed as well"
+      },
+      {
+        "name": "another body with its own hash",
+        "of": "with a body",
+        "change": {
+          "sentBody": "DDRn3I6HGPWevIz6g8aUgNZsLQj6kxA45rBpFYSzcAuUChGuBu9MmkoMuG-7yGD56vqIxmVDdNuIXlZDeY2b5jQB-PIN3gQQUmIPcdFEZg9ZDb2J4KJ91PThLG4-fnHkIKI",
+          "bodySha256": "7f484f79dfa683583028b8f13bbb9d4ecb01cae429be458f5565706ad73cfd55"
+        },
+        "refusedBy": "proof",
+        "reason": "the body's hash is signed"
+      },
+      {
+        "name": "a signature of 63 bytes",
+        "of": "with a body",
+        "change": {
+          "proof": "XoehElhYhUF2MfyBSTFh5kDHIO3Qx7m8LDpRuv8BaZ-KFdxdUL3JvtDzEhsxg6JkxYON_fqTr4WKHCsVh8Ux"
+        },
+        "refusedBy": "form",
+        "reason": "a signature is 64 bytes: r, then s"
+      },
+      {
+        "name": "a signature in DER",
+        "of": "with a body",
+        "change": {
+          "proof": "MEUCIF6HoRJYWIVBdjH8gUkxYeZAxyDt0Me5vCw6Ubr_AWmfAiEAihXcXVC9yb7Q8xIbMYOiZMWDjf36k6-FihwrFYfFMfg"
+        },
+        "refusedBy": "form",
+        "reason": "a signature is 64 bytes: r, then s"
+      },
+      {
+        "name": "a signature with padding",
+        "of": "with a body",
+        "change": {
+          "proof": "XoehElhYhUF2MfyBSTFh5kDHIO3Qx7m8LDpRuv8BaZ-KFdxdUL3JvtDzEhsxg6JkxYON_fqTr4WKHCsVh8Ux-A=="
+        },
+        "refusedBy": "form",
+        "reason": "base64url has no padding here"
+      },
+      {
+        "name": "a signature by the approval key",
+        "of": "with a body",
+        "change": {
+          "proof": "7eZ9IFAFZc6H6LK0k1xw_ge2UcfHcFRfaSeDYjbb2b-XwdLl4g4-bRArr7cOT0p6ytBgqxfmGYGusFxWUh8pZQ"
+        },
+        "refusedBy": "proof",
+        "reason": "only the request key signs a request"
+      },
+      {
+        "name": "the request key's signature under the approval key's name",
+        "of": "with a body",
+        "change": {
+          "proof": "38FctecxtXKGufj5E4eG84jl7YsFMoVzuWkdxA2oynzvwmTY2Tq_WVBC_oFG9DwN2eqMElxfOUmREmcubdj0ng"
+        },
+        "refusedBy": "proof",
+        "reason": "the first line is monad-app-req-v1"
+      }
+    ],
+    "window": [
+      {
+        "now": 1798000000000,
+        "time": "1798000000000",
+        "fits": true
+      },
+      {
+        "now": 1798000000000,
+        "time": "1797999940000",
+        "fits": true
+      },
+      {
+        "now": 1798000000000,
+        "time": "1797999939999",
+        "fits": false
+      },
+      {
+        "now": 1798000000000,
+        "time": "1798000060000",
+        "fits": true
+      },
+      {
+        "now": 1798000000000,
+        "time": "1798000060001",
+        "fits": false
+      },
+      {
+        "now": 1798000000000,
+        "time": "1798000000000\n",
+        "fits": false
+      },
+      {
+        "now": 1798000000000,
+        "time": "179800000e+04",
+        "fits": false
+      },
+      {
+        "now": 1798000000000,
+        "time": " 798000000000",
+        "fits": false
+      },
+      {
+        "now": 1798000000000,
+        "time": "179800000000",
+        "fits": false
+      },
+      {
+        "now": 1798000000000,
+        "time": "",
+        "fits": false
+      }
+    ],
+    "numbers": [
+      {
+        "name": "a new number",
+        "now": 1798000000000,
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "refused": null
+      },
+      {
+        "name": "the same request again",
+        "now": 1798000000001,
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "refused": "request_repeated"
+      },
+      {
+        "name": "the same number with another time",
+        "now": 1798000000002,
+        "time": "1798000000002",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "refused": "request_repeated"
+      },
+      {
+        "name": "another number at the same time",
+        "now": 1798000000003,
+        "time": "1798000000000",
+        "number": "EBESExQVFhcYGRobHB0eHw",
+        "refused": null
+      },
+      {
+        "name": "the first request again, exactly 60 seconds old",
+        "now": 1798000060000,
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "refused": "request_repeated"
+      },
+      {
+        "name": "and a millisecond later",
+        "now": 1798000060001,
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "refused": "clock_differs"
+      },
+      {
+        "name": "and once more, after monadd's clock went back",
+        "now": 1798000001000,
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "refused": "clock_differs"
+      },
+      {
+        "name": "a new request after the clock went back",
+        "now": 1798000001001,
+        "time": "1798000001001",
+        "number": "MDEyMzQ1Njc4OTo7PD0-Pw",
+        "refused": null
+      },
+      {
+        "name": "one that was signed earlier and comes later",
+        "now": 1798000001002,
+        "time": "1798000000500",
+        "number": "QEFCQ0RFRkdISUpLTE1OTw",
+        "refused": null
+      },
+      {
+        "name": "a new one, when both of them are forgotten",
+        "now": 1798000061002,
+        "time": "1798000061002",
+        "number": "UFFSU1RVVldYWVpbXF1eXw",
+        "refused": null
+      },
+      {
+        "name": "the later one of the two again, after the clock went back once more",
+        "now": 1798000001003,
+        "time": "1798000001001",
+        "number": "MDEyMzQ1Njc4OTo7PD0-Pw",
+        "refused": "clock_differs"
+      }
+    ],
+    "seals": [
+      {
+        "name": "with a body",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "POST",
+        "target": "/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/prompt",
+        "body": "{\"id\":\"0b7a4f6e-2c1d-4e3f-8a9b-5c6d7e8f9a0b\",\"text\":\"Gr\u00fc\u00dfe, \u6771\u4eac \ud83d\udc69\u200d\ud83d\udcbb\"}",
+        "oneOffPrivateKey": "twu2TTzBppUrtN_r3JyO_q-fSjhako3eguquqS7KZyU",
+        "oneOffKey": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCg",
+        "sharedSecret": "JNb56ydSDBARz3nLMX7Py8_J-kfyLo2QF0Qymua6s1g",
+        "salt": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-seal-v1\nPOST\n/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/prompt\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nAAECAwQFBgcICQoLDA0ODw",
+        "aesKey": "uFwULOVQx0gL9RGPp1vgr0BELktWdCQHf9a90pAWnrI",
+        "aesIv": "a-BTlEUJJYnuUnMv",
+        "sentBody": "DDRn3I6GGPWevIz6g8aUgNZsLQj6kxA45rBpFYSzcAuUChGuBu9MmkoMuG-7yGD56vqIxmVDdNuIXlZDeY2b5jQB-PIN3gQQUmIPcdFEZg9ZDb2J4KJ91PThLG4-fnHkIKI"
+      },
+      {
+        "name": "a body whose shared secret begins with a zero byte",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "EBESExQVFhcYGRobHB0eHw",
+        "method": "POST",
+        "target": "/app/v1/search",
+        "body": "{\"q\":\"100% of a/b\",\"limit\":30}",
+        "oneOffPrivateKey": "YBm0gNvats6ofdkf8xOm_UZtbGAN6xGsiIocqJ0n87s",
+        "oneOffKey": "BDi0FKTBS4qyVsY-FHMjeSEiG6qDoh36AMjwLDEWF_X7lU68IFQTj2bx6r0aVU4H_CnQ0OGcnFjWKaFT-acNAXg",
+        "sharedSecret": "ADKsaPYeKgygPGCQ9HdxxHdLhpDrRFdq4Xe0P1Z5Srg",
+        "salt": "BDi0FKTBS4qyVsY-FHMjeSEiG6qDoh36AMjwLDEWF_X7lU68IFQTj2bx6r0aVU4H_CnQ0OGcnFjWKaFT-acNAXgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-seal-v1\nPOST\n/app/v1/search\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nEBESExQVFhcYGRobHB0eHw",
+        "aesKey": "YyYHfIFo0DpYVIaoQp4RsZS6sgYjscQ-qGHAh3HZ4nI",
+        "aesIv": "SIEz3jvZK4G--vNE",
+        "sentBody": "Q2BV1wQG_uKrzjo8AVxUQ4bza4HpnSoN1eO7LUh0pFhgj034KOqCOzlm4cp2aw"
+      },
+      {
+        "name": "signed by the approval key too",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "POST",
+        "target": "/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/permissions/5b0c7d3e-1f2a-4b3c-9d4e-6f7a8b9c0d1e",
+        "body": "{\"choiceId\":\"allow-once\",\"cardSha256\":\"aa33d8209f68fb123465a09bbfcd4c0efad225126c9ddb7b9480090b7b1c7885\"}",
+        "oneOffPrivateKey": "9d20Ygu4kfII4pdTE5fhAm32YSv2t8pRW2RO6mWeA0s",
+        "oneOffKey": "BOH34ZZdwCLE6ztW3HpecZ12c4aRzKkeZGpXeZrAZrI51ar_T7QJyxuy-JJT9qbUB0lg9Kk0YWTzZGSmD1L4pok",
+        "sharedSecret": "icGWZj3kIkWSO9qelQhQX4qEqLN3GyTqXbONGyhbrNA",
+        "salt": "BOH34ZZdwCLE6ztW3HpecZ12c4aRzKkeZGpXeZrAZrI51ar_T7QJyxuy-JJT9qbUB0lg9Kk0YWTzZGSmD1L4pokELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-seal-v1\nPOST\n/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/permissions/5b0c7d3e-1f2a-4b3c-9d4e-6f7a8b9c0d1e\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nAAECAwQFBgcICQoLDA0ODw",
+        "aesKey": "htdf7a7LbqgX55krD4kkksF_mr5P9qaobuZNOWMIZuI",
+        "aesIv": "DGdMHrhaFVYmylLS",
+        "sentBody": "RWskxw97SAWkQ78m7rdjuGLMMu4KAfr8HGYW07qr1jrQ6iqBrKV39Lr48O0dU5KM4iNcmNTAo0GLqAZQ4BblQfOFM8WO1GsVL63FihLqCqtQgztFYl_9A8QVlh-9Tuz54U7VECVnI_RsZTQ2KUvrh7F6wJk3CWhwKg"
+      },
+      {
+        "name": "the first request of a pairing",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "-",
+        "time": "1798000000000",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "method": "POST",
+        "target": "/app/v1/pair",
+        "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\",\"secret\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\",\"name\":\"Test phone\",\"approvalKey\":\"BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA\",\"requestKey\":\"BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U\",\"keyKind\":\"software\",\"commit\":\"35fdc7bcf386e2c64dfd1f0a4a595a21319f2c559d3d6efc4990fe0bb42006c9\"}",
+        "oneOffPrivateKey": "IUlIilvC_qs_20M1XiyJ9AGG04Z4pSUxzwnahcU9qQw",
+        "oneOffKey": "BPMRBE9qJeDov2iA5w6NbzDbNpg9OZidA_RIhsimPgQcewPI5YBEt850RbTv9KGMAGRqOchPH3ufuKgzRhrvrNI",
+        "sharedSecret": "gchmhJLst-pfVvhZGVDjENfhiqm7MKbVDXeqkrY1wL0",
+        "salt": "BPMRBE9qJeDov2iA5w6NbzDbNpg9OZidA_RIhsimPgQcewPI5YBEt850RbTv9KGMAGRqOchPH3ufuKgzRhrvrNIELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-seal-v1\nPOST\n/app/v1/pair\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\n-\n1798000000000\nAAECAwQFBgcICQoLDA0ODw",
+        "aesKey": "mkgJdJdL0G3qygZMBzFMD6Iz50HdMXvqs0K0Bdb1LVs",
+        "aesIv": "IBZqkC3uHFWCi5uI",
+        "sentBody": "oL5Qq9tBUzQwK5T-aFYyjdjcVJXKwpi6JJrf4F7TsIIkh8ppWcDuBvFAsdGaGs2rOq5HBuBh3BUB1OkY-zdQ-LTcwtPYwgj-afsIU-4YeF_UaS-5IbRMenjuO0eg93ri6zbS-mK6T7QlB1Dra6pv7hH2n97EIyxvdEM5ZCPU72_0ZYk-ENl_y3JYPxkk8KOw5CdKXjpll5iy4W3sUfCQX0DpcV_OYjYX8ayZ0-iXb-SjTxsP7j6odsvK9qXh2Nca6xjO1jBl42JxsZAcRjOh60c1OvcL-BH76_6DIKAGUJsJOGuI2hCK80MFBdxbAIYhp-VRYZnwmpkkyD90qohIiVUqJyVQhWSor7aLWGoZO0RjZNdwJxwgZohZoSPo8i8Zt9OUVnu7H-N3qNWsJT5K2GzeZ-KMSQJwuFTHYEWWeWwXqSoM1_918HcPk7GUPZFrtvZQMkAEDd_Cz8wLiUQDKVx1dnbpBbNOhgX-lcDfdnetrcgSpzGEzfOSrawSW7Vyx8Wzg7aRaRlHN2n8B6A7MNMR9U027BXvXxTkJdK0xYAexlOzt2UG0xlZDFUyRvkZvy7frx6dygIXDiOxH7me"
+      },
+      {
+        "name": "how a pairing stands, asked without the approval key",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "EBESExQVFhcYGRobHB0eHw",
+        "method": "POST",
+        "target": "/app/v1/pair/token",
+        "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\",\"reveal\":\"0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8\"}",
+        "oneOffPrivateKey": "UZ3w5NFaBxGBHKpEljuZX2oA9LkDumr6ngzSExws14U",
+        "oneOffKey": "BEYQT5KO-yfY_HAIifKcdyOoa372-Ty_KTwCzNkw0PzT5xS1NNXDdeH2hIFFLuluDTsVYXISu4Rn9KuYm5Tkrkg",
+        "sharedSecret": "Izi1KitJK4G6ilTKCRNifxcH990-M0lXPjZNfgVg6_I",
+        "salt": "BEYQT5KO-yfY_HAIifKcdyOoa372-Ty_KTwCzNkw0PzT5xS1NNXDdeH2hIFFLuluDTsVYXISu4Rn9KuYm5TkrkgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-seal-v1\nPOST\n/app/v1/pair/token\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\n1798000000000\nEBESExQVFhcYGRobHB0eHw",
+        "aesKey": "HGpfPARoiUag1yeVoC9RbCWZDziAyWIkD0_SDuX2DPw",
+        "aesIv": "nb-ufUvD5R79GP1f",
+        "sentBody": "7MnzkhtKwnPlBgef3LVeGYJD0HwjtkNTNdrPsi9SCrNaZwQTDIaxevgh_SfvKr2I7VVsVZejqQJnDteA0sKe2LP73zDOcrxOhH7MQPnCXn3Vz13AYjmjSiNZeq29zZJO2upHMlj1Qt9jNlFPLZC4UwkHfOkHmZAduwHL"
+      },
+      {
+        "name": "the request that makes the device",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "time": "1798000000000",
+        "number": "cHFyc3R1dnd4eXp7fH1-fw",
+        "method": "POST",
+        "target": "/app/v1/pair/token",
+        "body": "{\"pairingId\":\"9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\",\"reveal\":\"0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8\"}",
+        "oneOffPrivateKey": "8nE9U13OjkUiaziJ6rsgIgtM8AWsI1X9CupPqDQsbb8",
+        "oneOffKey": "BJrhHD2aX1FuIOsXoQYEFVjvD49terJ5rhnDN59y8G_Y82CLkZ3CshAo3GXHVNMRU7QLcyDq8QCvNoioBZs2Fwk",
+        "sharedSecret": "635oUFmgwVwJBS5vyjigLUe9JJGZ-IBaZLR4wPphPAU",
+        "salt": "BJrhHD2aX1FuIOsXoQYEFVjvD49terJ5rhnDN59y8G_Y82CLkZ3CshAo3GXHVNMRU7QLcyDq8QCvNoioBZs2FwkELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-seal-v1\nPOST\n/app/v1/pair/token\nhttps://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\n1798000000000\ncHFyc3R1dnd4eXp7fH1-fw",
+        "aesKey": "yVJEPAwg2t0JnoHXBpj9VudguGJOPjU5AiZE6hf8Q4k",
+        "aesIv": "Bj6-9Be_2mSkdQNT",
+        "sentBody": "I9qiols_4kRT8DrGy4gORrvDrYzqboqVMnKk5qOFgVgdm9MhPuRaZw6-SioFcLpvNd1WyX2i1mXbbzykCBQYlQCXeJVzruDzWy6D6v5pW8fewtAb0xf4ZFYjHfKT5a0RjDS0yIUVn3iU0k1JtlEY9MHvvros1lpDHr1G"
+      }
+    ],
+    "wrongSeals": [
+      {
+        "name": "another method",
+        "of": "with a body",
+        "change": {
+          "method": "PATCH"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the method"
+      },
+      {
+        "name": "another target",
+        "of": "with a body",
+        "change": {
+          "target": "/app/v1/sessions"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the target"
+      },
+      {
+        "name": "another address",
+        "of": "with a body",
+        "change": {
+          "address": "https://relay.tail0000ab.example.ts.net:7443"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the address: a pairing over a changed link does not open"
+      },
+      {
+        "name": "another machine",
+        "of": "with a body",
+        "change": {
+          "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6c"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the machine"
+      },
+      {
+        "name": "another device",
+        "of": "with a body",
+        "change": {
+          "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7c"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the device: nobody can send it on as their own"
+      },
+      {
+        "name": "another door",
+        "of": "with a body",
+        "change": {
+          "door": "wMHCw8TFxsfIycrLzM3Ozw"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the door: signing again means sealing again"
+      },
+      {
+        "name": "another time",
+        "of": "with a body",
+        "change": {
+          "time": "1798000000001"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the time"
+      },
+      {
+        "name": "another number",
+        "of": "with a body",
+        "change": {
+          "number": "EBESExQVFhcYGRobHB0eHw"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the number"
+      },
+      {
+        "name": "another one-off key",
+        "of": "with a body",
+        "change": {
+          "oneOffKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI"
+        },
+        "refusedBy": "seal",
+        "reason": "the one-off key makes the AES key"
+      },
+      {
+        "name": "a changed byte",
+        "of": "with a body",
+        "change": {
+          "sentBody": "DTRn3I6GGPWevIz6g8aUgNZsLQj6kxA45rBpFYSzcAuUChGuBu9MmkoMuG-7yGD56vqIxmVDdNuIXlZDeY2b5jQB-PIN3gQQUmIPcdFEZg9ZDb2J4KJ91PThLG4-fnHkIKI"
+        },
+        "refusedBy": "seal",
+        "reason": "the tag covers every byte"
+      },
+      {
+        "name": "a changed tag",
+        "of": "with a body",
+        "change": {
+          "sentBody": "DDRn3I6GGPWevIz6g8aUgNZsLQj6kxA45rBpFYSzcAuUChGuBu9MmkoMuG-7yGD56vqIxmVDdNuIXlZDeY2b5jQB-PIN3gQQUmIPcdFEZg9ZDb2J4KJ91PThLG4-fnHkIKM"
+        },
+        "refusedBy": "seal",
+        "reason": "the tag is 16 bytes and all of them count"
+      },
+      {
+        "name": "a byte missing at the end",
+        "of": "with a body",
+        "change": {
+          "sentBody": "DDRn3I6GGPWevIz6g8aUgNZsLQj6kxA45rBpFYSzcAuUChGuBu9MmkoMuG-7yGD56vqIxmVDdNuIXlZDeY2b5jQB-PIN3gQQUmIPcdFEZg9ZDb2J4KJ91PThLG4-fnHkIA"
+        },
+        "refusedBy": "seal",
+        "reason": "the tag is the last 16 bytes"
+      },
+      {
+        "name": "only a tag",
+        "of": "with a body",
+        "change": {
+          "sentBody": "DDRn3I6GGPWevIz6g8aUgA"
+        },
+        "refusedBy": "seal",
+        "reason": "a sealed body holds at least one byte, so it has at least 17"
+      },
+      {
+        "name": "a right seal of nothing",
+        "of": "with a body",
+        "change": {
+          "sentBody": "y1HnoentprO5IyX-tSmLmQ"
+        },
+        "refusedBy": "seal",
+        "reason": "a sealed body holds at least one byte: without a body nothing is sent"
+      },
+      {
+        "name": "a body that is not sealed",
+        "of": "with a body",
+        "change": {
+          "sentBody": "eyJpZCI6IjBiN2E0ZjZlLTJjMWQtNGUzZi04YTliLTVjNmQ3ZThmOWEwYiIsInRleHQiOiJHcsO8w59lLCDmnbHkuqwg8J-RqeKAjfCfkrsifQ"
+        },
+        "refusedBy": "seal",
+        "reason": "no body goes in clear"
+      }
+    ],
+    "approvals": [
+      {
+        "name": "signed by the approval key too",
+        "method": "POST",
+        "target": "/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/permissions/5b0c7d3e-1f2a-4b3c-9d4e-6f7a8b9c0d1e",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "subjectId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "nonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+        "bodySha256": "a1574231fc6d06bee6cd11d224e5136ad48621604ef4b4628a3abbc80511431f",
+        "text": "monad-app-v1\nPOST\n/app/v1/sessions/019b2a4c-0000-7000-8000-00000000002a/permissions/5b0c7d3e-1f2a-4b3c-9d4e-6f7a8b9c0d1e\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\nYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8\na1574231fc6d06bee6cd11d224e5136ad48621604ef4b4628a3abbc80511431f",
+        "signature": "gZWZS4fQqRspLxbLAYlI9fpWf8SzyJ8h5n-AGnJ1xMwzYHfghXej2BtiSAn-Qnm5btY1i0St0pJsKdY6XAoAPw"
+      },
+      {
+        "name": "the request that makes the device",
+        "method": "POST",
+        "target": "/app/v1/pair/token",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "subjectId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "nonce": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+        "bodySha256": "32d07f9ac81de44f8ecbeb5c032b7c0570e7d9c25f2e67050a830e26b3e744d0",
+        "text": "monad-app-v1\nPOST\n/app/v1/pair/token\n3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\nYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8\n32d07f9ac81de44f8ecbeb5c032b7c0570e7d9c25f2e67050a830e26b3e744d0",
+        "signature": "HLkhiLKEfujJnrKly1n6GPm0Ujz6r3ARbcJh4MzmXgNftuitJOPbtIH1DXld9YQOGGhx05Be0vEn4g32DkhYrQ"
+      }
+    ],
+    "wrongApprovals": [
+      {
+        "name": "the hash of the sealed body",
+        "of": "signed by the approval key too",
+        "change": {
+          "bodySha256": "2d4f8d149d939f8f9936868a38e2650e775e3b1dee81692c51ef0e4748ee8787"
+        },
+        "refusedBy": "proof",
+        "reason": "the approval key signs the body before it is sealed"
+      },
+      {
+        "name": "a signature by the request key",
+        "of": "signed by the approval key too",
+        "change": {
+          "signature": "sbGzckam8xOA4LrY0IpGs3VYTXfncIN9k4qdZB1uFRU4cONg62w_5okGXNLTe5QGzLO4p9h4iMafpxpCQZkgJA"
+        },
+        "refusedBy": "proof",
+        "reason": "only the approval key approves"
+      }
+    ],
+    "answers": [
+      {
+        "name": "200",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 200,
+        "body": "{\"id\":\"0b7a4f6e-2c1d-4e3f-8a9b-5c6d7e8f9a0b\",\"state\":\"queued\"}",
+        "oneOffPrivateKey": "twu2TTzBppUrtN_r3JyO_q-fSjhako3eguquqS7KZyU",
+        "oneOffKey": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCg",
+        "sharedSecret": "JNb56ydSDBARz3nLMX7Py8_J-kfyLo2QF0Qymua6s1g",
+        "salt": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n200",
+        "aesKey": "Z18cjqLAXEShgzWxqnpTJwjcqrdSZCqv5Aq--fxAH10",
+        "aesIv": "lij54sTolov_1f_E",
+        "sentBody": "mHCIIA_W46FbTYgvjla-oDiDJsZaSvO6_K7zm3QTU6qEYpzHcCtvmFWHnEQjJid-eiCOIHu_MMQG-N4kiyzjYFszpjVgwfbitKm73Lb5",
+        "bodySha256": "7f8f852c1010b8b45cc1a93925f25689bfe5762529b8356bdc38792b5ea6dd9e",
+        "text": "monad-app-res-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n200\n7f8f852c1010b8b45cc1a93925f25689bfe5762529b8356bdc38792b5ea6dd9e",
+        "proof": "PczrkKoSBB306z92V1CtrpVTpApG9Pxz8r0YdfUYQfUOpj3MxUjBN8uo92sGqE3PJMsgV6Ed9fhdmsf_7nW4XQ"
+      },
+      {
+        "name": "204",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 204,
+        "body": "",
+        "oneOffPrivateKey": "twu2TTzBppUrtN_r3JyO_q-fSjhako3eguquqS7KZyU",
+        "oneOffKey": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCg",
+        "sharedSecret": "JNb56ydSDBARz3nLMX7Py8_J-kfyLo2QF0Qymua6s1g",
+        "salt": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n204",
+        "aesKey": "wRddXwprDc1t6-z2KhnpS04ndKhspxzMrH-UqMU4AeU",
+        "aesIv": "MSP7DQ5kQXCknnxp",
+        "sentBody": "",
+        "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "text": "monad-app-res-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n204\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "proof": "tLS8Kzsd_wTeZkgGzaGdC2wYEfMlqnOenqOgbZy8uvEDsBQb0LfDlDu4sxXK5Tf3eIYvkJV1U1yOmtXDGSIgeQ"
+      },
+      {
+        "name": "200 to a request without a door",
+        "asked": "-",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 200,
+        "body": "{\"text\":\"Gr\u00fc\u00dfe\"}",
+        "oneOffPrivateKey": "aX9OhWNZPro09wZ1Dz4iAQKWYMC6VkaIdPdiKtNdWKw",
+        "oneOffKey": "BF-0SaKFJuaR2ThGx3sSDyxY2qp_Y3ucQRlGRBtVZ19TLlPJgcnPQ8w5qgEcQeF7t1NzZElb6BQ6h4A6MlTCGd0",
+        "sharedSecret": "XAPzAuPr5kzNHV5jPWC_OpXtj_7sc4T6PF97O9oz0lY",
+        "salt": "BF-0SaKFJuaR2ThGx3sSDyxY2qp_Y3ucQRlGRBtVZ19TLlPJgcnPQ8w5qgEcQeF7t1NzZElb6BQ6h4A6MlTCGd0ELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n200",
+        "aesKey": "pFOSYIt8-ZchsQB85GTlbLRwtu9XNcI9fB7dfR85z38",
+        "aesIv": "7WeSC7W6m-L8ZgZB",
+        "sentBody": "Pjam7x8DzzdB-29fgypodRSWKeYo5eFTE53wQDL7FNyLcA",
+        "bodySha256": "8d9eb7aeb82bffde2cf6811f3b258ae6ef5d49a88adec47664f092d77db70eb1",
+        "text": "monad-app-res-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n200\n8d9eb7aeb82bffde2cf6811f3b258ae6ef5d49a88adec47664f092d77db70eb1",
+        "proof": "Jc3ZOJiFlrJz40xjsTRG1y2L3hJLvKfGBS_QfkUQtp5VTKgcOPJSXicO-xb9NquXf8J36UwcGX7lh-SL2H_j9w"
+      },
+      {
+        "name": "a shared secret that begins with a zero byte",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "EBESExQVFhcYGRobHB0eHw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 200,
+        "body": "{\"hits\":[]}",
+        "oneOffPrivateKey": "YBm0gNvats6ofdkf8xOm_UZtbGAN6xGsiIocqJ0n87s",
+        "oneOffKey": "BDi0FKTBS4qyVsY-FHMjeSEiG6qDoh36AMjwLDEWF_X7lU68IFQTj2bx6r0aVU4H_CnQ0OGcnFjWKaFT-acNAXg",
+        "sharedSecret": "ADKsaPYeKgygPGCQ9HdxxHdLhpDrRFdq4Xe0P1Z5Srg",
+        "salt": "BDi0FKTBS4qyVsY-FHMjeSEiG6qDoh36AMjwLDEWF_X7lU68IFQTj2bx6r0aVU4H_CnQ0OGcnFjWKaFT-acNAXgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nEBESExQVFhcYGRobHB0eHw\ngIGCg4SFhoeIiYqLjI2Ojw\n200",
+        "aesKey": "pbztT7LtjOhVAzRWCDqfinL98umYd3Y5iP1_TOoZHb8",
+        "aesIv": "xa6HfKwpLD9NfhYg",
+        "sentBody": "FtcCTuH614GvtBEqdfF_KaDNmKyhPqyXd9U5",
+        "bodySha256": "0d2dc2c55262e8044e8d154ab5a7cdbeb711b4085c3503512bebe5e51389a70d",
+        "text": "monad-app-res-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nEBESExQVFhcYGRobHB0eHw\ngIGCg4SFhoeIiYqLjI2Ojw\n200\n0d2dc2c55262e8044e8d154ab5a7cdbeb711b4085c3503512bebe5e51389a70d",
+        "proof": "I6TDlIjUpT8CwmqPYF-C2YcrbFWdYiI0tMrsmIqNXFZhKrJmaeP_yHagEuBsRp2AWE1Gwhj-UrMP5cY3if2_DQ"
+      },
+      {
+        "name": "a refusal",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 409,
+        "body": "{\"error\":{\"code\":\"card_changed\",\"message\":\"The question is not the one that was shown. Look at it again.\"}}",
+        "oneOffPrivateKey": "twu2TTzBppUrtN_r3JyO_q-fSjhako3eguquqS7KZyU",
+        "oneOffKey": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCg",
+        "sharedSecret": "JNb56ydSDBARz3nLMX7Py8_J-kfyLo2QF0Qymua6s1g",
+        "salt": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n409",
+        "aesKey": "t4RerCSOrxMZD2BnQn1W1PwMTid1watJcqu8QkpBv1g",
+        "aesIv": "597f554tVTLULzvo",
+        "sentBody": "05kKUu6KbT5oBcM4_1NhsBO_oX5Tm7Kg-1pcA0IjjG2YJd8hXxPFp1XxTBuece8IkqBinhexkKWZjufQ6aV1NiGQvCLlLJchw_uI2GoFNLEmtwDGtZCGCyAXLYh7G64w8-nPqtBd0VDhYrqY5DNUCHbSlcQdc_ylK843",
+        "bodySha256": "fe33a009da5610f47cb43f8d10eb033b99c057015b67ce9e1850430ce002d0d0",
+        "text": "monad-app-res-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n409\nfe33a009da5610f47cb43f8d10eb033b99c057015b67ce9e1850430ce002d0d0",
+        "proof": "LhFxpi2f18KvJBtUBNjX0aKunB7Hf-WTq1EkeAh99EWAN76MJiKwOBI_YJ-qbwRPyLLh-gL_2LihGAfRmfOMeQ"
+      },
+      {
+        "name": "the refusal that names a new door",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "wMHCw8TFxsfIycrLzM3Ozw",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 409,
+        "body": "{\"error\":{\"code\":\"door_changed\",\"message\":\"This computer opened its door again. Sign the request again.\"}}",
+        "oneOffPrivateKey": "twu2TTzBppUrtN_r3JyO_q-fSjhako3eguquqS7KZyU",
+        "oneOffKey": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCg",
+        "sharedSecret": "JNb56ydSDBARz3nLMX7Py8_J-kfyLo2QF0Qymua6s1g",
+        "salt": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\nwMHCw8TFxsfIycrLzM3Ozw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n409",
+        "aesKey": "kmEr7PeHCnZOVviEW5nFxXKkHO9LkFSLfLf0wnfs4b8",
+        "aesIv": "RbZfapu-YKKlrQ_D",
+        "sentBody": "AbYTGDZRMHgmiZj5L2F0TEq8oXPqZ4GlUiGI9c0V0EIqmhozUdniKkut-NJkPRHj15a6rMINaUNOeehMbVu7PV4s2KPCq2_PTTd25SaqpbgX4EHD3v7xPnsfjuJD3rpgV3ydvN3g1vuTd-nuLCtJIX0zSiNp8n14Iyo",
+        "bodySha256": "4f0ad00fb783e00d8deb283ee3fc3bbc015d07d87eb62a0da36030727234fbaf",
+        "text": "monad-app-res-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\nwMHCw8TFxsfIycrLzM3Ozw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n409\n4f0ad00fb783e00d8deb283ee3fc3bbc015d07d87eb62a0da36030727234fbaf",
+        "proof": "aaQjTgfaI3JsoYdWvgZg7C2mvfFlzseY5EnNedB2CrHPNWlGDiDhdG_dj1TMMpJTxxaMuuMJuou0cXJWB57JCg"
+      },
+      {
+        "name": "the second answer to the same bytes",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "answerNumber": "kJGSk5SVlpeYmZqbnJ2enw",
+        "status": 409,
+        "body": "{\"error\":{\"code\":\"request_repeated\",\"message\":\"This request came before. Sign it again.\"}}",
+        "oneOffPrivateKey": "twu2TTzBppUrtN_r3JyO_q-fSjhako3eguquqS7KZyU",
+        "oneOffKey": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCg",
+        "sharedSecret": "JNb56ydSDBARz3nLMX7Py8_J-kfyLo2QF0Qymua6s1g",
+        "salt": "BA81J_-fdBJxCFbgzXYv7MtDFz6xHaQla8khAzkSrhl5jKlbuQBFVq14vBZB-ia3MDVM9w8iyVKdJqubPjzYTCgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\nkJGSk5SVlpeYmZqbnJ2enw\n409",
+        "aesKey": "j030ytP_KiymfsJWbhTrYPLeb5CwRP43PGu7YJ55HXM",
+        "aesIv": "mxb0TZYfru6_rJZk",
+        "sentBody": "-BwWH8RscPTDctWIEde8us-3ZjvgE7SYt1rCLEbHNICRTnCnjaPdpVR3PkQIIaGiuv5uAT3DQ7R7uiKRW-Fb8IiA6a26u8eSc4FdTu0z2qrVV52r-T2F1tnWc4TBNutftTZaBKsmbYyzfA",
+        "bodySha256": "33fd8e3366f3bb4a482a7545add4a1d7a38c9ee0eef37f7711a9f4e8a9a05324",
+        "text": "monad-app-res-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\nkJGSk5SVlpeYmZqbnJ2enw\n409\n33fd8e3366f3bb4a482a7545add4a1d7a38c9ee0eef37f7711a9f4e8a9a05324",
+        "proof": "C0-Adi41sgHh5L0G_b2h0ryhtpTUFnGEIAy7wmwNO7mcDmY7PzQec1vSrt5rqM1_ZK3hJd5hZbuTI1Uat1Wjnw"
+      },
+      {
+        "name": "to the first request of a pairing",
+        "asked": "-",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 200,
+        "body": "{\"status\":\"requested\",\"random\":\"sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8\"}",
+        "oneOffPrivateKey": "IUlIilvC_qs_20M1XiyJ9AGG04Z4pSUxzwnahcU9qQw",
+        "oneOffKey": "BPMRBE9qJeDov2iA5w6NbzDbNpg9OZidA_RIhsimPgQcewPI5YBEt850RbTv9KGMAGRqOchPH3ufuKgzRhrvrNI",
+        "sharedSecret": "gchmhJLst-pfVvhZGVDjENfhiqm7MKbVDXeqkrY1wL0",
+        "salt": "BPMRBE9qJeDov2iA5w6NbzDbNpg9OZidA_RIhsimPgQcewPI5YBEt850RbTv9KGMAGRqOchPH3ufuKgzRhrvrNIELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n200",
+        "aesKey": "A4Mz2fPKIm2JaJvNdj2wro99iZl0QSxXru5hrIvpT6I",
+        "aesIv": "XlBpDJF6IliMbjJT",
+        "sentBody": "VMhIiFdROnsCIoPRtgFUF5RC-jrkLEQtDVVmBvSdufOtL7mWy3OeNDEDUw4MEMssWAKNUekor4_WlejXjPr28RUZKe3Ge-8IBiO_6wNh7DapWHWfwTH1SLkUwbz8",
+        "bodySha256": "60624bc30140b1d59eafbeab81e40b06c54c7707fa0d94c07d8a3b3bf58fe286",
+        "text": "monad-app-res-v1\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n200\n60624bc30140b1d59eafbeab81e40b06c54c7707fa0d94c07d8a3b3bf58fe286",
+        "proof": "GV1A0btkxK8puBCOAZ2kaQoVjhbPL0BvhNWHbJJSkOC2CvLPf7S4WR8eliCakCzcgp4_1QgPT-KTBajF8CigDQ"
+      },
+      {
+        "name": "to a pairing whose digits nobody typed yet",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "EBESExQVFhcYGRobHB0eHw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 200,
+        "body": "{\"status\":\"waiting\"}",
+        "oneOffPrivateKey": "UZ3w5NFaBxGBHKpEljuZX2oA9LkDumr6ngzSExws14U",
+        "oneOffKey": "BEYQT5KO-yfY_HAIifKcdyOoa372-Ty_KTwCzNkw0PzT5xS1NNXDdeH2hIFFLuluDTsVYXISu4Rn9KuYm5Tkrkg",
+        "sharedSecret": "Izi1KitJK4G6ilTKCRNifxcH990-M0lXPjZNfgVg6_I",
+        "salt": "BEYQT5KO-yfY_HAIifKcdyOoa372-Ty_KTwCzNkw0PzT5xS1NNXDdeH2hIFFLuluDTsVYXISu4Rn9KuYm5TkrkgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\nEBESExQVFhcYGRobHB0eHw\ngIGCg4SFhoeIiYqLjI2Ojw\n200",
+        "aesKey": "AAsnNfR20zxcrGhRY-2_cxOzxE3LXYdFuTuiGAaYUrE",
+        "aesIv": "v23RL9JdB8Ic1K_q",
+        "sentBody": "04Q5qI2rmjpBlCc6_ttNlap13UijzDRuFZBkFrhQmpuFBxxx",
+        "bodySha256": "963f08f913b2bb111def4c8a8206b5b315c14ff52fbb770c741bf737f139f063",
+        "text": "monad-app-res-v1\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\nEBESExQVFhcYGRobHB0eHw\ngIGCg4SFhoeIiYqLjI2Ojw\n200\n963f08f913b2bb111def4c8a8206b5b315c14ff52fbb770c741bf737f139f063",
+        "proof": "i5CJ7mWadRkMrX2LfN_7eajtpJHUIMcdVa__7knhoQe_q4Ic92b7jCSez9NFEUefrJb0ZhvvY6eQRr_k4GEGnA"
+      },
+      {
+        "name": "to a pairing whose digits were right",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "MDEyMzQ1Njc4OTo7PD0-Pw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 200,
+        "body": "{\"status\":\"confirmed\",\"nonce\":\"YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8\"}",
+        "oneOffPrivateKey": "OWM7cLY4ZmD8P0Z3J5GliVBzgtWx2zU81Cz-BqLMRxM",
+        "oneOffKey": "BDezi-_g1DVQenoZpOQ6lsMW_CkFqgvPCjzpwYZPeGmrgXi4gshi7C81hCMD1EXwCCLtAVdZHKKGic-8PBJT1Og",
+        "sharedSecret": "Nwt0RgH4-KoeCloi0X6xdhEcofLyOX8kNRluHHM1yRk",
+        "salt": "BDezi-_g1DVQenoZpOQ6lsMW_CkFqgvPCjzpwYZPeGmrgXi4gshi7C81hCMD1EXwCCLtAVdZHKKGic-8PBJT1OgELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\nMDEyMzQ1Njc4OTo7PD0-Pw\ngIGCg4SFhoeIiYqLjI2Ojw\n200",
+        "aesKey": "q3YlsmzLUvXJg5fapBZsGQ1t8JZb03Q0omLcQYJBYyU",
+        "aesIv": "uSdXYSAUa_hPTihh",
+        "sentBody": "HkkpGw5vECpJNnk2OOrwsbxSU_sLGNFgUpy6KTBNBm1feGBTOqL-Pz2B817LQ6fzeywrFGpYqLwM2PiPrIeB_aOuuG32rP62fmpKYdxmPZ6F2uFNuB2DUAl13cs",
+        "bodySha256": "2e835060f9466d760ba28b55ded3ff1a65d7cff7a69a2a63f04f2d490f056ee2",
+        "text": "monad-app-res-v1\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\nMDEyMzQ1Njc4OTo7PD0-Pw\ngIGCg4SFhoeIiYqLjI2Ojw\n200\n2e835060f9466d760ba28b55ded3ff1a65d7cff7a69a2a63f04f2d490f056ee2",
+        "proof": "rd5cVUeqOAQbd31qfWgXXhWaWgUegnY3eT5XOVy2CoAGZJo8vv1nUsoUyEaoB3gzFQ77JaIogL6UXdsYjaQSww"
+      },
+      {
+        "name": "to the request that made the device",
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "deviceId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "cHFyc3R1dnd4eXp7fH1-fw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "status": 200,
+        "body": "{\"status\":\"paired\",\"deviceId\":\"019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\"}",
+        "oneOffPrivateKey": "8nE9U13OjkUiaziJ6rsgIgtM8AWsI1X9CupPqDQsbb8",
+        "oneOffKey": "BJrhHD2aX1FuIOsXoQYEFVjvD49terJ5rhnDN59y8G_Y82CLkZ3CshAo3GXHVNMRU7QLcyDq8QCvNoioBZs2Fwk",
+        "sharedSecret": "635oUFmgwVwJBS5vyjigLUe9JJGZ-IBaZLR4wPphPAU",
+        "salt": "BJrhHD2aX1FuIOsXoQYEFVjvD49terJ5rhnDN59y8G_Y82CLkZ3CshAo3GXHVNMRU7QLcyDq8QCvNoioBZs2FwkELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\ncHFyc3R1dnd4eXp7fH1-fw\ngIGCg4SFhoeIiYqLjI2Ojw\n200",
+        "aesKey": "j0YevoKL4yOdDEaBvQ1teelsNO1PMOwLkHq6M390QtI",
+        "aesIv": "ICopSOFGNSsVp8I3",
+        "sentBody": "_j7No1hcc62bOkQwOcibY6QBfhLWyJImM3Gph6R3wX0ARyFXZvImVnrCbYwO6VcgVQElu4lW_slesrqaDD-1MDkvVbcBCz1sKGbOVHhFPGnuWy1weQ",
+        "bodySha256": "88ad2f526e52ade77d94977cc27c4945a2aa1f8e934fa8f5e2525cd08d022e75",
+        "text": "monad-app-res-v1\n9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d\noKGio6SlpqeoqaqrrK2urw\ncHFyc3R1dnd4eXp7fH1-fw\ngIGCg4SFhoeIiYqLjI2Ojw\n200\n88ad2f526e52ade77d94977cc27c4945a2aa1f8e934fa8f5e2525cd08d022e75",
+        "proof": "04KHomtK0gaGcX_1EtT8xsV1hsz6gF1984cZpqpD8U1n0FEY5YFtrP9UiLcXMXz_Tu7ggOa3KciROUlFu1Aq7A"
+      }
+    ],
+    "wrongAnswers": [
+      {
+        "name": "a device id in capitals",
+        "of": "200",
+        "change": {
+          "deviceId": "019B2A4C-5D6E-7F80-9A1B-2C3D4E5F6A7B"
+        },
+        "refusedBy": "form",
+        "reason": "an id is a UUID in lower case"
+      },
+      {
+        "name": "an answer to another device",
+        "of": "200",
+        "change": {
+          "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7c"
+        },
+        "refusedBy": "proof",
+        "reason": "the device is signed: another phone's answer to the same number is not this one's"
+      },
+      {
+        "name": "no door",
+        "of": "200",
+        "change": {
+          "door": "-"
+        },
+        "refusedBy": "form",
+        "reason": "every signed answer names its door"
+      },
+      {
+        "name": "another door",
+        "of": "200",
+        "change": {
+          "door": "wMHCw8TFxsfIycrLzM3Ozw"
+        },
+        "refusedBy": "proof",
+        "reason": "the door is signed"
+      },
+      {
+        "name": "a number of 15 bytes",
+        "of": "200",
+        "change": {
+          "number": "AAECAwQFBgcICQoLDA0O"
+        },
+        "refusedBy": "form",
+        "reason": "a number is 16 bytes"
+      },
+      {
+        "name": "an answer to another request",
+        "of": "200",
+        "change": {
+          "number": "EBESExQVFhcYGRobHB0eHw"
+        },
+        "refusedBy": "proof",
+        "reason": "the request's number is signed"
+      },
+      {
+        "name": "an answer's number of 17 bytes",
+        "of": "200",
+        "change": {
+          "answerNumber": "gIGCg4SFhoeIiYqLjI2Oj5A"
+        },
+        "refusedBy": "form",
+        "reason": "an answer's number is 16 bytes"
+      },
+      {
+        "name": "another number of the answer",
+        "of": "200",
+        "change": {
+          "answerNumber": "kJGSk5SVlpeYmZqbnJ2enw"
+        },
+        "refusedBy": "proof",
+        "reason": "the answer's number is signed"
+      },
+      {
+        "name": "a status that is none",
+        "of": "200",
+        "change": {
+          "status": 99
+        },
+        "refusedBy": "form",
+        "reason": "a status is 200 to 299 or 400 to 599"
+      },
+      {
+        "name": "a status above them all",
+        "of": "200",
+        "change": {
+          "status": 600
+        },
+        "refusedBy": "form",
+        "reason": "a status is 200 to 299 or 400 to 599"
+      },
+      {
+        "name": "a redirect",
+        "of": "200",
+        "change": {
+          "status": 307
+        },
+        "refusedBy": "form",
+        "reason": "monadd redirects nobody"
+      },
+      {
+        "name": "another status",
+        "of": "200",
+        "change": {
+          "status": 201
+        },
+        "refusedBy": "proof",
+        "reason": "the status is signed"
+      },
+      {
+        "name": "another body",
+        "of": "200",
+        "change": {
+          "sentBody": "mXCIIA_W46FbTYgvjla-oDiDJsZaSvO6_K7zm3QTU6qEYpzHcCtvmFWHnEQjJid-eiCOIHu_MMQG-N4kiyzjYFszpjVgwfbitKm73Lb5"
+        },
+        "refusedBy": "proof",
+        "reason": "the body is signed, as it was sent"
+      },
+      {
+        "name": "a body that is not sealed",
+        "of": "200",
+        "change": {
+          "sentBody": "eyJpZCI6IjBiN2E0ZjZlLTJjMWQtNGUzZi04YTliLTVjNmQ3ZThmOWEwYiIsInN0YXRlIjoicXVldWVkIn0"
+        },
+        "refusedBy": "proof",
+        "reason": "the body is signed as it was sent, so sealed"
+      },
+      {
+        "name": "a signature in DER",
+        "of": "200",
+        "change": {
+          "proof": "MEQCID3M65CqEgQd9Os_dldQra6VU6QKRvT8c_K9GHX1GEH1AiAOpj3MxUjBN8uo92sGqE3PJMsgV6Ed9fhdmsf_7nW4XQ"
+        },
+        "refusedBy": "form",
+        "reason": "a signature is 64 bytes: r, then s"
+      },
+      {
+        "name": "a signature by somebody else",
+        "of": "200",
+        "change": {
+          "proof": "IVD44iBAhMcNVba10I8-Am0XQfUuPLSHjSEKWhtknTbzmBuS5vSjWCUxrBGngVk4zi9f5e_a20xWW7fjOOwItg"
+        },
+        "refusedBy": "proof",
+        "reason": "only the machine's sign key signs an answer"
+      },
+      {
+        "name": "a signature by the machine's agree key",
+        "of": "200",
+        "change": {
+          "proof": "YUydBMl2CLNBWJxkNPO646Ju82kdVKv2UnpVCgv3WfhwuANenyG-fmLV68JltVHRMsxUeYesk7I7mux1jphUJg"
+        },
+        "refusedBy": "proof",
+        "reason": "only the machine's sign key signs an answer"
+      },
+      {
+        "name": "a stream's proof for an empty answer",
+        "of": "204",
+        "change": {
+          "status": 200,
+          "proof": "KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A"
+        },
+        "refusedBy": "proof",
+        "reason": "the last line of a stream's proof is the word stream"
+      }
+    ],
+    "wrongAnswerSeals": [
+      {
+        "name": "another device",
+        "of": "200",
+        "change": {
+          "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7c"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the device"
+      },
+      {
+        "name": "another door",
+        "of": "200",
+        "change": {
+          "door": "wMHCw8TFxsfIycrLzM3Ozw"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the door"
+      },
+      {
+        "name": "another request",
+        "of": "200",
+        "change": {
+          "number": "EBESExQVFhcYGRobHB0eHw"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the request's number"
+      },
+      {
+        "name": "another answer to the same request",
+        "of": "200",
+        "change": {
+          "answerNumber": "kJGSk5SVlpeYmZqbnJ2enw"
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the answer's number"
+      },
+      {
+        "name": "another status",
+        "of": "200",
+        "change": {
+          "status": 201
+        },
+        "refusedBy": "seal",
+        "reason": "the seal is bound to the status"
+      },
+      {
+        "name": "another one-off key",
+        "of": "200",
+        "change": {
+          "oneOffKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI"
+        },
+        "refusedBy": "seal",
+        "reason": "an answer is for the phone that has the one-off key"
+      },
+      {
+        "name": "a changed byte",
+        "of": "200",
+        "change": {
+          "sentBody": "mXCIIA_W46FbTYgvjla-oDiDJsZaSvO6_K7zm3QTU6qEYpzHcCtvmFWHnEQjJid-eiCOIHu_MMQG-N4kiyzjYFszpjVgwfbitKm73Lb5"
+        },
+        "refusedBy": "seal",
+        "reason": "the tag covers every byte"
+      },
+      {
+        "name": "a right seal of nothing",
+        "of": "200",
+        "change": {
+          "sentBody": "KT4f7_jdTMcdWdLfPWFryg"
+        },
+        "refusedBy": "seal",
+        "reason": "a sealed body holds at least one byte: an empty answer is sent empty"
+      },
+      {
+        "name": "the request's own body sent back",
+        "of": "200",
+        "change": {
+          "sentBody": "DDRn3I6GGPWevIz6g8aUgNZsLQj6kxA45rBpFYSzcAuUChGuBu9MmkoMuG-7yGD56vqIxmVDdNuIXlZDeY2b5jQB-PIN3gQQUmIPcdFEZg9ZDb2J4KJ91PThLG4-fnHkIKI"
+        },
+        "refusedBy": "seal",
+        "reason": "the first line of an answer's seal is monad-app-res-seal-v1, so the two ways have different keys"
+      }
+    ],
+    "doors": [
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "oKGio6SlpqeoqaqrrK2urw",
+        "fits": true
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "wMHCw8TFxsfIycrLzM3Ozw",
+        "fits": false
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "wMHCw8TFxsfIycrLzM3Ozw",
+        "code": "door_changed",
+        "fits": true
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "oKGio6SlpqeoqaqrrK2urw",
+        "code": "door_changed",
+        "fits": false
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "oKGio6SlpqeoqaqrrK2urw",
+        "code": "device_revoked",
+        "fits": true
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "wMHCw8TFxsfIycrLzM3Ozw",
+        "code": "device_revoked",
+        "fits": false
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "wMHCw8TFxsfIycrLzM3Ozw",
+        "code": "login_refused",
+        "fits": false
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "wMHCw8TFxsfIycrLzM3Ozw",
+        "code": "clock_differs",
+        "fits": false
+      },
+      {
+        "asked": "-",
+        "answered": "oKGio6SlpqeoqaqrrK2urw",
+        "fits": true
+      },
+      {
+        "asked": "-",
+        "answered": "oKGio6SlpqeoqaqrrK2urw",
+        "code": "clock_differs",
+        "fits": true
+      },
+      {
+        "asked": "-",
+        "answered": "oKGio6SlpqeoqaqrrK2urw",
+        "code": "door_changed",
+        "fits": false
+      },
+      {
+        "asked": "-",
+        "answered": "-",
+        "fits": false
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "-",
+        "code": "door_changed",
+        "fits": false
+      },
+      {
+        "asked": "oKGio6SlpqeoqaqrrK2urw",
+        "answered": "wMHCw8TFxsfIycrLzM3Ozw\n",
+        "code": "door_changed",
+        "fits": false
+      },
+      {
+        "asked": "",
+        "answered": "wMHCw8TFxsfIycrLzM3Ozw",
+        "code": "door_changed",
+        "fits": false
+      }
+    ],
+    "streams": [
+      {
+        "name": "a stream",
+        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b",
+        "door": "oKGio6SlpqeoqaqrrK2urw",
+        "number": "AAECAwQFBgcICQoLDA0ODw",
+        "answerNumber": "gIGCg4SFhoeIiYqLjI2Ojw",
+        "text": "monad-app-res-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n200\nstream",
+        "proof": "KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A",
+        "firstEvent": "event: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "oneOffPrivateKey": "vxvcGmq5hW5LJqrA0kbdsCAIdzVsSngQgQsTM3DB9-s",
+        "oneOffKey": "BDRkm9sXv5gE5M7DbqG8wRyurpyVvK5Yb86C1csv7cNuNi422-cVfnVKLhEOkFGqodDvj7qtRrMs1Cz4f6ZAmJ0",
+        "sharedSecret": "VAqcjDI-BYTfKrcfDJvlyGJb0F0HszuCI6O6r77Gtqo",
+        "salt": "BDRkm9sXv5gE5M7DbqG8wRyurpyVvK5Yb86C1csv7cNuNi422-cVfnVKLhEOkFGqodDvj7qtRrMs1Cz4f6ZAmJ0ELJKVl6dYxtZISzR00Yh7zixdlCu5tshJJQY5mvSuu4lAnUMtwRwG94ydqC6CQYobPNnITTtzE93HW85dr27Hbw",
+        "sealText": "monad-app-res-seal-v1\n019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\noKGio6SlpqeoqaqrrK2urw\nAAECAwQFBgcICQoLDA0ODw\ngIGCg4SFhoeIiYqLjI2Ojw\n200",
+        "aesKey": "gynBeuO26A4AU6onLOpw4h4TLyA0Gk4kyo5AAk97vxc",
+        "aesIv": "GC4YnsF3zhhrsaf9",
+        "events": [
+          {
+            "index": 0,
+            "iv": "GC4YnsF3zhhrsaf9",
+            "event": "event: hello\ndata: {\"machineId\":\"3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b\",\"deviceId\":\"019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b\"}\n\n",
+            "sent": "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n"
+          },
+          {
+            "index": 1,
+            "iv": "GC4YnsF3zhhrsaf8",
+            "event": ": keepalive\n\n",
+            "sent": "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+          },
+          {
+            "index": 2,
+            "iv": "GC4YnsF3zhhrsaf_",
+            "event": "id: 7\nevent: event\ndata: {\"seq\":7,\"sessionId\":\"019b2a4c-0000-7000-8000-00000000002a\",\"ts\":\"2026-12-21T20:00:00.000Z\",\"kind\":\"prompt\",\"payload\":{\"text\":\"Gr\u00fc\u00dfe\"}}\n\n",
+            "sent": "data: q188qeAOKfGqN4UEc3afMpRtEEXwBws1h3sNXSv67Mn6TlVvtn8ZwF92CT3nzSSp80XOZZwPpuiXp3GioDELhsniAy1246i8MYIwoMwH2toEWMUTqjGFNdG5aNarSiiM6Gd7sWuy8lB_e4tHEcozEh7RIC-bAjmXKZl0cDybZzhVy5vEg9OWFpoazS5Cy0SdumB50Qb1PgvVqJz0APK96x-g-GcfGwhq7Imyms_XfyvdI7G3\n\n"
+          }
+        ],
+        "laterEvents": [
+          {
+            "index": 255,
+            "iv": "GC4YnsF3zhhrsacC",
+            "event": ": keepalive\n\n",
+            "sent": "data: WZdTXf6H_4ZDUuuxGw-ehsm66jpl9w5ZkdRFALY\n\n"
+          },
+          {
+            "index": 256,
+            "iv": "GC4YnsF3zhhrsab9",
+            "event": ": keepalive\n\n",
+            "sent": "data: oIgmT6itWPQcynVDq_NjfFjGaMLaNkEGWb6RosI\n\n"
+          },
+          {
+            "index": 65536,
+            "iv": "GC4YnsF3zhhrsKf9",
+            "event": ": keepalive\n\n",
+            "sent": "data: ByIWvJf5NGQhiiKGn1JRT2kohjKmXCJ-9y9UF8g\n\n"
+          },
+          {
+            "index": 4294967296,
+            "iv": "GC4YnsF3zhlrsaf9",
+            "event": ": keepalive\n\n",
+            "sent": "data: CA5hk_1Ir4RORwntNrPRYNDn4fhRwouLRri0fJA\n\n"
+          }
+        ]
+      }
+    ],
+    "wrongStreams": [
+      {
+        "name": "a device id that is none",
+        "of": "a stream",
+        "change": {
+          "deviceId": "device"
+        },
+        "refusedBy": "form",
+        "reason": "an id is a UUID in lower case"
+      },
+      {
+        "name": "a stream of another device",
+        "of": "a stream",
+        "change": {
+          "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7c"
+        },
+        "refusedBy": "proof",
+        "reason": "the device is signed"
+      },
+      {
+        "name": "no door",
+        "of": "a stream",
+        "change": {
+          "door": "-"
+        },
+        "refusedBy": "form",
+        "reason": "every proof names its door"
+      },
+      {
+        "name": "another door",
+        "of": "a stream",
+        "change": {
+          "door": "wMHCw8TFxsfIycrLzM3Ozw"
+        },
+        "refusedBy": "proof",
+        "reason": "the door is signed"
+      },
+      {
+        "name": "a number with padding",
+        "of": "a stream",
+        "change": {
+          "number": "AAECAwQFBgcICQoLDA0ODw=="
+        },
+        "refusedBy": "form",
+        "reason": "base64url has no padding here"
+      },
+      {
+        "name": "the answer to another request",
+        "of": "a stream",
+        "change": {
+          "number": "EBESExQVFhcYGRobHB0eHw"
+        },
+        "refusedBy": "proof",
+        "reason": "the request's number is signed"
+      },
+      {
+        "name": "no number of its own",
+        "of": "a stream",
+        "change": {
+          "answerNumber": ""
+        },
+        "refusedBy": "form",
+        "reason": "a stream has a number of its own, 16 bytes"
+      },
+      {
+        "name": "another number of its own",
+        "of": "a stream",
+        "change": {
+          "answerNumber": "kJGSk5SVlpeYmZqbnJ2enw"
+        },
+        "refusedBy": "proof",
+        "reason": "the stream's own number is signed"
+      },
+      {
+        "name": "a signature of 65 bytes",
+        "of": "a stream",
+        "change": {
+          "proof": "KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3AA"
+        },
+        "refusedBy": "form",
+        "reason": "a signature is 64 bytes: r, then s"
+      },
+      {
+        "name": "the proof of an empty answer",
+        "of": "a stream",
+        "change": {
+          "proof": "Kp-lfefZw-0nkOsQ16mmwjg2rLSx-w3UqY3nuuxZYQbrRXNBkEEzijfnP0HhhtXEjQ5qiuIWX6D0QXWRAir-pg"
+        },
+        "refusedBy": "proof",
+        "reason": "the last line of a stream's proof is the word stream"
+      }
+    ],
+    "wrongFirstEvents": [
+      {
+        "name": "another name",
+        "event": "event: hello\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "the first event is proof"
+      },
+      {
+        "name": "no name",
+        "event": "data: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "the first event is proof"
+      },
+      {
+        "name": "an id",
+        "event": "id: 1\nevent: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "it has two lines, event and data"
+      },
+      {
+        "name": "a comment before it",
+        "event": ": keepalive\n\nevent: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "nothing comes before it"
+      },
+      {
+        "name": "a retry behind it",
+        "event": "event: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\nretry: 1\n\n",
+        "reason": "it has two lines, event and data"
+      },
+      {
+        "name": "CR LF",
+        "event": "event: proof\r\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\r\n\r\n",
+        "reason": "a line ends with one line feed"
+      },
+      {
+        "name": "no space behind the colon",
+        "event": "event: proof\ndata:{\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "it is these bytes and no others"
+      },
+      {
+        "name": "a fourth field",
+        "event": "event: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\",\"note\":\"x\"}\n\n",
+        "reason": "its data has three fields"
+      },
+      {
+        "name": "two fields",
+        "event": "event: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "its data has three fields"
+      },
+      {
+        "name": "another order",
+        "event": "event: proof\ndata: {\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "the order is door, answer, proof"
+      },
+      {
+        "name": "white space in the data",
+        "event": "event: proof\ndata: {\"door\": \"oKGio6SlpqeoqaqrrK2urw\",\"answer\": \"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\": \"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "it is these bytes and no others"
+      },
+      {
+        "name": "a door that is none",
+        "event": "event: proof\ndata: {\"door\":\"----------------------\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n",
+        "reason": "a door is 16 bytes in their one spelling"
+      },
+      {
+        "name": "no empty line behind it",
+        "event": "event: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n",
+        "reason": "an event ends with an empty line"
+      },
+      {
+        "name": "text behind it",
+        "event": "event: proof\ndata: {\"door\":\"oKGio6SlpqeoqaqrrK2urw\",\"answer\":\"gIGCg4SFhoeIiYqLjI2Ojw\",\"proof\":\"KrVEJwPYYwA9U63ved9dRlzIgbe8ReIDIWRedEZ_XT6RXN3Gt6aDOrApat5-qR5LRkUaycOh-zn2YN3du7JJ3A\"}\n\n: keepalive\n\n",
+        "reason": "nothing is behind its empty line: what comes there is another event, and sealed"
+      }
+    ],
+    "wrongStreamEvents": [
+      {
+        "name": "one left out",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "data: q188qeAOKfGqN4UEc3afMpRtEEXwBws1h3sNXSv67Mn6TlVvtn8ZwF92CT3nzSSp80XOZZwPpuiXp3GioDELhsniAy1246i8MYIwoMwH2toEWMUTqjGFNdG5aNarSiiM6Gd7sWuy8lB_e4tHEcozEh7RIC-bAjmXKZl0cDybZzhVy5vEg9OWFpoazS5Cy0SdumB50Qb1PgvVqJz0APK96x-g-GcfGwhq7Imyms_XfyvdI7G3\n\n"
+        ],
+        "opens": 1,
+        "reason": "each event has its place in the count"
+      },
+      {
+        "name": "the first left out",
+        "sent": [
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 0,
+        "reason": "the count begins with 0"
+      },
+      {
+        "name": "two the other way round",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "data: q188qeAOKfGqN4UEc3afMpRtEEXwBws1h3sNXSv67Mn6TlVvtn8ZwF92CT3nzSSp80XOZZwPpuiXp3GioDELhsniAy1246i8MYIwoMwH2toEWMUTqjGFNdG5aNarSiiM6Gd7sWuy8lB_e4tHEcozEh7RIC-bAjmXKZl0cDybZzhVy5vEg9OWFpoazS5Cy0SdumB50Qb1PgvVqJz0APK96x-g-GcfGwhq7Imyms_XfyvdI7G3\n\n",
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 1,
+        "reason": "after one that does not open, nothing opens"
+      },
+      {
+        "name": "one twice",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 1,
+        "reason": "each event has its place in the count"
+      },
+      {
+        "name": "one in clear between them",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "event: question\ndata: {\"title\":\"invented\"}\n\n",
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 1,
+        "reason": "nothing in clear comes after the proof"
+      },
+      {
+        "name": "one replaced, and then the one behind it",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "data: aW52ZW50ZWQgYW5kIG5vdCBzZWFsZWQ\n\n",
+          "data: q188qeAOKfGqN4UEc3afMpRtEEXwBws1h3sNXSv67Mn6TlVvtn8ZwF92CT3nzSSp80XOZZwPpuiXp3GioDELhsniAy1246i8MYIwoMwH2toEWMUTqjGFNdG5aNarSiiM6Gd7sWuy8lB_e4tHEcozEh7RIC-bAjmXKZl0cDybZzhVy5vEg9OWFpoazS5Cy0SdumB50Qb1PgvVqJz0APK96x-g-GcfGwhq7Imyms_XfyvdI7G3\n\n"
+        ],
+        "opens": 1,
+        "reason": "the last one is in its place, and does not count: the phone ended the stream at the one before"
+      },
+      {
+        "name": "one of another stream of the same request",
+        "sent": [
+          "data: mXbfR8BgGYEOl_qcGv_ANOK2cRUarPNpiRC_sB8S3896HHIJzWZtYEx6KMQ7HNSI9lgOZeZ6Ew1vVC3f_H81j3L57o7W3l9ZIgCrDpdMTlIPLSn4wqyjsjmpf2C2HNftnLNsBk4iT0nLS_aLVAsuzKWabJuKKnoMgoVFmgp_kiyzUOlrjYuKvMDD2Q\n\n"
+        ],
+        "opens": 0,
+        "reason": "the stream's own number is in the keys"
+      },
+      {
+        "name": "a changed byte",
+        "sent": [
+          "data: UQ4iNbLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n"
+        ],
+        "opens": 0,
+        "reason": "the tag covers every byte"
+      },
+      {
+        "name": "an id in clear",
+        "sent": [
+          "id: 1\ndata: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n"
+        ],
+        "opens": 0,
+        "reason": "a sealed event is one data line and an empty line"
+      },
+      {
+        "name": "an id in clear behind it",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\nid: 9\n\n"
+        ],
+        "opens": 0,
+        "reason": "a sealed event is one data line and an empty line"
+      },
+      {
+        "name": "a comment between them",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          ": x\n\n",
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 1,
+        "reason": "whatever stands between two empty lines is a sealed event or ends the stream: a reader of events would skip it, and keep an id"
+      },
+      {
+        "name": "an id alone between them",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "id: 9\n\n",
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 1,
+        "reason": "whatever stands between two empty lines is a sealed event or ends the stream: a reader of events would skip it, and keep an id"
+      },
+      {
+        "name": "a retry alone between them",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "retry: 1\n\n",
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 1,
+        "reason": "whatever stands between two empty lines is a sealed event or ends the stream: a reader of events would skip it, and keep an id"
+      },
+      {
+        "name": "an empty line more between them",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "\n\n",
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w\n\n"
+        ],
+        "opens": 1,
+        "reason": "whatever stands between two empty lines is a sealed event or ends the stream: a reader of events would skip it, and keep an id"
+      },
+      {
+        "name": "one line feed behind it",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n"
+        ],
+        "opens": 0,
+        "reason": "an event ends with an empty line"
+      },
+      {
+        "name": "no space behind the colon",
+        "sent": [
+          "data:UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n"
+        ],
+        "opens": 0,
+        "reason": "a sealed event has these bytes and no others"
+      },
+      {
+        "name": "padding",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\n\n",
+          "data: KA6SAP0LJoageBurxYt75cjUWx2A4mamhAQfn-w=\n\n"
+        ],
+        "opens": 1,
+        "reason": "base64url has no padding here"
+      },
+      {
+        "name": "a right seal of nothing",
+        "sent": [
+          "data: qIHyxTwwZHbTeHgGvAqA8w\n\n"
+        ],
+        "opens": 0,
+        "reason": "an event holds something"
+      },
+      {
+        "name": "a line break of two bytes",
+        "sent": [
+          "data: UQ4iNLLk_g9U2nvyGPNFppulMfrCXX7iQWUoeg0n78pnia9-DkWYkpHFpZDzBrJtR8WTJ8fJIrFJGZ8VKaEZmtsCcMjDXaHVXGMjVVU-JxGAI483hZ_f5nKGcE313vBTrTe-8Mu_XaEb342-fA9XRllu7yJWB8KDWSgIovMORqsRoroDnFBX8bDEgw\r\n\r\n"
+        ],
+        "opens": 0,
+        "reason": "a line ends with one line feed"
+      }
+    ],
+    "links": [
+      {
+        "name": "a real one, its host of 60 characters",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "address": "https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443",
+        "pairingId": "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "machineId": "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28"
+      }
+    ],
+    "wrongLinks": [
+      {
+        "name": "the link of before",
+        "link": "monad-pair://v1?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "a link with the machine's keys is v2"
+      },
+      {
+        "name": "an address without TLS",
+        "link": "monad-pair://v2?u=http://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "an address is https"
+      },
+      {
+        "name": "an address on a port of Funnel",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:8443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "443, 8443 and 10000 are Funnel's"
+      },
+      {
+        "name": "an address without a port",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "an address names its port"
+      },
+      {
+        "name": "an address that is percent-encoded",
+        "link": "monad-pair://v2?u=https%3A%2F%2Fa-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "nothing in a link is percent-encoded"
+      },
+      {
+        "name": "a pairing id in capitals",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9D1C4B2A-7E3F-4A5B-8C6D-0E1F2A3B4C5D&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "an id is a UUID in lower case"
+      },
+      {
+        "name": "a secret of 31 bytes",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pg&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "a secret is 32 bytes"
+      },
+      {
+        "name": "a machine id too short",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "an id has 36 characters"
+      },
+      {
+        "name": "a sign key that is no point of the curve",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ",
+        "reason": "no point of P-256 has this x"
+      },
+      {
+        "name": "an agree key that is not compressed",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reason": "a key in a link is 33 bytes that begin with 2 or 3"
+      },
+      {
+        "name": "one key for both",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc",
+        "reason": "the machine has two keys"
+      },
+      {
+        "name": "without the agree key",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc",
+        "reason": "each of the six fields is there"
+      },
+      {
+        "name": "a field twice",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&u=https://other.tail0000ab.example.ts.net:7443",
+        "reason": "each field is there once"
+      },
+      {
+        "name": "another order",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc",
+        "reason": "the order is u, p, s, m, k, a"
+      },
+      {
+        "name": "a line break behind it",
+        "link": "monad-pair://v2?u=https://a-computer-with-a-rather-long-name.tail0000ab.example.ts.net:7443&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b&k=AuIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtc&a=AyySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJ\n",
+        "reason": "nothing comes before a link or behind it; what a person pastes is trimmed first"
+      }
+    ],
+    "commits": [
+      {
+        "name": "the pairing of the link",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "commit": "35fdc7bcf386e2c64dfd1f0a4a595a21319f2c559d3d6efc4990fe0bb42006c9"
+      },
+      {
+        "name": "a reveal of zeros",
+        "reveal": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "commit": "633d4efe131ad91cbe711da204dcef7a08d5220871e42841d3d0558bb4564728"
+      }
+    ],
+    "wrongCommits": [
+      {
+        "name": "a reveal of 31 bytes",
+        "of": "the pairing of the link",
+        "change": {
+          "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7g"
+        },
+        "refusedBy": "form",
+        "reason": "a reveal is 32 bytes"
+      },
+      {
+        "name": "a reveal with padding",
+        "of": "the pairing of the link",
+        "change": {
+          "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8="
+        },
+        "refusedBy": "form",
+        "reason": "base64url has no padding here"
+      },
+      {
+        "name": "a commit in capitals",
+        "of": "the pairing of the link",
+        "change": {
+          "commit": "35FDC7BCF386E2C64DFD1F0A4A595A21319F2C559D3D6EFC4990FE0BB42006C9"
+        },
+        "refusedBy": "form",
+        "reason": "a commit is 64 hex digits in lower case"
+      },
+      {
+        "name": "a commit in base64url",
+        "of": "the pairing of the link",
+        "change": {
+          "commit": "Nf3HvPOG4sZN_R8KSllaITGfLFWdPW78SZD-C7QgBsk"
+        },
+        "refusedBy": "form",
+        "reason": "a commit is 64 hex digits in lower case"
+      },
+      {
+        "name": "another reveal",
+        "of": "the pairing of the link",
+        "change": {
+          "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u4"
+        },
+        "refusedBy": "commit",
+        "reason": "the phone fixed its number with the commit"
+      },
+      {
+        "name": "monadd's number sent back",
+        "of": "the pairing of the link",
+        "change": {
+          "reveal": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8"
+        },
+        "refusedBy": "commit",
+        "reason": "the phone fixed its number with the commit"
+      },
+      {
+        "name": "the hash of the reveal alone",
+        "of": "the pairing of the link",
+        "change": {
+          "commit": "d7aabf0508c8fc88c26d9ef1abe15513a901ca944ad1e844ce2c411df4adaf4c"
+        },
+        "refusedBy": "commit",
+        "reason": "the hash begins with monad-pair-commit-v1 and a zero byte"
+      },
+      {
+        "name": "without the zero byte",
+        "of": "the pairing of the link",
+        "change": {
+          "commit": "9d79490e0e2e6420bcdda6a4340c8c4bcdc3d213e4f56033d9e7ea78886ad6c4"
+        },
+        "refusedBy": "commit",
+        "reason": "a zero byte is between the two"
+      },
+      {
+        "name": "the hash of the reveal's text",
+        "of": "the pairing of the link",
+        "change": {
+          "commit": "366b5092b0d54cf7d429ec5ad999629922657d967bd12f5ec486533480212ddb"
+        },
+        "refusedBy": "commit",
+        "reason": "the hash is made of the 32 bytes and not of their 43 characters"
+      }
+    ],
+    "digits": [
+      {
+        "name": "the pairing of the link",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "173933"
+      },
+      {
+        "name": "digits that begin with a zero",
+        "secret": "BAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiM",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "068403"
+      },
+      {
+        "name": "another secret",
+        "secret": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "974034"
+      },
+      {
+        "name": "another approval key",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "388672"
+      },
+      {
+        "name": "another request key",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "069218"
+      },
+      {
+        "name": "another sign key",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "283421"
+      },
+      {
+        "name": "another agree key",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BFCsiKAhsgR9asl8IQzp-U2oWGfYiQB2hGEIij7Iccpz8FDa3Nzom2TJuDd-OhuwjVVaA6UJnZ-sWCL7ROYPKtI",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "729749"
+      },
+      {
+        "name": "another number of the phone",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u4",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "124276"
+      },
+      {
+        "name": "another number of monadd",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs4",
+        "digits": "420002"
+      },
+      {
+        "name": "the phone's keys the other way round",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "requestKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "628776"
+      },
+      {
+        "name": "the machine's keys the other way round",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "agreeKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "random": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "digits": "996138"
+      },
+      {
+        "name": "the two numbers the other way round",
+        "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZA",
+        "requestKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U",
+        "signKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ",
+        "agreeKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28",
+        "reveal": "sLGys7S1tre4ubq7vL2-v8DBwsPExcbHyMnKy8zNzs8",
+        "random": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u8",
+        "digits": "317276"
+      }
+    ],
+    "wrongDigits": [
+      {
+        "name": "a secret of 31 bytes",
+        "of": "the pairing of the link",
+        "change": {
+          "secret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pg"
+        },
+        "refusedBy": "form",
+        "reason": "a secret is 32 bytes"
+      },
+      {
+        "name": "an approval key that is no point of the curve",
+        "of": "the pairing of the link",
+        "change": {
+          "approvalKey": "BGAbaW_Il_WW9K7pFwFmscC5shAyMaGHYi2JuKd9y8MLAO2nrRjOJ_5RKfTnMqXWHevDp8zEEGS8HmIAXtYpiZE"
+        },
+        "refusedBy": "form",
+        "reason": "a key is a point of P-256"
+      },
+      {
+        "name": "a compressed request key",
+        "of": "the pairing of the link",
+        "change": {
+          "requestKey": "A9m8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5m"
+        },
+        "refusedBy": "form",
+        "reason": "the digits take every key as 65 bytes"
+      },
+      {
+        "name": "a sign key without its first byte",
+        "of": "the pairing of the link",
+        "change": {
+          "signKey": "4hfu5tgBhd_TrNbCXYj0mqur1Caky7mGq_N3sVIFW1yvNePQHdVslBg0fewWglilsJZOnEJsLimiLNktJHW81A"
+        },
+        "refusedBy": "form",
+        "reason": "the digits take every key as 65 bytes that begin with 4"
+      },
+      {
+        "name": "one of the machine's keys in two places",
+        "of": "the pairing of the link",
+        "change": {
+          "agreeKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ"
+        },
+        "refusedBy": "form",
+        "reason": "the four keys are four"
+      },
+      {
+        "name": "one of the machine's keys for the phone's",
+        "of": "the pairing of the link",
+        "change": {
+          "approvalKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28"
+        },
+        "refusedBy": "form",
+        "reason": "the four keys are four"
+      },
+      {
+        "name": "the machine's other key for the phone's",
+        "of": "the pairing of the link",
+        "change": {
+          "approvalKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ"
+        },
+        "refusedBy": "form",
+        "reason": "the four keys are four"
+      },
+      {
+        "name": "the phone's two keys the same",
+        "of": "the pairing of the link",
+        "change": {
+          "approvalKey": "BNm8LDjEyOIygnlm_cptaPf3vAy2t-wdu7nbMWta4J5msCX3-rTfrpkHHIpYCciHBHphVZ6XP-WZY11ZeTlQT1U"
+        },
+        "refusedBy": "form",
+        "reason": "the four keys are four"
+      },
+      {
+        "name": "the sign key for the request key",
+        "of": "the pairing of the link",
+        "change": {
+          "requestKey": "BOIX7ubYAYXf06zWwl2I9Jqrq9QmpMu5hqvzd7FSBVtcrzXj0B3VbJQYNH3sFoJYpbCWTpxCbC4poizZLSR1vNQ"
+        },
+        "refusedBy": "form",
+        "reason": "the four keys are four"
+      },
+      {
+        "name": "the agree key for the request key",
+        "of": "the pairing of the link",
+        "change": {
+          "requestKey": "BCySlZenWMbWSEs0dNGIe84sXZQrubbISSUGOZr0rruJQJ1DLcEcBveMnagugkGKGzzZyE07cxPdx1vOXa9ux28"
+        },
+        "refusedBy": "form",
+        "reason": "the four keys are four"
+      },
+      {
+        "name": "a number of the phone of 33 bytes",
+        "of": "the pairing of the link",
+        "change": {
+          "reveal": "0NHS09TV1tfY2drb3N3e3-Dh4uPk5ebn6Onq6-zt7u_w"
+        },
+        "refusedBy": "form",
+        "reason": "the phone's number is 32 bytes"
+      },
+      {
+        "name": "no number of the phone",
+        "of": "the pairing of the link",
+        "change": {
+          "reveal": ""
+        },
+        "refusedBy": "form",
+        "reason": "the phone's number is 32 bytes"
+      },
+      {
+        "name": "a number of monadd of 16 bytes",
+        "of": "the pairing of the link",
+        "change": {
+          "random": "sLGys7S1tre4ubq7vL2-vw"
+        },
+        "refusedBy": "form",
+        "reason": "monadd's number is 32 bytes"
+      },
+      {
+        "name": "no number of monadd",
+        "of": "the pairing of the link",
+        "change": {
+          "random": ""
+        },
+        "refusedBy": "form",
+        "reason": "monadd's number is 32 bytes"
+      }
+    ]
   }
 }
