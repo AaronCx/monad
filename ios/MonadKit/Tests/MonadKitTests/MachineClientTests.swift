@@ -808,7 +808,12 @@ final class Counter: Transport, @unchecked Sendable {
         // A blank at the end of a line, or of all, is not seen there. After a backslash it makes the next line a command.
         #expect(try reason(#""command":"echo \\ \nrm -rf ~/  ""#) == #"Allow once on Studio: "echo \\u{20}\u{A}rm -rf ~/\u{20}\u{20}""#)
         #expect(try reason(#""command":"rm \u05D0\u05D1 \t""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1} \\u{9}\u{202C}\"")
-        #expect(try reason(#""command":"rm \u05D0\u05D1 ""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1}\\u{20}\u{202C}\"")
+        #expect(try reason(#""command":"rm \u05D0\u05D1 ""#) == "Allow once on Studio: \"\u{202D}rm \u{5D0}\u{5D1}\u{202C}\\u{20}\"")
+        // However many there are, before a word or at the end.
+        let blanks = String(repeating: " ", count: 100_000)
+        let start = ContinuousClock.now
+        #expect(try reason(#""command":"\#(blanks)x\#(blanks)""#).hasPrefix("Allow once on Studio: \"   "))
+        #expect(ContinuousClock.now - start < .seconds(5))
         #expect(try reason(#""changes":[{"path":"a.txt","new":"x"}]"#, false) == #"Deny on Studio: "a.txt""#)
         #expect(try reason(#""command":"\#(String(repeating: "x", count: 200))""#).count < 130)
         // How many files there are, also after a long name. One file can be changed in several places.
