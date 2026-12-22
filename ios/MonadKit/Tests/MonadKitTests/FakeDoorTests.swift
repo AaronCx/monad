@@ -200,8 +200,9 @@ import Testing
         }
         for (method, target, limit) in limits {
             #expect(try outcome(method, target, limit) == "admitted", "\(method) \(target)")
-            // Before it is held against the hash.
-            #expect(try outcome(method, target, limit + 1, hasItsBody: false) == "unsigned 413", "\(method) \(target)")
+            #expect(try outcome(method, target, limit + 1) == "unsigned 413", "\(method) \(target)")
+            // Before it is held against the hash. The byte that makes it another body counts too.
+            #expect(try outcome(method, target, limit, hasItsBody: false) == "unsigned 413", "\(method) \(target)")
         }
         // A question has none, however long.
         for count in [1, 65_537] { #expect(try outcome("GET", "/app/v1/projects", count, hasItsBody: false) == "unsigned 400") }
