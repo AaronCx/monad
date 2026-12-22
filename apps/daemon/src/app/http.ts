@@ -107,7 +107,8 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   if (res.headersSent || res.writableEnded || res.destroyed) {
     return;
   }
-  const text = wireJson(body);
+  // Bun sends a body behind the answer to a HEAD too (measured), where the next answer of the connection has to begin.
+  const text = res.req.method === "HEAD" ? "" : wireJson(body);
   res.writeHead(status, {
     ...APP_HEADERS,
     "content-type": "application/json; charset=utf-8",

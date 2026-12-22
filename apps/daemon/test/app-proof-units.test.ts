@@ -382,20 +382,13 @@ describe("a reply to a request whose proof fits", () => {
     expect(valuesOf(first.headers, "content-type")).toEqual(["application/octet-stream"]);
   });
 
-  test("has a proof over nothing when there is no body: 204, and whatever answers a HEAD", async () => {
-    const { port } = await listen((req, res) => {
-      const reply = new Reply(req, res, prove(phone, door, req));
-      if (req.method === "HEAD") {
-        reply.refuse("not_found");
-      } else {
-        reply.empty(204);
-      }
-    });
+  test("has a proof over nothing when there is no body", async () => {
+    const { port } = await listen((req, res) => new Reply(req, res, prove(phone, door, req)).empty(204));
     const wire = await Wire.open(port);
-    for (const [method, status] of [["GET", 204], ["HEAD", 404], ["GET", 204]] as const) {
-      const made = phone.request(method, "/app/v1/machine");
+    for (let time = 0; time < 2; time += 1) {
+      const made = phone.request("DELETE", "/app/v1/device");
       await wire.send(headOf(made, 0));
-      expect(opened(made, await wire.answer(), door.id)).toMatchObject({ status, json: undefined });
+      expect(opened(made, await wire.answer(), door.id)).toMatchObject({ status: 204, json: undefined });
     }
     expect(wire.received.length).toBe(0);
   });

@@ -511,8 +511,19 @@ describe("what is refused, and in which order", () => {
       const response = await phone.send(method, target, method === "GET" ? {} : { body: {} });
       expect({ target, signed: response.signed }).toEqual({ target, signed: true });
     }
-    const head = await phone.send("HEAD", "/app/v1/machine");
-    expect({ status: head.status, signed: head.signed, text: head.text }).toEqual({ status: 404, signed: true, text: "" });
+  });
+
+  test("a HEAD is never answered signed: without a body nothing would say to which phone of a pairing", async () => {
+    const { door } = openDoor(tempHome());
+    const { link, port } = await openPairing(door);
+    const phone = phoneAt(port);
+    expect((await phone.pair(link)).status).toBe(200);
+    for (const target of ["/app/v1/pair", "/app/v1/pair/token", "/app/v1/machine", "/app/v1/nothing"]) {
+      const head = await phone.send("HEAD", target, { unsigned: true });
+      expect({ target, status: head.status, length: head.headers["content-length"] }).toEqual({ target, status: 401, length: "0" });
+      // On the same connection. A body behind that answer would be the beginning of this one.
+      expect((await phone.collect()).json).toEqual({ status: "waiting" });
+    }
   });
 
   test("another door comes before a removal and a login, and what was refused for its login does not run later", async () => {

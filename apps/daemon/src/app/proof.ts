@@ -42,6 +42,10 @@ export function readClaim(
   { method, target, rawHeaders }: { method: string; target: string; rawHeaders: string[] },
   machine: { address: string; machineId: string },
 ): Claim | undefined {
+  // The answer to a HEAD has no body, so nothing in it would say whose it is: under a pairing's id that is only the seal.
+  if (method === "HEAD") {
+    return undefined;
+  }
   const header = (name: string) => singleHeader(rawHeaders, name);
   const signed = headerCount(rawHeaders, NONCE_HEADER) + headerCount(rawHeaders, SIGNATURE_HEADER) > 0;
   const fields = RequestProofFieldsSchema.safeParse({

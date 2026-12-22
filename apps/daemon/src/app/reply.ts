@@ -176,8 +176,7 @@ export class Reply {
   /** Sealed and signed, with a number of its own: a request that came twice gets two answers that share no key. */
   private made({ fields, exchange, door, signPrivateKey }: Proven, status: number, text: string): MadeAnswer {
     const answer = { deviceId: fields.deviceId, door: door.id, number: fields.number, answerNumber: newNumber(), status };
-    // What answers a HEAD goes out without its body, so the proof is one over nothing.
-    const plain = Buffer.from(this.req.method === "HEAD" ? "" : text, "utf8");
+    const plain = Buffer.from(text, "utf8");
     const body = plain.length === 0 ? plain : sealAnswer(exchange, answer, plain);
     return {
       status,
