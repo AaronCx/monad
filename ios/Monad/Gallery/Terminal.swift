@@ -32,6 +32,7 @@ struct TerminalView: View {
     /// What the camera would do, which a simulator does not have.
     var show: (String) -> Void
     @State private var six = ""
+    @FocusState private var isTyping: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.Gap.medium) {
@@ -39,13 +40,14 @@ struct TerminalView: View {
             if !terminal.link.isEmpty {
                 Text(verbatim: terminal.link).font(.caption2.monospaced()).lineLimit(1).truncationMode(.middle).accessibilityIdentifier("demo.link")
                 Button("Show it to the camera") { show(terminal.link) }.accessibilityIdentifier("demo.show")
-                TextField("Digits of the phone", text: $six).keyboardType(.numberPad).accessibilityIdentifier("demo.six")
-                Button("Enter") {
-                    let digits = six
-                    six = ""
-                    Task { await terminal.type(digits) }
-                }
-                .accessibilityIdentifier("demo.enter")
+                // It takes the sixth digit for the end and lets the keyboard go, which leaves no room for a button of its own.
+                TextField("Digits of the phone", text: $six).keyboardType(.numberPad).focused($isTyping).accessibilityIdentifier("demo.six")
+                    .onChange(of: six) {
+                        guard six.count == 6 else { return }
+                        let digits = six
+                        (six, isTyping) = ("", false)
+                        Task { await terminal.type(digits) }
+                    }
                 if !terminal.said.isEmpty { Text(verbatim: terminal.said).accessibilityIdentifier("demo.said") }
             }
         }

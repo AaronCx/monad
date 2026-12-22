@@ -532,12 +532,12 @@ final class DemoTests: XCTestCase {
 
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
-    /// The page is longer than the screen, and the terminal is at its end.
+    /// The page is longer than the screen, and the terminal is at its end. At the lower edge of the screen a tap is for the system.
     private func reach(_ id: String) -> XCUIElement {
         let wanted = element(id)
         XCTAssert(wanted.waitForExistence(timeout: 10), id)
-        for _ in 0..<6 where !wanted.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssert(wanted.isHittable, id)
+        for _ in 0..<6 where !wanted.isHittable || wanted.frame.maxY > app.frame.maxY - 40 { app.swipeUp(velocity: .slow) }
+        XCTAssert(wanted.isHittable && wanted.frame.maxY <= app.frame.maxY - 40, id)
         return wanted
     }
 
@@ -553,7 +553,6 @@ final class DemoTests: XCTestCase {
         let terminal = reach("demo.six")
         terminal.tap()
         terminal.typeText(six)
-        press("demo.enter")
         let said = element("demo.said")
         XCTAssert(said.waitForExistence(timeout: 10), "the computer says nothing")
         let four = said.label
