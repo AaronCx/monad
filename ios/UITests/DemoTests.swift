@@ -478,19 +478,27 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("bun test packages/upload"))
         let deny = app.buttons["Deny"].firstMatch
         XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 20))
+        // This card is taller than the others, and what is below it moves elsewhere. The four behind it are all alike.
+        deny.tap()
+        XCTAssert(text("bun test packages/upload").waitForNonExistence(timeout: 10))
+        XCTAssert(deny.wait(for: \.isEnabled, toEqual: true, timeout: 20))
         tapTwice(deny)
-        XCTAssert(text("bun test packages/upload").waitForNonExistence(timeout: 10), "the first tap did nothing")
-        // All four of the other session, by the time the second tap would have been sent.
+        XCTAssert(text("echo first").waitForNonExistence(timeout: 10), "the first tap did nothing")
+        // By now a second answer would have taken the next card away.
         Thread.sleep(forTimeInterval: 2)
-        XCTAssert(text("echo first").exists, "the second tap answered the next one")
+        XCTAssert(text("echo second").exists, "the second tap answered the next one")
     }
 
-    /// As fast as a finger does it, at one place, whatever is there by then.
+    /// As fast as a finger does it, at one place. The button of the next question has to be there then, or this shows nothing.
     private func tapTwice(_ button: XCUIElement) {
         let (frame, window) = (button.frame, app.windows.firstMatch)
-        let place = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY))
-        place.doubleTap()
-        place.tap()
+        let place = CGPoint(x: frame.midX, y: frame.midY)
+        let finger = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.x - window.frame.minX, dy: place.y - window.frame.minY))
+        finger.doubleTap()
+        finger.tap()
+        XCTAssert(app.buttons["Deny"].firstMatch.waitForExistence(timeout: 10))
+        let buttons = app.buttons.matching(NSPredicate(format: "label IN {'Deny', 'Allow once', 'Read on'}")).allElementsBoundByIndex
+        XCTAssert(buttons.contains { $0.exists && $0.frame.contains(place) }, "the taps went beside the buttons of the next question")
     }
 
     /// While the card is open, the same question comes with a second change to the same file.
