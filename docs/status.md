@@ -130,7 +130,43 @@ Limits of it:
   as long as it hangs.
 - When the first folder is back in its place by the time that monadd looks again, the message goes to the agent that
   started in the other one (record 0014, "What this does not protect against").
-- Not run: Linux, Windows, a real Claude Code in a picked folder beside a close, the app.
+- Not run: Linux, Windows, the app. The pinned Claude Code in a picked folder beside a close was run by one of the readers
+  below, by hand and with a fake model; no test does it.
+
+### What two more readers found after the join
+
+Two readers who had not written it went over the branch at `0e2c417`. Each finding was made to happen again before it was
+touched, and all are settled, in the commits from `5bf475f` on:
+
+- **A git that makes a copy could wait for good** on a pipe that lies where it looks for a file. Now each has a limit, ten
+  seconds or, for the files themselves, ten minutes, and the end of monadd ends it too. A limit on `git worktree add` alone
+  was tried and was not enough: the git that it starts for the files went on. A config that git cannot read stops the copy
+  after one wait, not two.
+- **An error said that a message waits when a cancel or a close had dropped it,** and named the folder when somebody had
+  changed the mode. Now it says that it waits only where it does, and names each reason that there can be.
+- **A revoked phone's message that was taken back held the queue of another phone.** What the other one sent goes on now.
+- **`Read(./.env)` in a registered folder did not keep a fix session in a copy from the `.env` of the folder itself.**
+  Claude Code takes the path from the copy. Such a rule is now sent for both places.
+- **The records said less than what a yes to git can run.** They have measured examples now, and say that there is no full
+  list. One of them is closed: git opens no editor in the shell of monad's own loop.
+- `monad project remove` said two things that were not so of a folder in an area; an area taken off the list could still be
+  seen by a request that shared a reading; the architecture named fix mode alone for signed messages.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 454 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e` | 3,657 pass, 17 skip, 0 fail (193 files). Only documents changed after it |
+| 24 mutations, each new rule taken out by itself | 21 caught at first. One took out a check that changed nothing, and it is gone. For the other two, a reset that goes into submodules and the `ask` rules in a copy, there was no test, and now there is one that catches each |
+
+Limits of it:
+
+- A repository that makes git wait while it writes the files of a copy holds that start for ten minutes. The phone gets
+  no answer before, and there is no session yet that somebody could close.
+- A git that has to fetch, for the review of a pull request, has no limit: a slow network and a large repository can need
+  long.
+- A list of the registered folders that is being read is shared too, as before this branch. A folder that is taken off the
+  list meanwhile can be in that one answer. A start there is refused.
 
 ## The project's instructions in the phone's sessions
 
