@@ -213,6 +213,8 @@ const UNREADABLE = "monad cannot read it. On a Mac, allow it under System Settin
 
 /** So many folders of a level are looked at together. */
 const LOOKS_AT_ONCE = 64;
+/** In one language, so that a server whose own is "C" does not put every capital first. */
+const byName = new Intl.Collator("en").compare;
 
 /** What the phone's list and its writing need of the folders. */
 export class Projects {
@@ -378,7 +380,7 @@ export class Projects {
     for (let from = 0; from < names.length; from += LOOKS_AT_ONCE) {
       await Promise.all(names.slice(from, from + LOOKS_AT_ONCE).map(lookAt));
     }
-    folders.sort((a, b) => Number(b.repository) - Number(a.repository) || a.name.localeCompare(b.name));
+    folders.sort((a, b) => Number(b.repository) - Number(a.repository) || byName(a.name, b.name));
     return { folders: folders.slice(0, limit), more: folders.length > limit };
   }
 
