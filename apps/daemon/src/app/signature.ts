@@ -33,19 +33,32 @@ export interface Signer {
 }
 
 /**
- * True when the request carries one Monad-Nonce that was open for `signer.subjectId` and one Monad-Signature,
- * ECDSA P-256 with SHA-256 as raw r||s, over appSignedText of this very request (packages/protocol/src/app.ts).
- * The nonce is spent first, so it never works twice, a failed attempt included. Callers never use this
- * directly: a route declares "pairing+signature" or "device+signature" and the dispatcher runs it
+ * Undefined when the request carries one Monad-Nonce that was open for `signer.subjectId` and one Monad-Signature,
+ * ECDSA P-256 with SHA-256 as raw r||s, over appSignedText of this very request (packages/protocol/src/app.ts), and
+ * otherwise why it is refused. "nonce_refused" only for a signature that holds: then the phone gets a new nonce and
+ * asks the person again. The nonce is spent first, so it never works twice, a failed attempt included. Callers never
+ * use this directly: a route declares "pairing+signature" or "device+signature" and the dispatcher runs it
  * (apps/daemon/src/app/server.ts), so a later route cannot forget it.
  */
-export function verifySignedRequest(request: SignedRequest, signer: Signer, nonces: NonceBook): boolean {
+export function signedRequestRefusal(
+  request: SignedRequest,
+  signer: Signer,
+  nonces: NonceBook,
+): "signature_invalid" | "nonce_refused" | undefined {
   const nonce = singleHeader(request.rawHeaders, NONCE_HEADER);
   if (nonce === undefined) {
-    return false;
+    return "signature_invalid";
   }
   const fresh = nonces.spend(nonce, signer.subjectId);
-  return signatureHolds(request, signer, nonce) && fresh;
+  if (!signatureHolds(request, signer, nonce)) {
+    return "signature_invalid";
+  }
+  return fresh ? undefined : "nonce_refused";
+}
+
+/** The same as yes or no: until every answer is signed, a phone is told signature_invalid for both. */
+export function verifySignedRequest(request: SignedRequest, signer: Signer, nonces: NonceBook): boolean {
+  return signedRequestRefusal(request, signer, nonces) === undefined;
 }
 
 /** What a signed answer to a question may do: be taken, once, or get what it got before; or why it is refused. */

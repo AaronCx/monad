@@ -12,7 +12,7 @@ import { errorBody } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
-import { verifySignedRequest } from "../src/app/signature.ts";
+import { signedRequestRefusal, verifySignedRequest } from "../src/app/signature.ts";
 import { openLogStream } from "../src/app/log-stream.ts";
 import { EventStream } from "../src/app/stream.ts";
 import { appTestMode, isDefaultStateDir } from "../src/app/test-mode.ts";
@@ -274,6 +274,18 @@ describe("verifySignedRequest", () => {
     const short = signed(nonces);
     short.rawHeaders[3] = (short.rawHeaders[3] as string).slice(0, 40);
     expect(verifySignedRequest(short, signer, nonces)).toBe(false);
+  });
+
+  test("a nonce that is gone and a signature that does not fit are told apart", () => {
+    const nonces = new NonceBook();
+    const request = signed(nonces);
+    expect(signedRequestRefusal(request, signer, nonces)).toBeUndefined();
+    // The same again, and one that another monadd gave: the signature is right, so a new nonce is all it needs.
+    expect(signedRequestRefusal(request, signer, nonces)).toBe("nonce_refused");
+    expect(signedRequestRefusal(signed(new NonceBook()), signer, nonces)).toBe("nonce_refused");
+    expect(signedRequestRefusal(signed(nonces, { target: "/app/v1/other" }), signer, nonces)).toBe("signature_invalid");
+    expect(signedRequestRefusal(signed(new NonceBook(), { target: "/app/v1/other" }), signer, nonces)).toBe("signature_invalid");
+    expect(signedRequestRefusal({ ...request, rawHeaders: [] }, signer, nonces)).toBe("signature_invalid");
   });
 });
 
