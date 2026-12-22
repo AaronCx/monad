@@ -80,7 +80,16 @@ public final class AppModel {
         // A copy that cannot be opened is no reason to have no computer.
         let file = environment.folder?.appending(path: "\(saved.credentials.machineId).sqlite")
         guard let store = (try? MachineStore(file: file)) ?? (try? MachineStore()) else { return nil }
-        guard let machine = MachineModel(saved, store: store, environment: environment) else { return nil }
+        let phone = saved.credentials
+        let machine = MachineModel(saved, store: store, environment: environment) { [weak self] door in
+            // Two changes can come here in the wrong order, so the newest is read when it is written.
+            Task { @MainActor in self?.remember(door: door.known, of: phone) }
+        }
+        guard let machine else { return nil }
+        machine.renamed = { [weak self, weak machine] in
+            self?.nameApart()
+            self?.remember(name: machine?.plainName, of: phone)
+        }
         machine.onRefusal = { [weak self, weak machine] in
             guard let self, let machine, self.machine(machine.id) === machine, hits != nil else { return }
             hits?.removeAll { $0.machineId == machine.id }
@@ -91,10 +100,7 @@ public final class AppModel {
 
     /// Two computers with the same name have to be told apart wherever something is allowed on one of them.
     private func nameApart() {
-        for machine in machines {
-            machine.renamed = { [weak self] in self?.nameApart() }
-            machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1
-        }
+        for machine in machines { machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1 }
         for machine in machines { machine.isTwin = machines.count { $0.nameWithHost == machine.nameWithHost } > 1 }
     }
 
@@ -170,6 +176,19 @@ public final class AppModel {
         machines.append(model)
         nameApart()
         if isActive { model.start() }
+    }
+
+    /// Writes down what a computer said since it was paired. Whatever writes there reads it, changes it and writes it without an `await` in
+    /// between, or two of them would lose what the first one wrote. `phone` is what this one was there when it heard it: a newer pairing
+    /// with the same computer keeps its own. What cannot be written now is asked for once more after the next start.
+    func remember(door: String? = nil, name: String? = nil, of phone: Credentials) {
+        guard var all = try? savedNow(),
+            let index = all.firstIndex(where: { $0.credentials.machineId == phone.machineId && $0.credentials.deviceId == phone.deviceId })
+        else { return }
+        if let door { all[index].credentials = all[index].credentials.with(door: door) }
+        if let name { all[index].name = name }
+        guard let data = try? JSONEncoder().encode(all), (try? environment.secrets.write(data, as: Self.place)) != nil else { return }
+        saved = all
     }
 
     #if DEBUG

@@ -140,12 +140,13 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var conversations: [String: Weak] = [:]
     private struct Weak { weak var model: ConversationModel? }
 
-    init?(_ saved: SavedMachine, store: MachineStore, environment: AppEnvironment) {
+    /// `onDoor` is that of `MachineClient`.
+    init?(_ saved: SavedMachine, store: MachineStore, environment: AppEnvironment, onDoor: @escaping @Sendable (Door) -> Void = { _ in }) {
         let key = try? environment.key(saved.key)
         isKeyGone = key == nil
         let transport = environment.transport()
         let requestKey = saved.credentials.proof.map { KeptRequestKey(handle: $0.requestKey, find: environment.requestKey) }
-        guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), requestKey: requestKey, transport: transport) else { return nil }
+        guard let client = MachineClient(saved.credentials, key: key ?? VoidKey(), requestKey: requestKey, transport: transport, onDoor: onDoor) else { return nil }
         id = saved.credentials.machineId
         ownName = saved.name
         host = URL(string: saved.credentials.address)?.host()?.split(separator: ".").first.map(String.init) ?? ""

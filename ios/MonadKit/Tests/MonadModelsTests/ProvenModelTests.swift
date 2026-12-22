@@ -385,12 +385,15 @@ private struct ConfirmedKey: DeviceKey {
         let text = String(decoding: try JSONEncoder().encode(known), as: UTF8.self)
         let credentials = try JSONDecoder().decode(Credentials.self, from: Data(text.replacing(try #require(known.proof).door, with: "-").utf8))
         try await app.add(credentials, name: "Studio", key: key)
+        let withoutADoor = try #require(try services.secrets.read("computers"))
         await app.becomeActive()
         try await eventually("online") { app.machines[0].reach == .online }
         if hasADoor {
             await line.restart(before: "/prompt")
         } else {
             await app.end()
+            // It was told one by now, and the phone keeps that.
+            try services.secrets.write(withoutADoor, as: "computers")
             await line.set(isDown: true)
             app = AppModel(services)
             await app.load()

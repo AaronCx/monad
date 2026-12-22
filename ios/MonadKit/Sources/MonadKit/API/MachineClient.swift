@@ -35,6 +35,14 @@ public struct Credentials: Codable, Hashable, Sendable {
             machineId: record.machineId, address: record.address, deviceId: record.deviceId,
             proof: Proof(signKey: record.signKey, agreeKey: record.agreeKey, door: record.door, requestKey: record.requestKey))
     }
+
+    /// The same phone at the same computer, whose door was opened anew.
+    public func with(door: String) -> Self {
+        guard let proof else { return self }
+        return Self(
+            machineId: machineId, address: address, deviceId: deviceId,
+            proof: Proof(signKey: proof.signKey, agreeKey: proof.agreeKey, door: door, requestKey: proof.requestKey))
+    }
 }
 
 extension Credentials: CustomStringConvertible, CustomReflectable {
@@ -175,8 +183,11 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     public var customMirror: Mirror { Mirror(self, children: ["machineId": machineId, "address": address]) }
 
     /// Nil when the address is not one that a token may go to. `requestKey` is the one that the credentials name, and nil where they have
-    /// a token.
-    public init?(_ credentials: Credentials, key: any DeviceKey, requestKey: (any RequestKey)?, transport: any Transport) {
+    /// a token. `onDoor` is that of `Door`: the credentials have the one that was known when they were saved.
+    public init?(
+        _ credentials: Credentials, key: any DeviceKey, requestKey: (any RequestKey)?, transport: any Transport,
+        onDoor: @escaping @Sendable (Door) -> Void = { _ in }
+    ) {
         guard MachineAddress(credentials.address) != nil else { return nil }
         machineId = credentials.machineId
         address = credentials.address
@@ -186,7 +197,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             let computer = KnownComputer(
                 address: credentials.address, machineId: credentials.machineId, signKey: proof.signKey, agreeKey: proof.agreeKey)
             let identity = ProofIdentity(computer, .device(credentials.deviceId), requestKey: requestKey)
-            way = .proof(Courier(line: ProvenLine(identity: identity, transport: transport), door: Door(proof.door)))
+            way = .proof(Courier(line: ProvenLine(identity: identity, transport: transport), door: Door(proof.door, onChange: onDoor)))
         } else if let token = credentials.token {
             way = .token(token, transport)
         } else {
