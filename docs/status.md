@@ -201,7 +201,7 @@ before:
 - A git that hangs made such a start with each vendor: a session that is not trusted asks git before its vendor starts,
   and nothing ended that wait. The close does now.
 - A stranger's folder could teach the phone's list that a model has no effort, and each start of a chat with one was then
-  refused. It teaches only efforts that are there.
+  refused. It was then to teach only efforts that are there, and since the next reader (below) it teaches nothing.
 - Record 0014 said more than is true of a close, of a message without `waits` and of `waits` itself. It has the
   exceptions, and that an app reads the mode and the hold beside it.
 
@@ -213,13 +213,53 @@ before:
 | the test files that they changed, Bun 1.3.10 | 228 pass, 2 skip, 0 fail (9 files) |
 | 34 mutations of the fixes | 34 caught |
 
+What was left is settled, or in the list of the next part.
+
+### What the fourth reader found
+
+A fourth reader attacked these fixes too. Three paths were left on which something that began before a close acted on the
+session that was opened after it, and each reader had found one more. So the cause was settled on 2026-12-22, and not only
+the three: whatever waits belongs to one opening of a session, and asks whether that one is over before it goes on
+(decision record 0014, "After its own close"). Each has a test that is red without it:
+
+- **A switch of the mode that came late** stored its mode for the session that was open by then and ended its vendor. One
+  that had not ended at the close left the new mode behind, fix too, although it was told that it had failed.
+- **A phone's start that outlasted its close** closed the session that the computer had opened again.
+- **A question about the checks that monad still put together** at the close, and what the old vendor said, stood behind
+  `closed` or in the next log. `closed` is the last word of a close now, and a turn that has not ended gets its end
+  before it.
+- Found beside them: the same for the first edit in fix mode, which waits for its branch, for a run of the checks, which
+  took a yes of the next session, for a review, which went on in it, and for a cancel.
+- **A key as the name of a model, or of a destination, reached the phone in the list of mixed destinations.** The list of
+  models for a session did not know `csk-`, nor a configured key that begins like no other.
+- The `git show` before a switch to fix had no time limit. It has 10 seconds, and then nothing has changed.
+- A stranger's folder taught the efforts of a model, and a chat's start with another one was refused. Only the person's
+  own copies teach them now.
+
+500 random rounds of one session that is closed and opened again, with starts, turns and switches that end late, are a
+test now (`packages/engine/test/session-openings.test.ts`, about two seconds). A round is the same for the same number. The
+code from before fails in the first one, and 6,000 other rounds passed once.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 453 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/engine`, `packages/backends`, `apps/daemon` and `apps/cli` but `e2e`, Bun 1.3.14 | 2,433 pass, 13 skip, 0 fail (142 files) |
+| 46 mutations of the fixes | all caught in the end; for three, tests were added first, and one more, a check that nothing could reach, was taken out |
+| another reader who had not built it, over these fixes | no path left on which a closed session changes the next one, also in 53,000 random rounds of its own. Its small findings are settled, with a test each where the code was wrong: a configured key that was encoded in the mixed list, an edit in the log without its answer, a review that asked once more after its close, a cancel that told of it late, sentences in the records |
+
 Left as they were:
 
-- A key is known by how the keys of some vendors begin. Another vendor's, a very short one, or a password without a
-  prefix is still taken for a model's name, if the model can run.
-- A session that the computer starts with such a name has it in its summary, which a phone reads.
+- A key that nobody configured is known by how the keys of some vendors begin. Another vendor's, one of 32 hex digits and
+  no more, a password without a prefix or a login without `://` is still taken for a model's name, if the model can run.
+- A session that the computer starts with such a name has it in its summary and its options, which a phone reads.
+- After the phone closed a session, a window at the computer that still shows it can write to it and so open it again, but
+  hears nothing of what follows until it attaches anew. When the vendor's cancel itself fails, a session that was asked
+  something between two turns stays "waiting". Both are older than these fixes, and the second is read, not tried.
 - A git that hangs stays until it ends by itself, and each start of a session that is not trusted waits for the same
   answer until its own close.
+- The mark that a session is over is in one monadd. That another monadd closed it, this one sees by the store's record, as
+  before.
 - Not checked: Windows, two real monadds, the app.
 
 ## A Bun that one request cannot hang (2026-12-22)
