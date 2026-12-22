@@ -12,6 +12,8 @@ final class Demo {
     let studio: FakeMachine
     let tower: FakeMachine
     let attic: FakeMachine
+    /// Not paired. `-pairs YES` shows its terminal where a computer is added.
+    let shed: FakeMachine
     private(set) var sessions: [String: String] = [:]
 
     nonisolated static let now = Date(timeIntervalSince1970: 1_797_500_000 + 200)
@@ -83,7 +85,8 @@ final class Demo {
         studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: Self.script)
         tower = FakeMachine(name: "Tower", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02", pace: pace, script: Self.script)
         attic = FakeMachine(name: "Attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03", pace: pace)
-        let network = FakeNetwork([studio, tower, attic])
+        shed = FakeMachine(name: "Shed", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)
+        let network = FakeNetwork([studio, tower, attic, shed])
         var environment = AppEnvironment(
             secrets: FakeSecrets(), folder: nil, transport: { network }, newKey: { SoftwareKey() }, key: { try SoftwareKey(rawRepresentation: $0) },
             handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: "Duo")
@@ -111,6 +114,7 @@ final class Demo {
         sessions["notes"] = await tower.tell("Tidy the release notes", project: "atlas", model: "qwen", context: 0.18, lastLine: "Done. Nine entries, two of them merged into one.", at: Self.ago(6))
         sessions["runner"] = await tower.tell("Move the build to the new runner", project: "harbor-api", context: 0.88, lastLine: "The model server did not answer", at: Self.ago(70))
         await tower.set(state: .error, of: sessions["runner"]!)
+        await shed.tell("Label the seed boxes", lastLine: "Forty labels, in the order of the shelves", at: Self.ago(30))
         sessions["photos"] = await attic.tell("Import old photos", project: "shoebox", model: "sonnet", context: 0.33, lastLine: "1,204 files sorted by year", at: Self.ago(90))
         await studio.set(
             projects: [Project(id: "atlas", name: "atlas", branch: "main", lastSessionAt: "2"), Project(id: "harbor-api", name: "harbor-api", branch: "retry-uploads", lastSessionAt: "1")],
@@ -281,12 +285,20 @@ final class Demo {
 
 /// `-demo YES`: the app, to be used, without a computer.
 struct DemoScreen: View {
-    @State private var demo = Demo(pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45))
+    @State private var demo: Demo
+    @State private var terminal: DemoTerminal?
     @State private var isReady = false
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        let demo = Demo(pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45))
+        _demo = State(initialValue: demo)
+        _terminal = State(initialValue: UserDefaults.standard.bool(forKey: "pairs") ? DemoTerminal(demo.shed) : nil)
+    }
+
     var body: some View {
         RootView(app: demo.app)
+            .environment(\.demoTerminal, terminal)
             .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
             // The UI tests wait for this: what arrives after it would move the list under their finger.
             .overlay(alignment: .topLeading) {

@@ -12,12 +12,18 @@ struct PairScreen: View {
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.phoneCovered) private var isCovered
+    #if DEBUG
+    @Environment(\.demoTerminal) private var terminal
+    #endif
 
     var body: some View {
         ScrollView {
             VStack(spacing: Look.Gap.wide) {
                 if pairing.isLooking { scan } else { step }
                 if !hasField { problem }
+                #if DEBUG
+                if let terminal { TerminalView(terminal: terminal) { pairing.take($0) } }
+                #endif
             }
             .frame(maxWidth: 420).padding(Look.Gap.wide).frame(maxWidth: .infinity)
         }

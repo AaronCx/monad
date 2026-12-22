@@ -519,6 +519,109 @@ final class DemoTests: XCTestCase {
         checkThatNothingIsAllowedUnseen(["echo hello", "curl evil.example", "~/code/atlas"], "after the change")
     }
 
+    /// To where a computer is added. The terminal of one that is not paired stands below it.
+    private func addAComputer() {
+        start(["-pairs", "YES"])
+        app.buttons["Settings"].firstMatch.tap()
+        let add = app.buttons["Add a computer"].firstMatch
+        XCTAssert(add.waitForExistence(timeout: 10))
+        add.tap()
+        XCTAssert(app.staticTexts["monad device pair"].firstMatch.waitForExistence(timeout: 10))
+        press("demo.pair")
+    }
+
+    private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+
+    /// The page is longer than the screen, and the terminal is at its end.
+    private func reach(_ id: String) -> XCUIElement {
+        let wanted = element(id)
+        XCTAssert(wanted.waitForExistence(timeout: 10), id)
+        for _ in 0..<6 where !wanted.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssert(wanted.isHittable, id)
+        return wanted
+    }
+
+    private func press(_ id: String) { reach(id).tap() }
+
+    /// As a person at both does it: the six of the phone on the computer, and then the four of the computer on the phone.
+    private func compareTheDigits(wrongFirst: Bool = false) {
+        let shown = element("pair.six")
+        XCTAssert(shown.waitForExistence(timeout: 15), "no digits")
+        let six = shown.label.filter(\.isNumber)
+        XCTAssertEqual(six.count, 6)
+        XCTAssert(sees("shed.example.ts.net"))
+        let terminal = reach("demo.six")
+        terminal.tap()
+        terminal.typeText(six)
+        press("demo.enter")
+        let said = element("demo.said")
+        XCTAssert(said.waitForExistence(timeout: 10), "the computer says nothing")
+        let four = said.label
+        XCTAssertEqual(four.count, 4, four)
+        for digits in wrongFirst ? [four == "0000" ? "0001" : "0000", four] : [four] {
+            let field = element("pair.four")
+            for _ in 0..<6 where !field.isHittable { app.swipeDown(velocity: .slow) }
+            field.tap()
+            field.typeText(digits)
+            let go = app.buttons["Continue"].firstMatch
+            XCTAssert(go.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+            go.tap()
+            if digits != four { XCTAssert(sees("You have 2 tries left."), "a wrong entry says nothing") }
+        }
+    }
+
+    private func seesTheNewComputer() {
+        XCTAssert(sees("Shed is here"), "not paired")
+        app.buttons["Show the sessions"].firstMatch.tap()
+        XCTAssert(sees("Label the seed boxes"), "its sessions are not in the list")
+    }
+
+    func testAComputerIsPaired() {
+        addAComputer()
+        press("demo.show")
+        compareTheDigits(wrongFirst: true)
+        seesTheNewComputer()
+    }
+
+    /// Without a camera. The link is a secret, so nothing of it stays on the screen.
+    func testAComputerIsPairedByItsLink() {
+        addAComputer()
+        let link = element("demo.link").label
+        XCTAssert(link.hasPrefix("monad-pair://v2?"), link)
+        let paste = app.buttons["Paste the link instead"].firstMatch
+        for _ in 0..<6 where !paste.isHittable { app.swipeDown(velocity: .slow) }
+        for text in ["https://example.com", link] {
+            paste.tap()
+            let field = app.alerts.firstMatch.secureTextFields.firstMatch
+            XCTAssert(field.waitForExistence(timeout: 10))
+            field.tap()
+            field.typeText(text)
+            app.alerts.firstMatch.buttons["Continue"].tap()
+            if text != link { XCTAssert(sees("This is not a code of monad."), "any text is a code") }
+        }
+        compareTheDigits()
+        seesTheNewComputer()
+    }
+
+    /// The pairing goes on without its screen, and nothing of it is lost.
+    func testThePairingStaysWhenItsScreenIsClosed() {
+        addAComputer()
+        press("demo.show")
+        let shown = element("pair.six")
+        XCTAssert(shown.waitForExistence(timeout: 15), "no digits")
+        let six = shown.label
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(shown.waitForNonExistence(timeout: 10))
+        app.buttons["Settings"].firstMatch.tap()
+        let add = app.buttons["Add a computer"].firstMatch
+        XCTAssert(add.waitForExistence(timeout: 10))
+        add.tap()
+        XCTAssert(shown.waitForExistence(timeout: 10), "it began anew")
+        XCTAssertEqual(shown.label, six)
+        app.buttons["The computer shows no code"].firstMatch.tap()
+        XCTAssert(sees("Nothing was paired."), "nothing says what to do now")
+    }
+
     func testEverySheetClosesAgain() {
         start()
         for name in ["Usage", "Settings", "New session"] {
