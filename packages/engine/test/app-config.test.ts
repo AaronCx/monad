@@ -40,6 +40,10 @@ function thrown(run: () => unknown): string {
   return "nothing thrown";
 }
 
+/** What every reader of app.json says of an address that monad does not take: how to put it right, in one sentence. */
+const notTaken = (path: string) =>
+  `the address for phones in ${path} is not one that monad takes; run monad device expose, which writes a new one, or take "address" out of that file`;
+
 describe("app.json", () => {
   test("lives under MONAD_HOME", () => {
     const home = tempHome();
@@ -73,7 +77,7 @@ describe("app.json", () => {
     const { machineId } = ensureAppConfig(path);
     expect(() => writeAppConfig({ machineId, address: "https://machine.example.ts.net:443" }, path)).toThrow();
     writeFileSync(path, JSON.stringify({ machineId, address: "http://machine.example.ts.net:7443" }), { mode: 0o600 });
-    expect(thrown(() => readAppConfig(path))).toBe(`${path} has settings monad does not understand: address (custom)`);
+    expect(thrown(() => readAppConfig(path))).toBe(notTaken(path));
   });
 
   // Everything the phone signs names the address, so monadd must have it in the one spelling that the proof takes.
@@ -88,7 +92,7 @@ describe("app.json", () => {
     ]) {
       expect(() => writeAppConfig({ machineId, address }, path)).toThrow();
       writeFileSync(path, JSON.stringify({ machineId, address }), { mode: 0o600 });
-      expect(thrown(() => readAppConfig(path))).toBe(`${path} has settings monad does not understand: address (custom)`);
+      expect(thrown(() => readAppConfig(path))).toBe(notTaken(path));
     }
   });
 
@@ -137,6 +141,9 @@ describe("app.json", () => {
     expect(thrown(() => readAppConfig(path))).toBe(`${path} is not valid JSON`);
     writeFileSync(path, JSON.stringify({ machineId: crypto.randomUUID(), extra: "secret-looking-value" }), { mode: 0o600 });
     expect(thrown(() => readAppConfig(path))).not.toContain("secret-looking-value");
+    // With more than the address wrong, a new address alone would not put it right.
+    writeFileSync(path, JSON.stringify({ machineId: crypto.randomUUID(), address: "https://100.64.0.1:7443", extra: 1 }), { mode: 0o600 });
+    expect(thrown(() => readAppConfig(path))).toContain(`${path} has settings monad does not understand: address (custom)`);
   });
 
   test.skipIf(process.platform === "win32")("refuses a file others can write or another user owns", () => {
