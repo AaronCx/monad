@@ -68,52 +68,44 @@ demo enters the background.
 
 ## Reading a permission card
 
-In the demo, read the whole action and location before deciding. Use **Read on** for long
-cards. In a command, a path or a line of a change, `\u{200B}` represents a zero-width space. If
-the text actually contains the characters `\u{200B}`, the card shows `\u{5C}u{200B}`. The
-`\u{5C}` represents the literal backslash. This display leaves the original card and the
-choice unchanged. Only the title and the reason, which stand in quotes, are shown as the agent
-wrote them, with just the hidden characters written out: they are what it says about the action. A sign in
-them that is drawn like the closing quote, also one for inches, is replaced by a plain `'`.
+Read the whole action and its place. **Read on** shows what is further down, and **Allow once** comes when
+all of it was on screen. What cannot be shown whole can only be denied here, and the card says why.
+In a session that a phone may only read, it has no buttons.
 
-Everything else that can be taken for another character is written the same way. That includes
-signs outside ASCII such as long dashes and curly quotes, letters of another alphabet in a word
-that could be a Latin one, digits of other scripts, and an accent that is stored apart from its
-letter. Letters with their usual accents stay as they are, as do words that can only be of another
-alphabet, East Asian text and emoji. The short list of what stays is in `Render/Exact.swift`.
+**Whose words.** Only what runs a command is asked as **Run this command?** Other calls show their arguments
+in that place, and the card says what the agent calls them, like reading. A bar stands beside the title
+and the reason, because the agent can have written them: whatever looks like a line of the app there is
+not one. The computer adds to the title what stands nowhere else, like where a link leads, so it is as exact as
+a path. Several lines or paths have numbers, and a row without one goes on from above.
 
-So some usual names are hard to read there. A Thai or Russian word with a digit or a Latin letter right
-beside it is written out whole. An East Asian letter that is like a dash, a slash or an x is written out where
-it is the first or the last of a word and touches a digit, a Latin letter or a sign. Behind a slash it stays,
-and in a word of katakana most of them stay beside any sign. Every wide comma is written out.
+**Signs.** Only the reason is prose, with its hidden characters written out and signs like the closing quote
+made plain. In all the rest every blank is a small dot and every tab an arrow: `~/ build` is two folders,
+`~/build` is one. What shows nothing or can be taken for something else is written out, like `\u{200B}`, a
+space without a width. Where a text really has these characters, the card shows `\u{5C}u{200B}`. `\u{D}` is a
+carriage return: after a backslash in a script it makes the next line a command of its own. A hyphen is
+always one of the text.
 
-In Thai and the scripts of India one word can be stored in several ways that look the same, for example with
-a tone before its vowel or after it: at most one of them stays, so now and then a sign of a correct word is
-written out too. In Japanese the he, be, pe and ri of hiragana look like those of katakana, and ten Chinese
-characters, like those for one, two, power and mouth, look like other letters of it. What does not fit the
-letters beside it is written out, and a Chinese one right beside a word of katakana also where it belongs there.
+These stay: Latin letters with their usual accents, words that can only be of another alphabet, East Asian
+text, and emoji of one character. Long dashes, curly quotes, wide commas, colons and round brackets, flags,
+coloured question marks and the like are written out. So is what joins several emoji, as in a family, or
+makes one of a sign, as in a heart. The list is in `Render/Exact.swift`. Some usual names are hard to read by it:
 
-What stays can still be alike. Some Latin letters differ only in a small mark, like a dot or a comma below
-them. For somebody who does not read the script, some Chinese characters and some Korean syllables differ
-only in one short stroke, and a few more of the Chinese ones are close to a letter of katakana.
+- a Thai or Russian word with a digit or a Latin letter right beside it;
+- an East Asian letter like a dash, an x or a T at the edge of a word, beside a digit, a Latin letter or a
+  sign. Behind a slash it stays, but one that is like a slash itself only in words like that for a note. Those
+  like `<`, `^` or Z are written out only beside a digit or a Latin letter, and alone;
+- words of Thai and of India that can be stored in several ways, of which at most one stays;
+- in Japanese the he, be, pe and ri, and ten Chinese characters that are like katakana, where they do not fit the
+  letters beside them. The ri of katakana needs one beside it that nothing else is like: in the words for
+  release and directory it is written out.
 
-Every blank is a small dot and every tab an arrow, also where a line ends or goes on below:
-`~/ build` is two folders, `~/build` is one, and a blank after a backslash ends a command.
-A dot or an arrow of the text itself is written out. A long word goes on below without a hyphen,
-so a hyphen is always one of the text.
+What stays can still be alike for somebody who does not read the script: Latin letters with another small mark
+below, Chinese characters and Korean syllables with one more short stroke, and some Japanese letters.
 
-A path, a folder, a tool or a name has a word of the app before it, and a line break in one is
-written out, `\u{A}`: none of them can pass for a line of the card. The same holds for the title beside a
-command or a change, and there a tab and a second blank in a row are written out too. Several paths have
-numbers. Without a command or a change, the card says what kind of action the agent calls it.
-
-A carriage return is written out, `\u{D}`, on every line that has one: after a backslash in a
-script it makes the next line a command of its own. In a command of several lines each has a
-number, and a long line goes on without one. Where lines of a change are not shown, the card says
-how many, and it says when the last line of a new file does not end with a line break. Where the old
-text of a change does not end with one, the change can be a part of a longer line, and the card says that
-it does not show the rest. Where only the new text ends without one, the next line of the file moves up to the
-end of the last one here, and the card says that too.
+**A change.** An agent sends a part of a file, and nothing says where that begins and ends. So the card says
+when it can be a part of longer lines, unless its first line stays and both texts end with a line break, or
+the computer sent whole lines of the file. The numbers count from the start of the part. The card also says how
+many lines are not shown, what happens to the last line break, and when the old text is not known.
 
 Until the app has been tried with a real computer, answer its permission questions there.
 
@@ -185,8 +177,8 @@ turn open until you stop it. `-gallery export` renders the screen gallery.
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
-the phone signs the same bytes as monadd checks, and two conversations as claude-agent-acp 0.117.1 sent
-them, with neutral names and paths.
+the phone signs the same bytes as monadd checks, two conversations as claude-agent-acp 0.117.1 sent
+them, and the permission cards that monadd makes for each tool, with neutral names and paths.
 
 ## Security and design rules
 
