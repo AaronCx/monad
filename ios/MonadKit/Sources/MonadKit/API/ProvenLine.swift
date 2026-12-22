@@ -84,6 +84,13 @@ struct ProvenLine: Sendable, KeptFromLogs {
         let refusal: Refusal?
     }
 
+    /// What came of one attempt.
+    enum Reply: Sendable, KeptFromLogs {
+        case answer(Proven)
+        /// It began like a stream. Whether it is one its first event has to show.
+        case stream(ProvenStream)
+    }
+
     let identity: ProofIdentity
     let transport: any Transport
     var clock = PhoneClock.system
@@ -102,6 +109,34 @@ struct ProvenLine: Sendable, KeptFromLogs {
         } catch {
             throw .unreachable(error.localizedDescription)
         }
+        return try answer(data, head, to: sealed, signedAt)
+    }
+
+    /// Asks for a stream. An answer in its place is always a refusal. The door has to be known: without one no such request can be written.
+    func open(_ target: String, door: String) async throws(MachineFailure) -> Reply {
+        let signedAt = clock.steady()
+        let (request, sealed) = try prepare("GET", target, body: nil, approval: nil, door: door)
+        let (head, chunks): (HTTPURLResponse, AsyncThrowingStream<Data, any Error>)
+        do {
+            (head, chunks) = try await transport.open(request)
+        } catch {
+            throw .unreachable(error.localizedDescription)
+        }
+        if AnswerHead(head, toStream: true) == .stream { return .stream(ProvenStream(sealed, chunks)) }
+        var data = Data()
+        do {
+            for try await chunk in chunks { data.append(chunk) }
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
+            throw Self.unsigned(head.statusCode)
+        } catch {
+            throw .unreachable(error.localizedDescription)
+        }
+        let proven = try answer(data, head, to: sealed, signedAt)
+        guard proven.refusal != nil else { throw .unreadable("not an event stream") }
+        return .answer(proven)
+    }
+
+    private func answer(_ data: Data, _ head: HTTPURLResponse, to sealed: SealedRequest, _ signedAt: Duration) throws(MachineFailure) -> Proven {
         let answer = Self.read(data, head, to: sealed, age: clock.steady() - signedAt)
         // Whoever left gets nothing, as if no answer had come. Only that the computer removed this phone is true for everybody.
         if Task.isCancelled, answer != .failure(.removed) { throw .unreachable(CancellationError().localizedDescription) }

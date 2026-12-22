@@ -34,6 +34,9 @@ final class Studio: Transport, @unchecked Sendable {
     private var turns: [Turn]
     private var arrived: [URLRequest] = []
     private var admitted: [(asked: FakeDoor.Asked, body: Data)] = []
+    private var begun: [Sending] = []
+    /// Off when a test sends the first event of a stream itself. The headers come all the same.
+    var beginsStreams = true
     /// What it answers whoever came in, when no turn says anything else.
     var routes: @Sendable (_ asked: FakeDoor.Asked, _ body: Data) -> (status: Int, body: Data) = { _, _ in (200, Data("{}".utf8)) }
 
@@ -74,7 +77,59 @@ final class Studio: Transport, @unchecked Sendable {
         return if let turn { try await turn(self, request) } else { answer(request) }
     }
 
-    func open(_: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { throw URLError(.unsupportedURL) }
+    /// As `send`, and whoever comes in with a request for a stream gets one. It goes on until the test ends it.
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        let turn = lock.withLock {
+            arrived.append(request)
+            return turns.isEmpty ? nil : turns.removeFirst()
+        }
+        func whole(_ answer: Answer) -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+            let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
+            out.yield(answer.0)
+            out.finish()
+            return (answer.1, stream)
+        }
+        if let turn { return whole(try await turn(self, request)) }
+        return lock.withLock {
+            let sender = inside.sender
+            switch inside.door.admit(request, now: time.wall, { _ in sender }) {
+            case .refused(let data, let head): return whole((data, head))
+            case .admitted(let asked, let body):
+                admitted.append((asked, body))
+                let (head, first, sealer) = inside.door.stream(asked)
+                let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
+                begun.append(Sending(first, sealer, out))
+                if beginsStreams { out.yield(first) }
+                return (head, stream)
+            }
+        }
+    }
+
+    /// The computer's end of one stream.
+    final class Sending: Sendable {
+        let first: Data
+        private let sealer: Mutex<StreamSealer>
+        private let out: AsyncThrowingStream<Data, any Error>.Continuation
+
+        init(_ first: Data, _ sealer: StreamSealer, _ out: AsyncThrowingStream<Data, any Error>.Continuation) {
+            self.first = first
+            self.sealer = Mutex(sealer)
+            self.out = out
+        }
+
+        /// The next event as it goes over the wire. It has its place from now on.
+        func sealed(_ text: String) throws -> Data {
+            let sealed = sealer.withLock { $0.seal(Data(text.utf8)) }
+            return try #require(sealed)
+        }
+        func say(_ text: String) throws { send(try sealed(text)) }
+        /// Bytes as they are, whoever wrote them.
+        func send(_ bytes: Data) { out.yield(bytes) }
+        func end(_ error: (any Error)? = nil) { out.finish(throwing: error) }
+    }
+
+    /// Those that began, the newest last.
+    var streams: [Sending] { lock.withLock { begun } }
 
     func answer(_ request: URLRequest) -> Answer { answer(request, routes) }
 

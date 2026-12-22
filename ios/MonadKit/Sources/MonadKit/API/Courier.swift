@@ -24,31 +24,88 @@ struct Courier: Sendable, KeptFromLogs {
     func send(_ method: String, _ target: String, body: Data?, approval: Approval?, ifItRan: IfItRan) async throws(MachineFailure) -> Data {
         guard body?.count ?? 0 <= Self.largestBody(method, target) else { throw Self.tooLarge }
         let isNewPairing = method == "POST" && target == "/app/v1/pair"
-        let asksForDoor = method == "GET" && target == "/app/v1/machine"
-        // A pairing has its door from its first answer, and may ask nothing else.
-        if door.known == nil, !asksForDoor, case .device = line.identity.subject {
-            _ = try await send("GET", "/app/v1/machine", body: nil, approval: nil, ifItRan: .again)
-        }
-        // The door that `door_changed` named to this call, and the one that another call had heard of by then.
-        var (told, other): (String?, String?) = (nil, nil)
-        // One repeat, one new door, and that other one: four attempts at most.
-        var isRepeated = false
+        if method != "GET" || target != Self.machine { try await askForDoor() }
+        var tries = Tries(isRead: method == "GET", ifItRan: ifItRan)
         while true {
+            let reply = try await tries.next(for: self) { door throws(MachineFailure) in
+                .answer(try await line.attempt(method, target, body: body, approval: approval, door: isNewPairing ? ProofForm.noDoor : door))
+            }
+            if case .answer(let proven) = reply { return proven.body }
+        }
+    }
+
+    /// One connection of a stream, for a `ReconnectingStream`. Asking for one changes nothing, so it goes out again wherever that is of use.
+    /// Every attempt is made when somebody waits for what comes after its `.sent`. A refusal is thrown as a `MachineFailure`, and a line that
+    /// broke as what the carrier says of it.
+    func open(_ target: String) -> AsyncThrowingStream<StreamPart, any Error> {
+        let opening = Opening(self, target)
+        return AsyncThrowingStream { try await opening.next() }
+    }
+
+    private actor Opening {
+        private let courier: Courier
+        private let target: String
+        private var tries = Tries(isRead: true, ifItRan: .again)
+        private var isSent = false
+        private var stream: ProvenStream?
+
+        init(_ courier: Courier, _ target: String) { (self.courier, self.target) = (courier, target) }
+
+        func next() async throws -> StreamPart? {
+            if let stream { return try await stream.next() }
+            guard isSent else {
+                try await courier.askForDoor()
+                isSent = true
+                return .sent
+            }
+            var tries = tries
+            let reply = try await tries.next(for: courier) { [courier, target] door throws(MachineFailure) in try await courier.line.open(target, door: door) }
+            self.tries = tries
+            guard case .stream(let opened) = reply else { return .sent }
+            stream = opened
+            return try await opened.next()
+        }
+    }
+
+    private static let machine = "/app/v1/machine"
+
+    /// A pairing has its door from its first answer, and may ask nothing else.
+    private func askForDoor() async throws(MachineFailure) {
+        guard door.known == nil, case .device = line.identity.subject else { return }
+        _ = try await send("GET", Self.machine, body: nil, approval: nil, ifItRan: .again)
+    }
+
+    /// The attempts of one call, and what the computer said to them.
+    private struct Tries {
+        /// It changes nothing there.
+        let isRead: Bool
+        let ifItRan: IfItRan
+        /// The door that `door_changed` named to this call, and the one that another call had heard of by then.
+        private var (told, other): (String?, String?) = (nil, nil)
+        /// One repeat, one new door, and that other one: four attempts at most.
+        private var isRepeated = false
+
+        init(isRead: Bool, ifItRan: IfItRan) { (self.isRead, self.ifItRan) = (isRead, ifItRan) }
+
+        /// Makes one attempt. Gives what came of it, and nil when the computer said that another one has to follow.
+        mutating func next(
+            for courier: Courier, _ attempt: (_ door: String) async throws(MachineFailure) -> ProvenLine.Reply
+        ) async throws(MachineFailure) -> ProvenLine.Reply? {
             let known: String?
-            let proven: ProvenLine.Proven
+            let reply: ProvenLine.Reply
             do {
-                try await check()
-                known = door.known
-                proven = try await line.attempt(
-                    method, target, body: body, approval: approval, door: isNewPairing ? ProofForm.noDoor : told ?? known ?? ProofForm.noDoor)
+                try await courier.check()
+                known = courier.door.known
+                reply = try await attempt(told ?? known ?? ProofForm.noDoor)
             } catch {
                 // Whatever kept this attempt here says nothing of the one before it, which may have run. A caller that ended the pairing
                 // or the question knows that by itself.
-                throw isRepeated && method != "GET" && !error.mayHaveRun ? Self.notSure : error
+                throw isRepeated && !isRead && !error.mayHaveRun ? Courier.notSure : error
             }
+            guard case .answer(let proven) = reply else { return reply }
             // It is another one after `door_changed`, and after a request that named none.
-            if proven.door != known { door.learn(proven.door, insteadOf: known) }
-            guard let refusal = proven.refusal else { return proven.body }
+            if proven.door != known { courier.door.learn(proven.door, insteadOf: known) }
+            guard let refusal = proven.refusal else { return reply }
             switch refusal.code {
             case "door_changed":
                 // This attempt did not run, so it is repeated whatever it does, at the door that the answer names. When that one is closed
@@ -58,7 +115,7 @@ struct Courier: Sendable, KeptFromLogs {
                 // in between. The contract accepts that for every route, or the person would be asked after each start of monadd. It does
                 // little: a message has its id, an approval is good once, and a cancel finds no turn from before that start.
                 if told == nil {
-                    other = door.known
+                    other = courier.door.known
                 } else if proven.door == other {
                     other = nil
                 } else {
@@ -66,14 +123,15 @@ struct Courier: Sendable, KeptFromLogs {
                 }
                 told = proven.door
             case "request_repeated",
-                "clock_differs" where proven.age > Self.heldUp:
-                if isRepeated || ifItRan == .never { throw method == "GET" ? Self.unanswered : Self.notSure }
+                "clock_differs" where proven.age > Courier.heldUp:
+                if isRepeated || ifItRan == .never { throw isRead ? Courier.unanswered : Courier.notSure }
                 isRepeated = true
             default:
-                if isRepeated, method != "GET", Self.isAboutTheTry.contains(refusal.code) { throw Self.notSure }
+                if isRepeated, !isRead, Courier.isAboutTheTry.contains(refusal.code) { throw Courier.notSure }
                 throw refusal.message.map { .refused(status: proven.status, code: refusal.code, message: $0) }
                     ?? .wordless(proven.status, code: refusal.code)
             }
+            return nil
         }
     }
 
