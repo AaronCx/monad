@@ -1,0 +1,148 @@
+import type { KeyObject } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  ANSWER_HEADER,
+  type AppErrorCode,
+  answerProofText,
+  DOOR_HEADER,
+  PROOF_HEADER,
+  type RequestProofFields,
+  type SealExchange,
+  sealAnswer,
+  signProof,
+  streamProofEvent,
+  streamProofText,
+  streamSealer,
+} from "@aaroncx/protocol";
+import {
+  announcesBody,
+  errorBody,
+  type MadeAnswer,
+  PROVEN_BODY_TIMEOUT_MS,
+  refuseAndClose,
+  refuseAndDrain,
+  sendError,
+  sendJson,
+  sendMade,
+  sendMadeAndClose,
+  wireJson,
+} from "./http.ts";
+import { newNumber, type OpenDoor } from "./proof.ts";
+import { EventStream, type EventStreamDeps, type SealedStream } from "./stream.ts";
+
+/** What monadd signs and seals the answers to one request with, once it knows who made it. */
+export interface Proven {
+  /** The fields of the request, whose proof fitted. */
+  fields: RequestProofFields;
+  exchange: SealExchange;
+  door: OpenDoor;
+  /** The machine's key that signs its answers. */
+  signPrivateKey: KeyObject;
+  /** How many bytes the body may have as it is sent, so sealed. Behind a refusal no more than these are read. */
+  bodyLimit: number;
+  /** For tests. */
+  bodyTimeoutMs?: number;
+}
+
+/**
+ * Everything that a request of the app listener is answered with. For one whose proof fitted all of it is signed and
+ * sealed, and there is no way around that; for any other it goes out as it is. A request is answered once: what comes
+ * after the first answer is dropped.
+ */
+export class Reply {
+  /** When the time for the body is over. A Reply is made as the proof fits, and the time counts from there. */
+  private readonly bodyUntil: number;
+
+  constructor(
+    private readonly req: IncomingMessage,
+    private readonly res: ServerResponse,
+    private readonly proven?: Proven,
+  ) {
+    this.bodyUntil = performance.now() + (proven?.bodyTimeoutMs ?? PROVEN_BODY_TIMEOUT_MS);
+  }
+
+  /** Throws for a sealed one that is larger than the phone reads, and nothing went out then. */
+  json(status: number, value: unknown): void {
+    if (!this.proven) {
+      sendJson(this.res, status, value);
+    } else if (!this.answered) {
+      sendMade(this.res, this.made(this.proven, status, wireJson(value)));
+    }
+  }
+
+  empty(status: number): void {
+    if (!this.answered) {
+      sendMade(this.res, this.proven ? this.made(this.proven, status, "") : { status, headers: {}, body: new Uint8Array() });
+    }
+  }
+
+  /**
+   * A refusal, also in the middle of the body or before it. The connection of a request whose body was not read ends
+   * with it: at once for a sender who has proven nothing, and otherwise when the rest has come (refuseAndDrain).
+   */
+  refuse(code: AppErrorCode, headers: Record<string, string> = {}): void {
+    const { req, res, proven } = this;
+    const unread = announcesBody(req) && !req.complete;
+    if (!proven) {
+      if (unread) {
+        refuseAndClose(req, res, code, headers);
+      } else {
+        sendError(res, code, headers);
+      }
+      return;
+    }
+    if (this.answered) {
+      return;
+    }
+    const { status, body } = errorBody(code);
+    const made = this.made(proven, status, wireJson(body));
+    const answer = { ...made, headers: { ...made.headers, ...headers } };
+    if (!unread) {
+      sendMade(res, answer);
+      return;
+    }
+    const over = proven.door.startDrain(proven.fields.deviceId);
+    if (over) {
+      const timeoutMs = Math.max(0, this.bodyUntil - performance.now());
+      refuseAndDrain(req, res, answer, { limit: proven.bodyLimit, timeoutMs }, over);
+    } else {
+      sendMadeAndClose(req, res, answer);
+    }
+  }
+
+  /** Answers with a stream of events, which is not over before one side ends it. */
+  stream(deps: EventStreamDeps): EventStream {
+    return new EventStream(this.req, this.res, this.proven ? { ...deps, sealed: sealedStream(this.proven) } : deps);
+  }
+
+  private get answered(): boolean {
+    return this.res.headersSent || this.res.writableEnded || this.res.destroyed;
+  }
+
+  /** Sealed and signed, with a number of its own: a request that came twice gets two answers that share no key. */
+  private made({ fields, exchange, door, signPrivateKey }: Proven, status: number, text: string): MadeAnswer {
+    const answer = { deviceId: fields.deviceId, door: door.id, number: fields.number, answerNumber: newNumber(), status };
+    // What answers a HEAD goes out without its body, so the proof is one over nothing.
+    const plain = Buffer.from(this.req.method === "HEAD" ? "" : text, "utf8");
+    const body = plain.length === 0 ? plain : sealAnswer(exchange, answer, plain);
+    return {
+      status,
+      headers: {
+        [DOOR_HEADER]: answer.door,
+        [ANSWER_HEADER]: answer.answerNumber,
+        [PROOF_HEADER]: signProof(signPrivateKey, answerProofText(answer, body)),
+        ...(body.length === 0 ? {} : { "content-type": "application/octet-stream", "content-length": String(body.length) }),
+      },
+      body,
+    };
+  }
+}
+
+function sealedStream({ fields, exchange, door, signPrivateKey }: Proven): SealedStream {
+  const stream = { deviceId: fields.deviceId, door: door.id, number: fields.number, answerNumber: newNumber() };
+  const proof = signProof(signPrivateKey, streamProofText(stream));
+  return {
+    first: streamProofEvent({ door: stream.door, answer: stream.answerNumber, proof }),
+    seal: streamSealer(exchange, stream),
+  };
+}

@@ -32,6 +32,14 @@ export function frame(name: string, data: unknown, id?: number): string {
   return `${id === undefined ? "" : `id: ${id}\n`}event: ${name}\ndata: ${wireJson(data)}\n\n`;
 }
 
+/** What a stream to a phone that proved itself is made with (decision record 0014, "An answer"). */
+export interface SealedStream {
+  /** The first event, before any other: the proof that this stream is monadd's. */
+  first: string;
+  /** Gives an event as it goes out. It counts, and the phone opens each event only in its place. */
+  seal: (event: string) => string;
+}
+
 export interface EventStreamDeps {
   keepaliveMs: number;
   /** Asked at every sign of life: a device revoked by any route ends its stream there at the latest. */
@@ -40,6 +48,8 @@ export interface EventStreamDeps {
   seen: () => void;
   /** Registers how to end the stream among its device's streams of its kind; gives how to forget it. */
   track: (end: () => void) => () => void;
+  /** Without it the events go out as they are. */
+  sealed?: SealedStream;
   /** For tests. */
   waitingLimit?: number;
   highWater?: number;
@@ -86,7 +96,7 @@ export class EventStream {
   constructor(
     private readonly req: IncomingMessage,
     private readonly res: ServerResponse,
-    deps: EventStreamDeps,
+    private readonly deps: EventStreamDeps,
   ) {
     this.limit = deps.waitingLimit ?? STREAM_WAITING_LIMIT;
     this.highWater = deps.highWater ?? STREAM_HIGH_WATER;
@@ -114,6 +124,9 @@ export class EventStream {
     res.once("finish", this.onClose);
     req.socket?.once("close", this.onClose);
     res.on("drain", this.onDrain);
+    if (deps.sealed) {
+      res.write(deps.sealed.first);
+    }
   }
 
   get isEnded(): boolean {
@@ -230,7 +243,10 @@ export class EventStream {
     return this.waiting.length === 0 && this.res.writableLength <= this.highWater;
   }
 
-  /** Hands what waits to the connection while it has room. */
+  /**
+   * Hands what waits to the connection while it has room. An event is sealed here, as it goes, and nowhere earlier: its
+   * place in the seal's count is then its place on the wire, whatever was held, sent ahead or dropped before.
+   */
   private flush(): void {
     if (this.ended || this.flushing) {
       return;
@@ -243,8 +259,12 @@ export class EventStream {
         if (counted) {
           this.waitingBytes -= text.length;
         }
-        this.res.write(text);
+        this.res.write(this.deps.sealed ? this.deps.sealed.seal(text) : text);
       }
+    } catch {
+      // Larger than the phone reads, which log-stream.ts and questions.ts rule out. Nothing behind it would open there.
+      this.cut();
+      return;
     } finally {
       this.flushing = false;
     }

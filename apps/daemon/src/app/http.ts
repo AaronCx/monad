@@ -133,6 +133,11 @@ export function refuseAndClose(
   headers: Record<string, string> = {},
 ): void {
   sendError(res, code, { ...headers, connection: "close" });
+  cutSoon(req);
+}
+
+/** Drops the connection of a request that was answered, a moment later. */
+function cutSoon(req: IncomingMessage): void {
   const { socket } = req;
   // Bun 1.3.10 keeps the connection of a request whose body nobody read when only the request is destroyed
   // (measured); destroying the socket ends it either way.
@@ -151,6 +156,70 @@ export function refuseAndClose(
   });
   req.on("error", () => {});
   req.resume();
+}
+
+/** An answer whose bytes are made already, with every header but those of APP_HEADERS. */
+export interface MadeAnswer {
+  status: number;
+  headers: Record<string, string>;
+  body: Uint8Array;
+}
+
+export function sendMade(res: ServerResponse, { status, headers, body }: MadeAnswer): void {
+  res.writeHead(status, { ...APP_HEADERS, ...headers });
+  res.end(body);
+}
+
+/** refuseAndClose with an answer that is made already. */
+export function sendMadeAndClose(req: IncomingMessage, res: ServerResponse, answer: MadeAnswer): void {
+  sendMade(res, { ...answer, headers: { ...answer.headers, connection: "close" } });
+  cutSoon(req);
+}
+
+/** How long the body of a request may take whose proof fits. 2 MiB in the ten seconds of any other need 1.7 Mbit/s. */
+export const PROVEN_BODY_TIMEOUT_MS = 30_000;
+
+/**
+ * Refuses a request of a known phone while its body may still come. The answer goes out at once; what comes after it is
+ * read and thrown away until the body is over, or was more than `limit` bytes, or `timeoutMs` passed; only then the
+ * connection is dropped, and `over` runs. An iPhone loses the answer when that happens while it still sends.
+ *
+ * res.end comes last, although nothing follows the answer: once it was called, Bun reads no more of a body and says that
+ * it is over (measured on 1.3.10 and 1.3.14), so the connection would be dropped under a phone that sends.
+ */
+export function refuseAndDrain(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { status, headers, body }: MadeAnswer,
+  { limit, timeoutMs }: { limit: number; timeoutMs: number },
+  over: () => void,
+): void {
+  const { socket } = req;
+  let left = limit;
+  let dropped = false;
+  const drop = (): void => {
+    if (dropped) {
+      return;
+    }
+    dropped = true;
+    clearTimeout(timer);
+    res.end();
+    socket.destroy();
+    over();
+  };
+  const timer = setTimeout(drop, timeoutMs);
+  req.on("data", (chunk: Buffer) => {
+    left -= chunk.length;
+    if (left < 0) {
+      drop();
+    }
+  });
+  req.once("end", drop);
+  // A phone that goes away meanwhile: Bun reports it on the socket, and as an error of the request.
+  req.on("error", drop);
+  socket.once("close", drop);
+  res.writeHead(status, { ...APP_HEADERS, ...headers, connection: "close" });
+  res.write(body);
 }
 
 /** True when the request announces a body: a length above zero, or chunks. */

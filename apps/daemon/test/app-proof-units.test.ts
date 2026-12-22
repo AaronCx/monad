@@ -1,0 +1,836 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { type AddressInfo, connect, type Socket } from "node:net";
+import {
+  ANSWER_HEADER,
+  ANSWER_MAX_BYTES,
+  type AppErrorCode,
+  answerProofText,
+  BODY_HEADER,
+  DEVICE_HEADER,
+  DOOR_HEADER,
+  KEY_HEADER,
+  machineExchange,
+  NONCE_HEADER,
+  NUMBER_HEADER,
+  openAnswer,
+  PROOF_HEADER,
+  parseStreamProofEvent,
+  phoneExchange,
+  proofFits,
+  publicKeyOf,
+  type RequestProofFields,
+  requestProofText,
+  type SealExchange,
+  SIGNATURE_HEADER,
+  sealBody,
+  sha256Hex,
+  signProof,
+  streamOpener,
+  streamProofText,
+  TIME_HEADER,
+} from "@aaroncx/protocol";
+import { errorBody, PROVEN_BODY_TIMEOUT_MS, readBody } from "../src/app/http.ts";
+import { type Claim, claimFits, DRAINS_PER_SENDER, newNumber, OpenDoor, openRequestBody, readClaim } from "../src/app/proof.ts";
+import { type Proven, Reply } from "../src/app/reply.ts";
+import type { EventStream, EventStreamDeps } from "../src/app/stream.ts";
+
+const newKey = () => generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey;
+
+const ADDRESS = "https://monad-test.example:7443";
+const MACHINE = { address: ADDRESS, machineId: crypto.randomUUID() };
+const SIGN = newKey();
+const AGREE = newKey();
+const MIB = 1024 * 1024;
+
+/** One request as a phone makes it: what it signed, what goes out, and what opens the answers. */
+interface Made {
+  fields: RequestProofFields;
+  headers: Array<[string, string]>;
+  body: Uint8Array;
+  exchange: SealExchange;
+}
+
+class Phone {
+  readonly id = crypto.randomUUID();
+  readonly key: KeyObject = newKey();
+  readonly requestKey = publicKeyOf(this.key);
+
+  request(method: string, target: string, body = "", changes: Partial<RequestProofFields> = {}): Made {
+    const { oneOffKey, exchange } = phoneExchange(publicKeyOf(AGREE));
+    const sealing = {
+      method,
+      target,
+      ...MACHINE,
+      deviceId: this.id,
+      door: newNumber(),
+      time: String(Date.now()),
+      number: newNumber(),
+      ...changes,
+    };
+    const sent = body === "" ? new Uint8Array() : sealBody(exchange, sealing, Buffer.from(body, "utf8"));
+    const fields = { oneOffKey, approvalNonce: "-", approvalSignature: "-", bodySha256: sha256Hex(sent), ...sealing };
+    return { fields, headers: headersOf(fields, signProof(this.key, requestProofText(fields))), body: sent, exchange };
+  }
+}
+
+function headersOf(fields: RequestProofFields, proof: string): Array<[string, string]> {
+  return [
+    [DEVICE_HEADER, fields.deviceId],
+    [DOOR_HEADER, fields.door],
+    [TIME_HEADER, fields.time],
+    [NUMBER_HEADER, fields.number],
+    [KEY_HEADER, fields.oneOffKey],
+    [BODY_HEADER, fields.bodySha256],
+    [PROOF_HEADER, proof],
+  ];
+}
+
+const claimOf = ({ fields }: Made, headers: Array<[string, string]>, line: { method?: string; target?: string } = {}) =>
+  readClaim({ method: fields.method, target: fields.target, ...line, rawHeaders: headers.flat() }, MACHINE);
+
+/** The request's line and headers as text, announcing `length` bytes of body. */
+const headOf = ({ fields, headers }: Made, length: number): string =>
+  `${fields.method} ${fields.target} HTTP/1.1\r\nHost: monad-test.example:7443\r\n${headers.map(([name, value]) => `${name}: ${value}\r\n`).join("")}${length === 0 ? "" : `Content-Length: ${length}\r\n`}\r\n`;
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) {
+    cleanup();
+  }
+});
+
+async function listen(handle: (req: IncomingMessage, res: ServerResponse) => unknown): Promise<{ port: number; server: Server }> {
+  const server = createServer(handle);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => {
+    // In the other order Bun cuts nothing (1.3.10 and 1.3.14).
+    server.closeAllConnections();
+    server.close();
+  });
+  return { port: (server.address() as AddressInfo).port, server };
+}
+
+/** monadd's side of a request of `phone`: its claim, checked, and what its answers are made with. */
+function prove(phone: Phone, door: OpenDoor, req: IncomingMessage, options: Partial<Proven> = {}): Proven {
+  const claim = readClaim({ method: req.method ?? "", target: req.url ?? "", rawHeaders: req.rawHeaders }, MACHINE);
+  if (!claim || !claimFits(claim, phone.requestKey)) {
+    throw new Error("the proof does not fit");
+  }
+  const { fields } = claim;
+  return { fields, exchange: machineExchange(fields.oneOffKey, AGREE), door, signPrivateKey: SIGN, bodyLimit: 4 * MIB, ...options };
+}
+
+interface RawAnswer {
+  status: number;
+  headers: Array<[string, string]>;
+  body: Buffer;
+}
+
+/** A phone's connection, byte by byte: what fetch and node:http hide is what is tested here. */
+class Wire {
+  received = Buffer.alloc(0);
+  isClosed = false;
+  error: string | undefined;
+  private constructor(readonly socket: Socket) {
+    socket.on("data", (chunk: Buffer) => {
+      this.received = Buffer.concat([this.received, chunk]);
+    });
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      this.error = error.code;
+    });
+    // Bun says "close" only once all is written, which never happens when the other side reads no more; "end" comes.
+    for (const event of ["end", "close"]) {
+      socket.on(event, () => {
+        this.isClosed = true;
+      });
+    }
+    cleanups.push(() => socket.destroy());
+  }
+
+  static async open(port: number): Promise<Wire> {
+    const socket = connect(port, "127.0.0.1");
+    const wire = new Wire(socket);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    return wire;
+  }
+
+  /** Writes `bytes` a piece at a time, as fast as they are taken, until the connection is gone. */
+  async send(bytes: Uint8Array | string): Promise<void> {
+    const all = Buffer.from(bytes);
+    for (let at = 0; at < all.length && !this.isClosed; at += 64 * 1024) {
+      if (!this.socket.write(all.subarray(at, at + 64 * 1024))) {
+        await new Promise<void>((resolve) => {
+          for (const event of ["drain", "end", "close"]) {
+            this.socket.once(event, resolve);
+          }
+        });
+      }
+    }
+  }
+
+  /** The next answer that is whole; it is taken out of what was received. */
+  async answer(): Promise<RawAnswer> {
+    let found: RawAnswer | undefined;
+    await until(() => {
+      const end = this.received.indexOf("\r\n\r\n");
+      if (end < 0) {
+        return false;
+      }
+      const [line = "", ...lines] = this.received.subarray(0, end).toString("latin1").split("\r\n");
+      const headers = lines.map((text): [string, string] => [text.slice(0, text.indexOf(":")).toLowerCase(), text.slice(text.indexOf(":") + 1).trim()]);
+      const length = Number(valuesOf(headers, "content-length")[0] ?? 0);
+      if (this.received.length < end + 4 + length) {
+        return false;
+      }
+      found = { status: Number(line.split(" ")[1]), headers, body: Buffer.from(this.received.subarray(end + 4, end + 4 + length)) };
+      this.received = this.received.subarray(end + 4 + length);
+      return true;
+    });
+    return found as RawAnswer;
+  }
+
+  closed = (): Promise<void> => until(() => this.isClosed);
+}
+
+const valuesOf = (headers: Array<[string, string]>, name: string) => headers.filter(([key]) => key === name).map(([, value]) => value);
+
+/** Waits as long as a slow machine needs; whether it happens is the test, not when. */
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error("it did not happen");
+    }
+    await Bun.sleep(2);
+  }
+}
+
+/** Checks an answer as the phone does, and gives what was sealed in it. Throws for one that monadd did not make for `made`. */
+function opened(made: Made, answer: RawAnswer, door: string): { status: number; number: string; json: any } {
+  const [doors, numbers, proofs] = [DOOR_HEADER, ANSWER_HEADER, PROOF_HEADER].map((name) => valuesOf(answer.headers, name));
+  expect({ doors, numbers: numbers?.length, proofs: proofs?.length }).toEqual({ doors: [door], numbers: 1, proofs: 1 });
+  expect(valuesOf(answer.headers, "content-encoding")).toEqual([]);
+  expect(valuesOf(answer.headers, "cache-control")).toEqual(["no-store"]);
+  const number = numbers?.[0] as string;
+  const fields = { deviceId: made.fields.deviceId, door, number: made.fields.number, answerNumber: number, status: answer.status };
+  expect(proofFits(publicKeyOf(SIGN), answerProofText(fields, answer.body), proofs?.[0] as string)).toBe(true);
+  if (answer.body.length === 0) {
+    return { status: answer.status, number, json: undefined };
+  }
+  const plain = openAnswer(made.exchange, fields, answer.body);
+  return { status: answer.status, number, json: JSON.parse(Buffer.from(plain as Uint8Array).toString("utf8")) };
+}
+
+const refusal = (code: AppErrorCode) => {
+  const { status, body } = errorBody(code);
+  return { status, json: body };
+};
+
+describe("the claim of a request", () => {
+  const phone = new Phone();
+
+  test("needs each of the seven headers exactly once and of its form", () => {
+    const made = phone.request("POST", "/app/v1/challenge");
+    expect(claimOf(made, made.headers)?.fields).toEqual(made.fields);
+    // The names count in any spelling, the values in one.
+    expect(claimOf(made, made.headers.map(([name, value]) => [name.toUpperCase(), value]))?.fields).toEqual(made.fields);
+    made.headers.forEach(([name, value], at) => {
+      const others = made.headers.filter((_, index) => index !== at);
+      const wrong = ["", "-", ` ${value}`, `${value}=`, `${value},${value}`, value.slice(1), value.slice(0, -1)];
+      for (const bad of name === DEVICE_HEADER || name === BODY_HEADER ? [...wrong, value.toUpperCase()] : wrong) {
+        expect({ name, bad, claim: claimOf(made, [...others, [name, bad]]) }).toEqual({ name, bad, claim: undefined });
+      }
+      expect({ name, claim: claimOf(made, others) }).toEqual({ name, claim: undefined });
+      expect({ name, claim: claimOf(made, [...made.headers, [name, value]]) }).toEqual({ name, claim: undefined });
+    });
+  });
+
+  test("has the approval key's two headers both or neither, and never a dash in them", () => {
+    const made = phone.request("POST", "/app/v1/challenge");
+    const nonce: [string, string] = [NONCE_HEADER, Buffer.alloc(32, 1).toString("base64url")];
+    const signature: [string, string] = [SIGNATURE_HEADER, Buffer.alloc(64, 1).toString("base64url")];
+    const withThese = (...more: Array<[string, string]>) => claimOf(made, [...made.headers, ...more])?.fields;
+    expect(withThese(nonce, signature)).toMatchObject({ approvalNonce: nonce[1], approvalSignature: signature[1] });
+    // A dash is what the text has without the headers. In them it would change the request and not what was signed.
+    for (const wrong of [
+      [nonce],
+      [signature],
+      [nonce, nonce, signature],
+      [nonce, signature, signature],
+      [[NONCE_HEADER, "-"], [SIGNATURE_HEADER, "-"]],
+      [[NONCE_HEADER, "-"]],
+      [[NONCE_HEADER, "-"], signature],
+      [[NONCE_HEADER, ""], [SIGNATURE_HEADER, ""]],
+    ] as Array<Array<[string, string]>>) {
+      expect({ wrong, fields: withThese(...wrong) }).toEqual({ wrong, fields: undefined });
+    }
+  });
+
+  test("takes the target only in its one spelling, and no door only where that is allowed", () => {
+    const made = phone.request("GET", "/app/v1/machine");
+    for (const target of ["/app/v1//machine", "/app/v1/%6Dachine", "/app/v1/x/../machine", "/app/v1/a%2fb", "http://monad-test.example/app/v1/machine", "/app/v1/a?", ""]) {
+      expect({ target, claim: claimOf(made, made.headers, { target }) }).toEqual({ target, claim: undefined });
+    }
+    const noDoor = made.headers.map(([name, value]): [string, string] => [name, name === DOOR_HEADER ? "-" : value]);
+    expect(claimOf(made, noDoor)?.fields.door).toBe("-");
+    expect(claimOf(made, noDoor, { target: "/app/v1/machine?a=b" })).toBeUndefined();
+    expect(claimOf(made, noDoor, { method: "POST", target: "/app/v1/pair" })?.fields.door).toBe("-");
+    expect(claimOf(made, made.headers, { method: "POST", target: "/app/v1/pair" })).toBeUndefined();
+  });
+
+  test("fits the key that signed it and no other, as long as nothing in it was changed", () => {
+    const made = phone.request("GET", "/app/v1/machine");
+    const claim = claimOf(made, made.headers) as Claim;
+    expect(claimFits(claim, phone.requestKey)).toBe(true);
+    expect(claimFits(claim, new Phone().requestKey)).toBe(false);
+    const changes: Array<Partial<RequestProofFields>> = [
+      { method: "POST" },
+      { target: "/app/v1/projects" },
+      { address: "https://other.example:7443" },
+      { machineId: crypto.randomUUID() },
+      { deviceId: crypto.randomUUID() },
+      { door: newNumber() },
+      { time: String(Date.now() + 5) },
+      { number: newNumber() },
+      { oneOffKey: new Phone().requestKey },
+      { bodySha256: sha256Hex("other") },
+    ];
+    for (const change of changes) {
+      expect({ change, fits: claimFits({ ...claim, fields: { ...claim.fields, ...change } }, phone.requestKey) }).toEqual({ change, fits: false });
+    }
+  });
+
+  test("is read from a real connection as it was sent: a header that came twice, a path that a client would tidy up", async () => {
+    const claims: Array<Claim | undefined> = [];
+    const { port } = await listen((req, res) => {
+      claims.push(readClaim({ method: req.method ?? "", target: req.url ?? "", rawHeaders: req.rawHeaders }, MACHINE));
+      res.end();
+    });
+    const wire = await Wire.open(port);
+    const made = phone.request("GET", "/app/v1/sessions?before=a%3Ab");
+    const right = headOf(made, 0);
+    const wrong = [
+      right.replace("sessions", "/sessions"),
+      right.replace("sessions", "x/../sessions"),
+      right.replace("a%3Ab", "a:b"),
+      ...made.headers.map(([name, value]) => right.replace("\r\n\r\n", `\r\n${name}: ${value}\r\n\r\n`)),
+    ];
+    for (const head of [right, ...wrong]) {
+      await wire.send(head);
+      await wire.answer();
+    }
+    expect(claims).toEqual([{ fields: made.fields, proof: made.headers[6]?.[1] as string }, ...wrong.map(() => undefined)]);
+  });
+});
+
+describe("the body of a request", () => {
+  test("opens for the request that it was sealed for, and nothing is nothing", () => {
+    const made = new Phone().request("POST", "/app/v1/search", '{"q":"a word"}');
+    const exchange = machineExchange(made.fields.oneOffKey, AGREE);
+    expect(Buffer.from(openRequestBody(exchange, made.fields, made.body) as Uint8Array).toString()).toBe('{"q":"a word"}');
+    expect(openRequestBody(exchange, { ...made.fields, target: "/app/v1/other" }, made.body)).toBeUndefined();
+    expect(openRequestBody(exchange, made.fields, made.body.subarray(1))).toBeUndefined();
+    expect(openRequestBody(exchange, made.fields, new Uint8Array(16))).toBeUndefined();
+    expect(openRequestBody(exchange, made.fields, new Uint8Array())).toEqual(new Uint8Array());
+  });
+});
+
+describe("one opening of the door", () => {
+  const phone = new Phone();
+
+  test("lets a request run once: for each sender, and for this opening", () => {
+    let now = Date.now();
+    const door = new OpenDoor(() => now);
+    const { fields } = phone.request("GET", "/app/v1/machine", "", { time: String(now) });
+    expect(door.take(fields)).toBeUndefined();
+    expect(door.take(fields)).toBe("request_repeated");
+    expect(door.take({ ...fields, deviceId: crypto.randomUUID() })).toBeUndefined();
+    now += 60_001;
+    expect(door.take(fields)).toBe("clock_differs");
+    const next = new OpenDoor(() => now - 60_001);
+    expect(next.id).not.toBe(door.id);
+    expect(next.take(fields)).toBeUndefined();
+  });
+});
+
+describe("a reply to a request whose proof fits", () => {
+  const phone = new Phone();
+  const door = new OpenDoor();
+
+  test("is signed and sealed, and two answers to one request have two numbers", async () => {
+    const { port } = await listen((req, res) => new Reply(req, res, prove(phone, door, req)).json(200, { version: "1", half: "\ud800" }));
+    const wire = await Wire.open(port);
+    const made = phone.request("GET", "/app/v1/machine");
+    await wire.send(headOf(made, 0));
+    const first = await wire.answer();
+    await wire.send(headOf(made, 0));
+    const second = await wire.answer();
+    const answers = [first, second].map((answer) => opened(made, answer, door.id));
+    expect(answers.map(({ status, json }) => ({ status, json }))).toEqual([
+      { status: 200, json: { version: "1", half: "\ufffd" } },
+      { status: 200, json: { version: "1", half: "\ufffd" } },
+    ]);
+    expect(answers[0]?.number).not.toBe(answers[1]?.number);
+    // The same words under the same key would give the same first bytes.
+    expect(first.body.subarray(0, 16)).not.toEqual(second.body.subarray(0, 16));
+    expect(first.body.includes("version")).toBe(false);
+    expect(valuesOf(first.headers, "content-type")).toEqual(["application/octet-stream"]);
+  });
+
+  test("has a proof over nothing when there is no body: 204, and whatever answers a HEAD", async () => {
+    const { port } = await listen((req, res) => {
+      const reply = new Reply(req, res, prove(phone, door, req));
+      if (req.method === "HEAD") {
+        reply.refuse("not_found");
+      } else {
+        reply.empty(204);
+      }
+    });
+    const wire = await Wire.open(port);
+    for (const [method, status] of [["GET", 204], ["HEAD", 404], ["GET", 204]] as const) {
+      const made = phone.request(method, "/app/v1/machine");
+      await wire.send(headOf(made, 0));
+      expect(opened(made, await wire.answer(), door.id)).toMatchObject({ status, json: undefined });
+    }
+    expect(wire.received.length).toBe(0);
+  });
+
+  test("holds 32 MiB and never a byte more: then nothing of it goes out, and the request can still be refused", async () => {
+    const thrown: unknown[] = [];
+    const { port } = await listen((req, res) => {
+      const reply = new Reply(req, res, prove(phone, door, req));
+      try {
+        // JSON puts a quotation mark on each side.
+        reply.json(200, "x".repeat(ANSWER_MAX_BYTES - 2 + (req.url === "/app/v1/more" ? 1 : 0)));
+      } catch (error) {
+        thrown.push(error);
+        reply.refuse("internal");
+      }
+    });
+    const most = phone.request("GET", "/app/v1/most");
+    const wire = await Wire.open(port);
+    await wire.send(headOf(most, 0));
+    const answer = await wire.answer();
+    expect(answer.body.length).toBe(ANSWER_MAX_BYTES + 16);
+    expect(opened(most, answer, door.id).json.length).toBe(ANSWER_MAX_BYTES - 2);
+    expect(thrown).toEqual([]);
+    const more = phone.request("GET", "/app/v1/more");
+    await wire.send(headOf(more, 0));
+    expect(opened(more, await wire.answer(), door.id)).toMatchObject(refusal("internal"));
+    expect(thrown.length).toBe(1);
+  }, 30_000);
+
+  test("goes out once: what is said after it is dropped", async () => {
+    const { port } = await listen((req, res) => {
+      const reply = new Reply(req, res, prove(phone, door, req));
+      reply.refuse("device_revoked");
+      reply.json(200, { ran: true });
+      reply.empty(204);
+      reply.refuse("internal");
+    });
+    const wire = await Wire.open(port);
+    for (let time = 0; time < 2; time += 1) {
+      const made = phone.request("GET", "/app/v1/machine");
+      await wire.send(headOf(made, 0));
+      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("device_revoked"));
+    }
+    expect(wire.received.length).toBe(0);
+  });
+
+  test("without a proof goes out as it is", async () => {
+    const { port } = await listen((req, res) => {
+      const reply = new Reply(req, res);
+      if (req.url === "/refused") {
+        reply.refuse("too_many_failures", { "retry-after": "7" });
+      } else if (req.url === "/empty") {
+        reply.empty(204);
+      } else {
+        reply.json(201, { id: 1 });
+      }
+    });
+    const wire = await Wire.open(port);
+    const ask = async (target: string) => {
+      await wire.send(`GET ${target} HTTP/1.1\r\nHost: h\r\n\r\n`);
+      const { status, headers, body } = await wire.answer();
+      expect([DOOR_HEADER, ANSWER_HEADER, PROOF_HEADER].flatMap((name) => valuesOf(headers, name))).toEqual([]);
+      return { status, body: body.toString(), retry: valuesOf(headers, "retry-after") };
+    };
+    expect(await ask("/")).toEqual({ status: 201, body: '{"id":1}', retry: [] });
+    expect(await ask("/empty")).toEqual({ status: 204, body: "", retry: [] });
+    expect(await ask("/refused")).toEqual({ status: 429, body: JSON.stringify(errorBody("too_many_failures").body), retry: ["7"] });
+  });
+});
+
+describe("a refusal while the body still comes", () => {
+  const phone = new Phone();
+  const words = "x".repeat(2 * MIB);
+
+  /** A door that refuses every request with `code` before it reads its body, and counts what of the body it sees after that. */
+  async function refusing(code: () => AppErrorCode, options: Partial<Proven> = {}) {
+    const door = new OpenDoor();
+    const seen: number[] = [];
+    const { port, server } = await listen((req, res) => {
+      const at = seen.push(0) - 1;
+      new Reply(req, res, prove(phone, door, req, options)).refuse(code());
+      req.on("data", (chunk: Buffer) => {
+        seen[at] = (seen[at] ?? 0) + chunk.length;
+      });
+    });
+    return { door, port, server, seen };
+  }
+
+  test("is whole at the phone before the body is, and the connection closes only behind the body", async () => {
+    const codes = [
+      "door_changed",
+      "device_revoked",
+      "pairing_expired",
+      "pairing_failed",
+      "clock_differs",
+      "request_repeated",
+      "too_many_requests",
+      "login_refused",
+    ] as const;
+    let code: AppErrorCode = "internal";
+    const { door, port, seen } = await refusing(() => code);
+    for (code of codes) {
+      const made = phone.request("POST", "/app/v1/sessions", words);
+      const wire = await Wire.open(port);
+      await wire.send(headOf(made, made.body.length));
+      await wire.send(made.body.subarray(0, 100_000));
+      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal(code));
+      expect(wire.isClosed).toBe(false);
+      await wire.send(made.body.subarray(100_000));
+      await wire.closed();
+      expect({ code, seen: seen.at(-1), error: wire.error, more: wire.received.length }).toEqual({
+        code,
+        seen: made.body.length,
+        error: undefined,
+        more: 0,
+      });
+    }
+  }, 30_000);
+
+  test("arrives whole also when the body came with the headers, every time", async () => {
+    const { door, port, seen } = await refusing(() => "door_changed");
+    for (let time = 0; time < 100; time += 1) {
+      const made = phone.request("POST", "/app/v1/sessions", '{"projectId":"p"}');
+      const wire = await Wire.open(port);
+      await wire.send(Buffer.concat([Buffer.from(headOf(made, made.body.length)), made.body]));
+      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
+      await wire.closed();
+      expect(wire.error).toBeUndefined();
+    }
+    expect(new Set(seen)).toEqual(new Set([17 + 16]));
+  }, 30_000);
+
+  test("reads no further than the route's limit, and all of a body of exactly that size", async () => {
+    const limit = 256 * 1024;
+    const { door, port, seen } = await refusing(() => "door_changed", { bodyLimit: limit });
+    const fits = phone.request("POST", "/app/v1/sessions", "x".repeat(limit - 16));
+    const wire = await Wire.open(port);
+    await wire.send(headOf(fits, fits.body.length));
+    await wire.send(fits.body);
+    expect(opened(fits, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
+    await wire.closed();
+    expect(seen).toEqual([limit]);
+
+    const large = phone.request("POST", "/app/v1/sessions", "x".repeat(24 * MIB));
+    const other = await Wire.open(port);
+    await other.send(headOf(large, large.body.length));
+    expect(opened(large, await other.answer(), door.id)).toMatchObject(refusal("door_changed"));
+    await other.send(large.body);
+    await other.closed();
+    // What is over the limit is at most what came with one read.
+    expect(seen[1]).toBeGreaterThan(limit);
+    expect(seen[1]).toBeLessThan(4 * MIB);
+  }, 30_000);
+
+  test("waits for the rest as long as a body may take, and no longer", async () => {
+    expect(PROVEN_BODY_TIMEOUT_MS).toBe(30_000);
+    const { door, port, seen } = await refusing(() => "door_changed", { bodyTimeoutMs: 400 });
+    const made = phone.request("POST", "/app/v1/sessions", words);
+    const wire = await Wire.open(port);
+    const before = performance.now();
+    await wire.send(headOf(made, made.body.length));
+    await wire.send(made.body.subarray(0, 1000));
+    expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
+    await wire.closed();
+    expect(performance.now() - before).toBeGreaterThan(390);
+    expect(seen).toEqual([1000]);
+  }, 30_000);
+
+  test("counts that time from the headers on, not from the refusal", async () => {
+    const order: string[] = [];
+    const door = new OpenDoor();
+    door.startDrain = () => () => order.push("dropped");
+    const { port } = await listen(async (req, res) => {
+      const reply = new Reply(req, res, prove(phone, door, req, { bodyTimeoutMs: 300 }));
+      await Bun.sleep(310);
+      reply.refuse("device_revoked");
+      // Timers run in the order in which they are due, however late: all 300 ms once more would come behind this one.
+      setTimeout(() => order.push("200 ms later"), 200);
+    });
+    const made = phone.request("POST", "/app/v1/sessions", words);
+    const wire = await Wire.open(port);
+    await wire.send(headOf(made, made.body.length));
+    await wire.closed();
+    await until(() => order.length === 2);
+    expect(order).toEqual(["dropped", "200 ms later"]);
+  }, 30_000);
+
+  test("comes in the middle of a body too, when the device is revoked while it is read, and nothing is answered after it", async () => {
+    const door = new OpenDoor();
+    let read = 0;
+    const { port } = await listen(async (req, res) => {
+      const reply = new Reply(req, res, prove(phone, door, req));
+      req.once("data", () => reply.refuse("device_revoked"));
+      read = (await readBody(req, 4 * MIB, PROVEN_BODY_TIMEOUT_MS)).length;
+      reply.json(200, { ran: true });
+    });
+    const made = phone.request("POST", "/app/v1/sessions", words);
+    const wire = await Wire.open(port);
+    await wire.send(headOf(made, made.body.length));
+    await wire.send(made.body.subarray(0, 100_000));
+    expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("device_revoked"));
+    await wire.send(made.body.subarray(100_000));
+    await wire.closed();
+    expect({ read, error: wire.error, more: wire.received.length }).toEqual({ read: made.body.length, error: undefined, more: 0 });
+  }, 30_000);
+
+  test("reads on for four connections of one sender at a time; a fifth is cut with its answer", async () => {
+    const other = new Phone();
+    const door = new OpenDoor();
+    const seen = new Map<string, number>();
+    const { port } = await listen((req, res) => {
+      const number = String(req.headers[NUMBER_HEADER]);
+      new Reply(req, res, prove(req.headers[DEVICE_HEADER] === other.id ? other : phone, door, req)).refuse("door_changed");
+      req.on("data", (chunk: Buffer) => seen.set(number, (seen.get(number) ?? 0) + chunk.length));
+    });
+    const begin = async (sender: Phone) => {
+      const made = sender.request("POST", "/app/v1/sessions", words);
+      const wire = await Wire.open(port);
+      await wire.send(headOf(made, made.body.length));
+      expect(opened(made, await wire.answer(), door.id)).toMatchObject(refusal("door_changed"));
+      return { made, wire };
+    };
+    const finish = async ({ made, wire }: { made: Made; wire: Wire }) => {
+      await wire.send(made.body);
+      await wire.closed();
+      return seen.get(made.fields.number) === made.body.length;
+    };
+    const four = [];
+    for (let index = 0; index < DRAINS_PER_SENDER; index += 1) {
+      four.push(await begin(phone));
+    }
+    // Nothing more comes from the phone, and the connection ends all the same.
+    const fifth = await begin(phone);
+    await fifth.wire.closed();
+    expect(four.map(({ wire }) => wire.isClosed)).toEqual([false, false, false, false]);
+    expect(await finish(await begin(other))).toBe(true);
+    expect(await finish(four[0] as (typeof four)[number])).toBe(true);
+    // Its place is free again.
+    const next = await begin(phone);
+    expect(await finish(next)).toBe(true);
+  }, 30_000);
+
+  test("frees the place of a phone that went away, and of all when the door closes", async () => {
+    const { door, port, server } = await refusing(() => "door_changed");
+    const free = () => {
+      const places = Array.from({ length: DRAINS_PER_SENDER }, () => door.startDrain(phone.id));
+      for (const leave of places) {
+        leave?.();
+      }
+      return places.filter((leave) => leave !== undefined).length;
+    };
+    const wires: Wire[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const made = phone.request("POST", "/app/v1/sessions", words);
+      const wire = await Wire.open(port);
+      await wire.send(headOf(made, made.body.length));
+      await wire.send(made.body.subarray(0, 1000));
+      await wire.answer();
+      wires.push(wire);
+    }
+    expect(free()).toBe(1);
+    wires[0]?.socket.destroy();
+    await until(() => free() === 2);
+    server.closeAllConnections();
+    await until(() => free() === DRAINS_PER_SENDER);
+  }, 30_000);
+
+  test("keeps the connection when the body was read before", async () => {
+    const door = new OpenDoor();
+    const { port } = await listen(async (req, res) => {
+      const reply = new Reply(req, res, prove(phone, door, req));
+      await readBody(req, 4 * MIB, PROVEN_BODY_TIMEOUT_MS);
+      reply.refuse("queue_full");
+    });
+    const wire = await Wire.open(port);
+    for (let time = 0; time < 3; time += 1) {
+      const made = phone.request("POST", "/app/v1/sessions", '{"projectId":"p"}');
+      await wire.send(headOf(made, made.body.length));
+      await wire.send(made.body);
+      const answer = await wire.answer();
+      expect(opened(made, answer, door.id)).toMatchObject(refusal("queue_full"));
+      expect(valuesOf(answer.headers, "connection")).not.toContain("close");
+    }
+    expect(wire.isClosed).toBe(false);
+  });
+});
+
+describe("a stream to a phone that proved itself", () => {
+  const phone = new Phone();
+  const door = new OpenDoor();
+  // No sign of life by the clock: the tests say themselves when one is due.
+  const quiet: EventStreamDeps = { keepaliveMs: 3_600_000, stillPaired: () => true, seen: () => {}, track: () => () => {} };
+  const keepalive = (stream: EventStream) => (stream as unknown as { push(text: string): void }).push(": keepalive\n\n");
+  const event = (id: number, length = 0) => `id: ${id}\nevent: event\ndata: "${"x".repeat(length)}"\n\n`;
+  const idOf = (text: string) => (text.startsWith(":") ? "alive" : Number(/^id: (\d+)\n/.exec(text)?.[1]));
+
+  /**
+   * Every event as the phone opens it, once the stream is over. A slow phone reads nothing before `from`, and then with
+   * a pause behind each piece.
+   */
+  async function readStream(port: number, from?: Promise<void>): Promise<{ headers: Array<[string, string]>; first: string; events: string[] }> {
+    const made = phone.request("GET", "/app/v1/stream");
+    const wire = await Wire.open(port);
+    await wire.send(headOf(made, 0));
+    if (from) {
+      wire.socket.pause();
+      await from;
+      wire.socket.on("data", () => {
+        wire.socket.pause();
+        setTimeout(() => wire.socket.resume(), 1);
+      });
+      wire.socket.resume();
+    }
+    await until(() => wire.received.subarray(-7).toString() === "\r\n0\r\n\r\n");
+    const { headers } = await wire.answer();
+    const text = unchunked(wire.received);
+    const pieces = text.split("\n\n").map((piece) => `${piece}\n\n`);
+    // Behind the last empty line there is nothing.
+    expect(pieces.pop()).toBe("\n\n");
+    const first = pieces.shift() as string;
+    const proof = parseStreamProofEvent(first);
+    if (!proof) {
+      throw new Error("the first event is no proof");
+    }
+    const fields = { deviceId: phone.id, door: proof.door, number: made.fields.number, answerNumber: proof.answer };
+    expect(proof.door).toBe(door.id);
+    expect(proofFits(publicKeyOf(SIGN), streamProofText(fields), proof.proof)).toBe(true);
+    const open = streamOpener(made.exchange, fields);
+    return {
+      headers,
+      first,
+      events: pieces.map((piece, index) => {
+        const opened = open(piece);
+        if (opened === undefined) {
+          throw new Error(`event ${index} does not open`);
+        }
+        return opened;
+      }),
+    };
+  }
+
+  function unchunked(bytes: Buffer): string {
+    const parts: Buffer[] = [];
+    for (let at = 0; ; ) {
+      const line = bytes.indexOf("\r\n", at);
+      const length = Number.parseInt(bytes.subarray(at, line).toString("latin1"), 16);
+      if (length === 0) {
+        return Buffer.concat(parts).toString("utf8");
+      }
+      parts.push(bytes.subarray(line + 2, line + 2 + length));
+      at = line + 2 + length + 2;
+    }
+  }
+
+  /** The stream ends once all of it was handed over. */
+  const finish = async (stream: EventStream) => {
+    if (await stream.room()) {
+      stream.end();
+    }
+  };
+
+  test("begins with its proof, before anything else, and with none of an answer's three headers", async () => {
+    const { port } = await listen(async (req, res) => {
+      const stream = new Reply(req, res, prove(phone, door, req)).stream(quiet);
+      stream.send("event: hello\ndata: {}\n\n");
+      await finish(stream);
+    });
+    const { headers, first, events } = await readStream(port);
+    expect(Buffer.byteLength(first)).toBe(185);
+    expect(events).toEqual(["event: hello\ndata: {}\n\n"]);
+    expect(valuesOf(headers, "content-type")).toEqual(["text/event-stream; charset=utf-8"]);
+    expect(valuesOf(headers, "cache-control")).toEqual(["no-store"]);
+    expect([DOOR_HEADER, ANSWER_HEADER, PROOF_HEADER].flatMap((name) => valuesOf(headers, name))).toEqual([]);
+  });
+
+  test("seals each event as it leaves: held, sent ahead, a sign of life in between and a slow phone change nothing", async () => {
+    let waited = 0;
+    let ready = () => {};
+    const all = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const { port } = await listen(async (req, res) => {
+      const stream = new Reply(req, res, prove(phone, door, req)).stream(quiet);
+      stream.hold();
+      // A backlog of 16 MB goes ahead of what comes live meanwhile. No system's buffers hold it for a phone that does
+      // not read.
+      for (let id = 1; id <= 40; id += 1) {
+        stream.send(event(100 + id, 500));
+        stream.sendAhead(event(id, 400_000));
+        keepalive(stream);
+      }
+      stream.release();
+      for (let id = 141; id <= 160; id += 1) {
+        stream.send(event(id, 20_000));
+        keepalive(stream);
+      }
+      waited = (stream as unknown as { waiting: unknown[] }).waiting.length;
+      ready();
+      await finish(stream);
+    });
+    const { events } = await readStream(port, all);
+    // Most of the 160 waited in monadd.
+    expect(waited).toBeGreaterThan(60);
+    const ids = events.map(idOf);
+    const numbers = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+    expect(ids.filter((id) => id !== "alive")).toEqual([...numbers(1, 40), ...numbers(101, 160)]);
+    expect(ids.filter((id) => id === "alive").length).toBe(60);
+  }, 30_000);
+
+  test("sends twenty thousand events that waited, in their order, in one go", async () => {
+    // Bun says "drain" inside every write that is taken whole, so each of these would begin inside the one before.
+    const { port } = await listen(async (req, res) => {
+      const stream = new Reply(req, res, prove(phone, door, req)).stream(quiet);
+      stream.hold();
+      for (let id = 1; id <= 20_000; id += 1) {
+        stream.send(event(id));
+      }
+      stream.release();
+      await finish(stream);
+    });
+    const { events } = await readStream(port);
+    expect(events.length).toBe(20_000);
+    expect(events.every((text, index) => idOf(text) === index + 1)).toBe(true);
+  }, 30_000);
+
+  test("ends when an event is larger than the phone reads, and monadd goes on", async () => {
+    let stream: EventStream | undefined;
+    const { port } = await listen((req, res) => {
+      stream = new Reply(req, res, prove(phone, door, req)).stream(quiet);
+      stream.send(event(1));
+      stream.send(event(2, ANSWER_MAX_BYTES));
+    });
+    const wire = await Wire.open(port);
+    await wire.send(headOf(phone.request("GET", "/app/v1/stream"), 0));
+    await wire.closed();
+    expect(stream?.isEnded).toBe(true);
+  }, 30_000);
+});
