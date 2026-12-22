@@ -457,10 +457,13 @@ always). Two things of the project's still count:
   counts in a copy of the folder too, because a copy is a git worktree of it.
 - The deny and ask rules of its `.claude/settings.json` and `.claude/settings.local.json`, in every
   trusted session and every one that a phone started, but a review and one of a pull request. They only
-  refuse, so they need no trust. monad reads them (`refusingRules`) and sends
-  them in `managedSettings.permissions`, since they would be lost with the rest of the file. Git
-  carries only what is committed into a copy, and many people leave `.claude` out of it, so for a copy
-  monad reads the registered folder's two files as well. A file that cannot be read stops the session, and the message names it and nothing in it; a phone gets
+  refuse, so they need no trust. monad reads them (`refusingRules`) and sends them in
+  `managedSettings.permissions`, since they would be lost with the rest of the file. Git carries only
+  what is committed into a copy, and many people leave `.claude` out of it, so for a copy monad reads
+  the registered folder's two files as well. Only the settings of the session's own folder count, not
+  those of one above or below it: a session in `app/web` does not have the rules of `app`. They are
+  Claude's rules. monad's own loop reads no settings file, and has none of them. A file that cannot be
+  read stops the session, and the message names it and nothing in it; a phone gets
   `project_rules_unreadable`, without the path. Not a pull request's rules, which could keep a file from
   its reviewer.
 

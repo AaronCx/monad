@@ -134,10 +134,12 @@ files, with no question. What a project still brings:
   request. None of it either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out
   of the folder: such a link can put any file of your computer before the model, so monad leaves it out
   and says so. It looks again before each message.
-- In the same sessions, and in every other that a phone started: the deny and ask rules of its `.claude/settings.json` and
-  `.claude/settings.local.json`, as they were when the session started. When monad cannot read one of these
-  files, the session does not start. The computer names the file; the phone says that it is one in the
-  project's `.claude` folder.
+- In the same sessions, and in every other with Claude Code that a phone started: the deny and ask rules
+  of its `.claude/settings.json` and `.claude/settings.local.json`, as they were when the session started.
+  Those of a folder above or below do not count, so a session that you start in `app/web` does not have
+  the rules of `app`. monad's own loop knows none of these rules, nor the `CLAUDE.md`. When monad cannot
+  read one of these files, the session does not start. The computer names the file; the phone says that it
+  is one in the project's `.claude` folder.
 
 So register a repository of somebody else's only when you would follow what its `CLAUDE.md` says: the model
 takes it for yours. From a phone you can work in one without that ([an area](#pairing-a-phone)). A copy

@@ -75,7 +75,11 @@ tests of it and four other files ran again.
 ### Limits that remain
 
 - The app has no picker, and no phone has used any of this. The tests' own phone signs and seals as the app is to.
-- An agent reads every file of a picked folder without a question, `.env` too, unless a rule denies it.
+- An agent reads every file of a picked folder without a question, `.env` too, unless a rule denies it. Only the rules in
+  the settings of that very folder and the user's own count, not those of a folder above or below it, and only in Claude
+  Code: monad's own loop knows none. The app is to say both.
+- A yes to git in a picked folder can still run a program that a git config there names: in a repository below it, in a
+  submodule, for a remote or as an editor (record 0014, "What this does not protect against").
 - Windows has no areas. Folders in iCloud, on external and network disks, and the question that macOS may ask when an area
   is named were not tried; another disk and another user were made up in the tests.
 - No model of a vendor was asked: the tests ran the fake agent, and a fake model server for monad's own loop. Nothing of
@@ -111,8 +115,9 @@ Measured on the development Mac, one test file at a time, beside other work.
   them ran the program that the repository's `.git/config` names for its remote. An unpacked archive can bring both.
 - The project's `CLAUDE.md` and rules reach the model in fix sessions, in the phone's sessions in a registered folder and
   in monadd's copies of one. Not in a review, a session of a pull request, or any other folder.
-- The project's deny and ask rules hold in every session that a phone started, those of the registered folder's
-  two settings files in its copies too, committed or not. The user's own MCP servers stay out of them, as before.
+- The project's deny and ask rules hold in every session with Claude Code that a phone started, those of the registered
+  folder's two settings files in its copies too, committed or not. The user's own MCP servers stay out of them, as
+  before.
 - The code `project_rules_unreadable` for a phone, and the app's list of the refusals that stay with a message id has it.
 
 ### What a user of monad will notice

@@ -462,7 +462,8 @@ inside it or one that holds it, and when it is spelled with a `.` or `..` segmen
 the parent of the link's target, but Bun's `realpathSync.native` takes the `..` away first and names the folder
 beside the link (measured on 1.3.10 and 1.3.14), so monad refuses to guess. `monad project add .` sends the
 command line's own working directory. A folder removed and added again gets its id back. Removing one stops
-nothing: its sessions go on, and a phone can no longer write to them.
+nothing: its sessions go on, and a phone can no longer write to them, but for those in a folder that it picked in an
+area ("Folders of an area").
 
 `GET /app/v1/projects` answers the usable ones: id, name, the branch read from the `HEAD` file without running git
 (null when detached), whether git sees changes (`git status` with monad's own git: no hook, fsmonitor, filter or
@@ -507,15 +508,15 @@ in between) sends it only where the phone may write now, and answers `folder_cha
 said `not_writable`, "A phone can read this session but not write to it", to somebody who had asked for a new one.
 
 **Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch
-`monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message,
-at the folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are
-checked out as git stores them) and with no install. It has what is committed, the project's `CLAUDE.md` and rules
-among it, and they count there as in the folder (record 0007, "What a project brings"). Of what is not committed monad
-reads the folder's two settings files in `.claude`, for their deny and ask rules. `monad gc` removes such a copy of a closed session only when
-git sees no uncommitted or untracked work in it and no file the repository ignores (which `git worktree remove`
-without force would delete), it has no commits that no branch or tag has (those made on a detached HEAD would go with it), and no file is
-marked as not to be looked at (skip-worktree, assume-unchanged), with `git worktree remove` without force, and keeps its branch; a review's worktree
-goes by force, as before; a chat's folder stays.
+`monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message, at the
+folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are checked out as git
+stores them) and with no install. It has what is committed, the project's `CLAUDE.md` and rules among it, and they
+count there as in the folder (record 0007, "What a project brings"). Of what is not committed monad reads the folder's
+two settings files in `.claude`, for their deny and ask rules. `monad gc` removes such a copy of a closed session only
+when git sees no uncommitted or untracked work in it and no file the repository ignores (which `git worktree remove`
+without force would delete), it has no commits that no branch or tag has (those made on a detached HEAD would go with
+it), and no file is marked as not to be looked at (skip-worktree, assume-unchanged), with `git worktree remove`
+without force, and keeps its branch; a review's worktree goes by force, as before; a chat's folder stays.
 
 **A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, declared `device+signature-in-fix`: the dispatcher asks
 the route whether this request must be signed (the session is in fix mode at that moment, or in a picked folder that was
@@ -751,7 +752,7 @@ smaller word: "a phone may pick a folder in here". Nothing is open before the co
 | Said on the computer | `monad project add <folder>` | `monad project add <folder> --area`, once for all in it |
 | Trust | trusted, in its own copy not | not trusted |
 | Its own copy, fix mode | yes | no (`not_registered`) |
-| The project's `CLAUDE.md` and rules | yes | no; what its settings deny or ask about holds all the same (record 0007) |
+| The project's `CLAUDE.md` and rules | yes | no; what its settings deny or ask about holds all the same in Claude (record 0007) |
 | monad's checks tool | yes | no: checks run what the folder's own files name |
 | Messages | signed in fix mode | signed where the folder was no repository when the session started |
 
@@ -763,13 +764,14 @@ other folders at the same path, and because a server that does not answer would 
 it is named, so that a question of macOS, about the documents say, comes while the person sits there. Areas have a table
 of their own, `areas`: an older monadd on the same database would take one for a registered folder.
 
-**A place** is `{"areaId", "path": ["github", "monad"]}`: the area's id and the names on the way, at most 32 of at most 255
-characters, `[]` for the area itself. monadd joins them and takes the result only when all of this holds
-(`Projects.place`): the folder's real path is exactly that path, so no link is on the way, no `..`, no other spelling and
-no other case that the disk would take for the same; no name on the way begins with a dot, is `node_modules`, or holds a
-slash, a backslash or a control character; the folder and each on the way to it belong to this user and are on the home
-folder's disk; and it is neither the home folder nor near the state directory. The list and the start ask the same function, so what is not shown cannot be started in. Every refusal of it is
-404 `project_unavailable`, with one sentence, whatever the reason: that a hidden folder is there is not said.
+**A place** is `{"areaId", "path": ["github", "monad"]}`: the area's id and the names on the way, at most 32 of at most
+255 characters, `[]` for the area itself. monadd joins them and takes the result only when all of this holds
+(`Projects.place`): the folder's real path is exactly that path, so no link is on the way, no `..`, no other spelling
+and no other case that the disk would take for the same; no name on the way begins with a dot, is `node_modules`, or
+holds a slash, a backslash or a control character; the folder and each on the way to it belong to this user and are on
+the home folder's disk; and it is neither the home folder nor near the state directory. The list and the start ask the
+same function, so what is not shown cannot be started in. Every refusal of it is 404 `project_unavailable`, with one
+sentence, whatever the reason: that a hidden folder is there is not said.
 
 **What a phone gets.** `GET /app/v1/projects` has `areas` (id and name), `recent` (at most ten folders that phones picked
 and can still pick, the newest first, from the sessions themselves) and, for each registered folder, its place as `folder`,
@@ -2007,18 +2009,23 @@ solve" there.
 - **The names in an area.** Whoever holds the unlocked phone sees the names of the folders there, though none of their
   files, without an approval. He starts nothing.
 - **What an agent reads in a picked folder.** In the folder of the session Claude and monad's own loop read every file
-  without a question, `.env` too, unless a rule of the folder or of the user denies it. In a picked repository the first
-  message is signed and the next ones are not, as in a registered folder. And what a stranger wrote there, a README say,
-  can still steer the agent. It asks before every command, change and web page, so the person who answers is the lock.
+  without a question, `.env` too. A rule of the user, or one in the settings of that very folder, keeps Claude from it.
+  A rule of a folder above or below it does not count: pick `app/web`, and what `app/.claude/settings.json` denies is
+  read. monad's own loop knows no rules at all. In a picked repository the first message is signed and the next ones are
+  not, as in a registered folder. And what a stranger wrote there, a README say, can still steer the agent. It asks
+  before every command, change and web page, so the person who answers is the lock.
 - **A yes to git in a picked folder.** A clone brings no git config, but an unpacked archive or a copied folder can, and
   that can name programs. In the session's own repository monad turns off its hooks, filters and drivers, and everywhere
   what signs, checks a signature or cleans up (record 0009). It does not know the filters and drivers of a repository
-  further down or of a submodule, and a fetch, a pull or a push runs what the config names for the remote. So a yes to a
-  git command there can run a program that the question does not show. The app is to say so under a picked folder.
+  further down or of a submodule, a fetch, a pull or a push runs what the config names for the remote, and a
+  `git rebase -i` its `sequence.editor`. So a yes to a git command there can run a program that the question does not show. The app
+  is to say so under a picked folder.
 - **Two folders with names that look alike.** The app writes out signs that do not show. A letter of another alphabet that
   looks like a Latin one stays what it is. The start's approval names the folder with the one above it.
 - **A folder that is exchanged at the right moment.** Between monadd's last look and the start of the agent's process a
-  program of the same user can put another one in its place. The message is then not sent, but a process has started there.
+  program of the same user can put another one in its place, and a process has started there. The message is not sent when
+  the other one is still there as monadd looks again. When the first one is back by then, the message goes to that process:
+  no agent says which folder it is in. The same holds for a registered folder.
 - **A folder whose content is in iCloud only** can hold monadd up while the system fetches it (not tried).
 - **A paired phone reads everything** (milestone 3a): every session whole, what was said, every command with its output,
   the files the agent read, also of sessions outside the folders a phone may write to. That is D4's line, and why the

@@ -917,10 +917,10 @@ from source with `bun` still loads both.
 
 ### Residuals that remain
 
-- What git runs only to reach a remote (`core.sshCommand`, `credential.helper`, an `ext::` address)
-  stays on, and in a session of a pull request, where the config is the user's own, also what signs or
-  checks a signature. A hook or driver configured after the vendor started, or brought in by an
-  `includeIf` for another branch or directory, is not covered.
+- What git runs only to reach a remote (`core.sshCommand`, `credential.helper`, an `ext::` address) or
+  as an editor (`sequence.editor`) stays on, and in a session of a pull request, where the config is the
+  user's own, also what signs or checks a signature. A hook or driver configured after the vendor
+  started, or brought in by an `includeIf` for another branch or directory, is not covered.
 - Nor are the filters and drivers of a submodule, or of a repository below the session's folder: they
   have names that monad does not know. MEASURED: in a folder that holds one, `git -C <it> status` ran its
   clean filter, and so did a plain `git status` for a submodule. A picked folder can hold such a
