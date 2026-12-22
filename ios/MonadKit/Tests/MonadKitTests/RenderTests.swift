@@ -418,7 +418,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         for old in texts.map(Optional.some) + [nil] {
             let cards = texts.map { new in
                 let diff = LineDiff(from: old, to: new)
-                let rows = diff.hunks.flatMap(\.lines).map { "\($0.kind) \($0.new ?? $0.old ?? 0) \($0.shown(onCard: true))" }
+                let rows = diff.hunks.flatMap(\.lines).map { "\($0.kind) \($0.new ?? $0.old ?? 0) \(Exact.pieces($0.text))" }
                 return rows + (0...diff.hunks.count).map { diff.aboutLeftOut(before: $0) ?? "" } + [diff.aboutOldText ?? "", diff.aboutLineEnds ?? ""]
             }
             #expect(Set(cards).count == texts.count, "\(old.debugDescription)")
@@ -428,12 +428,12 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
     /// A change that puts a hidden character where its escape was typed has two lines that must not read the same.
     @Test func linesOnACardAreWrittenLikeCommands() {
         func lines(_ new: String, onCard: Bool) -> [String] {
-            LineDiff(from: "x\n", to: "x\n\(new)\n").hunks[0].lines.map { $0.shown(onCard: onCard) }
+            LineDiff(from: "x\n", to: "x\n\(new)\n").hunks[0].lines.map { onCard ? Exact.item($0.text) : $0.shown }
         }
         #expect(lines("a\u{200B}b", onCard: true) == ["x", #"a\u{200B}b"#])
         #expect(lines(#"a\u{200B}b"#, onCard: true) == ["x", #"a\u{5C}u{200B}b"#])
         #expect(lines("b\r", onCard: true) == ["x", #"b\u{D}"#])
-        #expect(lines("", onCard: true) == ["x", " "])
+        #expect(lines("", onCard: true) == ["x", ""])
         // In a conversation nothing is allowed, and source code reads as it was typed.
         #expect(lines(#"a\u{200B}b"#, onCard: false) == ["x", #"a\u{200B}b"#])
         #expect(lines("", onCard: false) == ["x", " "])
@@ -563,12 +563,94 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
 
     /// A line that is too long for the card goes on below, and must not look like the next one.
     @Test func eachLineOfACommandIsOneOfItsOwn() {
-        #expect(Exact.linesForApproval("bun test packages/upload") == ["bun test packages/upload"])
-        #expect(Exact.linesForApproval("bun test # never runs\nrm -rf ~/work") == ["bun test # never runs", "rm -rf ~/work"])
-        #expect(Exact.linesForApproval("a\r\n\n\u{301}b\n") == [#"a\u{D}"#, "", #"\u{301}b"#, ""])
-        #expect(Exact.linesForApproval("a\u{2028}b\u{B}c\rd\u{85}e") == [#"a\u{2028}b\u{B}c\u{D}d\u{85}e"#])
+        func lines(_ text: String) -> [String] { Exact.lines(text).map(Exact.item) }
+        #expect(lines("bun test packages/upload") == ["bun test packages/upload"])
+        #expect(lines("bun test # never runs\nrm -rf ~/work") == ["bun test # never runs", "rm -rf ~/work"])
+        #expect(lines("a\r\n\n\u{301}b\n") == [#"a\u{D}"#, "", #"\u{301}b"#, ""])
+        #expect(lines("a\u{2028}b\u{B}c\rd\u{85}e") == [#"a\u{2028}b\u{B}c\u{D}d\u{85}e"#])
         let text = "cp \u{5D0} \u{5D1}\n" + #"echo \u{200B}"# + "\n"
-        #expect(Exact.linesForApproval(text).joined(separator: "\n") == Exact.forApproval(text))
+        #expect(lines(text).joined(separator: "\n") == Exact.forApproval(text))
+    }
+
+    /// Two rows would read as two files.
+    @Test func whatIsOneItemHasOneLine() {
+        #expect(Exact.item("/work/a.txt\n/etc/hosts") == #"/work/a.txt\u{A}/etc/hosts"#)
+        #expect(Exact.item("a\r\n\tb") == #"a\u{D}\u{A}\u{9}b"#)
+        #expect(Exact.item(#"a\u{A}b"#) == #"a\u{5C}u{A}b"#)
+    }
+
+    @Test func everyBlankAndEveryTabIsDrawn() {
+        #expect(Exact.pieces("rm -rf ~/ build ") == [.text("rm"), .blank, .text("-rf"), .blank, .text("~/"), .blank, .text("build"), .blank])
+        #expect(Exact.pieces("\t a\\\t") == [.tab, .blank, .text(#"a\"#), .tab])
+        #expect(Exact.pieces("  ") == [.blank, .blank])
+        #expect(Exact.pieces("") == [])
+        // Neither the signs for these nor a typed escape can pose as one, and a mark on a blank does not hide it.
+        #expect(Exact.pieces("a\u{B7}b\u{2192}c") == [.text(#"a\u{B7}b\u{2192}c"#)])
+        #expect(Exact.pieces(#"\u{9}"#) == [.text(#"\u{5C}u{9}"#)])
+        #expect(Exact.pieces("~ \u{338}b") == [.text("~"), .blank, .text(#"\u{338}b"#)])
+        #expect(Exact.pieces("a\nb") == [.text(#"a\u{A}b"#)])
+    }
+
+    private func drawing(_ text: String) -> String {
+        Exact.pieces(text).map { piece in
+            switch piece {
+            case .text(let text): text
+            case .blank: "\u{B7}"
+            case .tab: "\u{2192}"
+            }
+        }.joined()
+    }
+
+    /// The text that a person can read out of what is drawn.
+    private func read(_ drawing: String) -> String {
+        var text = String.UnicodeScalarView()
+        // These lay a line out from the left, and show nothing. One in the text itself is written out.
+        var rest = drawing.unicodeScalars.filter { $0 != "\u{202D}" && $0 != "\u{202C}" }[...]
+        while let scalar = rest.popFirst() {
+            if scalar == "\\", rest.starts(with: "u{".unicodeScalars), let end = rest.firstIndex(of: "}") {
+                text.append(Unicode.Scalar(UInt32(String(String.UnicodeScalarView(rest[..<end].dropFirst(2))), radix: 16)!)!)
+                rest = rest[rest.index(after: end)...]
+            } else {
+                text.append(scalar == "\u{B7}" ? " " : scalar == "\u{2192}" ? "\t" : scalar)
+            }
+        }
+        return String(text)
+    }
+
+    /// What is allowed is what was read: the text can be read back from its drawing, so two texts never have the same one. Nor
+    /// do they have two that only differ in how the same letters are stored.
+    @Test func differentTextsAreDrawnDifferently() {
+        let nasty = Array(
+            ("aE92{}u\\;-|/' \t\n\r\u{B7}\u{2192}\u{200B}\u{202D}\u{202C}\u{A0}\u{2010}\u{37E}\u{301}\u{338}\u{307}\u{131}\u{E9}\u{212A}\u{FF0D}"
+                + "\u{435}\u{43E}\u{436}\u{438}\u{306}\u{439}\u{3BF}\u{3BB}\u{4E00}\u{30FC}\u{6771}\u{3001}\u{1112}\u{1161}\u{11AB}\u{D55C}\u{5D0}\u{5D1}\u{5D5}"
+                + "\u{627}\u{628}\u{660}\u{653}\u{915}\u{93F}\u{93C}\u{958}\u{E19}\u{E33}\u{E49}\u{1F44D}\u{1F3FD}\u{1F1FA}\u{2796}\u{FE0F}").unicodeScalars)
+        var texts = Set<[UInt8]>()
+        func add(_ scalars: [Unicode.Scalar]) { texts.insert(Array(String(String.UnicodeScalarView(scalars)).utf8)) }
+        for a in nasty { for b in nasty { add([a, b]) } }
+        var dice = Dice(state: 7)
+        for _ in 0..<40_000 { add((0..<Int.random(in: 0...9, using: &dice)).map { _ in nasty.randomElement(using: &dice)! }) }
+        var seen: [[UInt8]: [UInt8]] = [:]
+        for text in texts {
+            let drawn = drawing(String(decoding: text, as: UTF8.self))
+            #expect(read(drawn).utf8.elementsEqual(text), "\(drawn)")
+            let twin = seen.updateValue(text, forKey: Array(drawn.precomposedStringWithCanonicalMapping.utf8))
+            #expect(twin == nil, "\(drawn)")
+        }
+        #expect(seen.count == texts.count && texts.count > 30_000)
+    }
+
+    /// Then the layout needs no hyphen of its own, which nobody could tell from one in the text.
+    @Test func aLongWordCanBreakAnywhere() {
+        func places(_ word: String, _ count: Int = 5) -> String { Exact.breakable(word, after: count).replacing("\u{200B}", with: "|") }
+        #expect(places("short") == "short")
+        #expect(places("longer") == "l|o|n|g|e|r")
+        #expect(places("caf\u{E9}s\u{D55C}\u{AE00}") == "c|a|f|\u{E9}|s|\u{D55C}|\u{AE00}")
+        // Not within a character, and not between letters that are drawn as one.
+        #expect(places("\u{1F44D}\u{1F3FD}aaaaa") == "\u{1F44D}\u{1F3FD}|a|a|a|a|a")
+        for word in ["\u{202D}\u{645}\u{644}\u{641}\u{645}\u{644}\u{641}\u{202C}", "\u{915}\u{94D}\u{937}\u{93F}\u{915}\u{916}\u{917}\u{918}"] {
+            #expect(Exact.breakable(word, after: 2).unicodeScalars.elementsEqual(word.unicodeScalars))
+        }
+        #expect(Exact.breakable(String(repeating: "a", count: 100_000), after: 5).utf8.count == 100_000 + 3 * 99_999)
     }
 
     /// Another script than the one that is read must not run because of one letter that looks like its own.

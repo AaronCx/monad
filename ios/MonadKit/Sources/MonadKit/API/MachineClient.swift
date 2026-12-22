@@ -392,7 +392,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// What the phone asks to confirm says what it is about, in case the card is not the one that the person thinks.
     static func reason(_ isYes: Bool, _ card: QuestionCard, _ machine: String?) -> String {
         // It has one line. With a space for a line feed, a second command would be a part of the first, or of its comment.
-        let subject = Exact.linesForApproval(card.command ?? card.changes?.first?.path ?? card.title).joined(separator: #"\u{A}"#)
+        let subject = Exact.item(card.command ?? card.changes?.first?.path ?? card.title)
         // By their bytes: for Swift two names are the same when they look it.
         let others = card.command == nil ? Set((card.changes ?? []).map { Array($0.path.utf8) }).count - 1 : 0
         let more = others > 0 ? " and \(others) more \(others == 1 ? "file" : "files")" : ""

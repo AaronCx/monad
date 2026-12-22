@@ -10,10 +10,8 @@ public struct LineDiff: Hashable, Sendable {
         public var old: Int?
         public var new: Int?
 
-        /// As it is drawn. On a card a hidden character must not look like its typed escape, as in a command.
-        public func shown(onCard: Bool) -> String {
-            text.isEmpty ? " " : onCard ? Exact.forApproval(text) : Exact.shown(text)
-        }
+        /// As it is drawn in a conversation. On a card it is drawn like a line of a command.
+        public var shown: String { text.isEmpty ? " " : Exact.shown(text) }
     }
 
     public struct Hunk: Hashable, Sendable, Identifiable {

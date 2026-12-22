@@ -177,25 +177,27 @@ struct PermissionCard: View {
     private func subject(_ card: QuestionCard) -> some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: Look.Gap.small) {
-                if let command = card.command { action(command) }
+                if let command = card.command { ExactLines(lines: Exact.lines(command)) }
                 if card.command == nil, card.changes == nil {
-                    action(card.title)
+                    ExactLines(lines: Exact.lines(card.title))
                 } else if card.command?.utf8.elementsEqual(card.title.utf8) != true {
                     Said(text: card.title).font(.fact).foregroundStyle(Look.quiet)
                 }
                 // By place and not by path: one file can be changed in several places.
                 ForEach(Array((card.changes ?? []).enumerated()), id: \.offset) { _, change in
-                    Text(verbatim: Exact.forApproval(change.path)).font(.fact.weight(.semibold))
+                    ExactText(change.path).font(.fact.weight(.semibold))
                     let diff = LineDiff(change)
                     if let words = diff.aboutOldText { Text(words).font(.footnote) }
                     DiffView(diff: diff, wraps: true)
                 }
                 // Where else it reaches.
                 ForEach(Array((card.paths ?? []).filter { path in !(card.changes ?? []).contains { $0.path.utf8.elementsEqual(path.utf8) } }.enumerated()), id: \.offset) { _, path in
-                    Text(verbatim: Exact.forApproval(path)).font(.fact).foregroundStyle(Look.quiet)
+                    ExactText(path).font(.fact).foregroundStyle(Look.quiet)
                 }
                 place(card)
-                if let name = card.otherNameOfYes { Text(verbatim: "The agent calls this answer \(Exact.quoted(Exact.forApproval(name))).").font(.footnote) }
+                if let name = card.otherNameOfYes {
+                    ExactText(name, before: "The agent calls this answer \u{201C}", after: "\u{201D}.").font(.footnote)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -221,23 +223,6 @@ struct PermissionCard: View {
             if sight?.goesOn == true { LinearGradient(colors: [Look.sunken.opacity(0), Look.sunken], startPoint: .top, endPoint: .bottom).frame(height: Self.fade).allowsHitTesting(false) }
         }
         .clipShape(.rect(cornerRadius: Look.smallCorner, style: .continuous))
-    }
-
-    /// Several lines have numbers, and a long one goes on below beside its number: only what begins at one is a line.
-    @ViewBuilder private func action(_ text: String) -> some View {
-        let lines = Exact.linesForApproval(text)
-        if lines.count == 1 {
-            Text(verbatim: lines[0]).font(.callout.monospaced())
-        } else {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                    HStack(alignment: .firstTextBaseline, spacing: Look.Gap.small) {
-                        Text(verbatim: "\(index + 1)").font(.code).foregroundStyle(Look.quiet).frame(minWidth: 26, alignment: .trailing)
-                        Text(verbatim: line.isEmpty ? " " : line).font(.callout.monospaced())
-                    }
-                }
-            }
-        }
     }
 
     private struct SubjectBounds: PreferenceKey {
@@ -277,7 +262,7 @@ struct PermissionCard: View {
     private func place(_ card: QuestionCard) -> some View {
         // Its name is not from the agent, and a Mac has a curly apostrophe in it.
         let computer = Label(Exact.shown(machine), systemImage: "desktopcomputer")
-        let folder = Text(verbatim: Exact.forApproval(card.folder) + (card.tool.map { "  (\(Exact.forApproval($0)))" } ?? ""))
+        let folder = ExactText(card.folder, after: card.tool.map { "  (\(Exact.item($0)))" } ?? "")
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Look.Gap.medium) { computer; folder }
             VStack(alignment: .leading, spacing: 2) { computer; folder.fixedSize(horizontal: false, vertical: true) }

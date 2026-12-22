@@ -80,7 +80,12 @@ that could be a Latin one, digits of other scripts, and an accent that is stored
 letter. Letters with their usual accents stay as they are, as do words that can only be of another
 alphabet, East Asian text and emoji. The short list of what stays is in `Render/Exact.swift`.
 
-So is a carriage return, `\u{D}`, on every line that has one: after a backslash in a script it
+Every blank is drawn as a small dot and every tab as an arrow, also where a line ends or goes on
+below: `~/ build` is two folders, `~/build` is one, and a blank after a backslash ends a command.
+A dot or an arrow of the text itself is written out. A long word goes on below without a hyphen,
+so a hyphen is always one of the text.
+
+A carriage return is written out, `\u{D}`, on every line that has one: after a backslash in a script it
 makes the next line a command of its own. In a command of several lines each has a number, and a
 long line goes on without one. Where lines of a change are not shown, the card says how many.
 

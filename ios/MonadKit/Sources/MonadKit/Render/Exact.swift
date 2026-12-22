@@ -39,9 +39,56 @@ public enum Exact {
         return shown(String(out))
     }
 
-    /// Its real lines. A long one goes on below when it is drawn, and that must not look like the next one.
-    public static func linesForApproval(_ text: String) -> [String] {
-        forApproval(text).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    /// The same for a text that is one item, like a path or a name. It has no second line: that would read as the next item.
+    public static func item(_ text: String) -> String {
+        forApproval(text).replacingOccurrences(of: "\n", with: #"\u{A}"#, options: .literal)
+    }
+
+    /// The real lines of a command, each one an item. A long one goes on below when it is drawn, and that must not look like the
+    /// next one.
+    public static func lines(_ text: String) -> [String] {
+        text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
+    }
+
+    /// What an item is drawn of. A blank and a tab get a sign, because at the end of a row nobody sees them. The signs for them
+    /// are written out where the text has them, so different texts always have different pieces.
+    public enum Piece: Hashable, Sendable { case text(String), blank, tab }
+
+    public static func pieces(_ text: String) -> [Piece] {
+        var pieces: [Piece] = []
+        // Only a tab is written like this: of a typed one the backslash is written out.
+        let scalars = item(text).replacingOccurrences(of: #"\u{9}"#, with: "\t", options: .literal).unicodeScalars
+        var start = scalars.startIndex
+        func endText(at end: String.Index) { if start < end { pieces.append(.text(String(scalars[start..<end]))) } }
+        for index in scalars.indices where scalars[index] == " " || scalars[index] == "\t" {
+            endText(at: index)
+            pieces.append(scalars[index] == " " ? .blank : .tab)
+            start = scalars.index(after: index)
+        }
+        endText(at: scalars.endIndex)
+        return pieces
+    }
+
+    /// A word that is longer than this can end a row after each of its letters. Where it could not, the layout would put a
+    /// hyphen there, and nobody could tell it from one in the text. The sign for such a place shows nothing, and one that is in
+    /// the text itself is written out.
+    public static func breakable(_ word: String, after count: Int) -> String {
+        guard word.utf8.count > count, word.count > count else { return word }
+        /// Letters that are drawn as one, as in Arabic, would come apart.
+        func joins(_ character: Character) -> Bool {
+            !character.isASCII && character.unicodeScalars.contains { scalar in
+                if case .other = alphabet(scalar) { true } else { scalar.properties.generalCategory == .format }
+            }
+        }
+        var out = ""
+        var wasJoined = true
+        for character in word {
+            let isJoined = joins(character)
+            if !wasJoined, !isJoined { out.append("\u{200B}") }
+            out.append(character)
+            wasJoined = isJoined
+        }
+        return out
     }
 
     /// In the quotes that tell it from the words of the app. Quotes within it would end these, also one with a mark on it,
