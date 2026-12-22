@@ -446,6 +446,32 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         transport.close()
     }
 
+    /// Whoever asks for a password gets none, also none that somebody at this address took before.
+    @Test(.timeLimit(.minutes(1)), arguments: ["Basic", "Digest"]) func aPasswordIsNeverOffered(scheme: String) async throws {
+        let asked = Mutex(0)
+        let server = try Server { path, connection in
+            // It takes the password that comes with the second try.
+            let isIn = path == "/known" && asked.withLock { $0 += 1; return $0 == 2 }
+            let wants = "401 No\r\nWWW-Authenticate: \(scheme) realm=\"monad\", nonce=\"abc\", qop=\"auth\""
+            send("HTTP/1.1 \(isIn ? "200 OK" : wants)\r\nContent-Length: 0\r\n\r\n", connection)
+        }
+        defer { server.stop() }
+        let url = try await server.start()
+        let transport = NetworkTransport()
+        func ask(_ path: String, at url: URL) async throws -> Int {
+            try await transport.send(URLRequest(url: url.appending(path: path))).1.statusCode
+        }
+        #expect(try await ask("before", at: url) == 401)
+        // `MachineAddress` takes no address with a password. Without one here there would be nothing to keep.
+        var address = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        (address.user, address.password) = ("somebody", "secret")
+        #expect(try await ask("known", at: try #require(address.url)) == 200)
+        #expect(try await ask("behind", at: url) == 401)
+        transport.close()
+        let paths = server.requests.filter { $0.lowercased().contains("\r\nauthorization: ") }.map { $0.split(separator: " ")[1] }
+        #expect(paths == ["/known"])
+    }
+
     @Test func howLongItWaitsGoesByTheBody() {
         var request = URLRequest(url: URL(string: "https://monad.example:7443/app/v1/projects")!, timeoutInterval: 7)
         let transport = NetworkTransport(checksHead: true)

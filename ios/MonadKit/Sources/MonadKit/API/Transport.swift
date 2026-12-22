@@ -26,6 +26,7 @@ public final class NetworkTransport: Transport {
         requests = Requests(largestAnswer: checksHead ? self.largestAnswer : nil)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
