@@ -108,8 +108,10 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
     store,
     env,
     idleEndMs: 0,
-    createBackend: async (record, hooks) => {
-      await gate.wait;
+    createBackend: async (record, hooks, signal) => {
+      // As with the real vendor, a start that is aborted ends at once.
+      const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      await Promise.race([gate.wait, aborted]);
       if (record.model === "refused-by-vendor") {
         const { SessionOptionError } = await import("@aaroncx/engine");
         throw new SessionOptionError("model", "the vendor does not offer it");
@@ -713,6 +715,7 @@ describe("a waiting message, judged again as it starts", () => {
     const answer = await pending;
     expect([answer.status, answer.json.error?.code]).toEqual([409, "session_closed"]);
     expect(promptsOf(s.store, id)).toEqual([]);
+    expect(s.store.replay(id).map(({ kind }) => kind)).toEqual(["session_created", "error", "closed"]);
   });
 
   test("the list of folders read by requests at once runs git once for them all", async () => {

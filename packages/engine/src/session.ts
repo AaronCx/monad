@@ -283,10 +283,10 @@ export interface BackendHooks {
 
 /**
  * Starts a session's backend. `signal` is aborted when the daemon shuts down
- * before the factory has handed the backend back: the factory then stops
- * whatever vendor process it started and settles. SessionManager.shutdown
- * waits for it, and closes a backend it still hands back, but only for
- * SessionManagerOptions.shutdownStartWaitMs.
+ * or the session is closed before the factory has handed the backend back:
+ * the factory then stops whatever vendor process it started and settles.
+ * SessionManager's shutdown and close wait for it, and close a backend it
+ * still hands back, but only for SessionManagerOptions.shutdownStartWaitMs.
  */
 export type BackendFactory = (
   record: SessionRecord,
@@ -338,6 +338,8 @@ const SHUTDOWN_START_WAIT_MS = 10_000;
 
 /** Why a start is aborted, or refused, once shutdown has begun. */
 const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
+/** The same once the session was closed: what waited for that vendor is not sent. */
+const CLOSED_MEANWHILE = "the session was closed before its vendor process had started";
 
 interface TurnOptions {
   beforeTurnEnded?: (stopReason: string) => void;
@@ -364,9 +366,9 @@ interface LiveSession {
   lastTurnAt: number;
   /** The idle end's timer (scheduleIdleEnd). */
   idleTimer?: ReturnType<typeof setTimeout>;
-  /** A vendor process the idle end is stopping: a new one starts only once it has exited. */
+  /** A vendor process that is being stopped and is no longer `backend`: a new one starts only once it has exited. */
   ending?: Promise<void>;
-  /** A cancel came during the running turn: its end holds the queue, however it ends... */
+  /** A cancel, or the session's close, came during the running turn: its end holds the queue, however it ends... */
   cancelled?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
@@ -404,11 +406,11 @@ export interface SessionManagerOptions {
    */
   containment?: ContainmentHost;
   /**
-   * How long shutdown waits for a backend still starting, after aborting
-   * its start, before it goes on without it (SHUTDOWN_START_WAIT_MS when
-   * absent). Bounded so that a factory that does not stop on the abort, its
-   * vendor never answering initialize, say, cannot hold monadd's exit.
-   * Injectable for tests.
+   * How long shutdown, or a session's close, waits for a backend still
+   * starting, after aborting its start, before it goes on without it
+   * (SHUTDOWN_START_WAIT_MS when absent). Bounded so that a factory that does
+   * not stop on the abort, its vendor never answering initialize, say, cannot
+   * hold monadd's exit. Injectable for tests.
    */
   shutdownStartWaitMs?: number;
   /**
@@ -497,13 +499,13 @@ export class SessionManager {
   private readonly stopping = new WeakSet<SessionBackend>();
   /**
    * Every backend start the factory has not yet handed back, with the
-   * controller shutdown aborts it with. A start leaves this once ensureBackend
-   * has put its backend in the session (or seen it fail), so shutdown finds
-   * every backend either here or in the live map.
+   * controller shutdown and close abort it with. A start leaves this once
+   * ensureBackend has put its backend in the session (or seen it fail), so
+   * both find every backend either here or in the live map.
    */
   private readonly starting = new Map<Promise<SessionBackend>, AbortController>();
   /**
-   * Closes dropBackend has begun and not yet seen finish. The backend is out
+   * Closes endBackend has begun and not yet seen finish. The backend is out
    * of its session by then, so shutdown waits for these as well.
    */
   private readonly dropping = new Set<Promise<void>>();
@@ -821,9 +823,12 @@ export class SessionManager {
       // so freeze its allowlist here too. Both paths are idempotent.
       await this.freezeExecAllowlist(id);
     }
+    if (this.mustGet(id).status === "closed") {
+      throw new SessionWriteError("session_closed", CLOSED_MEANWHILE);
+    }
     this.appendAndPublish(record.id, "session_created", this.mustGet(record.id));
     try {
-      await this.ensureBackend(record.id);
+      await this.ensureBackend(this.ensureLive(id));
     } catch (error) {
       this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
       throw error;
@@ -914,9 +919,9 @@ export class SessionManager {
       store(mode);
       if (backend) {
         try {
-          if (lock) {
+          if (lock && session) {
             await this.dropBackend(id);
-            await this.ensureBackend(id);
+            await this.ensureBackend(session);
           } else if (backend.setSessionMode) {
             await backend.setSessionMode(mode);
           }
@@ -931,8 +936,9 @@ export class SessionManager {
           // fails on its closed connection, and explaining that stop is up
           // to whatever made it, and so does one close or shutdown is
           // closing (isLive). A reopen's failure comes from the new
-          // backend's start, so it is always explained here.
-          if (lock || this.isLive(id, backend)) {
+          // backend's start, so it is always explained here, unless the
+          // session was closed meanwhile.
+          if ((lock && session && !this.closedSince(session)) || this.isLive(id, backend)) {
             // The reason first: stopping the backend fails a running turn,
             // whose own error event must come after this one. The stop does
             // not depend on that write (restoreVendorMode does the same).
@@ -1370,16 +1376,18 @@ export class SessionManager {
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
     try {
-      let backend = await this.ensureBackend(id, runsOn);
+      let backend = await this.ensureBackend(session, runsOn);
       if (backend.needsReopenFor?.(this.mustGet(id).mode)) {
         await this.dropBackend(id);
-        backend = await this.ensureBackend(id, runsOn);
+        backend = await this.ensureBackend(session, runsOn);
       }
       backend.useOptions?.(runsOn);
-      // A cancel while the backend started found nothing to cancel there: the message must not go out after it.
-      const response: PromptResponse = session.cancelled
-        ? { stopReason: "cancelled" }
-        : await backend.prompt(forVendor(params));
+      // A cancel while the backend started found nothing to cancel there: the message must not go out after it, nor
+      // after a close, which another monadd can have made too.
+      const response: PromptResponse =
+        session.cancelled || this.store.get(id)?.status === "closed"
+          ? { stopReason: "cancelled" }
+          : await backend.prompt(forVendor(params));
       options?.beforeTurnEnded?.(response.stopReason);
       this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
       this.turnOver(id);
@@ -1666,8 +1674,9 @@ export class SessionManager {
   }
 
   /**
-   * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, and
-   * a phone's message is refused from the moment the close begins, while the vendor still exits. `by` is who closed
+   * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, nor
+   * does a message whose vendor still starts: that start is aborted, or waited for, and what it started is closed. A
+   * phone's message is refused from the moment the close begins, while the vendor still exits. `by` is who closed
    * it, for the questions that settles: the person at the computer when absent, nobody when null.
    */
   async close(id: SessionId, by?: Answerer | null): Promise<void> {
@@ -1680,8 +1689,8 @@ export class SessionManager {
       try {
         this.policy.cancel(id, by);
       } finally {
-        if (session?.backend) {
-          await this.closeLiveBackend(session.backend);
+        if (session) {
+          await this.closeVendorOf(session);
         }
       }
       this.live.delete(id);
@@ -1695,9 +1704,31 @@ export class SessionManager {
     }
   }
 
+  /** Ends the vendor process of a session that is being closed, wherever it is: starting, running or on its way out. */
+  private async closeVendorOf(session: LiveSession): Promise<void> {
+    session.cancelled = true; // A turn whose vendor has only just started does not send its message (runTurn).
+    const start = session.backendStarting;
+    const abort = start && this.starting.get(start);
+    if (start && abort) {
+      abort.abort(new Error(CLOSED_MEANWHILE));
+      await this.closeOnceStarted(start, `the close of session ${session.id}`);
+    } else if (session.backend) {
+      await this.closeLiveBackend(session.backend);
+    }
+    await session.ending;
+    if (session.promptLock.inTurn) {
+      await Bun.sleep(0); // A turn that waited for the vendor says how it ended first: "closed" is the last word.
+    }
+  }
+
   /** Whether a session is being closed: it takes no message any more, though its vendor may still ask while it exits. */
   isClosing(id: SessionId): boolean {
     return this.closing.has(id);
+  }
+
+  /** Whether a session was closed, or its close has begun, since `session` became its live one. A shutdown closes none. */
+  private closedSince(session: LiveSession): boolean {
+    return this.closing.has(session.id) || (!this.shuttingDown && this.live.get(session.id) !== session);
   }
 
   /** Whether the session's row is no longer this monadd's to write: it is closed, or another live one's claim. */
@@ -1778,15 +1809,19 @@ export class SessionManager {
     }
     session.backend = undefined;
     session.backendStarting = undefined;
+    void this.endBackend(session, backend);
+  }
+
+  /** Stops a backend that is out of its session. Until it has, the session starts no other one, nor is it closed. */
+  private async endBackend(session: LiveSession, backend: SessionBackend): Promise<void> {
     const ending = backend.close().catch(() => {});
     session.ending = ending;
     this.dropping.add(ending);
-    void ending.then(() => {
-      this.dropping.delete(ending);
-      if (session.ending === ending) {
-        session.ending = undefined;
-      }
-    });
+    await ending;
+    this.dropping.delete(ending);
+    if (session.ending === ending) {
+      session.ending = undefined;
+    }
   }
 
   /**
@@ -1840,10 +1875,7 @@ export class SessionManager {
       }
     } finally {
       if (backend) {
-        const closing = backend.close().catch(() => {});
-        this.dropping.add(closing);
-        await closing;
-        this.dropping.delete(closing);
+        await this.endBackend(session, backend);
       }
     }
   }
@@ -2003,7 +2035,7 @@ export class SessionManager {
     }
     const stops = await Promise.allSettled([
       ...[...backends].map((backend) => this.closeLiveBackend(backend)),
-      ...starts.map(([start]) => this.closeOnceStarted(start)),
+      ...starts.map(([start]) => this.closeOnceStarted(start, "shutdown")),
       ...this.dropping,
     ]);
     const failed = stops.find((stop) => stop.status === "rejected");
@@ -2014,14 +2046,14 @@ export class SessionManager {
   }
 
   /**
-   * Shutdown's stop for a backend still starting, whose start it has
-   * aborted: waits for the factory and closes the backend it hands back. A
-   * start that fails has nothing left to close. The wait is bounded
-   * (shutdownStartWaitMs); past it, shutdown goes on without the start and
-   * says so in the daemon log, and a backend handed back later is closed
+   * How shutdown, or a session's close, stops a backend still starting, whose
+   * start it has aborted: waits for the factory and closes the backend it
+   * hands back. A start that fails has nothing left to close. The wait is
+   * bounded (shutdownStartWaitMs); past it, `stop` goes on without the start
+   * and says so in the daemon log, and a backend handed back later is closed
    * then.
    */
-  private async closeOnceStarted(start: Promise<SessionBackend>): Promise<void> {
+  private async closeOnceStarted(start: Promise<SessionBackend>, stop: string): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expired = new Promise<"expired">((resolve) => {
       timer = setTimeout(() => resolve("expired"), this.shutdownStartWaitMs);
@@ -2030,7 +2062,7 @@ export class SessionManager {
     clearTimeout(timer);
     if (started === "expired") {
       console.error(
-        `monadd: a vendor process was still starting ${this.shutdownStartWaitMs} ms into shutdown; shutting down without waiting for it`,
+        `monadd: a vendor process was still starting ${this.shutdownStartWaitMs} ms into ${stop}, which goes on without waiting for it`,
       );
       start.then((late) => this.closeLiveBackend(late)).catch(() => {});
       return;
@@ -2209,9 +2241,12 @@ export class SessionManager {
     return session;
   }
 
-  /** `runsOn` is what the turn that needs the backend runs on, which can have changed on the record since. */
-  private async ensureBackend(id: SessionId, runsOn?: RunOptions): Promise<SessionBackend> {
-    const session = this.ensureLive(id);
+  /**
+   * `runsOn` is what the turn that needs the backend runs on, which can have changed on the record since. Throws when
+   * the session is closed meanwhile. A prompt of the computer opens a closed session again, but with another LiveSession.
+   */
+  private async ensureBackend(session: LiveSession, runsOn?: RunOptions): Promise<SessionBackend> {
+    const { id } = session;
     if (session.backend?.ended) {
       await this.dropBackend(id); // It died between two prompts. A new one restores the vendor's session.
     }
@@ -2228,6 +2263,9 @@ export class SessionManager {
     if (!session.backendStarting) {
       if (this.shuttingDown) {
         throw new Error(SHUTTING_DOWN);
+      }
+      if (this.closedSince(session)) {
+        throw new SessionWriteError("session_closed", CLOSED_MEANWHILE);
       }
       const record = { ...this.mustGet(id), ...runsOn };
       const hooks: BackendHooks = {
@@ -2295,11 +2333,14 @@ export class SessionManager {
       session.backend = await start;
     } catch (error) {
       session.backendStarting = undefined;
-      throw error;
+      throw this.closedSince(session) ? new SessionWriteError("session_closed", CLOSED_MEANWHILE) : error;
     } finally {
       // In the same step that put the backend in the session, so shutdown
-      // never finds it in neither place.
+      // and close never find it in neither place.
       this.starting.delete(start);
+    }
+    if (this.closedSince(session)) {
+      throw new SessionWriteError("session_closed", CLOSED_MEANWHILE); // The close ends what was started (closeVendorOf).
     }
     session.lastTurnAt = Date.now();
     if (!session.promptLock.held) {

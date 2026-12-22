@@ -259,6 +259,9 @@ export class AppWriting {
     try {
       await manager.activate(sessionId);
     } catch (error) {
+      if (error instanceof SessionWriteError) {
+        return await this.failStart(device, body, sessionId, error.code); // Somebody closed it while it started.
+      }
       const code: AppErrorCode = error instanceof SessionOptionError ? `${error.option}_unavailable` : "start_failed";
       return await this.failStart(device, body, sessionId, code);
     }
@@ -284,9 +287,10 @@ export class AppWriting {
 
   /** A start that cannot go on: kept as refused for its repeats, and its session closed. */
   private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, code: AppErrorCode): Promise<Outcome<SessionSummary>> {
-    this.options.store.writing.failStart(device.id, body.prompt.id, code);
-    if (this.options.manager.get(sessionId)?.status !== "closed") {
-      await this.options.manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
+    const { manager, store } = this.options;
+    store.writing.failStart(device.id, body.prompt.id, code);
+    if (manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
+      await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
     }
     return no(code);
   }
