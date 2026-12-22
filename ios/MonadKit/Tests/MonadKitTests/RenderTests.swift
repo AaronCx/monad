@@ -708,7 +708,7 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         "caf\u{E9} Stra\u{DF}e \u{141}\u{F3}d\u{17A} \u{E6}\u{153}\u{F8}\u{111}\u{142}\u{FE}\u{F0} Ti\u{1EBF}ng Vi\u{1EC7}t",
         "\u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{444}\u{430}\u{439}\u{43B}.txt", "\u{3BB}\u{3CC}\u{3B3}\u{3BF}\u{3C2}", "\u{10D3}\u{10D0}",
         "\u{6771}\u{4EAC}tokyo", "\u{D55C}\u{AE00}.txt", "\u{30C7}\u{30FC}\u{30BF} \u{30B5}\u{30FC}\u{30D0}\u{30FC} x", "\u{7B2C}\u{4E00}\u{7AE0}", "\u{4EBA}\u{3005}",
-        "\u{300C}\u{6771}\u{300D}\u{3001}\u{3002}\u{FF0C}\u{300E}\u{300F}\u{3010}\u{3011}\u{300A}\u{300B}", "ok \u{1F600} \u{1F44D}\u{1F3FD}",
+        "\u{300C}\u{6771}\u{300D}\u{3001}\u{3002}\u{300E}\u{300F}\u{3010}\u{3011}\u{300A}\u{300B}", "ok \u{1F600} \u{1F44D}\u{1F3FD}",
         "\u{915}\u{94D}\u{937}\u{93F}", "\u{E17}\u{E35}\u{E48}\u{E19}",
         // Everyday words, like those for a file, water and a right: Hindi, Marathi, eight more of India, Sinhala and Thai.
         "\u{939}\u{93F}\u{902}\u{926}\u{940}", "\u{928}\u{939}\u{940}\u{902}", "\u{92A}\u{93E}\u{901}\u{91A}",
@@ -749,8 +749,11 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         // Joined letters: Bengali, Gujarati, Kannada, Punjabi, Malayalam, Oriya. Of three the last two can change places.
         ("995 9A8 9CD 9A4", "995 9AE 9CD -9A4"), ("AB5 ABF AA7 ABE", "AB5 ABF AA6 ACD -AAF -ABE"), ("C95 C9E CCD CAB", "C95 C9E CCD -C98"), ("A15 A19 A4D A15", "A15 A19 A3C -A4D A15"),
         ("A24 A4D A30 A15", "A24 A4D A30 -A4D A30 A15"), ("D31 D4D D2F -D4D D30", "D31 D4D D30 -D4D D2F"), ("B39 -B4D B15 -B4D B15", "B39 -B4D B15"),
-        // Two dots that are not a colon.
-        ("928 92E 3A", "928 92E -903"),
+        // Two dots that are not a colon, and a wide comma, which at the end of a row is like the plain one.
+        ("928 92E 3A", "928 92E -903"), ("6771 2C 4EAC", "6771 -FF0C 4EAC"),
+        // Japanese: he, be and pe of hiragana and of katakana. The letter behind one says which it is.
+        ("30D8 30EB 30D7", "-3078 30EB 30D7"), ("3053 3053 3078", "3053 3053 -30D8"), ("30D9 30FC 30B9", "-3079 30FC 30B9"),
+        ("3059 3079 3066", "3059 -30D9 3066"), ("30DA 30F3 2E", "-307A 30F3 2E"), ("307A 6771", "-30DA 6771"), ("-30D8 -3078 30EB", "-3078 30D8 30EB"),
     ]) func oneSpellingOfAWordStays(one: String, other: String) {
         for (text, shown) in [letters(one), letters(other)] {
             #expect(Exact.forApproval(text).utf8.elementsEqual(shown.utf8), "\(Exact.forApproval(text))")

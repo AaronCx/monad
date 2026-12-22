@@ -81,8 +81,12 @@ that could be a Latin one, digits of other scripts, and an accent that is stored
 letter. Letters with their usual accents stay as they are, as do words that can only be of another
 alphabet, East Asian text and emoji. In Thai and the scripts of India one word can be stored in several
 ways that look the same, for example with a tone before its vowel or after it: at most one of them stays,
-so now and then a sign of a correct word is written out too. The short list of what stays is in
-`Render/Exact.swift`.
+so now and then a sign of a correct word is written out too. In Japanese the he, be and pe of hiragana
+look like those of katakana, and the one that does not fit the next letter is written out. So is every
+wide comma. The short list of what stays is in `Render/Exact.swift`.
+
+What stays can still be alike for somebody who does not read the script: some Chinese characters differ
+in one short stroke, and a few of them are close to a letter of katakana.
 
 Every blank is a small dot and every tab an arrow, also where a line ends or goes on below:
 `~/ build` is two folders, `~/build` is one, and a blank after a backslash ends a command.

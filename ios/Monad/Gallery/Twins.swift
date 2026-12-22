@@ -35,6 +35,8 @@ enum Twins {
         ("arrow of a tab", "echo a\tb", "echo a\u{2192}b"),
         ("order of two names", "cp \u{5D0}\u{5D1} \u{5D2}\u{5D3}", "cp \u{5D2}\u{5D3} \u{5D0}\u{5D1}"),
         ("East Asian stroke", "head -5 notes", "head \u{4E00}5 notes"),
+        ("East Asian comma", "rm \u{6771}\u{4EAC},\u{5927}\u{962A}", "rm \u{6771}\u{4EAC}\u{FF0C}\u{5927}\u{962A}"),
+        ("he of hiragana", "sh \u{30D8}\u{30EB}\u{30D7}.sh", "sh \u{3078}\u{30EB}\u{30D7}.sh"),
         ("Thai tone before its vowel", "sh \u{E17}\u{E35}\u{E48}\u{E19}\u{E35}\u{E48}.sh", "sh \u{E17}\u{E48}\u{E35}\u{E19}\u{E48}\u{E35}.sh"),
         ("Thai vowel in two parts", "rm \u{E19}\u{E49}\u{E33}", "rm \u{E19}\u{E49}\u{E4D}\u{E32}"),
         ("Tamil vowel in two parts", "rm \u{B95}\u{BC6}\u{BB3}\u{BA3}", "rm \u{B95}\u{BCC}\u{BA3}"),

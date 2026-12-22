@@ -177,8 +177,9 @@ public enum Exact {
 
     private static let ownShapes = Set(
         "\u{DF}\u{1E9E}\u{E6}\u{C6}\u{153}\u{152}\u{F8}\u{D8}\u{111}\u{110}\u{142}\u{141}\u{FE}\u{DE}\u{F0}".unicodeScalars)
+    /// Without the wide comma: at the end of a row nobody sees the gap that tells it from a plain one.
     private static let eastAsianSigns = Set(
-        "\u{3001}\u{3002}\u{FF0C}\u{300A}\u{300B}\u{300C}\u{300D}\u{300E}\u{300F}\u{3010}\u{3011}".unicodeScalars)
+        "\u{3001}\u{3002}\u{300A}\u{300B}\u{300C}\u{300D}\u{300E}\u{300F}\u{3010}\u{3011}".unicodeScalars)
 
     /// Cyrillic: small de, zhe, i, short i, el, ef, che, yu, ya, and capital de, zhe, ef, yu. Greek: small zeta, lambda, xi, pi,
     /// phi, psi, and capital phi, psi. A word with none of them can be read as a Latin one.
@@ -228,7 +229,8 @@ public enum Exact {
             for (place, scalar) in zip(run.indices, run) {
                 let isTouched = place == run.startIndex && isTouched.0 || place == run.endIndex - 1 && isTouched.1
                 let isSign = likeSigns.contains(scalar) && (isOnlySigns || isTouched)
-                if isSign { out.append(contentsOf: escape(scalar)) } else { out.append(scalar) }
+                let next = place + 1 < run.endIndex ? run[place + 1] : nil
+                if isSign || isTwin(scalar, before: next) { out.append(contentsOf: escape(scalar)) } else { out.append(scalar) }
             }
             index = run.endIndex
             if index < word.count {
@@ -275,6 +277,17 @@ public enum Exact {
         // In Thai two e are like an ae. In the scripts of India it is letters that are joined, and a dot below one that is.
         case (_, 0xE40, 0xE40), (_, 0xA3C, 0xA4D): true
         case (0x9AE, 0x9CD, 0x9A4), (0xAA6, 0xACD, 0xAAF), (0xBB6, 0xBCD, 0xBB0), (0xC9E, 0xCCD, 0xC98): true
+        default: false
+        }
+    }
+
+    /// The he, be and pe of hiragana and those of katakana are drawn alike. The letter behind one says which it is, and the other
+    /// one does not stay there.
+    private static func isTwin(_ scalar: Unicode.Scalar, before next: Unicode.Scalar?) -> Bool {
+        let isInKatakana = next.map { (0x30A1...0x30FC).contains($0.value) } ?? false
+        return switch scalar.value {
+        case 0x3078...0x307A: isInKatakana
+        case 0x30D8...0x30DA: !isInKatakana
         default: false
         }
     }
