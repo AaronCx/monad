@@ -2008,6 +2008,11 @@ solve" there.
   without a question, `.env` too, unless a rule of the folder or of the user denies it. In a picked repository the first
   message is signed and the next ones are not, as in a registered folder. And what a stranger wrote there, a README say,
   can still steer the agent. It asks before every command, change and web page, so the person who answers is the lock.
+- **A yes to git in a picked folder.** A clone brings no git config, but an unpacked archive or a copied folder can, and
+  that can name programs. In the session's own repository monad turns off its hooks, filters and drivers, and everywhere
+  what signs, checks a signature or cleans up (record 0009). It does not know the filters and drivers of a repository
+  further down or of a submodule, and a fetch, a pull or a push runs what the config names for the remote. So a yes to a
+  git command there can run a program that the question does not show. The app is to say so under a picked folder.
 - **Two folders with names that look alike.** The app writes out signs that do not show. A letter of another alphabet that
   looks like a Latin one stays what it is. The start's approval names the folder with the one above it.
 - **A folder that is exchanged at the right moment.** Between monadd's last look and the start of the agent's process a

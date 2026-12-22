@@ -769,10 +769,18 @@ an unpacked archive can bring, kept git waiting for good, and a phone's start wi
   `none::x` and an `alias.remote-none` of the repository's ran its program, and no alias can be called
   `remote-no_protocol`. A clone made with `--filter=blob:none` keeps its status and its copies, also a sparse
   one; where a file of the copied commit is missing the copy fails.
-- The vendor, and the shell of monad's own loop, of an untrusted session without a pull request gets
-  `GIT_NO_LAZY_FETCH=1` alone, because its agent may push after a yes. A session of a pull request does
-  not get it, and it is not in safeGitEnv: MEASURED, the review of a pull request in a clone made with
-  `--filter=blob:none` could then not make its worktree (packages/engine/test/worktree.test.ts holds that).
+- In an untrusted session without a pull request the repository's own config can be a stranger's: an
+  unpacked archive brings one, which a clone never does. So there the vendor, and the shell of monad's own
+  loop, get more from vendorGitEnv (`strangersConfig`). git signs and checks signatures with the program that
+  the user's own config names or else with its own (`gpg.program`, `gpg.x509.program`, `gpg.ssh.program`,
+  `gpg.ssh.defaultKeyCommand`): MEASURED, with `log.showSignature` a plain `git log --oneline` ran the
+  repository's, and a `git commit` did. `maintenance.auto` is off: MEASURED on git 2.53, the clean-up after a
+  `git commit` ran the repository's `gc.recentObjectsHook`. These hold in every repository that such a git
+  looks into (packages/checks/test/safe-git-env.test.ts).
+- The same sessions get `GIT_NO_LAZY_FETCH=1` alone, because the agent may push after a yes. A session of a
+  pull request does not get it, and it is not in safeGitEnv: MEASURED, the review of a pull request in a clone
+  made with `--filter=blob:none` could then not make its worktree (packages/engine/test/worktree.test.ts holds
+  that).
 
 ### The vendor's own git
 
@@ -909,9 +917,14 @@ from source with `bun` still loads both.
 
 ### Residuals that remain
 
-- What git runs only to sign or check a signature, or to reach a remote (`gpg.program`,
-  `core.sshCommand`, `credential.helper`) stays on; a hook or driver configured after the vendor
-  started, or brought in by an `includeIf` for another branch or directory, is not covered.
+- What git runs only to reach a remote (`core.sshCommand`, `credential.helper`, an `ext::` address)
+  stays on, and in a session of a pull request, where the config is the user's own, also what signs or
+  checks a signature. A hook or driver configured after the vendor started, or brought in by an
+  `includeIf` for another branch or directory, is not covered.
+- Nor are the filters and drivers of a submodule, or of a repository below the session's folder: they
+  have names that monad does not know. MEASURED: in a folder that holds one, `git -C <it> status` ran its
+  clean filter, and so did a plain `git status` for a submodule. A picked folder can hold such a
+  repository (decision record 0014, "What this does not protect against").
 - On git before 2.45 a git command of the agent's that somebody allowed can still fetch a missing object
   with the program that the repository's config names. So can monad's checks in a folder, on every git.
 - A shell startup file of the user's that sets `GIT_CONFIG_COUNT`, `XDG_CONFIG_HOME` or

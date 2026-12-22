@@ -423,6 +423,10 @@ that is not a git repository each message needs the fingerprint too. Hidden fold
 `node_modules`, other disks and other users' folders are left out. Windows has no areas yet, and
 the app has no screen for them yet.
 
+Before you say yes to a git command in such a folder, know where the folder came from. An unpacked archive
+can bring a `.git/config` that names programs of its own. monad turns most of them off, but not those of a
+repository further down or of a submodule, nor those that a fetch or a push runs.
+
 `monad project remove <name or id>` takes either back.
 
 A phone answers questions only in sessions it may write to, once, and never for good: "always" stays at

@@ -136,18 +136,18 @@ function commandOff(key: string): GitSetting[] {
 const CONFIG_TIMEOUT_MS = 10_000;
 
 /**
- * commandOff for every key the config has where git is about to run.
+ * What one `git config` prints in `cwd`, split at its NUL bytes.
  *
  * Rejects when git cannot say what is configured, because a command git runs
  * next might still run one of them. Nothing matching (exit code 1) and no git at
  * all are answers.
  */
-async function configuredCommandsOff(
+async function readConfig(
   cwd: string,
   env: Record<string, string | undefined>,
   timeout: number,
-): Promise<GitSetting[]> {
-  const query = ["config", "--name-only", "-z", "--get-regexp", "^(hook|filter|diff|merge)\\."];
+  ...query: string[]
+): Promise<string[]> {
   const options = {
     cwd,
     env: env as NodeJS.ProcessEnv,
@@ -156,8 +156,8 @@ async function configuredCommandsOff(
     timeout,
     killSignal: "SIGKILL",
   } as const;
-  const keys = await new Promise<string[]>((resolve, reject) => {
-    execFile("git", [...SAFE_GIT_ARGS, ...query], options, (error, stdout, stderr) => {
+  return await new Promise((resolve, reject) => {
+    execFile("git", [...SAFE_GIT_ARGS, "config", "-z", ...query], options, (error, stdout, stderr) => {
       if (error && error.code !== 1 && error.code !== "ENOENT") {
         reject(new Error(`git config failed: ${String(stderr).trim() || String(error)}`));
       } else {
@@ -165,8 +165,50 @@ async function configuredCommandsOff(
       }
     });
   });
+}
+
+/** commandOff for every key the config has where git is about to run. */
+async function configuredCommandsOff(
+  cwd: string,
+  env: Record<string, string | undefined>,
+  timeout: number,
+): Promise<GitSetting[]> {
+  const keys = await readConfig(cwd, env, timeout, "--name-only", "--get-regexp", "^(hook|filter|diff|merge)\\.");
   // A Map, since two keys of one name turn off the same thing.
   return [...new Map(keys.flatMap(commandOff))];
+}
+
+/**
+ * The settings for a repository whose own config can be a stranger's, as in an
+ * unpacked archive. They hold in every other one that git looks into, too.
+ *
+ * - What git runs to sign and to check a signature is what the user configured,
+ *   or else git's own. A plain `git log` checks signatures where the repository
+ *   has log.showSignature or a format that asks for it.
+ * - No maintenance after a commit: it runs gc.recentObjectsHook.
+ */
+async function strangersConfigOff(
+  cwd: string,
+  env: Record<string, string | undefined>,
+  timeout: number,
+): Promise<GitSetting[]> {
+  const settings = new Map([
+    ["maintenance.auto", "false"],
+    ["gpg.program", "gpg"],
+    ["gpg.x509.program", "gpgsm"],
+    ["gpg.ssh.program", "ssh-keygen"],
+    ["gpg.ssh.defaultkeycommand", ""],
+  ]);
+  const found = await readConfig(cwd, env, timeout, "--show-scope", "--get-regexp", "^gpg\\.");
+  // By turns where an entry is from, and the key with its value on the next line.
+  for (let index = 1; index < found.length; index += 2) {
+    const [, given = "", value] = /^([^\n]*)\n(.*)$/s.exec(found[index] as string) ?? [];
+    const key = given === "gpg.openpgp.program" ? "gpg.program" : given; // Two names of one setting.
+    if (value !== undefined && settings.has(key) && !["local", "worktree"].includes(found[index - 1] as string)) {
+      settings.set(key, value);
+    }
+  }
+  return [...settings];
 }
 
 /**
@@ -179,22 +221,30 @@ async function configuredCommandsOff(
  * name may hold one.
  *
  * `keepFilters` leaves filter drivers on, for a checkout that needs them (Git
- * LFS is one). `timeoutMs` is how long git may take to read its config.
+ * LFS is one). `strangersConfig` says that the config of the repository itself
+ * can be a stranger's (strangersConfigOff); it needs git 2.26. `timeoutMs` is how
+ * long git may take to read its config.
  *
  * It is what the config says now, read for `cwd`: a command the user configures
  * later, or one that an includeIf brings in for another branch or directory, is
- * not in it. Nor are the commands git runs only to sign or check a signature,
- * or to reach a remote (gpg.program, core.sshCommand, credential.helper).
+ * not in it, nor one of a repository below `cwd` or of a submodule. Nor are the
+ * commands git runs only to reach a remote (core.sshCommand, credential.helper),
+ * and without `strangersConfig` those to sign or check a signature.
  */
 export async function safeGitEnv(
   cwd: string,
   env: Record<string, string | undefined> = process.env,
-  { keepFilters = false, timeoutMs = CONFIG_TIMEOUT_MS }: { keepFilters?: boolean; timeoutMs?: number } = {},
+  {
+    keepFilters = false,
+    strangersConfig = false,
+    timeoutMs = CONFIG_TIMEOUT_MS,
+  }: { keepFilters?: boolean; strangersConfig?: boolean; timeoutMs?: number } = {},
 ): Promise<Record<string, string>> {
   const off = await configuredCommandsOff(cwd, env, timeoutMs);
   const settings = [
     ...SAFE_GIT_CONFIG,
     ...(keepFilters ? off.filter(([key]) => !key.startsWith("filter.")) : off),
+    ...(strangersConfig ? await strangersConfigOff(cwd, env, timeoutMs) : []),
   ];
   const first = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10) || 0;
   const added: Record<string, string> = { GIT_CONFIG_COUNT: String(first + settings.length) };

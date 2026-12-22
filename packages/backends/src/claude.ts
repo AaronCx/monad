@@ -777,16 +777,18 @@ export function defaultChildEnv(
  * trust level but "trusted" counts as untrusted. Trust never changes during
  * a session, so what a child started with stays right for as long as it runs.
  *
- * `noFetch`, for an untrusted session without a pull request: git fetches no
- * missing object by itself, with a program that the repository's config names.
- * Every fetch, pull and push that somebody asks for still works. A session of a
- * pull request can need the objects, and the clone is the user's own there.
+ * `strangersConfig`, for an untrusted session without a pull request: the
+ * repository's own config can be a stranger's. So git fetches no missing object
+ * by itself, with a program that it names, and none of its programs signs or
+ * checks a signature. Every fetch, pull and push that somebody asks for still
+ * works, and runs what it names for the remote. A session of a pull request can
+ * need the objects, and the clone is the user's own there.
  */
 export async function vendorGitEnv(
   trust: TrustLevel,
   cwd: string,
   env: Record<string, string | undefined>,
-  noFetch = false,
+  strangersConfig = false,
 ): Promise<Record<string, string>> {
   if (trust === "trusted") {
     return {};
@@ -799,7 +801,7 @@ export async function vendorGitEnv(
   // restored after a restart gets its first edit.
   await requireUntrustedGit(gitEnv);
   await requireUntrustedGit();
-  return { ...(await safeGitEnv(cwd, gitEnv)), ...(noFetch ? NO_LAZY_FETCH : {}) };
+  return { ...(await safeGitEnv(cwd, gitEnv, { strangersConfig })), ...(strangersConfig ? NO_LAZY_FETCH : {}) };
 }
 
 function errorMessage(error: unknown): string {

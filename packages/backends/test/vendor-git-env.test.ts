@@ -177,9 +177,23 @@ test("vendorGitEnv: numbered settings for an untrusted session, nothing for a tr
   expect(isAbsolute(hooksPath)).toBe(true);
   expect(existsSync(hooksPath)).toBe(false);
   expect(dirname(hooksPath)).toBe(process.execPath);
-  // The fourth argument adds one variable of git's own, and nothing to a trusted session.
-  const { GIT_CONFIG_VALUE_0: _, ...noFetch } = await vendorGitEnv("untrusted", repo.main, env, true);
-  expect(noFetch).toEqual({ ...rest, GIT_NO_LAZY_FETCH: "1" });
+  // Where the repository's own config can be a stranger's, more of what it names is off. Nothing of it in a trusted session.
+  const { GIT_CONFIG_VALUE_0: _, ...strangers } = await vendorGitEnv("untrusted", repo.main, env, true);
+  expect(strangers).toEqual({
+    ...rest,
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_CONFIG_COUNT: "8",
+    GIT_CONFIG_KEY_3: "maintenance.auto",
+    GIT_CONFIG_VALUE_3: "false",
+    GIT_CONFIG_KEY_4: "gpg.program",
+    GIT_CONFIG_VALUE_4: "gpg",
+    GIT_CONFIG_KEY_5: "gpg.x509.program",
+    GIT_CONFIG_VALUE_5: "gpgsm",
+    GIT_CONFIG_KEY_6: "gpg.ssh.program",
+    GIT_CONFIG_VALUE_6: "ssh-keygen",
+    GIT_CONFIG_KEY_7: "gpg.ssh.defaultkeycommand",
+    GIT_CONFIG_VALUE_7: "",
+  });
   expect(await vendorGitEnv("trusted", repo.main, env, true)).toEqual({});
 });
 
