@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 import Testing
 
 @testable import MonadKit
@@ -66,6 +67,23 @@ private final class Server: @unchecked Sendable {
 
 private func send(_ text: String, _ connection: NWConnection) {
     connection.send(content: Data(text.utf8), completion: .idempotent)
+}
+
+/// How many bytes of a body the other side took. That is more than it read: the system keeps some at both ends.
+private final class Poured: Sendable {
+    private let all = Mutex(0)
+    var count: Int { all.withLock { $0 } }
+
+    /// Sends so many, or for ever, as fast as they are taken.
+    func pour(_ count: Int = .max, _ connection: NWConnection) {
+        guard count > 0 else { return }
+        let piece = Data(count: min(count, 100_000))
+        connection.send(content: piece, completion: .contentProcessed { [self] error in
+            guard error == nil else { return }
+            all.withLock { $0 += piece.count }
+            pour(count - piece.count, connection)
+        })
+    }
 }
 
 @Suite struct NetworkTransportTests {
@@ -172,6 +190,61 @@ private func send(_ text: String, _ connection: NWConnection) {
             MachineClient(Credentials(machineId: "m", address: String(base.absoluteString), deviceId: "d", token: "t"), key: SoftwareKey(), transport: transport))
         await #expect(throws: MachineFailure.self) { try await client.openMachineStream() }
         for await _ in server.closings { break }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aStreamThatNobodyReadsIsCut() async throws {
+        let poured = Poured()
+        let server = try Server { _, connection in
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n", connection)
+            // Not for ever, or a phone without a limit would be found out by the memory of this Mac.
+            poured.pour(4 * ProofLimit.sealedEvent, connection)
+        }
+        defer { server.stop() }
+        let transport = NetworkTransport()
+        let (_, body) = try await transport.open(URLRequest(url: try await server.start()))
+        for await _ in server.closings { break }
+        #expect(poured.count < 2 * ProofLimit.sealedEvent)
+        // What came until then is still good for whoever reads after all, and then it says why there is no more.
+        var read = 0
+        await #expect(throws: URLError(.dataLengthExceedsMaximum)) {
+            for try await chunk in body { read += chunk.count }
+        }
+        #expect(read > ProofLimit.sealedEvent / 2 && read <= ProofLimit.sealedEvent)
+        transport.close()
+    }
+
+    @Test func onlyInAStreamDoesAReaderMakeRoomForMore() async throws {
+        let stream = BodyBuffer(room: 10, isStream: true)
+        for _ in 0..<3 {
+            #expect(stream.add(Data(count: 4)))
+            #expect(stream.add(Data(count: 6)))
+            #expect(try await stream.next()?.count == 10)
+        }
+        let answer = BodyBuffer(room: 10)
+        #expect(answer.add(Data(count: 4)))
+        #expect(try await answer.next()?.count == 4)
+        #expect(answer.add(Data(count: 6)))
+        #expect(!answer.add(Data(count: 1)))
+        // Its end comes behind what was there, is told once, and is the only one.
+        answer.end(.whole)
+        #expect(try await answer.next()?.count == 6)
+        await #expect(throws: URLError(.dataLengthExceedsMaximum)) { try await answer.next() }
+        #expect(try await answer.next() == nil)
+    }
+
+    @Test func aReaderWaitsForWhatComesNextAndForTheEnd() async throws {
+        let body = BodyBuffer(room: 1_000_000, isStream: true)
+        let read = Task {
+            var all = Data()
+            while let some = try await body.next() { all.append(some) }
+            return all
+        }
+        for byte in 0..<200 {
+            _ = body.add(Data([UInt8(byte)]))
+            if byte.isMultiple(of: 7) { await Task.yield() }
+        }
+        body.end(.whole)
+        #expect(try await read.value == Data(0..<200))
     }
 
     /// It goes when nobody has it, and not while someone reads.

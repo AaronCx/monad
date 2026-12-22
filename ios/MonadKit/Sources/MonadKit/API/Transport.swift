@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// How requests leave the phone. Tests have one of their own.
 public protocol Transport: Sendable {
@@ -35,12 +36,9 @@ public final class NetworkTransport: Transport {
     }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (head, body) = try await open(request)
+        let (head, body) = try await begin(request, BodyBuffer(room: largestAnswer))
         var data = Data()
-        for try await chunk in body {
-            data.append(chunk)
-            if data.count > largestAnswer { throw URLError(.dataLengthExceedsMaximum) }
-        }
+        while let chunk = try await body.next() { data.append(chunk) }
         return try Self.finish(data, from: head)
     }
 
@@ -57,23 +55,130 @@ public final class NetworkTransport: Transport {
     }
 
     public func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
-        let (stream, body) = AsyncThrowingStream<Data, any Error>.makeStream()
+        let (head, body) = try await begin(request, BodyBuffer(room: ProofLimit.sealedEvent, isStream: true))
+        return (head, AsyncThrowingStream { try await body.next() })
+    }
+
+    private func begin(_ request: URLRequest, _ body: BodyBuffer) async throws -> (HTTPURLResponse, BodyReader) {
         let task = try requests.make(request, in: session, body: body)
-        // This object stays for as long as someone reads.
-        body.onTermination = { [self] _ in withExtendedLifetime(self) { task.cancel() } }
+        let reader = BodyReader(transport: self, task: task, body: body)
         let head = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { requests.start(task, head: $0) }
         } onCancel: {
             task.cancel()
         }
-        return (head, stream)
+        return (head, reader)
+    }
+}
+
+/// Whoever reads one body. The request ends with it, and until then the transport stays.
+private final class BodyReader: Sendable {
+    private let transport: NetworkTransport
+    private let task: URLSessionDataTask
+    private let body: BodyBuffer
+
+    init(transport: NetworkTransport, task: URLSessionDataTask, body: BodyBuffer) {
+        (self.transport, self.task, self.body) = (transport, task, body)
+    }
+
+    deinit { task.cancel() }
+
+    func next() async throws -> Data? {
+        try await withTaskCancellationHandler {
+            try await body.next()
+        } onCancel: {
+            body.end(.left)
+            task.cancel()
+        }
+    }
+}
+
+/// What came of one body and nobody took yet. The network writes as fast as it likes and one reader takes, so there is only so
+/// much room, or whoever sends faster than the phone reads would fill its memory.
+final class BodyBuffer: Sendable {
+    enum End {
+        /// Nothing comes any more.
+        case whole
+        /// Nobody wants the rest.
+        case left
+        case failed(any Error)
+    }
+
+    private struct State {
+        var bytes = Data()
+        /// So many more may come.
+        var room: Int
+        var end: End?
+        var reader: CheckedContinuation<Void, Never>?
+
+        var hasNews: Bool { end != nil || !bytes.isEmpty }
+    }
+
+    private let state: Mutex<State>
+    /// In a stream whatever is taken makes room again. Of anything else `room` is all that may come.
+    private let isStream: Bool
+
+    init(room: Int, isStream: Bool = false) {
+        state = Mutex(State(room: room))
+        self.isStream = isStream
+    }
+
+    /// False when there is no room for it. That ends it, and what is here already can still be read.
+    func add(_ data: Data) -> Bool {
+        change { state in
+            guard state.end == nil else { return true }
+            guard data.count <= state.room else {
+                state.end = .failed(URLError(.dataLengthExceedsMaximum))
+                return false
+            }
+            state.room -= data.count
+            state.bytes.append(data)
+            return true
+        }
+    }
+
+    /// Only the first end counts.
+    func end(_ end: End) {
+        change { $0.end = $0.end ?? end }
+    }
+
+    /// All that came since the last time, or nil at the end. Why it ended early is thrown once.
+    func next() async throws -> Data? {
+        await withCheckedContinuation { reader in
+            let isThere = state.withLock { state in
+                if !state.hasNews { state.reader = reader }
+                return state.hasNews
+            }
+            if isThere { reader.resume() }
+        }
+        return try state.withLock { state in
+            guard state.bytes.isEmpty else {
+                defer { state.bytes = Data() }
+                if isStream { state.room += state.bytes.count }
+                return state.bytes
+            }
+            guard case .failed(let error) = state.end else { return nil }
+            state.end = .left
+            throw error
+        }
+    }
+
+    private func change<Result: Sendable>(_ change: (inout State) -> Result) -> Result {
+        let (result, reader) = state.withLock { state in
+            let result = change(&state)
+            guard state.hasNews else { return (result, nil as CheckedContinuation<Void, Never>?) }
+            defer { state.reader = nil }
+            return (result, state.reader)
+        }
+        reader?.resume()
+        return result
     }
 }
 
 private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private struct Opening {
         var head: CheckedContinuation<HTTPURLResponse, any Error>?
-        let body: AsyncThrowingStream<Data, any Error>.Continuation
+        let body: BodyBuffer
     }
 
     private let lock = NSLock()
@@ -86,7 +191,7 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     /// A session that has ended raises an exception for a new task, so nobody may end it between the look and the task.
-    func make(_ request: URLRequest, in session: URLSession, body: AsyncThrowingStream<Data, any Error>.Continuation) throws -> URLSessionDataTask {
+    func make(_ request: URLRequest, in session: URLSession, body: BodyBuffer) throws -> URLSessionDataTask {
         try lock.withLock {
             if isClosed { throw URLError(.cancelled) }
             let task = session.dataTask(with: request)
@@ -118,13 +223,14 @@ private final class Requests: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     func urlSession(_: URLSession, dataTask task: URLSessionDataTask, didReceive data: Data) {
-        lock.withLock { openings[task.taskIdentifier]?.body }?.yield(data)
+        guard let body = lock.withLock({ openings[task.taskIdentifier]?.body }) else { return }
+        if !body.add(data) { task.cancel() }
     }
 
     func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let opening = lock.withLock({ openings.removeValue(forKey: task.taskIdentifier) }) else { return }
         opening.head?.resume(throwing: error ?? URLError(.badServerResponse))
-        opening.body.finish(throwing: error)
+        opening.body.end(error.map { .failed($0) } ?? .whole)
     }
 
     func urlSession(
