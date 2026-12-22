@@ -176,7 +176,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     /// "unpaired" locally, but must never invalidate a pairing the person has since restored.
     private func refuse(_ status: Int, _ body: Data) async throws(MachineFailure) -> Never {
         let failure = MachineFailure.refusal(status, body)
-        if failure == .unpaired { await onRefusal?() }
+        // While a request carries a token, its 401 is all that a computer says to a phone that it removed.
+        if failure.isRemoval || failure == .unpaired { await onRefusal?() }
         if !readsReceipt { try await checkPairing() }
         throw failure
     }

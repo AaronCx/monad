@@ -6,6 +6,18 @@ public enum MachineFailure: Error, Hashable, Sendable {
     case unreachable(String)
     /// The computer refused this pairing. A different Tailscale login can also cause this.
     case unpaired
+    // The five below are of an answer that has to show that it comes from the computer (decision record 0014). Nothing makes
+    // them yet.
+    /// Too large or too slow, says something on the way that cannot show who it is.
+    case notThrough
+    /// An answer that does not show that it comes from the computer. Nothing in it is believed or shown.
+    case stranger(status: Int)
+    /// The computer itself says that it removed this phone.
+    case removed
+    /// The key cannot be used while the phone is locked.
+    case locked
+    /// This phone has no key for the computer any more.
+    case keyGone
     /// monadd said no, with its code and its words.
     case refused(status: Int, code: String, message: String)
     /// An answer that this version cannot read.
@@ -30,9 +42,9 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// fault on the computer, whatever its code, and the next try can be a good one.
     public var isFinal: Bool {
         switch self {
-        case .unpaired: true
+        case .unpaired, .removed, .keyGone: true
         case .refused(let status, let code, _): status < 500 && !Self.passing.contains(code) && !Self.hasNoCode(code)
-        case .unreachable, .unreadable, .notConfirmed: false
+        case .unreachable, .notThrough, .stranger, .unreadable, .locked, .notConfirmed: false
         }
     }
 
@@ -40,12 +52,17 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// again has to know that, because then it would run twice.
     public var mayHaveRun: Bool {
         switch self {
-        case .unreachable, .unreadable: true
+        case .unreachable, .notThrough, .stranger, .unreadable: true
+        // It can have been removed while the request was under way, and what it asked for was done by then.
+        case .removed: true
         // Repeated: one with the same bytes came before. And from 500 on something broke there, nobody knows how late.
         case .refused(let status, let code, _): status >= 500 || code == "request_repeated" || Self.hasNoCode(code)
-        case .unpaired, .notConfirmed: false
+        case .unpaired, .locked, .keyGone, .notConfirmed: false
         }
     }
+
+    /// The computer itself ended this pairing, so what belongs to it here ends too.
+    public var isRemoval: Bool { self == .removed }
 
     /// Not one of monadd's codes. It gives one with every refusal, so an answer without one is of somebody else at its address,
     /// who cannot know what the computer did or will say.

@@ -6,6 +6,21 @@ import Testing
 
 /// What a person sees of the ways to fail.
 @MainActor @Suite struct FailureTests {
+    /// Nothing makes these yet. They are what is left to say when an answer has to show that it comes from the computer.
+    @Test(arguments: [
+        (MachineFailure.notThrough, "That did not get through. It was too large, or the connection is too slow."),
+        (
+            .stranger(status: 200),
+            "Something else answers at the address of Studio. Nothing that it says is shown here. If monad was set up anew there, pair this phone again."
+        ),
+        (.removed, "Studio removed this phone. You can still read what is saved here."),
+        (.locked, "Nothing was sent, because this phone is locked. Unlock it and try again."),
+        (.keyGone, "This phone has lost its key for Studio. Pair it again."),
+    ])
+    func eachWayToFailHasItsSentence(failure: MachineFailure, words: String) {
+        #expect(Words.of(failure, "Studio") == words)
+    }
+
     /// The computer had these bytes before, or somebody else answered in its place.
     private nonisolated static let doubts = [(409, Between.refusal("request_repeated")), (404, Between.html), (401, "")]
 

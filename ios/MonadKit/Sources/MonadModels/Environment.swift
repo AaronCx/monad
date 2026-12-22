@@ -56,6 +56,12 @@ public enum Words {
         switch failure {
         case .noMonadd: "\(machine) is on, but monadd does not answer there."
         case .unreachable: "\(machine) cannot be reached. Is it awake, and is Tailscale on here and there?"
+        case .notThrough: "That did not get through. It was too large, or the connection is too slow."
+        case .stranger:
+            "Something else answers at the address of \(machine). Nothing that it says is shown here. If monad was set up anew there, pair this phone again."
+        case .removed: "\(machine) removed this phone. You can still read what is saved here."
+        case .locked: "Nothing was sent, because this phone is locked. Unlock it and try again."
+        case .keyGone: "This phone has lost its key for \(machine). Pair it again."
         // Another login than at pairing gets this answer too, and then nothing is lost.
         case .unpaired: "\(machine) refused this pairing. Check your Tailscale login."
         // Tailscale named nobody, as for a phone with a tag. Somebody else than at pairing is `unpaired`.

@@ -259,7 +259,7 @@ public final class MachineModel: Identifiable {
     private func lose(_ failure: MachineFailure) {
         guard !ended, reach != .unpaired else { return }
         lastFailure = failure
-        if failure == .unpaired {
+        if failure.isRemoval || failure == .unpaired {
             streamClosed()
             queueVerification = nil
             losing?.cancel()
@@ -269,7 +269,7 @@ public final class MachineModel: Identifiable {
             reach = .unpaired
             (questions, unreadableQuestions) = ([], [])
             lastSettlement = nil
-            notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(.unpaired, name))" : nil
+            notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil
             outstandingAnswers = 0
             onRefusal()
             for entry in conversations.values { entry.model?.pairingRefused() }
@@ -388,8 +388,10 @@ public final class MachineModel: Identifiable {
             guard !Task.isCancelled else { return false }
             // While its stream is open, a computer that answers with a refusal is there all the same.
             switch error {
-            case .refused, .unreadable, .notConfirmed: if !isStreamOpen { lose(error) }
-            case .unreachable, .unpaired: lose(error)
+            case .refused, .unreadable, .notConfirmed, .notThrough, .stranger: if !isStreamOpen { lose(error) }
+            case .unreachable, .unpaired, .removed, .keyGone: lose(error)
+            // That is of this phone and says nothing of the computer.
+            case .locked: break
             }
             return false
         }

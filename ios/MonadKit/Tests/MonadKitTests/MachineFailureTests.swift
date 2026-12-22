@@ -12,6 +12,8 @@ import Testing
     /// Whether what was sent can have done its work all the same.
     @Test(arguments: [
         (MachineFailure.unreachable("x"), true), (.noMonadd, true), (.unreadable("x"), true),
+        // Without a proof nobody knows whether the computer got it, and it can have removed this phone after it did.
+        (.notThrough, true), (.stranger(status: 401), true), (.removed, true),
         // The first one, the same bytes, may have run.
         (refused(409, "request_repeated"), true),
         // Something went wrong on the computer, and nobody knows how far it got.
@@ -20,8 +22,8 @@ import Testing
         (refused(401, "clock_differs"), false), (refused(409, "door_changed"), false), (refused(429, "too_many_requests"), false),
         (refused(401, "nonce_refused"), false), (refused(401, "signature_invalid"), false), (refused(403, "login_refused"), false),
         (refused(403, "not_writable"), false), (refused(404, "not_found"), false), (refused(409, "queue_full"), false), (refused(0, "card_changed"), false),
-        // The pairing is over on this phone already, so it did not send.
-        (.unpaired, false), (.notConfirmed("x"), false),
+        // The pairing is over on this phone already, or it could not sign, so it did not send.
+        (.unpaired, false), (.locked, false), (.keyGone, false), (.notConfirmed("x"), false),
     ])
     func whatMayHaveRun(failure: MachineFailure, mayHaveRun: Bool) {
         #expect(failure.mayHaveRun == mayHaveRun)
@@ -54,7 +56,8 @@ import Testing
     }
 
     @Test(arguments: [
-        (MachineFailure.unpaired, true), (.unreachable("x"), false), (.noMonadd, false), (.unreadable("x"), false), (.notConfirmed("x"), false),
+        (MachineFailure.unpaired, true), (.removed, true), (.keyGone, true),
+        (.notThrough, false), (.stranger(status: 401), false), (.locked, false), (.unreachable("x"), false), (.noMonadd, false), (.unreadable("x"), false), (.notConfirmed("x"), false),
     ])
     func whatIsFinalWithoutACode(failure: MachineFailure, isFinal: Bool) {
         #expect(failure.isFinal == isFinal)
@@ -63,5 +66,15 @@ import Testing
     /// The computer can be back at its address at any moment.
     @Test(arguments: [302, 401, 403, 404, 408, 413, 429, 500, 502], ["", "<html>", "{}"]) func aPageOfSomebodyElseIsNeverFinal(status: Int, page: String) {
         #expect(!Self.refusal(status, page).isFinal)
+    }
+
+    /// Only the computer's own word ends a pairing: no page of somebody else, and nothing that this phone finds out by itself.
+    @Test(arguments: [
+        (MachineFailure.removed, true), (.unpaired, false), (.keyGone, false), (.stranger(status: 401), false), (.notThrough, false), (.locked, false),
+        (.unreachable("x"), false), (.noMonadd, false), (.unreadable("x"), false), (.notConfirmed("x"), false),
+        (refused(401, "unauthorized"), false), (refused(401, "device_revoked"), false),
+    ])
+    func whatIsARemoval(failure: MachineFailure, isRemoval: Bool) {
+        #expect(failure.isRemoval == isRemoval)
     }
 }
