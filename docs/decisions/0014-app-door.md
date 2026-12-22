@@ -1458,6 +1458,13 @@ that digits which the phone may still show no longer count, and that a new code 
 know the pairing any more, because it was started again, the device can have been made just before: then the command
 points to `monad device list` first.
 
+A question about the pairing that gets no answer, because monadd took longer than ten seconds or the connection broke,
+says nothing about it: the pairing goes on, and the phone can finish it. So `monad device pair` says that monadd does not
+answer, and asks again until the five minutes are over. Only then it says that they are, and points to
+`monad device list` first if a phone had asked. When the answer to the six digits is lost, it asks how the pairing
+stands and does not send them again by itself, which could cost a second try. If they had fitted, the four are lost with
+that answer, so it cancels the pairing.
+
 **Digits before `reveal` has come** cannot be checked: `POST /v1/app/pairing/:id/confirm` refuses them with 409
 `phone_not_ready` and "The phone is not ready yet. Open monad on it." They are not one of the three wrong tries.
 
@@ -1641,7 +1648,8 @@ and by `device-pair.test.ts` and `device-expose.test.ts` of the command line:
   signed for it. One that is signed for another address is refused. Outside test mode monadd makes no link with that
   address.
 - When a pairing ends without a device after a phone has asked, `monad device pair` says what to do on the phone, and
-  never that the phone shows digits. When monadd was started again it points to `monad device list`.
+  never that the phone shows digits. When monadd was started again it points to `monad device list`. While monadd gives
+  no answer it goes on asking until the five minutes are over, and a phone that is paired meanwhile is told as paired.
 - `monad device expose` refuses a name outside `ts.net` before it publishes anything. An `app.json` with one can still be
   read, exposed again and unexposed.
 - `pair` with the id of a pairing whose device exists gets a signed `pairing_used` until its five minutes are over or the
@@ -1691,14 +1699,15 @@ no `node:http` client, and a test holds it to that.
   runs `tailscale cert` or `funnel`. `unexpose` runs `tailscale serve --https=7443 off` only when that port forwards to
   127.0.0.1, leaves any other serve alone, and removes the address; paired phones stay paired.
 - **`pair`** needs a terminal on stdin and stdout, opens a pairing through the master listener, draws the link as a QR
-  code with the link under it and the minutes left, and reads the pairing's state every second. Once a phone has asked,
-  it shows the phone's name (control characters as text) and asks for the six digits; it never prints them. A wrong
-  entry says how many tries are left. Digits can come before the phone is ready for them: the command then says so and
-  asks again, and no try is lost. Once the six fit, it shows four for the phone, and leaves them there until the phone
-  is paired or the pairing ends. When it ends without a device after a phone has asked, it also says what to do on the
-  phone, and when monadd does not know the pairing any more, it points to `monad device list` first ("What the computer
-  shows"). Ctrl-C at any point cancels the pairing (exit 130). When another pairing is open it says until when, and
-  cancels it only after a yes. `--name` puts the name the phone shows for this computer into `app.json`.
+  code with the link under it and the minutes left, and reads the pairing's state every second, also after a read that
+  got no answer. Once a phone has asked, it shows the phone's name (control characters as text) and asks for the six
+  digits; it never prints them. A wrong entry says how many tries are left. Digits can come before the phone is ready
+  for them: the command then says so and asks again, and no try is lost. Once the six fit, it shows four for the
+  phone, and leaves them there until the phone is paired or the pairing ends. When it ends without a device after a
+  phone has asked, it also says what to do on the phone, and when monadd does not know the pairing any more, it points
+  to `monad device list` first ("What the computer shows"). Ctrl-C at any point cancels the pairing (exit 130). When
+  another pairing is open it says until when, and cancels it only after a yes. `--name` puts the name the phone shows
+  for this computer into `app.json`.
 - **The code** (`apps/cli/src/qr.ts`) is an encoder of monad's own, byte mode, level L, or M when the link
   fits the same version, versions 1 to 40. A link (about 300 bytes) is version 11: 61 modules, 69
   columns with the standard quiet zone of four, 35 lines in half blocks. In a narrower window the quiet

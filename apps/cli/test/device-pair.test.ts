@@ -229,6 +229,47 @@ describe("monad device pair against monadd", () => {
     expect((await control.devices()).map((device) => device.name)).not.toContain("Doubtful");
   });
 
+  test("while monadd does not answer about the pairing the phone pairs, and the command hears of it later", async () => {
+    let silent = false;
+    let unanswered = 0;
+    const slow: PairingControl = {
+      ...control,
+      pairing: async (id) => {
+        if (silent) {
+          unanswered += 1;
+          throw new Error("The operation timed out.");
+        }
+        return control.pairing(id);
+      },
+      confirm: async (id, digits) => {
+        const answer = await control.confirm(id, digits);
+        silent = true;
+        return answer;
+      },
+    };
+    const asked = Promise.withResolvers<TestPhone>();
+    const answers = [
+      async () => {
+        const p = await asked.promise;
+        await p.collect();
+        return p.digits();
+      },
+    ];
+    const terminal = new FakeTerminal({ answers });
+    const running = pairDevice({ control: slow, terminal, pollMs: 25 });
+    await waitFor(() => terminal.output.includes("Waiting for the phone"), "the code");
+    const p = phone("Patient");
+    expect((await p.pair(printedLink(terminal.output))).status).toBe(200);
+    asked.resolve(p);
+    await waitFor(() => unanswered > 2, "reads without an answer");
+    expect((await p.collect()).json.status).toBe("paired");
+    silent = false;
+    expect(await running).toBe(PAIRED);
+    expect(terminal.output).toContain('Paired: "Patient" can reach this computer now.');
+    expect(terminal.output).not.toContain("no longer count");
+    expect(terminal.output).not.toContain("five minutes are over");
+  });
+
   test("an open pairing is left alone on a no, and replaced on a yes", async () => {
     const first = await control.openPairing();
     expect(first.ok).toBe(true);
@@ -360,9 +401,9 @@ const SCRIPTED_LINK: ProofPairingLink = {
   agreeKey: new TestPhone({ baseUrl: "http://127.0.0.1:1" }).requestKey.publicKey,
 };
 
-/** A monadd that answers from a script: for the endings a real one cannot be hurried into. */
+/** A monadd that answers from a script: for the endings a real one cannot be hurried into. An Error is no answer. */
 function scripted(
-  states: Array<PairingStatus | Refusal>,
+  states: Array<PairingStatus | Refusal | Error>,
   confirmations: Confirmation[] = [],
   link = proofPairingLink(SCRIPTED_LINK),
 ): PairingControl {
@@ -375,16 +416,25 @@ function scripted(
     link,
     appPort: 7332,
   };
-  let last = states[0] as PairingStatus | Refusal;
+  let last = states[0] as PairingStatus | Refusal | Error;
+  const answer = () => {
+    if (last instanceof Error) {
+      throw last;
+    }
+    return "ok" in last ? last : ({ ok: true, status: last } as const);
+  };
   return {
     openPairing: async () => ({ ok: true, pairing: opened }),
     // Each read takes the next state; the last one stays.
     pairing: async () => {
       last = states.shift() ?? last;
-      return "ok" in last ? last : { ok: true, status: last };
+      return answer();
     },
     confirm: async () => confirmations.shift() ?? { ok: false, status: 409, code: "not_waiting", error: "no" },
-    cancel: async () => ("ok" in last ? last : { ok: true, status: { ...last, state: "cancelled" } }),
+    cancel: async () => {
+      const now = answer();
+      return now.ok ? { ok: true, status: { ...now.status, state: "cancelled" } } : now;
+    },
     devices: async () => [],
     revoke: async () => ({ ok: false, status: 404, code: "unknown_device", error: "no" }),
   };
@@ -398,12 +448,14 @@ const base: PairingStatus = {
 };
 const requested: PairingStatus = { ...base, state: "requested", phone: { name: "Pocket", keyKind: "secure-enclave" } };
 const confirmed: PairingStatus = { ...requested, state: "confirmed" };
+/** Bun's words when monadd took longer than ten seconds. */
+const silence = new Error("The operation timed out.");
 /** The digits fitted; these four go to the phone. */
 const fitted: Confirmation = { ok: true, status: confirmed, done: "4071" };
 
-async function runScripted(control: PairingControl, answers: Answer[] = []): Promise<{ code: number; out: string }> {
+async function runScripted(control: PairingControl, answers: Answer[] = [], now?: () => number): Promise<{ code: number; out: string }> {
   const terminal = new FakeTerminal({ interactive: false, answers });
-  const code = await pairDevice({ control, terminal, pollMs: 5 });
+  const code = await pairDevice({ control, terminal, pollMs: 5, now });
   return { code, out: terminal.output };
 }
 
@@ -514,10 +566,125 @@ describe("monad device pair's endings", () => {
     }
   });
 
-  test("a monadd that does not answer about the digits: the same, because they may have fitted", async () => {
-    const down = { ...scripted([requested]), confirm: () => Promise.reject(new Error("Unable to connect. Is the computer able to access the url?")) };
-    const { code, out } = await runScripted(down, ["123456"]);
+  test("a read without an answer ends nothing, wherever the pairing stands", async () => {
+    const busy: Refusal = { ok: false, status: 500, code: "internal", error: "request failed" };
+    const control = scripted(
+      [base, silence, busy, requested, silence, busy, requested, confirmed, silence, busy, silence, { ...confirmed, state: "paired" }],
+      [fitted],
+    );
+    // The person types with the third read of those while the question is open.
+    let reads = 0;
+    const seen = Promise.withResolvers<void>();
+    const counting: PairingControl = {
+      ...control,
+      pairing: (id) => {
+        reads += 1;
+        if (reads === 7) {
+          seen.resolve();
+        }
+        return control.pairing(id);
+      },
+    };
+    const { code, out } = await runScripted(counting, [() => seen.promise.then(() => "123456")]);
+    expect(code).toBe(PAIRED);
+    expect(reads).toBe(12);
+    // Said once while it waits for a phone, and once while the phone finishes.
+    expect(out.split("monadd does not answer about the pairing: The operation timed out. The pairing may go on all the same").length - 1).toBe(2);
+    expect(out).not.toContain("no longer count");
+    expect(out).not.toContain("monad device list first");
+  });
+
+  test("a monadd that never answers again: it ends with the five minutes, not before, and then says only what holds", async () => {
+    const over = "monadd stopped answering about the pairing: The operation timed out. The pairing's five minutes are over now.";
+    const list = "Look at monad device list first, because the phone may be paired already.";
+    for (const { states, confirmations, answers, sure } of [
+      { states: [base], confirmations: [], answers: [], sure: `${over}\n` },
+      { states: [requested], confirmations: [], answers: [never], sure: `${over} ${list}` },
+      { states: [requested], confirmations: [fitted], answers: ["123456"], sure: `${over} ${list}` },
+    ]) {
+      const control = scripted([...states, silence], [...confirmations]);
+      let unanswered = 0;
+      const counting: PairingControl = {
+        ...control,
+        pairing: (id) =>
+          control.pairing(id).catch((error) => {
+            unanswered += 1;
+            throw error;
+          }),
+      };
+      // The time runs out with the 20th of them.
+      const { code, out } = await runScripted(counting, answers, () => Date.now() + (unanswered < 20 ? 0 : 300_001));
+      expect(code).toBe(PAIR_FAILED);
+      expect(unanswered).toBe(20);
+      expect(out).toContain(sure);
+      expect(out).not.toContain("..");
+    }
+  });
+
+  test("digits without an answer: the pairing says what they did, and they are not sent twice", async () => {
+    const sent: string[] = [];
+    /** The answer to the first digits is lost; the pairing then stands as in `since`. */
+    const losing = (since: PairingStatus, confirmations: Confirmation[] = []): PairingControl => {
+      const control = scripted([requested, silence, since], confirmations);
+      let lost = false;
+      return {
+        ...control,
+        confirm: async (id, digits) => {
+          sent.push(digits);
+          if (!lost) {
+            lost = true;
+            throw silence;
+          }
+          return control.confirm(id, digits);
+        },
+      };
+    };
+    const notThere = await runScripted(losing(requested, [{ ok: false, status: 404, code: "unknown_pairing", error: "no" }]), ["111111", "222222"]);
+    expect(notThere.out).toContain("monadd did not take the digits: The operation timed out. Type them again.");
+    expect(sent.splice(0)).toEqual(["111111", "222222"]);
+
+    const wrong = await runScripted(losing({ ...requested, digitsLeft: 2 }, [{ ok: false, status: 404, code: "unknown_pairing", error: "no" }]), ["111111", "222222"]);
+    expect(wrong.out).toContain("Those are not the digits your phone shows. 2 tries left.");
+    expect(sent.splice(0)).toEqual(["111111", "222222"]);
+
+    const used = await runScripted(losing({ ...requested, state: "failed", digitsLeft: 0, reason: "the digits were wrong three times" }), ["111111"]);
+    expect(used.code).toBe(PAIR_FAILED);
+    expect(used.out).toContain(`The digits were wrong three times: this code is used up. Run monad device pair for a new one. ${PHONE_NOTE}`);
+
+    // They fitted. Nobody shows the four again, so the pairing is of no use to anybody.
+    const fitting = await runScripted(losing(confirmed), ["111111"]);
+    expect(fitting.code).toBe(PAIR_FAILED);
+    expect(fitting.out).toContain("The digits fitted, but monadd's answer with the four digits for the phone was lost");
+    expect(fitting.out).toContain(`Cancelled: the code no longer works. ${PHONE_NOTE}`);
+  });
+
+  test("digits that monadd takes only after it was asked about them: they are not lost on the person", async () => {
+    // It answered the read first, then took the digits.
+    const control = { ...scripted([requested, requested, requested, confirmed]), confirm: () => Promise.reject(silence) };
+    const { code, out } = await runScripted(control, ["123456", never]);
     expect(code).toBe(PAIR_FAILED);
-    expect(out).toContain("monadd stopped answering about the pairing: Unable to connect. Look at monad device list first");
+    expect(out).toContain("Type them again.");
+    expect(out).toContain("The digits fitted, but monadd's answer with the four digits for the phone was lost");
+    expect(out).toContain(`Cancelled: the code no longer works. ${PHONE_NOTE}`);
+  });
+
+  test("Ctrl-C while monadd does not answer: it does not say that the pairing is over", async () => {
+    const paired: Refusal = { ok: false, status: 409, code: "already_paired", error: "this pairing made a device already; revoke the device instead" };
+    for (const { answer, says } of [
+      {
+        answer: () => Promise.reject(silence),
+        says: "Stopped. monadd did not say whether it cancelled the pairing: The operation timed out. If not, it ends by itself at ",
+      },
+      { answer: async () => paired, says: "Stopped. monadd did not cancel the pairing: this pairing made a device already; revoke the device instead." },
+    ]) {
+      const control: PairingControl = { ...scripted([requested, silence], [fitted]), cancel: answer };
+      const terminal = new FakeTerminal({ interactive: false, answers: ["123456"] });
+      const running = pairDevice({ control, terminal, pollMs: 5 });
+      await waitFor(() => terminal.output.includes("monadd does not answer about the pairing"), "a read without an answer");
+      terminal.pressCtrlC();
+      expect(await running).toBe(PAIR_CANCELLED);
+      expect(terminal.output).toContain(says);
+      expect(terminal.output).not.toContain("no longer");
+    }
   });
 });
