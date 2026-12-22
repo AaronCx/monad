@@ -473,6 +473,10 @@ public final class MachineModel: Identifiable {
         }
     }
 
+    /// Why something that was asked of it did not work. Once the pairing is over nothing goes out of this phone, and what is asked then has no
+    /// reason of its own but that.
+    func words(for failure: MachineFailure) -> String { Words.of(failure == .unpaired && reach == .unpaired ? refusal : failure, name) }
+
     /// `why`: `unpaired`, or `removed` when the computer itself said so.
     func refusedPairing(_ why: MachineFailure = .unpaired) { lose(why) }
 
@@ -819,7 +823,7 @@ public final class MachineModel: Identifiable {
                 if archived != nil { known.archived = reply.archived }
             }
             return nil
-        } catch { return Words.of(error, name) }
+        } catch { return words(for: error) }
     }
 
     public func rename(_ session: String, to title: String) async -> String? {
@@ -827,6 +831,6 @@ public final class MachineModel: Identifiable {
             let reply = try await client.rename(session, to: title.isEmpty ? nil : title)
             await accept(reply) { $0.title = reply.title }
             return nil
-        } catch { return Words.of(error, name) }
+        } catch { return words(for: error) }
     }
 }

@@ -138,14 +138,14 @@ public final class NewSessionModel {
                 unsure.remove(new.prompt.id)
             }
             if isUnsure { unsure.insert(new.prompt.id) }
-            problem = words(for: failure, machine.name, isUnsure: isUnsure)
+            problem = words(for: failure, machine, isUnsure: isUnsure)
             return nil
         }
     }
 
     /// Whoever reads only that this try failed would start a second session beside one that runs.
-    private func words(for failure: MachineFailure, _ computer: String, isUnsure: Bool) -> String {
-        let words = Words.of(failure, computer)
+    private func words(for failure: MachineFailure, _ machine: MachineModel, isUnsure: Bool) -> String {
+        let words = machine.words(for: failure)
         if unsure.isEmpty { return words }
         if case .notConfirmed = failure {
             return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."

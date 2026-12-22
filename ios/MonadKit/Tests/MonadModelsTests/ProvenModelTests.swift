@@ -52,6 +52,21 @@ private actor Restarts: Transport {
     }
 }
 
+/// What happens while the person confirms.
+@MainActor private final class Meanwhile { var happens: @MainActor @Sendable () -> Void = {} }
+
+private struct ConfirmedKey: DeviceKey {
+    let key: SoftwareKey
+    let meanwhile: Meanwhile
+    var publicKey: Data { key.publicKey }
+    var kind: String { key.kind }
+
+    func signature(for data: Data, reason: String) async throws -> Data {
+        await meanwhile.happens()
+        return try await key.signature(for: data, reason: reason)
+    }
+}
+
 /// What the person sees of a computer that proves who it is, and of what this phone says to it.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct ProvenModelTests {
     private struct Screen {
@@ -73,12 +88,14 @@ private actor Restarts: Transport {
 
     /// The conversation is open, and what is in it is on the screen. "first" waits for an answer, and everything else is over at once.
     private func screen(
-        mode: SessionSummary.Mode = .interactive, lock: PhoneLock = PhoneLock(), hasToken: Bool = false, patience: Duration = .milliseconds(20)
+        mode: SessionSummary.Mode = .interactive, turns: [(String, [FakeMachine.Step])] = [], lock: PhoneLock = PhoneLock(), hasToken: Bool = false,
+        patience: Duration = .milliseconds(20), meanwhile: Meanwhile? = nil
     ) async throws -> Screen {
         let studio = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
-        let session = await studio.tell("a", mode: mode)
+        let session = await studio.tell("a", mode: mode, turns: turns)
         var services = environment([studio])
         services.patience = patience
+        if let meanwhile { services.key = { ConfirmedKey(key: try SoftwareKey(rawRepresentation: $0), meanwhile: meanwhile) } }
         services.requestKey = { handle throws(KeyMiss) in PhoneLock.Key(key: try SoftwareRequestKey(handle: handle), lock: lock) }
         let app = AppModel(services)
         let key = SoftwareKey()
@@ -405,6 +422,87 @@ private actor Restarts: Transport {
         _ = await machine.retryPairing()
         #expect(machine.reach == .unpaired && machine.refusal == (hasToken ? .unpaired : .removed))
         await leave(screen)
+    }
+
+    /// What can still be tapped when the pairing is over, with the request that it makes.
+    enum Tap: CaseIterable, Sendable {
+        case rename, pin, stop, choose, takeBack, older, changes, file, usage
+
+        var route: String {
+            switch self {
+            case .rename, .pin: "PATCH /sessions/*"
+            case .stop: "POST /sessions/*/cancel"
+            case .choose: "PUT /sessions/*/options"
+            case .takeBack: "DELETE /sessions/*/queue/*"
+            case .older: "GET /sessions/*/events"
+            case .changes: "GET /sessions/*/changes"
+            case .file: "GET /sessions/*/changes/*"
+            case .usage: "GET /usage"
+            }
+        }
+    }
+
+    /// Whichever of them hears it first, and whatever is tapped after that. Nothing of the later ones goes out, so they hear no reason of
+    /// their own, and "check your login" would send the person to one that is fine.
+    @Test(arguments: Tap.allCases, [false, true]) func eachTapSaysWhoEndedThePairing(tap: Tap, hasToken: Bool) async throws {
+        let edit = FakeMachine.Step.call(title: "Edit", kind: "edit", change: FileChange(path: "/w/a", old: "a", new: "b"))
+        // More than one page of the log, so that there is something further up.
+        let turns = [("change it", [edit])] + (1...130).map { ("ask \($0)", [FakeMachine.Step.say("answer")]) }
+        let screen = try await screen(turns: turns, hasToken: hasToken)
+        let (studio, machine, talk, changes, usage) = (screen.studio, screen.machine, screen.talk, ChangesModel(screen.talk), UsageModel(screen.app))
+        await changes.load()
+        #expect(changes.list?.files.count == 1)
+        for text in ["first", "second"] { await send(text, in: talk) }
+        let waits = try #require(talk.outbox.last { $0.state == .queued })
+        func problem() async -> String? {
+            switch tap {
+            case .rename: return await machine.rename(screen.session, to: "b")
+            case .pin: return await machine.mark(screen.session, pinned: true)
+            case .stop: await talk.stop()
+            case .choose: await talk.choose(model: "sonnet")
+            case .takeBack: await talk.takeBack(waits.id)
+            case .older: await talk.loadOlder()
+            case .changes, .file:
+                if tap == .changes { await changes.load() } else { await changes.open(0) }
+                return changes.problem
+            case .usage:
+                await usage.load()
+                return usage.problems.first
+            }
+            return talk.problem
+        }
+        // Not by `revokeAll` where that can be told apart: it breaks the streams, and then one of them can hear it first.
+        if hasToken { await studio.revokeAll() } else { await studio.refuse(tap.route, 401, "device_revoked") }
+        for _ in 0..<2 {
+            let said = await problem()
+            #expect(said == (hasToken ? "Studio refused this pairing. Check your Tailscale login." : "Studio removed this phone. You can still read what is saved here."))
+            #expect(machine.reach == .unpaired && machine.refusal == (hasToken ? .unpaired : .removed))
+        }
+        await leave(screen)
+    }
+
+    /// The computer's word comes on another way while the person confirms, and then nothing goes out.
+    @Test func whoConfirmsWhileThePairingEndsReadsWhoEndedIt() async throws {
+        let removed = "Studio removed this phone. You can still read what is saved here."
+        for isStart in [true, false] {
+            let meanwhile = Meanwhile()
+            let screen = try await screen(mode: .fix, meanwhile: meanwhile)
+            meanwhile.happens = { screen.machine.refusedPairing(.removed) }
+            let log = await screen.studio.log(of: screen.session)
+            if isStart {
+                let new = NewSessionModel(screen.app)
+                await new.load()
+                new.text = "hello"
+                #expect(await new.start() == nil)
+                #expect(new.problem == removed)
+            } else {
+                await send("hello", in: screen.talk)
+                #expect(screen.talk.outbox.first?.state == .failed(removed))
+            }
+            #expect(await screen.studio.log(of: screen.session) == log)
+            #expect(screen.machine.refusal == .removed)
+            await leave(screen)
+        }
     }
 
     // MARK: The way before

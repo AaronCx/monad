@@ -904,7 +904,7 @@ private actor BadLine: Transport {
         #expect(sent.state == .queued)
         // It may run, so its text does not come back as if it were nowhere.
         await talk.takeBack(sent.id)
-        #expect(talk.problem == "Studio refused this pairing. Check your Tailscale login.")
+        #expect(talk.problem == "Studio removed this phone. You can still read what is saved here.")
         #expect(talk.draft.isEmpty && talk.outbox.last == sent)
         await talk.close()
         await screen.app.end()

@@ -400,7 +400,7 @@ public final class ConversationModel: Identifiable {
             show()
         } catch let failure as MachineFailure {
             // A request that this phone ended says nothing about the computer.
-            if !Task.isCancelled { problem = Words.of(failure, machine.name) }
+            if !Task.isCancelled { problem = machine.words(for: failure) }
         } catch {}
     }
 
@@ -485,7 +485,7 @@ public final class ConversationModel: Identifiable {
                 if !letGo(id, startedAt: seq) { set(.sent, of: id) }
             case .absent: giveBack(one, mayRun: false)
             // One that waits for sure keeps its place, so that it can be tried again.
-            case .unknown(let why?) where one.state == .queued: problem = Words.of(why, machine.name)
+            case .unknown(let why?) where one.state == .queued: problem = machine.words(for: why)
             case .unknown: giveBack(one, mayRun: true)
             }
         }
@@ -665,7 +665,7 @@ public final class ConversationModel: Identifiable {
                 startedBefore(one.id, at: seq)
             }
         } catch {
-            let why = Words.of(error, machine.name)
+            let why = machine.words(for: error)
             let isUnsure = error.mayHaveRun && isSent || wasUnsure
             if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
@@ -718,7 +718,7 @@ public final class ConversationModel: Identifiable {
                 let page = try? await machine.client.events(of: session, limit: 20), page.events.contains(where: { $0.kind == .prompt && $0.seq > turn })
             else { return }
             problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
-        } catch { problem = Words.of(error, machine.name) }
+        } catch { problem = machine.words(for: error) }
     }
 
     public func loadOptions() async {
@@ -727,6 +727,6 @@ public final class ConversationModel: Identifiable {
     }
 
     public func choose(model: String? = nil, effort: String? = nil) async {
-        do { options = try await machine.client.choose(model: model, effort: effort, in: session) } catch { problem = Words.of(error, machine.name) }
+        do { options = try await machine.client.choose(model: model, effort: effort, in: session) } catch { problem = machine.words(for: error) }
     }
 }
