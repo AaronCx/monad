@@ -59,8 +59,8 @@ Measured on the development Mac, one test file at a time, beside other work.
   backend and refuses the rest. The modes and option names of the vendor moved out of the ACP client into the row.
 - The question for the sign-in state, `auth/status` of the pinned adapter, in a process of its own.
 - `GET /app/v1/machine` with `harness`, `hint`, `version` and the state `not_installed`, under the capability `harness-v1`;
-  monad's own loop is in the list without a model too, and its model server on this computer is looked at. A model that
-  `providers.json` names and that cannot run is in it with the reason.
+  monad's own loop is in the list without a model too, and its model server on this computer is looked at. The models of
+  a provider that cannot run are one entry, which names the provider; the computer's list has their names and the reason.
 - `GET /v1/harness` on the master listener and `monad harness`, with the paths and addresses that a phone's list leaves
   out.
 - `packages/protocol/src/machine-examples.json`: whole answers for the tests of both sides. No test of the app reads them
@@ -170,7 +170,7 @@ Two readers who had not built it went over the joined branch. Six findings, two 
 - A repository that is not trusted could put model names of its own on the phone's list for starts. Now its sessions only
   teach the efforts of models that are on it.
 - A model of the loop that cannot run went to the phone by whatever stood behind the provider's name, a key too. Such a
-  name is now counted and not shown.
+  name was then counted and not shown, which was not enough (below).
 - Records 0011 and 0016 said that a phone never sees an address or a path. The error of a failed turn shows it either.
 - No test held the last kill of the look at the sign-in state. One does now.
 
@@ -184,6 +184,43 @@ Two readers who had not built it went over the joined branch. Six findings, two 
 
 Left as it was: when another monadd closes a session, this one's vendor process of that session runs on until its idle end
 (30 minutes) or the end of monadd. It gets no message any more.
+
+### What the last reader found
+
+A third reader attacked those fixes. Six findings, settled on 2026-12-22, each wrong behavior with a test that was red
+before:
+
+- **A key typed as the name of a model still reached the phone,** for a model that can run always, and for one that
+  cannot unless it began with `sk-`. Now the phone gets no name of a model that cannot run, only its provider, and one
+  that can run is not offered when its name looks like a key. The computer is told so without the key.
+- **A start that outlasted the 10 seconds of a close harmed the session that was opened after it:** it wrote errors into
+  its log, set its status and took back its yes to the checks, and a second close from before closed it. Found with it: a
+  switch of the mode that came late put the old mode back, a yes to the checks outlived the close, and a turn of monad's
+  own loop that took longer than its 3 seconds wrote into the next log. A close is now one for all who ask, and what is
+  left of a closed session leaves the log, the status, the mode and the allowed checks of the next alone.
+- A git that hangs made such a start with each vendor: a session that is not trusted asks git before its vendor starts,
+  and nothing ended that wait. The close does now.
+- A stranger's folder could teach the phone's list that a model has no effort, and each start of a chat with one was then
+  refused. It teaches only efforts that are there.
+- Record 0014 said more than is true of a close, of a message without `waits` and of `waits` itself. It has the
+  exceptions, and that an app reads the mode and the hold beside it.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 449 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages` and `apps` that touches these fixes, but `e2e`, Bun 1.3.14 | 1,664 pass, 11 skip, 0 fail (96 files) |
+| the test files that they changed, Bun 1.3.10 | 228 pass, 2 skip, 0 fail (9 files) |
+| 34 mutations of the fixes | 34 caught |
+
+Left as they were:
+
+- A key is known by how the keys of some vendors begin. Another vendor's, a very short one, or a password without a
+  prefix is still taken for a model's name, if the model can run.
+- A session that the computer starts with such a name has it in its summary, which a phone reads.
+- A git that hangs stays until it ends by itself, and each start of a session that is not trusted waits for the same
+  answer until its own close.
+- Not checked: Windows, two real monadds, the app.
 
 ## Claude asks before it acts (2026-12-22)
 
@@ -2902,8 +2939,8 @@ Each is written up in decision record 0009 or 0007, "Re-verified 2026-12-13".
   start, so a symbolic link retargeted later by the same user could point a trusted record into a
   worktree.
 - **A request of unknown kind in fix mode is forwarded to a human**, who may approve it.
-- **Found in the session manager's close path and not fixed here.** Two closes at once log
-  "closed" twice (on `main` too), which costs a log line. This list also had a close while a vendor
+- **Found in the session manager's close path and not fixed here.** Two closes at once logged
+  "closed" twice, which cost a log line; they are one close since 2026-12-22. This list also had a close while a vendor
   process starts, and one while a switch of the mode opens the vendor session again, as costing a
   leaked process and "not a permission". That was wrong for a message that waited for such a
   process: it was sent after the close, and in fix mode its edits were allowed. All of it was fixed
