@@ -6,6 +6,7 @@ import {
   APP_CAPABILITIES,
   type AppErrorCode,
   AppUpdateSessionRequestSchema,
+  CancelTurnSchema,
   type ChallengeResponse,
   EmptyBodySchema,
   type EventsQuery,
@@ -508,8 +509,9 @@ export const APP_ROUTES: readonly AppRoute[] = [
     params: { id: "session-id" },
     auth: "device",
     async handle(ctx) {
-      if (parseBody(ctx, EmptyBodySchema)) {
-        answer(ctx, await ctx.services.writing.cancel(device(ctx), param(ctx, "id")));
+      const body = parseBody(ctx, CancelTurnSchema);
+      if (body) {
+        answer(ctx, await ctx.services.writing.cancel(device(ctx), param(ctx, "id"), body.promptSeq));
       }
     },
   },
