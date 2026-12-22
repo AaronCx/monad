@@ -86,11 +86,15 @@ process has it, and shows it as busy while one does.
   endpoints. A Claude or ChatGPT subscription does not supply those keys.
 - By default, monad stores sessions locally in SQLite under `~/.monad`. Ordinary sessions use
   `monad.db` and mixed sessions use `mixed-models/sessions.db`. Set `MONAD_HOME` to move the
-  state directory. Include both stores when backing up mixed and ordinary sessions. If you
-  override `monadd --db`, use a separate path with an existing parent. The daemon refuses
-  dangling symlinks and reserves the mixed database and its SQLite sidecars.
+  state directory. Include both stores when backing up mixed and ordinary sessions, and leave
+  `app-keys.json` out: it holds the keys with which this computer proves itself to your phones,
+  and a phone can be paired again. If you override `monadd --db`, use a separate path with an
+  existing parent. The daemon refuses dangling symlinks and reserves the mixed database and its
+  SQLite sidecars.
 - Both listeners bind to loopback. A phone gets in only through `tailscale serve` inside your own
-  tailnet, which `monad device expose` switches on when you run it.
+  tailnet, which `monad device expose` switches on when you run it. Phone and computer prove
+  themselves to each other in every request and answer, and seal what they say, so another program
+  that takes the port reads nothing and cannot answer in monad's place.
 - monad is MIT licensed and sends no telemetry.
 
 ## Reviewing a pull request
@@ -273,18 +277,25 @@ of this phone opt-in.
 
 ### Pairing a phone
 
-See [iPhone build and pairing instructions](ios/README.md). Run the pairing commands on the computer.
+**The app in this source tree cannot pair with this `monadd` yet.** The computer's side of the pairing changed: both now
+prove themselves, and there is no token. The app's side comes in a pull request of its own. What the computer does:
 
 ```
 monad device expose              # publish the app listener inside your tailnet after confirmation
-monad device pair                # scan the code or paste the link, then type the phone’s digits here
+monad device pair                # show a code; type the phone's six digits here, then the four from here on the phone
 monad device list
 ```
+
+You type two short codes, and both matter. The six digits tell the computer that it has your phone, and the four tell the
+phone that it has your computer and not somebody who changed the link on its way. If the phone does not take the four,
+press Ctrl-C on the computer and start again. Scan the code from the computer's own screen when you can. See
+[iPhone build and pairing instructions](ios/README.md) for the phone.
 
 `expose` needs Tailscale with MagicDNS and HTTPS certificates on in your tailnet. It says that the
 certificate puts this machine's name in the public certificate logs for good, asks, and runs
 `tailscale serve --bg --https=7443 http://127.0.0.1:7332`. Only devices of your own tailnet can reach
-that address, and of those only paired phones get in. The daemon's own token never leaves the computer.
+that address, and of those only paired phones get in. The computer keeps the public keys of a phone and
+nothing secret of it. The daemon's own token never leaves the computer.
 For a lost phone, run `monad device revoke <name or id>` on each computer and remove the phone from
 your tailnet. To withdraw the app listener from the tailnet, run `monad device unexpose`.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
@@ -320,7 +331,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 
 ## Honest limitations
 
-- The phone workflow is in development. Changes, usage, limits and in-session model selection have
+- The phone workflow is in development. The app does not speak the proof that `monadd` asks for yet, so no phone can
+  be paired from this source tree. Changes, usage, limits and in-session model selection have
   demo screens, and the host has no routes for them yet. The host has the routes for permission
   questions, but a phone and a computer have not answered one together: handle them on the computer.
   The [approval card guide](ios/README.md#reading-a-permission-card) explains how a card
@@ -365,13 +377,14 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 - **M2** added local checks, review worktrees, `monad review` and opt-in GitHub comments.
 - **R1** brought the native loop, Windows CI, tighter restrictions on tools in untrusted reviews, and a
   scoreboard (below).
-- **R2 and R4** are being built together. The host has pairing, ordinary session read and write APIs, and signed
-  answers to permission questions. The Swift app combines MonadKit, ordinary coding screens and opt-in mixed text
-  sessions.
+- **R2 and R4** are being built together. The host has pairing with a proof on both sides, ordinary session read and
+  write APIs, and signed answers to permission questions. The Swift app combines MonadKit, ordinary coding screens and
+  opt-in mixed text sessions.
 
 ### What's next
 
 - Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
+- Teach the app the proof on both sides, so that it can pair with this `monadd`.
 - Try answers to permission questions between a phone and a computer, and verify the app on a physical phone
   before distribution. Changing models during a session, file changes and usage on the phone need support on the
   host. Wake-on-LAN and notifications are planned.

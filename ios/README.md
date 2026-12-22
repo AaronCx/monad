@@ -2,6 +2,12 @@
 
 This development build targets iPhone on iOS 27.1 or later. It connects to a paired computer's
 `monadd` app API over Tailscale. See [the pairing design](../docs/decisions/0014-app-door.md).
+
+**It cannot pair with the `monadd` of this source tree yet.** That one takes no token any more: phone and computer prove
+themselves in every request and answer, which [record 0014](../docs/decisions/0014-app-door.md#proof-on-both-sides)
+describes. The app still speaks the way before it, and learns the new one in a pull request of its own. The steps under
+"Pair a computer" are the app's as it is now.
+
 The project's settings and upload script come from the read-only October app (PR #33).
 
 These instructions describe the source tree. Physical pairing, live providers and distribution
@@ -182,7 +188,8 @@ turn open until you stop it. `-gallery export` renders the screen gallery.
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
-the phone signs the same bytes as monadd checks, two conversations as claude-agent-acp 0.117.1 sent
+the phone signs the same bytes as monadd checks (of what is in it for the proof on both sides, the app reads nothing yet),
+two conversations as claude-agent-acp 0.117.1 sent
 them, and the permission cards that monadd makes for each tool, with neutral names and paths.
 
 ## Security and design rules
