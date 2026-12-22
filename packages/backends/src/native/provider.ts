@@ -68,6 +68,8 @@ const SDK_OPTIONS = {
     contextManagement: true,
   } satisfies Record<keyof AnthropicLanguageModelOptions, true>,
 };
+/** Left out at OpenAI too: a conversation that it keeps would come before the chat, which every request has whole. */
+const KEPT_THERE = { conversation: undefined, previousResponseId: undefined };
 const ModelEntry = z.strictObject({
   contextWindow: z.int().positive().optional(),
   maxOutputTokens: z.int().positive().optional(),
@@ -148,7 +150,7 @@ export function leftOutOptions(
   responses = false,
 ): string | undefined {
   if (provider === "openai-compatible") return undefined; // Its options go into the request as they are.
-  const takes = Object.keys(SDK_OPTIONS[responses ? "responses" : provider]).filter((name) => !isOwnField(name));
+  const takes = Object.keys(SDK_OPTIONS[responses ? "responses" : provider]).filter((name) => !isOwnField(name) && !(name in KEPT_THERE));
   const left = Object.keys(options).filter((name) => !takes.includes(name)).length;
   return left === 0
     ? undefined
@@ -457,7 +459,7 @@ export function buildNativeModel(
     settings: {
       contextWindow,
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
-      providerOptions: { [compatible ? "local" : provider]: { ...own, ...set.providerOptions } },
+      providerOptions: { [compatible ? "local" : provider]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
     },
     oneCallEach: compatible,
     baseURL,

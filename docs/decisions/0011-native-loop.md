@@ -164,7 +164,10 @@ may know nothing of it and is asked as before.
   ([automatic caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#automatic-caching)). Without
   it Claude reads, and charges, the whole chat in full at every step. The mark holds for five minutes from the last use.
 
-What the owner sets in `providerOptions` wins over both, `{ "store": true }` for one. A mixed turn (record 0015) is one
+What the owner sets in `providerOptions` wins over both, `{ "store": true }` for one. Any `store` of the owner's counts:
+with `null` nothing is said about it, and then OpenAI stores. Two options are left out at OpenAI, and monadd's log says so
+when it starts: `conversation` and `previousResponseId` would put a conversation that is kept there before the chat, which
+every request has whole. The older interface never had them. A mixed turn (record 0015) is one
 call without tools or a history and is asked as before, through one parameter of `buildNativeModel` (`oneCall`): it reads
 the counts of the older interface, and there is nothing for a cache.
 

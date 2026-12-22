@@ -70,7 +70,7 @@ Decision record 0011 has what is sent and why, with the pages that say so.
 
 - A session of the loop on `openai` with no `baseURL` is asked over another interface. `providerOptions` that only the older
   one knows (`logitBias`) are left out there, and monadd says so in its log when it starts.
-- monad asks OpenAI to store no answer of such a session for later requests, unless `providerOptions` has `store: true`.
+- monad asks OpenAI to store no answer of such a session for later requests, unless `providerOptions` has a `store` of its own.
 - An error on the phone no longer says which address did not answer. monadd's log on the computer does.
 
 ### Limits that remain

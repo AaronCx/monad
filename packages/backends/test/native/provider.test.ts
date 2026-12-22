@@ -584,6 +584,13 @@ describe("what only a company's own address gets", () => {
     expect(chosen.body).toMatchObject({ store: true, reasoning: { summary: "auto" } });
   });
 
+  test("OpenAI: no conversation that it keeps joins a chat that every request has whole, and monadd's log says so", async () => {
+    configured("openai", undefined, { conversation: "conv_1", previousResponseId: "resp_1", reasoningSummary: "auto" });
+    const { body } = await requestFrom("openai/m", keys);
+    expect([body.store, body.conversation, body.previous_response_id]).toEqual([false, undefined, undefined]);
+    expect(providersNotes(env)).toEqual([expect.stringMatching(/leaves out 2 of its model's providerOptions: (?!.*(conversation|previousResponseId))/)]);
+  });
+
   test("Anthropic: the mark that lets it keep what it has read", async () => {
     configured("anthropic");
     const { url, body } = await requestFrom("anthropic/m", keys);
