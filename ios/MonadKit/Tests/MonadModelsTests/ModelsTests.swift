@@ -1092,6 +1092,176 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// A computer with two pages, and a phone that knows all of it: the stream begins with more sessions than a page has.
+    private func appThatKnowsTwoPages() async throws -> (studio: FakeMachine, sessions: [String], app: AppModel, between: Between, next: () async throws -> AppModel) {
+        let (studio, sessions) = await Self.computerWithTwoPages()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
+        let secrets = FakeSecrets()
+        let between = Between(studio)
+        var services = environment([studio], secrets: secrets, folder: folder)
+        services.transport = { between }
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        await app.becomeActive()
+        try await eventually("online") { app.machines[0].reach == .online }
+        for session in sessions { await studio.set(state: .idle, of: session) }
+        try await eventually("all of them") { app.sessions.count == 60 }
+        return (studio, sessions, app, between, {
+            let next = AppModel(environment([studio], secrets: secrets, folder: folder))
+            await next.load()
+            await next.becomeActive()
+            try await eventually("online again") { next.machines.first?.reach == .online }
+            return next
+        })
+    }
+
+    /// What a page says is as old as the request for it.
+    @Test(arguments: ["archive", "pin", "name", "take out"]) func aPageThatWasOnItsWayUndoesNothing(what: String) async throws {
+        let (studio, sessions, app, _, start) = try await appThatKnowsTwoPages()
+        let machine = app.machines[0]
+        let session = sessions[3]
+        let other = try await MonadModelsTests.app(with: studio)
+        if what == "take out" {
+            #expect(await other.machines[0].mark(session, archived: true) == nil)
+            try await eventually("archived") { app.sessions.count == 59 }
+        }
+        await studio.hold("/sessions")
+        let more = Task { await machine.loadMore() }
+        try await eventually("held") { await studio.isHolding }
+        switch what {
+        case "archive": #expect(await machine.mark(session, archived: true) == nil)
+        case "pin": #expect(await machine.mark(session, pinned: true) == nil)
+        case "name": #expect(await machine.rename(session, to: "new") == nil)
+        default:
+            #expect(await other.machines[0].mark(session, archived: false) == nil)
+            try await eventually("on the list") { app.sessions.count == 60 }
+        }
+        await studio.letGo()
+        await more.value
+        func check(_ app: AppModel) {
+            let known = app.sessions.first { $0.summary.id == session }?.summary
+            switch what {
+            case "archive": #expect(known == nil)
+            case "pin": #expect(known?.pinned == true)
+            case "name": #expect(known?.title == "new")
+            default: #expect(known != nil)
+            }
+        }
+        check(app)
+        await app.end()
+        await other.end()
+        let next = try await start()
+        check(next)
+        await next.end()
+    }
+
+    /// The reply is all that the phone hears of it then: a new stream names no session that is archived.
+    @Test(arguments: [false, true]) func whatWasArchivedWithoutTheStreamStaysOffTheList(isOpen: Bool) async throws {
+        let (studio, sessions, app, between, start) = try await appThatKnowsTwoPages()
+        let machine = app.machines[0]
+        let talk = machine.conversation(sessions[3])
+        if isOpen {
+            await talk.open()
+            try await eventually("live") { talk.link == .live }
+        }
+        for _ in 0..<500 { await between.next("GET /stream", .lost) }
+        await studio.hangUp()
+        try await eventually("the line is gone") { await between.count("GET /stream") > 2 }
+        #expect(await machine.mark(sessions[3], archived: true) == nil)
+        await between.forget("GET /stream")
+        try await eventually("online") { machine.reach == .online }
+        await talk.close()
+        await app.end()
+        let next = try await start()
+        #expect(!next.sessions.contains { $0.summary.id == sessions[3] })
+        await next.end()
+    }
+
+    /// From a search, or from a question: it is on no page that was read, and so not on the list.
+    @Test func aSessionThatIsNotOnTheListIsArchivedToo() async throws {
+        let (studio, sessions) = await Self.computerWithTwoPages()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = try await app(with: studio, folder: folder)
+        let other = try await MonadModelsTests.app(with: studio)
+        let machine = app.machines[0]
+        let talk = machine.conversation(sessions[3])
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.summary != nil }
+        #expect(app.sessions.count == 50)
+        await studio.hold("/sessions/\(sessions[3])")
+        let change = Task { await other.machines[0].mark(sessions[3], archived: true) }
+        try await eventually("archived") { talk.summary?.archived == true }
+        #expect(try await machine.store.sessions().first { $0.id == sessions[3] }?.archived != false)
+        await studio.letGo()
+        #expect(await change.value == nil)
+        await talk.close()
+        await app.end()
+        await other.end()
+    }
+
+    /// A newer computer can write what this version does not know. That is no word of an archive.
+    @Test func aSessionThatCannotBeReadIsNotGone() async throws {
+        let (studio, sessions, app, between, _) = try await appThatKnowsTwoPages()
+        let machine = app.machines[0]
+        func page(_ some: [JSONValue], next: JSONValue) throws -> Between.Reply {
+            .says(200, String(decoding: try JSONEncoder().encode(["sessions": .array(some), "next": next] as JSONValue), as: UTF8.self))
+        }
+        var later: [JSONValue] = []
+        for id in sessions.prefix(10).reversed() where id != sessions[3] {
+            later.append(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(await studio.summary(of: id))))
+        }
+        await between.next("GET /sessions", try page(later + [["id": .string(sessions[3]), "mode": 7]], next: .null))
+        await machine.loadMore()
+        #expect(app.sessions.count == 60)
+        // Nothing of the first page can be read, and so nobody knows where the second one begins.
+        await between.next("GET /sessions", try page((0..<50).map { ["id": .string("\($0)"), "mode": 7] }, next: "50"), try page(later, next: .null))
+        await machine.refresh()
+        #expect(app.sessions.count == 60)
+        await machine.loadMore()
+        #expect(app.sessions.count == 60)
+        #expect(try await machine.store.sessions().allSatisfy { !$0.archived })
+        await app.end()
+    }
+
+    /// The reply to a pin has the name and the archive as they were when it was written.
+    @Test(arguments: ["name", "archive"]) func aLateReplyIsOnlyAboutWhatWasAsked(what: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("old")
+        let app = try await app(with: studio)
+        let other = try await MonadModelsTests.app(with: studio)
+        await studio.hold("/sessions/\(session)")
+        let pin = Task { await app.machines[0].mark(session, pinned: true) }
+        try await eventually("held") { await studio.isHolding }
+        let machine = other.machines[0]
+        let change = Task { what == "name" ? await machine.rename(session, to: "new") : await machine.mark(session, archived: true) }
+        try await eventually("the news") { what == "name" ? app.sessions.first?.summary.title == "new" : app.sessions.isEmpty }
+        await studio.letGo()
+        #expect(await pin.value == nil)
+        #expect(await change.value == nil)
+        #expect(what == "name" ? app.sessions.first?.summary.title == "new" : app.sessions.isEmpty)
+        #expect(app.machines[0].summary(of: session)?.pinned == true)
+        await app.end()
+        await other.end()
+    }
+
+    /// The end of the list asks for the next page each time this goes up. A page that the phone knew already changes nothing else.
+    @Test func everyPageIsCounted() async throws {
+        let (_, _, app, _, _) = try await appThatKnowsTwoPages()
+        let machine = app.machines[0]
+        var pages = machine.pages
+        await machine.loadMore()
+        #expect(machine.pages == pages + 1 && !machine.hasMore)
+        // Without a page nothing asks for another one.
+        await machine.loadMore()
+        #expect(machine.pages == pages + 1)
+        pages = machine.pages
+        await machine.refresh()
+        #expect(machine.pages == pages + 1 && machine.hasMore && app.sessions.count == 60)
+        await app.end()
+    }
+
     /// monadd tells changes of a session twice a second at most. Archived before the next time, only that is told.
     @Test func aTurnThatEndsJustBeforeItsSessionIsArchivedIsOver() async throws {
         let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x"), .say("done")] }

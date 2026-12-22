@@ -137,7 +137,8 @@ struct HomeScreen: View {
                 }
         }
         ForEach(app.machines.filter { $0.hasMore && (app.filter == nil || app.filter == $0.id) }) { machine in
-            ProgressView().frame(maxWidth: .infinity).padding().task { await machine.loadMore() }
+            // It stays where it is when a page brings nothing that was not known, and has to ask for the next one all the same.
+            ProgressView().frame(maxWidth: .infinity).padding().task(id: machine.pages) { await machine.loadMore() }
         }
     }
 

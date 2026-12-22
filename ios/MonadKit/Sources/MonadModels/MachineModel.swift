@@ -120,8 +120,14 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var meanwhile: [MachineEvent] = []
     @ObservationIgnored private var stream: ReconnectingStream<ContinuousClock>?
     @ObservationIgnored private var next: String?
-    /// The last session of the last page that was read. Of those behind it nothing is known but what is on the phone.
+    /// The last session of the last page that was read. Of those behind it nothing is known but what is on the phone. Nil where
+    /// something on that page could not be read, because then nobody knows where it ended.
     @ObservationIgnored private var oldest: SessionSummary?
+    /// Goes up with every page that came. The end of the list asks for the next one each time, also where one brought nothing new.
+    public private(set) var pages = 0
+    /// When something was last heard of a session. A page that was asked for before that is older.
+    @ObservationIgnored private var heard: [String: Int] = [:]
+    @ObservationIgnored private var hearings = 0
     @ObservationIgnored private var lastSeen: Date?
     /// A view asks for one while it is drawn, so it must not be told when they change.
     @ObservationIgnored private var conversations: [String: Weak] = [:]
@@ -356,8 +362,9 @@ public final class MachineModel: Identifiable {
             }
             guard !Task.isCancelled, !ended, reach != .unpaired else { return false }
             (next, hasMore) = (page.next, page.next != nil)
+            pages += 1
             // Those on later pages stay as they were. One of them can have been archived too, so one that is open is asked for.
-            let gone = missing(in: page, before: nil)
+            let gone = missing(in: page, after: nil)
             for (session, conversation) in conversations where conversation.model != nil && !page.sessions.contains(where: { $0.id == session }) {
                 Task { await find(session, again: true) }
             }
@@ -390,23 +397,28 @@ public final class MachineModel: Identifiable {
 
     public func loadMore() async {
         guard let cursor = next else { return }
-        let before = oldest
+        let (before, asked) = (oldest, hearings)
         guard let page = try? await client.sessions(after: cursor) else { return }
-        let gone = missing(in: page, before: before)
+        func isOlder(_ session: SessionSummary) -> Bool { heard[session.id] ?? 0 <= asked }
+        let gone = missing(in: page, after: before).filter { before != nil && isOlder($0) }
+        let news = page.sessions.filter(isOlder)
         (next, hasMore) = (page.next, page.next != nil)
-        page.sessions.forEach(putReply)
+        news.forEach(put)
         drop(gone)
-        try? await store.save(page.sessions + archived(gone))
+        try? await store.save(news + archived(gone))
+        pages += 1
     }
 
     /// A session that was archived while the phone could not hear of it is only missing where the list had it.
     /// `before`: the last one of the page before. The list goes by their time, and by their names where that is the same.
-    private func missing(in page: SessionPage, before: SessionSummary?) -> [SessionSummary] {
-        let ids = Set(page.sessions.map(\.id))
-        oldest = page.next == nil ? nil : page.sessions.last
+    private func missing(in page: SessionPage, after before: SessionSummary?) -> [SessionSummary] {
+        let (ids, last) = (Set(page.sessions.map(\.id)), page.sessions.last)
+        // One that cannot be read is there all the same.
+        oldest = page.unreadable == 0 ? last : nil
+        if page.unreadable > 0 { return [] }
         func isBehind(_ one: SessionSummary, _ other: SessionSummary) -> Bool { (one.lastActiveAt, one.id) < (other.lastActiveAt, other.id) }
         return sessions.filter { known in
-            !ids.contains(known.id) && before.map { isBehind(known, $0) } ?? true && oldest.map { !isBehind(known, $0) } ?? true
+            !ids.contains(known.id) && before.map { isBehind(known, $0) } ?? true && (page.next == nil || last.map { !isBehind(known, $0) } ?? false)
         }
     }
 
@@ -459,9 +471,17 @@ public final class MachineModel: Identifiable {
         switch event {
         case .session(let summary): try? await store.save([summary])
         case .sessionGone(let id):
-            // What is open is still read, and at the next start it is not on the list.
-            if conversations[id]?.model == nil { try? await store.forget(session: id) } else if let known = others[id] { try? await store.save([known]) }
+            if let known = others[id] { await keep(known) } else if conversations[id]?.model == nil { try? await store.forget(session: id) }
         default: break
+        }
+    }
+
+    /// An archived one that is open is still read. At the next start it is not on the list.
+    private func keep(_ session: SessionSummary) async {
+        if session.archived, conversations[session.id]?.model == nil {
+            try? await store.forget(session: session.id)
+        } else {
+            try? await store.save([session])
         }
     }
 
@@ -473,8 +493,9 @@ public final class MachineModel: Identifiable {
             put(summary)
         case .sessionGone(let id):
             // It is archived, and that is all: its agent goes on, and what it asks still waits for a person.
+            hear(id)
             conversations[id]?.model?.queueChanged()
-            if var summary = sessions.first(where: { $0.id == id }) {
+            if var summary = summary(of: id) {
                 summary.archived = true
                 put(summary)
             }
@@ -494,7 +515,13 @@ public final class MachineModel: Identifiable {
         }
     }
 
+    private func hear(_ session: String) {
+        hearings += 1
+        heard[session] = hearings
+    }
+
     private func put(_ summary: SessionSummary) {
+        hear(summary.id)
         // One that is archived while it is open is still known.
         if others[summary.id] != nil || summary.archived { others[summary.id] = summary }
         var all = sessions.filter { $0.id != summary.id }
@@ -502,11 +529,16 @@ public final class MachineModel: Identifiable {
         sessions = sorted(all)
     }
 
-    /// Of a reply that was written before the last news only what it is about counts.
-    private func putReply(_ reply: SessionSummary) {
-        guard var known = summary(of: reply.id), known.lastSeq > reply.lastSeq else { return put(reply) }
-        (known.pinned, known.archived, known.title) = (reply.pinned, reply.archived, reply.title)
-        put(known)
+    /// News can have come after a reply was written. So only what was asked for is taken from it, unless it is newer. It is saved
+    /// here, because without the stream no news of it come.
+    private func accept(_ reply: SessionSummary, for change: (inout SessionSummary) -> Void) async {
+        var now = reply
+        if let known = summary(of: reply.id), known.lastSeq >= reply.lastSeq {
+            now = known
+            change(&now)
+        }
+        put(now)
+        await keep(now)
     }
 
     private func sorted(_ sessions: [SessionSummary]) -> [SessionSummary] {
@@ -725,14 +757,19 @@ public final class MachineModel: Identifiable {
 
     public func mark(_ session: String, pinned: Bool? = nil, archived: Bool? = nil) async -> String? {
         do {
-            putReply(try await client.mark(session, pinned: pinned, archived: archived))
+            let reply = try await client.mark(session, pinned: pinned, archived: archived)
+            await accept(reply) { known in
+                if pinned != nil { known.pinned = reply.pinned }
+                if archived != nil { known.archived = reply.archived }
+            }
             return nil
         } catch { return Words.of(error, name) }
     }
 
     public func rename(_ session: String, to title: String) async -> String? {
         do {
-            putReply(try await client.rename(session, to: title.isEmpty ? nil : title))
+            let reply = try await client.rename(session, to: title.isEmpty ? nil : title)
+            await accept(reply) { $0.title = reply.title }
             return nil
         } catch { return Words.of(error, name) }
     }
