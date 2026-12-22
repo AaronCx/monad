@@ -149,7 +149,7 @@ struct PairScreen: View {
                 Text(PairingWords.thenTheFour).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
                 // Not a field for a code out of a message: these digits come from the computer's own terminal, and nothing else may offer some.
                 TextField("Four digits", text: $pairing.four, prompt: Text(verbatim: "\u{2022}\u{2022}\u{2022}\u{2022}").foregroundStyle(Look.line))
-                    .keyboardType(.numberPad).textContentType(.none).autocorrectionDisabled().focused($isTyping)
+                    .keyboardType(.asciiCapableNumberPad).textContentType(.none).autocorrectionDisabled().focused($isTyping)
                     .font(.largeTitle.monospaced().weight(.semibold)).foregroundStyle(Look.ink).multilineTextAlignment(.center)
                     .frame(maxWidth: 190, minHeight: 62).card().accessibilityIdentifier("pair.four")
                     .onChange(of: pairing.four) {
