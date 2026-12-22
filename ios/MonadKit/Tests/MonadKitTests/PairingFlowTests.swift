@@ -1496,7 +1496,10 @@ extension Phone {
         case 7: send(.tryAgain)
         case 8: send(.mayReplace(dice.chance(50)))
         case 9: send(dice.chance(50) ? .returned : .timeWentBy)
-        default: start()
+        default:
+            // What was stored can be damaged by then.
+            if dice.chance(10) { try! breakItem() }
+            start()
         }
     }
 }
@@ -1523,10 +1526,11 @@ extension Phone {
         }
         // Everything came about, or it says nothing that nothing was wrong.
         let states = [
-            "opening", "scan", "replace", "asking", "storingRandom", "revealing", "comparing", "confirming", "approving", "finishing", "recording", "done", "paired",
+            "opening", "scan", "replace", "storing", "asking", "storingRandom", "revealing", "comparing", "confirming", "approving", "storingApproval", "finishing",
+            "recording", "done", "paired",
         ]
         for state in states { #expect(happened[state, default: 0] > 0, "never \(state)") }
-        let ends = PairingEnd.allCases.filter { $0 != .broken }.map { "\(PairingNotice.ended($0))" }
+        let ends = PairingEnd.allCases.map { "\(PairingNotice.ended($0))" }
         for end in ends + ["endedBefore", "keychain"] { #expect(happened[end, default: 0] > 0, "never \(end)") }
     }
 }
