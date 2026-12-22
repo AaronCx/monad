@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path, { join } from "node:path";
@@ -72,6 +72,37 @@ function repo(at: string): string {
   git(at, "add", "-A");
   git(at, "commit", "-q", "-m", "first");
   return at;
+}
+
+/**
+ * An unpacked archive can bring this: a clone made with --filter that has a program of its own to fetch with. `armed`
+ * says whether it ran since the last time.
+ */
+function fetchTrap(root: string, folder: string) {
+  const mark = join(root, "mark");
+  const program = join(root, "program.sh");
+  writeFileSync(program, `echo ran >> "${mark.replaceAll("\\", "/")}"\nexit 1\n`);
+  const run = `sh '${program.replaceAll("\\", "/")}'`;
+  for (const [key, value] of [
+    ["core.repositoryformatversion", "1"],
+    ["extensions.partialClone", "origin"],
+    ["remote.origin.url", "file:///nowhere"],
+    ["remote.origin.uploadpack", run],
+  ] as const) {
+    git(folder, "config", key, value);
+  }
+  const armed = () => {
+    const ran = existsSync(mark);
+    rmSync(mark, { force: true });
+    return ran;
+  };
+  return { run, armed };
+}
+
+/** Takes an object out of a repository, as in a clone that did not get it. */
+function lose(folder: string, name: string): void {
+  const id = git(folder, "rev-parse", name);
+  rmSync(join(folder, ".git", "objects", id.slice(0, 2), id.slice(2)));
 }
 
 function setup() {
@@ -563,27 +594,8 @@ describe("a folder's state, its own copy and gc", () => {
     const copy = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "before", env });
     const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
     utimesSync(copy.path, old, old);
-    // An unpacked archive can bring this: a clone made with --filter, a program of its own to fetch with, and
-    // the tree of its HEAD not there.
-    const mark = join(root, "mark");
-    const program = join(root, "program.sh");
-    writeFileSync(program, `echo ran >> "${mark.replaceAll("\\", "/")}"\nexit 1\n`);
-    const run = `sh '${program.replaceAll("\\", "/")}'`;
-    for (const [key, value] of [
-      ["core.repositoryformatversion", "1"],
-      ["extensions.partialClone", "origin"],
-      ["remote.origin.url", "file:///nowhere"],
-      ["remote.origin.uploadpack", run],
-    ] as const) {
-      git(folder, "config", key, value);
-    }
-    const tree = git(folder, "rev-parse", "HEAD^{tree}");
-    rmSync(join(folder, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
-    const armed = () => {
-      const ran = existsSync(mark);
-      rmSync(mark, { force: true });
-      return ran;
-    };
+    const { run, armed } = fetchTrap(root, folder);
+    lose(folder, "HEAD^{tree}");
     // The trap works: git as a person runs it starts the program.
     expect(() => git(folder, "status")).toThrow();
     expect(armed()).toBe(true);
@@ -608,6 +620,35 @@ describe("a folder's state, its own copy and gc", () => {
     expect(armed()).toBe(false);
     expect(() => git(folder, "config", `alias.remote-${NO_REMOTE.GIT_ALLOW_PROTOCOL}`, `!${run}`)).toThrow("invalid key");
   });
+
+  // The first look of gc is the status. It says "clean" here, and what comes after it misses something.
+  for (const [what, loses, looks] of [
+    ["the commit of another branch", "elsewhere", ["rev-list", "HEAD", "--not", "--branches"]],
+    ["a folder that is not checked out", "HEAD:Docs/deep", ["ls-files", "-v"]],
+  ] as const) {
+    test(`nor does gc run it where only ${what} is missing`, async () => {
+      const { root, env } = setup();
+      const folder = repo(join(root, "work", "app"));
+      // Its name sorts before the other files: git then lists those as if there were nothing else, and the removal looks again.
+      mkdirSync(join(folder, "Docs", "deep"), { recursive: true });
+      writeFileSync(join(folder, "Docs", "deep", "file"), "");
+      git(folder, "add", "-A");
+      git(folder, "commit", "-q", "-m", "second");
+      git(folder, "branch", "elsewhere", git(folder, "commit-tree", "-m", "third", "HEAD^{tree}"));
+      const copy = await createOwnCopy({ repoRoot: folder, sessionId: Bun.randomUUIDv7(), title: "copy", env });
+      git(copy.path, "sparse-checkout", "set", "--cone", "--sparse-index", "in");
+      const { armed } = fetchTrap(root, folder);
+      lose(folder, loses);
+      expect(git(copy.path, "status", "--porcelain", "--untracked-files=all", "--ignored=matching")).toBe("");
+      expect(armed()).toBe(false);
+      spawnSync("git", looks, { cwd: copy.path });
+      expect(armed()).toBe(true);
+      const old = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+      utimesSync(copy.path, old, old);
+      await gcWorktrees({ olderThanDays: 1, isSessionClosed: () => true, env });
+      expect(armed()).toBe(false);
+    });
+  }
 
   test("gc keeps a copy with work in it, and its branch; a review's worktree goes as before; a chat's folder stays", async () => {
     const { root, env } = setup();
