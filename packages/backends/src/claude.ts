@@ -744,15 +744,28 @@ export function defaultChildEnv(
  * and they would keep the user's own hooks off the commits it makes. Any
  * trust level but "trusted" counts as untrusted. Trust never changes during
  * a session, so what a child started with stays right for as long as it runs.
+ *
+ * It asks git three times, and git can hang, on a dead network drive say. The
+ * start's `signal` ends the wait and not that git: it only reads, and what it
+ * says of its version is for every session.
  */
 export async function vendorGitEnv(
   trust: TrustLevel,
   cwd: string,
   env: Record<string, string | undefined>,
+  signal?: AbortSignal,
 ): Promise<Record<string, string>> {
   if (trust === "trusted") {
     return {};
   }
+  signal?.throwIfAborted();
+  const aborted = new Promise<never>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  return await Promise.race([readGitEnv(cwd, env), aborted]);
+}
+
+async function readGitEnv(cwd: string, env: Record<string, string | undefined>): Promise<Record<string, string>> {
   const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
   const gitEnv = { ...env, PATH: paths.join(delimiter) };
   // On a git that ignores them, the session does not start: the git this PATH
@@ -820,7 +833,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       harness: CLAUDE_HARNESS,
       command,
       cwd: record.cwd,
-      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env)) },
+      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, signal)) },
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,

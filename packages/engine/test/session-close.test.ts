@@ -41,7 +41,7 @@ function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdown
   const vendor = {
     starting: undefined as Promise<void> | undefined,
     closing: undefined as Promise<void> | undefined,
-    /** Whether a start ends as soon as it is aborted, as Claude's does; otherwise it goes on, as that of monad's loop. */
+    /** Whether a start ends as soon as it is aborted, as each of monad's own does. */
     heedsAbort: true,
     /** Whether the one that runs has to be opened again for the next message. */
     reopens: false,
