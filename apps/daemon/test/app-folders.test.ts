@@ -25,7 +25,7 @@ import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.t
 import { AppDoor } from "../src/app/door.ts";
 import { APP_ERRORS } from "../src/app/http.ts";
 import { harnessList } from "../src/harnesses.ts";
-import { TestPhone } from "./fixtures/proof-phone.ts";
+import { Connection, TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
@@ -221,6 +221,37 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
       expect(said).not.toContain(s.root);
       expect(said).not.toContain("work");
     }
+  });
+
+  test("a request for a level, a start or another model that is refused before its body leaves the connection to the next one", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const place = { areaId, path: ["github", "app"] };
+    const { id } = await s.started({ folder: place });
+    const wire = new Connection(s.phone.baseUrl);
+    cleanups.push(() => wire.close());
+    const start = { backend: "claude-acp", mode: "interactive", ownCopy: false, prompt: { id: "refused", text: "Look at the build" }, folder: place };
+    for (const [method, path, body] of [
+      ["POST", "/app/v1/folders", place],
+      ["POST", "/app/v1/sessions", start],
+      ["PUT", `/app/v1/sessions/${id}/options`, { backend: "claude-acp", model: "opus" }],
+    ] as const) {
+      const late = s.phone.prepare(method, path, { body, fields: { time: String(Date.now() - 120_000) } });
+      const rest = Promise.withResolvers<void>();
+      let begun = false;
+      const asked = wire.ask(late, { at: late.headBytes + 1, until: rest.promise }).finally(() => {
+        begun = true;
+      });
+      await Bun.sleep(100);
+      expect([path, begun]).toEqual([path, false]);
+      rest.resolve();
+      for (const [status, answering] of [[401, asked], [200, () => wire.ask(s.phone.prepare("POST", "/app/v1/folders", { body: place }))]] as const) {
+        const answer = await (typeof answering === "function" ? answering() : answering);
+        answer.read(() => {});
+        expect([path, answer.status, await answer.ended, wire.finish()]).toEqual([path, status, true, true]);
+      }
+    }
+    expect([s.manager.list().length, s.store.get(id)?.model]).toEqual([1, undefined]);
   });
 
   test("a registered folder picked by its place is that project, in its own copy too", async () => {
