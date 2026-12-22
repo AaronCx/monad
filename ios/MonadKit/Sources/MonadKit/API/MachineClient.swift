@@ -225,8 +225,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         do {
             let wire: JSONValue = try await get("sessions/\(segment(session))/queue", ["signatures": signatures ? "true" : nil])
             return try WaitingQueue.read(wire, session: session, signatures: signatures)
-        } catch .refused(let status, _, _) {
-            throw .refused(status: status, code: "http_\(status)", message: HTTPURLResponse.localizedString(forStatusCode: status))
+        } catch .refused(let status, let code, _) {
+            // The code says who answered and why. The words can have a message in them, and so can what has not the form of a code.
+            let isCode = !code.isEmpty && code.utf8.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) || $0 == UInt8(ascii: "_") }
+            throw .wordless(status, code: isCode ? code : nil)
         } catch .unreachable {
             throw .unreachable("Could not load the waiting queue.")
         } catch .unreadable {

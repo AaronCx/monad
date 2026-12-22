@@ -198,7 +198,7 @@ public final class PairingModel {
 
     private func fail(_ error: any Error) {
         // monadd has the routes of a pairing only while one is open, so this is its answer to a code that has run out.
-        if case MachineFailure.refused(404, "not_found", _) = error {
+        if case MachineFailure.refused(_, "not_found", _) = error {
             return fail(MachineFailure.refused(status: 404, code: "pairing_invalid", message: ""))
         }
         let address = pending?.attempt.link.address.host() ?? "The computer"

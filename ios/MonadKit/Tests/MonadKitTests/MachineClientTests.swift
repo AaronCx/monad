@@ -166,6 +166,19 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(counter.requests.count == 2)
     }
 
+    /// Whoever asks has to know whether the computer has no such list, or somebody else answered. The words stay hidden.
+    @Test func refusedQueueKeepsTheCode() async throws {
+        let counter = Counter((404, #"{"error":{"code":"not_found","message":"private queue text"}}"#), (404, "<html>private queue text</html>"))
+        let client = try client(counter)
+        let words = HTTPURLResponse.localizedString(forStatusCode: 404)
+        await #expect(throws: MachineFailure.refused(status: 404, code: "not_found", message: words)) {
+            try await client.queue(in: Self.queueSession, signatures: false)
+        }
+        await #expect(throws: MachineFailure.refused(status: 404, code: "http_404", message: words)) {
+            try await client.queue(in: Self.queueSession, signatures: false)
+        }
+    }
+
     /// Checks a request as monadd does, and gives its body.
     private func verified(_ request: URLRequest, nonce: String) throws -> JSONValue {
         let url = try #require(URLComponents(url: request.url!, resolvingAgainstBaseURL: false))

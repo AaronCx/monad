@@ -31,7 +31,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
     public var isFinal: Bool {
         switch self {
         case .unpaired: true
-        case .refused(let status, let code, _): status < 500 && !Self.passing.contains(code) && !Self.isWordless(code)
+        case .refused(let status, let code, _): status < 500 && !Self.passing.contains(code) && !Self.hasNoCode(code)
         case .unreachable, .unreadable, .notConfirmed: false
         }
     }
@@ -42,15 +42,20 @@ public enum MachineFailure: Error, Hashable, Sendable {
         switch self {
         case .unreachable, .unreadable: true
         // Repeated: one with the same bytes came before. And from 500 on something broke there, nobody knows how late.
-        case .refused(let status, let code, _): status >= 500 || code == "request_repeated" || Self.isWordless(code)
+        case .refused(let status, let code, _): status >= 500 || code == "request_repeated" || Self.hasNoCode(code)
         case .unpaired, .notConfirmed: false
         }
     }
 
     /// Not one of monadd's codes. It gives one with every refusal, so an answer without one is of somebody else at its address,
     /// who cannot know what the computer did or will say.
-    private static func isWordless(_ code: String) -> Bool { code.hasPrefix(wordless) }
-    private static let wordless = "http_"
+    private static func hasNoCode(_ code: String) -> Bool { code.hasPrefix(noCode) }
+    private static let noCode = "http_"
+
+    /// A refusal without the words that came with it.
+    static func wordless(_ status: Int, code: String? = nil) -> MachineFailure {
+        .refused(status: status, code: code ?? "\(noCode)\(status)", message: HTTPURLResponse.localizedString(forStatusCode: status))
+    }
 
     /// From an answer that is no success.
     static func refusal(_ status: Int, _ body: Data) -> MachineFailure {
@@ -63,8 +68,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
         if status == 401, details?.code == "unauthorized" { return .unpaired }
         // And it says why with every status. Without that, these are of Tailscale, which found nobody to ask.
         if details == nil, (502...504).contains(status) { return .noMonadd }
-        return .refused(
-            status: status, code: details?.code ?? "\(wordless)\(status)",
-            message: details?.message ?? HTTPURLResponse.localizedString(forStatusCode: status))
+        guard let details else { return .wordless(status) }
+        return .refused(status: status, code: details.code, message: details.message)
     }
 }

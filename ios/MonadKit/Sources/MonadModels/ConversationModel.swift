@@ -486,7 +486,7 @@ public final class ConversationModel: Identifiable {
                     let queue = try await machine.client.queue(in: session, signatures: false)
                     if queue.held, queue.prompts.count > 1, queue.prompts.contains(where: { $0.id == one.prompt.id }) { continue }
                 }
-            } catch .refused(404, _, _) {
+            } catch .refused(_, "not_found", _) {
                 // An older computer cannot say what waits.
             } catch { continue }
             // By now it can have been sent again, or be asked for already. Who asks for it deals with the answer. To wait for that one
@@ -555,8 +555,8 @@ public final class ConversationModel: Identifiable {
         } catch {
             switch error {
             // It does not wait there: it has started, or it never came.
-            case .refused(404, _, _), .refused(409, "not_queued", _): return await lookUp(id, after: after)
-            case .refused(403, "not_writable", _):
+            case .refused(_, "not_found", _), .refused(_, "not_queued", _): return await lookUp(id, after: after)
+            case .refused(_, "not_writable", _):
                 // It can still wait there, unless the session is closed: what waited then never runs.
                 switch await lookUp(id, after: after) {
                 case .absent(isClosed: false), .unknown: return .unknown(error)
@@ -575,7 +575,7 @@ public final class ConversationModel: Identifiable {
         while true {
             let page: EventPage
             do { page = try await machine.client.events(of: session, before: before) }
-            catch .refused(404, _, _) { return .absent(isClosed: true) }
+            catch .refused(_, "not_found", _) { return .absent(isClosed: true) }
             catch { return .unknown(nil) }
             if let event = page.events.first(where: { $0.kind == .prompt && $0.payload["_meta"]?["monad.sh/promptId"]?.string == id }) {
                 return .started(event.seq)

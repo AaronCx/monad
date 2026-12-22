@@ -118,4 +118,85 @@ import Testing
         await pairing.request()
         guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
     }
+
+    private static let warning = "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once."
+
+    /// A message that is taken back, and nobody knows whether the computer has it: it broke while it took it.
+    private func takeBack(_ talk: ConversationModel, _ between: Between) async throws -> String {
+        await between.next("POST /sessions/\(talk.session)/prompt", .says(500, Between.refusal("internal")))
+        talk.draft = "delete it"
+        await talk.send()
+        let id = try #require(talk.outbox.first).id
+        await talk.takeBack(id)
+        #expect(talk.draft == "delete it" && talk.outbox.isEmpty)
+        return id
+    }
+
+    /// Only the computer knows that a message is not there. A page with the same status, but without its word, says nothing of it.
+    @Test(arguments: [
+        ((404, Between.refusal("not_found")), (404, Between.refusal("not_found")), false),
+        ((409, Between.refusal("not_queued")), (404, Between.refusal("not_found")), false),
+        ((404, Between.html), (404, Between.html), true),
+        ((409, Between.refusal("not_queued")), (404, Between.html), true),
+        ((404, Between.refusal("not_found")), (404, Between.html), true),
+    ])
+    func onlyTheComputerSaysThatAMessageIsNotThere(queue: (Int, String), log: (Int, String), mayRun: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        let events = "GET /sessions/\(session)/events"
+        // Its queue knows the message by an id that is made when it is sent.
+        await between.nextUnder("DELETE /sessions/\(session)/queue/", .says(queue.0, queue.1))
+        await between.next(events, .says(log.0, log.1))
+        _ = try await takeBack(talk, between)
+        #expect(talk.takenNotice == (mayRun ? Self.warning : nil))
+        await between.forget(events)
+        await talk.close()
+        await app.end()
+    }
+
+    /// Back on the line, the computer is asked whether taking a message back would start the others. An older one has no list of
+    /// them and says so. Somebody else at its address says nothing of that, so nothing is done.
+    @Test(arguments: ["", "/queue"]) func aPageOfSomebodyElseTakesNothingBack(route: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        await between.nextUnder("DELETE /sessions/\(session)/queue/", .lost)
+        let withdrawal = "DELETE /sessions/\(session)/queue/\(try await takeBack(talk, between))"
+        #expect(talk.takenNotice == Self.warning)
+        #expect(await between.count(withdrawal) == 1)
+        let asked = "GET /sessions/\(session)\(route)"
+        for _ in 0..<50 { await between.next(asked, .says(404, Between.html)) }
+        let before = await between.count(asked)
+        await studio.hangUp()
+        try await eventually("asked") { await between.count(asked) > before }
+        try await eventually("live again") { talk.link == .live && machine.reach == .online }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await between.count(withdrawal) == 1)
+        #expect(talk.takenNotice == Self.warning)
+        await between.forget(asked)
+        await studio.hangUp()
+        try await eventually("the computer itself was asked") { talk.takenNotice == nil }
+        #expect(await between.count(withdrawal) == 2)
+        await talk.close()
+        await app.end()
+    }
+
+    /// The word says that the code has run out, whatever the status is.
+    @Test func aCodeHasRunOutByTheWordOfTheComputer() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let between = Between(studio)
+        var phone = environment([studio])
+        phone.transport = { between }
+        let pairing = PairingModel(AppModel(phone))
+        await between.next("POST /pair", .says(410, Between.refusal("not_found")))
+        await pairing.take(studio.openPairing())
+        #expect(pairing.step == .scan && pairing.problem == "This code is not good any more. Make a new one on the computer.")
+    }
 }

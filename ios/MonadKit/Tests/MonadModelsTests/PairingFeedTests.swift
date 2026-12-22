@@ -73,6 +73,7 @@ actor Between: Transport {
 
     private let machine: FakeMachine
     private var replies: [String: [Reply]] = [:]
+    private var under: (start: String, reply: Reply)?
     private var asked: [String] = []
     private var kept: String?
 
@@ -80,6 +81,8 @@ actor Between: Transport {
 
     /// What the next requests of this kind get, one each: "GET /machine".
     func next(_ request: String, _ replies: Reply...) { self.replies[request, default: []] += replies }
+    /// The same for one whose end is not known yet, as with the id of a message.
+    func nextUnder(_ start: String, _ reply: Reply) { under = (start, reply) }
     /// The computer answers these itself again.
     func forget(_ request: String) { replies[request] = nil }
     func count(_ request: String) -> Int { asked.count { $0 == request } }
@@ -90,6 +93,10 @@ actor Between: Transport {
     private func reply(to request: URLRequest) -> Reply? {
         let name = "\(request.httpMethod ?? "") \(request.url?.path().dropFirst("/app/v1".count) ?? "")"
         asked.append(name)
+        if let under, name.hasPrefix(under.start) {
+            self.under = nil
+            return under.reply
+        }
         guard let first = replies[name]?.first else { return nil }
         replies[name]?.removeFirst()
         return first
