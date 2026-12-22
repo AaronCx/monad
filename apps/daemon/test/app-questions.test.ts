@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
@@ -458,6 +458,29 @@ describe("what does not count as an answer", () => {
       expect(refusal(response)).toEqual([409, "card_changed"]);
     }
     expect([manager.openQuestions(id), resolved()]).toEqual([1, []]);
+  });
+
+  test("a yes to a change whose file is somewhere else by now, because a folder became a link; a no to it counts", async () => {
+    const { backend, phone, manager, id, root, cwd, resolved } = await setup();
+    const [docs, home, path] = [join(cwd, "docs"), join(root, "elsewhere"), join(cwd, "docs", "a.md")];
+    mkdirSync(home);
+    mkdirSync(docs);
+    const change = { name: "Write", kind: "edit" as const, locations: [{ path }], content: [{ type: "diff" as const, path, newText: "b" }], rawInput: { file_path: path, content: "b" } };
+    const title = `Write ${join("docs", "a.md")}`;
+    const outcomes = [backend.ask(title, change), backend.ask(title, change)];
+    const [one, two] = (await questions(phone)) as [Question, Question];
+    expect(cardOf(one).title).toBe(title);
+    rmdirSync(docs);
+    symlinkSync(home, docs, "junction");
+    expect(refusal(await answer(phone, one, "yes"))).toEqual([409, "card_changed"]);
+    expect([manager.openQuestions(id), resolved()]).toEqual([2, []]);
+    // Whoever says no to the old card says no to all of it.
+    expect((await answer(phone, two, "no")).json).toEqual({ accepted: true, by: "this" });
+    // The list has the card of now, and it is the one that a yes is about.
+    const [again] = (await questions(phone)) as [Question];
+    expect([again.key, cardOf(again).title]).toEqual([one.key, `${title} -> ${join(home, "a.md")}`]);
+    expect((await answer(phone, again, "yes")).json).toEqual({ accepted: true, by: "this" });
+    expect(await Promise.all(outcomes)).toEqual([YES, NO]);
   });
 
   test("a signature or a number for something else: another question, session, device, machine, body; a challenge; none", async () => {

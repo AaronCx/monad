@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, normalize, relative, sep } from "node:path";
-import { containmentOf, isPathInside, MONAD_HOME_ENV, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
+import { isAbsolute, join, normalize } from "node:path";
+import { containmentOf, isPathInside, MONAD_HOME_ENV, pathWithin, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { ToolContext, ToolView } from "./index.ts";
 
 const WINDOWS = process.platform === "win32";
@@ -41,8 +41,8 @@ export function locate(given: string, ctx: ToolContext, reading = false): Locate
     // A dangling link, an unreadable directory; on win32 also device names, \\.\ and \\?\ paths, streams.
     return { ...at, refuse: `monad cannot tell where ${given} leads, so native tools do not open it` };
   }
-  const asked = within(ctx.cwd, path);
-  const actual = within(resolvePhysicalPath(ctx.cwd) ?? ctx.cwd, real);
+  const asked = pathWithin(ctx.cwd, path);
+  const actual = pathWithin(resolvePhysicalPath(ctx.cwd) ?? ctx.cwd, real);
   at.shown = asked === actual ? asked : `${asked} -> ${actual}`;
   // Two parts of it are the session's own: its scratch directory, and its cwd in a monad review worktree.
   const worktrees = worktreesRoot({ [MONAD_HOME_ENV]: ctx.stateDir });
@@ -53,12 +53,6 @@ export function locate(given: string, ctx: ToolContext, reading = false): Locate
     return { ...at, refuse: `${given} is inside monad's state directory; native tools do not read or change it` };
   }
   return at;
-}
-
-/** `target` relative to `root` when it is inside it, otherwise as it is. */
-function within(root: string, target: string): string {
-  const below = relative(root, target);
-  return isAbsolute(below) || below === ".." || below.startsWith(`..${sep}`) ? target : below || ".";
 }
 
 export function fileView(verb: string, at: Located): ToolView {

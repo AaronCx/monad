@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { QUESTION_CARD_MAX_BYTES, QuestionCardSchema, UNREAD_META_KEY } from "@aaroncx/protocol";
 import { questionCard } from "../src/app/card.ts";
@@ -170,6 +172,86 @@ describe("what a card says", () => {
   });
 });
 
+describe("where the files of a call lead, which its paths do not say", () => {
+  let root: string;
+  let folder: string;
+  const at = (toolCall: Record<string, unknown>) => {
+    const { title, missing } = questionCard({ sessionId: "s", toolCall: { toolCallId: "c", ...toolCall }, options: CHOICES } as RequestPermissionRequest, folder).card;
+    return { title, missing };
+  };
+  /** A Write of Claude's, as its adapter asks about one. */
+  const write = (path: string, more: Record<string, unknown> = {}) => ({
+    name: "Write",
+    kind: "edit",
+    title: `Write ${path.startsWith(folder) ? path.slice(folder.length + 1) : path}`,
+    locations: [{ path }],
+    content: [{ type: "diff", path, oldText: null, newText: "b" }],
+    rawInput: { file_path: path, content: "b" },
+    ...more,
+  });
+
+  beforeAll(() => {
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-card-")));
+    folder = join(root, "app");
+    mkdirSync(join(folder, "src"), { recursive: true });
+    mkdirSync(join(root, "home"));
+    // What a repository can bring with it. Junctions, because Windows makes no other link without a right to.
+    symlinkSync(join(root, "home"), join(folder, "docs"), "junction");
+    symlinkSync(join(folder, "src"), join(folder, "alias"), "junction");
+    symlinkSync(join(root, "gone"), join(folder, "dangling"), "junction");
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+
+  test("a link is in the title with where it leads, out of the folder or within it; a file that is where it says is not", () => {
+    const [asked, real] = [join("docs", ".zshrc"), join(root, "home", ".zshrc")];
+    expect(at(write(join(folder, asked)))).toEqual({ title: `Write ${asked} -> ${real}`, missing: undefined });
+    writeFileSync(real, "x");
+    expect(at(write(join(folder, asked), { title: "Write" }))).toEqual({ title: `Write (${asked} -> ${real})`, missing: undefined });
+    expect(at(write(join(folder, asked), { rawInput: { file_path: join(folder, asked), content: "b", a: 1 } })).title).toBe(`Write ${asked} -> ${real} {"a":1}`);
+    expect(at(write(join(folder, "alias", "a.ts"))).title).toBe(`Write ${join("alias", "a.ts")} -> ${join("src", "a.ts")}`);
+    for (const file of [join(folder, "src", "a.ts"), join(folder, "new", "b.ts"), join(root, "home", "c")]) {
+      expect(at(write(file))).toEqual({ title: `Write ${file.startsWith(folder) ? file.slice(folder.length + 1) : file}`, missing: undefined });
+    }
+    // A place counts like a change, and what only reads says it too.
+    const place = { title: "Tidy up", locations: [{ path: join(folder, asked) }], rawInput: { a: 1 } };
+    for (const call of [{ name: "mcp__x__drop", kind: "delete" }, { name: "Read", kind: "read" }]) {
+      expect(at({ ...place, ...call })).toEqual({ title: `Tidy up (${asked} -> ${real})`, missing: undefined });
+    }
+  });
+
+  test("monad's own loop says it itself, and its title is not said twice", () => {
+    const path = join(folder, "docs", "a.md");
+    const title = `Write ${join("docs", "a.md")} -> ${join(root, "home", "a.md")}`;
+    expect(at({ name: "write_file", kind: "edit", title, locations: [{ path }], rawInput: { path: join("docs", "a.md"), content: "b" } })).toEqual({ title, missing: undefined });
+  });
+
+  test("a change is not whole where monad cannot tell: a link to nothing, and what the agent's tool reads its own way", () => {
+    for (const path of [join(folder, "dangling"), "src/a.ts", "~/.zshrc", `${join(folder, "a.ts")} `, `${folder}/src/../a.ts`, `${folder}/${"a/".repeat(3000)}b`]) {
+      expect(at(write(path)).missing).toBe(`where ${path} leads`);
+      expect(at({ name: "mcp__x__drop", kind: "delete", title: "Drop", rawInput: { a: 1 }, locations: [{ path }] }).missing).toBe(`where ${path} leads`);
+      expect(at({ name: "Read", kind: "read", title: "Read", rawInput: { file_path: path }, locations: [{ path }] }).missing).toBeUndefined();
+    }
+    const content = ["dangling", "src", "../x"].map((path) => ({ type: "diff", path: `${folder}/${path}`, newText: "b" }));
+    expect(at({ name: "Edit", title: "Edit", content }).missing).toBe("where 2 of its files lead");
+  });
+
+  test("a name in decomposed letters is the file that the agent's tool opens, which composes them", () => {
+    const [composed, decomposed] = ["caf\u00e9.md", "cafe\u0301.md"];
+    symlinkSync(join(root, "home"), join(folder, composed), "junction");
+    expect(at(write(join(folder, decomposed))).title).toEndWith(` -> ${join(root, "home")}`);
+  });
+
+  test("the work for it has a limit, and what is past it is not whole", () => {
+    const drop = (paths: string[]) => at({ name: "mcp__x__drop", kind: "delete", title: "Drop", rawInput: { a: 1 }, locations: paths.map((path) => ({ path })) }).missing;
+    // Eleven parts each, of ten thousand.
+    const paths = Array.from({ length: 1000 }, (_, index) => resolve(`/a/b/c/d/e/f/g/h/i/${index}`));
+    expect([drop(paths.slice(0, 900)), drop(paths)]).toEqual([undefined, "where 91 of its files lead"]);
+    const started = performance.now();
+    expect(drop([`${folder}/${"a/".repeat(50_000)}b`])).toStartWith("where ");
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
 describe("what is not on it, it says", () => {
   test("nothing of a call that has all it is about: a change without arguments, a plan as one text, a mode without any", () => {
     const content = [CHANGE];
@@ -237,8 +319,8 @@ describe("what is not on it, it says", () => {
     ["nothing but a server", { title: " ", rawInput: {}, _meta: { claudeCode: { mcpServer: { name: "x", source: "project" } } } }, "what it is about"],
     ["a command call without its command", { kind: "execute" }, "the command"],
     ["a command call whose arguments are empty", { kind: "execute", rawInput: {}, content: [textBlock("ls")] }, "the command"],
-    ["an edit without its change", { kind: "edit", locations: [{ path: "/x/a.ts" }] }, "what it changes"],
-    ["a deletion that only names a place", { kind: "delete", rawInput: null, locations: [{ path: "/x/a.ts" }] }, "what it changes"],
+    ["an edit without its change", { kind: "edit", locations: [{ path: resolve("/x/a.ts") }] }, "what it changes"],
+    ["a deletion that only names a place", { kind: "delete", rawInput: null, locations: [{ path: resolve("/x/a.ts") }] }, "what it changes"],
     ["a move that says nothing", { kind: "move" }, "what it changes"],
     ["what monad could not read of it", { _meta: null, rawInput: { a: 1 }, unread: "its kind" }, "what monad could not read: its kind"],
     ["half of an emoji", { kind: "execute", rawInput: { command: "echo \ud83d" } }, "half of a character, which cannot be shown"],
@@ -274,10 +356,10 @@ describe("one that is too large is cut, and says how much is gone", () => {
   });
 
   test("many changes, paths and choices; a choice whose id is absurd is left out rather than renamed", () => {
-    const content = Array.from({ length: 3000 }, (_, index) => ({ type: "diff", path: `/f${index}`, oldText: "o".repeat(100), newText: "n".repeat(100) }));
+    const content = Array.from({ length: 3000 }, (_, index) => ({ type: "diff", path: resolve(`/f${index}`), oldText: "o".repeat(100), newText: "n".repeat(100) }));
     const options = [{ optionId: "i".repeat(300_000), name: "x", kind: "allow_once" }, ...CHOICES];
     const made = card({ name: "Edit", title: "x", kind: "edit", content, locations: content.map(({ path }) => ({ path })) }, options);
-    expect(made.changes?.[0]).toEqual({ path: "/f0", old: "o".repeat(100), new: "n".repeat(100) });
+    expect(made.changes?.[0]).toEqual({ path: resolve("/f0"), old: "o".repeat(100), new: "n".repeat(100) });
     expect(made.choices).toEqual(choices);
     expect(made.missing).toMatch(/^\d+ of \d+ characters; \d+ more changes; \d+ more paths; 1 choices$|^\d+ more changes; \d+ more paths; 1 choices$/);
   });

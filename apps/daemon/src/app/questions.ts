@@ -124,7 +124,7 @@ export class AppQuestions {
       return refuse(record.status === "closed" ? "session_closed" : "not_writable");
     }
     // The card of the question that waits now: an old one, or one changed on its way, answers nothing.
-    const { card, text } = this.cardOf(question, record.cwd);
+    const { card, text, isCurrent } = this.cardOf(question, record.cwd);
     if (sha256Hex(text) !== answer.cardSha256) {
       return refuse("card_changed");
     }
@@ -140,6 +140,11 @@ export class AppQuestions {
     }
     if (note !== undefined && choice.kind !== "reject_once") {
       return refuse("invalid_request");
+    }
+    // A folder can have become a link while the question waited, and a yes is for where the card says that a file is.
+    if (choice.kind !== "reject_once" && !isCurrent()) {
+      this.cards.delete(question);
+      return refuse("card_changed");
     }
     // Before the denial, so that the person can say it without words, or later.
     if (note !== undefined && manager.isClosing(sessionId)) {

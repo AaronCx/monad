@@ -1,13 +1,15 @@
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { isMonadChecksTool, permissionToolNameTrusted, VENDOR_MUTATING_TOOL_KINDS } from "@aaroncx/engine";
+import { isMonadChecksTool, pathWithin, permissionToolNameTrusted, resolvePhysicalPath, VENDOR_MUTATING_TOOL_KINDS, vendorOpensAsWritten } from "@aaroncx/engine";
 import { QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY } from "@aaroncx/protocol";
 import { wellFormedText } from "./http.ts";
 
 /**
- * A question as a phone shows it (decision record 0014, milestone 4): made from the agent's request and the
- * session's folder alone, so the same open question gives the same text every time, and an answer that names the
- * text's SHA-256 is about exactly what was read.
+ * A question as a phone shows it (decision record 0014, milestone 4): made from the agent's request, the session's
+ * folder and where the files of the call are on the disk, and of nothing else. So the same open question gives the same
+ * text for as long as its files are where they were, and an answer that names the text's SHA-256 is about exactly what
+ * was read.
  *
  * What an answer would allow is on the card, or the card says that something is not: `cut` for a part of a question
  * that was too large, `missing` for what there is no place for, in words. Neither can be allowed from a phone.
@@ -125,6 +127,47 @@ function notShown(args: Json, shown: { command?: string; reason?: string; change
   );
 }
 
+/** The file tools of monad's own loop, which open a path as it is. */
+const OWN_FILE_TOOLS = ["read_file", "edit_file", "write_file"];
+/** Longer paths no system opens. */
+const PATH_MAX_LENGTH = 4096;
+/** The parts of paths that are looked up on the disk for one card, so that no call takes much time. */
+const LOOKUPS_MAX = 10_000;
+
+/** The place of a file on the disk as the tool will open it, or undefined where monad cannot tell. */
+function placeOf(file: string, tool: string | undefined): string | undefined {
+  if (tool !== undefined && OWN_FILE_TOOLS.includes(tool)) {
+    return resolvePhysicalPath(file);
+  }
+  // Claude's file tools compose the letters of a path, and change some others in ways that depend on them.
+  const opened = file.normalize("NFC");
+  return vendorOpensAsWritten(opened) ? resolvePhysicalPath(opened) : undefined;
+}
+
+/**
+ * Where the files of a call lead: a repository can bring a link, and an edit through it lands somewhere else than its
+ * path says. `led` has the path and the place of each such file, `unknown` those that monad cannot place.
+ */
+function whereFilesLead(files: string[], tool: string | undefined, folder: string): { led: Array<[asked: string, real: string]>; unknown: string[] } {
+  const root = resolvePhysicalPath(folder);
+  const led: Array<[string, string]> = [];
+  const unknown: string[] = [];
+  let lookups = 0;
+  for (const file of new Set(files)) {
+    lookups += file.split(/[\\/]/).length;
+    const place = root === undefined || file.length > PATH_MAX_LENGTH || lookups > LOOKUPS_MAX ? undefined : placeOf(file, tool);
+    if (root === undefined || place === undefined) {
+      unknown.push(file);
+      continue;
+    }
+    const [asked, real] = [pathWithin(folder, file), pathWithin(root, place)];
+    if (asked !== real) {
+      led.push([asked, real]);
+    }
+  }
+  return { led, unknown };
+}
+
 /** The server of an MCP tool as claude-agent-acp says it: its name, and where its definition comes from. */
 function mcpServerOf(call: Json): unknown {
   const claudeCode = isRecord(call._meta) ? call._meta.claudeCode : undefined;
@@ -144,8 +187,14 @@ function choicesOf(options: unknown): { choices: QuestionChoice[]; unread: numbe
 const asksForPlan = (tool: string | undefined, kind: string | undefined): boolean =>
   tool === "ExitPlanMode" || (tool !== "EnterPlanMode" && kind === "switch_mode");
 
+/** A card, and whether the files of its call are still where it says. */
+interface PlacedCard {
+  card: QuestionCard;
+  isCurrent(): boolean;
+}
+
 /** The whole card, however long. */
-function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCard {
+function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard {
   const call = params.toolCall as unknown as Json;
   const kind = text(call.kind);
   const missing: string[] = [];
@@ -213,19 +262,36 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
   } else if (input === undefined ? !toldByDiff : bare && is("read", "search", "fetch")) {
     missing.push("what it was called with");
   }
+  const files = [...changes.map(({ path }) => path), ...paths].filter((path) => !isBlank(path));
+  const places = whereFilesLead(files, tool, folder);
+  const { led, unknown } = places;
+  // To a read, and to a search, whose place can be a pattern, it is only said where monad can tell.
+  const changed = new Set(changes.map(({ path }) => path));
+  const unsure = is("edit", "delete", "move") ? unknown : unknown.filter((path) => changed.has(path));
+  if (unsure.length > 0) {
+    missing.push(unsure.length === 1 ? `where ${unsure[0]} leads` : `where ${unsure.length} of its files lead`);
+  }
   // Whatever else the agent says about it, once.
   const said = new Set([command, reason, ...Object.values(args)]);
   const more = texts.filter((each) => !isBlank(each) && !said.has(each));
   reason = [...(reason === undefined ? [] : [reason]), ...more].join("\n\n") || undefined;
 
   let title = text(call.title) ?? tool ?? "";
-  if (Object.keys(rest).length > 0) {
-    // Beside a command or a change there is one more place that is always shown.
-    title = `${title === command ? (tool ?? "with") : title} ${JSON.stringify(rest)}`;
-  }
   if (command !== undefined ? isBlank(command) : changes.length > 0 ? changes.some((change) => isBlank(change.path)) : isBlank(title)) {
     missing.push("what it is about");
   }
+  // Beside a command or a change there is one more place that is always shown.
+  const others = Object.keys(rest).length > 0 ? ` ${JSON.stringify(rest)}` : "";
+  if (others !== "" && title === command) {
+    title = tool ?? "with";
+  }
+  for (const [asked, real] of led) {
+    // monad's own loop has it in its title.
+    if (!(tool !== undefined && OWN_FILE_TOOLS.includes(tool) && title.endsWith(` ${asked} -> ${real}`))) {
+      title = title.endsWith(` ${asked}`) ? `${title} -> ${real}` : `${title} (${asked} -> ${real})`;
+    }
+  }
+  title += others;
   const mcpServer = mcpServerOf(call);
   if (mcpServer !== undefined && !isMonadChecksTool(params)) {
     // The tool's name has the server's, which a repository can choose, monad's own included. Where it comes from says whose it is.
@@ -252,7 +318,10 @@ function wholeCard(params: RequestPermissionRequest, folder: string): QuestionCa
   if (HALF_CHARACTER.test(all) && !isWhole(card)) {
     missing.push("half of a character, which cannot be shown");
   }
-  return missing.length === 0 ? card : { ...card, missing: [...new Set(missing)].join("; ") };
+  return {
+    card: missing.length === 0 ? card : { ...card, missing: [...new Set(missing)].join("; ") },
+    isCurrent: () => isDeepStrictEqual(whereFilesLead(files, tool, folder), places),
+  };
 }
 
 const HALF_CHARACTER = /\\ud[89a-f][0-9a-f]{2}/;
@@ -323,13 +392,12 @@ function partOf(card: QuestionCard, length: number, entries: number): QuestionCa
 }
 
 /** A card and the exact text of it that a phone shows and signs. */
-export interface MadeCard {
-  card: QuestionCard;
+export interface MadeCard extends PlacedCard {
   text: string;
 }
 
 /** A card that fits, whole or a part of it. */
-function fitted(whole: QuestionCard): MadeCard {
+function fitted({ card: whole, isCurrent }: PlacedCard): MadeCard {
   let result = { card: whole, text: JSON.stringify(whole) };
   // Halved until it fits. The smallest step always does: 32 characters of each text, two entries of each list.
   for (let length = QUESTION_CARD_MAX_BYTES / 2, entries = 512; Buffer.byteLength(result.text) > QUESTION_CARD_MAX_BYTES && length >= 32; length /= 2) {
@@ -337,7 +405,7 @@ function fitted(whole: QuestionCard): MadeCard {
     result = { card, text: JSON.stringify(card) };
     entries = Math.max(2, entries / 2);
   }
-  return result;
+  return { ...result, isCurrent };
 }
 
 /** A question's card. One that cannot be made, for want of memory say, is a card that says so: a no to it counts. */
@@ -347,6 +415,7 @@ export function questionCard(params: RequestPermissionRequest, folder: string): 
   } catch {
     const { choices } = choicesOf(params.options);
     const title = text(params.toolCall.title) ?? "";
-    return fitted({ title, folder, choices, missing: "all that it is about, because monad could not write it down" });
+    const card = { title, folder, choices, missing: "all that it is about, because monad could not write it down" };
+    return fitted({ card, isCurrent: () => true });
   }
 }

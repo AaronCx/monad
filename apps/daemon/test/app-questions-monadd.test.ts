@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
@@ -200,12 +200,12 @@ describe("a question of a real session", () => {
 
   test("that monad cannot read whole says so on its card, and no phone allows it; a no counts", async () => {
     const [phone] = phones;
-    const diff = { type: "diff", path: "/x/a.ts", oldText: "a", newText: "b" };
+    const diff = { type: "diff", path: resolve("/x/a.ts"), oldText: "a", newText: "b" };
     const edit = { name: "Edit", kind: "edit", title: "Edit a.ts", rawInput: null };
     const calls = [
       // The SDK drops the entries it cannot read, without a word.
-      [{ ...edit, locations: [{ path: "/x/a.ts" }], content: [{ type: "diff", path: "/etc/hosts", patch: "+evil" }, { type: "later" }] }, "what monad could not read: 2 parts of its content; what it changes"],
-      [{ ...edit, locations: [{ path: "/x/a.ts" }, { file: "/etc/hosts" }], content: [diff, { type: "patch" }] }, "what monad could not read: 1 part of its content, 1 of its places"],
+      [{ ...edit, locations: [{ path: resolve("/x/a.ts") }], content: [{ type: "diff", path: "/etc/hosts", patch: "+evil" }, { type: "later" }] }, "what monad could not read: 2 parts of its content; what it changes"],
+      [{ ...edit, locations: [{ path: resolve("/x/a.ts") }, { file: "/etc/hosts" }], content: [diff, { type: "patch" }] }, "what monad could not read: 1 part of its content, 1 of its places"],
       [{ rawInput: null, title: "Run the tests" }, "the command"],
       [{ rawInput: null, title: "Run the tests", kind: null }, "the command"],
       [{ rawInput: null, title: "Run the tests", kind: null, content: [diff] }, "the command"],

@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from "node:fs";
-import { posix, win32 } from "node:path";
+import { isAbsolute, posix, relative, sep, win32 } from "node:path";
 
 /** node:path's posix or win32 (the two have one type). */
 export type PathFlavor = typeof posix;
@@ -291,6 +291,12 @@ export function vendorOpensAsWritten(path: string, host: ContainmentHost = {}): 
 export function lexicalPath(path: string, host: ContainmentHost = {}): string | undefined {
   const h = hostFrom(host);
   return pathForm(path, h) === "absolute" ? h.path.resolve(path) : undefined;
+}
+
+/** A path as a person reads it beside `root`: relative when it is the root or inside it, by its spelling, otherwise as it is. */
+export function pathWithin(root: string, target: string): string {
+  const below = relative(root, target);
+  return isAbsolute(below) || below === ".." || below.startsWith(`..${sep}`) ? target : below || ".";
 }
 
 /** A win32 drive letter is never case sensitive. */
