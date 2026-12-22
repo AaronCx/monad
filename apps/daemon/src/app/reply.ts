@@ -16,9 +16,11 @@ import {
 } from "@aaroncx/protocol";
 import {
   announcesBody,
+  type BodyReading,
   errorBody,
   type MadeAnswer,
   PROVEN_BODY_TIMEOUT_MS,
+  readBody,
   refuseAndClose,
   refuseAndDrain,
   sendError,
@@ -52,6 +54,7 @@ export interface Proven {
 export class Reply {
   /** When the time for the body is over. A Reply is made as the proof fits, and the time counts from there. */
   private readonly bodyUntil: number;
+  private readonly reading: BodyReading = { size: 0, stop: () => {} };
 
   constructor(
     private readonly req: IncomingMessage,
@@ -59,6 +62,25 @@ export class Reply {
     private readonly proven?: Proven,
   ) {
     this.bodyUntil = performance.now() + (proven?.bodyTimeoutMs ?? PROVEN_BODY_TIMEOUT_MS);
+  }
+
+  /**
+   * The body of a request whose proof fits, as it was sent. Undefined when the request was answered meanwhile, which only
+   * a refusal does: the reading ends there, and what came is forgotten. Throws a BodyError like readBody of http.ts.
+   */
+  async readBody(): Promise<Buffer | undefined> {
+    if (!this.proven) {
+      throw new Error("a Reply reads only the body of a request whose proof fits");
+    }
+    let body: Buffer | undefined;
+    try {
+      body = await readBody(this.req, this.proven.bodyLimit, this.bodyTimeLeft, this.reading);
+    } catch (error) {
+      if (!this.answered) {
+        throw error;
+      }
+    }
+    return this.answered ? undefined : body;
   }
 
   /** Throws for a sealed one that is larger than the phone reads, and nothing went out then. */
@@ -101,10 +123,12 @@ export class Reply {
       sendMade(res, answer);
       return;
     }
+    // The answer goes out in this same step, so whoever waits for the body finds the request answered.
+    this.reading.stop();
     const over = proven.door.startDrain(proven.fields.deviceId);
     if (over) {
-      const timeoutMs = Math.max(0, this.bodyUntil - performance.now());
-      refuseAndDrain(req, res, answer, { limit: proven.bodyLimit, timeoutMs }, over);
+      const limit = proven.bodyLimit - this.reading.size;
+      refuseAndDrain(req, res, answer, { limit, timeoutMs: this.bodyTimeLeft }, over);
     } else {
       sendMadeAndClose(req, res, answer);
     }
@@ -138,6 +162,10 @@ export class Reply {
     // Bun reports a phone that left before its answer on the socket only. A kept one carries many requests, so the
     // listener goes with this one.
     socket?.once("close", run);
+  }
+
+  private get bodyTimeLeft(): number {
+    return Math.max(0, this.bodyUntil - performance.now());
   }
 
   private get answered(): boolean {

@@ -239,6 +239,12 @@ export function announcesBody(req: IncomingMessage): boolean {
   return req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? "0") !== 0;
 }
 
+/** How far the reading of a body got, and how to end it as if its sender had gone: for who refuses it in its middle. */
+export interface BodyReading {
+  size: number;
+  stop: () => void;
+}
+
 export class BodyError extends Error {
   constructor(readonly code: "body_too_large" | "request_timeout" | "aborted") {
     super(code);
@@ -250,7 +256,12 @@ export class BodyError extends Error {
  * limit is refused before a byte is read. Bun's node:http does not time out a request on its own (measured on
  * 1.3.10: headersTimeout and requestTimeout are not applied), so a slow body is ended here.
  */
-export function readBody(req: IncomingMessage, limit: number, timeoutMs: number): Promise<Buffer> {
+export function readBody(
+  req: IncomingMessage,
+  limit: number,
+  timeoutMs: number,
+  reading: BodyReading = { size: 0, stop: () => {} },
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers["content-length"]);
     if (Number.isFinite(declared) && declared > limit) {
@@ -258,7 +269,6 @@ export function readBody(req: IncomingMessage, limit: number, timeoutMs: number)
       return;
     }
     const chunks: Buffer[] = [];
-    let size = 0;
     let done = false;
     const finish = (error?: BodyError): void => {
       if (done) {
@@ -269,14 +279,17 @@ export function readBody(req: IncomingMessage, limit: number, timeoutMs: number)
       req.off("data", onData);
       req.socket?.off("close", onClose);
       if (error) {
+        // The request, whose listeners hold them, can live on while the rest of its body is thrown away.
+        chunks.length = 0;
         reject(error);
       } else {
         resolve(Buffer.concat(chunks));
       }
     };
+    reading.stop = () => finish(new BodyError("aborted"));
     const onData = (chunk: Buffer): void => {
-      size += chunk.length;
-      if (size > limit) {
+      reading.size += chunk.length;
+      if (reading.size > limit) {
         finish(new BodyError("body_too_large"));
         return;
       }
