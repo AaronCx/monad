@@ -85,6 +85,15 @@ export const APP_ERROR_CODES = [
   "mixed_unavailable",
   "mixed_provider_failed",
   "mixed_preview_limit",
+  // Proof on both sides; their statuses and sentences are PROOF_ERRORS.
+  "door_changed",
+  "clock_differs",
+  "request_repeated",
+  "too_many_requests",
+  "device_revoked",
+  "seal_refused",
+  "pairing_expired",
+  "pairing_failed",
   "internal",
 ] as const;
 export const AppErrorCodeSchema = z.enum(APP_ERROR_CODES);

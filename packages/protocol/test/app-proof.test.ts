@@ -937,9 +937,8 @@ describe("JSON", () => {
     }
   });
 
-  test("the new refusals are new, and card_changed is there already", () => {
-    const known: readonly string[] = APP_ERROR_CODES;
-    expect(Object.keys(PROOF_ERRORS).filter((code) => known.includes(code))).toEqual([]);
-    expect(known).toContain("card_changed");
+  test("the refusals of the proof are app errors, and so is card_changed", () => {
+    expect(APP_ERROR_CODES).toEqual(expect.arrayContaining([...Object.keys(PROOF_ERRORS), "card_changed"]));
+    expect(new Set(APP_ERROR_CODES).size).toBe(APP_ERROR_CODES.length);
   });
 });

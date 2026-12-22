@@ -5,9 +5,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
-import { NONCE_HEADER, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
+import { NONCE_HEADER, PROOF_ERRORS, type ProofErrorCode, QUESTION_NONCE_TTL_MS, QUESTION_NONCES_PER_DEVICE, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import { DeviceConnections } from "../src/app/connections.ts";
 import { screenAppRequest } from "../src/app/guard.ts";
+import { errorBody } from "../src/app/http.ts";
 import { DeviceLimiter, FailureLimiter } from "../src/app/limiter.ts";
 import { NonceBook } from "../src/app/nonces.ts";
 import { type AppRoute, matchRoute, readQuery } from "../src/app/routes.ts";
@@ -70,6 +71,15 @@ describe("the app listener's filters", () => {
       ok: false,
       code: "funnel_refused",
     });
+  });
+});
+
+describe("an app error", () => {
+  test("of the proof has the status and the sentence that the phone's side has too", () => {
+    for (const code of Object.keys(PROOF_ERRORS) as ProofErrorCode[]) {
+      const { status, message } = PROOF_ERRORS[code];
+      expect(errorBody(code)).toEqual({ status, body: { error: { code, message } } });
+    }
   });
 });
 

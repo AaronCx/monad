@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AppError, AppErrorCode } from "@aaroncx/protocol";
+import { type AppError, type AppErrorCode, PROOF_ERRORS } from "@aaroncx/protocol";
 
 /**
  * What every answer of the app listener carries: nothing is cached, nothing is sniffed, and there is no CORS
@@ -47,6 +47,7 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   mixed_unavailable: { status: 503, message: "The mixed destination is unavailable." },
   mixed_provider_failed: { status: 502, message: "The mixed destination failed." },
   mixed_preview_limit: { status: 429, message: "Too many mixed turns or previews are open. Wait before trying again." },
+  ...PROOF_ERRORS,
   internal: { status: 500, message: "Something went wrong on the computer." },
 };
 

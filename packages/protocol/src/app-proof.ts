@@ -69,8 +69,8 @@ export const REQUEST_NUMBERS_MAX = 4_096;
 export const STREAM_PROOF_EVENT = "proof";
 
 /**
- * What the proof adds to APP_ERROR_CODES once monadd speaks it: each is signed, and says that the request did not run by
- * then. Only device_revoked can also come when it did: to a request that was running as its device was revoked.
+ * The codes of APP_ERROR_CODES that came with the proof: each is signed, and says that the request did not run by then.
+ * Only device_revoked can also come when it did: to a request that was running as its device was revoked.
  */
 export const PROOF_ERRORS = {
   door_changed: { status: 409, message: "This computer opened its door again. Sign the request again." },
