@@ -1,7 +1,7 @@
 import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { publicKeyOf, sha256Hex } from "@aaroncx/protocol";
+import { P256PublicKeySchema, publicKeyOf, sha256Hex } from "@aaroncx/protocol";
 import { z } from "zod";
 import { checkOwnFile, createOwnFile } from "./own-file.ts";
 import { monadStateDir } from "./paths.ts";
@@ -31,7 +31,7 @@ const AppKeysFileSchema = z.strictObject({ sign: z.string(), agree: z.string() }
 
 /**
  * The two keys, or undefined when there is no file. Throws when it is a link, when another user owns it or can read or
- * write it, and when the two keys are not in it. No error quotes the content.
+ * write it, and when it does not hold two P-256 keys that differ. No error quotes the content.
  */
 export function readAppKeys(path = appKeysPath(), fstat: typeof fstatSync = fstatSync): AppKeys | undefined {
   const entry = lstatSync(path, { throwIfNoEntry: false });
@@ -59,8 +59,12 @@ function parseAppKeys(text: string, path: string): AppKeys {
     const { sign, agree } = AppKeysFileSchema.parse(JSON.parse(text));
     const signPrivateKey = createPrivateKey(sign);
     const agreePrivateKey = createPrivateKey(agree);
-    const signKey = publicKeyOf(signPrivateKey);
-    const agreeKey = publicKeyOf(agreePrivateKey);
+    // createPrivateKey takes a key of any kind.
+    const signKey = P256PublicKeySchema.parse(publicKeyOf(signPrivateKey));
+    const agreeKey = P256PublicKeySchema.parse(publicKeyOf(agreePrivateKey));
+    if (signKey === agreeKey) {
+      throw new Error("a key that signs never seals");
+    }
     return { signPrivateKey, agreePrivateKey, signKey, agreeKey, fingerprint: sha256Hex(`${signKey}\n${agreeKey}`) };
   } catch {
     // Whatever was thrown can quote a key.

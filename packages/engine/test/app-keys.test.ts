@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,6 +119,10 @@ describe("app-keys.json", () => {
     // One character of the private key's own number: it no longer belongs to the public key beside it.
     const changed = sign.replace(/(\n.{60})(.)/, (_, head: string, last: string) => head + (last === "A" ? "B" : "A"));
     expect(changed).not.toBe(sign);
+    // Private keys that work, but not here: a phone takes P-256 only, and a key that signs never seals.
+    const pem = { format: "pem", type: "pkcs8" } as const;
+    const p384 = generateKeyPairSync("ec", { namedCurve: "secp384r1" }).privateKey.export(pem);
+    const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export(pem);
     for (const text of [
       "",
       JSON.stringify({ sign, agree }).slice(0, -20),
@@ -125,6 +130,10 @@ describe("app-keys.json", () => {
       JSON.stringify({ sign: "secret-looking-value", agree }),
       JSON.stringify({ sign: changed, agree }),
       JSON.stringify({ sign, agree, extra: 1 }),
+      JSON.stringify({ sign, agree: sign }),
+      JSON.stringify({ sign: p384, agree }),
+      JSON.stringify({ sign, agree: p384 }),
+      JSON.stringify({ sign: rsa, agree }),
     ]) {
       writeFileSync(path, text);
       expectRefused(path, `${path} does not hold this computer's two keys; put it back, or delete it and pair every phone again`);
