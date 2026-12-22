@@ -232,7 +232,7 @@ a program's, never silently ends a pairing in progress; `DELETE` ends it. A pair
 `busy_timeout`), with its own tables `app_devices` and `app_audit`, so the session store's file is not touched.
 
 **Changes with "Proof on both sides":** no token and no hash; a device has two public keys, which stay after a
-revocation; and the address in `app.json` has a narrower form.
+revocation, and the id of its pairing; and the address in `app.json` has a narrower form.
 
 - Only the token's SHA-256 is stored: the token holds 32 random bytes, so a hash needs no key derivation.
   The hashes are compared with `timingSafeStringEqual`. A revocation also blanks the hash.
@@ -1016,8 +1016,8 @@ with the key and IV of the first answer, and he could read the beginning of that
 1. The filters, as today. Refused: unsigned.
 2. The seven headers, `Monad-Nonce` and `Monad-Signature`, and the target: their forms. Refused: 401 `unauthorized`,
    unsigned. `POST /app/v1/pair` leaves this list here, whatever id it names ("Pairing").
-3. Whose request it is: a device that is paired, one that was revoked, or the pairing. Nobody's: 401 `unauthorized`,
-   unsigned.
+3. Whose request it is: a device that is paired, one that was revoked, or the pairing, whose id stands for its device
+   once that is made ("The end of a pairing"). Nobody's: 401 `unauthorized`, unsigned.
 4. The proof, which covers headers alone. It does not fit: 401 `unauthorized`, unsigned. The failure limit counts the
    401 of 2, 3 and 4, as it counts a wrong token today, and answers 429 `too_many_failures`, unsigned, when there were
    too many. A request whose proof fits never asks that limit. Up to here monadd has read nothing of the body. A
@@ -1048,8 +1048,9 @@ a route or a session that does not exist included, so an older monadd without a 
     `request_timeout`, 400 `invalid_request` for a GET that has one, and 401 `unauthorized` for another hash, all
     unsigned: anybody can put a body of his own behind headers that are right, so none of these says anything about the
     phone's request. The phone keeps to the limits itself. Once the body is there, up to 30 seconds went by, so monadd
-    looks at 5, 6 and 9 again and refuses as there, signed, before anything runs. (When the door closes the connection
-    goes with it, so 5 is only there to be sure.)
+    looks at 5, 6 and 9 again and refuses as there, signed, before anything runs. A pairing that is no longer kept by
+    then is 410 `pairing_failed`. (5 and 9 are only there to be sure: when the door closes the connection goes with it,
+    and neither the request's login nor the device's changes.)
 11. A body that does not open: 400 `seal_refused`.
 12. The route, the query, the approval key's signature where the route wants one, and the handler, all as today. A
     pairing's id may ask `POST /app/v1/pair/token` and nothing else, a device's id everything but that. The other way
@@ -1059,8 +1060,9 @@ a route or a session that does not exist included, so an older monadd without a 
 **The rest of a body that is refused.** A refusal in 5 to 9 does not wait for the body. monadd sends it, reads what
 still comes and throws it away, up to the limit and the 30 seconds of step 10, and only then closes the connection.
 `URLSession` loses the answer when the connection is cut while it still sends: with 2 MiB, 10 of 30 answers arrived, and
-30 of 30 when the rest was read (measured by the phone's side). In 1 to 4, and for the unsigned refusals of step 10, the
-connection is cut with the answer, as today.
+30 of 30 when the rest was read (measured by the phone's side). It does so for at most four connections of one device or
+pairing at a time, because somebody who kept one request can send it on as many as he likes. A fifth is cut with its
+answer. So it is in 1 to 4, and for the unsigned refusals of step 10, as today.
 
 **A request in flight.** When its device is revoked before it was answered, it is answered with `device_revoked`, and
 what it asked for may have been done by then. Only the phone's own `DELETE /app/v1/device` gets the answer of its route.
@@ -1084,8 +1086,10 @@ and `Monad-Proof`, the sign key's signature over this text of seven lines:
 | 6 | the status in three digits, 200 to 299 or 400 to 599. monadd never redirects |
 | 7 | the SHA-256 of the body as it is sent, so of the sealed bytes; for a 204 and an empty body, that of nothing |
 
-Line 2 is there because another paired phone could send the same number and pass its own answer on. The door puts no
-`Content-Encoding` on anything, and keeps `Cache-Control: no-store`.
+Line 2 is there because another paired phone could send the same number and pass its own answer on. While a phone pairs,
+line 2 is the pairing's id, the same for everybody who has the code, and only the seal says whose answer it is. So every
+signed answer of the two pairing routes has a body. The door puts no `Content-Encoding` on anything, and keeps
+`Cache-Control: no-store`.
 
 **Sizes.** An answer is made whole before it is signed, and the phone reads it whole before it can check anything. So
 one number holds for both sides: an answer's body, and the text of one event of a stream, have at most 32 MiB
@@ -1172,10 +1176,12 @@ nothing else. The phone corrects no clock, from no header.
 
 **In a stream** that began well, the phone ends it at the first event that does not open, uses nothing of that event,
 and opens a new stream from the last number that it has. What opened before stays. It does the same when it has waited
-for 45 seconds; a sign of life comes every 15. They count from the sending of the request, so they hold for the first
-event too, and then from the last event that opened. While a piece has begun they count from its last byte, because a
-large one takes longer than that on a slow line, and one piece may take 5 minutes at most. That a stream ends says
-nothing.
+for 45 seconds; a sign of life comes every 15. They count from the sending of the request until the whole first event is
+there, and then from the last event that opened. While a later piece has begun they count from its last byte, because a
+large one takes longer than that on a slow line, and one piece may take 5 minutes at most. The largest needs 1.2 Mbit/s
+for that. On a slower line it would come again with every new stream and never arrive, so after a piece that ran into
+the 5 minutes the phone first reads that log in pages, from the end back to the last number that it has, and then opens
+the stream after the newest event of these. A page has no such limit. That a stream ends says nothing.
 
 **The refusals that are new**, all signed, each about this request, which had not run when monadd answered; only
 `device_revoked` can come after it did. The sentences are in `PROOF_ERRORS`. All codes of today stay. The phone goes by
@@ -1215,8 +1221,10 @@ that is there by the time of the yes.
   is. `URLComponents` leaves `:`, `/`, `?`, `+` and more in a query unescaped.
 - **`URLSession` unpacks a compressed answer** and leaves `Content-Encoding` in the headers, so the phone can refuse it.
   A header that came twice reads as one with a comma in it, which fails its form.
-- **Text is compared as UTF-8 bytes.** Swift's `==` on strings takes two spellings of one letter for the same. A
-  `UUID().uuidString` is in capitals and has to be made lower case.
+- **Text is compared as UTF-8 bytes.** Swift's `==` on strings takes two spellings of one letter for the same, and
+  `String(data:encoding:)` and `String(bytes:encoding:)` drop a byte order mark at the beginning (measured), so three
+  bytes more in front of a piece of a stream go unseen. `String(validating:as:)` keeps it. A `UUID().uuidString` is in
+  capitals and has to be made lower case.
 - **A repeat keeps the body's bytes** and does not encode the JSON again: another order of its fields is another hash,
   and the approval key's signature no longer fits.
 - **While the request key cannot sign**, because the phone is locked, there is no request, no repeat and no new stream.
@@ -1236,7 +1244,11 @@ that is there by the time of the yes.
    approval key too, makes the device. The answer is `paired`.
 
 The phone keeps the keys, `reveal` and `random` for as long as it uses this code, also when the same code is scanned
-again after an error. The same code is the same link, to the byte. An app that lost them needs a new code.
+again after an error. The same code is the same link, to the byte. It stores `random` with the others before `reveal`
+goes out for the first time. An app that was ended and does not find all of them, `random` too, throws away what is left
+and needs a new code. It never asks `pair` for `random` again: monadd would give it the same one, but whoever changed
+the link has seen `reveal` by then and gives it one that he looked for, with which his digits fit (tried: 20 of 20
+times, about a million tries each).
 
 **The link** has one spelling, in this order, nothing percent-encoded, nothing before or behind it (the app trims what a
 person pastes):
@@ -1258,9 +1270,9 @@ request key, and has sealed in it:
 ```
 
 `name` is sent as the person wrote it; monadd cleans it or refuses it ("Pairing", step 2, and `names` in the vectors).
-`keyKind` is about the approval key. It says nothing of the request key, on purpose: monadd can check neither, and
-nothing depends on where the request key is. `commit` is the SHA-256 of these bytes, `reveal` as its 32 bytes and not as
-text:
+`keyKind` is about the approval key: `secure-enclave`, or `software`, which is taken in test mode only and is otherwise
+403 `software_key_refused`. It says nothing of the request key, on purpose: monadd can check neither, and nothing
+depends on where the request key is. `commit` is the SHA-256 of these bytes, `reveal` as its 32 bytes and not as text:
 
 ```
 "monad-pair-commit-v1" 00 reveal(32)
@@ -1274,7 +1286,8 @@ up to 64 KiB before it can check anything:
    and 401 as there), and counted by the failure limit as today. It is the same answer when no pairing is open at all,
    or when the id is a device's. A wrong secret counts against the pairing as today, but only one in a seal that opened:
    `Monad-Device` shows the pairing's id to whoever passes things on, and five bodies of rubbish would otherwise end the
-   pairing.
+   pairing. And only until a phone has taken the pairing: every older code shows the agree key too, and from then on the
+   right secret gets nobody else in.
 2. **From the right secret on the phone counts as known, and every answer is signed and sealed, except in step 3.** The
    body has the shape above and nothing more, its `pairingId` is the one of the header, and its two keys and the
    machine's two are four different ones: otherwise 400 `invalid_request`.
@@ -1290,10 +1303,14 @@ up to 64 KiB before it can check anything:
 7. 409 `pairing_used` when the keys and the `commit` that took the pairing come with another login, after the number as
    in step 9 above. Otherwise the pairing is this phone's. monadd makes `random` once, as the pairing is taken, and
    answers `{"status":"requested","random":"..."}`. The same phone may ask again, with a new number, and gets the same
-   `random`.
+   `random`. The name of the first request stays.
 
 The phone takes `random` from the first `requested` that it accepts, and never another one. From then on it asks
 `pair/token` only.
+
+`confirmed` or `paired` before the phone has shown the digits of this code cannot be right, because nobody can have
+typed them. The phone does not take it, ends this code and says so. Before it shows them it stores, with the rest, that
+it did, so that an app that was ended in between goes on.
 
 **The digits** are the first 8 hex digits of the SHA-256 of these bytes, as a number, modulo 1,000,000, padded with
 zeros to six:
@@ -1323,12 +1340,13 @@ request key for the door that the first answer named. It goes through the list o
 in the device's place. The approval key signs it too, or it does not (`-` and `-` in the lines of its two headers). In
 step 12 monadd then does this, in this order:
 
-1. The body has that shape and nothing more, its `pairingId` is the one of the header, and `reveal` is the one that
-   `commit` was made of: otherwise 400 `invalid_request`, and nothing changes.
+1. The body has that shape and nothing more, its `pairingId` is the one of the header, and until the device exists
+   `reveal` is the one that `commit` was made of: otherwise 400 `invalid_request`, and nothing changes.
 2. The device exists already: `{"status":"paired","deviceId":"..."}`, with the approval's headers or without, and as
    often as it is asked. So a lost answer costs nothing.
-3. With the approval's headers: the signature and its nonce, as today and with the pairing's id as subject. Refused: 401
-   `signature_invalid` or `nonce_refused`. Otherwise the device is made, and the answer is the one of 2.
+3. With the approval's headers: the signature and its nonce, as today and with the pairing's id as subject, and the
+   digits were typed. Refused: 401 `signature_invalid` or `nonce_refused`, the latter also for any nonce before the
+   digits. Otherwise the device is made, and the answer is the one of 2.
 4. Without them, `{"status":"waiting"}` until the digits were typed, and then `{"status":"confirmed","nonce":"..."}`
    with a fresh nonce each time.
 
@@ -1345,13 +1363,21 @@ device's id.
 **The end of a pairing.** An open pairing ends with its door, also when monadd starts again, so a pairing request that
 somebody kept is worth nothing at the next one. The new door does not know the pairing and refuses the phone unsigned.
 So while it pairs, an unsigned 403 to `pair` and an unsigned 401 to `pair/token` mean to the phone: this code does not
-work, make a new one. Every other unsigned answer goes by the table above. A filter refuses `pair` with an unsigned 403
-as well, a phone without a Tailscale login for instance, and without a signature nobody can tell the two apart, so the
-app's sentence has room for both.
+work, make a new one. An unsigned 429 means the same: it takes the place of these two when too many requests failed,
+from anybody, and a code that works never gets it. Every other unsigned answer goes by the table above. A filter refuses
+`pair` with an unsigned 403 as well, a phone without a Tailscale login for instance, and without a signature nobody can
+tell the two apart, so the app's sentence has room for both.
 
-A pairing is kept for one more minute after its five, or after it failed or was cancelled, and the door with it, unless
-the next one is opened before that. In that minute the phone gets its signed `pairing_expired` or `pairing_failed`, and
-still `paired` if its device was made. When that device is revoked, the pairing is gone at once.
+A pairing without a device is kept for one more minute after its five, or after it failed or was cancelled, and the door
+with it, unless the next one is opened before that. In that minute the phone gets its signed `pairing_expired` or
+`pairing_failed`.
+
+**A device's row keeps the id of its pairing.** The answer to the request that makes the device can be lost, and then
+monadd starts again, or the time runs out, or the person, whose computer says that it is paired, opens the next pairing.
+An unsigned 401 would send the phone to a new code and leave a device that nobody uses. So as long as the device is
+paired and the door is open, that id stands for it at `pair/token` and nowhere else: the request key, the login and the
+numbers are the device's, and the answer is `paired`, after a `door_changed` where the door is another one. When the
+device is revoked, the id is nobody's.
 
 **The code still fits.** Measured with `apps/cli/src/qr.ts` and `qr-terminal.ts` for a host of 60 characters:
 
@@ -1388,9 +1414,11 @@ shown anything, so the link has the keys.
   can hold a request back for as long as its time fits, which is a minute when the clocks agree and two at most, and one
   with a body for 30 seconds more, by sending that slowly; then it runs after the phone gave up on it. He cannot read,
   change or add anything, use a request twice, or leave one event out of a stream that goes on.
-- **Who kept a request can make monadd read.** Its headers fit for as long as monadd knows the phone's keys, also those
-  of a phone that was revoked. So behind each refusal monadd reads up to 2 MiB, for 30 seconds at most, and throws them
-  away. That costs a connection and no memory.
+- **Who kept a request can make monadd work.** Its headers fit for as long as monadd knows the phone's keys, also those
+  of a phone that was revoked. So behind a refusal monadd reads up to 2 MiB, for 30 seconds at most, and throws them
+  away, on four connections of that phone at a time. That costs no memory, and while he holds all four, a refusal can
+  get lost for the phone itself. Each refusal is also computed, about 0.1 ms on the development Mac (measured,
+  without HTTP), and no limit counts those: a program that sends thousands a second keeps monadd's thread busy.
 - **A program that waits on all addresses.** While the door is open on 127.0.0.1 nobody else can listen there, but one
   that listens on `0.0.0.0` or `::` with the same port is allowed to, before or after monadd, and monadd does not see it
   (measured with Bun 1.3.10 and 1.3.14 on macOS). It gets nothing while the door is open and every connection from the
@@ -1426,9 +1454,10 @@ shown anything, so the link has the keys.
   body whose proof fits, and that every refusal cuts the connection; `content-type`.
 - **The routes:** `GET /app/v1/search`; that the two pairing routes are 404 while no pairing is live; what `pair` and
   `pair/token` answer, and that `pair/token` always needs the approval key.
-- **Pairing:** the link, the body and the answer of `pair`, the digits, the token with its repeat.
-- **Tokens and devices:** the token's hash. A device's row has two public keys instead, the state directory has the
-  machine's two keys, and the address in `app.json` has the narrower form.
+- **Pairing:** the link, the body and the answer of `pair`, the digits, the token with its repeat; that a wrong secret
+  counts when a phone has taken the pairing; that its routes end with its five minutes.
+- **Tokens and devices:** the token's hash. A device's row has two public keys and its pairing's id instead, the state
+  directory has the machine's two keys, and the address in `app.json` has the narrower form.
 - **Signed requests:** that a nonce that is gone is `signature_invalid` on some routes.
 - **Failures, revocation, streams:** that a request in flight gets 401 `unauthorized` at a revocation, and any answer
   when the door closes.
@@ -1447,20 +1476,23 @@ test holds these rules today:
 - Before the proof fits, no byte of the body is read but at `pair`, and the connection is cut with the refusal. A body
   with another hash is refused unsigned. A body whose proof fits has 30 seconds, that of `pair` 10.
 - A phone that still sends 2 MiB gets every refusal of steps 5 to 9 whole. monadd stops reading at the limit and at 30
-  seconds, and holds nothing of what it reads.
-- A device that is revoked while the body of its request still comes gets `device_revoked`, and nothing runs.
+  seconds, and holds nothing of what it reads. One kept request on a hundred connections leaves four that it reads on.
+- A device that is revoked while the body of its request still comes gets `device_revoked`, and nothing runs; a pairing
+  that was cancelled then, with the next one open, gets `pairing_failed`.
 - A device that was revoked, and one with another login, that know an older door get `door_changed` first and then the
   refusal. A request that was refused for its login does not run afterwards with the right one.
 - A pairing's id gets nothing but `pair/token`, a device's id there the signed 404, and at `pair` the unsigned 403 of an
   id that nobody knows.
-- At a pairing, a body whose seal does not open is not counted as a wrong secret; a changed proof is refused unsigned,
-  and the right request still runs once; 5,000 requests with other keys do not keep the phone's own from being answered.
+- At a pairing, a body whose seal does not open is not counted as a wrong secret, nor is one that opens once a phone has
+  taken the pairing; a changed proof is refused unsigned, and the right request still runs once; 5,000 requests with
+  other keys do not keep the phone's own from being answered.
 - `random` is the same in every `requested` of a pairing. The same keys with another `commit` get `pairing_used`, and
   another `reveal` gets `invalid_request`; neither changes anything.
 - Without the approval key's signature `pair/token` never makes a device, also not after the digits; with one over a
-  nonce that monadd did not give, neither. `confirmed` has a fresh nonce each time, the ninth pushes out the first, and
-  none works after 60 seconds. `paired` comes as often as it is asked, for one minute after the five too, and never
-  after the device was revoked.
+  nonce that monadd did not give, or before the digits over one that it did, neither. `confirmed` has a fresh nonce each
+  time, the ninth pushes out the first, and none works after 60 seconds. `paired` comes as often as it is asked, and
+  never after the device was revoked. When the first one is lost, it still comes after each of these: monadd started
+  again, the five minutes and the one more are over, the next pairing is open. The phone is then paired once.
 - Digits typed before `reveal` has come get `phone_not_ready`, and three tries are left. Somebody in between with keys
   of his own ends with other digits on the two sides.
 - A revocation answers a request in flight with `device_revoked`, that of the last device too, before the door closes;
@@ -1471,7 +1503,10 @@ test holds these rules today:
 - monadd in test mode takes `https://monad-test.example:7443` in `app.json`, and a request on the loopback port that is
   signed for it. One that is signed for the loopback address is refused.
 - On the phone: a `clock_differs` more than 30 seconds after the signature is not told as a wrong clock; an event that
-  takes two minutes to come does not end a stream, and one that is still coming after 5 minutes does.
+  takes two minutes to come does not end a stream, and one that is still coming after 5 minutes does; a log with an
+  event of 30 MiB is read whole at 1 Mbit/s.
+- On the phone while it pairs: ended at every step, it goes on or needs a new code, and never takes a second `random`
+  after `reveal` went out; `confirmed` and `paired` before it showed the digits end the code.
 
 The phone of these tests runs in a process of its own, or sends with `fetch`. In one check of this section a `node:http`
 server and a `node:http` client in the same Bun process now and then mixed up the names of headers, in 2 to 4 of 1,800
