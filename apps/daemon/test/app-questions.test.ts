@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -681,6 +681,23 @@ describe("what does not count as an answer", () => {
       expect(refusal(await answer(phone, again, "yes"))).toEqual([500, "internal"]);
     }
     expect(resolved()).toEqual([]);
+  });
+
+  test.each(["audit", "touch"] as const)("the same request again gets the failure it got, whatever was in it, when monad could not write (%s)", async (part) => {
+    const { door, backend, phone, resolved, audit } = await setup();
+    void backend.ask("make");
+    for (const [choice, more] of [["no", { note: "" }], ["always", {}], ["yes", {}]] as const) {
+      const question = (await questions(phone))[0] as Question;
+      // The audit's row, or before it the device's "last seen", in a database that takes neither.
+      const broken = spyOn(door.devices, part).mockImplementation(() => {
+        throw new Error("disk full");
+      });
+      expect(refusal(await answer(phone, question, choice, more))).toEqual([500, "internal"]);
+      broken.mockRestore();
+      expect(refusal(await answer(phone, question, choice, more))).toEqual([500, "internal"]);
+    }
+    expect([resolved(), audit()]).toEqual([[], []]);
+    expect((await answer(phone, (await questions(phone))[0] as Question, "yes")).json).toEqual({ accepted: true, by: "this" });
   });
 
   test("one that is refused before it is read is in the audit too, so many a minute", async () => {

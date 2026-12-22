@@ -3,7 +3,7 @@ import { cutProtocolSwitches, type DeviceRecord, singleHeader } from "@aaroncx/e
 import { type AppConfig, type AppErrorCode, NONCE_HEADER, SIGNATURE_HEADER } from "@aaroncx/protocol";
 import type { DeviceConnections } from "./connections.ts";
 import { screenAppRequest } from "./guard.ts";
-import { announcesBody, BodyError, readBody, refuseAndClose, sendError, sendJson } from "./http.ts";
+import { announcesBody, BodyError, errorBody, readBody, refuseAndClose, sendError, sendJson } from "./http.ts";
 import { FAILURE_LIMIT, FAILURE_WINDOW_MS, type FailureLimiter } from "./limiter.ts";
 import type { KeptReply } from "./nonces.ts";
 import { type AppRoute, type AppServices, matchRoute, readQuery } from "./routes.ts";
@@ -220,25 +220,37 @@ export function createAppServer(options: AppServerOptions): AppServer {
         sendJson(res, verdict.again.status, verdict.again.body);
         return;
       }
-      keepReply = verdict.keep;
+      let kept = false;
+      keepReply = (reply) => {
+        if (!kept) {
+          kept = true;
+          verdict.keep(reply);
+        }
+      };
     }
-    if (device) {
-      services.devices.touch(device.id);
+    try {
+      if (device) {
+        services.devices.touch(device.id);
+      }
+      await route.handle({
+        req,
+        res,
+        body,
+        login: screened.login,
+        device,
+        machineId,
+        services,
+        params: matched?.params ?? {},
+        query: parsedQuery.data ?? {},
+        signed: signatureDue || keepReply !== undefined,
+        keepReply,
+        refuseAuth: (code) => refuseAuth(refuse, code),
+      });
+    } catch (error) {
+      // Its number is spent, so the same request again must find this answer, whatever failed since.
+      keepReply?.(errorBody("internal"));
+      throw error;
     }
-    await route.handle({
-      req,
-      res,
-      body,
-      login: screened.login,
-      device,
-      machineId,
-      services,
-      params: matched?.params ?? {},
-      query: parsedQuery.data ?? {},
-      signed: signatureDue || keepReply !== undefined,
-      keepReply,
-      refuseAuth: (code) => refuseAuth(refuse, code),
-    });
   }
 
   const server = createServer((req, res) => {

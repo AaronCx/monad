@@ -36,7 +36,7 @@ import type { KeptReply, NonceBook } from "./nonces.ts";
 import type { PairingBook } from "./pairing.ts";
 import type { AppQuestions } from "./questions.ts";
 import type { AppSessions } from "./sessions.ts";
-import type { AppWriting, Outcome } from "./writing.ts";
+import { type AppWriting, no, type Outcome } from "./writing.ts";
 
 /**
  * Who may call a route, and whether the dispatcher checks a signature before the handler runs:
@@ -103,7 +103,7 @@ export interface RouteContext {
   query: unknown;
   /** Whether the dispatcher verified a signature of this request (a route of a signed kind, or one whose signature was due). */
   signed: boolean;
-  /** For "device+signature-on-question": keeps what this request is answered, for the same one again. */
+  /** For "device+signature-on-question": keeps what this request is answered, for the same one again. The first counts. */
   keepReply?: (reply: KeptReply) => void;
   /** Refuses as a failed authentication: counted, and 429 once there were too many. */
   refuseAuth(code: AppErrorCode): void;
@@ -542,25 +542,15 @@ export const APP_ROUTES: readonly AppRoute[] = [
     handle(ctx) {
       const { questions } = ctx.services;
       const [from, id, key] = [device(ctx), param(ctx, "id"), param(ctx, "key")];
-      // Whatever it is answered is kept with its number, for the same request again: a refusal and a failure too.
-      const reply = (made: KeptReply) => {
-        ctx.keepReply?.(made);
-        sendJson(ctx.res, made.status, made.body);
-      };
       const body = readJson(ctx, AnswerSchema);
       if (!body) {
         questions.refused(from, id, key, "invalid_request");
-        reply(errorBody("invalid_request"));
-        return;
       }
-      let outcome: Outcome<AnswerReceipt>;
-      try {
-        outcome = questions.answer(from, id, key, body);
-      } catch (error) {
-        reply(errorBody("internal"));
-        throw error;
-      }
-      reply(outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code));
+      const outcome = body ? questions.answer(from, id, key, body) : no<AnswerReceipt>("invalid_request");
+      // Kept with its number for the same request again, a refusal too; the dispatcher keeps a failure.
+      const reply: KeptReply = outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code);
+      ctx.keepReply?.(reply);
+      sendJson(ctx.res, reply.status, reply.body);
     },
   },
 ];
