@@ -170,8 +170,8 @@ holdout trial may be read, and nothing of one is kept but its row.
   between, it says nothing, and also if the baseline of the same run has fewer than 15 itself.
 - Known and left as it is: the note stands after every prompt of a conversation and is never shortened, so 50 prompts carry about 5,500
   tokens of it. The benchmark has one prompt per trial and cannot show that.
-- Builds: baseline 8b7ab26c (`main` when this was written), change 385da4d4 (one commit on exactly that, branch `r1/exp-step-rule`). If the
-  code of `main` has moved before the run starts, both move with it, and this line says so before the run.
+- Builds: baseline 9a30a8b96 (`main` right before the run), change 15b8dbfdc (one commit on exactly that, branch `r1/exp-2`). Written first for
+  `main` at 8b7ab26c; `main` moved before the run, so both moved with it, and the change is the same.
 - Run, and earlier runs of the same builds with the reason they do not count: not run yet. No earlier run of these builds.
 - Result:
 - Verdict:
