@@ -15,6 +15,22 @@ func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets()
     return environment
 }
 
+/// A person who can cancel Face ID.
+@MainActor final class Finger { var isAway = false }
+
+struct AskingKey: DeviceKey {
+    struct Cancelled: Error {}
+    let key: SoftwareKey
+    let finger: Finger
+    var publicKey: Data { key.publicKey }
+    var kind: String { key.kind }
+
+    func signature(for data: Data, reason: String) async throws -> Data {
+        if await finger.isAway { throw Cancelled() }
+        return try await key.signature(for: data, reason: reason)
+    }
+}
+
 /// Waits for something that other tasks bring about.
 @MainActor func eventually(_ what: Comment, _ isSo: () async throws -> Bool) async throws {
     for _ in 0..<1500 {

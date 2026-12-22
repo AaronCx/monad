@@ -77,12 +77,13 @@ private actor BadLine: Transport {
     private static let warning = "The message you took back may have arrived and may still run. Sent again unchanged, it runs only once."
 
     /// "first" waits for an answer, and everything else is over at once.
-    private func open(mode: SessionSummary.Mode = .interactive) async throws -> Screen {
+    private func open(mode: SessionSummary.Mode = .interactive, finger: Finger = Finger()) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
         let session = await host.tell("a", mode: mode)
         let line = BadLine(host)
         var services = environment([host])
         services.transport = { line }
+        services.key = { AskingKey(key: try SoftwareKey(rawRepresentation: $0), finger: finger) }
         let app = AppModel(services)
         let key = SoftwareKey()
         try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
@@ -251,6 +252,30 @@ private actor BadLine: Transport {
         #expect(talk.draft == "delete it" && talk.takenNotice == nil)
         try await goOn(screen)
         #expect(await screen.prompts() == ["first"])
+        await talk.close()
+        await screen.app.end()
+    }
+
+    /// In fix mode a message waits for Face ID. Without it this try was not sent, and the first one waits there all the same.
+    @Test func aRepeatThatIsNotConfirmedDoesNotSayThatNothingWasSent() async throws {
+        let finger = Finger()
+        let screen = try await open(mode: .fix, finger: finger)
+        let talk = screen.talk
+        await talk.open()
+        await send("first", in: talk)
+        await screen.line.lose(.reply)
+        await send("delete it", in: talk)
+        let sent = try #require(talk.outbox.last)
+        finger.isAway = true
+        await talk.sendAgain(sent.id)
+        #expect(talk.outbox.last == .init(
+            prompt: sent.prompt, state: .unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), after: sent.after))
+        // One that never went out before is nowhere.
+        await send("say hello", in: talk)
+        let why = "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again."
+        #expect(talk.outbox.last?.state == .failed(why))
+        await talk.sendAgain(try #require(talk.outbox.last).id)
+        #expect(talk.outbox.last?.state == .failed(why))
         await talk.close()
         await screen.app.end()
     }

@@ -93,22 +93,6 @@ private actor Replies: Transport {
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await host.open(request) }
 }
 
-/// A person who can cancel Face ID.
-@MainActor private final class Finger { var isAway = false }
-
-private struct AskingKey: DeviceKey {
-    struct Cancelled: Error {}
-    let key: SoftwareKey
-    let finger: Finger
-    var publicKey: Data { key.publicKey }
-    var kind: String { key.kind }
-
-    func signature(for data: Data, reason: String) async throws -> Data {
-        if await finger.isAway { throw Cancelled() }
-        return try await key.signature(for: data, reason: reason)
-    }
-}
-
 @MainActor @Suite struct OrdinaryStartTests {
     enum Edit: CaseIterable, Sendable { case copy, mode, model, backend, project, effort, prompt }
 
