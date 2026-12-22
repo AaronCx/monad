@@ -158,6 +158,35 @@ private typealias Turns = Studio.Turns
         }
     }
 
+    /// Between the two the pairing ends here, the question goes, or the phone gets a clock that no proof can write. That is true of the
+    /// second one, for which nothing went out.
+    @Test func aRepeatThatMayNotGoOutDoesNotSayThatNothingRan() async {
+        let late = MachineFailure.refused(status: 0, code: "clock_differs", message: "The clocks of this device and this computer differ too much.")
+        let ends: [MachineFailure] = [
+            .unpaired, .refused(status: 0, code: "card_changed", message: "This question changed."), .notConfirmed("Review it again."), late,
+        ]
+        for end in ends {
+            func outcome(_ turn: @escaping Studio.Turn, _ method: String = "POST") async -> (came: Result<Data, MachineFailure>, sent: Int) {
+                let studio = Studio { studio, request in
+                    let answer = try await turn(studio, request)
+                    if end == late { studio.time.setWall(0) }
+                    return answer
+                }
+                var courier = courier(studio)
+                courier.check = { () async throws(MachineFailure) in if end != late, !studio.requests.isEmpty { throw end } }
+                let came = await send(courier, method, method == "GET" ? "/app/v1/projects" : Self.prompt, body: method == "GET" ? nil : Data("{}".utf8))
+                return (came, studio.requests.count)
+            }
+            for turn in [Turns.passedOnTwice, Self.held] {
+                #expect(await outcome(turn) == (.failure(Self.notSure), 1), "\(end)")
+                // It changes nothing, so there is no doubt.
+                #expect(await outcome(turn, "GET") == (.failure(end), 1), "\(end)")
+            }
+            // Nothing ran for a door that was closed.
+            #expect(await outcome(Turns.opensAnew) == (.failure(end), 1), "\(end)")
+        }
+    }
+
     @Test func aCancelledCallIsNeverRepeated() async {
         for turn in [Turns.opensAnew, Turns.passedOnTwice, Self.held] {
             let studio = Studio { studio, request in
@@ -171,9 +200,10 @@ private typealias Turns = Studio.Turns
         }
     }
 
-    /// The pairing can end while the phone waits, or the question be answered.
+    /// The pairing can end while the phone waits, or the question be answered. Whoever ended it knows that, and hears of the second one that
+    /// it ran.
     @Test func everyAttemptIsAskedForFirst() async {
-        for (after, count) in [(0, 0), (1, 1), (2, 2)] {
+        for (after, count, failure) in [(0, 0, MachineFailure.unpaired), (1, 1, .unpaired), (2, 2, Self.notSure)] {
             let studio = Studio(Turns.opensAnew, Turns.passedOnTwice)
             let asked = Mutex(0)
             var courier = courier(studio)
@@ -184,7 +214,7 @@ private typealias Turns = Studio.Turns
                 }
                 if isOver { throw .unpaired }
             }
-            #expect(await send(courier) == .failure(.unpaired))
+            #expect(await send(courier) == .failure(failure))
             #expect(studio.requests.count == count && asked.withLock { $0 } == after + 1)
         }
     }

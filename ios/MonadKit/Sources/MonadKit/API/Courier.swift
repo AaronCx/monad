@@ -15,7 +15,8 @@ struct Courier: Sendable, KeptFromLogs {
     let line: ProvenLine
     /// Shared with everybody who asks the same computer.
     let door: Door
-    /// Throws when nothing may go out any more, because the pairing ended or the question was answered. Asked before every attempt.
+    /// Throws when nothing may go out any more, because the pairing ended or the question was answered. Asked before every attempt. Its
+    /// reason is given back only while nothing can have run.
     var check: @Sendable () async throws(MachineFailure) -> Void = {}
 
     /// Gives the opened body of a good answer, empty where it has none. Body and approval are the same in every attempt, to the byte, and
@@ -31,14 +32,17 @@ struct Courier: Sendable, KeptFromLogs {
         // Each at most once, so there are three attempts at most.
         var (hasNewDoor, isRepeated) = (false, false)
         while true {
-            try await check()
-            let known = door.known
+            let known: String?
             let proven: ProvenLine.Proven
             do {
+                try await check()
+                known = door.known
                 proven = try await line.attempt(
                     method, target, body: body, approval: approval, door: isNewPairing ? ProofForm.noDoor : known ?? ProofForm.noDoor)
             } catch {
-                throw isRepeated && method != "GET" && [.locked, .keyGone].contains(error) ? Self.notSure : error
+                // Whatever kept this attempt here says nothing of the one before it, which may have run. A caller that ended the pairing
+                // or the question knows that by itself.
+                throw isRepeated && method != "GET" && !error.mayHaveRun ? Self.notSure : error
             }
             // It is another one after `door_changed`, and after a request that named none.
             if proven.door != known { door.learn(proven.door, insteadOf: known) }
