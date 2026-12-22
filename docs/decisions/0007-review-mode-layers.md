@@ -725,7 +725,8 @@ What it costs:
 Not only commands do it. MEASURED: an `@` with a path, anywhere in a message, put that file or the list
 of that folder before the model with no question, wherever on the computer it was, in every mode. The
 message can hold a stranger's words: the title and the text of a pull request are in the first prompt of
-its review, and a phone's message to an interactive session needs no signature. So
+its review, and a phone's message to an interactive session needs no signature, but for one in a
+picked folder that is no repository (decision record 0014). So
 CLAUDE_CODE_DISABLE_FILE_MENTIONS goes with every session. The words stay in the message, and the model
 can read the file with its tool, as it could any other. What it costs: a file in the session's folder that
 a person names with `@` is not attached either. No form of an `@` for a resource of an MCP server was

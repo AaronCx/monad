@@ -29,14 +29,64 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract is merged (PR #68). The computer's side is built on `app/proof-daemon` and not merged yet: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
 | Claude asks before it acts | `fix/claude-asks-first` | built, and not merged by itself: it is in `app/harness-options`. See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side and not merged: see below. The app's side is not in the source tree |
-| Folders for the phone's sessions | `app/folders` | begun: the first two steps are built and not merged: see below. A phone cannot pick a folder yet |
+| Folders for the phone's sessions | `app/folders` | built on the computer's side and not merged: see below. The app's picker is not in the source tree yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## Folders of an area: the computer's side
+
+Built 2026-12-22 on `app/folders`, after the two steps in the section below. `monad project add <folder> --area` names an
+area, a phone gets the names of the folders in it, one level at a time, and starts a session in any of them with a
+fingerprint. Decision record 0014, "Folders of an area", has the rules.
+
+### Gates
+
+Measured on the development Mac, one test file at a time, beside other work.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 449 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.10 | 3,504 pass, 17 skip, 0 fail (190 files) |
+| the 14 test files that changed on this branch, on Bun 1.3.14 | 323 pass, 2 skip, 0 fail |
+| 23 mutations of the guards (a link followed, the folders on the way not looked at, a pick that is trusted, a pick that opens fix mode, the checks tool, the last look before the first message, and so on) | 22 caught. The other one took out a check that a second one made too, and it is gone |
+
+`e2e` is left out because it runs on a real login. After the full run only the sorting of an area's names changed; the
+tests of it and four other files ran again.
+
+### What landed
+
+- The table `areas`, two kinds of origin for a session in a picked folder, and one id that a folder keeps when it is picked
+  first and registered later (`packages/engine/src/writing-tables.ts`, `projects.ts`).
+- `POST /app/v1/folders`; `folder` in a start; `areas`, `recent` and each project's place in `GET /app/v1/projects`;
+  `signsMessages` in a summary; the codes `folder_changed` and `not_registered`; the capability `folders-v1`.
+- A session in a picked folder: untrusted, interactive only, in the folder itself, without the project's `CLAUDE.md` and
+  without monad's checks tool. In a folder that is no repository every message is signed.
+- `monad project add --area`, the kind of each in `monad project list`, and one `remove` for both.
+- `packages/protocol/src/folder-examples.json`: whole answers for the tests of both sides. No test of the app reads them
+  yet.
+
+### What a user of monad will notice
+
+- Nothing until an area is named, but for the longer answer of `monad project add` and the column KIND in the list.
+- A phone's start whose folder is gone or taken off the list meanwhile says that the folder changed. Before, it said
+  that the phone could only read the session.
+
+### Limits that remain
+
+- The app has no picker, and no phone has used any of this. The tests' own phone signs and seals as the app is to.
+- An agent reads every file of a picked folder without a question, `.env` too, unless a rule denies it.
+- Windows has no areas. Folders in iCloud, on external and network disks, and the question that macOS may ask when an area
+  is named were not tried; another disk and another user were made up in the tests.
+- No model of a vendor was asked: the tests ran the fake agent, and a fake model server for monad's own loop. Nothing of
+  this has run on Linux or on Windows yet.
+- An older monadd on the same database shows no area and no picked folder, and lets no phone write there. That was tried
+  once with the code of `8540444` and has no test.
 
 ## The project's instructions in the phone's sessions
 
 Built 2026-12-22 on `app/folders`, from `8540444`. A phone is to start a session in any folder that the person picks,
-inside areas named on the computer. These are the two steps that come before that. Decision records 0007, 0009 and 0014
+inside areas named on the computer. These are the two steps that came before that. Decision records 0007, 0009 and 0014
 have the rules.
 
 ### Gates

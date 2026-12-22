@@ -481,8 +481,9 @@ The cost, for every session that gets these options:
 ### Default trust for a session created without a trust level
 
 RULE packages/engine/src/session.ts, SessionManager.createRecord: a trust level the caller names
-is kept (the review playbook names the one it resolved for its PR). Otherwise defaultTrust
-decides, in this order:
+is kept (the review playbook names the one it resolved for its PR; since 2026-12-22 monadd names
+"untrusted" for a session in a folder that a phone picked in an area, decision record 0014).
+Otherwise defaultTrust decides, in this order:
 
 1. A review or fix session is untrusted.
 2. An interactive session whose cwd is relative, or has a `.` or `..` segment, is untrusted.
