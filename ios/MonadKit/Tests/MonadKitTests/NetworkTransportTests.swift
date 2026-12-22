@@ -526,6 +526,25 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         }
     }
 
+    @Test(.timeLimit(.minutes(1))) func everyRequestGoesOutWithItsTime() async throws {
+        let server = try Server { _, _ in }
+        defer { server.stop() }
+        let url = try await server.start()
+        let transport = NetworkTransport(checksHead: true)
+        let call = Task { _ = try? await transport.send(URLRequest(url: url.appending(path: "call"))) }
+        let withBody = Task {
+            var request = URLRequest(url: url.appending(path: "body"))
+            (request.httpMethod, request.httpBody) = ("POST", Data("{}".utf8))
+            _ = try? await transport.send(request)
+        }
+        let stream = Task { _ = try? await transport.open(URLRequest(url: url.appending(path: "stream"))) }
+        try await eventually("all three") { await transport.session.allTasks.count == 3 }
+        let out = await transport.session.allTasks.compactMap(\.originalRequest)
+        #expect(Dictionary(uniqueKeysWithValues: out.map { ($0.url?.path ?? "", $0.timeoutInterval) }) == ["/call": 20, "/body": 50, "/stream": 60])
+        transport.close()
+        for task in [call, withBody, stream] { await task.value }
+    }
+
     /// A whole answer can say that the computer removed this phone, and whoever gave up asking is told that too.
     @Test func whatCameWholeStaysWholeWhenItsReaderLeaves() async throws {
         func read(_ ends: [BodyBuffer.End]) async throws -> (Data?, Bool) {

@@ -19,8 +19,9 @@ public final class NetworkTransport: Transport {
     /// Where it connects to in the place of the request's own address. Only in a Debug build.
     private let otherAddress: String?
     private let requests: Requests
-    /// It keeps its delegate until it is told to end, so the delegate is not this object, and this one can go.
-    private let session: URLSession
+    /// It keeps its delegate until it is told to end, so the delegate is not this object, and this one can go. Tests look into it for
+    /// what really goes out.
+    let session: URLSession
 
     public convenience init(largestAnswer: Int? = nil, checksHead: Bool = false) {
         self.init(largestAnswer: largestAnswer, checksHead: checksHead, otherAddress: nil)
