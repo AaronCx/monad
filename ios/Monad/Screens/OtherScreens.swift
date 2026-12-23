@@ -54,6 +54,7 @@ struct NewSessionScreen: View {
                     .card()
                 }
                 section("Model") {
+                    if new.modelUnavailable { ProblemLine(text: "This model is unavailable. Choose another one.") }
                     Flow {
                         ForEach(new.models) { model in
                             Button { new.model = model } label: { Chip(text: Exact.shown(model.name), isOn: new.model?.id == model.id) }

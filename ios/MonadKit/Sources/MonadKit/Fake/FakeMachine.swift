@@ -454,6 +454,14 @@ public actor FakeMachine: Transport {
     /// Another thing that a new session can run on.
     public func add(backend: JSONValue) { backends.append(backend) }
 
+    /// What it knows of the models there by now. Of Claude's it knows none before the first session, and the efforts of one only once that ran.
+    public func set(models: JSONValue, state: String = "ready", of backend: String) {
+        backends = backends.map { known in
+            guard known["id"]?.string == backend, let fields = known.object else { return known }
+            return .object(fields.merging(["models": models, "state": .string(state)]) { $1 })
+        }
+    }
+
     private var backends: [JSONValue] = [
         ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
         ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
