@@ -123,7 +123,7 @@ import Testing
                 return since == 60
             }
         }
-        /// What this phone asked for.
+        /// What the phones asked for.
         var changes: [JSONValue] {
             get async throws {
                 try await host.bodies.filter { $0.request == "PUT /sessions/\(session)/options" }.map { try JSONDecoder().decode(JSONValue.self, from: $0.body) }
@@ -352,6 +352,77 @@ import Testing
         #expect(await screen.talk.choose(effort: ModelItem.vendorsOwn))
         #expect(await screen.count("PUT") == 0)
         #expect(screen.talk.optionsNotice == nil && screen.talk.optionsProblem == nil)
+        await screen.app.end()
+    }
+
+    /// Another phone chose Sonnet, and the list here is from before. The mark is still at Opus, and the person wants what they tap.
+    @Test(arguments: [false, true]) func aTapOnAnOldMarkCounts(waits: Bool) async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await screen.rests()
+        await screen.line.before("GET options", times: .max) { throw URLError(.networkConnectionLost) }
+        _ = try await screen.air.choose(model: "sonnet", effort: nil, in: screen.session)
+        try await eventually("the news") { screen.talk.model == "Sonnet 5.5" }
+        if waits { try await refuse("model", in: screen) }
+        #expect(screen.marked == "opus, high")
+        #expect(await screen.talk.choose(model: "opus"))
+        #expect(await screen.host.summary(of: screen.session)?.model == "opus")
+        #expect(try await screen.changes == [["model": "sonnet"], ["model": "opus"]])
+        #expect(screen.talk.waitsFor == nil && screen.talk.optionsNotice == nil && screen.talk.optionsProblem == nil)
+        await screen.app.end()
+    }
+
+    /// The other way round: the list has the last choice, and the news of it are not here. Back to the one of before is a change.
+    @Test(arguments: [false, true]) func whatTheNewsStillHaveIsAnotherOne(isAnswerLost: Bool) async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await screen.rests()
+        await screen.host.withhold("session")
+        #expect(await screen.talk.choose(model: "sonnet"))
+        try await refuse("model", in: screen)
+        #expect(screen.marked == "sonnet, high" && screen.talk.summary?.model == "opus")
+        if isAnswerLost { await screen.line.after("PUT options") { throw URLError(.networkConnectionLost) } }
+        #expect(await screen.talk.choose(model: "opus"))
+        #expect(screen.marked == "opus, high" && screen.talk.waitsFor == nil && screen.talk.optionsNotice == nil && screen.talk.optionsProblem == nil)
+        await screen.app.end()
+    }
+
+    /// The present model has it no more, and nothing waits. The computer drops it when that model is named again, as it would with another one.
+    @Test func thePresentModelDropsAnEffortThatItLost() async throws {
+        let screen = try await screen()
+        await screen.host.set(models: [Entry.model("opus", "Opus", ["default", "low"]), Entry.model("sonnet", "Sonnet")], of: screen.session)
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        #expect(await screen.talk.choose(model: "opus"))
+        #expect(screen.marked == "opus, Default" && screen.talk.optionsNotice == "Effort is Default again.")
+        #expect(try await screen.changes == [["model": "opus"]])
+        // Nobody knows what Sonnet has, so it keeps what it runs with.
+        await screen.host.chooseAtTheComputer(model: "sonnet", effort: "high", in: screen.session)
+        try await screen.isMarked("sonnet, high")
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(await screen.count("PUT") == 1)
+        await screen.app.end()
+    }
+
+    /// A second tap on the same row says nothing new, and the notice of the first one is still true.
+    @Test(arguments: [false, true]) func aSecondTapLeavesTheNoticeOfTheFirst(isHeard: Bool) async throws {
+        let screen = try await screen()
+        await screen.host.hideEfforts(of: "sonnet")
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        if !isHeard { await screen.host.withhold("session") }
+        #expect(await screen.talk.choose(model: "sonnet"))
+        if isHeard { try await eventually("the news") { screen.talk.model == "Sonnet 5.5" } }
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.optionsNotice == "Effort is Default again.")
+        // What went wrong before is over with it.
+        await screen.host.refuse("PUT /sessions/*/options", 429, "too_many_changes")
+        #expect(await !screen.talk.choose(model: "opus"))
+        #expect(screen.talk.optionsProblem != nil)
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.optionsProblem == nil)
         await screen.app.end()
     }
 

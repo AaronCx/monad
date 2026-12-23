@@ -179,6 +179,8 @@ public final class ConversationModel: Identifiable {
         }
     }
     public private(set) var options: SessionOptions?
+    /// What the news had said when the computer was asked for these.
+    @ObservationIgnored private var newsBeforeOptions: RunsOn?
     public private(set) var problem: String?
     /// What is written and not sent. It survives the end of the app.
     public var draft = "" {
@@ -1266,10 +1268,10 @@ public final class ConversationModel: Identifiable {
 
     private func readOptions() async {
         isReadDue = false
-        let asked = optionsOrder.ask()
+        let (asked, news) = (optionsOrder.ask(), summary?.runsOn)
         hasMissedOptions = false
         guard let found = try? await machine.client.options(of: session) else { return hasMissedOptions = true }
-        if optionsOrder.takes(asked) { options = found }
+        if optionsOrder.takes(asked) { (options, newsBeforeOptions) = (found, news) }
     }
 
     /// From the next message on. Only what was tapped is asked for, once, and what the computer says of it is shown. While one is under way no
@@ -1277,27 +1279,28 @@ public final class ConversationModel: Identifiable {
     @discardableResult
     public func choose(model: String? = nil, effort: String? = nil) async -> Bool {
         guard canChoose, !isChoosing else { return false }
-        // The news can have it already where the list is an old one.
-        let (change, before, known, refusal) = (ChangeOptions(model: model, effort: effort), options, summary?.runsOn, heldRefusal)
-        // The present model once more drops an effort that it has lost. Whatever else holds already would change nothing there.
-        if before?.has(change) == true, model == nil || waitsFor?.refusal.refused != .effort {
-            outcome = .same
+        let (change, news, refusal, last) = (ChangeOptions(model: model, effort: effort), summary?.runsOn, heldRefusal, outcome)
+        // The list and the news come one after the other, and either can be old. What held is what the newer one says.
+        let before = news == newsBeforeOptions ? options?.runsOn ?? news : news
+        // What holds already would change nothing there, where both say so. An effort that was not accepted can be lost, and only the list is old.
+        if options?.has(change) == true, options?.runsOn == news, model == nil || waitsFor?.refusal.refused != .effort {
+            nothingChanged(after: last)
             return true
         }
         (isChoosing, outcome) = (true, nil)
         optionsOrder.drop()
         do {
-            options = try await machine.client.choose(model: model, effort: effort, in: session)
+            (options, newsBeforeOptions) = (try await machine.client.choose(model: model, effort: effort, in: session), news)
         } catch {
             if !error.mayHaveRun { outcome = .refused(machine.words(for: error)) }
             // The list that it was chosen from can be old, or it counted without an answer.
             await readOptions()
-            if error.mayHaveRun { outcome = .unsure(change, before: before?.runsOn) }
+            if error.mayHaveRun { outcome = .unsure(change, before: before) }
         }
         let isDone = optionsProblem == nil
         if isDone, let now = options {
-            if [before?.runsOn, known].contains(now.runsOn) {
-                outcome = .same
+            if now.runsOn == before {
+                nothingChanged(after: last)
             } else {
                 // The log has it behind that refusal, wherever. Its row can take a while, and until then nobody has to choose once more.
                 if let refusal { lastChoice = max(lastChoice, refusal.seq + 1) }
@@ -1308,6 +1311,12 @@ public final class ConversationModel: Identifiable {
         isChoosing = false
         if isReadDue { Task { await loadOptions() } }
         return isDone
+    }
+
+    /// Worth a word only while a message waits for another choice. That an effort was lost before is still so.
+    private func nothingChanged(after last: Outcome?) {
+        outcome =
+            if waitsFor != nil { .same } else if case .effortLost = last { last } else { nil }
     }
 
     /// For the sheet, when it goes: the problem and the notice were read by then. What comes of a tap after that stays for the next time.

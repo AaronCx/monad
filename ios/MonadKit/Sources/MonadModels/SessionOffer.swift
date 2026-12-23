@@ -56,8 +56,12 @@ extension SessionSummary {
 extension SessionOptions {
     var runsOn: RunsOn { RunsOn(model: model, effort: effort) }
 
-    /// Whether the next message runs on that already.
+    /// Whether the next message runs on that already. The present model named once more drops an effort that it has lost.
     func has(_ change: ChangeOptions) -> Bool {
-        (change.model ?? model) == model && ModelItem.unlessOwn(change.effort ?? effort) == ModelItem.unlessOwn(effort)
+        guard (change.model ?? model) == model else { return false }
+        let now = ModelItem.unlessOwn(effort)
+        if let effort = change.effort { return ModelItem.unlessOwn(effort) == now }
+        guard let now, let model = change.model, let listed = models.first(where: { $0.id == model })?.efforts else { return true }
+        return listed.contains(now)
     }
 }
