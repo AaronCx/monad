@@ -96,7 +96,17 @@ enum Gallery {
             notice("36-notice-key-void", before: { $0.phone.loseApprovalKeys() }),
             notice("37-notice-key-gone") { $0.phone.loseRequestKeys() },
         ]
-        return (screens + notices + PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
+        let messages = [
+            refused("46-refused"),
+            refused("46-refused-large", type: .accessibility3),
+            refused("47-refused-in-fix-mode", mode: .fix),
+            changed("48-change-in-a-reply"),
+            refused("49-did-not-arrive") { talk in
+                await talk.takeBack(talk.outbox.first?.id ?? "")
+                return talk.outbox.isEmpty
+            },
+        ]
+        return (screens + notices + messages + PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
     }
 
     private static func pictures(of step: StartStep) -> [Shot] {
@@ -140,6 +150,56 @@ enum Gallery {
             guard isSaid else { throw NotReached(name: name) }
             return Stage(view: AnyView(RootView(app: demo.app)))
         })
+    }
+
+    /// A message that is sent here and does not reach the agent, because its vendor does not have the model any more. `then`: what comes of
+    /// it, and whether it did.
+    private static func refused(
+        _ name: String, type: DynamicTypeSize = .large, mode: SessionSummary.Mode = .interactive,
+        then: @escaping @MainActor (ConversationModel) async -> Bool = { _ in true }
+    ) -> Shot {
+        Shot(name, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            let session = await demo.studio.tell(
+                "Import a year of readings", project: "harbor-api", mode: mode, context: 0.31,
+                turns: [("Which rows does the import skip?", [.say("Those without a date, 14 of them. The log of the import names each one.")])])
+            await demo.start(only: ["Studio"])
+            let talk = demo.app.machines[0].conversation(session)
+            return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }), act: {
+                try await reach(name) { talk.link == .live && talk.canSend }
+                await demo.studio.set(refusedModels: ["opus"])
+                talk.draft = "Give them the date of the file."
+                await talk.send()
+                try await reach(name) { talk.waitsFor != nil && talk.outbox.first?.state == .queued }
+                try await reach(name) { await then(talk) }
+            })
+        })
+    }
+
+    /// Another model is chosen here while the agent answers.
+    private static func changed(_ name: String) -> Shot {
+        Shot(name, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            let session = await demo.studio.tell("Compare the two parsers", project: "atlas", context: 0.22, turns: [("Which parser is faster?", [.say("The second one, on each of the small files.")])])
+            await demo.start(only: ["Studio"])
+            await demo.studio.add(.prompt, ["prompt": [["type": "text", "text": "And on the large file?"]]], to: session)
+            await demo.studio.set(state: .running, of: session)
+            func say(_ words: String) async {
+                await demo.studio.add(.update, ["update": ["sessionUpdate": "agent_message_chunk", "messageId": "reply", "content": ["type": "text", "text": .string(words)]]], to: session)
+            }
+            await say("The first one needs 2.1 seconds for it")
+            let talk = demo.app.machines[0].conversation(session)
+            return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }), act: {
+                try await reach(name) { talk.link == .live && talk.canChoose }
+                try await reach(name) { await talk.choose(model: "sonnet") }
+                try await reach(name) { talk.items.contains { if case .options = $0.row.content { true } else { false } } }
+                await say(" and the second one 0.8, because it reads a page at a time. The numbers of rows are the same. What they do with an empty line")
+            })
+        })
+    }
+
+    private static func reach(_ name: String, _ isSo: () async -> Bool) async throws {
+        guard await Demo.comes(isSo) else { throw NotReached(name: name) }
     }
 
     /// With a way back, as it is when one comes from the list.
