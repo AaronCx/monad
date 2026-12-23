@@ -918,12 +918,15 @@ describe("over HTTP, against a local server", () => {
     expect(run.log().at(-1)?.payload).toEqual({ stopReason: "cancelled" });
   });
 
-  test("the end of monadd does not send again what a model has begun to answer before an error", async () => {
-    const [error] = failing["an error in a 200"];
+  // The provider passes a line that it cannot read on as an error, and reads on.
+  test.each([
+    ["before an error", (answer: string) => `${answer}${failing["an error in a 200"][0]}`],
+    ["behind a line that monad cannot read", (answer: string) => `data: {"type":"ping"}\n\n${answer}`],
+  ])("the end of monadd does not send again what a model has begun to answer %s", async (_where, written) => {
     const { promise: heard, resolve } = Promise.withResolvers<void>();
     const body = new ReadableStream({
       async pull(controller) {
-        controller.enqueue(`${chunk({ content: "It says" })}${error}`);
+        controller.enqueue(written(chunk({ content: "It says" })));
         await new Promise(() => {}); // The server does not end its answer.
       },
     });
@@ -931,7 +934,7 @@ describe("over HTTP, against a local server", () => {
     run.manager.watch(run.id, 0, ({ kind }) => kind === "update" && resolve());
     run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
     await Promise.race([heard, turnOver(run)]);
-    await Bun.sleep(20); // The error is in the same piece.
+    await Bun.sleep(20); // An error behind the answer is in the same piece.
     await run.manager.shutdown();
     await turnOver(run);
     expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
