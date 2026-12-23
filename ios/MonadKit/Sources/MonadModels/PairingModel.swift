@@ -102,8 +102,12 @@ public final class PairingModel {
         happen(.read(text))
     }
 
-    /// Whether a new pairing may take the place of the old one.
-    public func replace(_ isYes: Bool) { happen(.mayReplace(isYes)) }
+    /// Whether a new pairing may take the place of the old one. A no to a code with other keys is the wish for another code, and the screen can
+    /// have been closed since somebody last looked for one.
+    public func replace(_ isYes: Bool) {
+        if !isYes, case .replace(_, _, hasOtherKeys: true) = state { wantsAnother = true }
+        happen(.mayReplace(isYes))
+    }
 
     /// What the person typed as the computer's four digits.
     public func enter(_ four: String) {

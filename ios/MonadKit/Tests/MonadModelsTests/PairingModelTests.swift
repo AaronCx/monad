@@ -1260,6 +1260,42 @@ private struct After: Transport {
         await app.end()
     }
 
+    /// The question about a code with other keys has "Scan another code", and that is the camera, also when the screen was closed meanwhile.
+    /// A pairing that is under way below it, or is done, stays as it was. "Keep the old pairing" under the ordinary question promises no camera.
+    @Test(arguments: [false, true], [false, true]) func anotherCodeIsTheCameraAlsoOnAScreenThatOpensAgain(isDone: Bool, hasOtherKeys: Bool) async throws {
+        let (studio, known) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        let other = hasOtherKeys ? FakeMachine(name: "Tower", address: "tower-2", id: known.id) : known
+        let app = try await phone(with: studio, known, other)
+        let (pairing, key) = (app.pairing, SoftwareKey())
+        try await app.add(known.device(named: "Duo", key: key), name: "Tower", key: key)
+        pairing.take(await studio.openPairing())
+        if isDone {
+            try await finish(pairing, with: studio)
+            pairing.closed()
+            pairing.opened()
+        } else {
+            _ = try await theSix(pairing)
+            pairing.readAnother()
+        }
+        let before = pairing.state
+        #expect(pairing.isLooking)
+        let code = await other.openPairing()
+        pairing.take(code)
+        try await eventually("the question") { pairing.isAsked }
+        pairing.closed()
+        pairing.opened()
+        #expect(pairing.isAsked && !pairing.isLooking)
+        pairing.replace(false)
+        #expect(pairing.state == before && pairing.isLooking == hasOtherKeys)
+        // The code that got a no can still be before the camera.
+        if pairing.isLooking { pairing.take(code) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(pairing.state == before && pairing.isLooking == hasOtherKeys)
+        pairing.closed()
+        #expect(!pairing.isLooking)
+        await app.end()
+    }
+
     /// An answer to the first code comes when the second one is under way.
     @Test func aLateAnswerDisturbsNothing() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
