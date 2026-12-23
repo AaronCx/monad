@@ -517,6 +517,38 @@ test("asking again while the agent still starts holds, and what was signed befor
   expect(store.replayKinds(id, ["permissions_changed"]).map(({ payload }) => (payload as { to: string }).to)).toEqual(["skip", "ask"]);
 });
 
+test("a stop while the agent still starts holds too: the first message waits for a person, whoever says yes there", async () => {
+  for (const permissions of ["skip", undefined] as const) {
+    const { start, project, gate, manager, backends, phone, queue, say, store } = await setupAllowed();
+    const open = Promise.withResolvers<void>();
+    gate.wait = open.promise;
+    const known = new Set(manager.list().map(({ id }) => id));
+    const starting = start(project.id, permissions, {}, "first");
+    const made = () => manager.list().find((record) => !known.has(record.id) && (record.permissions ?? "ask") === (permissions ?? "ask"))?.id;
+    await waitFor(() => made() !== undefined, "the session in the list");
+    const id = made() as string;
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} })).status).toBe(200);
+    open.resolve();
+    expect((await starting).json).toMatchObject({ id, permissions: permissions ?? "ask", state: "idle" });
+    const backend = backends.get(id) as Backend;
+    expect(await soon(waitFor(() => backend.prompts.length > 0, "nothing").catch(() => {}))).toBe("still open");
+    expect((await queue(id)).map(({ text }) => text)).toEqual(["start first"]);
+    expect(manager.queue(id).held).toBe(true);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([
+      { message: "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back." },
+    ]);
+    // Its repeat finds it there, and sends nothing either.
+    expect((await start(project.id, permissions, {}, "first")).json).toMatchObject({ id, state: "idle" });
+    expect(backend.prompts).toEqual([]);
+    expect((await say(id, permissions, true, "go on")).json).toMatchObject({ state: "queued" });
+    for (const [at, text] of ["start first", "go on"].entries()) {
+      await waitFor(() => backend.prompts.length === at + 1, text);
+      expect(backend.prompts.at(-1)).toBe(text);
+      backend.turns[at]?.();
+    }
+  }
+});
+
 test("a session stops asking only by a signature for this very change, and what is refused is on record", async () => {
   const s = await setupAllowed();
   const { phone, door, id, manager, summary, raise, audit, start, project } = s;

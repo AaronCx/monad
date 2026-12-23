@@ -300,7 +300,7 @@ export class AppWriting {
         return no(record.status === "closed" ? "session_closed" : "folder_changed");
       }
       try {
-        this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, permissions });
+        this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, first: true, permissions });
       } catch (error) {
         const refusal = this.refusalOf(error, device, permissions, row.sessionId);
         if (refusal.code === "permissions_refused" || refusal.code === "permissions_changed") {
@@ -418,7 +418,7 @@ export class AppWriting {
       return await this.failStart(device, body, sessionId, record?.status === "closed" ? "session_closed" : "folder_changed");
     }
     try {
-      manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, permissions });
+      manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, first: true, permissions });
     } catch (error) {
       return await this.failStart(device, body, sessionId, this.refusalOf(error, device, permissions, sessionId));
     }

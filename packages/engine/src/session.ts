@@ -198,6 +198,9 @@ function whyNotSent({ why, switching }: KeptBack): string {
 const WAITS_UNTIL_ASKED =
   "A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once this session asks again. Or take it back and send it again. What was sent after it waits behind it.";
 
+/** The same of the first message of a session that somebody stopped while its agent still started (SessionManager.submit). */
+const STOPPED_FIRST = "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back.";
+
 /** What the queue behind a message that is kept back waits for besides a person's message (LiveSession.heldFor). */
 function waitsFor(kept: KeptBack | undefined): "switch" | "asking" | undefined {
   return kept?.switching ? "switch" : kept?.why === "notSignedForThis" ? "asking" : undefined;
@@ -231,6 +234,8 @@ export interface SubmittedPrompt {
    * person's decision about a held queue, and one that waits unsigned never starts.
    */
   signed?: boolean;
+  /** The message that the session was started with: one that somebody stopped while its agent still started waits. */
+  first?: boolean;
   /**
    * The words of a person who just denied a question of the running turn: what they want instead. An agent may end
    * the turn over the denial, and then this goes on, where a queue would wait for a person after such a turn.
@@ -532,7 +537,7 @@ interface LiveSession {
   ending?: Promise<void>;
   /**
    * Somebody cancelled the running turn, or closed the session: its end holds the queue, however it ends... The end of
-   * monadd is neither.
+   * monadd is neither. Before the first turn it holds the message that the session was started with (submit).
    */
   cancelled?: boolean;
   /** Whether the message of the running turn was let out: its backend asked as it sent it, and nothing kept it back. */
@@ -1447,6 +1452,8 @@ export class SessionManager {
    * Where nothing asks (decision record 0018), only a message that was signed for that is taken, from a phone that may
    * choose it. Words that come with a denial are taken there too, but wait until the session asks (keepsBack), and decide
    * nothing about what waits before them.
+   *
+   * The message that a session was started with waits for a person too when somebody stopped the session since.
    */
   submit(id: SessionId, submitted: SubmittedPrompt): SubmitResult {
     const prompt = { ...submitted, permissions: signedFor(submitted) };
@@ -1478,14 +1485,18 @@ export class SessionManager {
     }
     const session = this.ensureLive(id);
     const mayGo = now === "ask" || prompt.permissions === now;
+    const stopped = prompt.first === true && session.cancelled === true;
     const decides = mayGo && this.decides(record, prompt.signed);
     const waiting = writing.queueLength(id);
-    if (session.promptLock.held || waiting > 0 || !mayGo) {
+    if (session.promptLock.held || waiting > 0 || !mayGo || stopped) {
       if (waiting >= QUEUE_MAX) {
         throw new SessionWriteError("queue_full", `${QUEUE_MAX} messages wait for session ${id} already`);
       }
       writing.enqueue(id, prompt);
-      if (decides) {
+      if (stopped) {
+        this.holdQueue(id);
+        this.appendAndPublish(id, "error", { message: STOPPED_FIRST });
+      } else if (decides) {
         this.releaseHold(id, false);
         session.actedAfterCancel = session.cancelled === true;
         if (prompt.withDenial) {
@@ -2390,7 +2401,7 @@ export class SessionManager {
       if (this.runnerStopped(run)) this.finishRun(id, run, "abandonedCancel");
       return;
     }
-    if (session?.promptLock.held && by !== null) {
+    if (session && by !== null) {
       session.cancelled = true;
     }
     if (session) {
