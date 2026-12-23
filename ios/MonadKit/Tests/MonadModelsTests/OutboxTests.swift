@@ -891,30 +891,35 @@ extension MachineStore {
         await screen.end()
     }
 
-    /// The turn waits for an answer, and "a" of another phone is behind it on the computer. So is "one", whose answer was lost, and it was
-    /// taken back in vain: it can still run. `front`: hangs at the front of the line, and is on the computer too.
-    private func takeBackInVain(before front: String? = nil, in screen: Screen) async throws -> [Task<Void, Never>] {
+    /// The turn waits for an answer, and "a" of another phone is behind it on the computer. So are these, whose answers were lost, and they
+    /// were taken back in vain: they can still run. `front`: hangs at the front of the line, and is on the computer too.
+    private func takeBackInVain(_ texts: [String] = ["one"], before front: String? = nil, in screen: Screen) async throws -> [Task<Void, Never>] {
         try await tap("wait", in: screen).value
         try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
         _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, isSigned: false)
-        await screen.line.hang(.answer)
-        let lost = try await tap("one", in: screen)
-        try await eventually("it waits there") { await screen.line.isHanging }
-        await screen.line.letGo(arrives: false)
-        await lost.value
+        for text in texts {
+            await screen.line.hang(.answer)
+            let lost = try await tap(text, in: screen)
+            try await eventually("it waits there") { await screen.line.isHanging }
+            await screen.line.letGo(arrives: false)
+            await lost.value
+        }
         var hanging: [Task<Void, Never>] = []
         if let front {
             await screen.line.hang(.answer)
             hanging.append(try await tap(front, in: screen))
             try await eventually("it hangs") { await screen.line.isHanging }
         }
-        await screen.line.hangWithdrawals()
-        let one = try sent("one", in: screen).id
-        let back = Task { await screen.talk.takeBack(one) }
-        try await eventually("it is asked for") { await screen.line.isWithdrawing }
-        await screen.line.letWithdrawalsGo(arrive: false)
-        await back.value
-        #expect(screen.talk.draft == "one" && screen.talk.takenNotice != nil)
+        for text in texts {
+            screen.talk.draft = ""
+            await screen.line.hangWithdrawals()
+            let id = try sent(text, in: screen).id
+            let back = Task { await screen.talk.takeBack(id) }
+            try await eventually("it is asked for") { await screen.line.isWithdrawing }
+            await screen.line.letWithdrawalsGo(arrive: false)
+            await back.value
+            #expect(screen.talk.draft == text && screen.talk.takenNotice != nil)
+        }
         return hanging
     }
 
@@ -1014,6 +1019,20 @@ extension MachineStore {
         #expect(try await queue(of: screen) == ["held", "a", "one", "two"])
         await screen.line.letGo(arrives: false)
         await two[0].value
+        #expect(try await queue(of: screen) == ["held", "a", "one", "two"])
+        await screen.end()
+    }
+
+    /// Two were taken back. After the stop it does not go on to the second one either.
+    @Test func whatWasStoppedDoesNotGoOnToTheNextThatWasTakenBack() async throws {
+        let screen = try await open()
+        _ = try await takeBackInVain(["one", "two"], in: screen)
+        try await askAgain(in: screen)
+        let sending = try await tap("another", in: screen)
+        await screen.talk.stop()
+        await screen.line.letWithdrawalsGo(arrive: false)
+        await sending.value
+        try await staysAt(3, screen)
         #expect(try await queue(of: screen) == ["held", "a", "one", "two"])
         await screen.end()
     }
