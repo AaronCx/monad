@@ -221,7 +221,7 @@ public final class ConversationModel: Identifiable {
                     case .failed(Words.of(.removed, machine.name)) where sent?.isExact == true: .failed(notThere)
                     case .failed where sent?.isExact == true: message.state
                     // It can be old by now, so it goes out only when the person says so. The app ended, or the computer was paired anew.
-                    case .waiting(isUnsure: false): .failed("\(notThere) It was not sent.")
+                    case .waiting(isUnsure: false): .failed(notSent)
                     case .waiting, .sending, .failed, .unsure: .unsure(Self.unsure)
                     }
                     return Outgoing(prompt: message.prompt, state: state, after: message.after)
@@ -325,6 +325,8 @@ public final class ConversationModel: Identifiable {
 
     private static let unsure = "Not sure whether it arrived."
     private var notThere: String { "This message is not on \(machine.name)." }
+    /// Of one that waited here and does not go out by itself any more.
+    private var notSent: String { "\(notThere) It was not sent." }
     /// A message that could not go out for so long may not be what the person wants any more. iOS can stop the app for hours meanwhile.
     private static let longestWait = 300.0
     private static let started = "This message has started already, so it cannot be taken back."
@@ -797,6 +799,16 @@ public final class ConversationModel: Identifiable {
 
     /// Ends the turn that is on the screen, also when that is not the latest news. Only where no turn is known at all, it ends whichever runs.
     public func stop() async {
+        // What waits here would go out by itself later, and start again what the person stops now. The first one can be out already.
+        for place in line.dropFirst() {
+            let isUnsure = outbox.contains { $0.id == place.message && $0.state == .waiting(isUnsure: true) }
+            set(isUnsure ? .unsure(Self.unsure) : .failed(notSent), of: place.message)
+            leave(place)
+        }
+        await stopTurn()
+    }
+
+    private func stopTurn() async {
         problem = nil
         let (turn, sent) = (turn, outbox.filter { $0.state == .sent }.map(\.id))
         do {
@@ -809,7 +821,7 @@ public final class ConversationModel: Identifiable {
             // Its row can take a while. Whoever is told of that turn and stops once more means it.
             self.turn = max(self.turn ?? 0, other.seq)
             // What this phone sent is on the screen too, and only its number was not here yet.
-            if let id = Self.id(of: other), sent.contains(id) { return await stop() }
+            if let id = Self.id(of: other), sent.contains(id) { return await stopTurn() }
             problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
         } catch { problem = machine.words(for: error) }
     }

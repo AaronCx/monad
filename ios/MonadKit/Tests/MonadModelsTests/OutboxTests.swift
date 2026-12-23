@@ -591,6 +591,87 @@ extension MachineStore {
         await screen.end()
     }
 
+    // MARK: After a stop
+
+    /// The turn waits for an answer. "one" is on the computer behind it, and this phone does not know that yet. "two" waits here.
+    private func sendBehindATurn(in screen: Screen) async throws -> [Task<Void, Never>] {
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        await screen.line.hang(.answer)
+        let one = try await tap("one", in: screen)
+        try await eventually("it waits there") { await screen.line.isHanging }
+        return [one, try await tap("two", in: screen)]
+    }
+
+    /// What waits on the computer, and whether it waits there for a person.
+    private func queue(of screen: Screen) async throws -> [String] {
+        let queue = try await screen.app.machines[0].client.queue(in: screen.session, signatures: false)
+        return (queue.held ? ["held"] : []) + queue.prompts.map(\.preview)
+    }
+
+    /// Sent by itself after that, it would start again what the person stopped. The one before it can be on the computer already.
+    @Test func whatWaitsHereDoesNotOutliveAStop() async throws {
+        let screen = try await open()
+        let sending = try await sendBehindATurn(in: screen)
+        await screen.talk.stop()
+        #expect(screen.states == [.sending, Self.notSent])
+        await screen.line.letGo(arrives: false)
+        for one in sending { await one.value }
+        try await staysAt(2, screen)
+        #expect(try await queue(of: screen) == ["held", "one"])
+        // The person can still want it.
+        let two = try sent("two", in: screen)
+        await screen.talk.sendAgain(two.id)
+        try await eventually("all of them") { await screen.prompts() == ["wait", "one", "two"] }
+        #expect(await screen.ids().last == two.id)
+        await screen.end()
+    }
+
+    /// Its first try can be on the computer, and nobody knows more of that after a stop.
+    @Test func aRepeatThatWaitsIsInDoubtAfterAStop() async throws {
+        let screen = try await open()
+        let lost = try await send("one", in: screen)
+        await screen.line.letGo(arrives: false)
+        await lost[0].value
+        let one = try sent("one", in: screen)
+        let sending = try await send("two", in: screen)
+        let again = Task { await screen.talk.sendAgain(one.id) }
+        try await eventually("it waits") { screen.states == [.waiting(isUnsure: true), .sending] }
+        await screen.talk.stop()
+        #expect(screen.states == [Self.inDoubt, .sending])
+        await screen.line.letGo()
+        await sending[0].value
+        await again.value
+        try await staysAt(2, screen)
+        #expect(await screen.prompts() == ["two"])
+        await screen.end()
+    }
+
+    /// The message whose turn is meant has no row yet, so the phone has to ask and then stops once more. What is sent meanwhile is said
+    /// after the tap on Stop, and stays in the line.
+    @Test func whatIsSentWhileAStopIsUnderWayStaysInTheLine() async throws {
+        let screen = try await open()
+        try await tap("a", in: screen).value
+        try await eventually("in the conversation") { screen.talk.outbox.isEmpty }
+        await screen.host.withhold("event")
+        try await tap("wait", in: screen).value
+        let one = try await send("one", in: screen)
+        await screen.host.hold("/cancel")
+        let stopping = Task { await screen.talk.stop() }
+        try await eventually("the stop is under way") { await screen.host.isHolding }
+        let two = try await tap("two", in: screen)
+        await screen.host.letGo()
+        await stopping.value
+        #expect(await screen.host.requests.count { $0.hasSuffix("/cancel") } == 2)
+        #expect(screen.states == [.sent, .sending, .waiting(isUnsure: false)])
+        await screen.line.letGo()
+        for one in one + [two] { await one.value }
+        try await eventually("all of them") { await screen.prompts() == ["a", "wait", "one", "two"] }
+        await screen.end()
+    }
+
+    // MARK: After the app ended, or after a long time
+
     /// It never went out, so it is not in doubt. It does not go out by itself either: nobody knows how old it is by then.
     @Test func whatWaitedWhenTheAppEndedIsStillToBeSent() async throws {
         let screen = try await open()
