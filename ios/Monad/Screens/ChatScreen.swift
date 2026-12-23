@@ -54,7 +54,7 @@ struct ChatScreen: View {
                 ForEach(Array(talk.items.enumerated()), id: \.element.id) { index, item in
                     let isStep = isStep(index)
                     ConversationRow(
-                        item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1),
+                        item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1), isLost: talk.didNotArrive(item.id),
                         isOpen: Binding(get: { opened.contains(item.id) }, set: { if $0 { opened.insert(item.id) } else { opened.remove(item.id) } })
                     )
                     .padding(.bottom, isStep && self.isStep(index + 1) ? 0 : Look.Gap.large)

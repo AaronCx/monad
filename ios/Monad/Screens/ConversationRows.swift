@@ -9,13 +9,15 @@ struct ConversationRow: View {
     /// Whether the rows around it are steps too, so that the track goes on.
     var continuesUp = false
     var continuesDown = false
+    /// A message that the agent never got.
+    var isLost = false
     @Binding var isOpen: Bool
     @Environment(\.deviceId) private var deviceId
     @Environment(\.machineInfo) private var info
 
     var body: some View {
         switch item.row.content {
-        case .prompt(let text, _): PromptBubble(text: text)
+        case .prompt(let text, _): PromptBubble(text: text, isLost: isLost)
         case .quoted: note("quote.opening", Look.quiet)
         case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
         case .thought: thought
@@ -74,20 +76,24 @@ struct ConversationRow: View {
     }
 }
 
-/// What the person said.
+/// What the person said. Pale, and with a line that says so, when the agent never got it.
 struct PromptBubble: View {
     var text: String
+    var isLost = false
 
     var body: some View {
+        let shape = UnevenRoundedRectangle(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous)
         HStack {
             Spacer(minLength: Look.Gap.wide * 2)
-            Text(text).foregroundStyle(Look.ink).textSelection(.enabled)
-                .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
-                .background(
-                    Look.actWash,
-                    in: .rect(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous))
+            VStack(alignment: .trailing, spacing: Look.Gap.hair) {
+                Text(text).foregroundStyle(isLost ? Look.quiet : Look.ink).textSelection(.enabled)
+                    .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
+                    .background(isLost ? Look.sunken : Look.actWash, in: shape)
+                    .overlay { if isLost { shape.strokeBorder(Look.line) } }
+                if isLost { Text(ModelWords.didNotArrive).font(.caption).foregroundStyle(Look.quiet).multilineTextAlignment(.trailing) }
+            }
         }
-        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)")
+        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)").accessibilityValue(isLost ? ModelWords.didNotArrive : "")
     }
 }
 

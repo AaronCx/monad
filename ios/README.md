@@ -149,8 +149,11 @@ field already, the phone asks the computer for it, with the limits below.
 The agent can miss a message for another reason too: the computer started again first, or somebody
 stopped the turn. The computer's log says so. From a computer with `details-v1` it also says what becomes
 of the message, and from an older one the phone asks the queue. When the message waits there, it is
-**Queued** again, and sending a message lets the queue go on. When nothing sends it any more, the message
-stays where it was in the conversation, and below it stands how its turn ended.
+**Queued** again, and sending a message lets the queue go on.
+
+A message that the agent did not get and that is not **Queued** here stays where it was in the conversation, for
+example one that you took back, or one from another device. It is pale, with **The agent did not get this.**, and
+below it stands how its turn ended.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
