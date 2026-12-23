@@ -321,8 +321,9 @@ directly. The host saves the transcript. Use `monad mixed list` to recover the s
 ## The native loop
 
 monad's native agent loop works with a self-hosted model server (llama.cpp `llama-server`,
-Ollama, LM Studio, vLLM) or an Anthropic or OpenAI API key. For a local OpenAI-compatible
-server that exposes a model named `local-model`, use
+Ollama, LM Studio, vLLM), on this computer or another one, or with an API key of Anthropic, OpenAI
+or [OpenRouter](https://openrouter.ai). It uses no Claude or ChatGPT subscription. For a local
+OpenAI-compatible server that exposes a model named `local-model`, use
 
 ```
 monad run --backend native:openai-compatible/local-model@http://127.0.0.1:8080/v1
@@ -334,24 +335,43 @@ tool call goes through the same policy. The loop has four tools (`shell`, `read_
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
 per-model settings (`contextWindow`, which must match the server's context size,
 `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
 `anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
 `inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
 the base URL it is configured for. monadd takes a base URL in the id only on loopback or when it is
 the one configured in `providers.json`. If a monadd from before the native loop is still running,
 `monad run --backend` stops without sending anything; run `monad daemon stop` first.
 
-For a paid model, name it with its key. Claude's thinking counts as output, so give it room:
+### The models it can use
+
+Every model that `~/.monad/providers.json` names can be chosen, and any number of them can stand there side by side. Under
+`providers`, `anthropic`, `openai` and `openrouter` need only a key. Every other server gets a short name of your own (small
+letters, digits and `-`) and its address, with a key only if it wants one. Under `models`, each model is
+`<provider>/<the model's name there>`:
 
 ```json
 {
-  "providers": { "anthropic": { "apiKey": "<your API key>" } },
-  "models": { "anthropic/claude-sonnet-5-6": { "contextWindow": 200000, "maxOutputTokens": 32000 } }
+  "providers": {
+    "anthropic": { "apiKey": "<your API key>" },
+    "openrouter": { "apiKey": "<your API key>" },
+    "pc": { "baseURL": "http://my-pc:11434/v1" },
+    "studio": { "baseURL": "http://127.0.0.1:1234/v1" }
+  },
+  "models": {
+    "anthropic/claude-sonnet-5-6": { "contextWindow": 200000, "maxOutputTokens": 32000 },
+    "openrouter/z-ai/glm-5": {},
+    "pc/qwen3:14b": { "contextWindow": 32768 },
+    "studio/local-model": {}
+  }
 }
 ```
 
-At OpenAI's own address the loop uses the Responses interface with `store: false`, and at Anthropic's own it
-asks for prompt caching. `providerOptions` can change both, and a gateway in their place gets neither. Within
+Claude's thinking counts as output, which is why it has room for 32,000 tokens here. Run `chmod 600
+~/.monad/providers.json`, then `monad harness` to see which of them can run and what the others lack, and
+`monad run --backend native:pc/qwen3:14b` for a session on one. Models get text only: a picture in a message reaches none of them.
+
+At OpenAI's own address the loop uses the Responses interface with `store: false`, and at Anthropic's own, and for Claude
+at OpenRouter, it asks for prompt caching. `providerOptions` can change both, and a gateway in their place gets neither. Within
 a turn the model there also gets its own thinking back, and no other model gets any of it. A server behind
 `openai-compatible` gets none, and two companies refuse the step after a tool call for that. At DeepSeek,
 switch the thinking off: `"providerOptions": { "thinking": { "type": "disabled" } }`. Gemini 3 at Google does
