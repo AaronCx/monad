@@ -100,7 +100,8 @@ no harness, and all of its models are in one list.
 
 Below the message field stands what the next message runs on. Tap it to choose another model or effort. It
 is only text on an older computer and while the computer is away. Each change is a row in the conversation
-with who made it, also when that was on another device.
+with who made it, also when that was on another device. The session ring at the top right opens the sheet that
+names the harness, the program that does the work.
 
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.

@@ -446,7 +446,11 @@ struct SessionScreen: View {
                     line
                     fact("Project", talk.summary?.project?.name ?? "none")
                     line
-                    fact("Model", talk.model ?? "")
+                    if let harness = talk.harness {
+                        fact(ModelWords.harness, Exact.shown(harness))
+                        line
+                    }
+                    fact(ModelWords.model, Exact.shown(talk.model ?? ""))
                     line
                     fact("Permissions", talk.permissions)
                 }
@@ -465,11 +469,11 @@ struct SessionScreen: View {
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
 
-    private func fact(_ name: LocalizedStringKey, _ value: String) -> some View {
+    private func fact(_ name: String, _ value: String) -> some View {
         HStack {
             Text(name).foregroundStyle(Look.quiet)
             Spacer()
-            Text(verbatim: value).foregroundStyle(Look.ink)
+            Text(verbatim: value).foregroundStyle(Look.ink).multilineTextAlignment(.trailing)
         }
         .font(.subheadline).padding(Look.Gap.large)
     }
