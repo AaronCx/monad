@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { QueueVerdict, SessionManager } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
 import {
@@ -755,6 +756,52 @@ describe("over HTTP, against a local server", () => {
     }
     expect(run.bodies).toHaveLength(1);
     expect(run.log().at(-1)).toMatchObject({ kind: "turn_ended", payload: { stopReason: "cancelled" } });
+    expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
+  });
+
+  const over503 = (retryAfterMs: number) => () => new Response("overloaded", { status: 503, headers: { "retry-after-ms": `${retryAfterMs}` } });
+  const turnOver = async ({ manager, id }: { manager: SessionManager; id: string }) => {
+    while (manager.inTurn(id)) {
+      await Bun.sleep(5);
+    }
+  };
+
+  test("the end of monadd leaves a message whose request had failed to the next monadd, and none that a model can have", async () => {
+    for (const [first, waits] of [[over503(60_000), true], [() => new Promise<Response>(() => {}), false]] as const) {
+      const run = await over([first]);
+      run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
+      while (run.bodies.length === 0) {
+        await Bun.sleep(5);
+      }
+      await Bun.sleep(20); // The loop has the answer, and waits to ask again.
+      await run.manager.shutdown();
+      await turnOver(run);
+      expect(run.manager.queue(run.id)).toMatchObject({ held: waits, prompts: waits ? [{ promptId: "p1" }] : [] });
+      expect(run.log().at(-1)).toMatchObject(
+        waits
+          ? { kind: "error", payload: { message: "monad stopped before the message was sent. It waits: send a message, and both are sent." } }
+          : { kind: "turn_ended", payload: { stopReason: "cancelled" } },
+      );
+    }
+  });
+
+  test("nor one whose request is stopped before the loop has heard of it", async () => {
+    const run = await over([]);
+    const asked = Promise.withResolvers<void>();
+    const sends = spyOn(globalThis, "fetch").mockImplementation(((_url: string, init: RequestInit) => {
+      const { promise, reject } = Promise.withResolvers<Response>();
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      asked.resolve();
+      return promise;
+    }) as unknown as typeof fetch);
+    try {
+      run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
+      await asked.promise;
+      await run.manager.shutdown();
+      await turnOver(run);
+    } finally {
+      sends.mockRestore();
+    }
     expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
   });
 

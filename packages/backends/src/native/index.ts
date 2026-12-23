@@ -48,7 +48,7 @@ export interface NativeBackendOptions {
   /** After every model step, and when the turn ends. */
   onStats?: (stats: TurnStats) => void;
   env?: Record<string, string | undefined>;
-  /** For tests: used instead of the model the id names. It makes no request, so nothing asks `beforeSend` for it. */
+  /** For tests: used instead of the model the id names. It makes no request, so `beforeSend` is asked as the turn begins. */
   model?: NativeModel["model"];
 }
 
@@ -174,15 +174,23 @@ export class NativeBackend implements SessionBackend {
 
   /**
    * Every request to a model. The first one of a turn takes the message out, so it asks here, behind all that the loop and
-   * the SDK wait for before it, and so does the SDK's repeat of one that failed, which can come much later.
+   * the SDK wait for before it, and so does the SDK's repeat of one that failed, which can come much later. Of one that is
+   * stopped nobody knows whether the model has it.
    */
   private readonly request = (async (url: string, init?: RequestInit) => {
-    this.beforeSend?.();
-    const response = await nativeProviderFetch(url, init);
-    if (response.ok) {
-      this.beforeSend = undefined;
+    const ask = this.beforeSend;
+    ask?.();
+    this.beforeSend = undefined;
+    let has = false;
+    try {
+      const response = await nativeProviderFetch(url, init);
+      has = response.ok;
+      return response;
+    } finally {
+      if (!has && init?.signal?.aborted !== true) {
+        this.beforeSend = ask;
+      }
     }
-    return response;
   }) as typeof fetch;
 
   /** The prompt itself is already in the log. Rejects when the model or monad fails, or `beforeSend` kept it back. */
@@ -190,12 +198,19 @@ export class NativeBackend implements SessionBackend {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
     }
-    this.beforeSend = beforeSend;
     try {
+      if (this.options.model) {
+        beforeSend();
+      } else {
+        this.beforeSend = beforeSend;
+      }
       this.turn = new Turn(this.agent);
       const run = this.turn.run(this.hooks.replayLog());
       this.running = run.catch(() => {});
       const { stop, ...tokens } = await run;
+      if (stop === "cancelled") {
+        this.beforeSend?.(); // Stopped before a model had the message: whoever kept it back says what becomes of it.
+      }
       const stopReason = STOP_REASONS[stop] ?? (stop as StopReason);
       const { inputTokens, outputTokens, cacheTokens, cacheWriteTokens } = tokens;
       if (inputTokens === null) {
