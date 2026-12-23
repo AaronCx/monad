@@ -436,7 +436,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         }.joined(separator: #"\u{A}"#)
         let others = card.changedFiles - (card.command == nil ? 1 : 0)
         let more = others > 0 ? " and \(others) \(card.command == nil ? "more" : "changed") \(others == 1 ? "file" : "files")" : ""
-        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(Exact.quoted(Exact.cut(subject, to: 90)))\(more)"
+        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(Exact.quoted(Exact.cut(subject, to: Exact.roomInAQuestion)))\(more)"
     }
 
     /// Forgets this phone on the machine. Not signed: a phone whose key is void must still be able to leave.

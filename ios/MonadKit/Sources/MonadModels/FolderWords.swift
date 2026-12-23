@@ -1,8 +1,8 @@
 import Foundation
 import MonadKit
 
-/// What the app says of the folders in which a session starts, and of the sessions in which each message is signed for the sake of one. All of
-/// it is here, so that a test can read it.
+/// What the app says of the folders in which a session starts, and in its conversation of who signs and who can write there. All of it is here,
+/// so that a test can read it.
 public enum FolderWords {
     public static let folder = "Folder"
     public static let otherFolder = "Other folder"
@@ -86,8 +86,6 @@ public enum FolderWords {
     static let gitRunsPrograms = "A yes to a git command here can run programs that a repository in this folder names."
     static let whichRules = "Your own deny and ask rules count, and those of this very folder. Those of a folder above or below it do not."
     static let noInstructions = "This model is not given the project's instructions or its rules."
-    /// In the conversation, when the folder was no repository any more as the session began.
-    static let noRepository = "This folder is no repository, so the agent can read everything in it without asking."
 
     // MARK: What to do on the computer
 
@@ -96,15 +94,19 @@ public enum FolderWords {
     /// Windows takes no area.
     static func noAreas(_ machine: String) -> String { "\(machine) has no areas. Register a folder there: monad project add <folder>" }
 
-    // MARK: Where each message is signed
+    // MARK: In a conversation
 
-    // In fix mode, and in a picked folder that is no repository. There the agent reads without a question whatever a person keeps in it.
+    // Messages are signed in fix mode, and in a picked folder that is no repository. There the agent reads without a question whatever a person
+    // keeps in it.
+
+    /// When it was no repository any more as the session began, and the sheet had not said so.
+    static let noRepository = "This folder is no repository, so the agent can read everything in it without asking."
 
     /// What the phone asks to confirm for a message. Nil where none is signed. The folder has only its last name there.
     static func reason(ofMessageTo session: SessionSummary?, on machine: String, onMac: Bool) -> String? {
         guard let session, session.needsSignature else { return nil }
         if session.mode == .fix { return "Send to a session that changes files by itself" }
-        let folder = session.project.map { Exact.quoted(Exact.name($0.name, onMac: onMac, atMost: 90)) } ?? "its folder"
+        let folder = session.project.map { Exact.quoted(Exact.name($0.name, onMac: onMac, atMost: Exact.roomInAQuestion)) } ?? "its folder"
         return "Send to a session that can read everything in \(folder) on \(machine)"
     }
 

@@ -1,31 +1,8 @@
 import Foundation
-import Synchronization
 import Testing
 
 @testable import MonadKit
 @testable import MonadModels
-
-/// What a person read before each finger.
-final class Read: Sendable {
-    private let all = Mutex<[String]>([])
-    var reasons: [String] { all.withLock { $0 } }
-    func add(_ reason: String) { all.withLock { $0.append(reason) } }
-}
-
-private struct ReadingKey: DeviceKey {
-    let key: SoftwareKey
-    let read: Read
-    /// Happens while the person looks at the words.
-    let meanwhile: @Sendable () async -> Void
-    var publicKey: Data { key.publicKey }
-    var kind: String { key.kind }
-
-    func signature(for data: Data, reason: String) async throws -> Data {
-        read.add(reason)
-        await meanwhile()
-        return try await key.signature(for: data, reason: reason)
-    }
-}
 
 /// A computer with folders, and an app that was paired with it.
 @MainActor struct FolderStage {
@@ -59,7 +36,8 @@ private struct ReadingKey: DeviceKey {
         // The line knows one computer only.
         let transport: any Transport = others.isEmpty ? line : FakeNetwork([host] + others)
         phone.transport = { transport }
-        phone.key = { [read] in ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: read) { await meanwhile(host) } }
+        read.meanwhile = { await meanwhile(host) }
+        phone.key = { [read] in ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: read) }
         app = AppModel(phone)
         await app.load()
         for machine in [host] + others {

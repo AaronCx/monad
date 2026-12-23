@@ -87,6 +87,8 @@ public final class MachineModel: Identifiable {
     /// The keys of those that this version of the app cannot read.
     private(set) var unreadableQuestions: Set<String> = []
     public private(set) var info: MachineInfo?
+    /// For `Exact.name`: an accent apart from its letter is the same name there.
+    public var isMac: Bool { info?.platform == "darwin" }
     @ObservationIgnored private var infoOrder = AnswerOrder()
     public private(set) var hasMore = false
     /// Sessions that began in a folder that was no repository any more, though the person had read that it was one, and in which they wrote

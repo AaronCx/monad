@@ -19,6 +19,9 @@ import Testing
         FolderWords.cannotBeUsed, FolderWords.notKnown, FolderWords.onlyWithoutCopy, FolderWords.asksFirst, FolderWords.readsAll, FolderWords.readsFiles, FolderWords.gitRunsPrograms, FolderWords.whichRules,
         FolderWords.noInstructions, FolderWords.noRepository, FolderWords.noAnswer("Studio"), FolderWords.isEmpty, FolderWords.onlyTheFirst(5_000), FolderWords.unreadable(1),
         FolderWords.unreadable(3), FolderWords.noHit("Developer", isAll: true), FolderWords.noHit("Developer", isAll: false), FolderWords.noDeeper,
+        FolderWords.notAsked, FolderWords.notAskedAgain, FolderWords.notAsked(in: "Build fix", isUnsure: false), FolderWords.notAsked(in: "Build fix", isUnsure: true),
+        FolderWords.readOnly(isClosed: false), FolderWords.readOnly(isClosed: true), FolderWords.queued(isSigned: false), FolderWords.queued(isSigned: true),
+        FolderWords.waiting(isSigned: false), FolderWords.waiting(isSigned: true),
     ] + [1, 58].flatMap { count in [true, false].compactMap { FolderWords.repositories(count, isAll: $0) } }
     /// These end with what one types.
     private static let commands = [FolderWords.register, FolderWords.nothingRegistered, FolderWords.nameAnArea, FolderWords.noAreas("Studio")]

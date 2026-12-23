@@ -48,14 +48,13 @@ public final class FolderModel {
 
     // MARK: What stands there
 
-    private var isMac: Bool { machine.info?.isMac == true }
-    private func shown(_ name: String) -> String { Exact.name(name, onMac: isMac) }
+    private func shown(_ name: String) -> String { Exact.name(name, onMac: machine.isMac) }
 
     public var title: String { step.folder.path.last.map(shown) ?? area ?? FolderWords.folder }
     /// The names as they are, for the text that writes out by itself what nobody would see. Empty for an area.
     public var path: String {
         let path = step.folder.path.joined(separator: "/")
-        return isMac ? path.precomposedStringWithCanonicalMapping : path
+        return machine.isMac ? path.precomposedStringWithCanonicalMapping : path
     }
     /// Above the path.
     public var within: String? { area.map { FolderWords.within([$0]) } }
@@ -94,7 +93,7 @@ public final class FolderModel {
         if case .gone = state { return false }
         return hasButton && reading.isComplete
     }
-    public var useLabel: String { FolderWords.use(Exact.path(step.folder.path, onMac: isMac)) }
+    public var useLabel: String { FolderWords.use(Exact.path(step.folder.path, onMac: machine.isMac)) }
 
     // MARK: Reading
 

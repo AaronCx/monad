@@ -347,7 +347,7 @@ public final class NewSessionModel {
             }
             // It looked at the folder itself, so no list can speak for it after that, and only the person can take it again.
             if case .refused(_, let code, _) = failure, ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
-                (doubt, isOfPlace) = (.refused, true)
+                (doubt, isOfPlace) = (.unusable, true)
                 Task { await readFolders() }
             }
             if isRecorded {

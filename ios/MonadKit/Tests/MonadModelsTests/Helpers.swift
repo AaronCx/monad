@@ -56,6 +56,25 @@ struct AskingKey: DeviceKey {
     }
 }
 
+/// What a person read before each finger, and what happens while they look at it.
+@MainActor final class Read {
+    fileprivate(set) var reasons: [String] = []
+    var meanwhile: @MainActor @Sendable () async -> Void = {}
+}
+
+struct ReadingKey: DeviceKey {
+    let key: SoftwareKey
+    let read: Read
+    var publicKey: Data { key.publicKey }
+    var kind: String { key.kind }
+
+    func signature(for data: Data, reason: String) async throws -> Data {
+        await MainActor.run { read.reasons.append(reason) }
+        await read.meanwhile()
+        return try await key.signature(for: data, reason: reason)
+    }
+}
+
 /// Waits for something that other tasks bring about.
 @MainActor func eventually(_ what: Comment, _ isSo: () async throws -> Bool) async throws {
     for _ in 0..<1500 {

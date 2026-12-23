@@ -68,6 +68,9 @@ public enum Exact {
         return inOneLine(all.count > 1 ? "\u{2026}/\(end)" : end)
     }
 
+    /// The characters of a name that the question of Face ID or Touch ID has room for.
+    public static let roomInAQuestion = 90
+
     /// Not within a character that is written out: the half of one reads as other letters.
     static func cut(_ text: String, to count: Int) -> String {
         guard text.count > count else { return text }

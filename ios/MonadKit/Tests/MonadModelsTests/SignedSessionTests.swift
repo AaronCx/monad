@@ -4,25 +4,6 @@ import Testing
 @testable import MonadKit
 @testable import MonadModels
 
-/// What the phone asked the person to confirm, and what happens while it does.
-@MainActor private final class Asked {
-    var reasons: [String] = []
-    var meanwhile: @MainActor @Sendable () async -> Void = {}
-}
-
-private struct ListeningKey: DeviceKey {
-    let key: SoftwareKey
-    let asked: Asked
-    var publicKey: Data { key.publicKey }
-    var kind: String { key.kind }
-
-    func signature(for data: Data, reason: String) async throws -> Data {
-        await MainActor.run { asked.reasons.append(reason) }
-        await asked.meanwhile()
-        return try await key.signature(for: data, reason: reason)
-    }
-}
-
 /// Sessions in which each message is signed: in fix mode, and in a folder that somebody picked and that is no repository. The computer says of
 /// each whether it is one.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct SignedSessionTests {
@@ -32,7 +13,7 @@ private struct ListeningKey: DeviceKey {
         let app: AppModel
         let session: String
         let talk: ConversationModel
-        let asked: Asked
+        let asked: Read
 
         var states: [ConversationModel.Outgoing.State] { talk.outbox.map(\.state) }
         func prompts() async -> [String] {
@@ -54,10 +35,10 @@ private struct ListeningKey: DeviceKey {
         let host = FakeMachine(name: "Studio") { $0 == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \($0)")] }
         let session = await host.tell("Build fix", project: project, mode: mode)
         await host.set(signsMessages: signs, of: session)
-        let (line, asked) = (Line(host), Asked())
+        let (line, asked) = (Line(host), Read())
         var services = environment([host])
         services.transport = { line }
-        services.key = { ListeningKey(key: try SoftwareKey(rawRepresentation: $0), asked: asked) }
+        services.key = { ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: asked) }
         let app = AppModel(services)
         let key = SoftwareKey()
         try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
@@ -194,6 +175,29 @@ private struct ListeningKey: DeviceKey {
         try await eventually("in the conversation") { screen.talk.outbox.isEmpty }
         #expect(screen.asked.reasons == [Self.readsAll])
         #expect(await screen.prompts() == ["go"])
+        await screen.end()
+    }
+
+    /// By the turn of the next one the phone knows it, so for that one the finger is asked. The one before it stays, and says that it did not go.
+    @Test func theOneBehindItIsSignedAtItsTurn() async throws {
+        let screen = try await open()
+        await screen.host.withhold("session")
+        await screen.host.set(signsMessages: true, of: screen.session)
+        let answer = Gate()
+        await screen.line.after("POST prompt") { await answer.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("refused, and its answer is on its way") { await answer.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states == [.sending, .waiting(isUnsure: false)] }
+        await answer.open()
+        _ = await (first, second)
+        try await eventually("it is in the conversation") { screen.talk.outbox.count == 1 }
+        #expect(screen.asked.reasons == [Self.readsAll] && screen.talk.outbox.first?.prompt.text == "a")
+        if case .failed? = screen.states.first {} else { Issue.record("it says nothing: \(screen.states)") }
+        await screen.talk.sendAgain(try #require(screen.talk.outbox.first).id)
+        try await eventually("both are") { screen.talk.outbox.isEmpty }
+        #expect(screen.asked.reasons.count == 2)
+        #expect(await screen.prompts() == ["b", "a"])
         await screen.end()
     }
 

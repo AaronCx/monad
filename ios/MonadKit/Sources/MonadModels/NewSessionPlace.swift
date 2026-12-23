@@ -23,7 +23,7 @@ public struct FolderRow: Identifiable, Equatable, Sendable {
 /// Where the session starts.
 extension NewSessionModel {
     /// What else than the lists speaks against the chosen place. It goes with the next choice.
-    enum Doubt { case looking, silent, gone, refused }
+    enum Doubt { case looking, silent, unusable }
 
     private enum Standing { case good, looking, silent, unusable, registered }
 
@@ -32,7 +32,7 @@ extension NewSessionModel {
             return switch doubt {
             case .looking: .looking
             case .silent: .silent
-            case .gone, .refused: .unusable
+            case .unusable: .unusable
             }
         }
         return switch known?.standing(of: place) {
@@ -95,7 +95,7 @@ extension NewSessionModel {
 
     // MARK: Names
 
-    private var isMac: Bool { machine?.info?.isMac == true }
+    private var isMac: Bool { machine?.isMac == true }
 
     private func path(_ folder: FolderRef, atMost limit: Int? = nil) -> String { Exact.path(folder.path, onMac: isMac, atMost: limit) }
 
@@ -108,7 +108,7 @@ extension NewSessionModel {
     /// Two with one name are told apart by the end of the id, as two computers are. Nil when nobody knows its name.
     func area(_ id: String) -> String? {
         let areas = namedAreas
-        func name(_ area: Area) -> String { Exact.name(area.name, onMac: isMac, atMost: 90) }
+        func name(_ area: Area) -> String { Exact.name(area.name, onMac: isMac, atMost: Exact.roomInAQuestion) }
         guard let own = areas.first(where: { $0.id == id }).map(name) else { return nil }
         return areas.count { name($0) == own } > 1 ? "\(own) \u{B7} \(id.suffix(8))" : own
     }
@@ -128,13 +128,13 @@ extension NewSessionModel {
         case .chat: break
         case .project(let project):
             let isTwin = name(project).isTwin
-            named.name = Exact.name(project.name, onMac: isMac, atMost: 90)
+            named.name = Exact.name(project.name, onMac: isMac, atMost: Exact.roomInAQuestion)
             if isTwin, let folder = project.folder {
-                (named.path, named.area) = (path(folder, atMost: 90), areaIfSeveral(folder))
+                (named.path, named.area) = (path(folder, atMost: Exact.roomInAQuestion), areaIfSeveral(folder))
             } else if isTwin {
                 named.name += " \u{B7} \(project.id.suffix(8))"
             }
-        case .folder(let picked): (named.name, named.area) = (path(picked.ref, atMost: 90), areaIfSeveral(picked.ref))
+        case .folder(let picked): (named.name, named.area) = (path(picked.ref, atMost: Exact.roomInAQuestion), areaIfSeveral(picked.ref))
         }
         return named
     }
@@ -255,7 +255,7 @@ extension NewSessionModel {
             switch answer {
             case .success(let level):
                 guard let found = level.folders.first(where: { $0.name.utf8.elementsEqual(name.utf8) }) else {
-                    doubt = level.more || level.unreadable > 0 ? .silent : .gone
+                    doubt = level.more || level.unreadable > 0 ? .silent : .unusable
                     return
                 }
                 place = .folder(PickedFolder(ref: picked.ref, repository: found.repository))
@@ -267,7 +267,7 @@ extension NewSessionModel {
                     listOrder.drop()
                     await readFolders()
                 }
-            case .failure(.refused(_, "project_unavailable", _)): doubt = .gone
+            case .failure(.refused(_, "project_unavailable", _)): doubt = .unusable
             case .failure: doubt = .silent
             }
         }
