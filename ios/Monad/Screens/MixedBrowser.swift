@@ -13,7 +13,7 @@ struct MixedBrowser: View {
         Group {
             if let access = selected, access.isCurrent {
                 NavigationStack {
-                    MixedSessions(client: access.client, computer: access.computer)
+                    MixedSessions(access: access)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("Computers", systemImage: "chevron.backward") { selected = nil }

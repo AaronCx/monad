@@ -122,6 +122,34 @@ private struct InterruptedKey: DeviceKey {
         await app.end()
     }
 
+    /// What was chosen and written is right in most of these cases, and nobody should change it because of the clock.
+    @Test func aPreviewSaysWhyThereIsNone() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let access = try #require(app.mixedAccess(to: machine))
+        let session = try await access.client.startMixedSession()
+        let path = "POST /mixed/\(session)/preview"
+        func why() async -> String {
+            do throws(MachineFailure) {
+                _ = try await access.client.previewMixedTurn(MixedTurn(destination: "synthetic-local", role: "drafter", text: "Draft"), in: session)
+                return "a preview"
+            } catch { return access.whyNoPreview(error) }
+        }
+        #expect(await why() == "a preview")
+        // Only this one is about the turn.
+        await between.next(path, .computer(400, Between.refusal("invalid_request")))
+        #expect(await why().hasPrefix("Could not prepare the preview. Use a configured destination and a role of up to 64 letters,"))
+        await between.next(path, .computer(409, Between.refusal("mixed_busy")))
+        #expect(await why().hasPrefix("The host is busy or the session changed."))
+        for (status, code) in [(403, "login_refused"), (401, "clock_differs"), (429, "too_many_requests"), (503, "mixed_unavailable")] {
+            await between.next(path, .computer(status, Between.refusal(code)))
+            #expect(await why() == Words.of(.refused(status: status, code: code, message: "Fixture"), "Studio"))
+        }
+        await between.next(path, .says(200, Between.html), .says(502, Between.html), .lost, .late)
+        for failure in [MachineFailure.stranger(status: 200), .noMonadd, .lineBroke, .busy] { #expect(await why() == Words.of(failure, "Studio")) }
+        await app.end()
+    }
+
     /// Whoever left the list of mixed sessions does not wait for its answer any more, and it is true all the same.
     @Test func aCancelledReadCannotHideThatThePhoneWasRemoved() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)

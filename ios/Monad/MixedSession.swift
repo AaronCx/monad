@@ -16,7 +16,7 @@ struct MixedSession: View {
         let expires: ContinuousClock.Instant
     }
 
-    let client: MachineClient
+    let access: MixedAccess
     let machine: MachineInfo
     let id: String
     @Environment(\.scenePhase) private var scenePhase
@@ -43,6 +43,7 @@ struct MixedSession: View {
     private enum Field { case role, instruction, excerpt }
     @FocusState private var field: Field?
 
+    private var client: MachineClient { access.client }
     private var readID: UUID? { scenePhase == .active && busy == nil && review == nil ? revision : nil }
     private var events: [LogEvent] { transcript.events }
     private var status: MixedEventPage.Session? { transcript.session }
@@ -388,8 +389,7 @@ struct MixedSession: View {
             } catch MachineFailure.notConfirmed {
                 outcome = "Preview was not signed."
             } catch {
-                outcome = error.mixedTurnRefusalGuidance
-                    ?? "Could not prepare the preview. Use a configured destination and a role of up to 64 letters, digits, underscores, or hyphens, starting with a letter or digit."
+                outcome = access.whyNoPreview(error)
             }
         }
     }

@@ -4,8 +4,7 @@ import MonadModels
 import SwiftUI
 
 struct MixedSessions: View {
-    let client: MachineClient
-    let computer: String
+    let access: MixedAccess
     @State private var machine: MachineInfo?
     @State private var sessions: [MixedSessionSummary] = []
     @State private var hasLoadedSessions = false
@@ -17,6 +16,8 @@ struct MixedSessions: View {
     @State private var selection: String?
     @State private var busy = false
     @State private var message: String?
+
+    private var client: MachineClient { access.client }
 
     private var canStart: Bool {
         guard supportsMixed, !startUnverified else { return false }
@@ -68,10 +69,10 @@ struct MixedSessions: View {
         .disabled(busy)
         .navigationTitle("Mixed sessions")
         .navigationDestination(item: $selection) { id in
-            if let machine { MixedSession(client: client, machine: machine, id: id) }
+            if let machine { MixedSession(access: access, machine: machine, id: id) }
         }
         .navigationDestination(for: String.self) { id in
-            if let machine { MixedSession(client: client, machine: machine, id: id) }
+            if let machine { MixedSession(access: access, machine: machine, id: id) }
         }
         .task { load() }
     }
@@ -151,7 +152,7 @@ struct MixedSessions: View {
                     // `MixedBrowser` closes this page with the pairing.
                     if error == .unpaired || error.isRemoval { return }
                     supportsMixed = false
-                    message = Words.of(error, Exact.shown(computer))
+                    message = access.words(for: error)
                     return
                 }
             }
