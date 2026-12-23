@@ -53,13 +53,16 @@ public final class ConversationModel: Identifiable {
     private struct Kept: Codable {
         var outbox: [Outgoing]
         var taken: [Taken]
+        /// Whoever wrote it calls a message failed only when it is not there, and writes that it is on its way before it goes out. Nil from an
+        /// earlier version.
+        var isExact: Bool?
 
-        init(outbox: [Outgoing], taken: [Taken]) { (self.outbox, self.taken) = (outbox, taken) }
+        init(outbox: [Outgoing], taken: [Taken], isExact: Bool? = true) { (self.outbox, self.taken, self.isExact) = (outbox, taken, isExact) }
 
         init(_ data: Data) {
             let decoder = JSONDecoder()
             // An earlier version of the app kept the list alone.
-            self = (try? decoder.decode(Self.self, from: data)) ?? Kept(outbox: (try? decoder.decode([Outgoing].self, from: data)) ?? [], taken: [])
+            self = (try? decoder.decode(Self.self, from: data)) ?? Kept(outbox: (try? decoder.decode([Outgoing].self, from: data)) ?? [], taken: [], isExact: nil)
         }
     }
 
@@ -200,7 +203,9 @@ public final class ConversationModel: Identifiable {
                 outbox = (sent?.outbox ?? []).map { message in
                     switch message.state {
                     case .sent, .queued, .withdrawn: message
-                    default: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure), after: message.after)
+                    // It is not there.
+                    case .failed where sent?.isExact == true: message
+                    case .sending, .failed, .unsure: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure), after: message.after)
                     }
                 } + outbox
                 taken = (sent?.taken ?? []) + taken

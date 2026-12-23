@@ -176,4 +176,36 @@ extension MachineStore {
         #expect(await screen.line.count == 1)
         await screen.end()
     }
+
+    /// The computer said that it did not take it, and nothing that comes later changes that.
+    @Test func aMessageThatIsNotThereIsNotInDoubtAfterANewStart() async throws {
+        let screen = try await open()
+        await screen.host.refuse("POST /sessions/*/prompt", 409, "queue_full")
+        screen.talk.draft = "run it"
+        await screen.talk.send()
+        let refused = ConversationModel.Outgoing.State.failed("The computer says queue_full.")
+        #expect(await screen.states == [refused])
+        let store = screen.app.machines[0].store
+        try await eventually("it is kept") { try await store.kept(for: screen.session).outbox.contains("queue_full") }
+        let next = try await endAndStart(screen)
+        #expect(await next.states == [refused])
+        // Sent again it is in doubt from the moment in which it goes out.
+        await next.line.hang()
+        let sending = Task { await next.talk.sendAgain(next.talk.outbox[0].id) }
+        try await eventually("on its way") { await next.line.isHanging }
+        let last = try await endAndStart(next)
+        #expect(await last.states == [.unsure("Not sure whether it arrived.")])
+        await last.line.letGo()
+        await sending.value
+        await last.end()
+    }
+
+    /// Those versions said so also where nobody knew: the first one of whatever it was not sure of, and later ones of a page of somebody else.
+    @Test(arguments: [#"[%]"#, #"{"outbox":[%],"taken":[]}"#]) func whatAnEarlierVersionCalledFailedIsInDoubt(list: String) async throws {
+        let host = FakeMachine(name: "Studio")
+        let row = #"{"prompt":{"id":"m1","text":"run it"},"state":{"failed":{"_0":"Not found"}},"after":1}"#
+        let screen = try await screen(host, HangingLine(host), host.tell("a"), kept: ("", list.replacing("%", with: row)))
+        #expect(await screen.states == [.unsure("Not sure whether it arrived.")])
+        await screen.end()
+    }
 }
