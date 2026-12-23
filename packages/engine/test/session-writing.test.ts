@@ -104,6 +104,8 @@ function open(
     laterStartMs?: number;
     /** Whether an abort ends such a start, as it does each of monad's own. */
     heedsAbort?: boolean;
+    /** How long the end of monadd waits for such a start. */
+    shutdownStartWaitMs?: number;
     /** Sets up each backend as it is made. */
     made?: (backend: Backend) => void;
   } = {},
@@ -116,6 +118,7 @@ function open(
   const manager = new SessionManager({
     store,
     idleEndMs: options.idleEndMs ?? 0,
+    shutdownStartWaitMs: options.shutdownStartWaitMs,
     ...(options.pid === undefined ? {} : { pid: options.pid }),
     ...(options.processAlive === undefined ? {} : { processAlive: options.processAlive }),
     createBackend: (_record, hooks, signal) => {
@@ -1121,6 +1124,25 @@ describe("the end of monadd", () => {
     }
   });
 
+  test("that does not wait for a start until it ends leaves that turn as it is, and the next monadd says that it was interrupted", async () => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { laterStartMs: 60_000, shutdownStartWaitMs: 20 });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    Object.assign(first.backends[0] as Backend, { ended: true });
+    first.manager.submit(id, message("p1"));
+    first.manager.submit(id, message("p2"));
+    await until(() => first.starts() === 2, "the start");
+    await first.manager.shutdown();
+    expect([first.store.get(id)?.status, first.store.replay(id).at(-1)?.kind]).toEqual(["running", "prompt"]);
+    first.store.close();
+
+    const second = open(dbPath);
+    expect(second.manager.recoverStates()).toBe(1);
+    expect(second.store.replay(id).at(-1)).toMatchObject({ kind: "error", payload: { interrupted: "running" } });
+    expect(second.store.get(id)?.status).toBe("idle");
+    expect(second.manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p2" }] });
+  });
+
   test.each(["ends well", "fails"])("does not send again what a vendor has, and starts nothing that waits behind it, when that turn %s", async (how) => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const { id } = await manager.create({ cwd: "/tmp/repo" });
@@ -1152,12 +1174,13 @@ describe("the end of monadd", () => {
   });
 
   test("does not bring back a message whose turn a person cancelled before", async () => {
-    const { manager, backends } = open(join(newDir(), "monad.db"));
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const { id } = await manager.create({ cwd: "/tmp/repo" });
     const { promise: setting, resolve: set } = Promise.withResolvers<void>();
     (backends[0] as Backend).setting = setting;
     manager.submit(id, message("p1"));
     await manager.cancel(id);
+    expect(store.get(id)?.status).toBe("idle"); // It says so at once, and does not wait for the vendor.
     const stopped = manager.shutdown();
     set();
     await stopped;

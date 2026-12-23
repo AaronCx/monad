@@ -1893,8 +1893,9 @@ export class SessionManager {
     } finally {
       await session?.backend?.cancel();
       // The turn may already have set itself idle while the backend acknowledged the cancel.
-      // Still notify observers of the completed cancel without writing over a successor. A close said all there is.
-      const over = session !== undefined && isOver(session);
+      // Still notify observers of the completed cancel without writing over a successor. A close said all there is, and as
+      // monadd ends a turn that still runs says it: if that does not come any more, the next monadd finds it running.
+      const over = (session !== undefined && isOver(session)) || (by === null && this.inTurn(id));
       if (ours && !over && !this.finishRun(id, run, "localCancel") && this.store.get(id)?.status === "idle") {
         this.changed({ sessionId: id, kind: "status" });
       }
