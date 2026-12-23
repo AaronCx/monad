@@ -95,6 +95,8 @@ export class UnfitServerError extends Error {}
 /** The first one that knows `truncate` for a chat. One before it leaves messages out without a word. */
 const OLDEST = [0, 12, 6];
 export const OLDEST_OLLAMA = OLDEST.join(".");
+/** What a person can do at the computer of an Ollama to have a model that monad can work with. */
+export const GET_A_MODEL = "run: ollama pull qwen3:8b";
 /** For each of the two questions. A computer that is asleep would otherwise be waited for as long as a slow model. */
 const LOOK_LIMIT_MS = 5000;
 const LOOK_SIZE_LIMIT = 1024 * 1024;

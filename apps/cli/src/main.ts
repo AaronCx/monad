@@ -55,6 +55,10 @@ function usage(): string {
     "  ls                               list sessions",
     "  harness                          what sessions can run on here, and what to",
     "                                   do where something is missing",
+    "  model add <provider>             set up a paid provider: asks for its key",
+    "  model add <name> --url <address> add a model server of yours, such as the Ollama",
+    "                                   on another computer",
+    "  model remove <name>[/<model>]    take it out again",
     "  daemon start|stop|status         manage monadd",
     "  device pair [--name <text>]      pair a phone: it scans a code, you type here",
     "                                   the six digits it shows",
@@ -389,6 +393,10 @@ try {
       break;
     case "harness":
       process.exit(await cmdHarness(rest));
+      break;
+    case "model":
+      // Loaded here only, for the model SDK behind it.
+      process.exit(await (await import("./model.ts")).cmdModel(rest));
       break;
     case "daemon":
       await cmdDaemon(rest);

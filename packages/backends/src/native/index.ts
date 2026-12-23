@@ -29,21 +29,31 @@ import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
 
 export type { TurnStats } from "./loop.ts";
 export { isSameModel, lookAtServer, type ServerLook } from "./found.ts";
+export { askForModels, type Offer, type OfferedModel } from "./catalog.ts";
+export { removeMember, setMember } from "./json-edit.ts";
 export { createMixedResolver } from "./mixed.ts";
-export { OLDEST_OLLAMA } from "./ollama.ts";
+export { GET_A_MODEL, OLDEST_OLLAMA } from "./ollama.ts";
 export {
   addressMark,
+  changeProviders,
   type Found,
   idBaseUrlRefusal,
+  isCompany,
   isListening,
+  isOpenToRead,
+  isProviderName,
+  loadProvidersConfig,
+  looksLikeKey,
   type NativeSetup,
   nativeSetup,
   type ProviderPlace,
   providerPlace,
   providersNotes,
+  providersPath,
+  refuseKey,
 } from "./provider.ts";
 export { type ChecksCaller, httpChecksCaller } from "./tools/checks.ts";
-export { reapNativeLeftovers } from "./tools/shell.ts";
+export { PROVIDER_KEY_VARIABLES, reapNativeLeftovers } from "./tools/shell.ts";
 
 type ModelStream = Awaited<ReturnType<NonNullable<LanguageModelMiddleware["wrapStream"]>>>["stream"];
 type StreamPart = ModelStream extends ReadableStream<infer Part> ? Part : never;

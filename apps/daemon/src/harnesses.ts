@@ -2,6 +2,7 @@ import { type HarnessLook, HARNESSES } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
+  GET_A_MODEL,
   isSameModel,
   type NativeSetup,
   nativeSetup,
@@ -327,8 +328,6 @@ function lookAt(place: ProviderPlace, seen: Map<string, HarnessLook>): HarnessLo
       };
 }
 
-/** What a person can do at the computer that a server is on, to have a model that monad can work with. */
-const GET_ONE = "run: ollama pull qwen3:8b";
 const NEEDS = { state: "not_installed" as const };
 
 /**
@@ -400,7 +399,7 @@ function withoutModel(place: ProviderPlace, look: ServerLook | undefined): Harne
   const { detail } = leftOut(place, look, []) ?? {};
   return {
     ...NEEDS,
-    hint: `${id} has no model that monad can work with. On ${here ? "the" : "that"} computer ${GET_ONE}`,
+    hint: `${id} has no model that monad can work with. On ${here ? "the" : "that"} computer ${GET_A_MODEL}`,
     detail: detail ?? `the Ollama at ${baseURL} has no model yet; get one there: ollama pull qwen3:8b`,
   };
 }

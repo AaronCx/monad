@@ -35,13 +35,15 @@ const COMPANIES = {
 };
 type Company = keyof typeof COMPANIES;
 /** Whatever the owner typed as a name can be one that every object has, like "constructor". */
-const isCompany = (provider: string): provider is Company => Object.hasOwn(COMPANIES, provider);
+export const isCompany = (provider: string): provider is Company => Object.hasOwn(COMPANIES, provider);
 /** The one name of a server on this computer that has an address without the file, and that speaks Ollama's own interface. */
 const OLLAMA = "ollama";
 const DEFAULT_CONTEXT_WINDOW = 32_768;
 /** Below this many tokens a chat with a few files in it is soon full. */
 const LITTLE_TEXT = 16_384;
 
+/** A name that can stand in the file. One with a key in it cannot. */
+export const isProviderName = (name: string) => NativeProviderSchema.safeParse(name).success && !looksLikeKey(name, []);
 /** An address without a path, as that of an Ollama, can be written without the slash at its end. */
 const withItsSlash = (url: string) => safeBaseUrl(url) ?? safeBaseUrl(`${url}/`) ?? url;
 const ProviderEntry = z.strictObject({
@@ -112,7 +114,7 @@ const LoopEntry = z.strictObject({
 /** Strict, so a misspelled setting is an error and not a silent default. */
 const ProvidersFileSchema = z.strictObject({
   providers: z.record(z.string(), ProviderEntry).superRefine((providers, ctx) => {
-    for (const name of Object.keys(providers).filter((each) => !NativeProviderSchema.safeParse(each).success || looksLikeKey(each, []))) {
+    for (const name of Object.keys(providers).filter((each) => !isProviderName(each))) {
       const why = "a provider's name has 1 to 32 small letters, digits and -, and no key in it";
       ctx.addIssue({ code: "custom", path: [name], params: { why } });
     }
