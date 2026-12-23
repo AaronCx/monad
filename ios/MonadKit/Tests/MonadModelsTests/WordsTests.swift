@@ -80,8 +80,8 @@ import Testing
     ]
 
     private nonisolated static let unsigned: [MachineFailure] = [
-        .unreachable("The request timed out."), .noMonadd, .lineBroke, .lineClosed, .lineTooSlow, .unpaired, .notThrough, .stranger(status: 0),
-        .stranger(status: 404), .removed, .locked, .keyGone, .unreadable("not JSON"), .notConfirmed("cancelled"),
+        .unreachable("Could not connect to the server."), .timedOut, .busy, .noMonadd, .lineBroke, .lineClosed, .lineTooSlow, .unpaired, .notThrough,
+        .stranger(status: 0), .stranger(status: 404), .removed, .locked, .keyGone, .unreadable("not JSON"), .notConfirmed("cancelled"),
         // This phone refused it itself, and nothing went out.
         .refused(status: 0, code: "clock_differs", message: "x"),
         .refused(status: 0, code: "invalid_request", message: "This app made a request that cannot be sent."),
@@ -111,6 +111,7 @@ import Testing
         switch failure {
         case .noMonadd: "Studio is on, but monadd does not answer there."
         case .lineBroke, .lineClosed, .lineTooSlow: "The answer of Studio did not come through. The connection broke, or it is too slow."
+        case .busy: "Studio did not answer in time. It can be busy, or the connection is too slow."
         case .unreachable: "Studio cannot be reached. Is it awake, and is Tailscale on here and there?"
         case .unpaired: "This phone is not paired with Studio any more."
         case .notThrough: "That did not get through. It was too large, or the connection is too slow."
@@ -129,7 +130,7 @@ import Testing
     @Test func everyFailureHasItsSentence() {
         for failure in Self.all { #expect(Words.of(failure, Self.name) == sentence(failure), "\(failure)") }
         let own = Self.signed.compactMap(\.words)
-        #expect(own.count == 7 && Set(own + Self.unsigned.map(sentence)).count == own.count + 12)
+        #expect(own.count == 7 && Set(own + Self.unsigned.map(sentence)).count == own.count + 13)
         #expect(Words.of(.refused(status: 418, code: "new_code", message: ""), Self.name) == "Studio said no.")
     }
 
@@ -137,7 +138,7 @@ import Testing
     @Test func onlyAComputerThatIsOutOfReachCannotBeReached() {
         for failure in Self.all {
             let says = texts(failure).map { $0.lowercased().contains("cannot be reached") }
-            #expect(failure.isOutOfReach == (failure == .unreachable("The request timed out.")), "\(failure)")
+            #expect(failure.isOutOfReach == [.unreachable("Could not connect to the server."), .timedOut].contains(failure), "\(failure)")
             #expect(says == [failure.isOutOfReach, false, failure.isOutOfReach, false, failure.isOutOfReach], "\(failure)")
             #expect((MachineTrouble(failure, Self.name).symbol == "moon.zzz") == failure.isOutOfReach, "\(failure)")
         }
@@ -247,6 +248,62 @@ import Testing
             await studio.set(standIn: nil)
             try await eventually("it is there again") { machine.reach == .online }
         }
+        await app.end()
+    }
+
+    // MARK: One that is there and takes its time
+
+    private static let isLate = "Studio did not answer in time. It can be busy, or the connection is too slow."
+
+    /// Its stream is open all the while. A start can take longer than this phone waits, and nobody has to look whether it is awake then.
+    @Test func whatTakesTooLongIsNotOutOfReach() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let session = await studio.tell("Tidy up", turns: [("ask", [.say("answer")])])
+        await studio.ask(["title": "x", "folder": "/w", "choices": [["id": "n", "name": "No", "kind": "reject_once"]]], in: session)
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let new = NewSessionModel(app)
+        await new.load()
+        new.text = "Try this"
+        await between.next("POST /sessions", .late)
+        #expect(await new.start() == nil)
+        #expect(new.problem == "\(Self.isLate) The session may have started all the same. Check the list of sessions.")
+
+        await between.next("PATCH /sessions/\(session)", .late)
+        #expect(await machine.rename(session, to: "Another") == Self.isLate)
+
+        try await eventually("a question") { app.questions.count == 1 }
+        let item = app.questions[0]
+        await between.next("POST /sessions/\(session)/permissions/\(item.question.key)", .late)
+        _ = await machine.answer(item, yes: false)
+        #expect(app.notice == "Tidy up: \(Self.isLate) Not sure whether your answer arrived.")
+
+        await between.next("GET /sessions/\(session)/events", Array(repeating: .late, count: 500))
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("it says why") { if case .lost = talk.link { true } else { false } }
+        #expect(talk.link == .lost(Self.isLate))
+        #expect(machine.reach == .online && machine.stateLine.hasPrefix("Online"))
+        #expect(await between.count("GET /stream") == 1)
+        await talk.close()
+        await app.end()
+    }
+
+    /// The list does not come, and the stream stays open. Once that is gone too, nobody knows whether the computer is awake.
+    @Test func aListThatComesTooLateIsNotOutOfReach() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        await between.next("GET /sessions", Array(repeating: .late, count: 500))
+        await machine.refresh()
+        try await eventually("it says why") { if case .off = machine.reach { true } else { false } }
+        #expect(machine.trouble?.title == "Studio did not answer in time" && machine.trouble?.symbol == "exclamationmark.triangle")
+        #expect(machine.trouble?.text == "It can be busy, or the connection is too slow." && machine.stateLine == "Did not answer in time")
+        #expect(machine.absence == Self.isLate && app.nothingWaits == "Studio sends nothing, so a question can still wait there.")
+        #expect(await between.count("GET /stream") == 1)
+        await between.next("GET /stream", Array(repeating: .late, count: 500))
+        await studio.hangUp()
+        try await eventually("nobody answers") { machine.trouble?.title == "Studio cannot be reached" }
+        for request in ["GET /stream", "GET /sessions"] { await between.forget(request) }
+        try await eventually("it is there again") { machine.reach == .online }
         await app.end()
     }
 

@@ -420,7 +420,7 @@ public final class MachineModel: Identifiable {
             // While its stream is open, a computer that answers with a refusal is there all the same.
             switch error {
             case .refused, .unreadable, .notConfirmed, .notThrough, .stranger: if !isStreamOpen { lose(error) }
-            case .unreachable, .unpaired, .removed, .keyGone: lose(error)
+            case .unreachable, .unpaired, .removed, .keyGone: lose(asKnown(error))
             // That is of this phone and says nothing of the computer.
             case .locked: break
             }
@@ -481,12 +481,16 @@ public final class MachineModel: Identifiable {
         }
     }
 
+    /// The same with what is known of the computer now. While its stream is open it is there, whatever becomes of one request: a start can take
+    /// it longer than this phone waits.
+    private func asKnown(_ failure: MachineFailure) -> MachineFailure { isStreamOpen ? failure.whileItIsThere : failure }
+
     /// Why something that was asked of it did not work. Once the pairing is over nothing goes out of this phone, and what is asked then has no
     /// reason of its own but that.
     func words(for failure: MachineFailure) -> String {
         // The computer speaks of a question there, and that is not what this was. An answer to one has its words in `answer`.
         if case .refused(_, "nonce_refused", _) = failure { return "That took too long. Try it once more." }
-        return Words.of(failure == .unpaired && reach == .unpaired ? .removed : failure, name)
+        return Words.of(failure == .unpaired && reach == .unpaired ? .removed : asKnown(failure), name)
     }
 
     func refusedPairing() { lose(.removed) }
@@ -722,7 +726,7 @@ public final class MachineModel: Identifiable {
                 addNote()
                 return nil
             }
-            var words = Words.of(error, name)
+            var words = Words.of(asKnown(error), name)
             if isUnsure {
                 let doubt = "Not sure whether your \(note == nil ? "answer" : "answer and your note") arrived."
                 words = error.isDoubt ? doubt : "\(Self.sentence(words)) \(doubt)"

@@ -19,17 +19,21 @@ public final class NetworkTransport: Transport {
     /// It keeps its delegate until it is told to end, so the delegate is not this object, and this one can go. Tests look into it for
     /// what really goes out.
     let session: URLSession
+    /// So many seconds nothing may come of an answer.
+    private let patience: TimeInterval
 
     public convenience init() { self.init(largestAnswer: ProofLimit.sealedAnswer) }
 
-    /// Only a test has another limit.
-    convenience init(largestAnswer: Int) { self.init(largestAnswer: largestAnswer, otherAddress: nil) }
+    /// Only a test has another limit, or less patience.
+    convenience init(largestAnswer: Int = ProofLimit.sealedAnswer, patience: TimeInterval = 20) {
+        self.init(largestAnswer: largestAnswer, patience: patience, otherAddress: nil)
+    }
 
     #if DEBUG
     /// For a monadd in test mode, which listens on this device and has no Tailscale in front of it. Only the connection goes there:
     /// what is signed and sealed has the address of the link, as everywhere.
     public convenience init(loopbackPort: UInt16) {
-        self.init(largestAnswer: ProofLimit.sealedAnswer, otherAddress: "http://127.0.0.1:\(loopbackPort)")
+        self.init(largestAnswer: ProofLimit.sealedAnswer, patience: 20, otherAddress: "http://127.0.0.1:\(loopbackPort)")
     }
 
     /// The port that a test gives the app when it launches it.
@@ -38,8 +42,9 @@ public final class NetworkTransport: Transport {
     }
     #endif
 
-    private init(largestAnswer: Int, otherAddress: String?) {
+    private init(largestAnswer: Int, patience: TimeInterval, otherAddress: String?) {
         self.largestAnswer = largestAnswer
+        self.patience = patience
         self.otherAddress = otherAddress
         requests = Requests(largestAnswer: largestAnswer)
         let configuration = URLSessionConfiguration.ephemeral
@@ -63,7 +68,12 @@ public final class NetworkTransport: Transport {
         let body = BodyBuffer(room: largestAnswer)
         let (head, reader) = try await begin(request, body)
         var data = Data()
-        while let chunk = try await reader.next() { data.append(chunk) }
+        do {
+            while let chunk = try await reader.next() { data.append(chunk) }
+        } catch let error as URLError where error.code == .timedOut {
+            // Whoever asks does not see that the head was there.
+            throw MachineFailure.noAnswer(error, hasBegun: true)
+        }
         // Also a call that was cancelled hears what a whole answer says: it can be that the computer removed this phone.
         guard body.isWhole else { throw CancellationError() }
         return (data, head)
@@ -91,7 +101,7 @@ public final class NetworkTransport: Transport {
         var request = request
         // monadd gives a body 30 seconds to come before it looks at the request.
         let bodyTime: TimeInterval = request.httpBody?.isEmpty ?? true ? 0 : 30
-        request.timeoutInterval = isStream ? 60 : 20 + bodyTime
+        request.timeoutInterval = isStream ? 60 : patience + bodyTime
         if let otherAddress {
             // Behind the address nothing may change, not even its spelling, or the proof does not fit.
             let parts = request.url?.absoluteString.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false) ?? []

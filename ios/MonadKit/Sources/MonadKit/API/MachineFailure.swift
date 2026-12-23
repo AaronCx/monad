@@ -35,15 +35,30 @@ public enum MachineFailure: Error, Hashable, Sendable {
     public static let lineClosed = MachineFailure.unreachable("The connection was closed.")
     public static let lineTooSlow = MachineFailure.unreachable("The connection is too slow.")
 
-    /// By what the carrier says. Its code tells, because its words are in the language of the phone.
-    static func noAnswer(_ error: any Error) -> MachineFailure {
-        (error as? URLError)?.code == .networkConnectionLost ? .lineBroke : .unreachable(error.localizedDescription)
+    // Nothing came until the time was over. So it is with a computer that sleeps, and with one that takes long for what it was asked.
+    public static let timedOut = MachineFailure.unreachable("No answer came in time.")
+    static let wentSilent = MachineFailure.unreachable("The connection went silent.")
+    /// The same of a computer that is known to be there.
+    public static let busy = MachineFailure.unreachable("The computer is there, and no answer came in time.")
+
+    /// For a computer that is known to be there. Where no connection can be made at all, that is newer than what is known.
+    public var whileItIsThere: MachineFailure { [.timedOut, .wentSilent].contains(self) ? .busy : self }
+
+    /// By what the carrier says. Its code tells, because its words are in the language of the phone. `hasBegun`: the head of the answer was
+    /// there, so somebody was too.
+    static func noAnswer(_ error: any Error, hasBegun: Bool = false) -> MachineFailure {
+        if let failure = error as? MachineFailure { return failure }
+        return switch (error as? URLError)?.code {
+        case .networkConnectionLost?: .lineBroke
+        case .timedOut?: hasBegun ? .lineTooSlow : .timedOut
+        default: .unreachable(error.localizedDescription)
+        }
     }
 
     public var isBrokenLine: Bool { [.lineBroke, .lineClosed, .lineTooSlow].contains(self) }
 
     /// Nobody answers at its address: it is off or asleep, or Tailscale is off here or there.
-    public var isOutOfReach: Bool { if case .unreachable = self { self != .noMonadd && !isBrokenLine } else { false } }
+    public var isOutOfReach: Bool { if case .unreachable = self { self != .noMonadd && self != .busy && !isBrokenLine } else { false } }
 
     /// Refusals that are about one request or one moment: another try gets another number, or comes when it is over.
     private static let passing: Set<String> = [

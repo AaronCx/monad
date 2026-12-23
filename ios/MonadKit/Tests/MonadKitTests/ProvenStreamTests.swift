@@ -273,6 +273,8 @@ private typealias Turns = Studio.Turns
         #expect(await failure(404, .dataLengthExceedsMaximum) == .stranger(status: 404))
         #expect(await failure(502, .dataLengthExceedsMaximum) == .noMonadd)
         #expect(await failure(404, .networkConnectionLost) == .lineBroke)
+        // Whoever began to answer is there.
+        #expect(await failure(404, .timedOut) == .lineTooSlow)
     }
 
     @Test func aStreamBeginsAtTheDoorThatTheComputerNamed() async throws {

@@ -351,7 +351,7 @@ public final class ConversationModel: Identifiable {
             }
         case .disconnected(let failure, _):
             queueRevision = UUID()
-            link = .lost(Words.of(failure, machine.name))
+            link = .lost(machine.words(for: failure))
             needsSomebody = failure.needsSomebody
         case .ended(let failure):
             isCatchingUp = false

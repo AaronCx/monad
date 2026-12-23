@@ -520,6 +520,26 @@ private let signed = headers.map { "\($0): \($1)\r\n" }.joined()
         for task in [call, withBody, stream] { await task.value }
     }
 
+    /// A computer that sleeps does not even send a head. Where one came and the rest does not, the line is too slow.
+    @Test(.timeLimit(.minutes(2))) func anAnswerThatStopsInTheMiddleIsNotTheSameAsNone() async throws {
+        let server = try Server { path, connection in
+            if path == "/half" { send("HTTP/1.1 200 OK\r\n\(signed)Content-Type: application/octet-stream\r\nContent-Length: 6\r\n\r\nsea", connection) }
+        }
+        defer { server.stop() }
+        let base = try await server.start()
+        func ask(_ path: String, _ patience: TimeInterval) async -> (any Error)? {
+            let transport = NetworkTransport(patience: patience)
+            defer { transport.close() }
+            do { _ = try await transport.send(URLRequest(url: base.appending(path: path))) } catch { return error }
+            return nil
+        }
+        // On a busy machine the head can need longer than that.
+        var half: MachineFailure?
+        for patience in [0.5, 5, 20] where half == nil { half = await ask("half", patience) as? MachineFailure }
+        #expect(half == .lineTooSlow)
+        #expect((await ask("none", 0.5) as? URLError)?.code == .timedOut)
+    }
+
     /// A whole answer can say that the computer removed this phone, and whoever gave up asking is told that too.
     @Test func whatCameWholeStaysWholeWhenItsReaderLeaves() async throws {
         func read(_ ends: [BodyBuffer.End]) async throws -> (Data?, Bool) {

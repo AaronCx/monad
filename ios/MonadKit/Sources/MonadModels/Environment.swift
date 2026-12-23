@@ -65,12 +65,14 @@ struct VoidKey: DeviceKey {
 /// What went wrong, for a person.
 public enum Words {
     static let isItAwake = "Is it awake, and is Tailscale on here and there?"
+    static let isItBusy = "It can be busy, or the connection is too slow."
     static let notShown = "Nothing that it says is shown here. If monad was set up anew there, pair this phone again."
 
     public static func of(_ failure: MachineFailure, _ machine: String) -> String {
         switch failure {
         case .noMonadd: "\(machine) is on, but monadd does not answer there."
         case _ where failure.isBrokenLine: "The answer of \(machine) did not come through. The connection broke, or it is too slow."
+        case .busy: "\(machine) did not answer in time. \(isItBusy)"
         case .unreachable: "\(machine) cannot be reached. \(isItAwake)"
         case .notThrough: "That did not get through. It was too large, or the connection is too slow."
         case .stranger: "Something else answers at the address of \(machine). \(notShown)"

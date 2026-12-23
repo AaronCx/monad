@@ -263,6 +263,18 @@ private typealias Turns = Studio.Turns
         #expect(nobody?.isBrokenLine == false && nobody?.isOutOfReach == true)
     }
 
+    /// A computer that sleeps takes as long as one that is at work, so only what else is known of it tells the two apart.
+    @Test func whatTakesTooLongIsKnownByItsCode() async {
+        let late = await failure(Studio(Turns.fails(.timedOut)))
+        #expect(late == .timedOut && late?.isOutOfReach == true && late?.whileItIsThere == .busy)
+        #expect(!MachineFailure.busy.isOutOfReach && !MachineFailure.busy.isBrokenLine && MachineFailure.busy.mayHaveRun && !MachineFailure.busy.isFinal)
+        #expect(MachineFailure.wentSilent.isOutOfReach && MachineFailure.wentSilent.whileItIsThere == .busy)
+        // What the phone hears now is newer than that its stream is open.
+        for other in [MachineFailure.unreachable("no route"), .noMonadd, .lineBroke, .removed] { #expect(other.whileItIsThere == other) }
+        // The carrier saw the head of the answer, so whoever answers is there.
+        #expect(await failure(Studio { _, _ in throw MachineFailure.lineTooSlow }) == .lineTooSlow)
+    }
+
     @Test func aRefusalComesWithItsCodeAndWords() async throws {
         let studio = Studio(
             Turns.refuses(404, "not_found"), Turns.says(500, Data(#"{"error":{"code":"internal","message":7}}"#.utf8)), Turns.says(400, Data("[]".utf8)),

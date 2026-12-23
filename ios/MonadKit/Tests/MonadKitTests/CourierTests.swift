@@ -49,7 +49,7 @@ private typealias Turns = Studio.Turns
     }
     private static let rows: [Row] = [
         Row(what: "a good answer", turns: [Turns.answers], failure: nil, again: 1, never: 1),
-        Row(what: "no answer", turns: [Turns.fails(.timedOut, arrives: true)], failure: .unreachable(URLError(.timedOut).localizedDescription), again: 1, never: 1, mayHaveRun: true),
+        Row(what: "no answer", turns: [Turns.fails(.timedOut, arrives: true)], failure: .timedOut, again: 1, never: 1, mayHaveRun: true),
         Row(what: "an unsigned 503", turns: [Turns.stranger(503)], failure: .noMonadd, again: 1, never: 1, mayHaveRun: true),
         Row(what: "an unsigned 413", turns: [Turns.stranger(413)], failure: .notThrough, again: 1, never: 1, mayHaveRun: true),
         Row(what: "a stranger", turns: [Turns.stranger(409, Studio.refusal("door_changed"))], failure: .stranger(status: 409), again: 1, never: 1, mayHaveRun: true),
@@ -149,7 +149,7 @@ private typealias Turns = Studio.Turns
         }
         // What the routes say is about the thing itself, so it holds for both.
         #expect(await send(courier(Studio(Turns.passedOnTwice, Turns.refuses(404, "not_found")))) == .failure(Self.refused(404, "not_found")))
-        #expect(await send(courier(Studio(Turns.passedOnTwice, Turns.fails()))) == .failure(.unreachable(URLError(.timedOut).localizedDescription)))
+        #expect(await send(courier(Studio(Turns.passedOnTwice, Turns.fails()))) == .failure(.timedOut))
     }
 
     /// Reading leaves nothing behind to be looked at. What is missing is the answer, as on any bad line.
@@ -255,13 +255,13 @@ private typealias Turns = Studio.Turns
     @Test func whetherItMayHaveRunIsSaid() async {
         let sequences: [(turns: [Studio.Turn], isDoorKnown: Bool, said: [Bool], failure: MachineFailure?)] = [
             ([], true, [true], nil),
-            ([Turns.fails(.timedOut)], true, [true], .unreachable(URLError(.timedOut).localizedDescription)),
-            ([Turns.fails(.timedOut)], false, [], .unreachable(URLError(.timedOut).localizedDescription)),
+            ([Turns.fails(.timedOut)], true, [true], .timedOut),
+            ([Turns.fails(.timedOut)], false, [], .timedOut),
             ([Turns.stranger(503)], false, [], .noMonadd),
             ([], false, [true], nil),
             ([Turns.opensAnew], true, [true, false, true], nil),
             ([Turns.opensAnew, Turns.opensAnew], true, [true, false, true, false], .noMonadd),
-            ([Turns.opensAnew, Turns.fails(.timedOut)], true, [true, false, true], .unreachable(URLError(.timedOut).localizedDescription)),
+            ([Turns.opensAnew, Turns.fails(.timedOut)], true, [true, false, true], .timedOut),
             // A door that closed later says nothing of what ran before.
             ([Turns.passedOnTwice, Turns.opensAnew], true, [true, true, true], nil),
             ([Turns.passedOnTwice, Turns.opensAnew, Turns.opensAnew], true, [true, true, true], .noMonadd),

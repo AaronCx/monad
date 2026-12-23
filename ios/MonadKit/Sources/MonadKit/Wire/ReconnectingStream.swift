@@ -196,7 +196,7 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
         reading = nil
         if case .failed(let failure) = end, failure.isFinal { return end }
         return switch cut {
-        case .silent: .failed(.unreachable("The connection went silent."))
+        case .silent: .failed(.wentSilent)
         case .slow: .slow
         case nil: end
         }

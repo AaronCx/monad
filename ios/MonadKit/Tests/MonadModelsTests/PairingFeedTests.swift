@@ -67,6 +67,8 @@ actor Between: Transport {
         case computer(Int, String)
         /// The computer gets the request, and the phone never gets the answer.
         case lost
+        /// The computer gets the request, and takes longer for it than the phone waits.
+        case late
         /// Nothing comes, until whoever asked gives up.
         case silence
     }
@@ -115,6 +117,9 @@ actor Between: Transport {
         case .lost:
             _ = try await machine.send(request)
             throw URLError(.networkConnectionLost)
+        case .late:
+            _ = try await machine.send(request)
+            throw URLError(.timedOut)
         case .silence:
             try await Task.sleep(for: .seconds(60))
             throw URLError(.timedOut)
@@ -130,6 +135,7 @@ actor Between: Transport {
             let (data, head) = await machine.answer(request, status, Data(body.utf8))
             return (head, AsyncThrowingStream { $0.yield(data); $0.finish() })
         case .lost: throw URLError(.networkConnectionLost)
+        case .late: throw URLError(.timedOut)
         case .silence:
             try await Task.sleep(for: .seconds(60))
             throw URLError(.timedOut)

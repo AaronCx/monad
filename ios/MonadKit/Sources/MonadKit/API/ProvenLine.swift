@@ -129,7 +129,7 @@ struct ProvenLine: Sendable, KeptFromLogs {
         } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
             throw Self.unsigned(head.statusCode)
         } catch {
-            throw .noAnswer(error)
+            throw .noAnswer(error, hasBegun: true)
         }
         let proven = try answer(data, head, to: sealed, signedAt)
         guard proven.refusal != nil else { throw .unreadable("not an event stream") }

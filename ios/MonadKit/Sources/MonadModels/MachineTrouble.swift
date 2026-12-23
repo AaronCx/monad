@@ -23,6 +23,7 @@ public struct MachineTrouble: Equatable, Sendable {
         case _ where failure.isOutOfReach:
             (title, text, line) = ("\(name) cannot be reached", Words.isItAwake, "Cannot be reached")
             symbol = "moon.zzz"
+        case .busy: (title, text, line) = ("\(name) did not answer in time", Words.isItBusy, "Did not answer in time")
         case .stranger:
             (title, text) = ("Something else answers at the address of \(name)", Words.notShown)
             line = "Something else answers at its address"
