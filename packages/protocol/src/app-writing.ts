@@ -113,7 +113,6 @@ export type ChangeOptions = z.infer<typeof ChangeOptionsSchema>;
  * there (decision record 0017). `ask` is the provider's own from the machine's list (ModelProvider), letter for letter.
  */
 export const AgreeToProviderSchema = z.strictObject({ backend: ListedBackendSchema, ask: z.string().min(1).max(2000) });
-export type AgreeToProvider = z.infer<typeof AgreeToProviderSchema>;
 
 /** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
 export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);
