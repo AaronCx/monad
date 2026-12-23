@@ -116,7 +116,7 @@ computer says of each session whether it is one.
 An unavailable queue or a failed read does not mean the queue is empty.
 
 **On hold** describes the whole queue. A stop, an error or a restart can also leave it on
-hold, and then the computer does not report why. This view only reads the queue while open and active.
+hold, and this view does not say why. It only reads the queue while open and active.
 It never sends a message or releases a hold. Sending a new message can restart earlier work.
 Where messages are not signed, taking a message back can do that too. Where they are, the phone
 needs a signed send to resume a held queue. Withdrawal alone does not resume it.
