@@ -374,7 +374,9 @@ describe("Claude's model and effort", () => {
     manager.submit(id, { promptId: "p2", text: "three", signed });
     await setting.promise;
     watch.close();
-    await expect(manager.setMode(id, "fix")).rejects.toThrow("refusing set_mode");
+    // Not with `rejects`: Bun waits for that in place, here in the vendor's own output, and on Windows no more of it comes then.
+    const refused = await manager.setMode(id, "fix").then(() => undefined, (error: Error) => error.message);
+    expect(refused).toContain("refusing set_mode");
     while (manager.inTurn(id)) {
       await Bun.sleep(5);
     }
