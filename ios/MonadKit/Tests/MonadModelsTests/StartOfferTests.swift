@@ -138,11 +138,12 @@ extension FakeMachine {
     }
 
     /// The second answer is of now. What becomes ready later is not taken in its place.
-    @Test func aLaterAnswerDoesNotChooseAnew() async throws {
+    @Test(arguments: [false, true]) func aLaterAnswerDoesNotChooseAnew(nothingWorks: Bool) async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(backends: Self.silent)
         let sheet = try await Sheet(studio)
         try await sheet.rests(2)
+        if nothingWorks { await studio.set(backends: [Entry.claude("not_signed_in"), Entry.loop("qwen", "unreachable")]) }
         sheet.pauses.end(2)
         try await sheet.rests(5)
         #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad")
