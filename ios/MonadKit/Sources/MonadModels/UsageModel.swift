@@ -75,7 +75,7 @@ public final class UsageModel {
             do {
                 found.append((machine.name, try await machine.client.usage(from: days.first ?? "", to: days.last ?? "")))
                 plans.append((machine.name, try await machine.client.limits()))
-            } catch { failed.append(Words.of(error, machine.name)) }
+            } catch { failed.append(machine.words(for: error)) }
         }
         entries = found.map { (machine: $0, usage: $1) }
         // Two computers with the same plan say the same; the newer one counts.

@@ -16,16 +16,16 @@ import Testing
         app.search(" needle ")
         await app.searching?.value
         #expect(app.hits?.map(\.machineId) == [tower.id])
-        #expect(await studio.requests.filter { $0 == "GET /search" }.isEmpty)
-        #expect(await tower.requests.filter { $0 == "GET /search" }.count == 1)
+        #expect(await studio.requests.filter { $0 == "POST /search" }.isEmpty)
+        #expect(await tower.requests.filter { $0 == "POST /search" }.count == 1)
 
         app.filter = nil
         #expect(app.searchText.isEmpty && app.hits == nil && app.searching == nil)
         app.search("needle")
         await app.searching?.value
         #expect(Set((app.hits ?? []).map(\.machineId)) == [studio.id, tower.id])
-        #expect(await studio.requests.filter { $0 == "GET /search" }.count == 1)
-        #expect(await tower.requests.filter { $0 == "GET /search" }.count == 2)
+        #expect(await studio.requests.filter { $0 == "POST /search" }.count == 1)
+        #expect(await tower.requests.filter { $0 == "POST /search" }.count == 2)
 
         let removed = try #require(app.machine(studio.id))
         _ = await app.remove(removed)
@@ -49,8 +49,8 @@ import Testing
         await studio.letGo()
         await pending?.value
 
-        #expect(await studio.requests.filter { $0 == "GET /search" }.count == 1)
-        #expect(await tower.requests.filter { $0 == "GET /search" }.count == 1)
+        #expect(await studio.requests.filter { $0 == "POST /search" }.count == 1)
+        #expect(await tower.requests.filter { $0 == "POST /search" }.count == 1)
         #expect(app.searchText == "fresh text" && app.hits?.map(\.hit.sessionId) == [session])
         await app.end()
     }
@@ -65,8 +65,9 @@ import Testing
         let machine = try #require(app.machine(studio.id))
         machine.refusedPairing()
         #expect(app.hits?.map(\.machineId) == [tower.id])
-        await app.retry(machine)
-        #expect(machine.reach == .online && app.hits?.map(\.machineId) == [tower.id])
+        // Paired anew, there is another list of computers, and nothing is searched before the person does it.
+        _ = try await pairAnew(app, with: studio)
+        #expect(app.hits == nil && app.searchText.isEmpty)
         app.search("needle")
         await app.searching?.value
         #expect(app.hits?.count == 2)
@@ -99,9 +100,9 @@ import Testing
         await app.searching?.value
 
         #expect(app.hits?.map(\.machineId) == [valid.id])
-        #expect(await valid.requests.filter { $0 == "GET /search" }.count == 2)
+        #expect(await valid.requests.filter { $0 == "POST /search" }.count == 2)
         let refusedRequests = refusal == .beforeRequest ? 1 : 2
-        #expect(await refused.requests.filter { $0 == "GET /search" }.count == refusedRequests)
+        #expect(await refused.requests.filter { $0 == "POST /search" }.count == refusedRequests)
         await app.end()
     }
 
@@ -113,11 +114,11 @@ import Testing
         app.search("needle")
         await app.searching?.value
         #expect(app.hits?.count == 2 && app.unsearched.isEmpty)
-        // One whose pairing is refused takes its hits with it, so what is left is not all.
+        // One that removed this phone takes its hits with it, so what is left is not all.
         let model = try #require(app.machine(studio.id))
         model.refusedPairing()
         #expect(app.hits?.count == 1 && app.unsearched == ["Studio"])
-        await app.retry(model)
+        _ = try await pairAnew(app, with: studio)
 
         await tower.set(isReachable: false)
         try await eventually("Tower is away") { app.machine(tower.id)?.reach.isOnline == false }
@@ -142,7 +143,7 @@ import Testing
         let studio = FakeMachine(name: "Studio")
         await studio.tell("Notes", turns: [("needle", [])])
         let (app, _, between) = try await appWithSomethingBetween(studio)
-        await between.next("GET /search", .says(500, Between.refusal("internal")), .lost)
+        await between.next("POST /search", .computer(500, Between.refusal("internal")), .lost)
         for _ in 0..<2 {
             app.search("needle")
             await app.searching?.value
@@ -161,7 +162,7 @@ import Testing
             #"{"sessionId":"s","title":"Log","kind":"prompt","firstSeq":\#(seq),"lastSeq":\#(seq),"ts":"\#(time)","snippet":"\#(snippet)"}"#
         }
         let hits = [hit(4, "2026-12-16T10:00:00Z", "the start"), hit(4, "2026-12-16T10:00:00Z", "the end"), hit(9, "2026-12-16T11:00:00Z", "later")]
-        await between.next("GET /search", .says(200, #"{"hits":[\#(hits.joined(separator: ","))]}"#))
+        await between.next("POST /search", .computer(200, #"{"hits":[\#(hits.joined(separator: ","))]}"#))
         app.search("words")
         await app.searching?.value
         let found = try #require(app.hits)
@@ -200,15 +201,15 @@ import Testing
         await pending?.value
 
         #expect(app.filter == studio.id && app.searchText.isEmpty && app.hits == nil)
-        #expect(await replacement.requests.filter { $0 == "GET /search" }.isEmpty)
+        #expect(await replacement.requests.filter { $0 == "POST /search" }.isEmpty)
         let current = try #require(app.machine(studio.id))
         #expect(current !== old)
         await current.refresh()
         app.search("needle")
         await app.searching?.value
         #expect(app.hits?.map(\.hit.sessionId) == [session])
-        #expect(await studio.requests.filter { $0 == "GET /search" }.count == 1)
-        #expect(await replacement.requests.filter { $0 == "GET /search" }.count == 1)
+        #expect(await studio.requests.filter { $0 == "POST /search" }.count == 1)
+        #expect(await replacement.requests.filter { $0 == "POST /search" }.count == 1)
         await app.end()
     }
 }

@@ -2,13 +2,13 @@
 
 Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
-every open question and answer it. Phone and computer now prove themselves to each other, on the computer's side: the
-app cannot pair with this monadd before it does its part. monadd says which programs can do the work and how each
-stands, which the app does not show yet, and lets a phone change the model or effort of a session. In an interactive
-and a fix session Claude Code asks monad before every command, change of a file and foreign tool. The phone's
-general screens, the one for questions among them, are in this source tree, and were used on simulators. The R1 brief
-and the app's brief are the plans; this file is where the work stands: what landed, the numbers, open blockers, and
-every reading of a brief that had to be chosen.
+every open question and answer it. Phone and computer now prove themselves to each other: the computer's side has
+landed, the phone's side is in this source tree and in review. No real iPhone has been paired yet. monadd says which
+programs can do the work and how each stands, which the app does not show yet, and lets a phone change the model or
+effort of a session. In an interactive and a fix session Claude Code asks monad before every command, change of a file
+and foreign tool. The phone's general screens, the one for questions among them, are in this source tree, and were used
+on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what landed, the
+numbers, open blockers, and every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
 
 # The phone app
@@ -25,8 +25,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
 | 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
-| 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
-| Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract (PR #68) and the computer's side (PR #71) are merged: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
+| 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a real phone and a computer have not answered a question together yet |
+| Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so is the computer's side (PR #71). The phone's side is in review. Both: see below. No real phone has been paired yet |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
@@ -387,9 +387,96 @@ After the few more points, in the same way: lint and typecheck pass, all 118 tes
 command line, with three of the daemon's that run checks, pass on bun 1.3.10, and the 6 that these points changed on
 1.3.14. Neither the live acceptance nor anything on Windows was run.
 
+## Proof on both sides: the phone's side
+
+Built 2026-12-22 on `feat/phone-proof`, on top of the computer's side; in review. The app signs every request, seals what
+it says, and takes only answers that the computer proves to be its own. It pairs by the new way, and the old one is gone.
+Decision record 0014, section "Proof on both sides", is the contract; `ios/README.md` says what a person sees and what
+the phone keeps.
+
+### Gates
+
+Measured on the development Mac, beside other work.
+
+| Command | Result |
+|---|---|
+| `make test` | 847 pass, 0 fail: 505 of the engine (`MonadKit`), 342 of what the screens know and do (`MonadModels`) |
+| the app with its UI tests, `xcodebuild build-for-testing` for the simulator | compiles, no warnings |
+| the UI tests and the pictures of every screen, workflow "Look" on GitHub, a simulated iPhone Duo | the result is in pull request #78 |
+| `make release` | ok: none of the keys, computers and ports that only tests and the demo have is in it |
+| `bun run lint`, `bun run typecheck` | ok, 453 files; ok, 6 of 6 packages |
+| every test file of `packages/protocol`, Bun 1.3.14 | 474 pass, 0 fail (7 files) |
+
+### What landed
+
+- The bytes (`Proof/`), checked with the examples that monadd is tested with: what is signed and sealed, the link, the
+  six and the four digits.
+- One request (`API/`): the head of an answer is looked at before anything of its body is read, and nothing of an answer
+  is used before all of it fits. Each kind of request says whether it may go out twice, and is sent again only where the
+  contract allows that. Every failure says whether what was sent may have run.
+- Streams whose every event is proven. A log with an event that is too large for a slow line is read in pages, and the
+  stream goes on after them.
+- A key that signs every request. It is in the Secure Enclave, asks nobody, and works only while the phone is unlocked.
+- The pairing (`Pairing/`, `PairingModel`, `PairScreen`): one item in the Keychain, written before each step that needs
+  it, so a pairing goes on after the app was ended. The phone compares the four digits itself.
+- Stop names the turn that is on the screen, so it does not end the next one.
+- A stand-in for the computer that makes and checks the same bytes, for the tests and the demo. A Debug build can connect
+  to a monadd in test mode on the same device.
+- Gone: the token, the link of version 1 and its digits, the pairing for mixed sessions alone with its entry in the
+  Keychain, "Retry pairing", and the lists `digits` and `tokens` at the top of `app-vectors.json`, in both copies.
+
+### How it was verified
+
+- By unit tests: each kind of answer, each step of a pairing, the app ended after each of them, random series of events,
+  and somebody in between who changes the link or answers in the computer's place.
+- With a real monadd in test mode, on the same Mac over loopback: what is behind the app's screens, with keys in software
+  and a stand-in for the agent. It paired, started interactive sessions, sent messages, answered questions, stopped a
+  turn, searched and was removed. monadd was stopped and started before and after every request of the pairing, and the
+  app was ended after each of its steps: each time the computer had exactly one new device, and it was the one that the
+  phone had. These tests are not in the repository.
+- Each part was read and attacked by an agent that did not write it. The last two such readings, of the app's requests and
+  of the pairing, found nothing that let somebody else in, sent anything twice or lost it. What they found beside that is
+  fixed: a stop could end a turn that the person had not seen, some sentences sent the person to the wrong place, a button
+  of one pairing stood under a question about another, and some rules had no test.
+- Then three agents read the whole change: against the contract, through a day on which everything goes wrong, and against
+  the app of before. Three others tried to refute what they found. The one that weighed most: a changed link that names a
+  computer which the phone knows, with other keys, was called "already paired", and what the phone had saved of the real
+  one went on under the new keys. That is fixed, and the fix was attacked once more. What they found that was in the app
+  before this change is under "Limits that remain".
+
+### What a user of monad will notice
+
+- Adding a computer has one more step: after the six digits that go into the computer come four that go into the phone.
+- The phone says why a code ended and what to do, and does not take the same code again.
+- A phone that was paired by an earlier version of the app has to be paired again. What it had saved of the computer is
+  deleted then, also drafts and messages that were not sent: the old copy does not say whose it is.
+- A code of a computer that the phone knows, with other keys than before, gets a question of its own. After a yes, what
+  the phone had saved of the old one is deleted and does not go to the new one.
+- "Removed this phone" comes from the computer itself and is final. When another Tailscale account is signed in than at the
+  pairing, the app goes on by itself once the right one is back.
+- When something else answers at the computer's address, the app says so, and shows nothing of what it said.
+- Mixed sessions of the earlier pairing for them alone cannot be opened from the phone any more. The computer keeps them.
+
+### Limits that remain
+
+- Not tried: a real iPhone, a real key in the Secure Enclave while the phone is locked, the camera with this code, and a
+  real `tailscale serve` in between.
+- Not tried with a real monadd: a turn of a mixed session, with its preview, its confirmation and its stop, and a session
+  in fix mode as the screens use it. Only single requests that the app's engine signed and sealed went there: the start of
+  a session in fix mode, a message to it, and the start of a mixed session. The tests of both use the stand-in.
+- When the only paired phone is revoked, monadd closes its door. That phone hears that it was removed only when it asks
+  something at that moment, as it can with the app open. Otherwise it reads that the computer cannot be reached, or that
+  monadd does not answer there, and hears of the removal when the door opens for the next pairing.
+- In the app before this change, and still there: two messages that are sent within a moment can arrive in the other order
+  when the line is bad; Start in a new session can stay grey, without a reason, when the computer learned something new
+  about the chosen model meanwhile; and an app that ends within a third of a second after Send can show the text again.
+  A fix for these is on its way, on its own.
+- Nothing in CI runs the app's code against a real monadd. Each side is tested with the shared examples and with a stand-in
+  for the other.
+
 ## Proof on both sides: the computer's side
 
-Built 2026-12-22 on `app/proof-daemon`. Whoever held the app port while monadd's door was down got a phone's token, its
+Built 2026-12-22 on `app/proof-daemon`, merged the same day as PR #71. Whoever held the app port while monadd's door was down got a phone's token, its
 messages and its searches, and could answer in monadd's place. Now every request is signed by a key of the phone, every
 answer and stream by a key of the computer, and what both say is sealed. There is no token any more, and no time in
 which both ways work. Decision record 0014, section "Proof on both sides", has the design, who may do what, what it
@@ -449,12 +536,10 @@ Measured on the development Mac, one test file at a time, beside other work.
 
 ### Limits that remain
 
-- The app in `ios/` does not speak the proof, so it has not been paired with this monadd, neither on a simulator nor on
-  a phone. Nothing went through the real `tailscale serve`.
+- No real phone has been paired with this monadd. The app's code without its screens has ("The phone's side", above),
+  over loopback. Nothing went through the real `tailscale serve`.
 - On Windows the daemon's tests ran on Bun 1.3.14 only. Windows takes a large answer whole although nobody reads it, so
   answers go out in pieces (decision record 0014 has the numbers).
-- `app-vectors.json` still has the "digits" and "tokens" of before, because the app's Swift tests read them. They go
-  with the app's change.
 - The key file is made with a hard link; a state directory on a file system without them was not tried.
 - What part 2 of the agreement with the app's side has (whole lines on a card, what a question came before, the hold and
   release of a queue, permission modes) is a pull request of its own. The harness is above.
@@ -1007,7 +1092,7 @@ is open for milestone 10, whose bar is a conversation of 20,000 rows.
 - Reviewed once; the fixes of that review were not reviewed again.
 - On Windows and Linux only CI has run it.
 - Never run through the real `tailscale serve`, and never read by the phone's own code: the shapes were checked
-  against its field names only.
+  against its field names only. (The phone's code has read them since: "Proof on both sides: the phone's side".)
 - Questions on the machine stream wait for milestone 4, a change of model or effort from the phone for milestone 5.
 - A session that was running when monadd died still reads `running` (done in milestone 3b: idle at the next start).
 - The pages and the stream give a phone with a token every session whole, tool output included: that is D4's line.
@@ -1157,7 +1242,7 @@ acted on, and every fix came with a test that failed before it.
 
 | Milestone | Finding |
 |---|---|
-| Was 3a; done on the computer's side, 2026-12-22 | The phone does not authenticate monadd: whatever holds the app port while monadd's door is down (stopped, starting, or the port taken) gets a phone's token. There is no token any more, and both sides prove themselves ("Proof on both sides", above). The app's side is open, and no phone is paired before it is there. |
+| Was 3a; done on both sides, 2026-12-22 | The phone does not authenticate monadd: whatever holds the app port while monadd's door is down (stopped, starting, or the port taken) gets a phone's token. There is no token any more, and both sides prove themselves ("Proof on both sides", above). The phone's side is in review. |
 | 3a, done | The route table matched exact paths only. It now has typed path parameters, PATCH, query schemas and a cap per kind of stream, with tests for `%2F`, `..` and empty segments (`app-units.test.ts`, `app-reading.test.ts`). |
 | 6b, with `monad daemon install` | `monad device expose` for a monadd started with another `--app-port` forwards to 7332, because `monadd.json` names `appPort` only while the door listens, which it never does before the first pairing. `expose --app-port N` is the way meanwhile. |
 | 6b, with the simulator's harness | The refusal of test mode in the default state directory follows `HOME`: Bun's `os.userInfo().homedir` follows it too (measured), so the reviewer's fix does not work under Bun. Needs the user database (`getent`, `dscl`) or another rule. Decision record 0014 says so. |
@@ -1330,7 +1415,7 @@ phone, Markdown, diffs and colours; and, as a second part, what each screen know
 the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
 keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
-- Tested with `swift test` on a Mac, without a simulator: 455 tests. The stream is cut at every byte. A
+- Tested with `swift test` on a Mac, without a simulator: 847 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
   and 500 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
   ended between. The signatures are checked with the vectors that monadd is tested with, and the rows
@@ -1358,7 +1443,8 @@ keeps. It was seen on a simulator with the computers of its demo, and not on a p
   [mixed workflow](mixed-sessions.md#paired-app). The screens for milestone 5 use demo fixtures.
   Simulator coverage does not establish live host or provider compatibility.
 - It speaks the routes of decision record 0014 and those of milestone 5, of which monadd has the options of a session.
-  Nothing here has talked to a real monadd: next is a question that a phone and a computer answer together.
+  Without its screens it has talked to a real monadd and answered its questions ("Proof on both sides: the phone's
+  side", above), but not used the options there. Next is a real phone.
 - Not tested: the key in the Secure Enclave and the Keychain. Both need the app on a device.
 
 ## Titles and search (after Unit 4, branch `app/titles-search`)

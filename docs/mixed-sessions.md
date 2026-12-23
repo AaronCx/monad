@@ -232,16 +232,18 @@ with a limit of eight active turns across all clients of one daemon.
 An accepted turn runs independently of that HTTP response. The open session follows active
 turns in bounded event pages. On returning, the app catches up from the last event it saw.
 If a send is uncertain, refresh the transcript before deciding whether to send again.
-The app retries reads only. Stop targets the specific running turn. The host audits
+The app sends a start or a confirmation again by itself only when the computer says that
+it did not run. Stop targets the specific running turn. The host audits
 signed starts, submissions and stops by device, session and applicable prompt number.
 It keeps the text in the transcript and out of the device audit.
 
 Revocation invalidates outstanding approvals. The daemon checks
 authorization again before dispatch and before accepting a reply. A request that already
-reached a provider may still run there. If the computer refuses the pairing, the app hides
-the session. Check the original Tailscale login and retry that pairing before removing it.
-Open **Mixed sessions** to retry or forget an earlier mixed-only pairing separately.
-A new pairing gets a new device ID and cannot open the old device's mixed sessions.
+reached a provider may still run there. When the computer removed the phone, the app closes
+its mixed sessions. That is final, and going on needs a new pairing. A new pairing gets a new
+device ID and cannot open the old device's mixed sessions. When the phone is signed in to
+Tailscale with another account than at the pairing, the computer refuses it until you sign in
+with that account again. Then the app goes on by itself.
 
 ## Scope
 
