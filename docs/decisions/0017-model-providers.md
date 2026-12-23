@@ -123,7 +123,7 @@ address asks nothing, with a slash or without one, also after a restart, and als
 Another port, `http` in place of `https`, another host or path is another server, and it is asked again. Another key or
 model is not. The list is not in the session's record. When the file `token` in monad's state directory is deleted, monadd
 makes a new one, every keyed mark is another one, and each chat asks once more for each provider that has an address in
-the file. A company's mark is still the same.
+the file, but for the one that it is on. A company's mark is still the same.
 
 A chat that was started before there was such a list has none. The provider that it leaves is then written into it with its mark
 of that moment, so the way back is open there too.
@@ -144,6 +144,7 @@ the mark now:
 - When the address is back in the file, naming the model again sends the message, and nobody is asked.
 - A prompt from the computer does not wait. It gets the reason as its error, and with it the three ways on: the address back in
   the file, an agreement on a phone, or a new session. There is no command at the computer that agrees.
+- `monad exec` is one run, and nobody can agree in it: it ends with that error, and the company got nothing.
 - A chat that was started on the company itself is never asked for it, at the computer as on a phone, nor after a new `token`.
 
 The other way round the rule of record 0011 holds: a chat is on the company, and the file then names a server for that
@@ -165,7 +166,7 @@ the model as an entry of their own (`own`), with who gets the chat there, so tha
 
 **Where it is judged.** In `SessionManager.setOptions`, in the same step that writes the event, the backend id and the
 list. monadd gives the engine `receiverOf`: the mark and the sentence of where an id leads at this moment, or nothing when
-it leads nowhere. A manager without it, as `monad exec` has, changes no chat's provider. So the phone's door is only the
+it leads nowhere. A manager without it changes no chat's provider. So the phone's door is only the
 one that asks first: a mistake there cannot open more. A second monadd on the same database that moved the chat meanwhile
 is noticed, for a change to another model of the same provider as well: nothing is written (`WHERE backend = <the one that
 was judged>`), and the change is judged once more from where the chat is then. Whether the company itself may have the
@@ -234,4 +235,5 @@ three keys and where each goes, the companies at their own and at another addres
 and the key at every message, an entry that was taken out, and both in the pause before the next try),
 `apps/daemon/test/harnesses.test.ts` (every sentence, the mark, a look for each server), `app-providers-monadd.test.ts` (a real monadd, a
 phone and four fake servers that take the companies' places). The agreement: `packages/engine/test/session-options.test.ts`,
-`apps/daemon/test/app-providers.test.ts` and `app-providers-monadd.test.ts` (record 0014, "Tests", `providers-v1`).
+`apps/daemon/test/app-providers.test.ts` and `app-providers-monadd.test.ts` (record 0014, "Tests", `providers-v1`), and
+`apps/cli/test/exec.test.ts` (a file that is lost during a run of `monad exec`).

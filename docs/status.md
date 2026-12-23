@@ -127,7 +127,7 @@ goes there and back. Decision record 0017 has the rules, 0014 the requests ("Ano
 | every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,353 pass, 17 skip, 0 fail (219 files), after `bun run typecheck`: `gate-bypass-regression.test.ts` runs that command, and without its cache it takes longer than the test's five seconds on a busy Mac |
 | 46 mutations of the mark, the check, both routes, the message on its way and the errors, each taking one rule out | 40 caught at first; for four a test was added, and catches them. The other two change nothing that can be seen: each has a second check behind it |
 | 59 mutations of what the two readers led to (below) | 51 caught at first. For five a test was added, and catches them. Two were caught by tests beside the ones that had been run first. One took out a check that a second one makes too, and it is gone |
-| 25 mutations of what the third reader led to (below) | 23 caught at first. For two a test was added, and catches them |
+| 26 mutations of what the third reader led to (below) | 24 caught at first. For two a test was added, and catches them |
 
 Two readers who had not written it went over the branch on 2026-12-23. What they found is settled in the commits from
 `ac17764` on: a yes to one server counted for another one when the address changed while the sheet was open, a server whose
@@ -151,7 +151,8 @@ was said to stay on the computer; the pause after a 503 used an entry that was g
   `agreement_needed` and the capability `providers-v1`. An app that knows only `options-v1` is offered what it was before.
   `own` in the options has the models of this chat that the machine's list does not have.
 - **A lost file sends no chat to a company.** The mark of a company's own address is a word, so the engine sees when a name that
-  led to a server of the owner's leads to the company itself. The message then waits until a person agrees.
+  led to a server of the owner's leads to the company itself. The message then waits until a person agrees. A run of
+  `monad exec` ends there, because nobody can agree in it.
 - **A message goes where the chat is as it is sent,** also one that waited, one whose loop was still starting, and one that a
   busy server did not take: that server gets no second request. The loop reads `providers.json` before every message and
   looks again as each request with the message leaves, so the address and the key are those of that moment too.
@@ -182,8 +183,8 @@ was said to stay on the computer; the pause after a 503 used an entry that was g
 - A phone's start is signed with the backend's id alone: when the file changes between the list and the start, the file decides.
 - A chat at the computer that waits for an agreement needs a phone, the old address in the file, or a new session.
 - A server that is named by the computer's own name, or by its address in a network, counts as one on another computer.
-- When the file `token` in monad's state directory is deleted, each chat asks once more for each provider, but for a company at its
-  own address.
+- When the file `token` in monad's state directory is deleted, each chat asks once more for each provider, but for the one that
+  it is on and for a company at its own address.
 - A chat that is taken away from a busy server waits for the end of the pause before the next request, a minute at most. One
   whose request is out at a server that says nothing has to be stopped first.
 - The session's own folder is in its log and in the calls of its tools, as ever. A Claude session that does not start because
