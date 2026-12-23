@@ -701,6 +701,8 @@ describe("a vendor mode the session does not allow", () => {
       heldModes: Deferred<string | undefined>[] = [];
       /** Like the real connection: closing it fails every request in flight. */
       closeFailsModes = true;
+      /** Resolved once it begins to close: a shutdown cancels the running turn first. */
+      closing = deferred<void>();
 
       override async setSessionMode(mode: string): Promise<string | undefined> {
         this.modesSet.push(mode);
@@ -710,6 +712,7 @@ describe("a vendor mode the session does not allow", () => {
       }
 
       override async close(): Promise<void> {
+        this.closing.resolve();
         for (const turn of this.pendingTurns) {
           turn.reject(new Error("ACP connection closed"));
         }
@@ -803,6 +806,7 @@ describe("a vendor mode the session does not allow", () => {
         await Bun.sleep(1);
 
         const stopped = run(manager, record.id);
+        await backend.closing.promise;
         during(backend);
         await stopped;
         expect([at, await turn, await switching]).toEqual([at, "ACP connection closed", switched]);

@@ -321,6 +321,7 @@ describe("Claude's model and effort", () => {
     ["its phone may not write there any more", true],
     ["the computer switches the session to fix mode, and it has no signature", true],
     ["another monadd closes the session", false],
+    ["monadd ends", true],
   ])("a message does not go out when, while they are set, %s (it waits then: %p)", async (what, waits) => {
     const dir = tempDir();
     const store = fileStore(dir);
@@ -342,8 +343,10 @@ describe("Claude's model and effort", () => {
       verdict = what.endsWith("revoked") ? "withdraw" : "hold";
     } else if (what.startsWith("the computer")) {
       expect((await manager.setMode(id, "fix")).mode).toBe("fix");
-    } else {
+    } else if (what.startsWith("another")) {
       store.setStatus(id, "closed");
+    } else {
+      await manager.shutdown();
     }
     writeFileSync(join(dir, "config"), "");
     while (manager.inTurn(id)) {

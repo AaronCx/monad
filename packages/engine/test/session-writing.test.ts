@@ -885,6 +885,84 @@ describe("a waiting message, judged again as it starts", () => {
   });
 });
 
+/** monadd ends while a message is on its way, as its shutdown does it: a cancel of each turn, by nobody, and then the vendors. */
+describe("the end of monadd", () => {
+  const WAITS = "monad stopped before the message was sent. It waits: send a message, and both are sent.";
+  test.each(["starts", "starts, which its abort ends,", "takes a model"])("leaves the message whose vendor still %s to the next monadd", async (what) => {
+    const dbPath = join(newDir(), "monad.db");
+    const first = open(dbPath, { laterStartMs: 30, heedsAbort: what.includes("abort") });
+    const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    const { promise: setting, resolve: set } = Promise.withResolvers<void>();
+    Object.assign(first.backends[0] as Backend, what.startsWith("starts") ? { ended: true } : { setting });
+    first.manager.submit(id, message("p1"));
+    first.manager.submit(id, message("p2"));
+    if (what.startsWith("starts")) {
+      await until(() => first.starts() === 2, "the start");
+    }
+    const stopped = first.manager.shutdown();
+    set();
+    await stopped;
+    await until(() => !first.manager.inTurn(id), "the end of the turn");
+    expect(first.backends.flatMap(({ turns }) => turns)).toEqual([]);
+    expect(first.store.replay(id).at(-1)).toMatchObject({ kind: "error", payload: { message: WAITS } });
+    expect(first.manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }, { promptId: "p2" }] });
+    first.store.close();
+
+    const second = open(dbPath);
+    second.manager.recoverStates();
+    second.manager.submit(id, message("p3"));
+    for (const [turn, text] of ["say p1", "say p2", "say p3"].entries()) {
+      await until(() => (second.backends[0]?.turns.length ?? 0) > turn, text);
+      expect(second.backends[0]?.turns[turn]?.params.prompt).toEqual([{ type: "text", text }]);
+      second.backends[0]?.turns[turn]?.end();
+    }
+  });
+
+  test.each(["ends well", "fails"])("does not send again what a vendor has, and starts nothing that waits behind it, when that turn %s", async (how) => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const backend = backends[0] as Backend;
+    const closed = new Error("ACP connection closed");
+    backend.cancel = async () => (how === "fails" ? backend.turns[0]?.fail(closed) : backend.turns[0]?.end());
+    manager.submit(id, message("p1"));
+    manager.submit(id, message("p2"));
+    await until(() => backend.turns.length === 1, "the turn");
+    await manager.shutdown();
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect([backends.length, backend.turns.length]).toEqual([1, 1]);
+    expect(manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p2" }] });
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual(how === "fails" ? [{ message: closed.message }] : []);
+  });
+
+  test("sends no prompt of the computer's any more, which waits for nobody", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const { promise: setting, resolve: set } = Promise.withResolvers<void>();
+    (backends[0] as Backend).setting = setting;
+    const answer = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "here" }] });
+    const stopped = manager.shutdown();
+    set();
+    await stopped;
+    expect(await answer).toEqual({ stopReason: "cancelled" });
+    expect([backends[0]?.turns, manager.queue(id)]).toEqual([[], { held: false, prompts: [] }]);
+    expect(store.replay(id).at(-1)).toMatchObject({ kind: "turn_ended", payload: { stopReason: "cancelled" } });
+  });
+
+  test("does not bring back a message whose turn a person cancelled before", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const { promise: setting, resolve: set } = Promise.withResolvers<void>();
+    (backends[0] as Backend).setting = setting;
+    manager.submit(id, message("p1"));
+    await manager.cancel(id);
+    const stopped = manager.shutdown();
+    set();
+    await stopped;
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect([backends[0]?.turns, manager.queue(id)]).toEqual([[], { held: false, prompts: [] }]);
+  });
+});
+
 describe("a close under way", () => {
   test("refuses a message that arrives while the vendor exits, and the session stays closed", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));

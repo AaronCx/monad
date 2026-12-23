@@ -118,16 +118,18 @@ export class ProjectRulesError extends Error {
 /** Why a message is kept back (SessionManager.keepsBack). */
 interface KeptBack {
   /**
-   * `over`: its turn was cancelled or its session closed, or its device was revoked. `notWritable`: the daemon's gate holds
-   * it. `notSigned`: it needs a signature and has none.
+   * `over`: its turn was cancelled or its session closed, or its device was revoked. `ending`: monadd stops. `notWritable`:
+   * the daemon's gate holds it. `notSigned`: it needs a signature and has none.
    */
-  why: "over" | "notWritable" | "notSigned";
+  why: "over" | "ending" | "notWritable" | "notSigned";
 }
 
 function whyNotSent({ why }: KeptBack): string {
   switch (why) {
     case "over":
       return "The message was not sent: its turn was cancelled first.";
+    case "ending":
+      return "monad stopped before the message was sent.";
     case "notWritable":
       // Every reason of the gate's is in it, since the gate names none.
       return "When the message was about to be sent, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
@@ -426,7 +428,10 @@ interface LiveSession {
   idleTimer?: ReturnType<typeof setTimeout>;
   /** A vendor process that is being stopped and is no longer `backend`: a new one starts only once it has exited. */
   ending?: Promise<void>;
-  /** A cancel, or the session's close, came during the running turn: its end holds the queue, however it ends... */
+  /**
+   * Somebody cancelled the running turn, or closed the session: its end holds the queue, however it ends... The end of
+   * monadd is neither.
+   */
   cancelled?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
@@ -1429,7 +1434,7 @@ export class SessionManager {
       }
       return this.decides(record, message.signed) ? undefined : "notSigned";
     };
-    const why = inMode(this.forMessage(session));
+    const why = inMode(this.forMessage(session)) ?? (this.shuttingDown ? "ending" : undefined);
     return why && { why };
   }
 
@@ -1491,15 +1496,17 @@ export class SessionManager {
     const before = session.backend;
     const message = options?.message;
     let kept: KeptBack | undefined;
+    let left = false;
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
     const beforeSend = () => {
       // Another monadd can have closed the session too.
-      const over = session.cancelled || this.mustGet(id).status === "closed";
+      const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
       kept = over ? { why: "over" } : message && this.keepsBack(session, message);
       if (kept) {
         throw new NotSentError(kept);
       }
+      left = true;
     };
     try {
       let backend = await this.ensureBackend(session, runsOn);
@@ -1538,13 +1545,15 @@ export class SessionManager {
       if (isOver(session)) {
         throw error;
       }
-      if (
-        (error instanceof SessionOptionError || error instanceof NotSentError) &&
-        message !== undefined &&
-        !session.cancelled && // A close says so too, as it begins.
-        !this.takenOver(id)
-      ) {
-        ended = this.putBack(session, message, error, runsOn) ? "ok" : "failed";
+      const notSent =
+        error instanceof SessionOptionError || error instanceof NotSentError
+          ? error
+          : this.shuttingDown && !left
+            ? new NotSentError({ why: "ending" }) // Its vendor was stopped as it started, or before it had the message.
+            : undefined;
+      // A close says that the turn is cancelled too, as it begins. The end of monadd does not: the message waits for the next one.
+      if (notSent && message && !session.cancelled && !this.takenOver(id)) {
+        ended = this.putBack(session, message, notSent, runsOn) ? "ok" : "failed";
       } else {
         this.appendAndPublish(id, "error", {
           message: error instanceof Error ? error.message : String(error),
@@ -1605,6 +1614,9 @@ export class SessionManager {
     }
     if (!this.decides(record, message.signed)) {
       return `${waits}${refused ? ", then" : ":"} take it back and send it again.`;
+    }
+    if (!refused) {
+      return `${waits}: send a message, and both are sent.`;
     }
     return this.decides(record, false) ? `${waits}, and it is sent.` : `${waits} and send a message, and both are sent.`;
   }
@@ -1805,7 +1817,7 @@ export class SessionManager {
    * turn that this process runs is always reached. The row may be another live monadd's all the same, one on this
    * state directory that wrote it since, or closed by one: its claim and its queue stay as they are, and closed
    * stays closed. `by` is who cancelled, for the questions it settles: the person at the computer when absent,
-   * nobody when null.
+   * nobody when null, which is the end of monadd (shutdown). Nobody then decided about a message that no vendor has yet.
    */
   async cancel(id: SessionId, by?: Answerer | null): Promise<void> {
     const session = this.live.get(id);
@@ -1820,7 +1832,7 @@ export class SessionManager {
       if (this.runnerStopped(run)) this.finishRun(id, run, "abandonedCancel");
       return;
     }
-    if (session?.promptLock.held) {
+    if (session?.promptLock.held && by !== null) {
       session.cancelled = true;
     }
     if (session) {
@@ -2209,8 +2221,9 @@ export class SessionManager {
   }
 
   /**
-   * Daemon shutdown: stops every backend without closing sessions, and
-   * resolves only once each has stopped, since monadd exits right after it.
+   * Daemon shutdown: cancels every turn that runs, which settles its questions too, by nobody, and then stops every
+   * backend without closing sessions. A phone's message that no vendor has yet goes back to its queue for the next monadd
+   * (runTurn). It resolves only once each backend has stopped, since monadd exits right after it.
    * That is every live backend, every backend still starting (its start is
    * aborted, then waited for, at most shutdownStartWaitMs, and what it hands
    * back is closed), and every backend dropBackend is still stopping. No
@@ -2222,6 +2235,15 @@ export class SessionManager {
     this.shuttingDown = true;
     for (const session of this.live.values()) {
       clearTimeout(session.idleTimer);
+    }
+    try {
+      for (const { id, status } of this.store.list()) {
+        if (status === "running" || status === "waiting_for_permission") {
+          await this.cancel(id, null).catch(() => {});
+        }
+      }
+    } catch (error) {
+      console.error(`monadd: the turns that run were not cancelled: ${errorMessage(error)}`); // Their vendors end all the same.
     }
     const starts = [...this.starting];
     for (const [, abort] of starts) {
