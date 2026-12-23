@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { type BackendHooks, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
-import { tool } from "ai";
+import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
 import { vendorGitEnv } from "../claude.ts";
 import { AcpOutlet } from "./acp.ts";
@@ -32,6 +32,10 @@ export { idBaseUrlRefusal, isListening, type NativeSetup, nativeSetup, providers
 export { type ChecksCaller, httpChecksCaller } from "./tools/checks.ts";
 export { reapNativeLeftovers } from "./tools/shell.ts";
 
+type ModelStream = Awaited<ReturnType<NonNullable<LanguageModelMiddleware["wrapStream"]>>>["stream"];
+type StreamPart = ModelStream extends ReadableStream<infer Part> ? Part : never;
+/** What a stream has before a model says anything, and an error. */
+const NO_ANSWER: StreamPart["type"][] = ["stream-start", "response-metadata", "raw", "error"];
 const CLOSE_WAIT_MS = 3000;
 /** chunkMs is this long because some servers, Ollama for one, send nothing while a model writes a tool call. */
 const LIMITS: Limits = { maxSteps: 100, wallClockMs: 3_600_000, firstChunkMs: 600_000, chunkMs: 600_000 };
@@ -75,8 +79,11 @@ export class NativeBackend implements SessionBackend {
   private turn: Turn | undefined;
   private running: Promise<unknown> = Promise.resolve();
   private closing: Promise<void> | undefined;
-  /** Decides whether the message of the turn may go out (SessionBackend.prompt), until a model has it. */
-  private beforeSend: (() => void) | undefined;
+  /**
+   * The message of the turn that runs: whether it may go out (SessionBackend.prompt), and whether a model can have it, as
+   * a request with it is under way or one was answered. A request that failed leaves it with nobody.
+   */
+  private message: { ask: () => void; out: boolean } | undefined;
   /** The id whose model `agent` has. */
   private backend: string;
 
@@ -155,7 +162,7 @@ export class NativeBackend implements SessionBackend {
     const { model, settings, oneCallEach, baseURL } = buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request });
     this.learnKeys(config);
     return {
-      model: this.options.model ?? model,
+      model: this.options.model ?? this.watched(model),
       settings,
       oneCallEach,
       errorText: (error) => {
@@ -189,28 +196,59 @@ export class NativeBackend implements SessionBackend {
   }
 
   /**
-   * Every request to a model. The first one of a turn takes the message out, so it asks here, behind all that the loop and
-   * the SDK wait for before it, and so does the SDK's repeat of one that failed, which can come much later. Of one that is
-   * stopped nobody knows whether the model has it.
+   * Every request to a model. Those of a turn's first step take the message out, so each of them asks here, behind all that
+   * the loop and the SDK wait for before it: the first one, and every one that the SDK sends again, whatever failed before,
+   * which can be much later.
    */
   private readonly request = (async (url: string, init?: RequestInit) => {
-    const ask = this.beforeSend;
-    ask?.();
-    this.beforeSend = undefined;
-    let has = false;
-    try {
-      const response = await nativeProviderFetch(url, init);
-      has = response.ok;
-      return response;
-    } finally {
-      if (!has && init?.signal?.aborted !== true) {
-        this.beforeSend = ask;
-      }
+    if (this.message && this.turn?.inFirstStep) {
+      this.message.ask();
+      this.message.out = true;
     }
+    return await nativeProviderFetch(url, init);
   }) as typeof fetch;
 
-  /** The prompt itself is already in the log. Rejects when the model or monad fails, or `beforeSend` kept it back. */
-  async prompt(_params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+  /**
+   * `model`, whose failed requests leave the message with nobody. An error can also be all that an answer with status 200
+   * has, which only the stream shows, and the SDK then sends the request again too. Of a request that is stopped nobody
+   * knows whether the model has it.
+   */
+  private watched(model: NativeModel["model"]): NativeModel["model"] {
+    return wrapLanguageModel({
+      model,
+      middleware: {
+        specificationVersion: "v4",
+        wrapStream: async ({ doStream, params: { abortSignal } }) => {
+          const { message } = this;
+          const failed = () => {
+            if (message && !abortSignal?.aborted) {
+              message.out = false;
+            }
+          };
+          try {
+            const { stream, ...rest } = await doStream();
+            let begun = false;
+            const watch = new TransformStream<StreamPart, StreamPart>({
+              transform: (part, controller) => {
+                begun ||= !NO_ANSWER.includes(part.type);
+                if (part.type === "error" && !begun) {
+                  failed();
+                }
+                controller.enqueue(part);
+              },
+            });
+            return { ...rest, stream: stream.pipeThrough(watch) };
+          } catch (error) {
+            failed();
+            throw error;
+          }
+        },
+      },
+    });
+  }
+
+  /** The prompt itself is already in the log. Rejects when the model or monad fails, or `ask` kept it back. */
+  async prompt(_params: PromptRequest, ask: () => void): Promise<PromptResponse> {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
     }
@@ -221,16 +259,17 @@ export class NativeBackend implements SessionBackend {
     }
     try {
       if (this.options.model) {
-        beforeSend();
+        ask();
       } else {
-        this.beforeSend = beforeSend;
+        this.message = { ask, out: false };
       }
-      this.turn = new Turn(this.agent);
-      const run = this.turn.run(this.hooks.replayLog());
+      const turn = new Turn(this.agent);
+      this.turn = turn;
+      const run = turn.run(this.hooks.replayLog());
       this.running = run.catch(() => {});
       const { stop, ...tokens } = await run;
-      if (stop === "cancelled") {
-        this.beforeSend?.(); // Stopped before a model had the message: whoever kept it back says what becomes of it.
+      if (stop === "cancelled" && turn.inFirstStep && this.message?.out === false) {
+        ask(); // Stopped while no model had the message: whoever keeps it back says what becomes of it.
       }
       const stopReason = STOP_REASONS[stop] ?? (stop as StopReason);
       const { inputTokens, outputTokens, cacheTokens, cacheWriteTokens } = tokens;
@@ -249,7 +288,7 @@ export class NativeBackend implements SessionBackend {
       throw new Error(this.agent.errorText(error));
     } finally {
       this.turn = undefined;
-      this.beforeSend = undefined;
+      this.message = undefined;
     }
   }
 
