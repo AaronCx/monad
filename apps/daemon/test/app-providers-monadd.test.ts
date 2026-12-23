@@ -155,7 +155,7 @@ test("four providers with three keys: each server sees its own alone, and the li
   const elsewhere = Object.fromEntries(Object.entries(KEYS).map(([name, apiKey]) => [name, { apiKey, baseURL: `${servers.nemo.url}/v1` }]));
   configure(servers.nemo.url, elsewhere);
   for (const [backend, name] of [[MODELS.claude, "anthropic"], [MODELS.openai, "openai"], [MODELS.openrouter, "openrouter"]] as const) {
-    const { ask, ...provider } = await providerOf(phone, backend);
+    const { ask, mark: _mark, ...provider } = await providerOf(phone, backend);
     expect(provider).toEqual({ id: name, name, here: true, paid: true });
     expect(ask).toStartWith(`The server that is set up on Mac mini under the name ${name} gets this whole chat: `);
   }
@@ -167,8 +167,8 @@ const refusal = ({ status, json }: { status: number; json: any }) => [status, js
 const move = (phone: TestPhone, id: string, backend: string) => phone.send("PUT", `/app/v1/sessions/${id}/options`, { body: { backend } });
 /** What the sheet of the phone does: the sentence of the machine's list, and a person's signature over it. */
 async function agree(phone: TestPhone, id: string, backend: string) {
-  const { ask } = await providerOf(phone, backend);
-  return await phone.send("POST", providerPath(id), { body: { backend, ask }, nonce: await phone.challenge() });
+  const { ask, mark } = await providerOf(phone, backend);
+  return await phone.send("POST", providerPath(id), { body: { backend, ask, mark }, nonce: await phone.challenge() });
 }
 const say = async (phone: TestPhone, id: string, promptId: string, text: string) =>
   await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: promptId, text }, nonce: await phone.challenge() });
@@ -246,10 +246,10 @@ test("without an agreement no paid server gets a request, whatever is sent and h
     const first = await boot();
     const [phone, lost] = [await pairedPhone(first), await pairedPhone(first)];
     const id = await chat(phone, MODELS.nemo, "read it");
-    const { ask } = await providerOf(phone, MODELS.claude);
+    const { ask, mark } = await providerOf(phone, MODELS.claude);
     const before = await eventsOf(phone, id);
     const attempts = async (from: TestPhone) => {
-      const body = { backend: MODELS.claude, ask };
+      const body = { backend: MODELS.claude, ask, mark };
       const used = await from.challenge();
       const answers = [
         await from.send("POST", providerPath(id), { body: { ...body, ask: ask.replace("whole", "Whole") }, nonce: used }),
@@ -279,13 +279,13 @@ test("without an agreement no paid server gets a request, whatever is sent and h
     const nonce = await lost.challenge();
     const revoke = `http://127.0.0.1:${first.port}/v1/app/devices/${lost.deviceId}`;
     expect((await fetch(revoke, { method: "DELETE", headers: { authorization: `Bearer ${first.token}` } })).status).toBe(200);
-    expect(refusal(await lost.send("POST", providerPath(id), { body: { backend: MODELS.claude, ask }, nonce }))).toEqual([401, "device_revoked"]);
+    expect(refusal(await lost.send("POST", providerPath(id), { body: { backend: MODELS.claude, ask, mark }, nonce }))).toEqual([401, "device_revoked"]);
 
     // At the computer, by the engine itself, on the same database and the same settings.
     await stop();
     const store = new SessionStore({ dbPath: join(home, "monad.db") });
     const env = { MONAD_HOME: home };
-    const manager = new SessionManager({ store, env, receiverOf: (backend) => receiverOf(backend, env, "Mac mini"), createBackend: () => Promise.reject(new Error("no turn here")) });
+    const manager = new SessionManager({ store, env, receiverOf: (backend) => receiverOf(backend, env, { machine: "Mac mini", secret: first.token }), createBackend: () => Promise.reject(new Error("no turn here")) });
     expect(() => manager.setOptions(id, { backend: MODELS.claude })).toThrow(expect.objectContaining({ code: "agreement_needed" }));
     expect([store.get(id)?.backend, [...store.agreed(id).keys()]]).toEqual([MODELS.nemo, ["pc"]]);
     await manager.shutdown();

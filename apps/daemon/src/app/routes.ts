@@ -516,7 +516,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
       if (body) {
         const { writing } = ctx.services;
         const id = param(ctx, "id");
-        answer(ctx, "backend" in body ? writing.setBackend(device(ctx), id, body) : writing.setOptions(device(ctx), id, body));
+        answer(ctx, "backend" in body ? writing.setBackend(device(ctx), id, body.backend) : writing.setOptions(device(ctx), id, body));
       }
     },
   },
@@ -529,7 +529,8 @@ export const APP_ROUTES: readonly AppRoute[] = [
     handle(ctx) {
       const body = parseBody(ctx, AgreeToProviderSchema);
       if (body) {
-        answer(ctx, ctx.services.writing.setBackend(device(ctx), param(ctx, "id"), body));
+        const { backend, ...agreement } = body;
+        answer(ctx, ctx.services.writing.setBackend(device(ctx), param(ctx, "id"), backend, agreement));
       }
     },
   },

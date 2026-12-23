@@ -221,7 +221,7 @@ describe("a chat that goes to another provider while its message is on the way",
         gate.resolve();
         await Bun.sleep(100);
       }
-      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, run.receiverOf("native:pc/qwen")?.ask);
+      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, run.receiverOf("native:pc/qwen"));
       gate.resolve();
       expect((await sent).stopReason).toBe("end_turn");
       expect(run.asked).toEqual(["user"]);
@@ -252,7 +252,7 @@ describe("a chat that goes to another provider while its message is on the way",
       const before = fake.requests.length;
       const sent = run.prompt("read it");
       await until(() => run.asked.length === 2);
-      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, run.receiverOf("native:pc/qwen")?.ask);
+      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, run.receiverOf("native:pc/qwen"));
       gate.resolve();
       expect((await sent).stopReason).toBe("end_turn");
       expect([run.asked, fake.requests.length]).toEqual([["user", "tool", "tool"], before]);

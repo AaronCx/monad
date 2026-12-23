@@ -131,7 +131,7 @@ export class AppDoor {
       projects: this.projects,
       devices: this.devices,
       sessions: this.sessions,
-      harnesses: () => (options.harnesses ?? ((machine) => harnessList({ state: "unknown" }, { models: [] }, machine)))(this.machineName()),
+      harnesses: () => (options.harnesses ?? ((machine) => harnessList({ state: "unknown" }, { models: [] }, { machine, secret: "" })))(this.machineName()),
       env: options.env,
     });
     this.questions = new AppQuestions({

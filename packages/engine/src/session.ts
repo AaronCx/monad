@@ -1744,8 +1744,8 @@ export class SessionManager {
    * choice goes on, except where only a signed message is a person's decision about it (decides).
    *
    * A chat of monad's own loop goes to another provider, which gets all of it, only when a person agreed to that one for
-   * this chat (decision record 0017). `sentence` is what the person agreed to: it has to be what is said of the provider at
-   * this moment, and then the agreement is written with the change. Without it the provider has to be at an address that the chat agreed to
+   * this chat (decision record 0017). `agreement` is what the person agreed to: it has to be who gets the chat at this
+   * moment, and then it is written with the change. Without it the provider has to be at an address that the chat agreed to
    * before, or that had it already. Of the provider that a chat is on the settings decide where it is, as at a start.
    *
    * Returns "same" when the choice is what is so already. Then nothing is written, but what waits for a choice goes on: the
@@ -1755,13 +1755,13 @@ export class SessionManager {
     id: SessionId,
     options: RunOptions,
     by: Answerer = { kind: "computer" },
-    sentence?: string,
+    agreement?: Receiver,
   ): "same" | "changed" | "agreed" {
     const record = this.mustGet(id);
     if (record.status === "closed" || this.closing.has(id)) {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
     }
-    const move = this.moveTo(record, options.backend, sentence);
+    const move = this.moveTo(record, options.backend, agreement);
     const same = isDeepStrictEqual(runOptions(record), { model: undefined, effort: undefined, ...options });
     const is = parseBackendId(options.backend);
     const model = is?.kind === "native" ? is.model : options.model;
@@ -1769,7 +1769,7 @@ export class SessionManager {
       backend: options.backend,
       ...(model === undefined ? {} : { model }),
       ...(options.effort === undefined ? {} : { effort: options.effort }),
-      ...(move?.isNew ? { agreed: sentence } : {}),
+      ...(move?.isNew ? { agreed: agreement?.ask } : {}),
       ...(by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
     };
     try {
@@ -1780,7 +1780,7 @@ export class SessionManager {
       }
     } catch (error) {
       if (error instanceof ProviderChangedError) {
-        return this.setOptions(id, options, by, sentence); // By another monadd, since this one judged: so once more.
+        return this.setOptions(id, options, by, agreement); // By another monadd, since this one judged: so once more.
       }
       throw error;
     }
@@ -1799,14 +1799,14 @@ export class SessionManager {
    * Undefined where it stays on the provider that it has. Throws where it can go to no other, and what is missing: an
    * agreement, or the provider in the settings. An agreement has to be what holds now also where none is needed.
    */
-  private moveTo(record: SessionRecord, backend: string, sentence?: string): { agreed: Array<[string, string]>; isNew: boolean } | undefined {
+  private moveTo(record: SessionRecord, backend: string, agreement?: Receiver): { agreed: Array<[string, string]>; isNew: boolean } | undefined {
     const [was, is] = [parseBackendId(record.backend), parseBackendId(backend)];
     const [from, to] = [providerName(record.backend), providerName(backend)];
     const moves = this.receiverOf !== undefined && from !== undefined && to !== undefined && from !== to;
     if (is === undefined || (!moves && !isDeepStrictEqual({ ...was, model: "" }, { ...is, model: "" }))) {
       throw new Error(`session ${record.id} stays on its harness and provider: ${record.backend} cannot become ${backend}`);
     }
-    if (!moves && sentence === undefined) {
+    if (!moves && agreement === undefined) {
       return undefined;
     }
     const receiver = this.receiverOf?.(backend);
@@ -1815,7 +1815,7 @@ export class SessionManager {
     }
     const agreed = this.store.agreed(record.id);
     const isNew = moves && agreed.get(to) !== receiver?.mark;
-    if (sentence === undefined ? isNew : sentence !== receiver?.ask) {
+    if (agreement === undefined ? isNew : !isDeepStrictEqual(agreement, receiver)) {
       throw new SessionWriteError("agreement_needed", `nobody agreed that session ${record.id} goes to ${backend} as it is set up now`);
     }
     if (!moves || !receiver) {

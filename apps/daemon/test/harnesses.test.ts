@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type AcpHarness, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
 import { type NativeSetup, nativeSetup, type ProviderPlace } from "@aaroncx/backends/native";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
-import { type MachineResponse, MachineResponseSchema } from "@aaroncx/protocol";
+import { type MachineResponse, MachineResponseSchema, type ModelProvider } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
 import { Harnesses, harnessList, receiverOf } from "../src/harnesses.ts";
@@ -25,8 +25,8 @@ const localServer = "http://127.0.0.1:8080/v1";
 const at = (baseURL: string, here = true) => ({ id: "openai-compatible", baseURL, here, paid: false, keyed: false });
 const OPENAI = { id: "openai", company: "OpenAI", baseURL: "https://api.openai.com/v1", here: false, paid: true, keyed: true };
 const LOCAL: NativeSetup = { models: [QWEN], providers: [at(localServer)] };
-/** The name of the computer in the examples. */
-const BOX = "Build box";
+/** The computer in the examples. */
+const BOX = { machine: "Build box", secret: "the token of the examples" };
 const NONE: NativeSetup = { models: [], wrong: { hint: "", detail: "" } };
 
 /** What monad says of Claude Code when its program gives this answer, or is not there. */
@@ -186,7 +186,8 @@ describe("who gets a chat, in the words that a person agrees to", () => {
   const said = (place: Partial<ProviderPlace>) => {
     const whole = { baseURL: "https://models.example/v1", here: false, paid: false, keyed: false, ...place } as ProviderPlace;
     const native = { models: [{ id: `native:${whole.id}/m`, model: "m" }], providers: [whole] };
-    return harnessList({ state: "ready" }, native, "Mac mini")[1]?.provider;
+    const { mark: _mark, ...provider } = harnessList({ state: "ready" }, native, { machine: "Mac mini", secret: "" })[1]?.provider ?? { mark: "" };
+    return provider as Partial<ModelProvider>;
   };
 
   test("the company's name stands there only for its own address", () => {
@@ -221,17 +222,22 @@ test("whom the engine is told of: the sentence of the list with a mark, and nobo
   try {
     const env = { MONAD_HOME: home };
     const write = (text: string) => writeFileSync(join(home, "providers.json"), text, { mode: 0o600 });
-    const at = (backend: string) => receiverOf(backend, env, "Mac mini");
+    const at = (backend: string, secret = "one") => receiverOf(backend, env, { machine: "Mac mini", secret });
     // A company has an address without a file; whether there is a key is for the list to say.
     expect(at("native:anthropic/m")?.ask).toStartWith("Anthropic gets this whole chat: ");
-    write(JSON.stringify({ providers: { pc: { baseURL: "http://192.0.2.7:11434/v1", apiKey: "sk-test-0123456789" } } }));
+    write(JSON.stringify({ providers: { pc: { baseURL: "http://192.0.2.7:11434/v1", apiKey: "sk-test-0123456789" } }, models: { "pc/m": {} } }));
     const { mark, ask } = at("native:pc/m") ?? {};
     expect(mark).toMatch(/^[0-9a-f]{16}$/);
     expect(ask).toStartWith("The server pc, on another computer, gets this whole chat: ");
+    // The list says the same, so a person can agree to it. Another monadd's mark is another one, so nobody who sees it can
+    // tell by trying which address it stands for.
+    const [, model] = harnessList({ state: "ready" }, nativeSetup(env), { machine: "Mac mini", secret: "one" });
+    expect(model?.provider).toMatchObject({ mark: mark as string, ask: ask as string });
+    expect(at("native:pc/m", "two")).toEqual({ mark: expect.not.stringContaining(mark as string), ask: ask as string });
     // Another model and another key are the same server.
     write(JSON.stringify({ providers: { pc: { baseURL: "http://192.0.2.7:11434/v1/", apiKey: "sk-test-9876543210" } } }));
     expect(at("native:pc/other")?.mark).toBe(mark as string);
-    expect(["native:nowhere/m", "native:pc", "claude-acp", "native:openai-compatible/m@http://127.0.0.1:9/v1"].map(at)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(["native:nowhere/m", "native:pc", "claude-acp", "native:openai-compatible/m@http://127.0.0.1:9/v1"].map((id) => at(id))).toEqual([undefined, undefined, undefined, undefined]);
     write("{");
     expect([at("native:pc/m"), at("native:anthropic/m")]).toEqual([undefined, undefined]);
   } finally {

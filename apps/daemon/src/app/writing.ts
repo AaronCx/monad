@@ -13,6 +13,7 @@ import {
   ProjectRulesError,
   type Projects,
   type QueueEntry,
+  type Receiver,
   refusesCommand,
   type RunOptions,
   type SessionManager,
@@ -590,10 +591,10 @@ export class AppWriting {
   /**
    * Another model of monad's own loop from the next message on, at any provider: `backend` is the id of one in the
    * machine's list (decision record 0017). With PUT options the chat has to be on that provider or to have agreed to it;
-   * with the signed POST provider `ask` is the sentence that a person agrees to. The engine judges both, in the step that
-   * writes the change. How a server stands is no reason to refuse: the next message says what is wrong.
+   * with the signed POST provider `agreement` is what a person agrees to. The engine judges both, in the step that writes
+   * the change. How a server stands is no reason to refuse: the next message says what is wrong.
    */
-  setBackend(device: DeviceRecord, id: SessionId, { backend, ask }: { backend: string; ask?: string }): Outcome<SessionOptions> {
+  setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver): Outcome<SessionOptions> {
     const found = this.changeable(id);
     if (!found.ok) {
       return found;
@@ -603,14 +604,11 @@ export class AppWriting {
     if (now?.kind !== "native" || now.baseURL !== undefined || next?.kind !== "native" || !offered) {
       return no("model_unavailable");
     }
-    if (ask === undefined && backend === found.value.backend) {
-      return ok(this.optionsOf(found.value));
-    }
     if (!this.changes.has(device.id)) {
       return no("too_many_changes");
     }
     try {
-      const done = this.options.manager.setOptions(id, { backend }, { kind: "device", deviceId: device.id, name: device.name }, ask);
+      const done = this.options.manager.setOptions(id, { backend }, { kind: "device", deviceId: device.id, name: device.name }, agreement);
       if (done !== "same") {
         this.changes.take(device.id);
         this.options.devices.audit("options_changed", {

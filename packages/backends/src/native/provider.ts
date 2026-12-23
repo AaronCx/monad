@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -382,9 +382,11 @@ export function providerPlace(id: string, env: Env): ProviderPlace | undefined {
 
 /**
  * Stands for the server behind a base URL without saying where it is (decision record 0017): the same one with or without
- * a slash at its end, and another one with another protocol, host, port or path.
+ * a slash at its end, and another one with another protocol, host, port or path. There are few addresses in a home, so
+ * whoever sees a plain hash could try them all: `secret` is this monadd's own.
  */
-export const addressMark = (baseURL: string): string => createHash("sha256").update(withoutSlash(baseURL)).digest("hex").slice(0, 16);
+export const addressMark = (baseURL: string, secret: string): string =>
+  createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16);
 
 const withoutSlash = (baseURL: string) => baseURL.replace(/\/$/, "");
 

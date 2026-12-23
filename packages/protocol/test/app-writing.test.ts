@@ -184,12 +184,14 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
     // Or another backend, alone. Any text may stand there: what is not in the machine's list is refused as that.
     for (const backend of ["native:pc/qwen", "native:openrouter/z-ai/glm-5", "native"]) {
       expect(ChangeOptionsSchema.parse({ backend })).toEqual({ backend });
-      expect(AgreeToProviderSchema.parse({ backend, ask: "It gets this chat." })).toEqual({ backend, ask: "It gets this chat." });
+      const agreement = { backend, ask: "It gets this chat.", mark: "0123456789abcdef" };
+      expect(AgreeToProviderSchema.parse(agreement)).toEqual(agreement);
     }
     for (const body of [{ backend: "" }, { backend: null }, { backend: "x".repeat(301) }, { backend: "native:pc/x", effort: "low" }, { backend: "native:pc/x", ask: "yes" }]) {
       expect({ body, ok: ChangeOptionsSchema.safeParse(body).success }).toEqual({ body, ok: false });
     }
-    for (const body of [{ ask: "yes" }, { backend: "native:pc/x" }, { backend: "native:pc/x", ask: "" }, { backend: "native:pc/x", ask: "yes", model: "x" }]) {
+    const whole = { backend: "native:pc/x", ask: "yes", mark: "0123" };
+    for (const body of [...Object.keys(whole).flatMap((name) => [{ ...whole, [name]: undefined }, { ...whole, [name]: "" }]), { ...whole, model: "x" }, { ...whole, mark: "x".repeat(65) }]) {
       expect({ body, ok: AgreeToProviderSchema.safeParse(body).success }).toEqual({ body, ok: false });
     }
     const models = [{ id: "opus", name: "Opus", efforts: ["low", "high"] }];

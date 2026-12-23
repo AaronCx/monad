@@ -233,7 +233,7 @@ const manager: SessionManager = new SessionManager({
       },
     }),
   }),
-  receiverOf: (backend) => receiverOf(backend, process.env, door.machineName()),
+  receiverOf: (backend) => receiverOf(backend, process.env, { machine: door.machineName(), secret: token }),
 });
 
 const startedAt = new Date();
@@ -268,7 +268,7 @@ const door = new AppDoor({
       revoke: (id: string) => mixed?.sessions.revokeDevice(id),
     },
   }),
-  harnesses: (machine) => harnesses.list(machine),
+  harnesses: (machine) => harnesses.list({ machine, secret: token }),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,
@@ -277,7 +277,7 @@ const door = new AppDoor({
     writeDaemonInfo(appPort);
     if (appPort !== undefined) {
       // Asked before the first phone does, whose answer does not wait for it.
-      harnesses.list(door.machineName());
+      harnesses.list({ machine: door.machineName(), secret: token });
     }
   },
 });
@@ -321,7 +321,7 @@ const controlHandler = createControlHandler({
   mixed: openMixed,
   mixedDestinations: mixedResolver.list,
   mixedUnavailable: mixedResolver.unavailable,
-  harnesses: () => harnesses.look(door.machineName()),
+  harnesses: () => harnesses.look({ machine: door.machineName(), secret: token }),
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time

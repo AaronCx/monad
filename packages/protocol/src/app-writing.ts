@@ -110,9 +110,14 @@ export type ChangeOptions = z.infer<typeof ChangeOptionsSchema>;
 
 /**
  * POST /app/v1/sessions/:id/provider, signed: a person agrees that this provider gets the whole chat, and the chat goes on
- * there (decision record 0017). `ask` is the provider's own from the machine's list (ModelProvider), letter for letter.
+ * there (decision record 0017). `ask` and `mark` are the provider's own from one and the same answer with the machine's
+ * list (ModelProvider), letter for letter.
  */
-export const AgreeToProviderSchema = z.strictObject({ backend: ListedBackendSchema, ask: z.string().min(1).max(2000) });
+export const AgreeToProviderSchema = z.strictObject({
+  backend: ListedBackendSchema,
+  ask: z.string().min(1).max(2000),
+  mark: z.string().min(1).max(64),
+});
 
 /** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
 export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);
@@ -254,6 +259,11 @@ export const ModelProviderSchema = z.strictObject({
   /** Whether it is paid by use, as far as monad knows. */
   paid: z.boolean(),
   ask: z.string(),
+  /**
+   * Stands for the server's address, which `ask` does not say: another one as soon as that changes. Never shown. It goes
+   * back as it is with an agreement, so that this is about the server of which the person read.
+   */
+  mark: z.string(),
 });
 export type ModelProvider = z.infer<typeof ModelProviderSchema>;
 

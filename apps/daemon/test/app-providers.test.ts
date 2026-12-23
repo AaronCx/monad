@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
 import { nativeSetup } from "@aaroncx/backends/native";
-import { type RunOptions, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { type Receiver, type RunOptions, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import {
   MachineResponseSchema,
+  type ModelProvider,
   OPTION_CHANGES_PER_MINUTE,
   type OpenPairingResponse,
   parseProofPairingLink,
@@ -31,6 +33,8 @@ setDefaultTimeout(60_000);
 
 const KEYS = { anthropic: "sk-ant-test-0123456789-one", openrouter: "sk-or-test-0123456789-two" };
 const [PC, PC2, PAID, GATEWAY] = ["pc/qwen", "pc/llama", "anthropic/claude-x", "openrouter/z-ai/glm"].map((name) => `native:${name}`) as [string, string, string, string];
+/** What stands for the daemon's token here. */
+const SECRET = "the token of this monadd";
 const REFUSED = "Nobody has agreed yet that this provider gets this chat as it is set up now.";
 
 let cleanups: Array<() => Promise<void> | void> = [];
@@ -76,7 +80,7 @@ async function setup() {
     store,
     env,
     idleEndMs: 0,
-    receiverOf: (backend) => receiverOf(backend, env, "Mac mini"),
+    receiverOf: (backend) => receiverOf(backend, env, { machine: "Mac mini", secret: SECRET }),
     createBackend: () => {
       let on: RunOptions | undefined;
       return {
@@ -99,7 +103,7 @@ async function setup() {
     manager,
     store,
     env,
-    harnesses: (machine) => harnessList({ state: "ready" }, nativeSetup(env), machine),
+    harnesses: (machine) => harnessList({ state: "ready" }, nativeSetup(env), { machine, secret: SECRET }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,
@@ -147,12 +151,13 @@ const options = (id: string) => `/app/v1/sessions/${id}/options`;
 const provider = (id: string) => `/app/v1/sessions/${id}/provider`;
 const put = (phone: TestPhone, id: string, body: unknown) => phone.send("PUT", options(id), { body });
 /** The signed request of the sheet that asks. */
-const agree = async (phone: TestPhone, id: string, backend: unknown, ask: unknown) =>
-  await phone.send("POST", provider(id), { body: { backend, ask }, nonce: await phone.challenge() });
-/** What the machine's list says of who gets a chat there. */
-async function askOf(phone: TestPhone, backend: string): Promise<string> {
+const agree = async (phone: TestPhone, id: string, backend: unknown, agreement: { ask: unknown; mark: unknown }) =>
+  await phone.send("POST", provider(id), { body: { backend, ...agreement }, nonce: await phone.challenge() });
+/** What the machine's list says of who gets a chat there: what a person reads, and what goes back with it. */
+async function whoGets(phone: TestPhone, backend: string): Promise<Receiver> {
   const { backends } = MachineResponseSchema.parse((await phone.machine()).json);
-  return backends?.find(({ id }) => id === backend)?.provider?.ask ?? "";
+  const { ask, mark } = backends?.find(({ id }) => id === backend)?.provider as ModelProvider;
+  return { ask, mark };
 }
 const models = (...ids: string[]) => ids.map((id) => ({ id, name: id }));
 
@@ -168,20 +173,20 @@ test("the first time a chat goes to a provider it takes a person's signature, an
   expect([refused.status, refused.json]).toEqual([409, { error: { code: "agreement_needed", message: REFUSED } }]);
   expect(s.state(id)).toEqual(before);
 
-  const ask = await askOf(phone, PAID);
-  expect(ask).toStartWith("Anthropic gets this whole chat: ");
-  const agreed = await agree(phone, id, PAID, ask);
+  const anthropic = await whoGets(phone, PAID);
+  expect(anthropic.ask).toStartWith("Anthropic gets this whole chat: ");
+  const agreed = await agree(phone, id, PAID, anthropic);
   // The answer is the one of GET options, and that has the models of the new provider alone.
   expect([agreed.status, SessionOptionsSchema.parse(agreed.json)]).toEqual([200, { models: models("claude-x"), model: "claude-x" }]);
   expect((await tablet.send("GET", options(id))).json).toEqual(agreed.json);
   expect((await tablet.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ backend: PAID, model: "claude-x", effort: null });
   const by = { by: "Phone", deviceId: phone.deviceId };
-  expect(s.changes(id).slice(1)).toEqual([{ backend: PAID, model: "claude-x", agreed: ask, ...by }]);
+  expect(s.changes(id).slice(1)).toEqual([{ backend: PAID, model: "claude-x", agreed: anthropic.ask, ...by }]);
   expect(s.audited().slice(1)).toEqual([{ sessionId: id, model: "claude-x", provider: "anthropic", agreed: true }]);
 
   // The same request again, as after an answer that got lost: signed anew, and nothing happens.
   const now = s.state(id);
-  expect([(await agree(phone, id, PAID, ask)).json, s.state(id)]).toEqual([agreed.json, now]);
+  expect([(await agree(phone, id, PAID, anthropic)).json, s.state(id)]).toEqual([agreed.json, now]);
 
   // Both ways without a question, from any device.
   expect((await put(tablet, id, { backend: PC })).json).toMatchObject({ model: "qwen" });
@@ -203,24 +208,26 @@ describe("nothing changes", () => {
   test("without a signature that holds over the sentence of this moment", async () => {
     const s = await setup();
     const phone = await pair(s.door);
-    const [ask, other] = [await askOf(phone, PAID), await askOf(phone, GATEWAY)];
+    const [anthropic, other] = [await whoGets(phone, PAID), await whoGets(phone, GATEWAY)];
+    const { ask, mark } = anthropic;
     for (const mode of [undefined, "fix"] as const) {
       const id = await s.session(mode && { mode });
       const before = s.state(id);
-      const body = { backend: PAID, ask };
+      const body = { backend: PAID, ask, mark };
       const used = await phone.challenge();
-      expect(refusal(await phone.send("POST", provider(id), { body: { backend: PAID, ask: "no" }, nonce: used }))).toEqual([409, "agreement_needed"]);
+      expect(refusal(await phone.send("POST", provider(id), { body: { ...body, ask: "no" }, nonce: used }))).toEqual([409, "agreement_needed"]);
       const answers = [
         await phone.send("POST", provider(id), { body }),
         await phone.send("POST", provider(id), { body, nonce: used }),
         // A signature over another sentence, and one for another chat.
-        await phone.send("POST", provider(id), { body, nonce: await phone.challenge(), signOverrides: { body: JSON.stringify({ backend: PAID, ask: other }) } }),
+        await phone.send("POST", provider(id), { body, nonce: await phone.challenge(), signOverrides: { body: JSON.stringify({ backend: PAID, ...other }) } }),
         await phone.send("POST", provider(id), { body, nonce: await phone.challenge(), signOverrides: { target: provider(crypto.randomUUID()) } }),
       ];
       expect(answers.map(refusal)).toEqual([[401, "signature_invalid"], [401, "nonce_refused"], [401, "signature_invalid"], [401, "signature_invalid"]]);
-      for (const sentence of [ask.replace("Anthropic", "anthropic"), `${ask} `, ask.slice(0, -1), other, "yes"]) {
-        expect(refusal(await agree(phone, id, PAID, sentence))).toEqual([409, "agreement_needed"]);
+      for (const sentence of [ask.replace("Anthropic", "anthropic"), `${ask} `, ask.slice(0, -1), other.ask, "yes"]) {
+        expect(refusal(await agree(phone, id, PAID, { ask: sentence, mark }))).toEqual([409, "agreement_needed"]);
       }
+      expect(refusal(await agree(phone, id, PAID, { ask, mark: other.mark }))).toEqual([409, "agreement_needed"]);
       expect(s.state(id)).toEqual(before);
     }
   });
@@ -229,7 +236,7 @@ describe("nothing changes", () => {
     const s = await setup();
     const phone = await pair(s.door);
     const id = await s.session();
-    const ask = await askOf(phone, PAID);
+    const { ask, mark } = await whoGets(phone, PAID);
     const before = s.state(id);
     const bodies = [
       { backend: null },
@@ -244,7 +251,8 @@ describe("nothing changes", () => {
     for (const body of bodies) {
       expect({ body, refused: refusal(await put(phone, id, body)) }).toEqual({ body, refused: [400, "invalid_request"] });
     }
-    for (const body of [{}, { backend: PAID }, { ask }, { backend: PAID, ask: "" }, { backend: PAID, ask: true }, { backend: PAID, ask, agreed: true }, { backend: PAID, ask: "x".repeat(4000) }]) {
+    const whole = { backend: PAID, ask, mark };
+    for (const body of [{}, { backend: PAID }, { ask, mark }, { backend: PAID, ask }, { backend: PAID, mark }, { ...whole, ask: "" }, { ...whole, ask: true }, { ...whole, mark: 1 }, { ...whole, agreed: true }, { ...whole, ask: "x".repeat(4000) }]) {
       const nonce = await phone.challenge();
       expect({ body, refused: refusal(await phone.send("POST", provider(id), { body, nonce })) }).toEqual({ body, refused: [400, "invalid_request"] });
     }
@@ -258,7 +266,7 @@ describe("nothing changes", () => {
   test("where the list has no such model, or the chat cannot go anywhere", async () => {
     const s = await setup();
     const phone = await pair(s.door);
-    const ask = await askOf(phone, PAID);
+    const anthropic = await whoGets(phone, PAID);
     const [chat, vendor, own] = [await s.session(), await s.session({ backend: "claude-acp" }), await s.session({ backend: "native:openai-compatible/qwen@http://127.0.0.1:9/v1" })];
     const cases: Array<[id: string, backend: string]> = [
       // Not in the settings, in them without a key, what stands for that, and what is no model of monad's own loop.
@@ -277,7 +285,7 @@ describe("nothing changes", () => {
     ];
     for (const [id, backend] of cases) {
       const before = s.state(id);
-      const answers = [await put(phone, id, { backend }), await agree(phone, id, backend, ask)];
+      const answers = [await put(phone, id, { backend }), await agree(phone, id, backend, anthropic)];
       expect({ backend, answers: answers.map(refusal) }).toEqual({ backend, answers: [[400, "model_unavailable"], [400, "model_unavailable"]] });
       expect(s.state(id)).toEqual(before);
     }
@@ -289,7 +297,7 @@ describe("nothing changes", () => {
   test("where the phone may not write: no such chat, a closed one, a folder that is not registered, a review", async () => {
     const s = await setup();
     const phone = await pair(s.door);
-    const ask = await askOf(phone, PAID);
+    const anthropic = await whoGets(phone, PAID);
     const [closed, foreign, review] = [await s.session(), await s.session({ cwd: repo(join(s.root, "outside")) }), await s.session({ mode: "review" })];
     await s.manager.close(closed);
     for (const [id, expected] of [
@@ -298,7 +306,7 @@ describe("nothing changes", () => {
       [foreign, [403, "not_writable"]],
       [review, [403, "not_writable"]],
     ] as const) {
-      expect([refusal(await put(phone, id, { backend: PAID })), refusal(await agree(phone, id, PAID, ask))]).toEqual([[...expected], [...expected]]);
+      expect([refusal(await put(phone, id, { backend: PAID })), refusal(await agree(phone, id, PAID, anthropic))]).toEqual([[...expected], [...expected]]);
     }
     expect(s.audited()).toEqual([]);
     // Nor by a phone that was removed. Without another one the door would not even listen.
@@ -307,7 +315,7 @@ describe("nothing changes", () => {
     const before = s.state(id);
     const nonce = await phone.challenge();
     s.door.revoke(phone.deviceId as string, "computer");
-    const late = await phone.send("POST", provider(id), { body: { backend: PAID, ask }, nonce });
+    const late = await phone.send("POST", provider(id), { body: { backend: PAID, ...anthropic }, nonce });
     expect([refusal(late), s.state(id)]).toEqual([[401, "device_revoked"], before]);
   });
 
@@ -315,7 +323,7 @@ describe("nothing changes", () => {
     const s = await setup();
     const phone = await pair(s.door);
     const id = await s.session();
-    const ask = await askOf(phone, PAID);
+    const anthropic = await whoGets(phone, PAID);
     for (let index = 0; index <= OPTION_CHANGES_PER_MINUTE; index += 1) {
       expect(refusal(await put(phone, id, { backend: PAID }))).toEqual([409, "agreement_needed"]);
     }
@@ -324,7 +332,7 @@ describe("nothing changes", () => {
     }
     const before = s.state(id);
     expect(refusal(await put(phone, id, { backend: PC2 }))).toEqual([429, "too_many_changes"]);
-    expect(refusal(await agree(phone, id, PAID, ask))).toEqual([429, "too_many_changes"]);
+    expect(refusal(await agree(phone, id, PAID, anthropic))).toEqual([429, "too_many_changes"]);
     expect(s.state(id)).toEqual(before);
     expect((await put(await pair(s.door, "Tablet"), id, { backend: PC2 })).status).toBe(200);
   });
@@ -334,9 +342,9 @@ test("a name with another address asks again, and the same address does not", as
   const s = await setup();
   const phone = await pair(s.door);
   const id = await s.session();
-  expect((await agree(phone, id, PAID, await askOf(phone, PAID))).status).toBe(200);
-  const old = await askOf(phone, PC);
-  expect(old).toStartWith("The server pc, on another computer, gets this whole chat: ");
+  expect((await agree(phone, id, PAID, await whoGets(phone, PAID))).status).toBe(200);
+  const old = await whoGets(phone, PC);
+  expect(old.ask).toStartWith("The server pc, on another computer, gets this whole chat: ");
   const back = async () => refusal(await put(phone, id, { backend: PC }));
   const away = async () => expect((await put(phone, id, { backend: PAID })).status).toBe(200);
   // Taken out and put back, with a slash at its end this time.
@@ -349,13 +357,17 @@ test("a name with another address asks again, and the same address does not", as
   for (const moved of ["http://192.0.2.7:11435/v1", "https://192.0.2.7:11434/v1", "http://192.0.2.7:11434/v2", "http://192.0.2.8:11434/v1"]) {
     s.configure(moved);
     expect(await back()).toEqual([409, "agreement_needed"]);
+    // The sentence is the same as before. A person who read it before the address changed agreed to the other server.
+    const now = await whoGets(phone, PC);
+    expect([now.ask, now.mark === old.mark]).toEqual([old.ask, false]);
+    expect(refusal(await agree(phone, id, PC, old))).toEqual([409, "agreement_needed"]);
   }
   // On this computer it is another sentence too, and the one from before is not enough.
   s.configure("http://127.0.0.1:11434/v1");
   expect(refusal(await agree(phone, id, PC, old))).toEqual([409, "agreement_needed"]);
-  const ask = await askOf(phone, PC);
-  expect(ask).toStartWith("The server pc, on Mac mini, gets this whole chat: ");
-  expect((await agree(phone, id, PC, ask)).status).toBe(200);
+  const here = await whoGets(phone, PC);
+  expect(here.ask).toStartWith("The server pc, on Mac mini, gets this whole chat: ");
+  expect((await agree(phone, id, PC, here)).status).toBe(200);
   await away();
   expect(await back()).toEqual([200, undefined]);
 });
@@ -370,7 +382,7 @@ test("a message that waits goes to the provider that holds as it is sent, and a 
       (await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: promptId, text: promptId }, nonce: await phone.challenge() })).json.state;
     expect([await say("one"), await say("two"), await say("three")]).toEqual(["started", "queued", "queued"]);
     await waitFor(() => s.turns.length === first + 1, "the turn");
-    expect((await agree(phone, id, PAID, await askOf(phone, PAID))).status).toBe(200);
+    expect((await agree(phone, id, PAID, await whoGets(phone, PAID))).status).toBe(200);
     s.turns[first]?.end();
     await waitFor(() => s.turns.length === first + 2, "the message that waited");
     expect((await put(phone, id, { backend: PC })).status).toBe(200);
@@ -389,7 +401,7 @@ test("nothing that a phone gets has a key, an address or a path in it", async ()
   const answers = [
     await phone.machine(),
     await put(phone, id, { backend: PAID }),
-    await agree(phone, id, PAID, await askOf(phone, PAID)),
+    await agree(phone, id, PAID, await whoGets(phone, PAID)),
     await put(phone, id, { backend: PC }),
     await put(phone, id, { backend: "native:nowhere/x" }),
     await phone.send("GET", options(id)),
@@ -397,8 +409,10 @@ test("nothing that a phone gets has a key, an address or a path in it", async ()
     await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`),
   ];
   expect(answers.map(({ status }) => status)).toEqual([200, 409, 200, 200, 400, 200, 200, 200]);
+  // A mark is no secret, but the address must not be found by trying: the plain hash of it is in no answer.
   const marks = [...s.store.agreed(id).values()];
-  expect(marks).toHaveLength(2);
-  const secrets = [...Object.values(KEYS), ...marks, "192.0.2.7", "11434", "/v1/", "api.anthropic.com", "openrouter.ai", "providers.json", "home"];
+  const hashes = ["http://192.0.2.7:11434/v1", "https://api.anthropic.com/v1"].map((url) => createHash("sha256").update(url).digest("hex").slice(0, 16));
+  expect(marks.map((mark) => /^[0-9a-f]{16}$/.test(mark) && !hashes.includes(mark))).toEqual([true, true]);
+  const secrets = [...Object.values(KEYS), ...hashes, SECRET, "192.0.2.7", "11434", "/v1/", "api.anthropic.com", "openrouter.ai", "providers.json", "home"];
   expect(answers.map(({ text }) => secrets.filter((secret) => text.includes(secret)))).toEqual(answers.map(() => []));
 });

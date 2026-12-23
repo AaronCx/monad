@@ -8,11 +8,17 @@ import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROV
  * GET /app/v1/machine without the details, and `monad harness` in GET /v1/harness with them.
  */
 
+/** The computer that this monadd runs on: its name for people, and the secret of its marks (addressMark). */
+export interface Computer {
+  machine: string;
+  secret: string;
+}
+
 /**
- * Who gets a chat, as a phone reads it and a person agrees to it (decision record 0017). `machine` is the name of this
- * computer. The company is named only where requests go to its own address: a gateway can stand behind its name.
+ * Who gets a chat, as a phone reads it and a person agrees to it (decision record 0017). The company is named only where
+ * requests go to its own address: a gateway can stand behind its name.
  */
-function providerOf({ id, company, here, paid, keyed }: ProviderPlace, machine: string): ModelProvider {
+function providerOf({ id, company, here, paid, keyed, baseURL }: ProviderPlace, { machine, secret }: Computer): ModelProvider {
   const who =
     company ??
     (id === "openai-compatible"
@@ -25,7 +31,7 @@ function providerOf({ id, company, here, paid, keyed }: ProviderPlace, machine: 
     ? `You pay by use${keyed ? `, with the API key on ${machine}` : ""}. The whole chat is sent again with every message, often several times for one.`
     : "No price is known for it.";
   const ask = `${who} ${gets}: your messages, the answers, and what the tools read and wrote, files included. ${price}`;
-  return { id, name: company ?? id, here, paid, ask };
+  return { id, name: company ?? id, here, paid, ask, mark: addressMark(baseURL, secret) };
 }
 
 /**
@@ -33,10 +39,14 @@ function providerOf({ id, company, here, paid, keyed }: ProviderPlace, machine: 
  * the list. Undefined for anything else, and where the settings give its provider no address. An id with an address of its
  * own is nobody's to choose (decision record 0011).
  */
-export function receiverOf(backend: string, env: Record<string, string | undefined>, machine: string): Receiver | undefined {
+export function receiverOf(backend: string, env: Record<string, string | undefined>, computer: Computer): Receiver | undefined {
   const spec = parseBackendId(backend);
   const place = spec?.kind === "native" && spec.baseURL === undefined ? providerPlace(spec.provider, env) : undefined;
-  return place && { mark: addressMark(place.baseURL), ask: providerOf(place, machine).ask };
+  if (!place) {
+    return undefined;
+  }
+  const { mark, ask } = providerOf(place, computer);
+  return { mark, ask };
 }
 
 /**
@@ -46,7 +56,7 @@ export function receiverOf(backend: string, env: Record<string, string | undefin
 export function harnessList(
   claude: HarnessLook,
   native: NativeSetup,
-  machine: string,
+  computer: Computer,
   seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
 ): HarnessEntry[] {
   const { id, name } = HARNESSES["claude-acp"];
@@ -54,7 +64,7 @@ export function harnessList(
   const places = new Map((native.providers ?? []).map((place) => [place.id, place]));
   const provider = (name: string) => {
     const place = places.get(name);
-    return place && { provider: providerOf(place, machine) };
+    return place && { provider: providerOf(place, computer) };
   };
   const list: HarnessEntry[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
   for (const { id, model } of native.models) {
@@ -138,20 +148,20 @@ export class Harnesses {
     this.claude = new Kept(() => options.lookAtClaude(this.stopping.signal));
   }
 
-  /** The list as far as it is known now, in the words for a computer of this name. */
-  list(machine: string): HarnessEntry[] {
+  /** The list as far as it is known now, in the words for this computer. */
+  list(computer: Computer): HarnessEntry[] {
     const native = this.options.native();
     const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, kept.now()]));
-    return harnessList(this.claude.now(), native, machine, (server) => lookAt(server, seen));
+    return harnessList(this.claude.now(), native, computer, (server) => lookAt(server, seen));
   }
 
   /** The list after a new look at everything. */
-  async look(machine: string): Promise<HarnessEntry[]> {
+  async look(computer: Computer): Promise<HarnessEntry[]> {
     const native = this.options.native();
     const looks = [...this.serversOf(native)].map(async ([baseURL, kept]) => [baseURL, await kept.fresh()] as const);
     const [claude, ...servers] = await Promise.all([this.claude.fresh(), ...looks]);
     const seen = new Map(servers);
-    return harnessList(claude, native, machine, (server) => lookAt(server, seen));
+    return harnessList(claude, native, computer, (server) => lookAt(server, seen));
   }
 
   /** monadd stops: the vendor's program that is being asked ends first. */

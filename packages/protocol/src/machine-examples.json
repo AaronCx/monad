@@ -59,7 +59,8 @@
               "name": "openai-compatible",
               "here": true,
               "paid": false,
-              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it."
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
             },
             "models": [{ "id": "qwen", "name": "qwen" }]
           },
@@ -73,7 +74,8 @@
               "name": "OpenAI",
               "here": false,
               "paid": true,
-              "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one."
+              "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "39916d7857b830a2"
             },
             "models": [{ "id": "gpt-x", "name": "gpt-x" }]
           }
@@ -132,7 +134,8 @@
               "name": "openai-compatible",
               "here": true,
               "paid": false,
-              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it."
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
             },
             "models": [{ "id": "qwen", "name": "qwen" }]
           },
@@ -146,7 +149,8 @@
               "name": "OpenAI",
               "here": false,
               "paid": true,
-              "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use. The whole chat is sent again with every message, often several times for one."
+              "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use. The whole chat is sent again with every message, often several times for one.",
+              "mark": "39916d7857b830a2"
             },
             "hint": "A model of openai is not set up for monad. On the computer run: monad harness"
           },
@@ -187,7 +191,8 @@
               "name": "openai-compatible",
               "here": true,
               "paid": false,
-              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it."
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
             },
             "models": [{ "id": "qwen", "name": "qwen" }]
           }
@@ -219,7 +224,8 @@
               "name": "openai-compatible",
               "here": true,
               "paid": false,
-              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it."
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
             },
             "models": [{ "id": "qwen", "name": "qwen" }]
           }
@@ -252,7 +258,8 @@
               "name": "Anthropic",
               "here": false,
               "paid": true,
-              "ask": "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one."
+              "ask": "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "58b5466de9dfd028"
             },
             "models": [{ "id": "claude-x", "name": "claude-x" }]
           },
@@ -266,7 +273,8 @@
               "name": "OpenRouter",
               "here": false,
               "paid": true,
-              "ask": "OpenRouter gets this whole chat and passes it on to whoever runs the model: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one."
+              "ask": "OpenRouter gets this whole chat and passes it on to whoever runs the model: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "96f6ee45c6c6393b"
             },
             "models": [{ "id": "anthropic/claude-x", "name": "anthropic/claude-x" }]
           },
@@ -280,7 +288,8 @@
               "name": "openai",
               "here": false,
               "paid": true,
-              "ask": "The server that is set up on Build box under the name openai gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one."
+              "ask": "The server that is set up on Build box under the name openai gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "51b6c9eacedd41f6"
             },
             "models": [{ "id": "gpt-x", "name": "gpt-x" }]
           },
@@ -294,7 +303,8 @@
               "name": "pc",
               "here": false,
               "paid": false,
-              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it."
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "7c353269a6fdfb25"
             },
             "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }]
           },
@@ -308,7 +318,8 @@
               "name": "studio",
               "here": true,
               "paid": false,
-              "ask": "The server studio, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it."
+              "ask": "The server studio, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "3e9bce436e03c381"
             },
             "hint": "The server studio on the computer does not answer. Start it there.",
             "models": [{ "id": "llama", "name": "llama" }]

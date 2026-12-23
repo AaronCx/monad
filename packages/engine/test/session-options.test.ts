@@ -358,9 +358,19 @@ describe("another provider (decision record 0017)", () => {
     manager.submit(id, message("p2"));
     const before = state(monad, path, id);
     expect(JSON.parse(before.agreed ?? "")).toEqual({ pc: "pc-1" }); // The one that has it.
-    const { ask } = receiverOf(PAID) as Receiver;
-    for (const sentence of [undefined, "", ask.toUpperCase(), `${ask} `, receiverOf(OTHER)?.ask, receiverOf(PC)?.ask]) {
-      expect(() => manager.setOptions(id, { backend: PAID }, phone, sentence)).toThrow(agreementNeeded);
+    const { mark, ask } = receiverOf(PAID) as Receiver;
+    const wrong = [
+      undefined,
+      { mark, ask: "" },
+      { mark, ask: ask.toUpperCase() },
+      { mark, ask: `${ask} ` },
+      { mark: "", ask },
+      { mark: "anthropic-2", ask }, // What was said of it at another address: the words are the same there.
+      receiverOf(OTHER),
+      receiverOf(PC),
+    ];
+    for (const agreement of wrong) {
+      expect(() => manager.setOptions(id, { backend: PAID }, phone, agreement)).toThrow(agreementNeeded);
       expect(state(monad, path, id)).toEqual(before);
     }
     seen.turns[0]?.end();
@@ -384,7 +394,7 @@ describe("another provider (decision record 0017)", () => {
     await until(() => seen.turns.length === 1, "the turn");
     manager.submit(id, message("p2"));
     manager.submit(id, message("p3"));
-    expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toBe("agreed");
+    expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("agreed");
     // In one step: the event, the id, and both providers with where they led at that moment.
     expect(eventsOf(monad, id, "options_changed").map(({ payload }) => payload)).toEqual([
       { backend: PAID, model: "claude-x", agreed: "anthropic gets this chat.", by: "Phone", deviceId: "device-1" },
@@ -410,30 +420,33 @@ describe("another provider (decision record 0017)", () => {
     const next = open(path, { receiverOf });
     expect(next.manager.setOptions(id, { backend: "native:anthropic/another" })).toBe("changed");
     expect(() => next.manager.setOptions(id, { backend: OTHER })).toThrow(agreementNeeded);
-    expect(next.manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER)?.ask)).toBe("agreed");
+    expect(next.manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER))).toBe("agreed");
     expect(Object.keys(JSON.parse(column(path, id) ?? "")).sort()).toEqual(["anthropic", "openrouter", "pc"]);
     // Another chat has agreed to nothing.
     const other = await next.manager.create({ cwd: "/tmp/repo", backend: PC });
     expect(() => next.manager.setOptions(other.id, { backend: PAID })).toThrow(agreementNeeded);
   });
 
-  test("the same request again changes nothing, and one with another sentence never counts", async () => {
+  test("the same request again changes nothing, and one with another sentence or address never counts", async () => {
     const path = newDb();
     const { receiverOf } = world();
     const monad = open(path, { receiverOf });
     const { manager } = monad;
     const { id } = await manager.create({ cwd: "/tmp/repo", backend: PC });
-    manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+    manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
     const before = state(monad, path, id);
-    expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toBe("same");
+    expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("same");
     expect(manager.setOptions(id, { backend: PAID }, phone)).toBe("same");
     // Not to stay, and not on a way that is open: what was signed is not what holds.
     for (const backend of [PAID, PC]) {
-      expect(() => manager.setOptions(id, { backend }, phone, "yes")).toThrow(agreementNeeded);
+      const holds = receiverOf(backend) as Receiver;
+      for (const signed of [{ ...holds, ask: "yes" }, { ...holds, mark: "yes" }]) {
+        expect(() => manager.setOptions(id, { backend }, phone, signed)).toThrow(agreementNeeded);
+      }
     }
     expect(state(monad, path, id)).toEqual(before);
     // With the right sentence on such a way it is a change like any other, because it is no new agreement.
-    expect(manager.setOptions(id, { backend: PC }, phone, receiverOf(PC)?.ask)).toBe("changed");
+    expect(manager.setOptions(id, { backend: PC }, phone, receiverOf(PC))).toBe("changed");
     expect(eventsOf(monad, id, "options_changed").at(-1)?.payload).not.toHaveProperty("agreed");
   });
 
@@ -443,14 +456,17 @@ describe("another provider (decision record 0017)", () => {
     const monad = open(path, { receiverOf });
     const { manager } = monad;
     const { id } = await manager.create({ cwd: "/tmp/repo", backend: PC });
-    manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+    const atFirst = receiverOf(PC);
+    manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
     at.pc = "2";
     expect(() => manager.setOptions(id, { backend: PC })).toThrow(agreementNeeded);
+    // What a person read before the address changed is an agreement to the other one, though the words are the same.
+    expect(() => manager.setOptions(id, { backend: PC }, phone, atFirst)).toThrow(agreementNeeded);
     // Taken out of the settings it leads nowhere, whatever anybody agrees to.
     at.pc = undefined;
     const before = state(monad, path, id);
     expect(() => manager.setOptions(id, { backend: PC })).toThrow(SessionOptionError);
-    expect(() => manager.setOptions(id, { backend: PC }, phone, "pc gets this chat.")).toThrow(SessionOptionError);
+    expect(() => manager.setOptions(id, { backend: PC }, phone, atFirst)).toThrow(SessionOptionError);
     expect(state(monad, path, id)).toEqual(before);
     at.pc = "1";
     expect(manager.setOptions(id, { backend: PC })).toBe("changed");
@@ -484,7 +500,7 @@ describe("another provider (decision record 0017)", () => {
     expect(await turn("p1")).toEqual({ pc: "pc-1" });
     at.pc = "2";
     expect(await turn("p2")).toEqual({ pc: "pc-2" });
-    manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+    manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
     // One that a person agreed to, and that moved before the first message: it is the chat's provider already.
     at.anthropic = "2";
     expect(await turn("p3")).toEqual({ pc: "pc-2", anthropic: "anthropic-2" });
@@ -509,7 +525,7 @@ describe("another provider (decision record 0017)", () => {
     db.close();
     expect([...store.agreed(id)]).toEqual([]);
     expect(() => manager.setOptions(id, { backend: PAID })).toThrow(agreementNeeded);
-    expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toBe("agreed");
+    expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("agreed");
     expect(manager.setOptions(id, { backend: PC })).toBe("changed");
   });
 
@@ -529,12 +545,12 @@ describe("another provider (decision record 0017)", () => {
       [chat.id, "native:anthropic"],
     ];
     for (const [id, backend] of refused) {
-      expect(() => manager.setOptions(id, { backend }, phone, receiverOf(PAID)?.ask)).toThrow("stays on its harness and provider");
+      expect(() => manager.setOptions(id, { backend }, phone, receiverOf(PAID))).toThrow("stays on its harness and provider");
       expect(eventsOf(monad, id, "options_changed")).toEqual([]);
     }
     store.close();
     const without = open(path);
-    expect(() => without.manager.setOptions(chat.id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toThrow("stays on its harness and provider");
+    expect(() => without.manager.setOptions(chat.id, { backend: PAID }, phone, receiverOf(PAID))).toThrow("stays on its harness and provider");
   });
 
   test("a database from before has no such column, and there only the chat's own provider counts", async () => {
@@ -557,7 +573,7 @@ describe("another provider (decision record 0017)", () => {
       raw.close();
       expect(() => monad.manager.setOptions(id, { backend: PAID })).toThrow(agreementNeeded);
     }
-    expect(monad.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toBe("agreed");
+    expect(monad.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("agreed");
     expect(JSON.parse(column(path, id) ?? "")).toEqual({ pc: "pc-1", anthropic: "anthropic-1" });
   });
 
@@ -572,7 +588,7 @@ describe("another provider (decision record 0017)", () => {
       await until(() => errorsOf(monad, id).length === 1, "the refusal");
       expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
       vendor.offers = () => true;
-      manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+      manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
       if (mode === "fix") {
         await Bun.sleep(20);
         expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p1"] }, 0]);
@@ -604,8 +620,8 @@ describe("another provider (decision record 0017)", () => {
     const one = open(path, { pid: 1001, receiverOf });
     const { id } = await one.manager.create({ cwd: "/tmp/repo", backend: PC });
     const other = open(path, { pid: 1002, receiverOf });
-    other.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
-    expect(one.manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER)?.ask)).toBe("agreed");
+    other.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
+    expect(one.manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER))).toBe("agreed");
     expect(other.manager.setOptions(id, { backend: PAID })).toBe("changed");
     const all = { pc: "pc-1", anthropic: "anthropic-1", openrouter: "openrouter-1" };
     expect(JSON.parse(column(path, id) ?? "")).toEqual(all);
@@ -631,17 +647,17 @@ describe("another provider (decision record 0017)", () => {
     const moves = (backend: string) => {
       meanwhile = () => {
         meanwhile = undefined;
-        other.manager.setOptions(id, { backend }, phone, receiverOf(backend)?.ask);
+        other.manager.setOptions(id, { backend }, phone, receiverOf(backend));
       };
     };
     moves(OTHER);
-    expect(one.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toBe("agreed");
+    expect(one.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("agreed");
     expect(eventsOf(one, id, "options_changed").map(({ payload }) => (payload as { backend: string }).backend)).toEqual([OTHER, PAID]);
     expect(JSON.parse(column(path, id) ?? "")).toEqual({ pc: "pc-1", anthropic: "anthropic-1", openrouter: "openrouter-1" });
     // It is there already by then.
     one.manager.setOptions(id, { backend: PC });
     moves(PAID);
-    expect(one.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toBe("same");
+    expect(one.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("same");
     // And without an agreement the refusal is the usual one.
     const { id: next } = await one.manager.create({ cwd: "/tmp/repo", backend: PC });
     expect(() => one.manager.setOptions(next, { backend: PAID })).toThrow(agreementNeeded);
@@ -683,7 +699,7 @@ describe("another provider (decision record 0017)", () => {
       expect(eventsOf(monad, id, "error")[1]?.payload).toEqual({ message: said, notSent: promptOf("p1") as number, refused: "model", promptId: "p1", waits: "choice" });
       expect(JSON.stringify(monad.store.replay(id))).not.toContain(file);
       vendor.refuses = undefined;
-      manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER)?.ask);
+      manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER));
       for (const promptId of ["p1", "p2"]) {
         await until(() => seen.turns.length === 1, promptId);
         expect(seen.turns[0]).toMatchObject({ text: `say ${promptId}`, on: { backend: OTHER } });
@@ -710,7 +726,7 @@ describe("another provider (decision record 0017)", () => {
       await until(() => errorsOf(monad, id).length === 1, "the refusal");
       const said = "monad cannot read its settings. The message was not sent. It waits: send a message, and both are sent.";
       expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said, notSent: promptOf("p1") as number });
-      manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER)?.ask);
+      manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER));
       await Bun.sleep(20);
       expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p1"] }, 0]);
       vendor.refuses = undefined;
@@ -748,7 +764,7 @@ describe("another provider (decision record 0017)", () => {
       vendor.failures.push(first.promise, second.promise);
       send(monad, id, kind);
       await until(() => seen.failed.length === 1, "the request that failed");
-      manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER)?.ask);
+      manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER));
       first.resolve();
       await until(() => seen.failed.length === 2, "the request to the next one");
       // It can fail there too, and a chat can go on more than once.
@@ -778,7 +794,7 @@ describe("another provider (decision record 0017)", () => {
       manager.submit(id, message("p1"));
       await until(() => seen.starts.length === 1, "the start");
       manager.submit(id, message("p2"));
-      manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+      manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
       gate.resolve();
       await until(() => seen.turns.length === 1, "the first turn");
       seen.turns[0]?.end();
@@ -801,7 +817,7 @@ describe("another provider (decision record 0017)", () => {
       manager.setOptions(id, { backend: "native:pc/llama" });
       gate.resolve();
       await until(() => seen.turns.length === 1, "the turn");
-      manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+      manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
       await Bun.sleep(20);
       seen.turns[0]?.end();
       await idle(monad, id);
@@ -818,7 +834,7 @@ describe("another provider (decision record 0017)", () => {
         vendor.failures.push(gate.promise);
         send(monad, id, "phone");
         await until(() => seen.failed.length === 1, "the request that failed");
-        manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+        manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
         const done = what === "cancel" ? manager.cancel(id) : what === "close" ? manager.close(id) : manager.setMode(id, "fix");
         if (what === "fix") {
           await done;
@@ -841,7 +857,7 @@ describe("another provider (decision record 0017)", () => {
       vendor.failures.push(gate.promise);
       send(monad, id, "phone");
       await until(() => seen.failed.length === 1, "the request that failed");
-      manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+      manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
       let asked = 0;
       vendor.offers = () => {
         asked += 1;
@@ -867,7 +883,7 @@ describe("another provider (decision record 0017)", () => {
         const asked = elsewhere ? [PAID, PC] : [];
         at.pc = "2";
         for (const backend of asked) {
-          manager.setOptions(id, { backend }, phone, receiverOf(backend)?.ask);
+          manager.setOptions(id, { backend }, phone, receiverOf(backend));
         }
         gate.resolve();
         await until(() => seen.turns.length === 1, "the turn");
@@ -890,7 +906,7 @@ describe("another provider (decision record 0017)", () => {
       send(monad, id, "phone");
       await until(() => seen.failed.length === 1, "the request that failed");
       if (what === "the next provider cannot be used") {
-        manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask);
+        manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
       } else {
         at.pc = undefined;
       }
@@ -901,7 +917,7 @@ describe("another provider (decision record 0017)", () => {
       expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ notSent: firstPrompt(monad, id), promptId: "p1", waits: "choice" });
       expect([seen.turns.length, seen.failed, waiting(monad, id)]).toEqual([0, [PC], { held: true, prompts: ["p1"] }]);
       vendor.refuses = undefined;
-      manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER)?.ask);
+      manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER));
       await until(() => seen.turns.length === 1, "the message that waited");
       expect(seen.turns[0]).toMatchObject({ text: "say p1", on: { backend: OTHER } });
     });
