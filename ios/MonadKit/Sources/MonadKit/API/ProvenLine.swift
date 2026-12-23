@@ -3,7 +3,7 @@ import Foundation
 import Synchronization
 
 /// Who this phone is to one computer, and how it knows that computer again (decision record 0014, "Proof on both sides").
-public struct ProofIdentity: Sendable {
+struct ProofIdentity: Sendable {
     /// Whose id a request names.
     enum Subject: Hashable, Sendable {
         case device(String)
@@ -19,12 +19,6 @@ public struct ProofIdentity: Sendable {
 
     init(_ computer: KnownComputer, _ subject: Subject, requestKey: any RequestKey) {
         (self.computer, self.subject, self.requestKey) = (computer, subject, requestKey)
-    }
-
-    /// `requestKey` is the one of the record, opened.
-    public init(_ record: PairingRecord, requestKey: any RequestKey) {
-        let computer = KnownComputer(address: record.address, machineId: record.machineId, signKey: record.signKey, agreeKey: record.agreeKey)
-        self.init(computer, .device(record.deviceId), requestKey: requestKey)
     }
 }
 

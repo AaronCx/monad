@@ -64,7 +64,7 @@ private final class Phone: Sendable {
     var id: String { record?.deviceId ?? "" }
     func line() throws -> ProvenLine {
         let record = try #require(state.withLock { $0.record })
-        return ProvenLine(identity: ProofIdentity(record, requestKey: requestKey), transport: machine, clock: clock)
+        return ProvenLine(identity: ProofIdentity(code.computer, .device(record.deviceId), requestKey: requestKey), transport: machine, clock: clock)
     }
     func courier() async throws -> Courier { Courier(line: try line(), door: Door(await machine.door.id)) }
 

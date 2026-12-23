@@ -105,7 +105,8 @@ private final class Pairing: Sendable {
         // And with what is left of it the phone is that device.
         let record = try #require(PairingRecord(item, deviceId: Studio.device))
         studio.routes = { _, _ in (200, Data("[]".utf8)) }
-        let line = ProvenLine(identity: ProofIdentity(record, requestKey: studio.key), transport: studio, clock: studio.time.phone)
+        let known = KnownComputer(address: record.address, machineId: record.machineId, signKey: record.signKey, agreeKey: record.agreeKey)
+        let line = ProvenLine(identity: ProofIdentity(known, .device(record.deviceId), requestKey: studio.key), transport: studio, clock: studio.time.phone)
         let courier = Courier(line: line, door: Door(record.door))
         #expect(try await courier.send("GET", "/app/v1/projects", body: nil, approval: nil, ifItRan: .nothing) == Data("[]".utf8))
         #expect(studio.opened.last?.asked.fields.request.deviceId == Studio.device && studio.requests.count == 5)
