@@ -1,6 +1,6 @@
 import MonadKit
 
-/// What a session can be started on: a model, or a harness that names none yet and runs its own.
+/// What a session can be started on or changed to: a model, or a harness that names none yet and runs its own.
 public struct ModelItem: Identifiable, Equatable, Sendable {
     public var backend: String
     /// Nil for the harness's own.
@@ -12,13 +12,15 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     /// The computer cannot say whether it works. It can be chosen all the same.
     public var isUnchecked: Bool
     /// A built-in provider can also send messages to a remote endpoint.
-    public var isNative: Bool { backend.hasPrefix("native:") }
+    public var isNative: Bool { Self.isNative(backend) }
+    static func isNative(_ backend: String) -> Bool { backend.hasPrefix("native:") }
     public var id: String { "\(backend) \(choice?.id ?? "")" }
 
     /// Claude Code has a value for the vendor's own effort in its lists, and that is what no effort at all means too.
-    static let vendorsOwn = "default"
+    public static let vendorsOwn = "default"
+    static func unlessOwn(_ effort: String?) -> String? { effort == vendorsOwn ? nil : effort }
     /// Those that can be chosen beside "Default".
-    public var efforts: [String] { (choice?.efforts ?? []).filter { $0 != Self.vendorsOwn } }
+    public var efforts: [String] { (choice?.efforts ?? []).compactMap(Self.unlessOwn) }
 
     /// All of a computer in its order, also those that cannot be chosen now.
     static func all(in info: MachineInfo?) -> [ModelItem] { info.map { info in (info.backends ?? []).flatMap { all(of: $0, on: info) } } ?? [] }
@@ -33,10 +35,15 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
                     backend: entry.id, choice: nil, name: entry.name, note: isReady ? ModelWords.ownModel : nil, isReady: isReady, isUnchecked: isUnchecked)
             ]
         }
-        return choices.map { choice in
-            let note = choice.description.flatMap { $0.isEmpty ? nil : $0 }
-            return ModelItem(backend: entry.id, choice: choice, name: choice.name, note: note, isReady: isReady, isUnchecked: isUnchecked)
-        }
+        return choices.map { ModelItem($0, on: entry.id, isReady: isReady, isUnchecked: isUnchecked) }
+    }
+}
+
+extension ModelItem {
+    /// One that the computer names.
+    init(_ choice: ModelChoice, on backend: String, isReady: Bool = true, isUnchecked: Bool = false) {
+        let note = choice.description.flatMap { $0.isEmpty ? nil : $0 }
+        self.init(backend: backend, choice: choice, name: choice.name, note: note, isReady: isReady, isUnchecked: isUnchecked)
     }
 }
 

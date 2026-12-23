@@ -7,6 +7,8 @@ public enum ModelWords {
     public static let effort = "Effort"
     /// The vendor's own, for which none is sent at a start.
     public static let defaultEffort = "Default"
+    /// The computer names the others by a word of its own, as "high".
+    public static func name(ofEffort effort: String) -> String { Exact.shown(effort).capitalized }
 
     public static func asking(_ machine: String) -> String { "Asking \(machine)" }
     /// Nobody looked yet, or a look gave no clear answer.
@@ -20,6 +22,12 @@ public enum ModelWords {
     static func gone(_ model: String, _ machine: String) -> String { "\(model) is not offered on \(machine) now. Choose another one." }
     static func off(_ model: String, _ machine: String) -> String { "\(model) cannot start on \(machine) now. Choose another one." }
     static func effortGone(_ model: String) -> String { "\(model) does not have this effort now. Choose another one or \(defaultEffort)." }
+
+    // MARK: Where the model of a session is chosen
+
+    static func runsItsOwn(_ harness: String) -> String { "\(harness) uses its own model." }
+    static let notOffered = "Not offered here now. Choose another one if a message is not accepted."
+    static let effortsNotKnown = "Its efforts are known once it answered here."
 
     // MARK: A change, in the conversation
 
@@ -36,9 +44,8 @@ public enum ModelWords {
     /// Always named where there is one, or a change of the effort alone would read like one of the model.
     private static func effort(of change: OptionsChanged) -> String {
         // monad's own loop has none.
-        if change.backend.hasPrefix("native:") { return "" }
-        guard let effort = change.effort, effort != ModelItem.vendorsOwn else { return ", effort \(defaultEffort)" }
-        return ", effort \(Exact.shown(effort).capitalized)"
+        if ModelItem.isNative(change.backend) { return "" }
+        return ", effort \(ModelItem.unlessOwn(change.effort).map(name(ofEffort:)) ?? defaultEffort)"
     }
 
     // MARK: A message whose model or effort was refused

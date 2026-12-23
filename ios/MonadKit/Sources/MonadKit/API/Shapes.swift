@@ -98,6 +98,13 @@ public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
     /// Nil when nobody knows them yet: Claude tells those of a model only once it ran. Nil too for a model of monad's own loop, and there none
     /// ever come: monadd takes no effort for it. Empty when the model has none.
     public var efforts: [String]?
+
+    public init(id: String, name: String, description: String? = nil, efforts: [String]? = nil) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.efforts = efforts
+    }
 }
 
 public struct Project: Codable, Hashable, Sendable, Identifiable {
