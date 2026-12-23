@@ -764,6 +764,8 @@ public final class ConversationModel: Identifiable {
         let said = Set(rows.compactMap { row in if case .prompt(_, let id) = row.content { id } else { nil } })
         if problem == Self.started, outbox.contains(where: { said.contains($0.id) }) { problem = nil }
         outbox.removeAll { said.contains($0.id) }
+        // Its answer can be lost, and it takes most of a minute until the phone gives that up.
+        for place in line where said.contains(place.message) { leave(place) }
         // Whoever sees it there and says the same again means it.
         taken.removeAll { said.contains($0.prompt.id) }
     }

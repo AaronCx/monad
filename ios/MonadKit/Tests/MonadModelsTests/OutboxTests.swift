@@ -5,10 +5,12 @@ import Testing
 
 @testable import MonadModels
 
-/// A line on which messages can hang before they arrive.
+/// A line on which messages can hang before they arrive, or their answers after that.
 private actor HangingLine: Transport {
+    enum Part { case message, answer }
+
     let host: FakeMachine
-    private var hangs = false
+    private var hangs: Part?
     /// What hangs. With false it is lost.
     private var waiting: [CheckedContinuation<Bool, Never>] = []
     /// How often a message went out of the phone.
@@ -18,10 +20,10 @@ private actor HangingLine: Transport {
     init(_ host: FakeMachine) { self.host = host }
 
     var isHanging: Bool { !waiting.isEmpty }
-    func hang() { hangs = true }
+    func hang(_ part: Part = .message) { hangs = part }
     /// Whatever hangs goes on, or is lost, and nothing hangs after it.
     func letGo(arrives: Bool = true) {
-        hangs = false
+        hangs = nil
         let all = waiting
         waiting = []
         all.forEach { $0.resume(returning: arrives) }
@@ -35,7 +37,8 @@ private actor HangingLine: Transport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard request.httpMethod == "POST", request.url?.path().hasSuffix("/prompt") == true else { return try await host.send(request) }
         count += 1
-        if hangs {
+        let answer = hangs == .answer ? try await host.send(request) : nil
+        if hangs != nil {
             // Not for ever, or a test that fails before it lets go would never end.
             let limit = Task {
                 try await Task.sleep(for: .seconds(20))
@@ -43,10 +46,11 @@ private actor HangingLine: Transport {
             }
             defer { limit.cancel() }
             guard await withCheckedContinuation({ waiting.append($0) }) else {
-                lost.append(request)
+                if answer == nil { lost.append(request) }
                 throw URLError(.networkConnectionLost)
             }
         }
+        if let answer { return answer }
         return try await host.send(request)
     }
 
@@ -317,6 +321,54 @@ extension MachineStore {
         for one in sending { await one.value }
         guard case .unsure = try sent("one", in: screen).state else { Issue.record("\(screen.states)"); return }
         #expect(await screen.prompts() == ["two"])
+        await screen.end()
+    }
+
+    /// It can take most of a minute until the phone gives up an answer that does not come. The conversation has the message long before that,
+    /// so nothing waits for it, whether it was sent before the row came or after it.
+    @Test func aMessageThatIsInTheConversationHoldsNoOther() async throws {
+        let screen = try await open()
+        await screen.line.hang(.answer)
+        var sending = [try await tap("one", in: screen), try await tap("two", in: screen)]
+        try await eventually("both are in the conversation") { screen.talk.outbox.isEmpty }
+        sending.append(try await tap("three", in: screen))
+        try await eventually("all are in the conversation") { screen.talk.outbox.isEmpty }
+        #expect(await screen.prompts() == ["one", "two", "three"])
+        // The phone still has no answer to any of them, and gives them up now.
+        await screen.line.letGo(arrives: false)
+        for one in sending { await one.value }
+        #expect(screen.talk.outbox.isEmpty && screen.talk.problem == nil)
+        try await staysAt(3, screen)
+        await screen.end()
+    }
+
+    /// The computer gave the old one back and would not take it again, so what comes into the conversation is a new one.
+    @Test func whatIsSentInThePlaceOfOneThatWasGivenBackHoldsNoOtherEither() async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        await screen.line.hang(.answer)
+        let lost = try await tap("one", in: screen)
+        try await eventually("it waits there") { await screen.line.isHanging }
+        await screen.line.letGo(arrives: false)
+        await lost.value
+        let old = try sent("one", in: screen)
+        await screen.host.set(isReachable: false)
+        await screen.talk.takeBack(old.id)
+        await screen.host.hold("/queue/\(old.id)")
+        await screen.host.set(isReachable: true)
+        try await eventually("it is asked for") { await screen.host.isHolding }
+        await screen.line.hang(.answer)
+        let others = [try await tap("one", in: screen), try await tap("two", in: screen)]
+        await screen.host.letGo()
+        try await eventually("a new one went out") { await screen.line.count == 3 }
+        #expect(screen.states == [.sending, .waiting(isUnsure: false)])
+        let question = try #require(await screen.host.open().first)
+        await screen.host.answerAtTheComputer(question.key, yes: true)
+        try await eventually("the next one went out") { await screen.line.count == 4 }
+        await screen.line.letGo(arrives: false)
+        for one in others { await one.value }
+        #expect(await screen.prompts() == ["wait", "one", "two"])
+        #expect(await screen.ids().contains(old.id) == false)
         await screen.end()
     }
 
