@@ -330,6 +330,12 @@ describe("the name ollama", () => {
     };
     const pc = { id: "ollama", baseURL: "http://192.0.2.7:11434/", here: false, paid: false, keyed: false };
     expect(["", "v1", "v1/"].map((end) => at(`http://192.0.2.7:11434/${end}`))).toEqual([pc, pc, pc]);
+    // As people write it: an address without a path does not need its slash. Nothing else is put right.
+    expect(at("http://192.0.2.7:11434")).toEqual(pc);
+    for (const wrong of ["http://192.0.2.7:11434?x", "HTTP://192.0.2.7:11434", "http://me:pw@192.0.2.7:11434", "192.0.2.7:11434", "http://192.0.2.7:80"]) {
+      write({ providers: { ollama: { baseURL: wrong } } });
+      expect(() => loadProvidersConfig(env())).toThrow("providers.ollama.baseURL (custom)");
+    }
     expect(at("https://gateway.example/ollama/v1", { apiKey: "sk-0123456789abcdef" })).toEqual({
       id: "ollama", baseURL: "https://gateway.example/ollama/", here: false, paid: true, keyed: true,
     });

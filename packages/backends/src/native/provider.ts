@@ -41,9 +41,11 @@ const DEFAULT_CONTEXT_WINDOW = 32_768;
 /** Below this many tokens a chat with a few files in it is soon full. */
 const LITTLE_TEXT = 16_384;
 
+/** An address without a path, as that of an Ollama, can be written without the slash at its end. */
+const withItsSlash = (url: string) => safeBaseUrl(url) ?? safeBaseUrl(`${url}/`) ?? url;
 const ProviderEntry = z.strictObject({
   apiKey: z.string().min(1).optional(),
-  baseURL: z.string().refine((url) => safeBaseUrl(url) !== undefined).optional(),
+  baseURL: z.string().transform(withItsSlash).refine((url) => safeBaseUrl(url) !== undefined).optional(),
   /** Whether it is paid by use, where that is not what its key says (ProviderPlace.paid). It is only shown. */
   paid: z.boolean().optional(),
 });
