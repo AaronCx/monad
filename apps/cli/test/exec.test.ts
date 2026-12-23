@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,8 @@ import { alive } from "../../../packages/backends/test/native/helpers.ts";
 /** monad exec as a benchmark harness runs it: a child process, stdout piped, a fake OpenAI-compatible server. */
 
 const CLI_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+/** What goes to a company's own address goes to a fake in its place. */
+const COMPANIES = fileURLToPath(new URL("../../daemon/test/fixtures/companies.ts", import.meta.url));
 /** The brief's eight, in its order. */
 const LINE_KEYS = ["status", "steps", "input_tokens", "output_tokens", "cache_tokens", "cost_usd", "wall_ms", "scaffold_tokens"];
 const fake = startFakeOpenAI();
@@ -45,7 +47,7 @@ interface Run {
 function environment(where: { home: string; tmp: string }, more: Record<string, string> = {}) {
   const { home, tmp } = where; // The scratch directory goes where afterEach removes it.
   const env: Record<string, string | undefined> = { ...process.env, MONAD_HOME: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp, ...more };
-  for (const name of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "MONAD_OPENAI_COMPATIBLE_API_KEY", "MONAD_SANDBOX"]) {
+  for (const name of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "MONAD_OPENAI_COMPATIBLE_API_KEY", "MONAD_SANDBOX"]) {
     env[name] = more[name];
   }
   return env;
@@ -290,6 +292,40 @@ test("410 from the server is final, and 503 is tried three times", async () => {
     }
   } finally {
     server.stop(true);
+  }
+}, 30_000);
+
+test("a providers.json that is lost during a run sends nothing to the company whose name the server had", async () => {
+  const where = place();
+  mkdirSync(where.home, { mode: 0o700 });
+  const file = join(where.home, "providers.json");
+  const seen: string[] = [];
+  const company = startFakeOpenAI();
+  const own = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      seen.push("own");
+      rmSync(file, { force: true });
+      return new Response("busy", { status: 503, headers: { "retry-after-ms": "100" } });
+    },
+  });
+  try {
+    writeFileSync(file, JSON.stringify({ providers: { openrouter: { baseURL: `http://127.0.0.1:${own.port}/v1` } } }), { mode: 0o600 });
+    const env = {
+      OPENROUTER_API_KEY: "sk-or-test-0123456789",
+      BUN_OPTIONS: `--preload=${COMPANIES}`,
+      MONAD_TEST_COMPANIES: JSON.stringify({ "https://openrouter.ai": company.url }),
+    };
+    const run = await exec(["--backend", "native:openrouter/big", "hello"], { ...where, env });
+    expect([seen, company.requests.length, run.code, run.summary.status]).toEqual([["own"], 0, 1, "error"]);
+    expect(run.stderr).toContain("nobody agreed that this chat goes to openrouter itself, and that is where the name leads now");
+    // Started without the file it is the company that the command line names.
+    const there = await exec(["--backend", "native:openrouter/big", "hello"], { ...where, env });
+    expect([seen.length, company.requests.length, there.code]).toEqual([1, 1, 0]);
+  } finally {
+    own.stop(true);
+    company.stop();
   }
 }, 30_000);
 

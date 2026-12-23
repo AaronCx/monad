@@ -2,9 +2,9 @@ import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
-import { createNativeBackend, type NativeBackend, type TurnStats } from "@aaroncx/backends/native";
+import { addressMark, createNativeBackend, type NativeBackend, providerPlace, type TurnStats } from "@aaroncx/backends/native";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
-import { BackendIdSchema, type ErrorPayload } from "@aaroncx/protocol";
+import { BackendIdSchema, type ErrorPayload, parseBackendId } from "@aaroncx/protocol";
 import { InteractiveSession } from "./client.ts";
 import { Renderer } from "./render.ts";
 import { createSandboxPolicy, SANDBOX_REFUSAL } from "./sandbox.ts";
@@ -220,6 +220,13 @@ export async function cmdExec(argv: string[]): Promise<void> {
         return backend;
       },
       createPolicy: sandbox ? (hooks) => createSandboxPolicy(hooks, process.env) : undefined,
+      // So that a run on a server of the person's never goes on at the company of its name (record 0017). The marks stay in
+      // this process, so they need no secret, and nobody is asked anything.
+      receiverOf: (backend) => {
+        const spec = parseBackendId(backend);
+        const place = spec?.kind === "native" && spec.baseURL === undefined ? providerPlace(spec.provider, process.env) : undefined;
+        return place && { mark: addressMark(place, ""), ask: place.id };
+      },
     });
     const human = new InteractiveSession(renderer, process.cwd()); // A key on a TTY; otherwise every question is cancelled.
     const client: SessionClient = {

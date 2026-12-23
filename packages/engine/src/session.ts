@@ -557,7 +557,7 @@ export interface SessionManagerOptions {
   /**
    * Who would get a chat on this backend id now, or undefined where the settings have no such model of monad's own loop.
    * Asked as a session starts, for every message, and in the step that writes a change (setOptions). Absent: no session
-   * ever goes to another provider.
+   * ever goes to another provider, but nobody sees either when a name leads to its company now (comesToCompany).
    */
   receiverOf?: (backend: string) => Receiver | undefined;
   /** Whether a process runs (`process.kill(pid, 0)` when absent). Injectable for tests. */
