@@ -2340,7 +2340,10 @@ solve" there.
 
 - **What the agent says about itself.** A card shows the request as the agent sent it. A title or a reason can mislead,
   and a command can do more than it seems to; the command, the change and the arguments are what runs. A write that
-  replaces a file is shown as the agent sends it, which for Claude is the new text without the old.
+  replaces a file is shown as the new text without the old. Since adapter 0.119 Claude's question has the old one too,
+  read from the disk up to 1 MiB, also of a file that the model never read. monad takes it out
+  (`packages/backends/src/acp-client.ts`, `withoutReadText`): it would go into the log and to the phone, and a card
+  that long is cut and cannot be allowed there.
 - **Where a command runs.** `folder` is the session's folder, and since 2026-12-22 each command of Claude's starts there
   (decision record 0007). In a git worktree that Claude made it does not, and its request does not say so, so the card
   names both: the folder "or a git worktree of it", from then on also when the session is back. The computer's own
@@ -2638,7 +2641,8 @@ solve" there.
 - another route needs a signature: it is declared with its kind, and its signed fields are written down here;
 - the phone's card gets a field for arguments, or for text that is not the agent's reason: then they leave the title
   and the command; the phone knows a card's fields one by one, so its app has to come first;
-- an adapter newer than 0.117.1 is pinned: which fields a permission request has, and which are texts;
+- an adapter newer than 0.119.2 is pinned: which fields a permission request has, and which are texts (compared for
+  0.119.2 with 37 different calls: the same as in 0.117.1, but for the old text of a write);
 - an agent that is not JavaScript is added: a number that monad cannot hold is then `missing`;
 - App Attest is added, or a key kind other than the two;
 - Bun applies `headersTimeout`, or the listener gets a client other than `tailscale serve`;

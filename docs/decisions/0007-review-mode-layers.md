@@ -387,10 +387,10 @@ wrote; ScheduleWakeup, which sends one too, and with `<<loop.md>>` for its text 
 rule ran a command on being told to; ReadMcpResourceTool, which `mcp__*` does not cover; WebFetch and
 WebSearch, whose address and words can carry what the agent read out of the computer, with an allow
 rule of the user's and, for the hosts that the vendor knows, without one; and
-RemoteTrigger and DesignSync, whose calls that only list something in the vendor's cloud asked
-nothing. Seven more are there as a precaution: LSP, which is offered only where a plugin brings a
-language server, and six that were never offered to the fake model and by their names put something
-into the vendor's cloud.
+RemoteTrigger, whose call that only lists something in the vendor's cloud asked nothing. Eight more are
+there as a precaution: DesignSync, which did the same up to 2.1.341 and is not offered any more, LSP,
+which is offered only where a plugin brings a language server, and six that were never offered to the
+fake model and by their names put something into the vendor's cloud.
 
 monad-checks keeps working in all three modes: `mcp__*` makes its tools ask, and the policy answers
 by itself (isMonadChecksTool), but for what "monad's own checks" below says. MEASURED through
@@ -507,9 +507,10 @@ and in the first request to the model: the text of any file of the computer, whe
 user's own folder. And in every mode, a phone's session and a review of a stranger's pull request too:
 `.claude/loop.md`, after `/loop`, `/loop 5m` or `/proactive`, after a call of the skill `loop`, which an
 allow rule of the user's for skills let through, and at the time that ScheduleWakeup had set, with
-`<<loop.md>>` for its text. MEASURED not to be followed: a link in `.claude/rules` or in place of it, an
-import that is a link or goes through one, `AGENTS.md`, `REVIEW.md`, `CLAUDE.local.md`,
-`.claude/launch.json`.
+`<<loop.md>>` for its text. MEASURED not to be followed: `AGENTS.md`, `REVIEW.md`, `CLAUDE.local.md`,
+`.claude/launch.json`. Nor a link in `.claude/rules` or in place of it, or an import that is a link or goes
+through one, but only as long as the user has not allowed, in Claude Code itself, that this folder imports
+from outside: MEASURED 2026-12-23, with that yes each of them is followed.
 
 RULE: where one of the first three leads out of the session's folder, or nowhere, the model gets none of the
 project's instructions, and a line in the log names the link (`instructionsLedOut`). `/loop` and `/proactive`
@@ -691,7 +692,7 @@ apps/daemon/test/checks-question.test.ts hold this.
 
 A message that begins with a command can act before there is any tool call. The adapter serves /plugin,
 /plugins, /marketplace and /remote-control by itself, and Claude Code has more. MEASURED on Claude Code
-2.1.341 with a fake model, by the files before and after:
+2.1.341 with a fake model, by the files before and after, and again on 2.1.355:
 
 | Message | What it did, with nothing asked |
 |---|---|
@@ -700,9 +701,8 @@ A message that begins with a command can act before there is any tool call. The 
 | `/output-style X` | wrote `.claude/settings.local.json` in the folder, while the project's settings were loaded |
 | `/mcp disable`, `enable`, `reconnect` | wrote `~/.claude.json`, or started a server again |
 | `/heapdump` | wrote the program's memory to the desktop |
-| `/insights` | read the user's other sessions, called the model nine times, and wrote a report |
+| `/insights` | had the model look at how the user works, in several requests, and in 2.1.341 read the user's other sessions and wrote a report |
 | `/loop`, `/proactive` | gave the model the project's `.claude/loop.md`, which can be a link to any file |
-| `/design-consent`, `/design-revoke` | tried to reach the user's account in the vendor's cloud |
 | `/mcp:server:prompt`, `/mcp__server__prompt` | called a program that is not the vendor's |
 
 RULE: monad does not send such a message (`refusesCommand`, packages/engine/src/vendor-commands.ts).
@@ -861,3 +861,34 @@ Residuals:
 Revisit when a new adapter is pinned (its commands and what `allowManagedPermissionRulesOnly` takes
 away among the first things), or when the owner wants a short list of commands that need no
 question.
+
+## Re-verified 2026-12-23 (claude-agent-acp 0.119.2, Claude Code 2.1.355)
+
+The adapter went from 0.117.1 to 0.119.2, Claude Code with it from 2.1.341 to 2.1.355. MEASURED: every vendor test in
+packages/backends/test ran on the new one against a fake model, and 37 different calls in one session asked the same 21
+questions in the same order in both. The modes, their names and the options of a plan are the same, and no tool is new.
+What those tests hold monad to is still true of the pinned vendor, but for the following.
+
+| What is different | What it means here |
+|---|---|
+| Before it asks about a Write, the adapter opens the file and puts its text into the question | monad takes it out again (record 0014, "What the agent says about itself"). See the limit below |
+| The tool DesignSync is offered no more, not even to a user who is logged in | it stays in VENDOR_ASKS as a precaution |
+| `/design`, `/design-consent` and `/design-revoke` are gone | the last two left REFUSED_COMMANDS. A test fails when one comes back |
+| `/insights` wrote no report in a home folder without other sessions, but still has the model look at how the user works, in several requests with no question | still refused |
+| Claude Code keeps a program of its own in `~/.claude/rm-guard`, which stands in for `rm` in the commands it runs and refuses to delete the home folder or one of the system's | asks nothing by itself, and a question shows the command as the model wrote it. On Windows there is a check in its place (READ, the changelog) |
+| An allow rule for WebFetch also covers the helper agent that reads pages | the ask rule holds: MEASURED, each page of the helper asks. Without it none does |
+| `permissions.webFetchAllowRulesSkipAsk` lets an allow rule for a site win over an ask rule | it counts only in an administrator's settings (READ, the changelog). MEASURED: in the user's it changes nothing. One more way in which an administrator's settings stand above monad's |
+
+Still needed, because the same turn without it still acts with no question: every setting of vendorSessionMeta that the
+tests take out one at a time, `sandbox.autoAllowBashIfSandboxed: false` among them.
+
+Limits:
+
+- The adapter opens that file before anybody was asked. MEASURED: nothing of it reaches the model, monad's log or a
+  phone. Claude Code first refuses a Write over a file outside the session's folder that the model may not read. But a
+  path on another computer gets as far as the adapter, so on Windows a call that names `\\server\share\file` could make
+  it connect there and offer the user's login (READ in the adapter's source, not measured). monad never looks such a path
+  up itself, for this reason, but it hears of the call only after the adapter did. The adapter has no switch for it.
+- An MCP server can offer skills, and Claude Code's own terminal gives them to the model. MEASURED: a session of monad's
+  does not ask a server for them, and a test fails when it does. That is the vendor's choice. No setting of monad's
+  holds it.
