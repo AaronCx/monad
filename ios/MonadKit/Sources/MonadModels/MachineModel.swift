@@ -111,6 +111,8 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var isOn = false
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var losing: Task<Void, Never>?
+    /// It began when an open line broke, and the pause before the next try is part of it.
+    @ObservationIgnored private var losesAfterPause = false
     @ObservationIgnored private var lastFailure: MachineFailure?
     /// Whether all of it came.
     @ObservationIgnored private var refreshing: Task<Bool, Never>?
@@ -203,6 +205,8 @@ public final class MachineModel: Identifiable {
         guard loop != nil else { return connect() }
         giveUpReading()
         readAgainNow()
+        // The next try goes out now, so the rest of the pause does not count.
+        if losing != nil, losesAfterPause { giveTime() }
         await stream?.retryNow()
     }
 
@@ -269,11 +273,14 @@ public final class MachineModel: Identifiable {
                 streamClosed()
                 losing?.cancel()
                 losing = nil
-            case .lost(let failure, _), .ended(let failure):
+            case .lost(let failure, let retryIn):
                 // That an open line broke does not say what is there now. Until the next try has said so, nobody answers.
                 let isBreak = isStreamOpen && (failure == .lineBroke || failure == .lineClosed)
                 streamClosed()
-                lose(isBreak ? .unreachable("The line broke, and nobody has answered since.") : failure)
+                if isBreak { lose(.unreachable("The line broke, and nobody has answered since."), nextTryIn: retryIn) } else { lose(failure) }
+            case .ended(let failure):
+                streamClosed()
+                lose(failure)
             }
         }
         // It ended by itself, so there can be another one.
@@ -286,7 +293,8 @@ public final class MachineModel: Identifiable {
         rereading = nil
     }
 
-    private func lose(_ failure: MachineFailure) {
+    /// `nextTryIn`: only where an open line broke. The computer was there right before, and no try has failed since.
+    private func lose(_ failure: MachineFailure, nextTryIn pause: Duration? = nil) {
         guard !ended, reach != .unpaired else { return }
         lastFailure = failure
         if failure.isRemoval {
@@ -304,17 +312,24 @@ public final class MachineModel: Identifiable {
             for entry in conversations.values { entry.model?.pairingRefused() }
             if let stream { Task { await stream.stop() } }
         } else if reach.isHopeful {
-            // Most breaks are over before anyone has to know. It counts from the first try that failed.
+            // Most breaks are over before anyone has to know. It counts from the first try that failed, and after a break from the next one.
             reach = .connecting
-            if losing != nil { return }
-            losing = Task { [waitsOut = environment.waitsOut, patience = environment.patience] in
-                await waitsOut(patience)
-                if Task.isCancelled { return }
-                losing = nil
-                if let lastFailure { reach = .off(since: lastSeen, lastFailure) }
-            }
+            if losing == nil || losesAfterPause || pause != nil { giveTime(after: pause) }
         } else {
             reach = .off(since: lastSeen, failure)
+        }
+    }
+
+    /// Nobody is told that the computer is away before this time is over. Whatever was given before, it counts from now, or from the end of the
+    /// pause.
+    private func giveTime(after pause: Duration? = nil) {
+        losing?.cancel()
+        losesAfterPause = pause != nil
+        losing = Task { [waitsOut = environment.waitsOut, time = (pause ?? .zero) + environment.patience] in
+            await waitsOut(time)
+            if Task.isCancelled { return }
+            losing = nil
+            if let lastFailure { reach = .off(since: lastSeen, lastFailure) }
         }
     }
 
@@ -654,11 +669,12 @@ public final class MachineModel: Identifiable {
                 let why = "\(item.session): the agent took this question back or stopped,"
                 return isRetry ? "\(why) so none of your answers counted.\(note == nil ? "" : " Your note was not sent.")" : "\(why) \(didNotCount)"
             }
-            // Another phone can have the same name, so the name of this one means something only when it did try.
+            // The computer names whoever stopped the turn or closed the session as it names one who answered, this phone too. Another phone
+            // can have the same name, so the name of this one means something only when it did try.
             if by == "this" || isRetry && by == DeviceName.clean(environment.phoneName) {
-                return "\(item.session): This was answered already, perhaps by your first try. Check the conversation.\(noteInDoubt)"
+                return "\(item.session): This was answered or stopped already, perhaps by this phone. Check the conversation.\(noteInDoubt)"
             }
-            let who = "\(item.session): this was answered already \(by == "computer" || by == "human" ? "on \(name)" : "by \(by)")"
+            let who = "\(item.session): this was answered or stopped already \(by == "computer" || by == "human" ? "on \(name)" : "by \(by)")"
             return isRetry ? "\(who). Your first try may not have counted. Check the conversation.\(noteInDoubt)" : "\(who), \(didNotCount)"
         }
         /// What is said when the question is over. Nil when that is not known, or when it only has another card now.

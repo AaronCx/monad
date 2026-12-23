@@ -359,6 +359,10 @@ struct ChatScreen: View {
             PromptBubble(text: one.prompt.text).opacity(0.6)
             HStack(spacing: Look.Gap.medium) {
                 switch one.state {
+                case .waiting(let isUnsure):
+                    Text(isUnsure ? "Not sent again yet. Another message goes first. An earlier try may have arrived." : "Not sent yet. Another message goes first.")
+                        .foregroundStyle(Look.quiet).multilineTextAlignment(.trailing)
+                    Button("Take back") { Task { await talk.takeBack(one.id) } }
                 case .sending: Text("Sending").foregroundStyle(Look.quiet)
                 case .sent: Text("Sent").foregroundStyle(Look.quiet)
                 case .queued:

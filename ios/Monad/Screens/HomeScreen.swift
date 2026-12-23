@@ -7,9 +7,9 @@ struct HomeScreen: View {
     @Binding var selection: String?
     @Binding var sheet: RootView.Sheet?
     @State private var isAtTop = true
-    @State private var problem: String?
     @Binding var renaming: SessionItem?
-    @State private var title = ""
+    /// What went wrong with the last thing that was done to a session.
+    @Binding var problem: String?
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
@@ -33,11 +33,6 @@ struct HomeScreen: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Usage", systemImage: "chart.bar") { sheet = .usage } }
             }
             ToolbarItem(placement: .topBarTrailing) { Button("Settings", systemImage: "gearshape") { sheet = .settings } }
-        }
-        .alert("Name of the session", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { item in
-            TextField("Name", text: $title)
-            Button("Save") { act(on: item) { await $0.rename(item.summary.id, to: title) } }
-            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -130,10 +125,7 @@ struct HomeScreen: View {
                 .buttonStyle(.plain)
                 .contextMenu {
                     Button(item.summary.pinned ? "Unpin" : "Pin", systemImage: item.summary.pinned ? "pin.slash" : "pin") { act(on: item) { await $0.mark(item.summary.id, pinned: !item.summary.pinned) } }
-                    Button("Rename", systemImage: "pencil") {
-                        title = item.summary.title ?? ""
-                        renaming = item
-                    }
+                    Button("Rename", systemImage: "pencil") { renaming = item }
                     Button("Archive", systemImage: "archivebox") { act(on: item) { await $0.mark(item.summary.id, archived: true) } }
                 }
         }
@@ -182,6 +174,32 @@ struct HomeScreen: View {
     private func act(on item: SessionItem, _ what: @escaping (MachineModel) async -> String?) {
         guard let machine = app.machine(of: item) else { return }
         Task { problem = await what(machine) }
+    }
+}
+
+extension View {
+    /// It belongs to what is on screen in every posture. The list is not, once the phone is folded shut or turned, and the question
+    /// would then keep all others from being answered without being there itself.
+    func asksForName(_ item: Binding<SessionItem?>, save: @escaping (SessionItem, String) -> Void) -> some View { modifier(NameAlert(item: item, save: save)) }
+}
+
+private struct NameAlert: ViewModifier {
+    @Binding var item: SessionItem?
+    var save: (SessionItem, String) -> Void
+    @State private var name = ""
+    @State private var isShown = false
+
+    func body(content: Content) -> some View {
+        content.alert("Name of the session", isPresented: $isShown, presenting: item) { item in
+            TextField("Name", text: $name)
+            Button("Save") {
+                save(item, name)
+                self.item = nil
+            }
+            Button("Cancel", role: .cancel) { self.item = nil }
+        }
+        .onChange(of: item?.id) { name = item?.summary.title ?? "" }
+        .comesBack($isShown, while: item != nil)
     }
 }
 

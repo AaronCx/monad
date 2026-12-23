@@ -29,6 +29,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a real phone and a computer have not answered a question together yet |
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). A request that came too early never counts later, and what the phone's side settled is in record 0014 (PR #80). Both: see below. No real phone has been paired yet |
+| The phone on a bad line, and folded | `feat/phone-day` | in review: see below |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | Any model in a chat | `app/any-model`, `app/any-model-switch` | built on the computer's side: what the loop sends (steps 1 to 3 of the plan) is merged (PR #82), and providers with names (4), the agreement and the switch (5) are the next pull request. See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
@@ -903,9 +904,43 @@ After the few more points, in the same way: lint and typecheck pass, all 118 tes
 command line, with three of the daemon's that run checks, pass on bun 1.3.10, and the 6 that these points changed on
 1.3.14. Neither the live acceptance nor anything on Windows was run.
 
+## The phone on a bad line, and folded (2026-12-23)
+
+On `feat/phone-day`; in review. What was wrong in the app before the proof on both sides, and what folding a simulated
+iPhone Duo with a question open brought up.
+
+| Command | Result |
+|---|---|
+| `make test` | 906 pass, 0 fail: 509 of the engine (`MonadKit`), 397 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok |
+| the UI tests and the pictures, workflow "Look" on GitHub | the result is in the pull request |
+
+- Messages of one conversation go out in the order in which they were sent. Before, "no, do not" could run before what it
+  was meant to stop, when the line was bad. The words that go with a no are the exception: they never wait behind a message.
+- Stop also keeps back what still waits on the phone. Sent later, it would start again what was stopped. So does a stop at
+  the computer or by another phone, once the phone knows that the messages there are on hold.
+- A text moves from the field to the messages that wait in one write, so an app that ends at that moment neither loses it
+  nor shows it twice.
+- Start in a new session no longer stays grey when the computer learned something new about the chosen model meanwhile.
+- A question that was stopped is not called answered, and a message that was not sent keeps no reason that is over.
+- A stream that breaks right after its beginning waits longer each time. Until the next try the computer is "Connecting",
+  and an open question stays on the screen.
+- When the phone is folded shut, iOS takes an alert away as if somebody had tapped "Cancel". The note to a no, the pasted
+  link of a pairing and the new name of a session come back now, with what was typed.
+- On an unfolded phone that is held upright the list of sessions lies over the conversation. It goes away when a session is
+  chosen, and stays away while somebody types.
+
+Limits that remain:
+
+- A message behind one whose answer was lost waits for up to 50 seconds. It says so, and can be taken back.
+- A message that waited for longer than five minutes does not go out by itself.
+- A request that is out when Stop is tapped cannot be called back. When it reaches the computer after the stop, it lets the
+  messages there go on. The same is so when somebody else stopped the turn and this phone has not heard of it yet.
+- Folding was tried on a simulator with a helper that is not in the repository. No test in CI folds the phone.
+
 ## Proof on both sides: the phone's side
 
-Built 2026-12-22 on `feat/phone-proof`, on top of the computer's side; in review. The app signs every request, seals what
+Built 2026-12-22 on `feat/phone-proof`, on top of the computer's side; merged as PR #78. The app signs every request, seals what
 it says, and takes only answers that the computer proves to be its own. It pairs by the new way, and the old one is gone.
 Decision record 0014, section "Proof on both sides", is the contract; `ios/README.md` says what a person sees and what
 the phone keeps.
@@ -983,10 +1018,6 @@ Measured on the development Mac, beside other work.
 - When the only paired phone is revoked, monadd closes its door. That phone hears that it was removed only when it asks
   something at that moment, as it can with the app open. Otherwise it reads that the computer cannot be reached, or that
   monadd does not answer there, and hears of the removal when the door opens for the next pairing.
-- In the app before this change, and still there: two messages that are sent within a moment can arrive in the other order
-  when the line is bad; Start in a new session can stay grey, without a reason, when the computer learned something new
-  about the chosen model meanwhile; and an app that ends within a third of a second after Send can show the text again.
-  A fix for these is on its way, on its own.
 - Nothing in CI runs the app's code against a real monadd. Each side is tested with the shared examples and with a stand-in
   for the other.
 

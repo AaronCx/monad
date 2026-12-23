@@ -8,6 +8,7 @@ struct PairScreen: View {
     @State private var isAllowed = CodeCamera.isAllowed
     @State private var link = ""
     @State private var isPasting = false
+    @State private var showsField = false
     /// How many links were pasted. The same wrong one is refused with the same words, and those are to be seen again.
     @State private var pasted = 0
     @State private var room: CGFloat = 0
@@ -63,18 +64,19 @@ struct PairScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
         .modifier(SnapshotPrivacy())
-        .alert("The link from the computer", isPresented: $isPasting) {
+        .alert("The link from the computer", isPresented: $showsField) {
             SecureField("monad-pair://", text: $link)
                 .textContentType(.none)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("Continue") {
                 pairing.take(link)
-                link = ""
+                (isPasting, link) = (false, "")
                 pasted += 1
             }
-            Button("Cancel", role: .cancel) { link = "" }
+            Button("Cancel", role: .cancel) { (isPasting, link) = (false, "") }
         }
+        .comesBack($showsField, while: isPasting)
         // The system asks for a finger now, and nothing may wait behind that.
         .onChange(of: pairing.isLooking) { if !pairing.isLooking { (isPasting, link) = (false, "") } }
         .onAppear { pairing.opened() }
@@ -106,10 +108,12 @@ struct PairScreen: View {
     /// It can come while one reads, or taps, at the other end of the page.
     private func showProblem(_ reader: ScrollViewProxy) {
         guard let text = pairing.problem else { return }
-        // Else it is lost when an alert closes in the same moment, and VoiceOver says what is behind that.
         var said = AttributedString(text)
-        said.accessibilitySpeechAnnouncementPriority = .high
+        // Else it is lost when the alert with the link closes in the same moment, and VoiceOver says what is behind that.
+        if pairing.isLooking { said.accessibilitySpeechAnnouncementPriority = .high }
         AccessibilityNotification.Announcement(said).post()
+        // On a bad line it comes and goes by itself every few seconds, and nobody who reads further down is taken away from there.
+        guard hasField || pairing.isLooking || pairing.tap != nil else { return }
         withAnimation { if hasField { reader.scrollTo(Place.field, anchor: .bottom) } else { reader.scrollTo(Place.top, anchor: .top) } }
     }
 
