@@ -343,6 +343,7 @@ archived sessions and only they; without it they are left out. A summary holds n
 | `backend`, `model` | the record's backend id; `model` from a native id, otherwise the one that was chosen, null where none was |
 | `effort` | the one that was chosen, null where none was |
 | `project`, `writable` | null and false until milestone 3b registers folders |
+| `folder`, `picked` | where the folder of `project` is in an area, as its place, and that a phone picked it there when nobody had registered it (`details-v1`, "Folders of an area"). Each is absent where it is not so |
 | `signsMessages` | whether a message there needs the approval key's signature (`folders-v1`). An older monadd does not send it: then `mode` decides alone |
 | `pinned`, `archived` | two new columns of `sessions`, set by `PATCH`, never activity |
 
@@ -1017,6 +1018,12 @@ picked one: `ownCopy` is `not_registered`, the session is `interactive`, its rec
 its path and an id. The folder keeps that id: later picks get the same one, and so does a registration. The summary names
 the folder by it in `project`, but `projects` does not list it, so an older app and the mixed sessions never take a picked
 folder for a registered one. The audit's line of a start has `picked`.
+
+**In the summary** (`details-v1`) `"picked": true` says so of the session, from its origin row, for good: also when the folder
+is registered later, since the session keeps its careful form, and once it is closed. An app can say with it what an
+agent's git can do in such a folder ("What this does not protect against"). `folder` is the place that the folder of `project`
+has now, of a picked folder, of a registered one, and of the one that an own copy was made from. It is absent for one that is
+in no area or is an area itself, and where `project` is null. The name alone does not tell two folders apart.
 
 **Which sessions a pick opens: its own.** `Projects.writable` asks the session's origin row, never a list of folders. A
 session that a phone started while the folder was registered, or that the computer started there, has no such row, so it

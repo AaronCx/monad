@@ -428,7 +428,7 @@ export class Projects {
    * Whether a phone may write to a session now, and which folder it belongs to (decision record 0014): the one function
    * every write and every summary asks.
    */
-  writable(record: SessionRecord, look: FolderLook = this.look()): { writable: boolean; project?: Pick<ProjectRow, "id" | "name"> } {
+  writable(record: SessionRecord, look: FolderLook = this.look()): { writable: boolean; project?: Pick<ProjectRow, "id" | "name" | "path"> } {
     if (record.pr !== undefined || record.mode === "review" || record.status === "closed") {
       return { writable: false };
     }
@@ -461,7 +461,7 @@ export class Projects {
       if (project) {
         return { writable: true, project };
       }
-      const picked = { id: origin.projectId, name: hostOf(this.host).path.basename(real) };
+      const picked = { id: origin.projectId, name: hostOf(this.host).path.basename(real), path: real };
       return this.place(real, look) ? { writable: true, project: picked } : { writable: false };
     }
     const project = look.projects.find((candidate) => candidate.path === real);

@@ -293,6 +293,44 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     }
   });
 
+  test("a summary says where its folder is in an area, and that a phone picked it there", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const [app, monad] = [{ areaId, path: ["github", "app"] }, { areaId, path: ["github", "monad"] }];
+    const { id: projectId } = s.projects.add(join(s.work, "github", "monad"));
+    const outside = s.projects.add(repository(join(s.root, "outside")));
+    const itself = s.projects.add(repository(s.work));
+    const says = async (id: string) => {
+      const { status, text, json } = await s.phone.send("GET", `/app/v1/sessions/${id}`);
+      expect([status, text.includes(s.root)]).toEqual([200, false]);
+      const { project, folder, picked } = SessionSummarySchema.parse(json);
+      return { name: project?.name, ...(folder === undefined ? {} : { folder }), ...(picked === undefined ? {} : { picked }) };
+    };
+    const ids = async (more: object) => (await s.started(more)).id;
+    const picked = await ids({ folder: app });
+    expect(await says(picked)).toEqual({ name: "app", folder: app, picked: true });
+    // A registered folder in an area: by its id, by its place, its own copy, and a session from the computer.
+    for (const id of [await ids({ projectId }), await ids({ folder: monad }), await ids({ projectId, ownCopy: true }), (await s.manager.create({ cwd: join(s.work, "github", "monad") })).id]) {
+      expect(await says(id)).toEqual({ name: "monad", folder: monad });
+    }
+    // One outside every area, one that is the area itself, and a plain chat.
+    expect(await says(await ids({ projectId: outside.id }))).toEqual({ name: "outside" });
+    expect(await says(await ids({ projectId: itself.id }))).toEqual({ name: "work" });
+    const chat = await ids({});
+    expect(await says(chat)).toEqual({ name: undefined });
+
+    // Registered since, the session keeps the careful form that it began in.
+    s.projects.add(s.app, "The app");
+    expect(await says(picked)).toEqual({ name: "The app", folder: app, picked: true });
+    const listed = (await s.phone.send("GET", "/app/v1/sessions")).json.sessions as SessionSummary[];
+    expect(listed.filter((summary) => summary.picked).map(({ id, folder }) => [id, folder])).toEqual([[picked, app]]);
+    // Without the area, and once it is closed, nobody says where it is. That it was picked stays so.
+    s.projects.remove(areaId);
+    expect(await says(picked)).toEqual({ name: "The app", picked: true });
+    await s.manager.close(picked);
+    expect(await says(picked)).toEqual({ name: undefined, picked: true });
+  });
+
   test("a request for a level, a start or another model that is refused before its body leaves the connection to the next one", async () => {
     const s = await setup();
     const { id: areaId } = await s.projects.addArea(s.work);

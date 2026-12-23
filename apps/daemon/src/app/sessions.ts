@@ -1,5 +1,6 @@
 import {
   type DeviceStore,
+  isPicked,
   oneLine,
   type Projects,
   readEventPage,
@@ -76,6 +77,7 @@ export class AppSessions {
     // a list looks at the folders once for all its summaries.
     const record = this.store.get(listing.id);
     const { writable, project } = record ? this.projects.writable(record, look) : { writable: false, project: undefined };
+    const folder = project && this.projects.place(project.path, look);
     const openQuestions = this.manager.openQuestions(listing.id);
     const { summary } = listing;
     let state: SessionState;
@@ -93,6 +95,8 @@ export class AppSessions {
       id: listing.id,
       title: listing.title ?? null,
       project: project ? { id: project.id, name: project.name } : null,
+      ...(folder === undefined ? {} : { folder }),
+      ...(isPicked(this.store.writing.origin(listing.id)?.kind) ? { picked: true } : {}),
       backend: listing.backend,
       model: record?.model ?? (backend?.kind === "native" ? backend.model : null),
       effort: record?.effort ?? null,

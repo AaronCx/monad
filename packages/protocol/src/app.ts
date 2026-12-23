@@ -51,7 +51,8 @@ export const APP_CAPABILITIES = [
   // message that name it in their address, and the way back to asking.
   "modes-v1",
   // What a start says that the person saw as they signed it (`shown`). In the event of a message that was not sent, what
-  // becomes of it (`becomes`). On the machine stream, that the lists of the folders changed.
+  // becomes of it (`becomes`). On the machine stream, that the lists of the folders changed. In a summary, where the
+  // folder is in an area, and that a phone picked it there (`folder`, `picked`).
   "details-v1",
 ] as const;
 
