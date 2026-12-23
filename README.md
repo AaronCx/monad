@@ -373,7 +373,7 @@ It connects to paired computers over HTTPS inside your Tailscale network.
 | Where to start | What this source tree supports |
 |---|---|
 | **Sessions** | Follow, search, rename, pin and archive ordinary sessions across computers. Tap **New session** and enter a first message. Choose the computer and a project or **No project**. Check the model, backend and permissions before **Start**. Send or queue messages and stop the current turn. |
-| **Questions** | Read every permission question that waits on a paired computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. Both halves are here and have their own tests; a phone and a computer have not answered one together yet. |
+| **Questions** | Read every permission question that waits on a paired computer, and allow it once or deny it, with a reason if you like. Every answer is signed on the phone for the exact text it showed. The first answer counts, at the computer or on a phone, and the others are told whose it was. In a test the app's code answered questions of a real `monadd` with a stand-in for the agent; no iPhone has yet. |
 | **Mixed sessions** | Choose a paired computer and tap **Start mixed session**. Check the destination and role, then enter an instruction for each turn. Review the outgoing text, approve a handoff, follow replies and reported token counts, or stop a specific turn. |
 
 In an ordinary conversation, tap the session ring, then
@@ -394,9 +394,10 @@ another model and send a new message, and that model sees the first one too. The
 on demo data only.
 
 Select a computer before searching if the words should go only there. **All** searches every
-online paired computer. Changing the filter clears the search. If a computer refuses access,
-you can still read saved ordinary messages. Check your Tailscale login and tap **Retry pairing**
-for that computer before sending anything else.
+online paired computer. Changing the filter clears the search. When a computer removed the phone, you
+can still read the ordinary messages that the phone saved. To go on, pair it again. When the phone is
+signed in to Tailscale with another account than at the pairing, sign in with that one again, and the
+app goes on by itself.
 
 Ordinary sessions can use tools and prior context under the computer's workspace and
 permission rules. For an [example handoff](ios/README.md#try-a-mixed-text-session), configure
@@ -408,14 +409,12 @@ project label grants no file access. Direct models work without a gateway. A com
 gateway can relay the text beyond the first hop.
 
 The phone lists only mixed sessions created by the selected pairing. A replacement pairing
-cannot open the old pairing’s sessions. Earlier mixed-only pairings have a separate entry
-under **Mixed sessions**. The host keeps the transcript. CLI mixed sessions work independently
-of this phone opt-in.
+cannot open the old pairing’s sessions. The host keeps the transcript. CLI mixed sessions work
+independently of this phone opt-in.
 
 ### Pairing a phone
 
-**The app in this source tree cannot pair with this `monadd` yet.** The computer's side of the pairing changed: both now
-prove themselves, and there is no token. The app's side comes in a pull request of its own. What the computer does:
+On the computer:
 
 ```
 monad device expose              # publish the app listener inside your tailnet after confirmation
@@ -423,10 +422,11 @@ monad device pair                # show a code; type the phone's six digits here
 monad device list
 ```
 
-You type two short codes, and both matter. The six digits tell the computer that it has your phone, and the four tell the
-phone that it has your computer and not somebody who changed the link on its way. If the phone does not take the four,
-press Ctrl-C on the computer and start again. Scan the code from the computer's own screen when you can. See
-[iPhone build and pairing instructions](ios/README.md) for the phone.
+Scan the code with the app, from the computer's own screen when you can. The phone shows six digits: type them on the
+computer. The computer then shows four: type them on the phone, and confirm with Face ID or Touch ID. Both codes matter.
+The six digits tell the computer that it has your phone, and the four tell the phone that it has your computer and not
+somebody who changed the link on its way. If the phone does not take the four, press Ctrl-C on the computer and start
+again. The [iPhone guide](ios/README.md#pair-a-computer) has each step, and what the phone says when something goes wrong.
 
 `expose` needs Tailscale with MagicDNS and HTTPS certificates on in your tailnet. It says that the
 certificate puts this machine's name in the public certificate logs for good, asks, and runs
@@ -484,10 +484,12 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 
 ## Honest limitations
 
-- The phone workflow is in development. The app does not speak the proof that `monadd` asks for yet, so no phone can
-  be paired from this source tree. Changes, usage and limits have demo screens, and the host has no
-  routes for them yet. The host has the routes for changing the model during a session and for permission
-  questions, but a phone and a computer have not used either together: handle questions on the computer.
+- The phone workflow is in development, and no real iPhone has been paired yet. With a real `monadd` only the app's
+  code without its screens has been tried, on a Mac, with keys in software and `monadd` in its test mode: it paired, and
+  worked with interactive sessions. No turn of a mixed session was among that, and of fix mode only single requests.
+  Nothing has gone through a real `tailscale serve`. Changes, usage and limits have demo screens, and the host has no
+  routes for them yet. The host has the routes for changing the model during a session, and the app has not used them
+  with a real computer. Until a real phone has answered a permission question, handle those on the computer.
   The [approval card guide](ios/README.md#reading-a-permission-card) explains how a card
   distinguishes invisible characters from literal escapes. Stopping a turn can leave later messages queued.
 - The local draft, hosted review and return to local have been tested with synthetic providers.
@@ -530,16 +532,15 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 - **M2** added local checks, review worktrees, `monad review` and opt-in GitHub comments.
 - **R1** brought the native loop, Windows CI, tighter restrictions on tools in untrusted reviews, and a
   scoreboard (below).
-- **R2 and R4** are being built together. The host has pairing with a proof on both sides, ordinary session read and
-  write APIs, and signed answers to permission questions. The Swift app combines MonadKit, ordinary coding screens and
-  opt-in mixed text sessions.
+- **R2 and R4** are being built together. Host and app pair with a proof on both sides. The host has ordinary session
+  read and write APIs, and signed answers to permission questions. The Swift app combines MonadKit, ordinary coding
+  screens and opt-in mixed text sessions.
 
 ### What's next
 
 - Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
-- Teach the app the proof on both sides, so that it can pair with this `monadd`.
-- Try answers to permission questions between a phone and a computer, and verify the app on a physical phone
-  before distribution. File changes and usage on the phone need support on the host. Wake-on-LAN and notifications
+- Pair a real iPhone through Tailscale and answer permission questions from it, before the app is distributed. File
+  changes and usage on the phone need support on the host. Wake-on-LAN and notifications
   are planned.
 - **R3** covers desktop and web clients over ACP. **R5** covers GitHub-triggered reviews, Check
   Runs and review comments through a GitHub App.

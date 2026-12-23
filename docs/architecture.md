@@ -400,8 +400,8 @@ machine's two private keys: without that file every phone has to pair again, and
 master listener gained the `/v1/app` routes that open and confirm a pairing and list and revoke devices, and a check of
 its own before the token: Host must be `127.0.0.1`, `localhost` or `[::1]` with its port, and a request with `Origin`
 or `Sec-Fetch-Site` is refused. Pairing, the texts that are signed and sealed, `MONAD_APP_TEST=1` (the test mode,
-refused in the default state directory) and what this does not protect against are in decision record 0014. The app in
-`ios/` does not speak the proof yet and cannot pair with this monadd before it does.
+refused in the default state directory) and what this does not protect against are in decision record 0014. The phone's
+half is in `ios/MonadKit` (`Proof` has the bytes, `API` one request and its answer, `Pairing` the pairing).
 
 Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine>.<tailnet>.ts.net:7443`:
 

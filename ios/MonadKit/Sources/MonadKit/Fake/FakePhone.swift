@@ -17,6 +17,14 @@ public final class FakeSecrets: SecretStore, @unchecked Sendable {
     public func delete(_ name: String) throws { lock.withLock { all[name] = nil } }
 }
 
+extension MachineClient {
+    /// For a phone of `FakeMachine.device`, whose request key is in software.
+    public init?(_ credentials: Credentials, key: any DeviceKey, transport: any Transport) {
+        guard let requestKey = try? SoftwareRequestKey(handle: credentials.proof.requestKey) else { return nil }
+        self.init(credentials, key: key, requestKey: requestKey, transport: transport)
+    }
+}
+
 /// Takes each request to the computer that its address names.
 public struct FakeNetwork: Transport {
     private let machines: [FakeMachine]

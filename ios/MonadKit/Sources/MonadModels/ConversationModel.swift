@@ -78,6 +78,10 @@ public final class ConversationModel: Identifiable {
 
     public private(set) var items: [ConversationItem] = []
     public private(set) var link = Link.connecting
+    /// While it is lost: why has to be said, and not only that this phone keeps trying.
+    public private(set) var isWorthSaying = false
+    /// What was missed is on its way in pages, and none of it is shown yet.
+    public private(set) var isCatchingUp = false
     /// Nothing is known yet, not even an old copy.
     public private(set) var isEmpty = true
     public private(set) var isAtStart = false
@@ -110,6 +114,8 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var asks: [String: Task<Answer, Never>] = [:]
     /// Where the newest row began that ever came. What is before it does not come with the news any more.
     @ObservationIgnored private var newest: Int64 = 0
+    /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
+    @ObservationIgnored private var turn: Int64?
     /// Messages that the computer is asked to give back.
     public private(set) var withdrawing: Set<String> = []
     @ObservationIgnored private var isEnded = false
@@ -200,8 +206,6 @@ public final class ConversationModel: Identifiable {
         await resumeFeed()
     }
 
-    /// Retry after an explicit pairing check. The same screens may still be open on an unfolded phone.
-    ///
     /// `isRenewal`: the computer refused the last feed for good and can refuse this one too. Whoever reads further up stays
     /// there until it takes the connection.
     func resumeFeed(isRenewal: Bool = false) async {
@@ -215,7 +219,7 @@ public final class ConversationModel: Identifiable {
             // The saved conversation remains readable. Do not create a feed or probe the computer.
             let rows = (try? await machine.store.rows(of: session, limit: window.limit)) ?? []
             guard screens > 0, !isEnded, loop == nil, machine.reach == .unpaired else { return }
-            link = .ended(Words.of(.unpaired, machine.name))
+            link = .ended(Words.of(.removed, machine.name))
             if !rows.isEmpty { await take(.reset(rows)) }
             return
         }
@@ -253,13 +257,13 @@ public final class ConversationModel: Identifiable {
     private func stopFeed() {
         guard let feed else { return }
         loop?.cancel()
-        (self.feed, loop) = (nil, nil)
+        (self.feed, loop, isCatchingUp) = (nil, nil, false)
         stopping = Task { await feed.stop() }
     }
 
     func pairingRefused() {
         stopFeed()
-        link = .ended(Words.of(.unpaired, machine.name))
+        link = .ended(Words.of(.removed, machine.name))
     }
 
     public func close() async {
@@ -279,6 +283,8 @@ public final class ConversationModel: Identifiable {
         if isDraftLoaded { try? await machine.store.save(draft: draft, for: session) }
         await close()
     }
+
+    func phoneUnlocked() async { await feed?.phoneUnlocked() }
 
     func networkChanged() async {
         guard machine.reach != .unpaired else { return }
@@ -300,35 +306,41 @@ public final class ConversationModel: Identifiable {
     /// Why nothing can be sent, for where one writes. Nil when it can.
     public var whyNotSend: String? {
         if canSend { return nil }
-        if machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
-        if machine.reach == .unpaired { return "\(machine.name) refused this pairing. Check your Tailscale login, then retry on the list of sessions." }
+        if isSigned, machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
+        if machine.reach == .unpaired { return "\(machine.name) removed this phone. Pair it again to write here." }
         return "\(machine.name) has not said yet what this session is, so nothing can be sent."
     }
 
     private func take(_ news: SessionFeed<ContinuousClock>.News) async {
         switch news {
         case .reset(let rows):
+            isCatchingUp = false
             let items = await renderer.render(Array(rows.suffix(window.limit)))
             window = TranscriptWindow(newest: rows)
             rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
             show()
+            turn = rows.last(where: \.isPrompt)?.position
             arrived(rows)
             isEmpty = false
             let hasStart = (try? await machine.store.place(of: session)?.hasStart) ?? false
             // A complete cache can still contain earlier rows outside this window.
             isAtStart = rows.count < window.limit && (hasStart || machine.reach == .unpaired)
         case .rows(let rows):
+            isCatchingUp = false
             let items = await renderer.render(rows)
             let first = window.rows.first?.position
             window.update(rows)
             if window.rows.count == window.limit, window.rows.first?.position != first { isAtStart = false }
             for item in items { rendered[item.id] = item }
             show()
+            turn = rows.last(where: \.isPrompt)?.position ?? turn
             arrived(rows)
         case .context(let now): context = now
         case .commands(let now): commands = now
         case .turn: Task { await machine.find(session) }
+        case .reading: isCatchingUp = true
         case .connected:
+            isCatchingUp = false
             link = .live
             problem = nil
             Task { await machine.find(session) }
@@ -339,8 +351,11 @@ public final class ConversationModel: Identifiable {
             }
         case .disconnected(let failure, _):
             queueRevision = UUID()
-            link = .lost(Words.of(failure, machine.name))
-        case .ended(let failure): link = .ended(Words.of(failure, machine.name))
+            link = .lost(machine.words(for: failure))
+            isWorthSaying = failure.isWorthSaying
+        case .ended(let failure):
+            isCatchingUp = false
+            link = .ended(Words.of(failure, machine.name))
         }
     }
 
@@ -382,7 +397,7 @@ public final class ConversationModel: Identifiable {
             show()
         } catch let failure as MachineFailure {
             // A request that this phone ended says nothing about the computer.
-            if !Task.isCancelled { problem = Words.of(failure, machine.name) }
+            if !Task.isCancelled { problem = machine.words(for: failure) }
         } catch {}
     }
 
@@ -467,7 +482,7 @@ public final class ConversationModel: Identifiable {
                 if !letGo(id, startedAt: seq) { set(.sent, of: id) }
             case .absent: giveBack(one, mayRun: false)
             // One that waits for sure keeps its place, so that it can be tried again.
-            case .unknown(let why?) where one.state == .queued: problem = Words.of(why, machine.name)
+            case .unknown(let why?) where one.state == .queued: problem = machine.words(for: why)
             case .unknown: giveBack(one, mayRun: true)
             }
         }
@@ -483,7 +498,7 @@ public final class ConversationModel: Identifiable {
                     let queue = try await machine.client.queue(in: session, signatures: false)
                     if queue.held, queue.prompts.count > 1, queue.prompts.contains(where: { $0.id == one.prompt.id }) { continue }
                 }
-            } catch .refused(404, _, _) {
+            } catch .refused(_, "not_found", _) {
                 // An older computer cannot say what waits.
             } catch { continue }
             // By now it can have been sent again, or be asked for already. Who asks for it deals with the answer. To wait for that one
@@ -546,14 +561,20 @@ public final class ConversationModel: Identifiable {
     }
 
     private func withdraw(_ id: String, after: Int64?) async -> Answer {
+        // The news that it left the queue can be here before the answer.
+        let didWait = outbox.contains { $0.id == id && $0.state == .queued }
         do {
             try await machine.client.withdraw(prompt: id, from: session)
             return .back
         } catch {
             switch error {
             // It does not wait there: it has started, or it never came.
-            case .refused(404, _, _), .refused(409, "not_queued", _): return await lookUp(id, after: after)
-            case .refused(403, "not_writable", _):
+            case .refused(_, "not_found", _), .refused(_, "not_queued", _):
+                let answer = await lookUp(id, after: after)
+                // Or it did wait there, and somebody took it back. That can have been this phone, when the answer was lost on the way.
+                if case .absent = answer, didWait { return .back }
+                return answer
+            case .refused(_, "not_writable", _):
                 // It can still wait there, unless the session is closed: what waited then never runs.
                 switch await lookUp(id, after: after) {
                 case .absent(isClosed: false), .unknown: return .unknown(error)
@@ -564,6 +585,9 @@ public final class ConversationModel: Identifiable {
         }
     }
 
+    /// Of a message in the log. One that was written at the computer can have none.
+    private static func id(of prompt: LogEvent) -> String? { prompt.payload["_meta"]?["monad.sh/promptId"]?.string }
+
     /// Whether a message is in the log of the computer. Not every row of it was on this phone, so it is read back to where the
     /// message was sent.
     private func lookUp(_ id: String, after: Int64?) async -> Answer {
@@ -572,9 +596,9 @@ public final class ConversationModel: Identifiable {
         while true {
             let page: EventPage
             do { page = try await machine.client.events(of: session, before: before) }
-            catch .refused(404, _, _) { return .absent(isClosed: true) }
+            catch .refused(_, "not_found", _) { return .absent(isClosed: true) }
             catch { return .unknown(nil) }
-            if let event = page.events.first(where: { $0.kind == .prompt && $0.payload["_meta"]?["monad.sh/promptId"]?.string == id }) {
+            if let event = page.events.first(where: { $0.kind == .prompt && Self.id(of: $0) == id }) {
                 return .started(event.seq)
             }
             isClosed = isClosed || page.events.contains { $0.kind == .closed }
@@ -618,8 +642,11 @@ public final class ConversationModel: Identifiable {
 
     /// `wasUnsure`: an earlier try can have arrived, whatever becomes of this one.
     private func deliver(_ one: Outgoing, wasUnsure: Bool) async {
+        let isSigned = isSigned
+        /// It can need a number first, or a door. What fails while that is asked for says nothing of the message, which is still here then.
+        var isSent = false
         do {
-            let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned)
+            let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned, onSending: { isSent = $0 })
             // It can be in the log already.
             guard receipt.id == one.id else { set(.unsure(Self.unsure), of: one.id); return }
             switch receipt.state {
@@ -638,16 +665,13 @@ public final class ConversationModel: Identifiable {
                 startedBefore(one.id, at: seq)
             }
         } catch {
-            let why = Words.of(error, machine.name)
-            let isUnsure = switch error {
-            case .unreachable, .unreadable, .refused(500..., _, _): true
-            case .unpaired, .refused, .unsigned: wasUnsure
-            }
-            if isUnsure, case .unsigned = error {
+            let why = machine.words(for: error)
+            let isUnsure = error.mayHaveRun && isSent || wasUnsure
+            if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
             } else {
-                set(isUnsure ? .unsure("\(Self.unsure) \(why)") : .failed(why), of: one.id)
+                set(isUnsure ? .unsure(error.isDoubt ? Self.unsure : "\(Self.unsure) \(why)") : .failed(why), of: one.id)
             }
         }
     }
@@ -682,8 +706,23 @@ public final class ConversationModel: Identifiable {
         Task { [session, store = machine.store] in try? await store.save(outbox: data, for: session) }
     }
 
+    /// Ends the turn that is on the screen, also when that is not the latest news. Only where no turn is known at all, it ends whichever runs.
     public func stop() async {
-        do { try await machine.client.cancel(session) } catch { problem = Words.of(error, machine.name) }
+        problem = nil
+        let (turn, sent) = (turn, outbox.filter { $0.state == .sent }.map(\.id))
+        do {
+            let now = try await machine.client.cancel(session, turn: turn)
+            // The next message can have started before the news of it came, and that turn was not meant. One that is about to end can
+            // still be said to run, so the log says which one it is.
+            guard let turn, [.running, .waiting].contains(now.state) else { return }
+            let page = try await machine.client.events(of: session, limit: 20)
+            guard let other = page.events.last(where: { $0.kind == .prompt && $0.seq > turn }) else { return }
+            // Its row can take a while. Whoever is told of that turn and stops once more means it.
+            self.turn = max(self.turn ?? 0, other.seq)
+            // What this phone sent is on the screen too, and only its number was not here yet.
+            if let id = Self.id(of: other), sent.contains(id) { return await stop() }
+            problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
+        } catch { problem = machine.words(for: error) }
     }
 
     public func loadOptions() async {
@@ -692,6 +731,6 @@ public final class ConversationModel: Identifiable {
     }
 
     public func choose(model: String? = nil, effort: String? = nil) async {
-        do { options = try await machine.client.choose(model: model, effort: effort, in: session) } catch { problem = Words.of(error, machine.name) }
+        do { options = try await machine.client.choose(model: model, effort: effort, in: session) } catch { problem = machine.words(for: error) }
     }
 }

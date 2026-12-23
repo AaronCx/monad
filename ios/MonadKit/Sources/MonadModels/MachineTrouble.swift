@@ -1,0 +1,113 @@
+import MonadKit
+
+/// Why nothing comes from a computer, as the list of sessions and the list of computers say it, and what can help.
+public struct MachineTrouble: Equatable, Sendable {
+    public var title: String
+    public var text: String
+    /// Where one line has to do, under the name of the computer.
+    public var line: String
+    public var symbol = "exclamationmark.triangle"
+    public var canTryAgain = true
+    /// Only where that can be what is wrong. Nobody should make a new pairing because a computer sleeps.
+    public var canPairAgain = false
+
+    init(_ failure: MachineFailure, _ name: String) {
+        (title, text, line) = ("Nothing comes from \(name)", Words.of(failure, name), "Nothing comes from it")
+        switch failure {
+        case .noMonadd:
+            title = "\(name) is on, but monadd does not answer there"
+            // monadd closes its door when its last phone is taken off, so this one never hears that it was removed.
+            text = "Is it running? If this phone was taken off the list there, pair it again."
+            line = "On, but monadd does not answer there"
+            canPairAgain = true
+        case _ where failure.isOutOfReach:
+            (title, text, line) = ("\(name) cannot be reached", Words.isItAwake, "Cannot be reached")
+            symbol = "moon.zzz"
+        case .busy: (title, text, line) = ("\(name) did not answer in time", Words.isItBusy, "Did not answer in time")
+        case .stranger:
+            (title, text) = ("Something else answers at the address of \(name)", Words.notShown)
+            line = "Something else answers at its address"
+            canPairAgain = true
+        case .unpaired, .removed:
+            title = "\(name) removed this phone"
+            text = "You can still read the saved conversations."
+            line = Words.of(.removed, name)
+            symbol = "person.crop.circle.badge.xmark"
+            (canTryAgain, canPairAgain) = (false, true)
+        case .keyGone:
+            title = "This phone has lost its key for \(name)"
+            text = "Pair it again. You can still read what is saved here."
+            line = "This phone has lost its key for it: pair it again"
+            symbol = "key.slash"
+            (canTryAgain, canPairAgain) = (false, true)
+        case .refused(_, "login_refused", _):
+            title = "\(name) does not accept the Tailscale account of this phone"
+            line = "Does not accept the Tailscale account of this phone"
+        case .refused(_, "clock_differs", _):
+            (title, text) = ("The clocks of this phone and of \(name) differ", "They are more than a minute apart. Set both to the right time.")
+            line = "Its clock and the one of this phone differ"
+        case .refused(_, "too_many_requests", _):
+            title = "\(name) asks this phone to wait"
+            line = "Got too many requests from this phone"
+        case .refused(_, "too_many_streams", _):
+            title = "\(name) has no connection free for this phone"
+            line = "Still has earlier connections of this phone open"
+        case .refused(_, "seal_refused", _):
+            title = "\(name) cannot read what this phone sends"
+            line = "Cannot read what this phone sends"
+            canTryAgain = false
+        default: break
+        }
+    }
+
+    /// The key that a finger unlocks is void, and the one that the requests are signed with is still there.
+    static func cannotConfirm(on name: String) -> Self {
+        var trouble = Self(.keyGone, name)
+        trouble.title = "This phone cannot confirm anything on \(name)"
+        trouble.text = "Its key for that is gone, as it is after a change of Face ID or Touch ID. What needs no confirmation still works."
+        trouble.line = "Cannot confirm: pair it again"
+        return trouble
+    }
+}
+
+extension MachineFailure {
+    /// This phone keeps trying, and that alone is too little to say: it is over only when a person did something about it, or not before a
+    /// minute or more. That monadd does not run is none of these: it does not either while it is started again.
+    var isWorthSaying: Bool {
+        switch self {
+        case .stranger, .refused(_, "login_refused", _), .refused(_, "clock_differs", _): true
+        case .refused(_, "too_many_requests", _), .refused(_, "too_many_streams", _): true
+        default: false
+        }
+    }
+}
+
+extension MachineModel {
+    /// Nil while nothing speaks against it.
+    public var trouble: MachineTrouble? {
+        switch reach {
+        case .online, .connecting: isKeyGone ? .cannotConfirm(on: name) : nil
+        case .off(_, let failure): MachineTrouble(failure, name)
+        case .unpaired: MachineTrouble(.removed, name)
+        }
+    }
+
+    /// Before its name, wherever computers stand beside each other.
+    public var symbol: String { trouble?.symbol ?? "desktopcomputer" }
+
+    /// For the list of computers.
+    public var stateLine: String {
+        if reach == .connecting { return "Connecting" }
+        return trouble?.line ?? "Online\(info.map { ", monad \($0.version)" } ?? "")"
+    }
+
+    /// Why nothing can be started there now. Nil when it is there.
+    public var absence: String? {
+        switch reach {
+        case .online: nil
+        case .connecting: "Connecting to \(name)"
+        case .off(_, let failure): Words.of(failure, name)
+        case .unpaired: Words.of(.removed, name)
+        }
+    }
+}

@@ -86,6 +86,18 @@ extension DeviceKey {
     }
 }
 
+/// What the approval key signed for one request, as its headers `Monad-Nonce` and `Monad-Signature` have it. It is made once and kept
+/// when the request is sent again: the person confirmed the body, and that stays the same.
+public struct Approval: Hashable, Sendable {
+    public let nonce: String
+    public let signature: String
+}
+
+extension Approval: CustomStringConvertible, CustomReflectable {
+    public var description: String { "Approval" }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
 #if DEBUG
 /// For the simulator and tests, which have no Secure Enclave. monadd refuses it unless a test started it to accept one,
 /// and a Release build does not have it at all.

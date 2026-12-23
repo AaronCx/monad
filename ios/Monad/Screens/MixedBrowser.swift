@@ -8,15 +8,12 @@ struct MixedBrowser: View {
     let app: AppModel
     let pair: () -> Void
     @State private var selected: MixedAccess?
-    @State private var confirmForget = false
-    @State private var restoring = false
-    @State private var problem: String?
 
     var body: some View {
         Group {
             if let access = selected, access.isCurrent {
                 NavigationStack {
-                    MixedSessions(client: access.client, onUnpaired: { access.refused() })
+                    MixedSessions(access: access)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("Computers", systemImage: "chevron.backward") { selected = nil }
@@ -35,16 +32,10 @@ struct MixedBrowser: View {
                         } footer: {
                             Text("A mixed session lets you choose a model for each turn. Only the text you review goes to that destination. Enable MONAD_APP_MIXED=1 on the computer to offer this option.")
                         }
-                        if app.savedMixed.client != nil || app.savedMixed.storageBlocked {
-                            saved
-                        }
                     }
                     .navigationTitle("Mixed sessions")
                     .closeButton()
-                    .task {
-                        selected = nil
-                        await restore()
-                    }
+                    .task { selected = nil }
                 }
             }
         }
@@ -65,61 +56,8 @@ struct MixedBrowser: View {
         } else if machine.reach.isHopeful, !machine.isKeyGone {
             ProgressView("Connecting to \(Exact.shown(machine.name))")
         } else {
-            MachineNotice(machine: machine, pair: pair, retry: { Task { await app.retry(machine) } })
+            MachineNotice(machine: machine, pair: pair)
                 .buttonStyle(.borderless)
-        }
-    }
-
-    private var saved: some View {
-        Section {
-            if let access = app.savedMixedAccess {
-                Button("Open saved mixed sessions · \(Exact.shown(String(access.client.machineId.suffix(8))))") {
-                    selected = access
-                }
-            } else {
-                if app.savedMixed.rejected {
-                    Text("The computer refused this pairing. Check that Tailscale is using the login you paired with, then retry.")
-                }
-                Button("Retry saved pairing") { Task { await restore(retry: true) } }
-            }
-            if let problem { ProblemLine(text: problem) }
-            if restoring { ProgressView() }
-            Button("Forget saved pairing", role: .destructive) { confirmForget = true }
-                .confirmationDialog("Forget the saved pairing on this iPhone?", isPresented: $confirmForget, titleVisibility: .visible) {
-                    Button("Forget pairing", role: .destructive) {
-                        do {
-                            try app.forgetSavedMixed()
-                            problem = nil
-                        } catch {
-                            problem = "Unlock this iPhone and try again."
-                        }
-                    }
-                } message: {
-                    Text("A new pairing cannot open mixed sessions created with this pairing. Other pairings will stay on this iPhone.")
-                }
-        } header: {
-            Text("Earlier mixed pairing")
-        } footer: {
-            Text("This pairing has its own sessions, even if the computer also appears above.")
-        }
-        .disabled(restoring)
-    }
-
-    private func restore(retry: Bool = false) async {
-        guard !restoring else { return }
-        restoring = true
-        defer { restoring = false }
-        problem = nil
-        do {
-            try await app.restoreSavedMixed(retry: retry)
-        } catch {
-            problem = switch error {
-            case .storage: "Unlock this iPhone to read the saved pairing."
-            case .keyUnavailable: "The key is unavailable. Unlock this iPhone and retry. If the key is gone, pair again."
-            case .address: "The saved pairing address is invalid."
-            case .refused: "The computer still refuses the saved pairing."
-            case .unreachable: "Check the computer and Tailscale, then retry."
-            }
         }
     }
 }

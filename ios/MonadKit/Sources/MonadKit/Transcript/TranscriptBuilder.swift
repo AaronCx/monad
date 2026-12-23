@@ -22,6 +22,8 @@ public struct TranscriptBuilder: Sendable {
     public private(set) var commands: [SlashCommand]?
 
     private(set) var turnIsOpen = false
+    /// A joined message came of which a part is somewhere in a longer row. Nobody can say where, so the rows are good for nothing now.
+    private(set) var isUnclear = false
     /// Rows that later events can still change: those of the turn that goes on.
     private var live: [Int64: TranscriptRow] = [:]
     /// The row that a piece of text can continue. Nil when none began here.
@@ -195,9 +197,10 @@ public struct TranscriptBuilder: Sendable {
         _ text: String, _ event: LogEvent, after last: Int64, as content: (String) -> TranscriptRow.Content,
         continues: (TranscriptRow.Content) -> (text: String, messageId: String?)?
     ) {
-        // monadd joined pieces of which the first ones are here already: this is all of them.
-        if let first = event.firstSeq, first <= last, let row = live[first], continues(row.content) != nil {
-            change(first, event) { $0 = content(text) }
+        // monadd joined pieces of which the first ones are here already: this is all of them. They are the newest row, which can begin
+        // later than the first of them when that one had no words.
+        if let first = event.firstSeq, first <= last, let newest, let row = live[newest], continues(row.content) != nil {
+            if newest < first { isUnclear = true } else { change(newest, event) { $0 = content(text) } }
             return
         }
         guard let newest, let row = live[newest], continues(row.content) != nil else {

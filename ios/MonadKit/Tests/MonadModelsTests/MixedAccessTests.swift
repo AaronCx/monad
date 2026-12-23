@@ -9,10 +9,13 @@ private struct WithoutQuestions: Transport {
     let machine: FakeMachine
     let status: Int
     let code: String
+    /// Or somebody else.
+    let isTheComputer: Bool
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, url.path == "/app/v1/permissions" else { return try await machine.send(request) }
         let data = try JSONEncoder().encode(["error": ["code": code, "message": "Fixture"]])
+        if isTheComputer { return await machine.answer(request, status, data) }
         return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
@@ -34,30 +37,28 @@ private struct InterruptedKey: DeviceKey {
 }
 
 @MainActor @Suite struct MixedAccessTests {
-    private struct EarlierPairing: Encodable {
-        let credentials: Credentials
-        let keyHandle: Data
-    }
-
     @Test func onlyAMissingQuestionsRouteIsOptional() async throws {
-        for (status, code) in [(404, "not_found"), (404, "other"), (401, "unauthorized"), (500, "not_found")] {
+        for (status, code, isTheComputer) in [
+            (404, "not_found", true), (404, "other", true), (401, "device_revoked", true), (500, "not_found", true),
+            (404, "not_found", false), (401, "device_revoked", false), (401, "unauthorized", false),
+        ] {
             let machine = FakeMachine(name: "Studio", mixedDemo: true)
             let id = await machine.tell("Ordinary")
             var services = environment([machine])
-            services.transport = { WithoutQuestions(machine: machine, status: status, code: code) }
+            services.transport = { WithoutQuestions(machine: machine, status: status, code: code, isTheComputer: isTheComputer) }
             let app = AppModel(services)
             let key = SoftwareKey()
             try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
             let model = try #require(app.machine(machine.id))
             await model.refresh()
-            if status == 404 && code == "not_found" {
+            if status == 404 && code == "not_found" && isTheComputer {
                 #expect(model.reach == .online)
                 #expect(app.sessions.map(\.summary.id) == [id])
                 #expect(app.questions.isEmpty)
                 #expect(app.mixedAccess(to: model) != nil)
             } else {
                 try await eventually("refusal") { !model.reach.isHopeful }
-                #expect((model.reach == .unpaired) == (status == 401))
+                #expect((model.reach == .unpaired) == (status == 401 && isTheComputer))
                 #expect(app.sessions.isEmpty)
                 #expect(app.mixedAccess(to: model) == nil)
             }
@@ -68,39 +69,31 @@ private struct InterruptedKey: DeviceKey {
     @Test func onlyTheChosenPairingCanOpenItsSessions() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
         let tower = FakeMachine(name: "Tower")
-        let secrets = FakeSecrets()
-        let key = SoftwareKey()
-        let saved = EarlierPairing(credentials: await studio.device(named: "Earlier", key: key), keyHandle: key.rawRepresentation)
-        try secrets.write(JSONEncoder().encode(saved), as: "mixed-app-machine")
-        let app = try await app(with: studio, tower, secrets: secrets)
-        #expect(app.savedMixedAccess == nil)
+        let app = try await app(with: studio, tower)
         #expect(app.mixedAccess(to: app.machines[1]) == nil)
         #expect(await studio.requests.allSatisfy { !$0.contains("/mixed") })
-        let ordinary = try #require(app.mixedAccess(to: app.machines[0]))
-        let currentID = try await ordinary.client.startMixedSession()
-        try await app.restoreSavedMixed()
-        let prior = try #require(app.savedMixedAccess)
-        #expect(prior.id != ordinary.id)
-        #expect(try await prior.client.mixedSessions().isEmpty)
+        let prior = try #require(app.mixedAccess(to: app.machines[0]))
         let priorID = try await prior.client.startMixedSession()
-        #expect(try await ordinary.client.mixedSessions().map(\.id) == [currentID])
-        prior.refused()
-        try await app.restoreSavedMixed()
-        #expect(!prior.isCurrent && app.savedMixedAccess == nil)
-        #expect(ordinary.isCurrent)
-        try await app.restoreSavedMixed(retry: true)
-        let restored = try #require(app.savedMixedAccess)
-        prior.refused()
-        #expect(restored.isCurrent)
-        #expect(try await restored.client.mixedSessions().map(\.id) == [priorID])
-        try app.forgetSavedMixed()
-        #expect(!restored.isCurrent)
-        #expect(try secrets.read("mixed-app-machine") == nil)
-        #expect(try await ordinary.client.mixedSessions().map(\.id) == [currentID])
+        #expect(try await prior.client.mixedSessions().map(\.id) == [priorID])
+        // The same computer, paired anew: it knows the phone as another one.
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        try await eventually("new pairing") { app.machine(studio.id)?.reach == .online }
+        let anew = try #require(app.machine(studio.id))
+        let current = try #require(app.mixedAccess(to: anew))
+        #expect(prior.id != current.id && !prior.isCurrent && current.isCurrent)
+        #expect(try await current.client.mixedSessions().isEmpty)
+        let currentID = try await current.client.startMixedSession()
+        #expect(currentID != priorID)
+        let requests = await studio.requests
+        await #expect(throws: MachineFailure.unpaired) { try await prior.client.mixedSessions() }
+        #expect(await studio.requests == requests)
+        #expect(!prior.isCurrent && current.isCurrent)
+        #expect(try await current.client.mixedSessions().map(\.id) == [currentID])
         await app.end()
     }
 
-    @Test func refusalRequiresAnExplicitRetryAndInvalidatesOldReaders() async throws {
+    @Test func aRemovalIsFinalAndInvalidatesOldReaders() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
         let app = try await app(with: studio)
         let machine = app.machines[0]
@@ -108,7 +101,7 @@ private struct InterruptedKey: DeviceKey {
         await studio.hold("/mixed")
         let read = Task { try await access.client.mixedSessions() }
         try await eventually("reading mixed sessions") { await studio.isHolding }
-        access.refused()
+        machine.refusedPairing()
         await studio.letGo()
         await #expect(throws: MachineFailure.unpaired) { try await read.value }
         await machine.refresh()
@@ -116,45 +109,82 @@ private struct InterruptedKey: DeviceKey {
         await app.becomeActive()
         #expect(machine.reach == .unpaired)
         #expect(app.mixedAccess(to: machine) == nil)
-        await app.retry(machine)
-        let retried = try #require(app.mixedAccess(to: machine))
-        #expect(retried.id != access.id)
-        access.refused()
-        #expect(retried.isCurrent)
-        let key = SoftwareKey()
-        try await app.add(studio.device(named: "Replacement", key: key), name: studio.name, key: key)
-        try await eventually("new pairing") { app.machines[0].reach.isOnline }
-        retried.refused()
-        #expect(app.mixedAccess(to: machine) == nil)
-        #expect(app.mixedAccess(to: app.machines[0]) != nil)
+        let anew = try await pairAnew(app, with: studio)
+        #expect(app.mixedAccess(to: machine) == nil && !access.isCurrent)
+        let current = try #require(app.mixedAccess(to: anew))
+        #expect(current.id != access.id)
+        // The end of the old pairing is none of the new one, whoever says it once more.
+        machine.refusedPairing()
+        #expect(current.isCurrent)
         let requests = await studio.requests
-        await #expect(throws: MachineFailure.unpaired) { try await retried.client.startMixedSession() }
+        await #expect(throws: MachineFailure.unpaired) { try await access.client.startMixedSession() }
         #expect(await studio.requests == requests)
         await app.end()
     }
 
-    @Test func aCancelledReadCannotHideASavedPairingRefusal() async throws {
+    /// A page of before does not come to life again when the computer has mixed sessions once more.
+    @Test func aPageIsOverWhenTheComputerHadNoMixedSessionsInBetween() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
-        let key = SoftwareKey()
-        let credentials = await studio.device(named: "Earlier", key: key)
-        let saved = EarlierPairing(credentials: credentials, keyHandle: key.rawRepresentation)
-        let secrets = FakeSecrets()
-        try secrets.write(JSONEncoder().encode(saved), as: "mixed-app-machine")
-        let app = try await app(with: studio, secrets: secrets)
-        try await app.restoreSavedMixed()
-        let prior = try #require(app.savedMixedAccess)
-        let revoked = try #require(MachineClient(credentials, key: key, transport: studio))
-        try await revoked.removeThisDevice()
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let before = try #require(app.mixedAccess(to: machine))
+        #expect(before.isCurrent)
+        await between.next(
+            "GET /machine",
+            .computer(200, #"{"id":"\#(studio.id)","name":"Studio","platform":"darwin","version":"0.1.0","capabilities":["sessions"],"backends":[]}"#))
+        await machine.refresh()
+        #expect(machine.info?.supportsMixedSessions == false && !before.isCurrent && app.mixedAccess(to: machine) == nil)
+        await machine.refresh()
+        let after = try #require(app.mixedAccess(to: machine))
+        #expect(after.isCurrent && !before.isCurrent && after.id != before.id)
+        await #expect(throws: MachineFailure.unpaired) { try await before.client.mixedSessions() }
+        await app.end()
+    }
+
+    /// What was chosen and written is right in most of these cases, and nobody should change it because of the clock.
+    @Test func aPreviewSaysWhyThereIsNone() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let access = try #require(app.mixedAccess(to: machine))
+        let session = try await access.client.startMixedSession()
+        let path = "POST /mixed/\(session)/preview"
+        func why() async -> String {
+            do throws(MachineFailure) {
+                _ = try await access.client.previewMixedTurn(MixedTurn(destination: "synthetic-local", role: "drafter", text: "Draft"), in: session)
+                return "a preview"
+            } catch { return access.whyNoPreview(error) }
+        }
+        #expect(await why() == "a preview")
+        // Only this one is about the turn.
+        await between.next(path, .computer(400, Between.refusal("invalid_request")))
+        #expect(await why().hasPrefix("Could not prepare the preview. Use a configured destination and a role of up to 64 letters,"))
+        await between.next(path, .computer(409, Between.refusal("mixed_busy")))
+        #expect(await why().hasPrefix("The host is busy or the session changed."))
+        for (status, code) in [(403, "login_refused"), (401, "clock_differs"), (429, "too_many_requests"), (503, "mixed_unavailable")] {
+            await between.next(path, .computer(status, Between.refusal(code)))
+            #expect(await why() == Words.of(.refused(status: status, code: code, message: "Fixture"), "Studio"))
+        }
+        await between.next(path, .says(200, Between.html), .says(502, Between.html), .lost, .late)
+        for failure in [MachineFailure.stranger(status: 200), .noMonadd, .lineBroke, .busy] { #expect(await why() == Words.of(failure, "Studio")) }
+        await app.end()
+    }
+
+    /// Whoever left the list of mixed sessions does not wait for its answer any more, and it is true all the same.
+    @Test func aCancelledReadCannotHideThatThePhoneWasRemoved() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        let access = try #require(app.mixedAccess(to: machine))
+        // Nothing else of the computer says it.
+        await studio.refuse("GET /mixed", 401, "device_revoked")
         await studio.hold("/mixed")
-        let reading = Task { try await prior.client.mixedSessions() }
+        let reading = Task { try await access.client.mixedSessions() }
         try await eventually("refusal in flight") { await studio.isHolding }
         reading.cancel()
+        #expect(machine.reach == .online)
         await studio.letGo()
-        await #expect(throws: MachineFailure.unpaired) { try await reading.value }
-        #expect(app.savedMixed.rejected && !prior.isCurrent && app.savedMixedAccess == nil)
-        try await app.restoreSavedMixed()
-        #expect(app.savedMixedAccess == nil)
-        #expect(app.mixedAccess(to: app.machines[0]) != nil)
+        await #expect(throws: MachineFailure.self) { try await reading.value }
+        #expect(machine.reach == .unpaired)
+        #expect(!access.isCurrent && app.mixedAccess(to: machine) == nil)
         await app.end()
     }
 
@@ -198,7 +228,7 @@ private struct InterruptedKey: DeviceKey {
         #expect(try await client.mixedEvents(in: session).events.contains { $0.kind == .prompt && $0.seq == receipt.promptSeq })
     }
 
-    @Test func aLateAnswerReceiptCannotInvalidateARestoredPairing() async throws {
+    @Test func aLateAnswerReceiptCannotInvalidateANewPairing() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("A question")
         let app = try await app(with: studio)
@@ -211,13 +241,13 @@ private struct InterruptedKey: DeviceKey {
         let response = Task { await machine.answer(question, yes: false) }
         try await eventually("signed answer awaiting receipt") { await studio.isHolding }
         machine.refusedPairing()
-        await app.retry(machine)
-        #expect(machine.reach == .online)
+        let anew = try await pairAnew(app, with: studio)
         await studio.letGo()
         _ = await response.value
-        #expect(machine.reach == .online && machine.notice == nil)
-        #expect(await machine.answer(question, yes: false) == nil)
-        #expect(machine.notice == nil)
+        #expect(anew.reach == .online && app.notice == nil)
+        // It is a card of the pairing before, so it answers nothing in this one.
+        #expect(await anew.answer(question, yes: false) == nil)
+        #expect(anew.notice == nil)
         #expect(await studio.requests.count { $0.contains("/permissions/") } == 1)
         await app.end()
     }
@@ -248,7 +278,7 @@ private struct InterruptedKey: DeviceKey {
             review.current = false
             await studio.letGo()
         }
-        await #expect(throws: MachineFailure.unsigned("Review the outgoing message again.")) { try await confirmation.value }
+        await #expect(throws: MachineFailure.notConfirmed("Review the outgoing message again.")) { try await confirmation.value }
         #expect(review.askedToSign != duringChallenge)
         #expect(await studio.requests.allSatisfy { !$0.hasSuffix("/confirm") })
         #expect(try await client.mixedEvents(in: session).events.allSatisfy { $0.kind != .prompt })

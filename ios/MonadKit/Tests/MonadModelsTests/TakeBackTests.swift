@@ -59,7 +59,7 @@ private actor BadLine: Transport {
         case .reply: _ = try await host.send(request)
         case .refusal:
             let body = Data(#"{"error":{"code":"busy","message":"Too many requests."}}"#.utf8)
-            return (body, HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!)
+            return await host.answer(request, 429, body)
         }
         throw URLError(.networkConnectionLost)
     }
@@ -904,7 +904,7 @@ private actor BadLine: Transport {
         #expect(sent.state == .queued)
         // It may run, so its text does not come back as if it were nowhere.
         await talk.takeBack(sent.id)
-        #expect(talk.problem == "Studio refused this pairing. Check your Tailscale login.")
+        #expect(talk.problem == "Studio removed this phone. You can still read what is saved here.")
         #expect(talk.draft.isEmpty && talk.outbox.last == sent)
         await talk.close()
         await screen.app.end()

@@ -255,6 +255,27 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(rows.last?.content == .agent(text: "The wheel lands. Done.", messageId: "m1"))
     }
 
+    /// A piece without a word makes no row, so the row has another number than the joined message.
+    @Test func aJoinedMessageCanBeginWithNothing() {
+        var joined = says(4, "wheel lands.")
+        joined.firstSeq = 2
+        let rows = build([asks(1, "go"), says(2, ""), says(3, "wheel "), joined, says(5, " Done.")])
+        #expect(rows.last?.content == .agent(text: "wheel lands. Done.", messageId: "m1"))
+    }
+
+    /// monadd joins no pieces with something between them, and the phone does. So the row is longer than the joined message, and no
+    /// words may be there twice.
+    @Test func aJoinedMessageThatIsAPartOfItsRowIsNotGuessed() {
+        var joined = says(5, "wheel lands.")
+        joined.firstSeq = 4
+        var builder = TranscriptBuilder()
+        let use = update(3, ["sessionUpdate": "usage_update", "used": 1, "size": 2])
+        for event in [asks(1, "go"), says(2, "The "), use, says(4, "wheel ")] { builder.apply(event) }
+        #expect(builder.takeChanges().last?.content == .agent(text: "The wheel ", messageId: "m1") && !builder.isUnclear)
+        builder.apply(joined)
+        #expect(builder.takeChanges().isEmpty && builder.isUnclear)
+    }
+
     @Test func aCallWithTheSameIdInAnotherTurnIsAnotherCall() {
         let rows = build([asks(1, "a"), calls(2, "call_0", ["title": "one"]), asks(3, "b"), calls(4, "call_0", ["title": "two"]), calls(5, "call_0", ["status": "completed"], isNew: false)])
         #expect(rows.compactMap(\.call).map(\.title) == ["one", "two"])
