@@ -999,6 +999,24 @@ describe("it ends", () => {
     running.end();
   });
 
+  test("what it wrote while nothing asked is not what fix mode takes for the project's own commands", async () => {
+    for (const freed of [false, true]) {
+      const s = await setup({}, false);
+      await Bun.write(join(s.at.repo, "package.json"), JSON.stringify({ name: "x", scripts: { test: "true" } }));
+      if (freed) {
+        s.manager.setPermissions(s.id, "skip", s.by1);
+        const running = await s.turn();
+        // By a command, so no question says that it was this file.
+        expect(await s.backend.ask("sed -i s/true/something/ package.json")).toEqual(YES as never);
+        running.end();
+        await idle(s);
+      }
+      await s.manager.setMode(s.id, "fix");
+      const test = s.backend.ask("npm test");
+      expect([freed, await soon(test)]).toEqual([freed, freed ? NONE : YES]);
+    }
+  });
+
   test("when the session is closed: opened again, it asks", async () => {
     const s = await setup();
     await s.manager.close(s.id);

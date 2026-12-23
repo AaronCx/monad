@@ -2947,7 +2947,8 @@ export class SessionManager {
    * Whether the session has been granted an edit to package.json or a
    * lockfile, reconstructed from the permission events already in the log so
    * this needs no new state. Monotone (an edit never un-happens), so a true
-   * answer is memoized and the log is not scanned again.
+   * answer is memoized and the log is not scanned again. One in which nothing
+   * asked once can have written them by any command, with nobody looking.
    */
   private editedExecAllowlistInputs(id: SessionId): boolean {
     if (this.allowlistInputsEdited.has(id)) {
@@ -2955,9 +2956,9 @@ export class SessionManager {
     }
     let edited: boolean;
     try {
-      edited = editedExecAllowlistInputs(
-        this.store.replayKinds(id, ["permission_requested", "permission_resolved"]),
-      );
+      edited =
+        this.store.replayKinds(id, ["permissions_changed"]).length > 0 ||
+        editedExecAllowlistInputs(this.store.replayKinds(id, ["permission_requested", "permission_resolved"]));
     } catch {
       // The edited set could not be determined; default deny (record 0009).
       edited = true;
