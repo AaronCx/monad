@@ -128,6 +128,12 @@ export class AppWriting {
   private listing: Promise<ProjectList> | undefined;
   /** The same for each level of an area that is being read, by its place: one can hold very many folders. */
   private readonly levels = new Map<string, Promise<FolderLevel | undefined>>();
+  /**
+   * The number of the last choice of a session's model that was taken, in the order in which they came: one that waited for
+   * a server's list undoes no later one.
+   */
+  private readonly chosen = new Map<SessionId, number>();
+  private arrived = 0;
   private readonly cancels = new DeviceLimiter(CANCELS_PER_MINUTE);
   private readonly changes = new DeviceLimiter(OPTION_CHANGES_PER_MINUTE);
   private readonly env: Record<string, string | undefined>;
@@ -572,6 +578,7 @@ export class AppWriting {
    */
   async setOptions(device: DeviceRecord, id: SessionId, change: Exclude<ChangeOptions, { backend: string }>): Promise<Outcome<SessionOptions>> {
     const { manager, devices } = this.options;
+    const choice = ++this.arrived;
     const before = this.changeable(id);
     if (!before.ok) {
       return before;
@@ -587,6 +594,9 @@ export class AppWriting {
     const record = found.value;
     const spec = parseBackendId(record.backend);
     const now = this.optionsOf(record);
+    if (this.isUndone(id, choice)) {
+      return ok(now);
+    }
     const model = change.model ?? now.model;
     const chosen = now.models.find((choice) => choice.id === model);
     if (!spec || (model !== undefined && !chosen)) {
@@ -601,10 +611,11 @@ export class AppWriting {
     const keeps = now.effort !== undefined && (chosen?.efforts?.includes(now.effort) ?? model === now.model);
     const effort = change.effort ?? (keeps ? now.effort : undefined);
     if (model === now.model && effort === now.effort) {
+      this.chosen.set(id, choice);
       return ok(now);
     }
     if (spec.kind === "native") {
-      return await this.setBackend(device, id, `native:${spec.provider}/${model}`);
+      return await this.setBackend(device, id, `native:${spec.provider}/${model}`, undefined, choice);
     }
     if (!this.changes.take(device.id)) {
       return no("too_many_changes");
@@ -616,6 +627,11 @@ export class AppWriting {
     });
     manager.setOptions(id, next, { kind: "device", deviceId: device.id, name: device.name });
     return this.sessionOptions(id);
+  }
+
+  /** Whether a choice that came after this one was taken while this one waited. */
+  private isUndone(id: SessionId, choice: number): boolean {
+    return (this.chosen.get(id) ?? 0) > choice;
   }
 
   /** The session, where a phone may choose what it runs on. */
@@ -636,9 +652,9 @@ export class AppWriting {
    * machine's list, or of one that the session ran on (decision record 0017). With PUT options the chat has to be on that
    * provider or to have agreed to it; with the signed POST provider `agreement` is what a person agrees to. The engine
    * judges both, in the step that writes the change. How a server stands is no reason to refuse: the next message says
-   * what is wrong.
+   * what is wrong. A choice that a later one overtook changes nothing, and the answer says what holds.
    */
-  async setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver): Promise<Outcome<SessionOptions>> {
+  async setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver, choice = ++this.arrived): Promise<Outcome<SessionOptions>> {
     const before = this.changeable(id);
     if (!before.ok) {
       return before;
@@ -651,6 +667,9 @@ export class AppWriting {
     if (!this.options.devices.isActive(device.id)) {
       return no("unauthorized");
     }
+    if (this.isUndone(id, choice)) {
+      return this.sessionOptions(id);
+    }
     const [now, next] = [parseBackendId(found.value.backend), parseBackendId(backend)];
     const all = [...this.options.harnesses(), ...this.ownModels(found.value)];
     const offered = all.some((entry) => entry.id === backend && entry.models !== undefined);
@@ -662,6 +681,7 @@ export class AppWriting {
     }
     try {
       const done = this.options.manager.setOptions(id, { backend }, { kind: "device", deviceId: device.id, name: device.name }, agreement);
+      this.chosen.set(id, choice);
       if (done !== "same") {
         this.changes.take(device.id);
         this.options.devices.audit("options_changed", {

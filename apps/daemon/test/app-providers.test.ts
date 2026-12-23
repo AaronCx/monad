@@ -515,6 +515,41 @@ describe("a request that names a model which the list does not have waits for a 
     expect([s.state(id), s.manager.list()]).toEqual([before, [expect.objectContaining({ id })]]);
   });
 
+  test("of two choices the later one holds, also when the first one waits longer, and an agreement that came too late is none", async () => {
+    const s = await slow();
+    const { phone } = s;
+    const [goes, appears] = [[], [NEW]].map((more) => () => s.configure("http://192.0.2.7:11434/v1", [PC, PC2, PAID, ...more])) as [() => void, () => void];
+    const first: [string, (id: string) => Promise<Answer>][] = [
+      [PC, (id) => put(phone, id, { backend: NEW })],
+      [PC, (id) => put(phone, id, { model: "new" })],
+      [PAID, async (id) => await agree(phone, id, NEW, await whoGets(phone, PC))],
+    ];
+    for (const [backend, choose] of first) {
+      // Another model in either form, and the one that it has: whoever goes back to that wants no other one.
+      const later = backend === PC ? [{ backend: PC2 }, { model: "llama" }, { backend: PC }, { model: "qwen" }] : [{ backend: PAID }];
+      for (const change of later) {
+        goes();
+        const id = await s.session({ backend });
+        let answered: Answer | undefined;
+        const waited = await s.during(choose(id), async () => {
+          answered = await put(phone, id, change);
+          appears();
+        });
+        expect([answered?.status, waited.status, waited.json.model]).toEqual([200, 200, answered?.json.model]);
+        expect(s.store.get(id)?.backend).toBe(backend === PAID ? PAID : answered?.json.model === "llama" ? PC2 : PC);
+        expect([...s.store.agreed(id).keys()]).toEqual(backend === PAID ? ["anthropic"] : ["pc"]);
+      }
+    }
+    // One that was refused is no choice.
+    goes();
+    const id = await s.session();
+    const waited = await s.during(put(phone, id, { backend: NEW }), async () => {
+      expect(refusal(await put(phone, id, { backend: PAID }))).toEqual([409, "agreement_needed"]);
+      appears();
+    });
+    expect(waited.json.model).toBe("new");
+  });
+
   test("a chat that was closed, a server that moved, a folder that was taken off the list and a phone that was removed meanwhile get what they would get now", async () => {
     const s = await slow();
     const { phone } = s;
