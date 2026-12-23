@@ -83,6 +83,14 @@ public enum ModelWords {
         "Not sure whether \(machine) got your yes. Choose the model again. If it asks once more, the yes did not count."
     }
 
+    // MARK: The page before a start
+
+    public static let next = "Next"
+    public static let start = "Start"
+    /// The sentence can read as before: perhaps only the address is another one.
+    static func changedBeforeTheStart(_ machine: String) -> String { "The settings on \(machine) changed. Read this once more." }
+    static let tooLateToStart = "That did not count: it came too late. Start once more."
+
     // MARK: A change, in the conversation
 
     /// Of which nothing else is known.

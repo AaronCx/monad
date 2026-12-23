@@ -453,11 +453,17 @@ public final class MachineModel: Identifiable {
     }
 
     /// Only what it says of itself, and so what it offers for a session: that changes while nothing else does. Whether an answer came.
-    func readOffer() async -> Bool {
+    func readOffer() async -> Bool { await askForOffer() == nil }
+
+    /// The same for whoever has to say why nothing came. Nil: it is there.
+    func askForOffer() async -> MachineFailure? {
         let asked = infoOrder.ask()
-        guard let info = try? await client.machine(), !Task.isCancelled, !ended, reach != .unpaired else { return false }
-        keep(info, asked: asked)
-        return true
+        do {
+            let info = try await client.machine()
+            guard !Task.isCancelled, !ended, reach != .unpaired else { return .unpaired }
+            keep(info, asked: asked)
+            return nil
+        } catch { return error }
     }
 
     private func keep(_ info: MachineInfo, asked: Int) {
@@ -881,12 +887,14 @@ public final class MachineModel: Identifiable {
         } catch { return false }
     }
 
-    /// The session, or why not. `reason` is what the person confirms. `onSending` is called when the start itself goes out.
+    /// The session, or why not. `reason` is what the person confirms. `onSending` is called when the start itself goes out. `isOneTry` and `mayAsk`
+    /// as with the client.
     public func start(
-        _ new: NewSession, reason: String, onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
+        _ new: NewSession, reason: String, isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
-            let summary = try await client.start(new, reason: reason, onSending: onSending)
+            let summary = try await client.start(new, reason: reason, isOneTry: isOneTry, mayAsk: mayAsk, onSending: onSending)
             put(summary)
             return .success(summary)
         } catch {

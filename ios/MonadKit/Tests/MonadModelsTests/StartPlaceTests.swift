@@ -29,7 +29,7 @@ import Testing
     ) async throws {
         let host = FakeMachine(name: "Studio")
         await host.set(projects: projects)
-        if let areas { await host.set(areas: areas, used: used) }
+        if let areas { await host.set(areas: areas, used: used) } else { await host.set(harnessCapabilities: ["harness-v1", "options-v1"]) }
         let line = Line(host)
         (self.host, self.line) = (host, line)
         var phone = environment([host] + others)

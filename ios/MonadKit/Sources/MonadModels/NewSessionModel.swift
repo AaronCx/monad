@@ -17,6 +17,7 @@ public final class NewSessionModel {
             listOrder.drop()
             (place, doubt, known, held, order, isSilent, trail) = (nil, nil, nil, nil, [], false, [])
             (star, keptStar, knowsStar, pickerLists) = (nil, nil, false, nil)
+            page = nil
             model = nil
             choosing.end()
             (tapped, isSeen) = (nil, false)
@@ -64,6 +65,8 @@ public final class NewSessionModel {
         didSet {
             isOpen = false
             guard model?.id != oldValue?.id else { return }
+            // It says who gets a chat on the other one.
+            page = nil
             let before = harness(of: oldValue)
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
@@ -186,7 +189,9 @@ public final class NewSessionModel {
 
     /// The first of the computer that can be chosen. One that was not checked is as good as a ready one: the next can be of another provider,
     /// and perhaps a paid one.
-    private var firstChoice: ModelItem? { (model == nil || isOpen) && frozen == nil ? offer.harnesses.first { $0.state != .off }?.items.first : nil }
+    private var firstChoice: ModelItem? { (model == nil || isOpen) && frozen == nil ? offer.harnesses.first { $0.state != .off }.flatMap(first) : nil }
+    /// Nobody should begin with a bill because of the order in a file.
+    private func first(of harness: ModelOffer.Harness) -> ModelItem? { harness.items.first { entry(of: $0)?.provider?.paid != true } ?? harness.items.first }
     private func chooseFirst() {
         guard let firstChoice else { return }
         if firstChoice.id != model?.id { model = firstChoice }
@@ -204,7 +209,7 @@ public final class NewSessionModel {
             choosingEnded()
             lookAgain()
         } else if id != harness {
-            model = one.items.first
+            model = first(of: one)
         }
     }
 
@@ -254,7 +259,7 @@ public final class NewSessionModel {
             // An older computer does not say how its harnesses stand, so there is nothing to wait for.
             let isOlder = machine?.info?.supportsHarnesses == false
             if isOlder ? answers == 0 : answers < 2 || chosen?.isUnchecked != false {
-                if frozen != nil || isBusy {
+                if frozen != nil || isBusy || page != nil {
                     isDue = true
                 } else if await machine?.readOffer() == true {
                     answers += 1
@@ -304,60 +309,177 @@ public final class NewSessionModel {
         return !isBusy && machine.reach.isOnline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Asks for a fingerprint, and gives the session that began.
+    // MARK: Who gets it
+
+    /// The page that says who gets the chat, while it is open. It is over the sheet, on which everything stays.
+    public private(set) var page: StartPage?
+    /// The moment that a sentence stays on screen before a tap under it counts.
+    @ObservationIgnored private var settling: Task<Void, Never>?
+
+    /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
+    private func entry(of model: ModelItem) -> MachineInfo.Backend? { machine?.info?.backends?.first { $0.id == model.backend } }
+    private var entry: MachineInfo.Backend? { model.flatMap(entry) }
+
+    /// Whether the button of the sheet leads to the page, and only the one there starts.
+    public var needsPage: Bool { entry?.provider?.needsPage == true }
+    /// Under the chosen model, whole, where there is no page for it. Nil also where the computer does not say it, and for Claude Code.
+    public var whoGetsIt: String? { needsPage ? nil : (entry?.provider?.ask).map(Exact.shown) }
+
+    /// Opens the page. Nothing is sent.
+    public func next() {
+        guard canStart, page == nil, needsPage, let entry else { return }
+        (page, isOpen) = (StartPage(entry), false)
+    }
+
+    /// Back to the sheet. Nothing was sent, and nothing is remembered.
+    public func notNow() {
+        guard page != nil, !isBusy else { return }
+        backToTheSheet()
+    }
+
+    private func backToTheSheet(_ words: String? = nil) {
+        (page, problem) = (nil, words ?? (unsure.isEmpty ? nil : Self.earlier))
+        lookIfDue()
+    }
+
+    /// What of the sentence on the page is on screen, each time that this changes: also when something covers it, and then it is nothing. `page` is
+    /// the id for which it was measured.
+    public func saw(_ reading: Reading, of page: StartPage.ID) {
+        guard let now = self.page, now.id == page, now.reading != reading else { return }
+        settling?.cancel()
+        self.page?.saw(reading)
+        guard reading.isComplete else { return }
+        settling = Task { [weak self, pause = app.environment.pause] in
+            await pause(.seconds(1))
+            if !Task.isCancelled, self?.page?.id == page { self?.page?.canSign = true }
+        }
+    }
+
+    /// Asks once more who gets the chat, right before the person confirms. Where it is not what they read, nothing is signed.
+    private func isStillSo(_ page: StartPage, on machine: MachineModel) async -> Bool {
+        if let failure = await machine.askForOffer() {
+            self.page?.stays(machine.words(for: failure))
+            return false
+        }
+        if let entry, Agreement(entry) == Agreement(page.entry), !modelUnavailable { return true }
+        showWhoGetsItNow(on: machine)
+        return false
+    }
+
+    /// The settings are others than on the page. What they say now is read before anything is signed, also when it reads the same.
+    private func showWhoGetsItNow(on machine: MachineModel) {
+        // Why nothing can start with it stands on the sheet then.
+        guard let entry, entry.provider != nil, !modelUnavailable else { return backToTheSheet() }
+        page = StartPage(entry, note: ModelWords.changedBeforeTheStart(machine.name))
+    }
+
+    /// What stood on the sheet of all this, for the computer to compare. Nil for one that would refuse the field.
+    private func seen(_ place: Place, _ provider: MachineInfo.Provider?) -> NewSession.Shown? {
+        guard machine?.info?.supportsDetails == true else { return nil }
+        let folder: NewSession.Shown.Folder? = switch place {
+        case .chat: nil
+        // The computer registers nothing else.
+        case .project: .init(registered: true, repository: true)
+        case .folder(let picked): picked.repository.map { .init(registered: false, repository: $0) }
+        }
+        return provider == nil && folder == nil ? nil : .init(provider: provider.map(NewSession.Shown.Provider.init), folder: folder)
+    }
+
+    // MARK: The start
+
+    /// Asks for a fingerprint, and gives the session that began. Where it has to be read first who gets the chat, this opens the page for that, and
+    /// counts only once it was read there.
     public func start() async -> SessionItem? {
+        guard page != nil || !needsPage else {
+            next()
+            return nil
+        }
         // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
-        guard canStart, let machine, let model, let named else { return nil }
+        guard canStart, page?.canSign != false, let machine, let model, let named else { return nil }
+        let provider = page.map(\.entry.provider) ?? entry?.provider
         (isBusy, isOpen, problem, isOfPlace) = (true, false, nil, false)
         defer {
             isBusy = false
             takeHeld()
             lookIfDue()
         }
+        if let page, await !isStillSo(page, on: machine) { return nil }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var new = NewSession(
             projectId: named.place.project?.id, folder: named.place.picked?.ref, backend: model.backend, model: model.choice?.id, effort: effort,
-            mode: named.isFix ? .fix : .interactive, ownCopy: named.isInCopy, prompt: NewPrompt(text: text))
+            mode: named.isFix ? .fix : .interactive, ownCopy: named.isInCopy, prompt: NewPrompt(text: text), shown: seen(named.place, provider))
         if let attempt, attempt.computer == ObjectIdentifier(machine) {
             var retry = new
             retry.prompt.id = attempt.request.prompt.id
+            // No answer came to it, so it goes out as it was signed. With what is shown by now it would be another one, and be refused.
+            if unsure.contains(retry.prompt.id) { retry.shown = attempt.request.shown }
             if retry == attempt.request, retry.prompt.text.utf8.elementsEqual(attempt.request.prompt.text.utf8) { new = retry }
         }
         attempt = (ObjectIdentifier(machine), new)
         isSent = false
-        switch await machine.start(new, reason: FolderWords.reason(named), onSending: { self.isSent = $0 }) {
-        case .success(let summary):
-            unsure.remove(new.prompt.id)
-            if named.place.picked?.repository == true, summary.needsSignature { machine.openedUnasked.insert(summary.id) }
-            return machine.item(summary)
-        case .failure(let failure):
-            let isRecorded = if case .refused(_, let code, _) = failure {
-                ["start_failed", "project_rules_unreadable", "folder_changed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
-            } else { false }
-            let isUnsure = failure.mayHaveRun && isSent && !isRecorded
-            // What stands on the sheet was not so any more.
-            if case .refused(_, let code, _) = failure, ["model_unavailable", "effort_unavailable", "backend_unavailable", "start_failed"].contains(code) {
-                isDue = true
-            }
-            if case .refused(_, let code, _) = failure, ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
-                isOfPlace = true
-                // A chat gets a new folder at each start, so this one says nothing against the next.
-                if named.place != .chat { placeRefused() }
-            }
-            if isRecorded {
-                // The computer records these refusals against this id. A deliberate new Start can try again.
-                attempt = nil
-                unsure.remove(new.prompt.id)
-            }
-            if isUnsure { unsure.insert(new.prompt.id) }
-            problem = words(for: failure, machine, isUnsure: isUnsure)
-            return nil
+        let isRead: @MainActor @Sendable () -> Bool = { self.page?.isRead == true }
+        // What a person read of who gets it counts for one question.
+        let answer = await machine.start(
+            new, reason: FolderWords.reason(named, with: page == nil ? nil : provider), isOneTry: provider != nil, mayAsk: page == nil ? nil : isRead,
+            onSending: { self.isSent = $0 })
+        switch answer {
+        case .success(let summary): return began(summary, named, new.prompt.id, on: machine)
+        case .failure(.startedBefore(let session)):
+            // It has this message, so that goes nowhere else.
+            await machine.find(session, again: true)
+            if let summary = machine.summary(of: session) { return began(summary, named, new.prompt.id, on: machine) }
+            unsure.insert(new.prompt.id)
+            backToTheSheet("\(machine.words(for: .startedBefore(session: session))) Check the list of sessions.")
+        case .failure(let failure): await failed(failure, named, new.prompt.id, on: machine)
+        }
+        return nil
+    }
+
+    private func began(_ summary: SessionSummary, _ named: NamedPlace, _ id: String, on machine: MachineModel) -> SessionItem {
+        page = nil
+        unsure.remove(id)
+        if named.place.picked?.repository == true, summary.needsSignature { machine.openedUnasked.insert(summary.id) }
+        return machine.item(summary)
+    }
+
+    private func failed(_ failure: MachineFailure, _ named: NamedPlace, _ id: String, on machine: MachineModel) async {
+        let code = if case .refused(_, let code, _) = failure { code } else { "" }
+        // That it was not agreed to is said of what was shown, and never of a start whose message went out.
+        let isRecorded = [
+            "start_failed", "project_rules_unreadable", "folder_changed", "agreement_needed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed",
+            "queue_full",
+        ].contains(code)
+        let isUnsure = failure.mayHaveRun && isSent && !isRecorded
+        // What stands on the sheet was not so any more.
+        if ["model_unavailable", "effort_unavailable", "backend_unavailable", "start_failed"].contains(code) { isDue = true }
+        if ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
+            isOfPlace = true
+            // A chat gets a new folder at each start, so this one says nothing against the next.
+            if named.place != .chat { placeRefused() }
+        }
+        if isRecorded {
+            // The computer records these refusals against this id. A deliberate new Start can try again.
+            attempt = nil
+            unsure.remove(id)
+        }
+        if isUnsure { unsure.insert(id) }
+        let words = words(for: failure, machine, isUnsure: isUnsure)
+        // Without an answer the words of the computer have to do.
+        if failure.needsAgreement, await machine.readOffer() {
+            if page != nil { return showWhoGetsItNow(on: machine) }
+            problem = modelUnavailable ? nil : ModelWords.changedBeforeTheStart(machine.name)
+        // It did not go out, or was too late. Whoever is on the page can tap once more there.
+        } else if page != nil, code == "nonce_refused" || !isSent && !failure.isFinal {
+            page?.stays(words)
+        } else {
+            (page, problem) = (nil, words)
         }
     }
 
     /// Whoever reads only that this try failed would start a second session beside one that runs.
     private func words(for failure: MachineFailure, _ machine: MachineModel, isUnsure: Bool) -> String {
-        let words = machine.words(for: failure)
+        let isTooLate = if case .refused(_, "nonce_refused", _) = failure { true } else { false }
+        let words = isTooLate && entry?.provider != nil ? ModelWords.tooLateToStart : machine.words(for: failure)
         if unsure.isEmpty { return words }
         if case .notConfirmed = failure {
             return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."

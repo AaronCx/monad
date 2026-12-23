@@ -49,7 +49,7 @@ import Testing
     /// What the agent may do there is said at the tap, and only the folder is said to the finger, but for fix mode.
     @Test func twoStartsThatDifferReadDifferently() {
         #expect(Set(Self.starts.map(FolderWords.line)).count == Self.starts.count)
-        #expect(Self.starts.map(FolderWords.reason) == [
+        #expect(Self.starts.map { FolderWords.reason($0) } == [
             "Start a chat on Studio", "Start a session in \u{201C}monad\u{201D} on Studio", "Start a session in \u{201C}monad\u{201D} on Studio",
             "Start a session in \u{201C}monad\u{201D} on Studio. It changes files by itself, in a copy",
             "Start a session in \u{201C}monad\u{201D} at \u{201C}github/monad\u{201D} on Studio",

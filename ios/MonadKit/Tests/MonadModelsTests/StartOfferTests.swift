@@ -366,6 +366,25 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// Nothing moves behind the page that says who gets the chat. What was to be read then is read after it.
+    @Test func nothingIsReadWhileThePageIsOpen() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(providers: [.init("pc", ["llama"], address: "one")])
+        let sheet = try await Sheet(studio)
+        try await sheet.rests(2)
+        sheet.new.model = sheet.new.models.first { $0.backend == "native:pc/llama" }
+        let looks = await studio.looks
+        sheet.new.next()
+        #expect(sheet.new.page != nil)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(await studio.looks == looks)
+        sheet.new.notNow()
+        try await sheet.rests(2)
+        #expect(await studio.looks == looks + 1 && sheet.new.page == nil)
+        await sheet.close()
+    }
+
     /// It names no harness, and says "unknown" of Claude always. So nothing is said of that, and there is nothing to wait for.
     @Test func anOlderComputerIsAskedOnce() async throws {
         let studio = FakeMachine(name: "Studio")

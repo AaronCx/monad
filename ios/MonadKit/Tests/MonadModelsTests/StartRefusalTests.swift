@@ -151,8 +151,11 @@ import Testing
 
     // MARK: A folder that was no repository any more
 
-    /// A sheet on which this repository is chosen, and it is none any more.
+    /// A sheet on which this repository is chosen, and it is none any more. The computer is one from before details-v1: any other compares what
+    /// stood on the sheet, and starts nothing.
     private func sheetWithoutItsRepository(_ stage: FolderStage) async throws -> NewSessionModel {
+        await stage.host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1"])
+        await stage.machine.refresh()
         await stage.app.becomeActive()
         try await eventually("online") { stage.machine.reach == .online }
         let new = await stage.sheet()
@@ -162,7 +165,7 @@ import Testing
         return new
     }
 
-    /// The computer cannot refuse that: the request does not say what stood on the sheet. The first message is in, so the conversation says it,
+    /// This computer cannot refuse that: the request does not say what stood on the sheet. The first message is in, so the conversation says it,
     /// until this person writes the next one. That one is signed, and the finger is asked with the same thing.
     @Test func theConversationSaysWhatTheSheetDidNot() async throws {
         let stage = try await Stage()
