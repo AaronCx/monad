@@ -278,10 +278,15 @@ seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is foll
 1. `GET /api/version`. Nobody answers: the sentence for a server that is off. No answer of Ollama's: `ollama does not answer
    like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another
    model.` Before 0.12.6: `ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose
-   another model.` An older one does not know `truncate` for a chat, and would cut without a word. In all three the
+   another model.` An older one does not know `truncate` for a chat, and would cut without a word. In all of these the
    message stays in the chat, no other provider is asked, and monad changes no model by itself.
 2. `POST /api/show` with the model's name, for what the model holds. When that brings nothing, the turn goes on with the size of
    the file: the chat itself then says what is wrong, such as a model that is not there.
+
+A model that Ollama passes on to another company gets no chat either: `ollama runs this model at another company, and nobody
+agreed that it gets this chat. Choose another model.` The agreement of record 0017 is for the server ollama, and that company has
+other prices. Ollama says so of one in `remote_host`. One whose tag is `cloud` or ends in `-cloud` is known by its name and not
+asked about: Ollama passes that question on as well, and the answer then says nothing of it (read in its source, 2026-12-23).
 
 An Ollama behind a key is not looked at, because the gateway before it may let the chat alone through. There nobody checks
 the version, and the size is that of the file.

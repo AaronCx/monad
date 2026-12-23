@@ -318,7 +318,7 @@ describe("the name ollama", () => {
     });
     expect(place({ MONAD_OLLAMA_PORT: "4711" })).toEqual({ ...own, baseURL: "http://127.0.0.1:4711/" });
     // No other computer can be named that way.
-    for (const port of ["", "1@models.example", "80/../x", " 9"]) {
+    for (const port of ["", "1@models.example", "80/../x", " 9", "65536"]) {
       expect(place({ MONAD_OLLAMA_PORT: port })).toEqual(own);
     }
   });

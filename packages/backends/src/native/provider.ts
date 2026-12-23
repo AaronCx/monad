@@ -407,7 +407,8 @@ const entryOf = (provider: string, { providers = {} }: ProvidersConfig) =>
  * Where an Ollama listens that nobody told otherwise, on this computer alone. MONAD_OLLAMA_PORT is for tests, which must not
  * ask the one of whoever runs them.
  */
-const ollamaAddress = ({ MONAD_OLLAMA_PORT: port = "" }: Env) => `http://127.0.0.1:${/^\d+$/.test(port) ? port : 11434}/`;
+const ollamaAddress = ({ MONAD_OLLAMA_PORT: port = "" }: Env) =>
+  `http://127.0.0.1:${/^\d+$/.test(port) && Number(port) < 65_536 ? port : 11434}/`;
 
 /**
  * Where a provider's key goes; undefined for a name that monad does not know and that has no address in the file. Ollama's

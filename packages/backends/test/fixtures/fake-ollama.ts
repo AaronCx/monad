@@ -6,6 +6,8 @@
  * - A chat that is longer is refused with 400 when `truncate` is false. Otherwise its oldest messages are left out, and
  *   the answer comes with 200 and says nothing of it (`cut` counts them). One before 0.12.6 does not know `truncate`.
  * - Arguments of a call are an object, and a string is refused. A model without tools refuses a request that has any.
+ * - A model with `remote` runs at another company. /api/tags and /api/show name it, but the latter not where the name's tag
+ *   ends in "cloud": such a question goes on to that company, whose answer has no word of it.
  *
  * What it answers follows from the last message of the person:
  *
@@ -25,6 +27,8 @@ export interface FakeModel {
   /** The most that it holds, as /api/show names it. */
   context: number;
   capabilities?: string[];
+  /** The company that runs it. */
+  remote?: string;
 }
 
 export interface OllamaAsked {
@@ -47,6 +51,8 @@ const atLeast = (version: string, least: number[]) => {
   const at = least.findIndex((number, index) => has[index] !== number);
   return at === -1 || (has[at] as number) > (least[at] as number);
 };
+
+const remoteOf = (model: string, remote_host: string) => ({ remote_model: model, remote_host });
 
 /** The lines of one answer; undefined at the end when it never comes to one. */
 function answer(messages: Json[]): (Json | undefined)[] {
@@ -173,8 +179,21 @@ export function startFakeOllama(options: { version?: string; key?: string; model
       switch (`${http.method} ${path}`) {
         case "GET /api/version":
           return Response.json({ version: state.version });
+        case "GET /api/tags":
+          return Response.json({
+            models: Object.entries(state.models).map(([name, model]) => ({
+              name,
+              model: name,
+              modified_at: "2026-12-23T10:00:00Z",
+              size: 1,
+              // Another one for a model that was fetched again.
+              digest: new Bun.CryptoHasher("sha256").update(JSON.stringify([name, model])).digest("hex"),
+              details: { family: "fake" },
+              ...(model.remote && remoteOf(name, model.remote)),
+            })),
+          });
         case "POST /api/show": {
-          const { context, capabilities = ["completion", "tools"] } = state.models[asked.body.model] ?? {};
+          const { context, capabilities = ["completion", "tools"], remote } = state.models[asked.body.model] ?? {};
           return context === undefined
             ? refuse(`model '${asked.body.model}' not found`, 404)
             : Response.json({
@@ -182,6 +201,7 @@ export function startFakeOllama(options: { version?: string; key?: string; model
                 details: { family: "fake" },
                 model_info: { "general.architecture": "fake", "fake.context_length": context, "fake.vision.context_length": 77 },
                 capabilities,
+                ...(remote && !asked.body.model.endsWith("cloud") && remoteOf(asked.body.model, remote)),
               });
         }
         case "POST /api/chat":

@@ -98,7 +98,7 @@ const OLDEST = [0, 12, 6];
 const LOOK_LIMIT_MS = 5000;
 const LOOK_SIZE_LIMIT = 1024 * 1024;
 const Version = z.object({ version: z.string().transform((text) => /^\d+\.\d+\.\d+/.exec(text)?.[0]).pipe(z.string()) });
-const Shown = z.object({ model_info: z.record(z.string(), z.unknown()) });
+const Shown = z.object({ model_info: z.record(z.string(), z.unknown()).default({}), remote_host: z.string().optional() });
 
 const isBefore = (version: string, oldest: number[]) => {
   const numbers = version.split(".").map(Number);
@@ -121,38 +121,55 @@ async function question(server: OllamaServer, path: string, body: object | undef
   }
 }
 
+/** The version of an Ollama, or undefined where another program answers. Throws where nobody does, or not to this key. */
+async function versionOf(server: OllamaServer, signal: AbortSignal): Promise<string | undefined> {
+  try {
+    return Version.safeParse(await question(server, "/api/version", undefined, signal)).data?.version;
+  } catch (error) {
+    const { code, statusCode = 0 } = error as { code?: unknown; statusCode?: number };
+    // A refused key and a gateway's trouble have sentences of their own.
+    if (code === "UnexpectedRedirect" || (statusCode >= 400 && statusCode < 500 && statusCode !== 401 && statusCode !== 403)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Whether another company runs the model, by its name alone. Ollama passes every question about such a one on to that company,
+ * a chat as well as /api/show, whose answer then does not say so.
+ */
+const isCloudName = (modelId: string) => /:(?:[^:/]*-)?cloud$/i.test(modelId);
+
 /**
  * Looks whether a chat may go to an Ollama, and gives the most that its model holds, or undefined where it does not say.
- * Throws where nobody answers, where that is no Ollama, and where it is one that cuts a chat. Nothing of a chat goes out.
+ * Throws where nobody answers, where that is no Ollama, where it is one that cuts a chat, and where it would pass the chat on
+ * to a company that nobody agreed to. Nothing of a chat goes out.
  */
 export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal): Promise<number | undefined> {
-  const stranger = () =>
-    new UnfitServerError(
+  const version = await versionOf(server, signal);
+  if (version === undefined) {
+    throw new UnfitServerError(
       "does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.",
     );
-  const { data } = Version.safeParse(
-    await question(server, "/api/version", undefined, signal).catch((error) => {
-      const { code, statusCode = 0 } = error as { code?: unknown; statusCode?: number };
-      // A refused key and a gateway's trouble have sentences of their own.
-      const isStranger = code === "UnexpectedRedirect" || (statusCode >= 400 && statusCode < 500 && statusCode !== 401 && statusCode !== 403);
-      throw isStranger ? stranger() : error;
-    }),
-  );
-  if (!data) {
-    throw stranger();
   }
-  if (isBefore(data.version, OLDEST)) {
+  if (isBefore(version, OLDEST)) {
     throw new UnfitServerError(
-      `is too old for monad: it is version ${data.version}. Update Ollama there to ${OLDEST.join(".")} or later, or choose another model.`,
+      `is too old for monad: it is version ${version}. Update Ollama there to ${OLDEST.join(".")} or later, or choose another model.`,
     );
   }
-  const shown = await question(server, "/api/show", { model: modelId }, signal).catch((error) => {
-    if (signal.aborted) {
-      throw error;
-    }
-    return undefined; // The chat itself then says what is wrong, such as a model that is not there.
-  });
-  const info = Shown.safeParse(shown).data?.model_info ?? {};
+  const shown = isCloudName(modelId)
+    ? undefined
+    : await question(server, "/api/show", { model: modelId }, signal).catch((error) => {
+        if (signal.aborted) {
+          throw error;
+        }
+        return undefined; // The chat itself then says what is wrong, such as a model that is not there.
+      });
+  const { model_info: info = {}, remote_host } = Shown.safeParse(shown).data ?? {};
+  if (isCloudName(modelId) || remote_host) {
+    throw new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
+  }
   return z.int().positive().safeParse(info[`${info["general.architecture"]}.context_length`]).data;
 }
 

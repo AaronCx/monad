@@ -185,6 +185,22 @@ test("an Ollama that would cut a chat without a word gets none, and says why; af
   expect(server.chats()[0]?.body.messages.slice(1).map(({ content }: { content: string }) => content).join("\n")).toContain("one");
 });
 
+test("a model that Ollama has another company run gets no chat, because nobody agreed to that company", async () => {
+  const remote = "https://ollama.com:443";
+  const server = ollama({ models: { "big:120b-cloud": { context: 131_072, remote }, "big:cloud": { context: 131_072, remote }, mine: { context: 40_960, remote }, "cloud-expert:8b": { context: 40_960 } } });
+  const on1 = async (model: string) => await failed((await on(server.port, { models: { [`ollama/${model}`]: {} } }, `native:ollama/${model}`)).prompt("one"));
+  const elsewhere = "ollama runs this model at another company, and nobody agreed that it gets this chat. Choose another model.";
+  // Ollama passes each question about one with such a tag on to that company, so not even that is asked.
+  for (const cloud of ["big:120b-cloud", "big:cloud", "big:Cloud"]) {
+    expect(await on1(cloud)).toBe(elsewhere);
+  }
+  expect(server.paths()).toEqual(Array(3).fill("GET /api/version"));
+  expect(await on1("mine")).toBe(elsewhere);
+  expect(server.chats()).toEqual([]);
+  expect(await on1("cloud-expert:8b")).toBeUndefined();
+  expect(server.chats()).toHaveLength(1);
+});
+
 describe("a program in the place of Ollama gets nothing of a chat", () => {
   const cases: [string, () => Response][] = [
     ["a page", () => new Response("<html>hello</html>", { headers: { "content-type": "text/html" } })],
