@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { QueueVerdict, SessionManager } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
@@ -307,6 +307,16 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       expect(seen(id, undefined)).toEqual({ ...own, keyed: false });
       for (const [baseURL, here] of [["http://127.0.0.1:9/v1", true], ["https://gateway.example/v1", false], [OWN[id].replace("https", "http"), false], [`${OWN[id]}/beta`, false]] as const) {
         expect(seen(id, { apiKey: SECRET, baseURL })).toEqual({ id, baseURL, here, paid: true, keyed: true });
+      }
+    });
+
+    test("a server at an address of this computer is on it, however that is written; one that is known by a name is not", () => {
+      const own = Object.values(networkInterfaces()).flatMap((all = []) => all.map(({ address, family }) => (family === "IPv6" ? `[${address}]` : address)));
+      for (const host of ["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]", ...own]) {
+        expect({ host, ...seen("pc", { baseURL: `http://${host}:9/v1` }) }).toMatchObject({ host, here: true });
+      }
+      for (const host of ["192.0.2.7", "[2001:db8::7]", "pc", "pc.local", "0.0.0.0.example"]) {
+        expect({ host, ...seen("pc", { baseURL: `http://${host}:9/v1` }) }).toMatchObject({ host, here: false });
       }
     });
 
