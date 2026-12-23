@@ -57,12 +57,13 @@ capability, which no app has seen yet. A reader went over that list too, and wha
 
 | Command | Result |
 |---|---|
-| `bun run lint` | ok, 476 files |
+| `bun run lint` | ok, 477 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,540 pass, 17 skip, 0 fail (226 files), with both lists in it |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,546 pass, 17 skip, 0 fail (226 files), with both lists in it |
 | 28 mutations, each taking one rule out (each look, each part that is compared, who tells of a new folder, the older list, each word for a message that was not sent, each field) | 26 caught at first. For one a test got one more case, and catches it. One showed a check that nothing needed, and it is gone |
 | 12 more in what was changed for the readers (the held queue, the repeated start, the readings that are shared) | all caught |
 | 29 more for the second list (whose session is named, each word of a held queue and each of its news, the two events, the mark of a denial's words, what archiving does and leaves alone) | 28 caught at first. For one a test got a better case, and catches it |
+| 8 more in what was changed for the reader of that list (the news as a switch changes the mode, a switch to a review, a column that cannot be added) | all caught |
 
 ### What landed
 
