@@ -44,8 +44,10 @@ public final class ConversationModel: Identifiable {
         /// Changes when the computer would not take the old one again.
         var message: String
         let since: Date
-        /// At the tap the person had stopped the turn here, or could read that the queue there waits for them.
+        /// At the tap the person could read that the queue there waits for them.
         let knowsHold: Bool
+        /// At the tap they had stopped the turn here. That counts only while the stop does.
+        let isAfterStop: Bool
         /// An earlier try can have arrived.
         var isUnsure: Bool
         /// Sent again from the field, so its place is the new one. An earlier try is asked back before it goes out, and before any ahead of it.
@@ -55,8 +57,9 @@ public final class ConversationModel: Identifiable {
         var isOut = false
         var turn: CheckedContinuation<Void, Never>?
 
-        init(message: String, since: Date, knowsHold: Bool, isUnsure: Bool, wasTakenBack: Bool) {
-            (self.message, self.since, self.knowsHold, self.isUnsure, self.wasTakenBack) = (message, since, knowsHold, isUnsure, wasTakenBack)
+        init(message: String, since: Date, knowsHold: Bool, isAfterStop: Bool, isUnsure: Bool, wasTakenBack: Bool) {
+            (self.message, self.since, self.knowsHold, self.isAfterStop) = (message, since, knowsHold, isAfterStop)
+            (self.isUnsure, self.wasTakenBack) = (isUnsure, wasTakenBack)
         }
     }
 
@@ -148,8 +151,8 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var newest: Int64 = 0
     /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
     @ObservationIgnored private var turn: Int64?
-    /// The one that was stopped here. The news that the queue behind it is on hold can take a while.
-    @ObservationIgnored private var stopped: Int64?
+    /// The taps on Stop that have not failed, each with the last message in the log then, or the newest row when nobody could say which one it is.
+    @ObservationIgnored private var stops: [UUID: Int64] = [:]
     /// Messages that the computer is asked to give back.
     public private(set) var withdrawing: Set<String> = []
     @ObservationIgnored private var isEnded = false
@@ -501,20 +504,26 @@ public final class ConversationModel: Identifiable {
     }
 
     private func queueUp(_ id: String, isUnsure: Bool, wasTakenBack: Bool) -> Place {
-        let place = Place(message: id, since: machine.now, knowsHold: isOnHold, isUnsure: isUnsure, wasTakenBack: wasTakenBack)
+        let place = Place(
+            message: id, since: machine.now, knowsHold: machine.heldMessages(in: session) > 0, isAfterStop: isStopped, isUnsure: isUnsure,
+            wasTakenBack: wasTakenBack)
         line.append(place)
         return place
     }
 
-    /// What is on the computer waits for a person, as far as this phone knows.
-    private var isOnHold: Bool { machine.heldMessages(in: session) > 0 || stopped != nil && stopped == turn }
+    /// The person stopped the turn here, and no other one has begun since. In a turn that has more rows than are here, all since then have to be
+    /// here to know that.
+    private var isStopped: Bool { stops.values.contains { turn ?? window.rows.first?.position ?? 0 <= $0 } }
+
+    /// What is on the computer waits for a person, as far as this phone knows. After a stop here the news of that can take a while.
+    private var isOnHold: Bool { machine.heldMessages(in: session) > 0 || isStopped }
 
     /// Asked before each request of a message, because each can let a queue go on that waits for a person: also the one that asks for
     /// something back. False when it has no place in the line any more: it was stopped or taken back, or is in the conversation by an earlier
     /// try. Also when the turn failed since the tap, or somebody else stopped it. Then the message stays here, and its row says so.
     private func goesOn(_ place: Place) -> Bool {
         guard line.contains(where: { $0 === place }) else { return false }
-        guard !place.knowsHold, isOnHold else { return true }
+        guard isOnHold, !place.knowsHold, !(place.isAfterStop && isStopped) else { return true }
         keepBack(place)
         return false
     }
@@ -863,7 +872,8 @@ public final class ConversationModel: Identifiable {
     }
 
     private func stopTurn() async {
-        (problem, stopped) = (nil, turn)
+        let stop = UUID()
+        (problem, stops[stop]) = (nil, turn ?? newest)
         let (turn, sent) = (turn, outbox.filter { $0.state == .sent }.map(\.id))
         do {
             let now = try await machine.client.cancel(session, turn: turn)
@@ -878,6 +888,9 @@ public final class ConversationModel: Identifiable {
             if let id = Self.id(of: other), sent.contains(id) { return await stopTurn() }
             problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
         } catch { problem = machine.words(for: error) }
+        // It stopped nothing, or nobody knows whether it did. So a queue that is on hold later can be news to the person, also for what they
+        // sent meanwhile.
+        stops[stop] = nil
     }
 
     public func loadOptions() async {

@@ -763,6 +763,23 @@ extension MachineStore {
         return [one, try await tap("two", in: screen)]
     }
 
+    /// The turn waits for an answer, and this one is on the computer behind it. The phone does not know that yet.
+    private func hangBehindATurn(_ text: String, in screen: Screen) async throws -> Task<Void, Never> {
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        await screen.line.hang(.answer)
+        let sending = try await tap(text, in: screen)
+        try await eventually("it waits there") { await screen.line.isHanging }
+        return sending
+    }
+
+    /// The news of the queue were kept back until now.
+    private func hearOfTheQueue(_ screen: Screen) async throws {
+        await screen.host.withhold(nil)
+        await screen.host.hangUp()
+        try await eventually("the news of it") { screen.talk.heldNotice != nil }
+    }
+
     /// What waits on the computer, and whether it waits there for a person.
     private func queue(of screen: Screen) async throws -> [String] {
         let queue = try await screen.app.machines[0].client.queue(in: screen.session, signatures: false)
@@ -1050,6 +1067,79 @@ extension MachineStore {
         #expect(try sent("one", in: screen).state == Self.inDoubt)
         try await staysAt(3, screen)
         #expect(try await queue(of: screen) == ["held", "a", "one", "two"])
+        await screen.end()
+    }
+
+    /// The computer refused the stop, or its answer was lost, so nobody knows that anything is on hold. Then somebody else stops the turn.
+    @Test(arguments: [false, true]) func aStopThatFailedDoesNotCount(isUnderWay: Bool) async throws {
+        let screen = try await open()
+        let one = try await hangBehindATurn("one", in: screen)
+        await screen.host.refuse("POST /sessions/*/cancel", 500, "internal")
+        if isUnderWay { await screen.host.hold("/cancel") }
+        let stopping = Task { await screen.talk.stop() }
+        if isUnderWay { try await eventually("it is under way") { await screen.host.isHolding } } else { await stopping.value }
+        #expect(screen.talk.problem == (isUnderWay ? nil : "The computer says internal."))
+        let two = try await tap("two", in: screen)
+        await screen.host.letGo()
+        await stopping.value
+        #expect(screen.states == [.sending, .waiting(isUnsure: false)] && screen.talk.heldNotice == nil)
+        try await tablet(screen).cancel(screen.session)
+        try await eventually("the news of it") { screen.talk.heldNotice != nil }
+        await screen.line.letGo(arrives: false)
+        await one.value
+        await two.value
+        #expect(try sent("two", in: screen).state == Self.notSent)
+        try await staysAt(2, screen)
+        #expect(try await queue(of: screen) == ["held", "one"])
+        await screen.end()
+    }
+
+    /// Of two taps on Stop one came to nothing. The other one counts, and what is said after it goes out.
+    @Test(arguments: [0, 1]) func aStopThatFailedTakesNothingFromAnother(failed: Int) async throws {
+        let screen = try await open()
+        let one = try await hangBehindATurn("one", in: screen)
+        await screen.host.withhold("queue")
+        await screen.host.hold("/cancel")
+        var stopping: [Task<Void, Never>] = []
+        for index in 0..<2 {
+            if index == failed { await screen.host.refuse("POST /sessions/*/cancel", 500, "internal") }
+            stopping.append(Task { await screen.talk.stop() })
+            try await eventually("it is under way") { await screen.host.requests.count { $0.hasSuffix("/cancel") } == index + 1 }
+        }
+        let two = try await tap("two", in: screen)
+        await screen.host.letGo()
+        for one in stopping { await one.value }
+        try await hearOfTheQueue(screen)
+        await screen.line.letGo(arrives: false)
+        await one.value
+        await two.value
+        try await eventually("all of them") { await screen.prompts() == ["wait", "one", "two"] }
+        await screen.end()
+    }
+
+    /// A turn can have more rows than the phone reads at once. Then nobody here knows its number, and the person has stopped it all the same.
+    @Test func whatIsSentAfterAStopOfALongTurnGoesOut() async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        for index in 0..<320 {
+            await screen.host.add(.update, ["update": ["sessionUpdate": "tool_call", "toolCallId": .string("c\(index)"), "title": "x", "status": "completed"]], to: screen.session)
+        }
+        try await eventually("its rows") { screen.talk.items.count == 300 && screen.talk.outbox.isEmpty }
+        await screen.talk.close()
+        await screen.talk.open()
+        try await eventually("live") { screen.talk.link == .live && screen.talk.canSend }
+        await screen.line.hang(.answer)
+        let one = try await tap("one", in: screen)
+        try await eventually("it waits there") { await screen.line.isHanging }
+        await screen.host.withhold("queue")
+        await screen.talk.stop()
+        #expect(screen.talk.problem == nil)
+        let two = try await tap("two", in: screen)
+        try await hearOfTheQueue(screen)
+        await screen.line.letGo(arrives: false)
+        await one.value
+        await two.value
+        try await eventually("all of them") { await screen.prompts() == ["wait", "one", "two"] }
         await screen.end()
     }
 
