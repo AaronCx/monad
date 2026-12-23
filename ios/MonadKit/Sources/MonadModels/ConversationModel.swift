@@ -89,7 +89,7 @@ public final class ConversationModel: Identifiable {
     public private(set) var context: ContextUse?
     public private(set) var commands: [SlashCommand] = []
     public private(set) var outbox: [Outgoing] = [] {
-        didSet { if outbox != oldValue { keepOutbox() } }
+        didSet { if outbox != oldValue { keep() } }
     }
     public private(set) var options: SessionOptions?
     public private(set) var problem: String?
@@ -105,10 +105,14 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var feed: SessionFeed<ContinuousClock>?
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var stopping: Task<Void, Never>?
-    @ObservationIgnored private var keeping: Task<Void, Never>?
+    /// Until what was typed is kept too.
+    @ObservationIgnored private var typing: Task<Void, Never>?
+    /// The last write into the store, which has all that changed before it begins.
+    @ObservationIgnored private var writing: Task<Void, Never>?
+    @ObservationIgnored private var willWrite = false
     @ObservationIgnored private var isDraftLoaded = false
     private var taken: [Taken] = [] {
-        didSet { if taken != oldValue { keepOutbox() } }
+        didSet { if taken != oldValue { keep() } }
     }
     /// The requests to give a message back that are under way.
     @ObservationIgnored private var asks: [String: Task<Answer, Never>] = [:]
@@ -279,8 +283,8 @@ public final class ConversationModel: Identifiable {
     func end() async {
         isEnded = true
         screens = 0
-        keeping?.cancel()
-        if isDraftLoaded { try? await machine.store.save(draft: draft, for: session) }
+        keep()
+        await writing?.value
         await close()
     }
 
@@ -645,6 +649,8 @@ public final class ConversationModel: Identifiable {
         let isSigned = isSigned
         /// It can need a number first, or a door. What fails while that is asked for says nothing of the message, which is still here then.
         var isSent = false
+        // The app can end at any moment. Whoever starts it then must not find this text in the field, as if it had never gone out.
+        await writing?.value
         do {
             let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned, onSending: { isSent = $0 })
             // It can be in the log already.
@@ -692,18 +698,26 @@ public final class ConversationModel: Identifiable {
 
     /// Not with every letter.
     private func keepDraft() {
-        keeping?.cancel()
-        keeping = Task { [draft, session, store = machine.store] in
+        typing?.cancel()
+        typing = Task {
             try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled { try? await store.save(draft: draft, for: session) }
+            if !Task.isCancelled { keep() }
         }
     }
 
-    /// At once, because leaving a conversation must not lose a message.
-    private func keepOutbox() {
-        guard isDraftLoaded else { return }
-        let data = outbox.isEmpty && taken.isEmpty ? nil : try? JSONEncoder().encode(Kept(outbox: outbox, taken: taken))
-        Task { [session, store = machine.store] in try? await store.save(outbox: data, for: session) }
+    /// The field, and what left it and is not in the conversation yet. All of it together, and once for all that changes together: a text goes
+    /// from one to the other, and wherever the app ends, it is in one of them. At once, because leaving a conversation must not lose a message.
+    private func keep() {
+        guard isDraftLoaded, !willWrite else { return }
+        willWrite = true
+        writing = Task { [before = writing] in
+            // One after the other, or an older one could be the last.
+            await before?.value
+            willWrite = false
+            typing?.cancel()
+            let data = outbox.isEmpty && taken.isEmpty ? nil : try? JSONEncoder().encode(Kept(outbox: outbox, taken: taken))
+            try? await machine.store.save(draft: draft, outbox: data, for: session)
+        }
     }
 
     /// Ends the turn that is on the screen, also when that is not the latest news. Only where no turn is known at all, it ends whichever runs.
