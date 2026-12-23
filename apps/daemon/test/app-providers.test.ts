@@ -528,6 +528,40 @@ test("a start that carries who gets the chat begins only while that is so, and w
   expect([refusal(answer), made(), s.store.writing.start(phone.deviceId as string, "four")]).toEqual([[409, "agreement_needed"], before, undefined]);
 });
 
+test("a repeated start whose first message never went in sends it only to whom the person saw", async () => {
+  const s = await setup();
+  const phone = await pair(s.door);
+  const begin = async (id: string, more: object) => {
+    const body = { backend: PC, mode: "interactive", prompt: { id, text: `say ${id}` }, ...more };
+    return await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+  };
+  const prompts = (id: string) => s.store.replayKinds(id, ["prompt"]).length;
+  const shown = { provider: await whoGets(phone, PC) };
+  // monadd is stopped once it had written down the session, and before the message.
+  const submit = spyOn(s.manager, "submit").mockImplementation(() => {
+    throw new Error("stopped");
+  });
+  const cut = [await begin("one", { shown }), await begin("two", {})];
+  submit.mockRestore();
+  expect(cut.map(({ status }) => status)).toEqual([500, 500]);
+  const [one, two] = ["one", "two"].map((id) => s.store.writing.start(phone.deviceId as string, id)?.sessionId as string) as [string, string];
+
+  s.configure("http://192.0.2.8:11434/v1");
+  const refused = await begin("one", { shown });
+  expect([refused.status, refused.json.error]).toEqual([409, { code: "agreement_needed", message: REFUSED }]);
+  // A body with what the phone shows by now is another start, which this id cannot be.
+  expect(refusal(await begin("one", { shown: { provider: await whoGets(phone, PC) } }))).toEqual([409, "prompt_id_reused"]);
+  expect([s.manager.get(one)?.status, prompts(one), s.turns.length]).toEqual(["idle", 0, 0]);
+  // One that says nothing of it goes where the file leads.
+  expect([(await begin("two", {})).json.id, prompts(two)]).toEqual([two, 1]);
+  // The refusal is not kept: as it was shown, the message goes in, and not while somebody has the session at another provider.
+  s.configure("http://192.0.2.7:11434/v1");
+  expect((await agree(phone, one, PAID, await whoGets(phone, PAID))).status).toBe(200);
+  expect([refusal(await begin("one", { shown })), prompts(one)]).toEqual([[409, "agreement_needed"], 0]);
+  expect((await put(phone, one, { backend: PC2 })).status).toBe(200);
+  expect([(await begin("one", { shown })).json.id, prompts(one)]).toEqual([one, 1]);
+});
+
 test("a message that waits goes to the provider that holds as it is sent, and a running turn stays where it began", async () => {
   const s = await setup();
   const phone = await pair(s.door);

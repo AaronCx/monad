@@ -520,7 +520,7 @@ the start's refusal (`start_failed`, the option's code, `session_closed` where s
 needs a new message id); the device once more; the folder, which must still be writable, and the session, which must
 still be open (`folder_changed`, `session_closed`, kept as the start's refusal); the first message. The answer is the
 session's summary. A repeat whose first message never went in (monadd stopped in between) sends it only where the
-phone may write now, and answers `folder_changed` otherwise. Until 2026-12-22 both said `not_writable`, "A phone can
+phone may write now, and answers `folder_changed` otherwise (and see `shown`, below). Until 2026-12-22 both said `not_writable`, "A phone can
 read this session but not write to it", to somebody who had asked for a new one.
 
 **What the person saw** (`shown`, capability `details-v1`). A person signs a start over what the phone showed, and that
@@ -545,7 +545,16 @@ that step. After it the session is there, and the rules of every session hold: t
 message goes in (`folder_changed`, then kept as the start's refusal, as above), and the mark of that step stays with the
 chat. But `providers.json` can get another address while the agent starts, and then the first message goes there, because
 the file is the owner's word; only the company itself in the place of a server of the owner's does not get it (record
-0017). A repeat of a start that made its session looks at none of this again.
+0017).
+
+A repeat of a start whose first message is in the log looks at none of this again, and gives the session. Where the message
+never went in, because monadd was stopped in between, nobody knows how long ago that was: so the repeat compares once more,
+who gets the chat by what the session runs on now, before it sends the message. `agreement_needed` and `folder_changed` are not
+kept then, and the session stays as it is, open and without a message.
+
+`shown` is a part of the body, so a repeat after a lost answer is the very body of the first try, only signed anew. With what
+the phone shows by then the same id is `prompt_id_reused`, and with a new id the message would run a second time, in a second
+session. After `agreement_needed` and `folder_changed` a new id is right: such a start did not send its message.
 
 **Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch `monad/<short
 name>-<six hex digits of the session id>`, the short name from the first line of the first message, at the folder's

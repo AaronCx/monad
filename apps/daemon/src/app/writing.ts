@@ -295,14 +295,16 @@ export class AppWriting {
         return no(code as AppErrorCode, reason as PermissionsRefusal | undefined);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
-      // went in is a new write, and needs the folder to be writable now.
+      // went in is a new write, however long after: it needs the folder to be writable, and what was shown to be so, now.
       const record = this.options.manager.get(row.sessionId);
-      if (
-        record !== undefined &&
-        this.options.store.writing.promptRow(row.sessionId, body.prompt.id) === undefined &&
-        !this.options.projects.writable(record).writable
-      ) {
-        return no(record.status === "closed" ? "session_closed" : "folder_changed");
+      if (record !== undefined && this.options.store.writing.promptRow(row.sessionId, body.prompt.id) === undefined) {
+        if (!this.options.projects.writable(record).writable) {
+          return no(record.status === "closed" ? "session_closed" : "folder_changed");
+        }
+        const changed = this.changedSince({ ...body, backend: record.backend }, this.placeOf(body)); // Where it goes now.
+        if (changed !== undefined) {
+          return no(changed);
+        }
       }
       try {
         this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, first: true, permissions });

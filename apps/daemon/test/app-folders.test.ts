@@ -741,6 +741,26 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     expect([(await again()).json.id, promptsOf(s.store, sessionId)]).toEqual([sessionId, 1]);
   });
 
+  test("a repeated start whose first message never went in needs its folder to be what was shown", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const more = { folder: { areaId, path: ["github", "app"] }, shown: { folder: { registered: false, repository: true } } };
+    // monadd is stopped once it had written down the session, and before the message.
+    const submit = spyOn(s.manager, "submit").mockImplementationOnce(() => {
+      throw new Error("stopped");
+    });
+    expect((await s.start(more, "cut")).status).toBe(500);
+    submit.mockRestore();
+    const sessionId = s.store.writing.start(s.phone.deviceId as string, "cut")?.sessionId as string;
+    const { id: projectId } = s.projects.add(s.app);
+    expect([(await s.summary(sessionId)).writable, refusal(await s.start(more, "cut")), promptsOf(s.store, sessionId)]).toEqual([true, [409, "folder_changed"], 0]);
+    s.projects.remove(projectId);
+    expect([(await s.start(more, "cut")).json.id, promptsOf(s.store, sessionId)]).toEqual([sessionId, 1]);
+    // Once it went in, the repeat gives the session, whatever the folder is by now.
+    s.projects.add(s.app);
+    expect((await s.start(more, "cut")).json.id).toBe(sessionId);
+  });
+
   test("a level that is asked for many times at once is read once, and anew the next time", async () => {
     const looks: string[] = [];
     const s = await setup({
