@@ -36,6 +36,25 @@ export const SAFE_GIT_ARGS: readonly string[] = SAFE_GIT_CONFIG.flatMap(([key, v
 ]);
 
 /**
+ * Keeps git from fetching an object that the repository misses. In a clone made
+ * with --filter git does that by itself, for a `git status` too, and with the
+ * program that the repository's own config names for the remote (decision record
+ * 0009). git knows the variable from 2.45 on.
+ *
+ * Not part of safeGitEnv: the review of a pull request in such a clone has to
+ * fetch to make its worktree.
+ */
+export const NO_LAZY_FETCH = { GIT_NO_LAZY_FETCH: "1" } as const;
+
+/**
+ * For monad's own git where nothing has to be fetched: an older git reaches no
+ * remote either, because no protocol is allowed. Not an empty value, which is
+ * none on Windows. And one that no alias can be called: git would run the
+ * repository's `alias.remote-none` for a remote of an allowed protocol "none".
+ */
+export const NO_REMOTE = { ...NO_LAZY_FETCH, GIT_ALLOW_PROTOCOL: "no_protocol" } as const;
+
+/**
  * Stands in for an external diff command, which has no off value: the diff git
  * itself makes. git passes the path, then the old file and the new file, each
  * followed by its blob id and mode.
@@ -110,20 +129,42 @@ function commandOff(key: string): GitSetting[] {
 }
 
 /**
- * commandOff for every key the config has where git is about to run.
- *
- * Rejects when git cannot say what is configured, because a command git runs
- * next might still run one of them. Nothing matching (exit code 1) and no git at
- * all are answers.
+ * How long git may take to say its version or to read its config. It takes
+ * milliseconds, but the PATH can lead to a network drive that is gone, and a
+ * repository that came as an archive can hold a pipe where git looks for a
+ * file: git then waits for good.
  */
-async function configuredCommandsOff(
+const ANSWER_TIMEOUT_MS = 10_000;
+
+/** What ends one git that only answers: its time, or `signal`. */
+interface GitWait {
+  timeout: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * What one `git config` prints in `cwd`, split at its NUL bytes.
+ *
+ * Rejects when git cannot say what is configured, or is ended before it has,
+ * because a command git runs next might still run one of them. Nothing matching
+ * (exit code 1) and no git at all are answers.
+ */
+async function readConfig(
   cwd: string,
   env: Record<string, string | undefined>,
-): Promise<GitSetting[]> {
-  const query = ["config", "--name-only", "-z", "--get-regexp", "^(hook|filter|diff|merge)\\."];
-  const options = { cwd, env: env as NodeJS.ProcessEnv, windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
-  const keys = await new Promise<string[]>((resolve, reject) => {
-    execFile("git", [...SAFE_GIT_ARGS, ...query], options, (error, stdout, stderr) => {
+  wait: GitWait,
+  ...query: string[]
+): Promise<string[]> {
+  const options = {
+    cwd,
+    env: env as NodeJS.ProcessEnv,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024,
+    ...wait,
+    killSignal: "SIGKILL",
+  } as const;
+  return await new Promise((resolve, reject) => {
+    execFile("git", [...SAFE_GIT_ARGS, "config", "-z", ...query], options, (error, stdout, stderr) => {
       if (error && error.code !== 1 && error.code !== "ENOENT") {
         reject(new Error(`git config failed: ${String(stderr).trim() || String(error)}`));
       } else {
@@ -131,8 +172,50 @@ async function configuredCommandsOff(
       }
     });
   });
+}
+
+/** commandOff for every key the config has where git is about to run. */
+async function configuredCommandsOff(
+  cwd: string,
+  env: Record<string, string | undefined>,
+  wait: GitWait,
+): Promise<GitSetting[]> {
+  const keys = await readConfig(cwd, env, wait, "--name-only", "--get-regexp", "^(hook|filter|diff|merge)\\.");
   // A Map, since two keys of one name turn off the same thing.
   return [...new Map(keys.flatMap(commandOff))];
+}
+
+/**
+ * The settings for a repository whose own config can be a stranger's, as in an
+ * unpacked archive. They hold in every other one that git looks into, too.
+ *
+ * - What git runs to sign and to check a signature is what the user configured,
+ *   or else git's own. A plain `git log` checks signatures where the repository
+ *   has log.showSignature or a format that asks for it.
+ * - No maintenance after a commit: it runs gc.recentObjectsHook.
+ */
+async function strangersConfigOff(
+  cwd: string,
+  env: Record<string, string | undefined>,
+  wait: GitWait,
+): Promise<GitSetting[]> {
+  const settings = new Map([
+    ["maintenance.auto", "false"],
+    ["gpg.program", "gpg"],
+    ["gpg.x509.program", "gpgsm"],
+    ["gpg.ssh.program", "ssh-keygen"],
+    ["gpg.ssh.defaultkeycommand", ""],
+  ]);
+  const found = await readConfig(cwd, env, wait, "--show-scope", "--get-regexp", "^gpg\\.");
+  // By turns where an entry is from, and the key with its value on the next line.
+  for (let index = 1; index < found.length; index += 2) {
+    const [, given = "", value] = /^([^\n]*)\n(.*)$/s.exec(found[index] as string) ?? [];
+    const key = given === "gpg.openpgp.program" ? "gpg.program" : given; // Two names of one setting.
+    if (value !== undefined && settings.has(key) && !["local", "worktree"].includes(found[index - 1] as string)) {
+      settings.set(key, value);
+    }
+  }
+  return [...settings];
 }
 
 /**
@@ -145,22 +228,33 @@ async function configuredCommandsOff(
  * name may hold one.
  *
  * `keepFilters` leaves filter drivers on, for a checkout that needs them (Git
- * LFS is one).
+ * LFS is one). `strangersConfig` says that the config of the repository itself
+ * can be a stranger's (strangersConfigOff); it needs git 2.26. `timeoutMs` is how
+ * long each git may take to read its config. Past it, and once `signal` is
+ * aborted, that git is killed and this rejects.
  *
  * It is what the config says now, read for `cwd`: a command the user configures
  * later, or one that an includeIf brings in for another branch or directory, is
- * not in it. Nor are the commands git runs only to sign or check a signature,
- * or to reach a remote (gpg.program, core.sshCommand, credential.helper).
+ * not in it, nor one of a repository below `cwd` or of a submodule. Nor are the
+ * commands git runs only to reach a remote (core.sshCommand, credential.helper),
+ * and without `strangersConfig` those to sign or check a signature.
  */
 export async function safeGitEnv(
   cwd: string,
   env: Record<string, string | undefined> = process.env,
-  { keepFilters = false }: { keepFilters?: boolean } = {},
+  {
+    keepFilters = false,
+    strangersConfig = false,
+    timeoutMs = ANSWER_TIMEOUT_MS,
+    signal,
+  }: { keepFilters?: boolean; strangersConfig?: boolean; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<Record<string, string>> {
-  const off = await configuredCommandsOff(cwd, env);
+  const wait = { timeout: timeoutMs, signal };
+  const off = await configuredCommandsOff(cwd, env, wait);
   const settings = [
     ...SAFE_GIT_CONFIG,
     ...(keepFilters ? off.filter(([key]) => !key.startsWith("filter.")) : off),
+    ...(strangersConfig ? await strangersConfigOff(cwd, env, wait) : []),
   ];
   const first = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10) || 0;
   const added: Record<string, string> = { GIT_CONFIG_COUNT: String(first + settings.length) };
@@ -190,9 +284,14 @@ export function parseGitVersion(output: string): string | undefined {
 
 /**
  * The version of the git that `env` finds first on its PATH ("2.39.5"), read
- * once per PATH value. Undefined when no git answers, or none says its version.
+ * once per PATH value. Undefined when no git answers within `timeoutMs`, or none
+ * says its version. One that gave no answer is asked anew the next time: the
+ * drive that it is on may be there again.
  */
-export function gitVersion(env: Record<string, string | undefined> = process.env): Promise<string | undefined> {
+export function gitVersion(
+  env: Record<string, string | undefined> = process.env,
+  timeoutMs = ANSWER_TIMEOUT_MS,
+): Promise<string | undefined> {
   if (versionSet) {
     return versionSet;
   }
@@ -200,8 +299,12 @@ export function gitVersion(env: Record<string, string | undefined> = process.env
   const path = JSON.stringify(Object.entries(env).filter(([name]) => name.toUpperCase() === "PATH"));
   let read = versionReads.get(path);
   if (!read) {
+    const options = { env: env as NodeJS.ProcessEnv, windowsHide: true, timeout: timeoutMs, killSignal: "SIGKILL" } as const;
     read = new Promise((resolve) => {
-      execFile("git", ["--version"], { env: env as NodeJS.ProcessEnv, windowsHide: true }, (error, stdout) => {
+      execFile("git", ["--version"], options, (error, stdout) => {
+        if (error) {
+          versionReads.delete(path);
+        }
         resolve(error ? undefined : parseGitVersion(String(stdout)));
       });
     });

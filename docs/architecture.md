@@ -150,10 +150,10 @@ and of the user's rules only those that deny or ask count there, which monad rea
 settings file and sends along; the user's hooks still run. It has no helper agents, and what else of the
 vendor's acts by itself asks there too, and is refused. Every session loads the
 user's settings only, never a project's, so neither a pull request nor a folder of the user's own can bring
-hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the user's
-own project along, and in a plain interactive session there (trusted, no pull request) that the computer
-started the vendor still reads the project's `CLAUDE.md` and rules, unless a link leads them out of the
-folder. A path with `@` in a message puts no
+hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the project
+along, in a trusted folder and in every session that a phone started. The vendor still reads the project's
+`CLAUDE.md` and rules in a trusted folder and in monadd's own copy of a registered one, unless a link leads
+them out of the folder. A review and a session of a pull request get neither. A path with `@` in a message puts no
 file before the model in any session. monadd runs one adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
@@ -187,9 +187,10 @@ behind (or older than the index generation in `PRAGMA user_version`) is caught u
 through the same code path.
 
 The phone's writing (decision record 0014, "Writing") keeps tables of its own in the same database, on the store's
-own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the folders monadd made
-for a session (`session_origins`), every message id a phone sent with the hash of its text (`app_prompts`, written
-in the transaction of the prompt's append or of the queue's insert), the queue (`prompt_queue`), the starts
+own handle (`packages/engine/src/writing-tables.ts`): the registered folders (`projects`), the areas below which a
+phone may pick a folder (`areas`), the folders that monadd made or a phone picked for a session (`session_origins`),
+every message id a phone sent with the hash of its text (`app_prompts`, written in the transaction of the prompt's
+append or of the queue's insert), the queue (`prompt_queue`), the starts
 (`app_starts`) and what a backend offers, in all and in each session (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
 `runner_pid` (the process that set the session running or waiting) of `sessions`. A monad that predates them reads
 past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
@@ -245,7 +246,8 @@ every request:
   /v1/review` (the review playbook, streamed as ndjson) and `POST /v1/sessions/<id>/mode`; and
   `POST /v1/shutdown`, which answers `202 {"shuttingDown":true}` and then runs the daemon's one
   graceful shutdown (cancel in-flight turns, which resolves held permission requests as
-  cancelled, stop every vendor process, including one still starting or being stopped, then
+  cancelled and gives a phone's message that no vendor has yet back to its queue, stop every
+  vendor process, including one still starting or being stopped, then
   close the server and the store, remove `monadd.json` and
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
@@ -262,7 +264,8 @@ every request:
   vendor agent and must not be monad's master one (decision record 0009). In an interactive session, and in a
   fix session that is not untrusted, a `run_checks` that would start a command of the repository is a question
   first, with the exact commands, and the mount starts only commands that a yes was for (decision record 0007).
-  In fix mode the policy itself says yes to commands on the session's frozen allowlist.
+  In fix mode the policy itself says yes to commands on the session's frozen allowlist. No session in a folder that a
+  phone picked is told of its mount (decision record 0014, "Folders of an area").
 
 A message that the vendor or its adapter would act on by itself, with no tool call and so no question
 (`/plugin`, `/config`, `/mcp`, `/loop` and more), is refused in `SessionManager`, where every message of every client
@@ -339,8 +342,8 @@ value that names an existing file as that one path, so theirs can contain a spac
 `MONAD_BACKEND_CMD` and `MONAD_DAEMON_BIN` cannot name such a path, and no command line can
 hold a path that contains a space. `MONAD_TAILSCALE_BIN` swaps the `tailscale` that `monad device
 expose` and `unexpose` run, the same way as `MONAD_GH_BIN` (tests point it at a fake). `MONAD_APP_TEST=1`
-is the app door's test mode (below), and `MONAD_IDLE_END_MS` shortens the 30 minutes after which an idle vendor
-process ends. `MONAD_SANDBOX` is a gate, not an override: `monad exec
+is the app door's test mode (below), `MONAD_IDLE_END_MS` shortens the 30 minutes after which an idle vendor
+process ends, and `MONAD_CHECKOUT_LIMIT_MS` the ten minutes that git has for the files of a session's own copy. `MONAD_SANDBOX` is a gate, not an override: `monad exec
 --policy sandbox` needs it set to `1`, and monadd refuses to start when it is set at all. With
 `HTTP_PROXY` set, `NO_PROXY` must name 127.0.0.1, or the CLI refuses to talk to monadd, and the host
 of a plain http model server on loopback, or a native session that uses it does not start.
@@ -373,10 +376,10 @@ Replay reads the status and its events in one SQLite snapshot.
 A phone reaches monadd only through a second listener, also on 127.0.0.1 (default port 7332,
 `monadd --app-port N`), which `tailscale serve` publishes over HTTPS inside the tailnet; the master
 listener is never published. The app listener runs only while a pairing is open, a minute longer when one ended without
-a device, and while a device is paired, and has twenty standard routes under `/app/v1` (the two requests of a pairing,
+a device, and while a device is paired, and has twenty-three standard routes under `/app/v1` (the two requests of a pairing,
 a nonce, the machine, the machine stream, remove itself, since milestone 3a the sessions, their marks, a session's log
-in pages or as a stream, and the search, since milestone 3b the registered folders, a start, a message, the queue,
-cancel and close, and since milestone 4 the open questions and the answer to one); nothing of the master listener
+in pages or as a stream, and the search, since milestone 3b the registered folders and those of an area, a start, a
+message, the queue, the model and effort, cancel and close, and since milestone 4 the open questions and the answer to one); nothing of the master listener
 exists on it, and everything else is 404 for a paired phone and 401 for everybody else. A request to switch protocols
 (Upgrade) or for a tunnel (CONNECT) is cut on both listeners.
 
@@ -417,18 +420,22 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   session that is not archived and whenever one changes, `session-gone`, since milestone 3b a `queue` whenever the
   queue of a session changes, and since milestone 4 a `question` for every one that waits and as each is asked, and
   `question-settled` with who did;
-- what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths),
-  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy or a plain chat; Claude or a native
-  backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the phone's
-  making, signed when the session is in fix mode at that moment), `GET` and
+- what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths, the areas and
+  the folders picked last), `POST /app/v1/folders` (capability `folders-v1`: the names on one level of an area),
+  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude
+  or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
+  phone's making, signed when the session is in fix mode at that moment, or in a picked folder that is no repository), `GET` and
   `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for
   that turn and no other) and `/close`. `GET` and `PUT /app/v1/sessions/<id>/options` (capability `options-v1`) say and
   change the model and effort of the next message (`model`, `effort` or both; ten a minute for one device), never the
   harness or the provider. With the `queue-signatures-v1` capability, only the queue GET accepts
   `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
   carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
-  at the time of each write, in a registered folder, a copy monadd made of one, or a chat's folder
-  (`packages/engine/src/projects.ts`). A cancel too, and ten a minute for one device;
+  at the time of each write, and once more when a vendor was started for its message, in a registered folder, a copy
+  monadd made of one, a chat's folder, or the folder that a phone picked for this session
+  (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not
+  trusted, asks before every command and change, and has no copy, no fix mode, no project's instructions and no checks
+  tool (decision record 0014, "Folders of an area"). A cancel too, and ten a minute for one device;
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a
@@ -454,16 +461,18 @@ record 0014 has the rules, "Reading".
 The master listener, behind the daemon token: `POST /v1/app/pairing`, `GET` and `DELETE /v1/app/pairing/<id>`,
 `POST /v1/app/pairing/<id>/confirm` (`{"digits":"123456"}`; when they fit, the answer has the four digits that the person
 types on the phone), `GET /v1/app/devices`, `DELETE /v1/app/devices/<id>`, and since milestone 3b `GET` and
-`POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), which only the computer calls.
+`POST /v1/projects` and `DELETE /v1/projects/<id>` (`apps/daemon/src/project-control.ts`), for the registered folders and
+the areas, which only the computer calls.
 The schemas of both are in `packages/protocol/src/app.ts`, `app-sessions.ts`, `app-writing.ts` and `app-questions.ts`, the
 bytes of the proof and of the seal in `app-proof.ts`, with test vectors for the phone in `app-vectors.json`. Record 0014
 has the rules, "Proof on both sides".
 
 The engine under the writing (decision record 0014, "Writing"): `SessionManager.submit` starts a turn or queues a
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
-step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (in fix
-mode, a signed act). A waiting message is judged again as it starts: never unsigned in fix mode, never where the
-phone may no longer write (the daemon's gate holds the queue), never from a revoked device (taken back). The
+step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (where
+messages are signed, a signed act). A waiting message is judged again as it starts: never unsigned where messages are
+signed (fix mode, and a picked folder that is no repository), never where the phone may no longer write (the daemon's
+gate holds the queue), never from a revoked device (taken back). The
 model and effort a session keeps are set on its vendor after every start and wake, and again before every prompt
 where the vendor or a person changed them, through ACP's `session/set_config_option`, and a value it does not offer stops
 the start. `SessionManager.setOptions` changes them for the next prompt, a waiting message's included, with one
@@ -499,9 +508,9 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   phone shows for this computer, in `app.json`.
 - `monad device list` and `monad device revoke <name or id>`; a name two phones share is asked about,
   or refused without a terminal.
-- `monad project add <folder> [--name <text>]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
-  folders a paired phone may start sessions in and write to, by their real path; a `..` is left for monadd to
-  refuse.
+- `monad project add <folder> [--name <text>] [--area]`, `list` and `remove <name or id>` (`apps/cli/src/project.ts`): the
+  folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
+  their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.
 
 ## The native loop in monadd
 

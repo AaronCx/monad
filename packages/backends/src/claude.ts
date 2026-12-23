@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, posix, win32 } from "node:path";
+import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { isPathInside, monadStateDir, readSmallFile, requireUntrustedGit, safeGitEnv, unlessAborted } from "@aaroncx/engine";
+import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness } from "./harness.ts";
@@ -125,6 +125,8 @@ export interface ClaudeBackendOptions {
   checksMcp?: (sessionId: string) => { port: number; mountToken: string } | undefined;
   /** Whether a phone started the session (VendorSessionTraits.fromPhone). Without it none is taken for one. */
   startedByPhone?: (sessionId: string) => boolean;
+  /** VendorSessionTraits.copiedFrom of a session. Without it none is taken for a copy. */
+  copiedFrom?: (sessionId: string) => string | undefined;
 }
 
 /**
@@ -152,23 +154,27 @@ export function checksMcpServerEntry(input: {
 
 /** The session fields that decide what a vendor session may load. */
 export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust" | "pr"> {
-  /** Started from a phone, where nobody sees what the project's own configuration starts. */
+  /** Started from a phone: no server of the user's starts with it, and what the project forbids counts at any trust. */
   fromPhone: boolean;
+  /**
+   * The registered folder that the session's own folder is monadd's copy of. The copy is untrusted for all that runs,
+   * but the text in it is the person's own project (decision record 0014).
+   */
+  copiedFrom?: string;
   /** Where the project's instructions are not in its folder (instructionsLedOut). They are left out then. */
   ledOut?: string;
 }
 
 /**
  * Whether the vendor may give the model the instructions of the session's own
- * folder (`CLAUDE.md`, `.claude/CLAUDE.md` and `.claude/rules`), and start the
- * user's own MCP servers.
+ * folder (`CLAUDE.md`, `.claude/CLAUDE.md` and `.claude/rules`).
  *
- * Only in a plain interactive session in the user's own directory, started on
- * the computer: mode interactive, trust "trusted", no pull request, not from a
- * phone. Not in a review or fix session whatever its trust level, in a session
- * that carries a pull request in any mode, in one whose trust is not "trusted"
- * (a record written before the trust field reads back untrusted), nor in one
- * that a phone started.
+ * Where the folder is the person's own: trust "trusted", or monadd's copy of a
+ * registered folder. In a fix session too, and from a phone. Not in a review,
+ * not in a session that carries a pull request, and not in any other session
+ * whose trust is not "trusted" (a record written before the trust field reads
+ * back untrusted): the vendor hands the text over as instructions that the
+ * model must follow, and there somebody else may have written it.
  *
  * Decision record 0009: content in a directory monad does not own the trust
  * of may be read and shown to a model but may never decide what runs. So this
@@ -176,6 +182,20 @@ export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust
  * its folder (vendorSessionMeta).
  */
 export function vendorMayLoadProjectInstructions(session: VendorSessionTraits): boolean {
+  return (
+    session.mode !== "review" &&
+    session.pr === undefined &&
+    (session.trust === "trusted" || session.copiedFrom !== undefined)
+  );
+}
+
+/**
+ * Whether the vendor may start the user's own MCP servers: only in a plain
+ * interactive session in the user's own directory, started on the computer. A
+ * server is a program or a connection that starts with no question, and at a
+ * phone nobody asked for it.
+ */
+export function vendorMayStartUserServers(session: VendorSessionTraits): boolean {
   return (
     session.mode === "interactive" &&
     session.trust === "trusted" &&
@@ -281,7 +301,7 @@ export interface RefusingRules {
 const NO_RULES: RefusingRules = { deny: [], ask: [] };
 
 /** The deny and ask rules in the settings file at `path`, or none where there is no file. */
-function rulesIn(path: string, starts: string): RefusingRules {
+function rulesIn(path: string, starts: "review" | "session"): RefusingRules {
   if (!existsSync(path)) {
     return NO_RULES;
   }
@@ -297,9 +317,13 @@ function rulesIn(path: string, starts: string): RefusingRules {
     return { deny: rulesOf(permissions?.deny), ask: rulesOf(permissions?.ask) };
   } catch {
     // No more than the file's name, since the file can hold secrets.
-    throw new Error(`monad cannot read the permission rules in ${path}, and starts no ${starts} without the ones that deny. Fix the file and try again.`);
+    const message = `monad cannot read the permission rules in ${path}, and starts no ${starts} without the ones that deny. Fix the file and try again.`;
+    throw starts === "review" ? new Error(message) : new ProjectRulesError(message);
   }
 }
+
+/** A rule about files: its tool, with the "!" of an exception, and its path. */
+const FILE_RULE = /^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)(.+)\)$/s;
 
 /**
  * The deny and ask rules of the user's own settings of the vendor, in the
@@ -310,22 +334,56 @@ function rulesIn(path: string, starts: string): RefusingRules {
 function userRules(env: Record<string, string | undefined>): RefusingRules {
   const home = envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir();
   const { deny, ask } = rulesIn(join(home, ".claude", "settings.json"), "review");
-  const fromHome = (rule: string) => rule.replace(/^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)\/(?!\/)/, "$1~/.claude/");
+  const fromHome = (rule: string) => rule.replace(FILE_RULE, (all, tool, path) => (/^\/(?!\/)/.test(path) ? `${tool}~/.claude${path})` : all));
   return { deny: deny.map(fromHome), ask: ask.map(fromHome) };
 }
 
-/** The deny and ask rules of the project's two settings files, in the session's folder. */
-function projectRules(cwd: string): RefusingRules {
-  const files = ["settings.json", "settings.local.json"].map((name) => rulesIn(join(cwd, ".claude", name), "session"));
-  return { deny: files.flatMap(({ deny }) => deny), ask: files.flatMap(({ ask }) => ask) };
+/**
+ * A rule of a registered folder, for its copy: as it is, which the vendor takes
+ * from the copy, and where its path is a relative one once more as it is meant
+ * in the folder itself. The vendor asks before it reads there, but the policy
+ * of a fix session says yes to every read, and what is not committed, a `.env`
+ * say, is there only.
+ */
+function inBoth(folder: string, rule: string): string[] {
+  const [, tool, path = ""] = FILE_RULE.exec(rule) ?? [];
+  const inside = path.replace(/^\.?\//, "");
+  if (inside === "" || /^(\/\/|~)/.test(path)) {
+    return [rule];
+  }
+  // As in a .gitignore: a path with no slash before its end is a name at any depth.
+  const at = path.startsWith("/") || /\/./.test(inside) ? inside : `**/${inside}`;
+  // The vendor writes C:\Users as /c/Users. A sign of a pattern in the folder's name cannot be escaped for it: "?" is any.
+  const root = folder.replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replaceAll(sep, "/").replace(/[*?[\]\\]/g, "?");
+  return [rule, `${tool}/${root}/${at})`];
+}
+
+/**
+ * The deny and ask rules of the project's two settings files, in the session's
+ * folder. For a copy also those of the registered folder: git carries neither
+ * file into it where they are not committed.
+ */
+function projectRules(cwd: string, copiedFrom?: string): RefusingRules {
+  const rulesOf = (folder: string) => {
+    const files = ["settings.json", "settings.local.json"].map((name) => rulesIn(join(folder, ".claude", name), "session"));
+    return { deny: files.flatMap(({ deny }) => deny), ask: files.flatMap(({ ask }) => ask) };
+  };
+  const own = rulesOf(cwd);
+  if (copiedFrom === undefined) {
+    return own;
+  }
+  const { deny, ask } = rulesOf(copiedFrom);
+  const both = (rule: string) => inBoth(copiedFrom, rule);
+  return { deny: [...own.deny, ...deny.flatMap(both)], ask: [...own.ask, ...ask.flatMap(both)] };
 }
 
 /**
  * The rules that the options of a session take away with something else, and
  * that vendorSessionMeta puts back: the user's in a review, and the project's
- * in a session in the user's own folder. Not a pull request's, which could keep
- * a file from its reviewer. A file that cannot be read stops the session:
- * without its rules the vendor would do what they forbid.
+ * in a trusted session and in every one that a phone started, since they only
+ * refuse. Not a pull request's, which could keep a file from its reviewer. A
+ * file that cannot be read stops the session: without its rules the vendor
+ * would do what they forbid.
  */
 export function refusingRules(
   session: VendorSessionTraits,
@@ -335,7 +393,8 @@ export function refusingRules(
   if (session.mode === "review") {
     return userRules(env);
   }
-  return session.trust === "trusted" && session.pr === undefined ? projectRules(cwd) : NO_RULES;
+  const count = session.pr === undefined && (session.trust === "trusted" || session.fromPhone);
+  return count ? projectRules(cwd, session.copiedFrom) : NO_RULES;
 }
 
 /**
@@ -377,11 +436,11 @@ export function refusingRules(
  *   gives the model although it loads nothing else of the project's. The cost:
  *   not `CLAUDE.local.md`, a rule with `paths`, nor the `CLAUDE.md` of a folder
  *   below or above. Not where a link leads them out of the folder
- *   (instructionsLedOut). Elsewhere
- *   `strictMcpConfig: true` stops every MCP server monad did not pass in
- *   mcpServers, the user's own included. monad-checks arrives through
- *   mcpServers and keeps working (its permission requests still name source
- *   "dynamic").
+ *   (instructionsLedOut).
+ * - Except where vendorMayStartUserServers, `strictMcpConfig: true` stops every
+ *   MCP server monad did not pass in mcpServers, the user's own included.
+ *   monad-checks arrives through mcpServers and keeps working (its permission
+ *   requests still name source "dynamic").
  * - CLAUDE_CODE_DISABLE_FILE_MENTIONS, because an `@` with a path in a message
  *   puts that file or folder, wherever it is, before the model with no
  *   question, and the message can hold a stranger's words, such as those of a
@@ -463,9 +522,10 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
     settings.disableAllHooks = true;
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
-  if (!vendorMayLoadProjectInstructions(session)) {
+  if (!vendorMayStartUserServers(session)) {
     options.strictMcpConfig = true;
-  } else if (session.ledOut === undefined) {
+  }
+  if (vendorMayLoadProjectInstructions(session) && session.ledOut === undefined) {
     options.additionalDirectories = ["."];
     env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD = "1";
   }
@@ -745,23 +805,43 @@ export function defaultChildEnv(
  * trust level but "trusted" counts as untrusted. Trust never changes during
  * a session, so what a child started with stays right for as long as it runs.
  *
- * It asks git three times, and git can hang, on a dead network drive say. The
- * start's `signal` ends the wait and not that git: it only reads, and what it
- * says of its version is for every session.
+ * `strangersConfig`, for an untrusted session without a pull request: the
+ * repository's own config can be a stranger's. So git fetches no missing object
+ * by itself, with a program that it names, and none of its programs signs or
+ * checks a signature. Every fetch, pull and push that somebody asks for still
+ * works, and runs what it names for the remote. A session of a pull request can
+ * need the objects, and the clone is the user's own there.
+ *
+ * It asks git up to four times, and git can hang, on a dead network drive or on
+ * a pipe in the repository say. Each has ten seconds. The start's `signal` ends
+ * the wait at once, and the git that reads the config with it, so that none
+ * outlives monadd. The one that says its version goes on until it has, or its
+ * time is up: that is for every session. No settings come of a git that was
+ * ended, so no session starts without them.
  */
 export async function vendorGitEnv(
   trust: TrustLevel,
   cwd: string,
   env: Record<string, string | undefined>,
+  strangersConfig = false,
   signal?: AbortSignal,
 ): Promise<Record<string, string>> {
   if (trust === "trusted") {
     return {};
   }
-  return await unlessAborted(() => readGitEnv(cwd, env), signal);
+  signal?.throwIfAborted();
+  const aborted = new Promise<never>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  return await Promise.race([readGitEnv(cwd, env, strangersConfig, signal), aborted]);
 }
 
-async function readGitEnv(cwd: string, env: Record<string, string | undefined>): Promise<Record<string, string>> {
+async function readGitEnv(
+  cwd: string,
+  env: Record<string, string | undefined>,
+  strangersConfig: boolean,
+  signal: AbortSignal | undefined,
+): Promise<Record<string, string>> {
   const paths = [envValue(env, "PATH"), process.env.PATH].filter(Boolean);
   const gitEnv = { ...env, PATH: paths.join(delimiter) };
   // On a git that ignores them, the session does not start: the git this PATH
@@ -770,7 +850,7 @@ async function readGitEnv(cwd: string, env: Record<string, string | undefined>):
   // restored after a restart gets its first edit.
   await requireUntrustedGit(gitEnv);
   await requireUntrustedGit();
-  return await safeGitEnv(cwd, gitEnv);
+  return { ...(await safeGitEnv(cwd, gitEnv, { strangersConfig, signal })), ...(strangersConfig ? NO_LAZY_FETCH : {}) };
 }
 
 function errorMessage(error: unknown): string {
@@ -816,7 +896,12 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const command = options.command ?? resolveBackendCommand(process.env, options.nodeDir);
     // Read off the record this start was handed, the same one the fresh and
     // restore paths below open with, so both carry identical options.
-    const traits = { ...record, fromPhone: options.startedByPhone?.(record.id) ?? false, ledOut: instructionsLedOut(record.cwd) };
+    const traits: VendorSessionTraits = {
+      ...record,
+      fromPhone: options.startedByPhone?.(record.id) ?? false,
+      copiedFrom: options.copiedFrom?.(record.id),
+      ledOut: instructionsLedOut(record.cwd),
+    };
     if (traits.ledOut !== undefined && vendorMayLoadProjectInstructions(traits)) {
       hooks.onError({
         message: `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): ${traits.ledOut} is a link that leads out of the folder, or nowhere`,
@@ -829,7 +914,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       harness: CLAUDE_HARNESS,
       command,
       cwd: record.cwd,
-      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, signal)) },
+      env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)) },
       monadSessionId: record.id,
       hooks,
       stderr: options.stderr,

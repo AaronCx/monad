@@ -487,7 +487,7 @@ describe("cancel", () => {
     await Promise.all([backend?.close(), backend?.close()]);
     expect(run.stats.at(-1)?.stop).toBe("cancelled"); // Settled before close returned.
     expect((await turn).stopReason).toBe("cancelled");
-    expect(backend?.prompt()).rejects.toThrow("backend closed");
+    expect(backend?.prompt({ sessionId: run.id, prompt: [] }, () => {})).rejects.toThrow("backend closed");
   });
 });
 

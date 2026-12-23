@@ -57,7 +57,7 @@ export {
   commitsBetween,
   detectDefaultBranch,
 } from "./git/diff";
-export { requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "./git/run";
+export { NO_LAZY_FETCH, NO_REMOTE, requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "./git/run";
 
 export { readSmallFile } from "./manifest";
 

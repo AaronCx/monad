@@ -129,7 +129,7 @@ public final class NewSessionModel {
             return machine.item(summary)
         case .failure(let failure):
             let isRecorded = if case .refused(_, let code, _) = failure {
-                ["start_failed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
+                ["start_failed", "project_rules_unreadable", "folder_changed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
             } else { false }
             let isUnsure = failure.mayHaveRun && isSent && !isRecorded
             if isRecorded {

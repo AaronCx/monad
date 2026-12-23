@@ -11,6 +11,7 @@ import {
   EmptyBodySchema,
   type EventsQuery,
   EventsQuerySchema,
+  FolderRefSchema,
   LOG_STREAMS_PER_DEVICE,
   MACHINE_STREAMS_PER_DEVICE,
   MIXED_APP_CAPABILITY,
@@ -45,7 +46,8 @@ import { type AppWriting, no, type Outcome } from "./writing.ts";
  * - "device+signature": that, and a signature by the approval key: a start (milestone 3b), and later answers
  *   (decision record 0014, D4).
  * - "device+signature-in-fix": a device, and a signature by the approval key when the route's
- *   `signatureWhen` says so for the request: a message to a session that is in fix mode at that moment (D4).
+ *   `signatureWhen` says so for the request: a message to a session that is in fix mode at that moment, or in a picked
+ *   folder that is no repository (D4).
  *   Without the signature's headers it is refused with its own code, "signature_required", so the phone can
  *   sign and send it again.
  * - "device+signature-on-question": a device, and a signature by the approval key whose number came with the
@@ -436,6 +438,18 @@ export const APP_ROUTES: readonly AppRoute[] = [
     },
   },
   {
+    // A POST like the search: the names of a person's folders belong in a seal.
+    method: "POST",
+    path: "/app/v1/folders",
+    auth: "device",
+    async handle(ctx) {
+      const body = parseBody(ctx, FolderRefSchema);
+      if (body) {
+        answer(ctx, await ctx.services.writing.folders(body));
+      }
+    },
+  },
+  {
     method: "POST",
     path: "/app/v1/sessions",
     auth: "device+signature",
@@ -453,7 +467,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/sessions/:id/prompt",
     params: { id: "session-id" },
     auth: "device+signature-in-fix",
-    signatureWhen: (params, services) => params.id !== undefined && services.sessions.modeOf(params.id) === "fix",
+    signatureWhen: (params, services) => params.id !== undefined && services.sessions.signsMessages(params.id),
     bodyLimitBytes: WRITE_BODY_LIMIT_BYTES,
     handle(ctx) {
       const body = parseBody(ctx, NewPromptSchema);

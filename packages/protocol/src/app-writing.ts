@@ -2,10 +2,10 @@ import { z } from "zod";
 import { SessionIdSchema } from "./session.ts";
 
 /**
- * What a paired phone writes (decision record 0014, milestone 3b): the registered folders it may start in, a new
+ * What a paired phone writes (decision record 0014, milestone 3b): the folders it may start in, a new
  * session, a message, the queue of messages that wait for a turn to end, a cancel and a close. Names are those of
  * the phone's own code (ios/MonadKit, API/Shapes.swift and API/MachineClient.swift). The master listener's routes
- * for the folders are at the end: only the computer registers one.
+ * for the folders are at the end: only the computer registers one, or names an area to pick them in.
  */
 
 // ---------------------------------------------------------------- limits
@@ -21,6 +21,9 @@ export const QUEUE_MAX = 20;
 export const WRITE_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 /** Changes of a model or an effort by one device within a minute (PUT /app/v1/sessions/:id/options); one more is refused. */
 export const OPTION_CHANGES_PER_MINUTE = 10;
+/** The folders of one level of an area that a phone gets, and the picked ones that it gets with its projects. */
+export const FOLDER_LEVEL_MAX = 5000;
+export const RECENT_FOLDERS_MAX = 10;
 
 /** The machine stream's event when the queue of a session changed (QueueNewsSchema). */
 export const MACHINE_STREAM_QUEUE = "queue";
@@ -43,6 +46,16 @@ export const PROMPT_DEVICE_META_KEY = "monad.sh/device";
 
 // ---------------------------------------------------------------- bodies
 
+/**
+ * A folder of an area (`monad project add <folder> --area`), as a phone names it: the area's id and the names on the way
+ * to it, never a path. Without a name it is the area itself.
+ */
+export const FolderRefSchema = z.strictObject({
+  areaId: ProjectIdSchema,
+  path: z.array(z.string().min(1).max(255)).max(32),
+});
+export type FolderRef = z.infer<typeof FolderRefSchema>;
+
 const PromptTextSchema = z
   .string()
   .min(1)
@@ -60,17 +73,23 @@ const EffortSchema = z.string().min(1).max(100);
 /**
  * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
  * phone omits model and effort when it has none. mode is read as a string here: "review" and any mode the
- * handler does not take get a refusal of their own (mode_refused), so the phone can say why.
+ * handler does not take get a refusal of their own (mode_refused), so the phone can say why. `folder` is one of an area,
+ * in place of a projectId, and never the area itself.
  */
-export const NewSessionSchema = z.strictObject({
-  projectId: z.string().max(64).nullable().optional(),
-  backend: z.string().min(1).max(300),
-  model: ModelIdSchema.nullable().optional(),
-  effort: EffortSchema.nullable().optional(),
-  mode: z.string().max(32),
-  ownCopy: z.boolean().optional(),
-  prompt: NewPromptSchema,
-});
+export const NewSessionSchema = z
+  .strictObject({
+    projectId: z.string().max(64).nullable().optional(),
+    folder: FolderRefSchema.nullable().optional(),
+    backend: z.string().min(1).max(300),
+    model: ModelIdSchema.nullable().optional(),
+    effort: EffortSchema.nullable().optional(),
+    mode: z.string().max(32),
+    ownCopy: z.boolean().optional(),
+    prompt: NewPromptSchema,
+  })
+  .refine(({ projectId, folder }) => !folder || (typeof projectId !== "string" && folder.path.length > 0), {
+    error: "name a project or a folder in an area",
+  });
 export type NewSession = z.infer<typeof NewSessionSchema>;
 
 /**
@@ -151,11 +170,32 @@ export const ProjectSchema = z.strictObject({
   hasChanges: z.boolean().nullable(),
   /** The newest activity of a session in it or in a copy of it; null for none. */
   lastSessionAt: z.string().nullable(),
+  /** folders-v1: its place in an area; null outside every area. */
+  folder: FolderRefSchema.nullable(),
 });
 export type Project = z.infer<typeof ProjectSchema>;
 
-export const ProjectListSchema = z.strictObject({ projects: z.array(ProjectSchema) });
+/** A folder that a phone picked and can still pick. RecentFolder in the phone's code. */
+export const RecentFolderSchema = FolderRefSchema.extend({ repository: z.boolean(), lastSessionAt: z.string() });
+export type RecentFolder = z.infer<typeof RecentFolderSchema>;
+
+export const ProjectListSchema = z.strictObject({
+  projects: z.array(ProjectSchema),
+  /** folders-v1: the areas that the computer named; `[]` until it names one. */
+  areas: z.array(z.strictObject({ id: z.string(), name: z.string() })),
+  /** folders-v1: at most RECENT_FOLDERS_MAX, newest first, without the registered ones. */
+  recent: z.array(RecentFolderSchema),
+});
 export type ProjectList = z.infer<typeof ProjectListSchema>;
+
+/** POST /app/v1/folders: one level of an area, repositories first. FolderLevel in the phone's code. */
+export const FolderLevelSchema = z.strictObject({
+  /** `projectId` where the folder is a registered one. A name goes back as it came. */
+  folders: z.array(z.strictObject({ name: z.string(), repository: z.boolean(), projectId: z.string().nullable() })),
+  /** There are more than FOLDER_LEVEL_MAX. */
+  more: z.boolean(),
+});
+export type FolderLevel = z.infer<typeof FolderLevelSchema>;
 
 /** A model a backend offers, with its efforts where they are known: an empty list is none. ModelChoice in the phone's code. */
 export const ModelChoiceSchema = z.strictObject({
@@ -213,22 +253,29 @@ export type MachineBackend = z.infer<typeof MachineBackendSchema>;
 
 // ---------------------------------------------------------------- the master listener's /v1/projects
 
-/** POST /v1/projects: an absolute path, which monadd takes by its real path. */
+/** POST /v1/projects: an absolute path, which monadd takes by its real path. With `area` it names an area. */
 export const AddProjectRequestSchema = z.strictObject({
   path: z.string().min(1).max(4096),
   name: z.string().trim().min(1).max(80).optional(),
+  area: z.literal(true).optional(),
 });
 export type AddProjectRequest = z.infer<typeof AddProjectRequestSchema>;
 
-/** A registered folder as the computer sees it: with its path. */
+/** A registered folder, or an area, as the computer sees it: with its path. */
 export const ProjectRecordSchema = z.object({
   id: z.string(),
   name: z.string(),
   path: z.string(),
   addedAt: z.string(),
+  /** Whether it still is what it was, in every answer of monadd's. */
+  usable: z.boolean().optional(),
 });
 export type ProjectRecord = z.infer<typeof ProjectRecordSchema>;
 
 export const AddProjectResponseSchema = z.object({ project: ProjectRecordSchema });
-export const ListProjectsResponseSchema = z.object({ projects: z.array(ProjectRecordSchema) });
+/** The areas are apart, so that an older command line takes none for a registered folder. An older monadd sends no `areas`. */
+export const ListProjectsResponseSchema = z.object({
+  projects: z.array(ProjectRecordSchema),
+  areas: z.array(ProjectRecordSchema).optional(),
+});
 export const RemoveProjectResponseSchema = z.object({ removed: z.literal(true), project: ProjectRecordSchema });

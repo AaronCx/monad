@@ -120,7 +120,7 @@ test.skipIf(VENDOR === undefined)(
         await backend.newSession();
         offered.push(backend.offer()?.models.map(({ id }) => id) ?? []);
         await backend.setSessionMode("interactive");
-        await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: "Say ok." }] });
+        await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: "Say ok." }] }, () => {});
       } finally {
         await backend.close();
       }
@@ -151,7 +151,7 @@ test.skipIf(VENDOR === undefined)(
         { model: "opus" },
       ]) {
         backend.useOptions({ backend: "claude-acp", ...options });
-        await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: "Say ok." }] });
+        await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: "Say ok." }] }, () => {});
       }
       const [first, second, third] = api.asked;
       expect(api.asked).toHaveLength(3);

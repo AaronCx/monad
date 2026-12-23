@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
@@ -35,7 +36,7 @@ function gate() {
 }
 
 /** A manager whose vendor asks to write a file in each turn, and says what it did. */
-function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdownStartWaitMs?: number; gitWaitMs?: number } = {}) {
+function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdownStartWaitMs?: number } = {}) {
   const store = new SessionStore({ dbPath: join(dir, "monad.db"), index: false });
   closers.push(() => store.close());
   const vendor = {
@@ -74,7 +75,8 @@ function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdown
         return ended;
       },
       needsReopenFor: () => vendor.reopens,
-      prompt: async ({ sessionId }): Promise<PromptResponse> => {
+      prompt: async ({ sessionId }, beforeSend): Promise<PromptResponse> => {
+        beforeSend();
         seen.messages += 1;
         if (closed) {
           throw new Error("ACP connection closed");
@@ -103,7 +105,6 @@ function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdown
     store,
     idleEndMs: options.idleEndMs ?? 0,
     ...(options.shutdownStartWaitMs === undefined ? {} : { shutdownStartWaitMs: options.shutdownStartWaitMs }),
-    ...(options.gitWaitMs === undefined ? {} : { gitWaitMs: options.gitWaitMs }),
     ...(options.pid === undefined ? {} : { pid: options.pid, processAlive: () => true }),
     createBackend: (_record, hooks, signal) => {
       const backend = start(hooks, signal);
@@ -278,7 +279,7 @@ describe("a session that is closed while its vendor", () => {
       const closing = manager.close(id);
       go();
       await closing;
-      expect(await switched).toBe("the session was closed before its vendor process had started");
+      expect(await switched).toBe("the session was closed before the switch of its mode had ended");
       expect(seen).toMatchObject({ starts: what === "closing" ? 1 : 2, running: 0 });
       expect([kinds(monad, id), store.get(id)?.status, store.get(id)?.mode]).toEqual([["session_created", "closed"], "closed", "interactive"]);
     }
@@ -469,6 +470,49 @@ describe("a session that is opened again after its close gave up on a start", ()
     }
   }
 
+  // The gate is asked again once a vendor has started for a phone's message, because its folder can be another one by then.
+  test("judges no message of the closed one, and holds nothing for it, when its vendor comes", async () => {
+    const { monad, id, end } = await hangs(message);
+    const { manager } = monad;
+    const judged: string[] = [];
+    manager.gateQueue((_record, { promptId }) => {
+      judged.push(promptId);
+      return "hold";
+    });
+    await manager.close(id);
+    await openAgain(monad, id);
+    manager.submit(id, { promptId: "p2", text: "then this", signed: true });
+    const asks = [now(monad, id), manager.queue(id)];
+    await end("comes");
+    expect([judged, now(monad, id), manager.queue(id)]).toEqual([[], ...asks]);
+  });
+
+  test("gets no message back that a phone could not write to the closed one any more", async () => {
+    const dir = newDir();
+    const monad = open(dir);
+    const { manager, seen, vendor } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted" });
+    const { passed, open: exit } = gate();
+    manager.gateQueue(() => {
+      vendor.closing = passed; // The vendor that started for the message goes again, and takes its time.
+      return "hold";
+    });
+    vendor.die();
+    manager.submit(id, { promptId: "p1", text: "write it", signed: true });
+    await until(() => seen.closes === 2, "the end of that vendor");
+    let over = false;
+    const closing = manager.close(id).then(() => {
+      over = true;
+    });
+    await Bun.sleep(20);
+    expect([over, seen.running]).toEqual([false, 1]);
+    exit();
+    await closing;
+    expect(kinds(monad, id)).toEqual(["session_created", "prompt", "error", "closed"]);
+    await openAgain(monad, id);
+    expect([seen.messages, manager.queue(id), kinds(monad, id).slice(4)]).toEqual([1, { held: false, prompts: [] }, ["prompt", "permission_requested"]]);
+  });
+
   test.each(["in place", "with its vendor opened again"])("takes no mode that the closed one was asked for, %s", async (how) => {
     const { monad, id, end } = await hangs(message);
     const { manager, vendor, seen, store } = monad;
@@ -562,7 +606,7 @@ describe("a session that is opened again after its close gave up on a start", ()
 
 /** A trusted session with a base takes the commands of a fix from the package.json there, which git gives. */
 describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs", () => {
-  async function slowGit() {
+  async function slowGit(hanging: "config" | "show" = "config") {
     const dir = newDir();
     const git = (...args: string[]) => {
       const { stdout, exitCode } = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir });
@@ -578,25 +622,37 @@ describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs",
     mkdirSync(bin);
     const real = Bun.which("git");
     // It ends with its folder, so none of it outlives the test.
-    writeFileSync(join(bin, "git"), `#!/bin/sh\ntouch "${dir}/asked"\nwhile [ -e "${dir}/asked" ] && [ ! -e "${dir}/go" ]; do sleep 0.02; done\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ncase " $* " in *" ${hanging} "*)\n  echo $$ > "${dir}/asked"\n  while [ -e "${dir}/asked" ] && [ ! -e "${dir}/go" ]; do sleep 0.02; done;;\nesac\nexec "${real}" "$@"\n`, { mode: 0o755 });
     const path = process.env.PATH;
     process.env.PATH = `${bin}:${path}`;
     closers.push(() => {
       process.env.PATH = path;
       writeFileSync(join(dir, "go"), "");
     });
-    return { dir, base, asked: () => existsSync(join(dir, "asked")), go: () => writeFileSync(join(dir, "go"), "") };
+    const pid = () => (existsSync(join(dir, "asked")) ? Number(readFileSync(join(dir, "asked"), "utf8")) : 0);
+    const hangs = () => {
+      try {
+        return pid() > 0 && process.kill(pid(), 0);
+      } catch {
+        return false;
+      }
+    };
+    return { dir, base, asked: () => pid() > 0, hangs, go: () => writeFileSync(join(dir, "go"), "") };
   }
 
-  test("does nothing to the session that is opened after the close", async () => {
-    const { dir, base, asked, go } = await slowGit();
+  test.each(["config", "show"] as const)("does nothing to the session that is opened after the close (git %s)", async (hanging) => {
+    const { dir, base, asked, hangs, go } = await slowGit(hanging);
     const monad = open(dir);
     const { manager, seen, store } = monad;
     const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
     const switched = manager.setMode(id, "fix").catch((error: unknown) => error);
     await until(asked, "git");
+    const from = Date.now();
     await manager.close(id);
-    expect(await switched).toMatchObject({ code: "session_closed" }); // It does not wait for git.
+    // It does not wait for git, which is ended. Its vendor process ran all the time.
+    expect(await switched).toMatchObject({ code: "session_closed", message: "the session was closed before the switch of its mode had ended" });
+    await until(() => !hangs(), "the end of that git");
+    expect(Date.now() - from).toBeLessThan(5000); // Not at the ten seconds that git has for its config anyway.
     void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "write it" }] }).catch(() => {});
     await until(() => seen.messages === 1, "the new vendor");
     go();
@@ -604,12 +660,65 @@ describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs",
     expect([store.get(id)?.mode, store.get(id)?.execAllowlist, manager.openQuestions(id)]).toEqual(["interactive", undefined, 1]);
   });
 
-  test("ends at its limit with nothing changed, and works once git answers", async () => {
-    const { dir, base, go } = await slowGit();
-    const monad = open(dir, { gitWaitMs: 50 });
+  // The vendor runs, so the switch ends in the middle of whatever turn began before it.
+  test("sends no message meanwhile that has no signature", async () => {
+    const { dir, base, asked, go } = await slowGit();
+    const monad = open(dir);
+    const { manager, seen, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
+    const switched = manager.setMode(id, "fix");
+    await until(asked, "git");
+    expect(store.get(id)?.mode).toBe("interactive");
+    expect(manager.submit(id, { promptId: "p1", text: "write it" })).toEqual({ state: "started" });
+    await until(() => !manager.inTurn(id) || seen.messages > 0, "the end of its turn");
+    expect([seen.messages, manager.queue(id)]).toMatchObject([0, { held: true, prompts: [{ promptId: "p1" }] }]);
+    go();
+    expect((await switched).mode).toBe("fix");
+    expect(seen).toMatchObject({ starts: 1, running: 1, messages: 0 });
+  });
+
+  test("gives the message back that it held, when git answers too late", async () => {
+    const { dir, base, asked } = await slowGit();
+    const monad = open(dir);
+    const { manager, seen, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
+    const limit = new AbortController();
+    const limits = spyOn(AbortSignal, "timeout").mockImplementation(() => limit.signal);
+    closers.push(() => limits.mockRestore());
+    const switched = manager.setMode(id, "fix").catch((error: Error) => error.message);
+    await until(asked, "git");
+    manager.submit(id, { promptId: "p1", text: "write it" });
+    await until(() => !manager.inTurn(id), "the end of its turn");
+    expect([seen.messages, manager.queue(id)]).toMatchObject([0, { held: true, prompts: [{ promptId: "p1" }] }]);
+    limit.abort();
+    expect(await switched).toContain("git did not answer within 10 seconds");
+    await until(() => seen.messages === 1, "the message");
+    expect([store.get(id)?.mode, seen.starts, manager.queue(id)]).toEqual(["interactive", 1, { held: false, prompts: [] }]);
+  });
+
+  // No kill ends a git that waits for a network drive that is gone.
+  test.each([true, false])("ends at its limit with nothing changed, and works once git answers (a kill ends that git: %p)", async (ends) => {
+    const { dir, base, asked, hangs, go } = await slowGit();
+    const monad = open(dir);
     const { manager, store } = monad;
     const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
-    expect(await manager.setMode(id, "fix").catch((error: Error) => error.message)).toContain("git did not answer within 0.05 seconds");
+    // The ten seconds are over once git hangs.
+    const limits = spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const limit = new AbortController();
+      until(asked, "git").then(() => limit.abort());
+      return limit.signal;
+    });
+    closers.push(() => limits.mockRestore());
+    const kills = ends ? undefined : spyOn(ChildProcess.prototype, "kill").mockImplementation(() => true);
+    closers.push(() => kills?.mockRestore());
+    const from = Date.now();
+    expect(await manager.setMode(id, "fix").catch((error: Error) => error.message)).toContain("git did not answer within 10 seconds");
+    expect(limits.mock.calls).toEqual([[10_000]]);
+    limits.mockRestore();
+    kills?.mockRestore();
+    ends && (await until(() => !hangs(), "the end of that git"));
+    expect(Date.now() - from).toBeLessThan(5000);
+    expect(hangs()).toBe(!ends);
     expect(store.get(id)).toMatchObject({ mode: "interactive" });
     expect(store.get(id)?.execAllowlist).toBeUndefined(); // An empty list would hold for good.
     go();

@@ -278,7 +278,10 @@ describe("the session manager tells the policy which backend serves a session", 
       createBackend: (_record, h) => {
         hooks.push(h);
         return {
-          prompt: () => Promise.resolve({ stopReason: "end_turn" }),
+          prompt: async (_params, beforeSend) => {
+            beforeSend();
+            return { stopReason: "end_turn" };
+          },
           cancel: () => Promise.resolve(),
           close: () => Promise.resolve(),
         };

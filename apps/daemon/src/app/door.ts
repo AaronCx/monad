@@ -284,6 +284,7 @@ export class AppDoor {
     this.closed = true;
     clearTimeout(this.retryTimer);
     this.pairings.close();
+    this.writing.stop();
     await this.queue;
     await this.stop();
     this.feed.close();

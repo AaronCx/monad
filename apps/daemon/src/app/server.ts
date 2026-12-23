@@ -296,8 +296,8 @@ export function createAppServer(options: AppServerOptions): AppServer {
     const body = Buffer.from(opened);
     const request: SignedRequest = { method: fields.method, target: fields.target, rawHeaders: req.rawHeaders, body };
     const approved = fields.approvalNonce !== NO_APPROVAL;
-    // A message to a session in fix mode at this moment must be signed; the handler runs in this same step, so the
-    // mode it was judged by is the mode it is taken in.
+    // A message to a session in fix mode at this moment, or in a picked folder that is no repository, must be signed;
+    // the handler runs in this same step, so the mode it was judged by is the mode it is taken in.
     const conditional = route.auth === "device+signature-in-fix" && route.signatureWhen?.(params, services) === true;
     if (conditional && !approved) {
       reply.refuse("signature_required");

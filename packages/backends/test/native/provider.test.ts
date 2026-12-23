@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { QueueVerdict, SessionManager } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
 import {
@@ -16,7 +17,7 @@ import {
   type ProvidersConfig,
 } from "../../src/native/provider.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
-import { cleanUpDaemons, errors, results, session, shape } from "./scripted.ts";
+import { cleanUpDaemons, daemon, errors, results, session, shape } from "./scripted.ts";
 
 let home: string;
 let env: Record<string, string | undefined>;
@@ -646,7 +647,7 @@ describe("over HTTP, against a local server", () => {
   });
 
   /** A session on a real provider instance whose server answers each request with the next reply. */
-  async function over(replies: ((request: Request) => Response | Promise<Response>)[], limits = {}) {
+  async function over(replies: ((request: Request) => Response | Promise<Response>)[], limits = {}, provider?: "anthropic") {
     const bodies: { messages: { role: string }[] }[] = [];
     const server = Bun.serve({
       port: 0,
@@ -657,8 +658,13 @@ describe("over HTTP, against a local server", () => {
       },
     });
     servers.push(server);
-    const backend = `native:openai-compatible/org/m@http://127.0.0.1:${server.port}/v1`;
-    return { ...(await session([], { backend, options: { model: undefined, limits } })), bodies, server };
+    const baseURL = `http://127.0.0.1:${server.port}/v1`;
+    const backend = provider ? `native:${provider}/m` : `native:openai-compatible/org/m@${baseURL}`;
+    const config = {
+      ...(provider && { providers: { [provider]: { apiKey: "sk-of-a-test", baseURL } } }),
+      models: { "openai-compatible/org/m": { contextWindow: 40_000, maxOutputTokens: 8192 } },
+    };
+    return { ...(await session([], { backend, config, options: { model: undefined, limits } })), bodies, server };
   }
   const sse = (text: string) => () => new Response(text, { headers: { "content-type": "text/event-stream" } });
 
@@ -712,6 +718,249 @@ describe("over HTTP, against a local server", () => {
     expect(run.bodies).toHaveLength(3);
     expect(run.bodies[2]).toEqual(run.bodies[0] as never);
     expect(shape(run.log()).slice(2)).toEqual(["agent_message_chunk", "usage_update", "turn_ended"]);
+  });
+
+  test("whether the message may go out is asked in the very step that sends it, and not again for what follows", async () => {
+    const run = await over([sse(`${toolCall('{"path":"a.txt"}')}${done("tool_calls")}`), sse(`${chunk({ content: "hi" })}${done()}`)]);
+    const params = { sessionId: run.id, prompt: [{ type: "text" as const, text: "read it" }] };
+    run.manager.appendEvent(run.id, "prompt", params);
+    const order: string[] = [];
+    let step = "another step";
+    const send = globalThis.fetch;
+    const sends = spyOn(globalThis, "fetch").mockImplementation(((...args: Parameters<typeof fetch>) => {
+      order.push(`sent in ${step}`);
+      return send(...args);
+    }) as typeof fetch);
+    try {
+      await run.backends[0]?.prompt(params, () => {
+        order.push("asked");
+        step = "the same step";
+        queueMicrotask(() => {
+          step = "another step";
+        });
+      });
+    } finally {
+      sends.mockRestore();
+    }
+    expect(order).toEqual(["asked", "sent in the same step", "sent in another step"]);
+  });
+
+  test("a request that the server failed is not sent again for a phone that was revoked meanwhile", async () => {
+    let verdict: "start" | "withdraw" = "start";
+    const run = await over([
+      () => {
+        verdict = "withdraw";
+        return new Response("overloaded", { status: 503, headers: { "retry-after-ms": "10" } });
+      },
+      sse(`${chunk({ content: "hi" })}${done()}`),
+    ]);
+    run.manager.gateQueue(() => verdict);
+    run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
+    while (run.manager.inTurn(run.id)) {
+      await Bun.sleep(5);
+    }
+    expect(run.bodies).toHaveLength(1);
+    expect(run.log().at(-1)).toMatchObject({ kind: "turn_ended", payload: { stopReason: "cancelled" } });
+    expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
+  });
+
+  /** What the person said, in each request that reached the server. */
+  const asked = (bodies: { messages: { role: string; content?: unknown }[] }[]) =>
+    bodies.map(({ messages }) => messages.filter(({ role }) => role === "user").map(({ content }) => content));
+  const answers = (text: string) => sse(`${chunk({ content: text })}${done()}`);
+  /** What the SDK takes for a reason to ask again. An overloaded provider can also say so in an answer with status 200. */
+  const failing = {
+    "a 503": ["overloaded", 503],
+    "an error in a 200": ['data: {"error":{"message":"Overloaded","type":"overloaded_error"}}\n\n', 200],
+    "an error in a 200 of Anthropic's": ['data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n', 200],
+  } as const;
+  type Failure = keyof typeof failing;
+  const FAILURES = Object.keys(failing) as Failure[];
+  /** The longest wait before the next request that the SDK lets a server name. */
+  const LONG_MS = 59_000;
+  const fails = (how: Failure, retryAfterMs = LONG_MS) => () => {
+    const [text, status] = failing[how];
+    return new Response(text, { status, headers: { "content-type": "text/event-stream", "retry-after-ms": `${retryAfterMs}` } });
+  };
+  const providerOf = (how: Failure) => (how.includes("Anthropic") ? "anthropic" : undefined);
+  const turnOver = async ({ manager, id }: { manager: SessionManager; id: string }) => {
+    while (manager.inTurn(id)) {
+      await Bun.sleep(5);
+    }
+  };
+
+  /** Sends a message, and waits until a request of its turn has failed and the SDK waits to ask again. */
+  const failsAtFirst = async ({ manager, id }: { manager: SessionManager; id: string }, text: string) => {
+    const waits = spyOn(globalThis, "setTimeout");
+    try {
+      manager.submit(id, { promptId: "p1", text, deviceId: "device-1" });
+      while (!waits.mock.calls.some(([, ms]) => ms === LONG_MS)) {
+        await Bun.sleep(1);
+      }
+    } finally {
+      waits.mockRestore();
+    }
+  };
+
+  // The conversation is made from the log, where a message stands before it is sent.
+  test("a message that was kept back is in no later request, and one that goes out after all is there once", async () => {
+    const run = await over([answers("one"), answers("two"), answers("three")]);
+    let verdict: QueueVerdict = "withdraw";
+    run.manager.gateQueue(() => verdict);
+    run.manager.submit(run.id, { promptId: "p1", text: "of a revoked phone", deviceId: "device-1" });
+    await turnOver(run);
+    verdict = "hold";
+    run.manager.submit(run.id, { promptId: "p2", text: "waits", deviceId: "device-2" });
+    await turnOver(run);
+    expect(asked(run.bodies)).toEqual([]);
+    await run.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "at the computer" }] });
+    verdict = "start";
+    run.manager.submit(run.id, { promptId: "p3", text: "last", deviceId: "device-2" });
+    while (run.bodies.length < 3) {
+      await Bun.sleep(5);
+    }
+    await turnOver(run);
+    expect(asked(run.bodies)).toEqual([["at the computer"], ["at the computer", "waits"], ["at the computer", "waits", "last"]]);
+  });
+
+  // Nobody was asked about it, and its phone can be revoked at any time after that.
+  test("a message whose loop could not even start is in no later request", async () => {
+    const first = await over([answers("one")]);
+    await first.manager.shutdown();
+    const { manager, home } = daemon([], { store: first.store, root: first.root, options: { model: undefined } });
+    const settings = join(home, "providers.json");
+    writeFileSync(settings, "{", { mode: 0o600 });
+    manager.submit(first.id, { promptId: "p1", text: "of a phone", deviceId: "device-1" });
+    await turnOver({ manager, id: first.id });
+    expect(first.log().at(-1)?.kind).toBe("error");
+    rmSync(settings);
+    await manager.prompt(first.id, { sessionId: first.id, prompt: [{ type: "text", text: "at the computer" }] });
+    expect(asked(first.bodies)).toEqual([["at the computer"]]);
+  });
+
+  test("a message that does not fit in the model's context is in no later request", async () => {
+    const run = await over([answers("one")]);
+    expect((await run.prompt("too much ".repeat(40_000))).stopReason).toBe("max_tokens");
+    expect(run.log().at(-1)?.payload).toMatchObject({ notSent: run.store.lastEventOfKind(run.id, "prompt")?.seq });
+    await run.prompt("less");
+    expect(asked(run.bodies)).toEqual([["less"]]);
+  });
+
+  // It was judged as it was let out, so it belongs to the conversation like every message before it.
+  test("a message whose request failed for good stays in the conversation", async () => {
+    const run = await over([() => new Response("no", { status: 400 }), answers("one")]);
+    run.manager.submit(run.id, { promptId: "p1", text: "of a phone", deviceId: "device-1" });
+    await turnOver(run);
+    expect(run.log().at(-1)?.kind).toBe("error");
+    expect(run.log().at(-1)?.payload).not.toHaveProperty("notSent");
+    await run.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "try again" }] });
+    expect(asked(run.bodies)).toEqual([["of a phone"], ["of a phone", "try again"]]);
+  });
+
+  test("a close drops a message that was not sent from what a later request says too", async () => {
+    const run = await over([fails("a 503"), answers("one")]);
+    await failsAtFirst(run, "before the close");
+    await run.manager.close(run.id);
+    await run.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "at the computer" }] });
+    expect(asked(run.bodies).at(-1)).toEqual(["at the computer"]);
+  });
+
+  // What was right as the first request went out can be old by the next one, and that is the one that runs the turn.
+  test.each(FAILURES.flatMap((how) => [[how, "its phone is revoked"], [how, "the session is in fix mode, and it has no signature"]] as const))(
+    "a message is asked about again before it is sent again after %s: %s",
+    async (how, what) => {
+      const revoked = what === "its phone is revoked";
+      let verdict: QueueVerdict = "start";
+      const first = async () => {
+        if (revoked) {
+          verdict = "withdraw";
+        } else {
+          await run.manager.setMode(run.id, "fix");
+        }
+        return fails(how, 10)();
+      };
+      const run = await over([first], {}, providerOf(how));
+      run.manager.gateQueue(() => verdict);
+      run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
+      await turnOver(run);
+      expect(run.bodies).toHaveLength(1);
+      const notSent = run.store.lastEventOfKind(run.id, "prompt")?.seq as number;
+      const message = expect.stringContaining("There a message needs a signature, and this one has none.");
+      expect(run.log().at(-1)).toMatchObject(
+        revoked
+          ? { kind: "turn_ended", payload: { stopReason: "cancelled", notSent } }
+          : { kind: "error", payload: { message, notSent } },
+      );
+      expect(run.manager.queue(run.id)).toMatchObject(
+        revoked ? { held: false, prompts: [] } : { held: true, prompts: [{ promptId: "p1" }] },
+      );
+    },
+  );
+
+  test.each(FAILURES)("the end of monadd leaves a message to the next monadd that waits to be sent again after %s", async (how) => {
+    const run = await over([fails(how)], {}, providerOf(how));
+    await failsAtFirst(run, "hi");
+    await run.manager.shutdown();
+    await turnOver(run);
+    expect(run.manager.queue(run.id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }] });
+    expect(run.log().at(-1)).toMatchObject({
+      kind: "error",
+      payload: { message: "monad stopped before the message was sent. It waits: send a message, and both are sent." },
+    });
+  });
+
+  test("the end of monadd does not send again what a model has answered: the next step waits to be sent again", async () => {
+    const run = await over([sse(`${toolCall('{"path":"a.txt"}')}${done("tool_calls")}`), fails("a 503")]);
+    await failsAtFirst(run, "read it");
+    await run.manager.shutdown();
+    await turnOver(run);
+    expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
+    expect(run.log().at(-1)?.payload).toEqual({ stopReason: "cancelled" });
+  });
+
+  // The provider passes a line that it cannot read on as an error, and reads on.
+  test.each([
+    ["before an error", (answer: string) => `${answer}${failing["an error in a 200"][0]}`],
+    ["behind a line that monad cannot read", (answer: string) => `data: {"type":"ping"}\n\n${answer}`],
+  ])("the end of monadd does not send again what a model has begun to answer %s", async (_where, written) => {
+    const { promise: heard, resolve } = Promise.withResolvers<void>();
+    const body = new ReadableStream({
+      async pull(controller) {
+        controller.enqueue(written(chunk({ content: "It says" })));
+        await new Promise(() => {}); // The server does not end its answer.
+      },
+    });
+    const run = await over([() => new Response(body, { headers: { "content-type": "text/event-stream" } })]);
+    run.manager.watch(run.id, 0, ({ kind }) => kind === "update" && resolve());
+    run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
+    await Promise.race([heard, turnOver(run)]);
+    await Bun.sleep(20); // An error behind the answer is in the same piece.
+    await run.manager.shutdown();
+    await turnOver(run);
+    expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
+    expect(run.log().at(-1)?.payload).not.toHaveProperty("notSent");
+  });
+
+  test("the end of monadd does not send again what a model can have: its request was under way", async () => {
+    const run = await over([]);
+    const asked = Promise.withResolvers<void>();
+    const sends = spyOn(globalThis, "fetch").mockImplementation(((_url: string, init: RequestInit) => {
+      const { promise, reject } = Promise.withResolvers<Response>();
+      init.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      asked.resolve();
+      return promise;
+    }) as unknown as typeof fetch);
+    try {
+      run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
+      await asked.promise;
+      await run.manager.shutdown();
+      await turnOver(run);
+    } finally {
+      sends.mockRestore();
+    }
+    expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
+    expect(run.log().at(-1)).toMatchObject({ kind: "turn_ended", payload: { stopReason: "cancelled" } });
+    expect(run.log().at(-1)?.payload).not.toHaveProperty("notSent");
   });
 
   test("cancel reaches the server", async () => {

@@ -1,9 +1,9 @@
 /// <reference path="./text-modules.d.ts" />
 import { join } from "node:path";
-import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
+import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { type BackendHooks, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
-import { tool } from "ai";
+import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
 import { vendorGitEnv } from "../claude.ts";
 import { AcpOutlet } from "./acp.ts";
@@ -11,7 +11,14 @@ import { SAID_LIMIT } from "./history.ts";
 import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
 import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
-import { buildNativeModel, loadProvidersConfig, type NativeModel, type ProvidersConfig, providerErrorText } from "./provider.ts";
+import {
+  buildNativeModel,
+  loadProvidersConfig,
+  type NativeModel,
+  nativeProviderFetch,
+  type ProvidersConfig,
+  providerErrorText,
+} from "./provider.ts";
 import type { ChecksCaller } from "./tools/checks.ts";
 import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
@@ -22,6 +29,10 @@ export { idBaseUrlRefusal, isListening, type NativeSetup, nativeSetup, providers
 export { type ChecksCaller, httpChecksCaller } from "./tools/checks.ts";
 export { reapNativeLeftovers } from "./tools/shell.ts";
 
+type ModelStream = Awaited<ReturnType<NonNullable<LanguageModelMiddleware["wrapStream"]>>>["stream"];
+type StreamPart = ModelStream extends ReadableStream<infer Part> ? Part : never;
+/** What a stream has before a model says anything, and an error. */
+const NO_ANSWER: StreamPart["type"][] = ["stream-start", "response-metadata", "raw", "error"];
 const CLOSE_WAIT_MS = 3000;
 /** chunkMs is this long because some servers, Ollama for one, send nothing while a model writes a tool call. */
 const LIMITS: Limits = { maxSteps: 100, wallClockMs: 3_600_000, firstChunkMs: 600_000, chunkMs: 600_000 };
@@ -41,7 +52,7 @@ export interface NativeBackendOptions {
   /** After every model step, and when the turn ends. */
   onStats?: (stats: TurnStats) => void;
   env?: Record<string, string | undefined>;
-  /** For tests: used instead of the model the id names. */
+  /** For tests: used instead of the model the id names. It makes no request, so `beforeSend` is asked as the turn begins. */
   model?: NativeModel["model"];
 }
 
@@ -64,6 +75,11 @@ export class NativeBackend implements SessionBackend {
   private turn: Turn | undefined;
   private running: Promise<unknown> = Promise.resolve();
   private closing: Promise<void> | undefined;
+  /**
+   * The message of the turn that runs: whether it may go out (SessionBackend.prompt), and whether a model can have it, as
+   * a request with it is under way or one was answered. A request that failed leaves it with nobody.
+   */
+  private message: { ask: () => void; out: boolean } | undefined;
   /** The id whose model `agent` has. */
   private backend: string;
 
@@ -79,7 +95,8 @@ export class NativeBackend implements SessionBackend {
     signal?: AbortSignal,
   ): Promise<NativeBackend> {
     const backend = new NativeBackend(record, hooks, options);
-    Object.assign(backend.shellEnv, await vendorGitEnv(record.trust, record.cwd, backend.shellEnv, signal));
+    const { trust, cwd, pr } = record;
+    Object.assign(backend.shellEnv, await vendorGitEnv(trust, cwd, backend.shellEnv, pr === undefined, signal));
     return backend;
   }
 
@@ -135,10 +152,11 @@ export class NativeBackend implements SessionBackend {
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
     }
-    const { model, settings, secrets } = buildNativeModel(spec, config, this.options.env ?? process.env, this.options);
+    const { idBaseUrl, env = process.env } = this.options;
+    const { model, settings, secrets } = buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request });
     this.secrets.add(secrets);
     return {
-      model: this.options.model ?? model,
+      model: this.options.model ?? this.watched(model),
       settings,
       errorText: (error) => this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500),
     };
@@ -161,16 +179,80 @@ export class NativeBackend implements SessionBackend {
     return this.agent.scaffoldChars;
   }
 
-  /** The prompt itself is already in the log. Rejects only when the model or monad fails. */
-  async prompt(): Promise<PromptResponse> {
+  /**
+   * Every request to a model. Those of a turn's first step take the message out, so each of them asks here, behind all that
+   * the loop and the SDK wait for before it: the first one, and every one that the SDK sends again, whatever failed before,
+   * which can be much later.
+   */
+  private readonly request = (async (url: string, init?: RequestInit) => {
+    if (this.message && this.turn?.inFirstStep) {
+      this.message.ask();
+      this.message.out = true;
+    }
+    return await nativeProviderFetch(url, init);
+  }) as typeof fetch;
+
+  /**
+   * `model`, whose failed requests leave the message with nobody. An error can also be all that an answer with status 200
+   * has, which only the stream shows, and the SDK then sends the request again too. Of a request that is stopped nobody
+   * knows whether the model has it.
+   */
+  private watched(model: NativeModel["model"]): NativeModel["model"] {
+    return wrapLanguageModel({
+      model,
+      middleware: {
+        specificationVersion: "v4",
+        wrapStream: async ({ doStream, params: { abortSignal } }) => {
+          const { message } = this;
+          const failed = () => {
+            if (message && !abortSignal?.aborted) {
+              message.out = false;
+            }
+          };
+          try {
+            const { stream, ...rest } = await doStream();
+            let begun = false;
+            const watch = new TransformStream<StreamPart, StreamPart>({
+              transform: (part, controller) => {
+                if (part.type === "error" && !begun) {
+                  failed();
+                }
+                begun ||= !NO_ANSWER.includes(part.type);
+                if (begun && message) {
+                  message.out = true; // Also behind an error, such as a line that the SDK could not read.
+                }
+                controller.enqueue(part);
+              },
+            });
+            return { ...rest, stream: stream.pipeThrough(watch) };
+          } catch (error) {
+            failed();
+            throw error;
+          }
+        },
+      },
+    });
+  }
+
+  /** The prompt itself is already in the log. Rejects when the model or monad fails, or `ask` kept it back. */
+  async prompt(_params: PromptRequest, ask: () => void): Promise<PromptResponse> {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
     }
     try {
-      this.turn = new Turn(this.agent);
-      const run = this.turn.run(this.hooks.replayLog());
+      if (this.options.model) {
+        ask();
+      } else {
+        this.message = { ask, out: false };
+      }
+      const turn = new Turn(this.agent);
+      this.turn = turn;
+      const run = turn.run(this.hooks.replayLog());
       this.running = run.catch(() => {});
       const { stop, ...tokens } = await run;
+      if (stop === "cancelled" && turn.inFirstStep && this.message?.out === false) {
+        ask(); // Stopped while no model had the message: whoever keeps it back says what becomes of it.
+      }
       const stopReason = STOP_REASONS[stop] ?? (stop as StopReason);
       const { inputTokens, outputTokens, cacheTokens, cacheWriteTokens } = tokens;
       if (inputTokens === null) {
@@ -188,6 +270,7 @@ export class NativeBackend implements SessionBackend {
       throw new Error(this.agent.errorText(error));
     } finally {
       this.turn = undefined;
+      this.message = undefined;
     }
   }
 
