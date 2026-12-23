@@ -49,6 +49,13 @@ account. When the answer to your confirmation is lost, the computer may have pai
 goes on asking and says so after the five minutes, and `monad device list` on the computer shows whether
 it is there. If you scan another code then, take that entry off with `monad device revoke`.
 
+**When the phone knows the computer already,** it asks before anything else happens. A new pairing takes the place
+of the old one, and what the phone has saved stays. The computer's own list keeps the old entry until you take it off
+with `monad device revoke`. When the code has other keys than the computer had, the phone says that instead and names
+the address that the code leads to: if monad was not set up anew there, somebody changed the link on its way, so scan
+the code on the computer's own screen. If you pair anyway, what the phone has saved of that computer is deleted when
+the pairing is done, also drafts and messages that were not sent. Nothing of it goes to the other one.
+
 **Once it is paired,** the phone says of a computer that
 
 - it cannot be reached: it is off or asleep, or Tailscale is off here or there;

@@ -400,11 +400,11 @@ Measured on the development Mac, beside other work.
 
 | Command | Result |
 |---|---|
-| `make test` | 810 pass, 0 fail: 496 of the engine (`MonadKit`), 314 of what the screens know and do (`MonadModels`) |
+| `make test` | 847 pass, 0 fail: 505 of the engine (`MonadKit`), 342 of what the screens know and do (`MonadModels`) |
 | the app with its UI tests, `xcodebuild build-for-testing` for the simulator | compiles, no warnings |
 | `make release` | ok: none of the keys, computers and ports that only tests and the demo have is in it |
-| `bun run lint`, `bun run typecheck` | ok, 436 files; ok, 6 of 6 packages |
-| every test file of `packages/protocol`, Bun 1.3.10 | 471 pass, 0 fail (7 files) |
+| `bun run lint`, `bun run typecheck` | ok, 453 files; ok, 6 of 6 packages |
+| every test file of `packages/protocol`, Bun 1.3.14 | 474 pass, 0 fail (7 files) |
 
 ### What landed
 
@@ -437,12 +437,20 @@ Measured on the development Mac, beside other work.
   of the pairing, found nothing that let somebody else in, sent anything twice or lost it. What they found beside that is
   fixed: a stop could end a turn that the person had not seen, some sentences sent the person to the wrong place, a button
   of one pairing stood under a question about another, and some rules had no test.
+- Then three agents read the whole change: against the contract, through a day on which everything goes wrong, and against
+  the app of before. Three others tried to refute what they found. The one that weighed most: a changed link that names a
+  computer which the phone knows, with other keys, was called "already paired", and what the phone had saved of the real
+  one went on under the new keys. That is fixed, and the fix was attacked once more. What they found that was in the app
+  before this change is under "Limits that remain".
 
 ### What a user of monad will notice
 
 - Adding a computer has one more step: after the six digits that go into the computer come four that go into the phone.
 - The phone says why a code ended and what to do, and does not take the same code again.
-- A phone that was paired by an earlier version of the app has to be paired again.
+- A phone that was paired by an earlier version of the app has to be paired again. What it had saved of the computer is
+  deleted then, also drafts and messages that were not sent: the old copy does not say whose it is.
+- A code of a computer that the phone knows, with other keys than before, gets a question of its own. After a yes, what
+  the phone had saved of the old one is deleted and does not go to the new one.
 - "Removed this phone" comes from the computer itself and is final. When another Tailscale account is signed in than at the
   pairing, the app goes on by itself once the right one is back.
 - When something else answers at the computer's address, the app says so, and shows nothing of what it said.
@@ -458,9 +466,12 @@ Measured on the development Mac, beside other work.
 - When the only paired phone is revoked, monadd closes its door. That phone hears that it was removed only when it asks
   something at that moment, as it can with the app open. Otherwise it reads that the computer cannot be reached, or that
   monadd does not answer there, and hears of the removal when the door opens for the next pairing.
+- In the app before this change, and still there: two messages that are sent within a moment can arrive in the other order
+  when the line is bad; Start in a new session can stay grey, without a reason, when the computer learned something new
+  about the chosen model meanwhile; and an app that ends within a third of a second after Send can show the text again.
+  A fix for these is on its way, on its own.
 - Nothing in CI runs the app's code against a real monadd. Each side is tested with the shared examples and with a stand-in
   for the other.
-- The fixes of the last two readings had no other reader.
 
 ## Proof on both sides: the computer's side
 
@@ -1403,7 +1414,7 @@ phone, Markdown, diffs and colours; and, as a second part, what each screen know
 the screens, the Keychain, the camera and the lock. `ios/README.md` says what is where, and which rules it
 keeps. It was seen on a simulator with the computers of its demo, and not on a phone yet.
 
-- Tested with `swift test` on a Mac, without a simulator: 810 tests. The stream is cut at every byte. A
+- Tested with `swift test` on a Mac, without a simulator: 847 tests. The stream is cut at every byte. A
   conversation over connections that break at random places ends with exactly the log of the machine,
   and 500 made-up sessions give the same rows by four random ways each: live, in pages, and with the app
   ended between. The signatures are checked with the vectors that monadd is tested with, and the rows
