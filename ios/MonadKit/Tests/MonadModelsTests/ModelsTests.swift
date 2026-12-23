@@ -296,7 +296,7 @@ import Testing
         try await eventually("the computer settled the question") { app.questions.isEmpty }
         // The card is gone by then, so it is said elsewhere, and what it means for the person.
         #expect(await app.machines[0].answer(question, yes: true) == nil)
-        #expect(app.notice?.contains("answered already on Studio, so your yes did not count") == true)
+        #expect(app.notice?.contains("answered or stopped already on Studio, so your yes did not count") == true)
         app.forgetNotice()
         #expect(app.notice == nil)
         try await eventually("gone") { app.questions.isEmpty }
@@ -891,8 +891,8 @@ private struct SlowKey: DeviceKey {
         for machine in [studio, tower] { for open in await machine.open() { await machine.answerAtTheComputer(open.key, yes: true) } }
         try await eventually("both are answered there") { app.questions.isEmpty }
         #expect(app.notice == nil)
-        let first = "Tidy up: this was answered already on Studio, so your yes did not count."
-        let second = "Move the build: this was answered already on Tower, so your no and your note did not count."
+        let first = "Tidy up: this was answered or stopped already on Studio, so your yes did not count."
+        let second = "Move the build: this was answered or stopped already on Tower, so your no and your note did not count."
         for (machine, note) in zip(app.machines, [nil, "use the other folder"]) {
             _ = await machine.answer(try #require(questions.first { $0.machineId == machine.id }), yes: note == nil, note: note)
             #expect(app.notice == (note == nil ? first : "\(first)\n\(second)"))
@@ -1575,7 +1575,7 @@ private struct SlowKey: DeviceKey {
         await studio.answerAtTheComputer(question.question.key, yes: false)
         try await eventually("settled") { app.questions.isEmpty }
         _ = await machine.answer(question, yes: true)
-        #expect(app.notice == "Tidy up: this was answered already on Studio, so your yes did not count.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already on Studio, so your yes did not count.")
         await app.end()
     }
 
@@ -1588,9 +1588,32 @@ private struct SlowKey: DeviceKey {
         await studio.answerAtTheComputer(question.question.key, yes: false)
         #expect(app.questions == [question])
         #expect(await machine.answer(question, yes: true) == nil)
-        #expect(app.notice == "Tidy up: this was answered already on Studio, so your yes did not count.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already on Studio, so your yes did not count.")
         #expect(app.questions.isEmpty)
         #expect(await between.count("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)") == 1)
+        await app.end()
+    }
+
+    /// The turn is stopped while the person confirms a yes. The computer then names whoever stopped it as it names one who answers, so
+    /// that nobody answered cannot be told apart, and the words have to be true of both.
+    @Test(arguments: ["Duo", "Tablet"]) func aTurnThatIsStoppedWhileThePersonConfirms(by: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        @MainActor final class Stopping { var stop: () async throws -> Void = {} }
+        let stopping = Stopping()
+        let (app, machine, _) = try await appWithSomethingBetween(studio) { handle in
+            SlowKey(key: try SoftwareKey(rawRepresentation: handle)) { try await stopping.stop() }
+        }
+        let question = try await asks(studio, app)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await studio.device(named: "Tablet", key: key), key: key, transport: FakeNetwork([studio])))
+        stopping.stop = {
+            try await (by == "Tablet" ? other : machine.client).cancel(question.question.sessionId)
+            try await eventually("the news of it") { app.questions.isEmpty }
+        }
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "Tidy up: this was answered or stopped already by \(by), so your yes did not count.")
+        let end = await studio.log(of: question.question.sessionId).last { $0.kind == .permissionResolved }
+        #expect(end?.payload["outcome"]?["outcome"]?.string == "cancelled" && end?.payload["by"]?.string == by)
         await app.end()
     }
 
@@ -1686,7 +1709,7 @@ private struct SlowKey: DeviceKey {
                 "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .computer(200, #"{"accepted":false,"by":"Duo"}"#))
         }
         #expect(await machine.answer(question, yes: true) == nil)
-        #expect(app.notice == "Tidy up: this was answered already by Duo, so your yes did not count.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already by Duo, so your yes did not count.")
         await app.end()
     }
 
@@ -1700,7 +1723,7 @@ private struct SlowKey: DeviceKey {
             .computer(200, #"{"accepted":false,"by":"\#(by)"}"#))
         _ = await machine.answer(question, yes: true)
         #expect(await machine.answer(question, yes: true) == nil)
-        #expect(app.notice == "Tidy up: this was answered already \(words). Your first try may not have counted. Check the conversation.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already \(words). Your first try may not have counted. Check the conversation.")
         await app.end()
     }
 
@@ -1900,7 +1923,7 @@ private struct SlowKey: DeviceKey {
         await studio.answerAtTheComputer(first.question.key, yes: true)
         try await eventually("settled") { app.questions.isEmpty }
         _ = await machine.answer(first, yes: false, note: "wait")
-        #expect(app.notice == "Tidy up: this was answered already on Studio, so your no and your note did not count.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already on Studio, so your no and your note did not count.")
         let second = try await asks(studio, app)
         machine.refusedPairing()
         #expect(app.notice == nil)

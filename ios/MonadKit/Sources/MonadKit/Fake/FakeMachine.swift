@@ -803,10 +803,10 @@ public actor FakeMachine: Transport {
                 if let turn = fields["promptSeq"] {
                     guard fields.count == 1, let turn = turn.integer, turn > 0 else { return Self.invalid }
                     // Another turn than the one that runs, or none at all: nothing is stopped, and that is no error.
-                    if turns[id] != nil, turn == talk.log.last(where: { $0.kind == .prompt })?.seq { cancel(id) }
+                    if turns[id] != nil, turn == talk.log.last(where: { $0.kind == .prompt })?.seq { cancel(id, by: device) }
                 } else {
                     guard fields.isEmpty else { return Self.invalid }
-                    cancel(id)
+                    cancel(id, by: device)
                 }
                 return (200, value(talks[id]!.summary))
             case ("POST", "close", 3):
@@ -816,7 +816,7 @@ public actor FakeMachine: Transport {
                     heldQueues.remove(id)
                     queueChanged(id)
                 }
-                cancel(id)
+                cancel(id, by: device)
                 append(.closed, .null, to: id)
                 talks[id]?.summary.state = .closed
                 talks[id]?.summary.writable = false
@@ -1043,10 +1043,11 @@ public actor FakeMachine: Transport {
         if turns[session] == nil { announce(session) }
     }
 
-    private func cancel(_ session: String) {
+    /// monadd names whoever stops a turn as it names one who answers.
+    private func cancel(_ session: String, by device: String) {
         if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) }
         turns[session]?.cancel()
-        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: "computer") }
+        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: devices[device]?.name, device: device) }
     }
 
     private func update(_ update: [String: JSONValue], _ session: String) { append(.update, ["update": .object(update)], to: session) }

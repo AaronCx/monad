@@ -658,7 +658,8 @@ public final class MachineModel: Identifiable {
             if by == "this" || isRetry && by == DeviceName.clean(environment.phoneName) {
                 return "\(item.session): This was answered already, perhaps by your first try. Check the conversation.\(noteInDoubt)"
             }
-            let who = "\(item.session): this was answered already \(by == "computer" || by == "human" ? "on \(name)" : "by \(by)")"
+            // The computer names whoever stopped the turn or closed the session in the same way.
+            let who = "\(item.session): this was answered or stopped already \(by == "computer" || by == "human" ? "on \(name)" : "by \(by)")"
             return isRetry ? "\(who). Your first try may not have counted. Check the conversation.\(noteInDoubt)" : "\(who), \(didNotCount)"
         }
         /// What is said when the question is over. Nil when that is not known, or when it only has another card now.
