@@ -436,7 +436,7 @@ public final class ConversationModel: Identifiable {
     private var isOnScreen: Bool { screens > 0 && machine.isOn && !isCovered }
 
     /// What was not signed says so here at each message, so nobody has to be told to open the conversation.
-    private func cameOnScreen() { if isOnScreen { machine.forgetNotAsked(in: session) } }
+    func cameOnScreen() { if isOnScreen { machine.forgetNotAsked(in: session) } }
 
     /// Its computer is gone from this phone, or is another one now.
     func end() async {

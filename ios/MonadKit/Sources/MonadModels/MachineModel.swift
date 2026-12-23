@@ -171,6 +171,7 @@ public final class MachineModel: Identifiable {
     public func start() {
         isOn = true
         connect()
+        for conversation in conversations.values { conversation.model?.cameOnScreen() }
     }
 
     /// Only what waits for the key goes on. The streams and the conversations know that of themselves: each of them signs on its own, and the

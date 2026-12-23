@@ -259,12 +259,11 @@ import Testing
         case .inAnotherConversation:
             await other.close()
             await talk.open()
-            #expect(app.notice == nil)
         case .inTheBack: await app.becomeActive()
-        case .underSomething, .underTheLock:
-            talk.isCovered = false
-            #expect(app.notice == nil)
+        case .underSomething, .underTheLock: talk.isCovered = false
         }
+        // Each of them says it there, and nobody has to open what is open.
+        #expect(app.notice == nil)
         try await eventually("live") { talk.link == .live && talk.canSend }
         // To be back is no yes.
         #expect(screen.asked.reasons.count == 1)
@@ -356,6 +355,31 @@ import Testing
         await screen.end()
     }
 
+    /// Under a sheet it is there and cannot be seen. What another session needs has nothing to do with it.
+    @Test func whoIsBackIsNotToldToOpenWhatIsOpen() async throws {
+        let screen = try await open(signs: true)
+        let (app, talk) = (screen.app, screen.talk)
+        let session = await screen.host.tell("Another")
+        await screen.host.set(signsMessages: true, of: session)
+        let other = talk.machine.conversation(session)
+        await other.open()
+        try await eventually("live") { other.link == .live && other.canSend }
+        await screen.line.before("POST challenge") { await other.close() }
+        other.draft = "go"
+        await other.send()
+        let left = try #require(app.notice)
+        await screen.line.before("POST challenge") { @MainActor in
+            talk.isCovered = true
+            await app.becomeInactive()
+        }
+        await screen.send("go")
+        await app.becomeActive()
+        #expect(app.notice == "\(left)\n\(Self.notice)")
+        talk.isCovered = false
+        #expect(app.notice == left && screen.states == [.failed(Self.notYet)])
+        await screen.end()
+    }
+
     /// It did arrive, and the conversation shows it as soon as the phone hears of it again.
     @Test func whatIsInTheConversationIsNoNewsAnyMore() async throws {
         let screen = try await open(signs: true)
@@ -363,9 +387,8 @@ import Testing
         await host.withhold("event")
         await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
         await screen.send("go")
-        await screen.line.before("POST challenge") { await app.becomeInactive() }
+        await screen.line.before("POST challenge") { @MainActor in talk.isCovered = true }
         await talk.sendAgain(try #require(talk.outbox.first).id)
-        await app.becomeActive()
         #expect(app.notice == Self.unsureNotice)
         await host.withhold(nil)
         await host.hangUp()
@@ -410,9 +433,8 @@ import Testing
     /// The text is in the field again, so there is nothing to tap "Again" at.
     @Test func takenBackItIsNoNewsAnyMore() async throws {
         let screen = try await open(signs: true)
-        await screen.line.before("POST challenge") { await screen.app.becomeInactive() }
+        await screen.line.before("POST challenge") { @MainActor in screen.talk.isCovered = true }
         await screen.send("go")
-        await screen.app.becomeActive()
         #expect(screen.app.notice == Self.notice)
         await screen.talk.takeBack(try #require(screen.talk.outbox.first).id)
         #expect(screen.talk.draft == "go" && screen.talk.outbox.isEmpty && screen.app.notice == nil)
