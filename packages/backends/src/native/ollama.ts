@@ -76,7 +76,7 @@ async function ask(server: OllamaServer, path: string, body: object | undefined,
 }
 
 /** A body as text, or undefined when it has more bytes than `limit`: any program can sit on a port. */
-async function textOf({ body }: Response, limit: number): Promise<string | undefined> {
+export async function textOf({ body }: Response, limit: number): Promise<string | undefined> {
   const decoder = new TextDecoder();
   let [text, size] = ["", 0];
   for await (const bytes of body ?? []) {
