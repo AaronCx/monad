@@ -511,6 +511,28 @@ import Testing
         await screen.end()
     }
 
+    enum Act: CaseIterable { case takeBack, stop, choose }
+
+    /// The folder went off the list, and the first refusal says so, whatever was asked for. Or somebody writes a long message below it.
+    @Test(arguments: Act.allCases) func eachRefusalSaysThatNothingCanBeWrittenThereNow(act: Act) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        for text in ["first", "second"] { await screen.send(text) }
+        try await eventually("one waits") { screen.states == [.queued] && talk.canChoose }
+        await screen.host.withhold("session")
+        await screen.host.set(isWritable: false, of: screen.session)
+        #expect(talk.canSend)
+        switch act {
+        case .takeBack: await talk.takeBack(try #require(talk.outbox.first).id)
+        case .stop: await talk.stop()
+        case .choose: #expect(await !talk.choose(model: "sonnet"))
+        }
+        #expect((act == .choose ? talk.optionsProblem : talk.problem) == "A phone can read this session but not write to it.")
+        try await eventually("read again") { !talk.canSend }
+        #expect(talk.whyNotSend == Self.readOnly && screen.states == [.queued])
+        await screen.end()
+    }
+
     /// Somebody writes, and it can only be read there. The field would go with all that is in it.
     @Test func aDraftStaysWhileAPhoneCannotWrite() async throws {
         let screen = try await open()

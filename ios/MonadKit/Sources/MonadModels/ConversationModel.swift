@@ -950,6 +950,7 @@ public final class ConversationModel: Identifiable {
                     case let answer: return answer
                     }
                 case .refused(_, "not_writable", _):
+                    await readAnew(after: error)
                     // It can still wait there, unless the session is closed: what waited then never runs.
                     switch await lookUp(id, after: after) {
                     case .returned(_, _, isClosed: true): return .back
@@ -1108,11 +1109,15 @@ public final class ConversationModel: Identifiable {
                     leave(other)
                 }
             }
-            // What this phone knew of the session was old. This one is not signed by itself: "Again" does it, when the person says so.
-            if case .refused(_, let code, _) = error, ["signature_required", "not_writable", "session_closed"].contains(code) {
-                await machine.find(session, again: true)
-            }
+            // This one is not signed by itself: "Again" does it, when the person says so.
+            await readAnew(after: error)
         }
+    }
+
+    /// Such a refusal says that what this phone knew of the session was old. No news say it where a folder went off the list.
+    private func readAnew(after failure: MachineFailure) async {
+        guard case .refused(_, let code, _) = failure, ["signature_required", "not_writable", "session_closed"].contains(code) else { return }
+        await machine.find(session, again: true)
     }
 
     /// It goes out with its own "Again" and no other way. That is said where the person is.
@@ -1214,7 +1219,10 @@ public final class ConversationModel: Identifiable {
             // What this phone sent is on the screen too, and only its number was not here yet.
             if let id = Self.id(of: other), sent.contains(id) { return await stopTurn() }
             problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
-        } catch { problem = machine.words(for: error) }
+        } catch {
+            problem = machine.words(for: error)
+            Task { await readAnew(after: error) }
+        }
         // It stopped nothing, or nobody knows whether it did. So a queue that is on hold later can be news to the person, also for what they
         // sent meanwhile.
         stops[stop] = nil
@@ -1338,6 +1346,7 @@ public final class ConversationModel: Identifiable {
             (options, newsBeforeOptions) = (try await machine.client.choose(model: model, effort: effort, in: session), news)
         } catch {
             if !error.mayHaveRun { outcome = .refused(machine.words(for: error)) }
+            await readAnew(after: error)
             // The list that it was chosen from can be old, or it counted without an answer.
             await readOptions()
             if error.mayHaveRun { outcome = .unsure(change, before: before) }
