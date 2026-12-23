@@ -638,6 +638,89 @@ test("a file that is lost sends no chat from an Ollama elsewhere to the one on t
   }
 });
 
+/** The entries of monad's own loop, as "id state: hint". */
+const listed = async (phone: TestPhone) =>
+  (MachineResponseSchema.parse((await phone.machine()).json).backends ?? [])
+    .filter(({ harness }) => harness?.id === "monad")
+    .map(({ id, state, hint }) => `${id} ${state}${hint === undefined ? "" : `: ${hint}`}`);
+/** A port where nobody listens now. */
+function freePort(): number {
+  const { port, stop } = startFakeOllama();
+  stop();
+  return Number(port);
+}
+
+test("an Ollama that comes, gets a model, loses one and goes: the phone sees it without a restart and without a file", async () => {
+  const port = freePort();
+  const monadd = await boot({ MONAD_OLLAMA_PORT: String(port) });
+  const phone = await pairedPhone(monadd);
+  const nobody = ["native not_installed: No model is set up for monad's own loop on this computer. Name one in providers.json."];
+  await waitFor(async () => JSON.stringify(await listed(phone)) === JSON.stringify(nobody), "the first look");
+  const ollama = startFakeOllama({ port });
+  try {
+    await waitFor(async () => (await listed(phone))[0] === `${OLLAMA} ready`, "the next look", 30_000);
+    expect(await listed(phone)).toHaveLength(1);
+    expect(ollama.chats()).toEqual([]);
+    const id = await chat(phone, OLLAMA, "one");
+    expect(ollama.chats()).toHaveLength(1);
+
+    // Fetched a moment ago: whoever names it at once gets it, though no look was due.
+    ollama.state.models = { ...ollama.state.models, "new:latest": { context: 32_768 } };
+    expect((await move(phone, id, "native:ollama/new:latest")).json).toMatchObject({ model: "new:latest" });
+    await turn(phone, id, "two", "two");
+    expect(ollama.chats()[1]?.body).toMatchObject({ model: "new:latest", options: { num_ctx: 32_768 } });
+    expect(await listed(phone)).toEqual([`${OLLAMA} ready`, "native:ollama/new:latest ready"]);
+
+    // `monad harness` at the computer is a new look, which phones see too.
+    ollama.state.models = { "qwen3:8b": { context: 40_960 } };
+    await control(monadd, "/v1/harness");
+    expect(await listed(phone)).toEqual([`${OLLAMA} ready`]);
+    const { own } = SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+    expect(own?.map(({ id, state, hint }) => [id, state, hint])).toEqual([["native:ollama/new:latest", "unknown", undefined]]);
+    await move(phone, id, OLLAMA);
+
+    ollama.stop();
+    await control(monadd, "/v1/harness");
+    expect(await listed(phone)).toEqual([`${OLLAMA} unreachable: The server ollama on the computer does not answer. Start it there.`]);
+    await turn(phone, id, "three", "three");
+    const events = await eventsOf(phone, id);
+    expect(events.findLast(({ kind }) => kind === "error")?.payload).toEqual({ message: "ollama does not answer. It may be off or asleep. Try again later or choose another model." });
+    const { text } = await phone.machine();
+    expect([shown(text, [ollama.url]), text.includes(String(port)), shown(JSON.stringify(events), [ollama.url])]).toEqual([[], false, []]);
+    expect(existsSync(join(home, "providers.json"))).toBe(false);
+    // Once nobody has a chat there, nobody is told of it.
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/close`, { body: {} })).status).toBe(200);
+    expect(await listed(phone)).toEqual(nobody);
+  } finally {
+    ollama.stop();
+  }
+});
+
+test("right after monadd's start a chat goes to a model that only its server names", async () => {
+  configure(undefined, {}, [MODELS.claude]);
+  const first = await boot();
+  const phone = await pairedPhone(first);
+  const id = await chat(phone, MODELS.claude, "one");
+  await stop();
+  const port = freePort();
+  await boot({ MONAD_OLLAMA_PORT: String(port) });
+  const appPort = () => (JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo).appPort;
+  await waitFor(() => appPort() !== undefined, "the app listener");
+  // The first look found nobody, and the next one is not due for a while. The start of the chat makes one.
+  const back = phone.at(`http://127.0.0.1:${appPort()}`);
+  await back.machine();
+  const ollama = startFakeOllama({ port });
+  try {
+    const { ask, mark } = { ask: "The server ollama, on Mac mini, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.", mark: "6f6c6c616d610000" };
+    expect(refusal(await move(back, id, OLLAMA))).toEqual([409, "agreement_needed"]);
+    expect((await back.send("POST", providerPath(id), { body: { backend: OLLAMA, ask, mark }, nonce: await back.challenge() })).status).toBe(200);
+    await turn(back, id, "two", "two");
+    expect([ollama.chats().length, servers.claude.requests.length]).toEqual([1, 1]);
+  } finally {
+    ollama.stop();
+  }
+});
+
 test("a model that the settings do not name any more: the chat finds the way back to it, also to another address", async () => {
   const [old, moved] = [startFakeOpenAI(), startFakeOpenAI()];
   try {

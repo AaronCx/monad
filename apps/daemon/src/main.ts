@@ -273,6 +273,8 @@ const door = new AppDoor({
   }),
   harnesses: (machine) => harnesses.list({ machine, secret: token }),
   unlisted: (ids, machine) => unlisted(ids, process.env, { machine, secret: token }),
+  catchUp: () => harnesses.catchUp(),
+  lookFor: (backend) => harnesses.lookFor(backend),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,

@@ -62,6 +62,9 @@ export interface AppDoorOptions {
   harnesses?: (machine: string) => HarnessEntry[];
   /** The same for models that the list does not have (unlisted). Without it there is none. */
   unlisted?: (ids: string[], machine: string) => HarnessEntry[];
+  /** The waits for the servers that are asked for their models (Harnesses). Without them nobody waits. */
+  catchUp?: () => Promise<void>;
+  lookFor?: (backend: string) => Promise<void>;
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
   /** For tests: how long the machine stream waits between two news of one session (500 ms). */
@@ -135,6 +138,8 @@ export class AppDoor {
       sessions: this.sessions,
       harnesses: () => (options.harnesses ?? ((machine) => harnessList({ state: "unknown" }, { models: [] }, { machine, secret: "" })))(this.machineName()),
       unlisted: (ids) => options.unlisted?.(ids, this.machineName()) ?? [],
+      catchUp: async () => await options.catchUp?.(),
+      lookFor: async (backend) => await options.lookFor?.(backend),
       env: options.env,
     });
     this.questions = new AppQuestions({

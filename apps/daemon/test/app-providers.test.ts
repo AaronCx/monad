@@ -56,7 +56,7 @@ interface Turn {
   end: () => void;
 }
 
-async function setup() {
+async function setup(lookFor?: (backend: string) => Promise<void>) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-providers-")));
   const [home, folder] = [join(root, "home"), join(root, "app")];
   mkdirSync(home);
@@ -108,6 +108,7 @@ async function setup() {
     env,
     harnesses: (machine) => harnessList({ state: "ready" }, nativeSetup(env), { machine, secret: SECRET }),
     unlisted: (ids, machine) => unlisted(ids, env, { machine, secret: SECRET }),
+    lookFor,
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,
@@ -455,6 +456,104 @@ test("a chat can go back to a model that it ran on, also where the settings neve
   s.configure("http://192.0.2.7:11434/v1", [PC, PAID]);
   const { models: offered, own: gone } = SessionOptionsSchema.parse((await phone.send("GET", options(other))).json);
   expect([offered, gone?.map(({ id }) => id)]).toEqual([models("llama", "qwen"), [PC2]]);
+});
+
+describe("a request that names a model which the list does not have waits for a look at its server, and is judged after that", () => {
+  const NEW = "native:pc/new";
+  /** A door where each look takes until the test ends it with `then`, which says what is so by then. */
+  async function slow() {
+    const asked: string[] = [];
+    let end = Promise.withResolvers<void>();
+    const s = await setup(async (backend) => {
+      asked.push(backend);
+      await end.promise;
+    });
+    const phone = await pair(s.door);
+    await pair(s.door, "Tablet"); // Without a device the door would not even listen.
+    const during = async (request: Promise<Answer>, then: () => unknown) => {
+      const before = asked.length;
+      await waitFor(() => asked.length === before + 1, "the look");
+      await then();
+      end.resolve();
+      end = Promise.withResolvers();
+      return await request;
+    };
+    return { ...s, phone, asked, during, appears: () => s.configure("http://192.0.2.7:11434/v1", [PC, PAID, NEW]), goes: () => s.configure("http://192.0.2.7:11434/v1", [PC, PAID]) };
+  }
+
+  test("a change, in either form, an agreement and a start go on with what is there then", async () => {
+    const s = await slow();
+    const { phone } = s;
+    const id = await s.session();
+    expect((await s.during(put(phone, id, { backend: NEW }), s.appears)).json).toMatchObject({ model: "new" });
+    s.goes();
+    expect((await s.during(put(phone, await s.session(), { model: "new" }), s.appears)).json).toMatchObject({ model: "new" });
+    const other = await s.session({ backend: PAID });
+    const pc = await whoGets(phone, PC);
+    s.goes();
+    expect((await s.during(agree(phone, other, NEW, pc), s.appears)).json).toMatchObject({ model: "new" });
+    s.goes();
+    const body = { backend: NEW, mode: "interactive", ownCopy: false, prompt: { id: "p1", text: "hi" } };
+    const start = phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+    expect((await s.during(start, s.appears)).json).toMatchObject({ backend: NEW });
+    expect(s.asked).toEqual([NEW, NEW, NEW, NEW]);
+    // Nobody waits for one that is in the list or that the chat ran on.
+    s.goes();
+    expect([(await put(phone, id, { backend: PC })).status, (await put(phone, id, { backend: NEW })).status, (await put(phone, id, { model: "qwen" })).status]).toEqual([200, 200, 200]);
+    expect(s.asked).toHaveLength(4);
+  });
+
+  test("one that is not there then is refused, and nothing is changed", async () => {
+    const s = await slow();
+    const id = await s.session();
+    const before = s.state(id);
+    expect(refusal(await s.during(put(s.phone, id, { backend: NEW }), () => {}))).toEqual([400, "model_unavailable"]);
+    expect(refusal(await s.during(put(s.phone, id, { model: "new" }), () => {}))).toEqual([400, "model_unavailable"]);
+    const body = { backend: NEW, mode: "interactive", ownCopy: false, prompt: { id: "p1", text: "hi" } };
+    const start = s.phone.send("POST", "/app/v1/sessions", { body, nonce: await s.phone.challenge() });
+    expect(refusal(await s.during(start, () => {}))).toEqual([400, "backend_unavailable"]);
+    expect([s.state(id), s.manager.list()]).toEqual([before, [expect.objectContaining({ id })]]);
+  });
+
+  test("a chat that was closed, a server that moved, a folder that was taken off the list and a phone that was removed meanwhile get what they would get now", async () => {
+    const s = await slow();
+    const { phone } = s;
+    const [closed, moved, removed] = [await s.session(), await s.session({ backend: PAID }), await s.session()];
+    expect(refusal(await s.during(put(phone, closed, { backend: NEW }), async () => {
+      s.appears();
+      await s.manager.close(closed);
+    }))).toEqual([409, "session_closed"]);
+    s.goes();
+    const pc = await whoGets(phone, PC);
+    expect(refusal(await s.during(agree(phone, moved, NEW, pc), () => s.configure("http://192.0.2.8:11434/v1", [PC, PAID, NEW])))).toEqual([409, "agreement_needed"]);
+    s.goes();
+    const [project] = s.door.projects.all();
+    expect(refusal(await s.during(put(phone, removed, { backend: NEW }), () => {
+      s.appears();
+      s.door.projects.remove(project?.id as string);
+    }))).toEqual([403, "not_writable"]);
+    s.door.projects.add(project?.path as string);
+    s.goes();
+    const before = s.state(removed);
+    expect(refusal(await s.during(put(phone, removed, { backend: NEW }), () => {
+      s.appears();
+      s.door.revoke(phone.deviceId as string, "computer");
+    }))).toEqual([401, "device_revoked"]);
+    await Bun.sleep(20);
+    expect(s.state(removed)).toEqual(before);
+  });
+
+  test("a phone that is removed while its start waits starts nothing", async () => {
+    const s = await slow();
+    const body = { backend: NEW, mode: "interactive", ownCopy: false, prompt: { id: "p1", text: "hi" } };
+    const start = s.phone.send("POST", "/app/v1/sessions", { body, nonce: await s.phone.challenge() });
+    expect(refusal(await s.during(start, () => {
+      s.appears();
+      s.door.revoke(s.phone.deviceId as string, "computer");
+    }))).toEqual([401, "device_revoked"]);
+    await Bun.sleep(20);
+    expect(s.manager.list()).toEqual([]);
+  });
 });
 
 test("a message that waits goes to the provider that holds as it is sent, and a running turn stays where it began", async () => {

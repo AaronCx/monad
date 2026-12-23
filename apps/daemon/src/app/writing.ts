@@ -67,6 +67,10 @@ export interface AppWritingOptions {
   harnesses: () => HarnessEntry[];
   /** The same for models that the list does not have. */
   unlisted: (ids: string[]) => HarnessEntry[];
+  /** Waits, half a second at most, until the list has what the servers have now that are asked for their models. */
+  catchUp: () => Promise<void>;
+  /** Waits, 2 s at most, for a new look at the server of a model that somebody names and that the list does not have. */
+  lookFor: (backend: string) => Promise<void>;
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
 }
@@ -152,6 +156,12 @@ export class AppWriting {
    */
   backends(): MachineBackend[] {
     return this.options.harnesses().map((entry) => this.forPhone(entry));
+  }
+
+  /** The same for a phone that asks for the list: what a server got a minute ago is in it. */
+  async backendsNow(): Promise<MachineBackend[]> {
+    await this.options.catchUp();
+    return this.backends();
   }
 
   private forPhone({ id, name, state, harness, hint, version, provider, models }: HarnessEntry): MachineBackend {
@@ -262,6 +272,7 @@ export class AppWriting {
     if (chat && ownCopy) {
       return no("invalid_request");
     }
+    await this.lookFor(body.backend, []);
     const refused = this.offerRefusal(body, chat);
     if (refused) {
       return no(refused);
@@ -346,6 +357,16 @@ export class AppWriting {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
     }
     return no(code);
+  }
+
+  /**
+   * A model that nobody can choose from the list as it is known: its server can have it since a moment ago, or was not asked
+   * yet because monadd has just started. What holds is judged after this, since anything can have changed meanwhile.
+   */
+  private async lookFor(backend: string, own: HarnessEntry[]): Promise<void> {
+    if (![...this.options.harnesses(), ...own].some((entry) => entry.id === backend && entry.models !== undefined)) {
+      await this.options.lookFor(backend);
+    }
   }
 
   /**
@@ -549,8 +570,16 @@ export class AppWriting {
    * own model has lost, when that model is named again. No vendor is asked: one that refuses the choice says so as the
    * next message starts, which then waits for another choice. Another model of monad's own loop is a backend (setBackend).
    */
-  setOptions(device: DeviceRecord, id: SessionId, change: Exclude<ChangeOptions, { backend: string }>): Outcome<SessionOptions> {
+  async setOptions(device: DeviceRecord, id: SessionId, change: Exclude<ChangeOptions, { backend: string }>): Promise<Outcome<SessionOptions>> {
     const { manager, devices } = this.options;
+    const before = this.changeable(id);
+    if (!before.ok) {
+      return before;
+    }
+    const was = parseBackendId(before.value.backend);
+    if (was?.kind === "native" && change.model !== undefined && change.model !== was.model) {
+      await this.lookFor(`native:${was.provider}/${change.model}`, this.ownModels(before.value));
+    }
     const found = this.changeable(id);
     if (!found.ok) {
       return found;
@@ -575,7 +604,7 @@ export class AppWriting {
       return ok(now);
     }
     if (spec.kind === "native") {
-      return this.setBackend(device, id, `native:${spec.provider}/${model}`);
+      return await this.setBackend(device, id, `native:${spec.provider}/${model}`);
     }
     if (!this.changes.take(device.id)) {
       return no("too_many_changes");
@@ -609,10 +638,18 @@ export class AppWriting {
    * judges both, in the step that writes the change. How a server stands is no reason to refuse: the next message says
    * what is wrong.
    */
-  setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver): Outcome<SessionOptions> {
+  async setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver): Promise<Outcome<SessionOptions>> {
+    const before = this.changeable(id);
+    if (!before.ok) {
+      return before;
+    }
+    await this.lookFor(backend, this.ownModels(before.value));
     const found = this.changeable(id);
     if (!found.ok) {
       return found;
+    }
+    if (!this.options.devices.isActive(device.id)) {
+      return no("unauthorized");
     }
     const [now, next] = [parseBackendId(found.value.backend), parseBackendId(backend)];
     const all = [...this.options.harnesses(), ...this.ownModels(found.value)];
