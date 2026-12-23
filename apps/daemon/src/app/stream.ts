@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  type FoldersChanged,
+  type MACHINE_STREAM_FOLDERS_CHANGED,
   MACHINE_STREAM_QUESTION,
   type MACHINE_STREAM_QUESTION_SETTLED,
   MACHINE_STREAM_QUEUE,
@@ -351,7 +353,8 @@ export type MachineNews =
   | { name: typeof MACHINE_STREAM_QUESTION_SETTLED; data: QuestionSettledNews }
   | { name: typeof MACHINE_STREAM_SESSION; data: SessionSummary }
   | { name: typeof MACHINE_STREAM_SESSION_GONE; data: SessionGone }
-  | { name: typeof MACHINE_STREAM_QUEUE; data: QueueNews };
+  | { name: typeof MACHINE_STREAM_QUEUE; data: QueueNews }
+  | { name: typeof MACHINE_STREAM_FOLDERS_CHANGED; data: FoldersChanged };
 
 /** Where the machine stream gets its sessions: the door's MachineFeed. */
 export interface MachineSource {

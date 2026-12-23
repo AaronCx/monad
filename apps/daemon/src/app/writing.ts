@@ -161,6 +161,11 @@ export class AppWriting {
       return options.projects.writable(record).writable ? "start" : "hold";
     });
     options.manager.judgePermissions(permissionsJudge(options.projects, options.devices));
+    // Who hears that the lists changed loads them again, and gets none whose reading began before.
+    options.projects.observe(() => {
+      this.listing = undefined;
+      this.levels.clear();
+    });
   }
 
   /** monadd stops: the git that makes a copy, which has no session yet that ends it, does not outlive it. */
@@ -226,8 +231,13 @@ export class AppWriting {
     const place = JSON.stringify([ref.areaId, ref.path]);
     let reading = this.levels.get(place);
     if (reading === undefined) {
-      reading = this.options.projects.level(ref, FOLDER_LEVEL_MAX).finally(() => this.levels.delete(place));
-      this.levels.set(place, reading);
+      const read = this.options.projects.level(ref, FOLDER_LEVEL_MAX).finally(() => {
+        if (this.levels.get(place) === read) {
+          this.levels.delete(place);
+        }
+      });
+      reading = read;
+      this.levels.set(place, read);
     }
     const level = await reading;
     // The area can be off the list since the reading began, also for a request that came after that and shares it.

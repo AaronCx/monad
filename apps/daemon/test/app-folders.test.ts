@@ -11,6 +11,8 @@ import {
   type DaemonInfo,
   FOLDER_LEVEL_MAX,
   FolderLevelSchema,
+  FoldersChangedSchema,
+  MACHINE_STREAM_FOLDERS_CHANGED,
   type OpenPairingResponse,
   type ProjectList,
   ProjectListSchema,
@@ -219,6 +221,36 @@ test("a start that carries what its folder was begins only while that is so: a r
   expect(execFileSync("git", ["branch", "--list", "monad/*"], { cwd: s.app, encoding: "utf8" })).toBe("");
   // What is not there at all says so, as before.
   expect(refusal(await s.start(copy, "late"))).toEqual([404, "project_unavailable"]);
+});
+
+test("a connected phone hears that a folder was registered or taken off the list, and not which", async () => {
+  const s = await setup();
+  const stream = await s.phone.openStream();
+  const news = () => stream.events.filter(({ name }) => name === MACHINE_STREAM_FOLDERS_CHANGED).map(({ data }) => FoldersChangedSchema.parse(JSON.parse(data)));
+  const { id } = s.projects.add(s.app, "The app");
+  await waitFor(() => news().length === 1, "the news of the folder");
+  expect((await s.list()).projects.map(({ name }) => name)).toEqual(["The app"]);
+  s.projects.remove(id);
+  await waitFor(() => news().length === 2, "the news that it is gone");
+  expect((await s.list()).projects).toEqual([]);
+  // What changes nothing is no news.
+  expect(() => s.projects.add(join(s.root, "nowhere"))).toThrow("cannot be registered");
+  expect(s.projects.remove(id)).toBeUndefined();
+  s.projects.add(s.app);
+  await waitFor(() => news().length > 2, "the news of the folder that is back");
+  expect(news()).toEqual([{}, {}, {}]);
+  expect(stream.text()).not.toContain("The app");
+  expect(stream.text()).not.toContain(s.root);
+  stream.close();
+});
+
+test("a list that is asked for after a folder was added has it, also while an older list is still being read", async () => {
+  const s = await setup();
+  s.projects.add(s.app);
+  const before = s.door.writing.projectList(); // git reads that folder now.
+  s.projects.add(join(s.work, "github", "monad"));
+  const after = s.door.writing.projectList();
+  expect([(await before).projects.length, (await after).projects.length]).toEqual([1, 2]);
 });
 
 describe.skipIf(process.platform === "win32")("the folders of an area", () => {
@@ -713,6 +745,17 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     expect([await before, await after]).toMatchObject([gone, gone]);
   });
 
+  test("a level that is asked for after a folder in it was registered says so, also while it is still being read", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const github = { areaId, path: ["github"] };
+    const before = s.door.writing.folders(github);
+    const { id } = s.projects.add(s.app);
+    const after = s.door.writing.folders(github);
+    const idOf = (answer: Awaited<typeof after>) => (answer.ok ? answer.value.folders.find(({ name }) => name === "app")?.projectId : answer.code);
+    expect([idOf(await before), idOf(await after)]).toEqual([null, id]);
+  });
+
   test("a level with more folders than a phone gets says so", async () => {
     const s = await setup();
     const { id: areaId } = await s.projects.addArea(s.work);
@@ -818,6 +861,9 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     const s = await monadd();
     const { areaId } = s.places.picked.folder;
     const area = { id: areaId, name: "work", path: s.work, addedAt: expect.any(String), usable: true };
+    const stream = await s.phone.openStream();
+    cleanups.push(() => stream.close());
+    const news = () => stream.events.filter(({ name }) => name === MACHINE_STREAM_FOLDERS_CHANGED).map(({ data }) => data);
     expect(await s.master("POST", "/v1/projects", { path: s.work, area: true })).toEqual({ status: 201, json: { project: area } });
     const { json } = await s.master("GET", "/v1/projects");
     expect([json.projects.map(({ path }: { path: string }) => path), json.areas]).toEqual([[s.registered], [area]]);
@@ -836,6 +882,9 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     const removed = await s.master("DELETE", `/v1/projects/${areaId}`);
     expect(removed).toEqual({ status: 200, json: { removed: true, project: { ...area, usable: false } } });
     expect((await s.master("DELETE", `/v1/projects/${areaId}`)).json.code).toBe("unknown_project");
+    // The command line has monadd write its lists, so a phone hears of it. Naming the area again was one, taking it off another.
+    await waitFor(() => news().length === 2, "the news of the area");
+    expect(news()).toEqual(["{}", "{}"]);
     expect([(await s.summary(id)).writable, (await s.list()).areas]).toEqual([false, []]);
   });
 

@@ -28,6 +28,13 @@ export const RECENT_FOLDERS_MAX = 10;
 
 /** The machine stream's event when the queue of a session changed (QueueNewsSchema). */
 export const MACHINE_STREAM_QUEUE = "queue";
+/**
+ * details-v1: the machine stream's event when a folder or an area was added, named anew or taken off its list on the
+ * computer. It does not say which, and a phone loads the lists again.
+ */
+export const MACHINE_STREAM_FOLDERS_CHANGED = "folders-changed";
+export const FoldersChangedSchema = z.strictObject({});
+export type FoldersChanged = z.infer<typeof FoldersChangedSchema>;
 
 // ---------------------------------------------------------------- ids
 

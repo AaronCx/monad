@@ -428,7 +428,8 @@ second for one session and always with its last state, and `session-gone` with `
 observer of the manager (`SessionManager.observe`) feeds all machine streams, and each summary is computed once
 for all of them (`MachineFeed`). A stream that opens while a change waits to be told gets that session's next
 news whatever the others were told last, so the others may hear the same summary twice. Since milestone 4 it also
-says each question that waits, and that it was settled (section "Questions").
+says each question that waits, and that it was settled (section "Questions"), and since `details-v1` that the lists of the
+folders changed (section "Folders of an area").
 
 **The search.** `POST /app/v1/search {"q", "limit"?}` (30 by default, 100 at most, `q` up to 4,096 characters, of which
 the search reads 1,000; a POST because a body is sealed and a target is not): first the sessions whose title has every
@@ -999,6 +1000,15 @@ that are registered. Names only, never a path, a file or a count of files. It is
 5,200 folders took 20 to 140 ms on the development Mac. Requests for a level that is being read share it, so one with very
 many folders is in monadd's memory once. Where the area is off the list by the end of the reading, all of them get
 `project_unavailable`.
+
+**News of the lists** (`details-v1`). When a folder or an area is added, named anew or taken off its list, every connected
+phone gets the event `folders-changed` on the machine stream at once, with `{}`: it does not say which, and the phone loads
+`GET /app/v1/projects` and the level that it shows again. A list or a level that is asked for from then on is read anew, and
+does not share a reading that began before (above). `monad project add` and `remove` in a terminal have monadd do it
+(`/v1/projects`), so they are heard. Three things are not: what a second monadd on the same database writes, or anything else
+that writes into it; a folder that is made, renamed or deleted on the disk; and what happened while the phone was not
+connected, so it loads the lists again when its stream opens. A summary's `writable` and `project` follow the lists too, and no
+`session` event comes for that alone.
 
 **A start** names `folder` in the place of `projectId`; both, or the area itself, is `invalid_request`. The signature covers
 the body and so the place. A registered folder named by its place is that project, with all that it may. Any other is a
