@@ -567,7 +567,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   (403), and a chat that is longer than the model takes. A phone reads them, so none has the provider's words, which
   can quote a part of the key. Where the words about length name the room for the answer too, the sentence does as well:
   vLLM refuses even "hi" when `maxOutputTokens` is its whole window. A code counts only in the field for one, and words
-  about money only where a message begins, because a server may quote what it was sent. OpenRouter puts what the provider
+  about money only where a message begins, because a server may quote what it was sent. Words for length count anywhere
+  in a message: one that quotes a text about it shortens the chat for nothing. OpenRouter puts what the provider
   behind it answered into one string, `metadata.raw`: that one is read like an answer, and a code in any other string is
   a quote. LM Studio's source is not public, so its words for length are those that its public bug tracker shows.
 - An address in any other error is written as `[address]`. Words that still name a place (numbers of an address, a host, a

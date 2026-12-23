@@ -481,7 +481,7 @@ const LENGTH = [
   "(?:fit in|greater than the|reached|loaded with) context length",
 ].join("|");
 const TOO_LONG = new RegExp(
-  `${CODE}(?:context_length_exceeded|exceed_context_size|request_too_large)|${WORDS}[^"\n]*?(?:${LENGTH})`,
+  `${CODE}(?:context_length_exceeded|exceed_context_size|request_too_large)|${WORDS}[^"\n\r\u2028\u2029]*?(?:${LENGTH})`,
   "im",
 );
 /** Where such words name the room for the answer too: a short chat gets them when that room is as large as the window. */
@@ -492,7 +492,7 @@ const ADDRESS = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi;
 const PLACE = new RegExp(
   [
     /\b\d{1,3}(?:\.\d{1,3}){3}\b|::[\da-f]|[\da-f]::|(?:\b[\da-f]{1,4}:){4}/,
-    /\b[a-z][\w.-]{0,62}:\d{2,5}\b|\bport \d{2,5}\b|getaddrinfo|ENOTFOUND|EAI_AGAIN|no such host|resolve host|\bhost=/,
+    /\b[a-z][\w.-]{0,62}:\d{2,5}\b|\bport\W{1,3}\d{2,5}\b|getaddrinfo|ENOTFOUND|EAI_AGAIN|no such host|resolve host|\bhost=/,
     /(?:\b[a-z][a-z\d-]{0,62}\.){2}[a-z]|[a-z\d]\.(?:[a-z]{2}|com|net|org|dev|app|cloud|local|lan|home|internal|corp|test|example)\b/,
     /(?<![\w.<>/-])~?\/(?!v1\/)[\w.]|<\/[\w.-]+\/|\b[a-z]:[\\/]|\\\\\w/,
   ].map(({ source }) => source).join("|"),

@@ -729,6 +729,7 @@ describe("what a failed turn says", () => {
     ["a host without a dot", 502, gpt(null, "lookup my-pc: no such host"), inTheLog(502)],
     ["a host at home", 502, gpt(null, "cannot reach nas.local"), inTheLog(502)],
     ["a host and its port apart, as curl says it", 502, gpt(null, "Failed to connect to my-pc port 11434 after 2 ms: Couldn't connect to server"), inTheLog(502)],
+    ["the same with a sign between them", 502, gpt(null, "cannot reach my-pc, port=11434"), inTheLog(502)],
     ["a host with a port", 404, gpt(null, "no route at gateway.internal.example:8443/v1/chat/completions"), inTheLog(404)],
     ["a path", 500, gpt(null, "open /Users/somebody/.ollama/models/blobs/sha256-0123: no such file or directory"), inTheLog(500)],
     ["a path in the home folder", 500, gpt(null, "cannot load '~/models/x.gguf'"), inTheLog(500)],
@@ -820,6 +821,15 @@ describe("what a failed turn says", () => {
       details.push(providerErrorDetail(failure, address));
     }
     expect(details).toEqual(cases.map(([, , , detail]) => `${detail}${address})`));
+  });
+
+  test("an answer of line ends alone is read at once, whatever kind they are", () => {
+    const began = performance.now();
+    for (const end of ["\n", "\r", "\u2028", "\u2029"]) {
+      const error = new APICallError({ message: "Bad Gateway", url, requestBodyValues: {}, statusCode: 502, responseBody: end.repeat(50_000) });
+      expect(providerErrorText(error, "native:openai/gpt-x")).toBe("Bad Gateway");
+    }
+    expect(performance.now() - began).toBeLessThan(3000); // Ten seconds for each kind that the words may run across.
   });
 
   test("something that is not an error", () => {
