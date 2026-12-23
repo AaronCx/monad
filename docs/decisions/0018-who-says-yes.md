@@ -1,7 +1,7 @@
 # 0018: Who says yes in a session: a person, or nothing asks
 
 Date: 2026-12-23
-Status: accepted. The computer's side is built. No client can choose it yet: the phone's signed requests are the second half.
+Status: accepted, and built on the computer, the phone's requests with it (`modes-v1`). The app has no screen for it yet.
 Context: every interactive session asks a person before each command, each change of a file and each foreign tool (records
 0007 and 0014). The owner wants that to stay the usual way, and beside it sessions in which nothing asks.
 
@@ -113,7 +113,8 @@ leaves only when its signature covered the mode that holds now, and its phone ma
 | The message | What becomes of it |
 |---|---|
 | of a phone, signed for `skip` | starts, or waits its turn |
-| of a phone, signed without it or not signed | refused: `permissions_changed`, or `signature_required` |
+| of a phone, signed without it | refused: `permissions_changed` |
+| of a phone, not signed | refused: `signature_required` |
 | of a phone that may not | refused with `allow_on_computer` |
 | the words with a denial | the signature covered the question and not the mode, so they count as `ask`: they wait, and the queue is held |
 | one that waited since before | is not sent, goes back to the front of the queue, and the log says why |
@@ -121,6 +122,51 @@ leaves only when its signature covered the mode that holds now, and its phone ma
 | of the command line, an editor (ACP) or the control API | refused: `Nothing asks in this session, so it takes messages only from the phone. To go on here: monad permissions ask <id>` |
 
 A waiting message keeps the mode that it was signed for, in the queue and over a restart.
+
+## At the phone
+
+Capability `modes-v1`. **The word stands in the address**, and so in the third line of the text that the approval key signs (record
+0014, "Signed requests"), which has no line of its own for it and needs none. Absent means `ask`. A monadd from before knows no
+parameter there and refuses the request with 400 `invalid_request`, so it never starts a session that asks for a person who
+signed for one that does not.
+
+| Request | Signed | What it does |
+|---|---|---|
+| `POST /app/v1/sessions?permissions=skip` | always | a start; nothing asks from its first message on |
+| `POST /app/v1/sessions/:id/prompt?permissions=skip` | always | a message for a session in which nothing asks. Where the session asks by now it goes too, and a person is asked |
+| `POST /app/v1/sessions/:id/asking?permissions=skip`, body `{}` | always | the session stops asking, between two answers. Where it has already, nothing changes |
+| `POST /app/v1/sessions/:id/ask-again`, body `{}` | never | the session asks again (below) |
+
+The first, third and fourth answer the session's summary, the second what every message gets, `{"id", "state"}`. With `auto` in
+its place a start and `asking` are `permissions_refused`. `packages/protocol/src/modes-examples.json` has an example of each, with
+what is signed, and is what both sides test against.
+
+| Refusal | When |
+|---|---|
+| 403 `permissions_refused` | it cannot be so in that session or for that phone. `reason` has a word of the table above, `message` its sentence |
+| 409 `permissions_changed` | the message was signed for a session that asks more than this one does |
+| 409 `turn_running` | `asking` while an answer runs |
+| 409 `prompt_id_reused` | the same start once more with another word: the word belongs to what was asked for |
+| 401 `signature_required`, `signature_invalid`, `nonce_refused` | no signature on a message, one for another request, another session or another phone, and one whose number is spent |
+
+- **A start** is judged before anything is made, so a refused one leaves nothing behind. Only where the folder turns out not to be
+  the person's own once the session is there, because a pull request was looked at in it, that session is closed. It chooses in the step in which the
+  agent begins to start. That can take a minute, every list says so meanwhile, and a person who has it ask again in that
+  minute is not overruled by the end of the start: the first message then goes, and what it wants to do is a question. A
+  repeat of the start, which a phone sends when no answer came, gives the session as it is by then and never chooses again.
+- **What is said of a session.** Its summary has `permissions`, with `permissionsBy` (`{"deviceId", "name"}`, the phone) and
+  `permissionsUntil` (the time at which it asks again by itself, absent while an answer runs), and `signsMessages` is true. **Its
+  `mode` has the word `skip` too.** An app that does not know `permissions` shows `mode`: `interactive` as "Asks", and a word that it
+  does not know as it is. The app in this source tree knows the field, says "Nothing asks", and knows nothing of the
+  requests above. Either reads the list and the log as before, cannot send a message there, and is told why by
+  `signature_required`. It can stop an answer, and answer the questions that there are.
+- **What a phone can choose.** Each backend in the machine's answer and the options of each session have `permissions`:
+  the three words, whether this phone can choose each, and `reason` and `message` where not. An app reads that before it
+  shows a choice, and need not know the rules.
+- **The queue** with `?signatures=true` says of each message which word it was signed for.
+- **The audit** has `permissions` in `session_started`, and `permissions_refused` with the session, the word that was wanted and why:
+  for each refusal of the table but `turn_running` and `prompt_id_reused`, also for a signature that did not hold, and at most
+  ten a minute for one phone, because the request key alone can send them.
 
 ## When it ends
 
@@ -141,7 +187,8 @@ sessions, and commands that it has started can go on after it asks again.`
 - **To ask again is the safe side.** It needs no fingerprint and works at any moment, from every paired phone. Before it does
   anything it drops every one-time number that is open, of all phones: a signed request for `skip` that got stuck on its way
   would else arrive later and undo it. Also where the session asks already. A question that was open gets a new number as a
-  phone reads it again.
+  phone reads it again. It is never counted and needs no right to write in the session: nothing may be in its way. So any
+  paired phone can take the open numbers of the others whenever it wants, and they sign once more.
 - **The hour** is a timer and is checked at every message and question too, so that one that passed while the computer slept
   counts.
 - **Two monadds on one database** (record 0014, "Writing"). The row names the process in which it was chosen and the lock file
@@ -179,12 +226,16 @@ The audit has `skip_allowed` and `skip_forbidden` for each phone, and `permissio
 - **A yes for as long as the session has `skip`.** It would answer for a person who pressed Stop, and for one who is asleep.
 - **A setting that every new session starts with.** Asking is what happens when nobody chose.
 - **`skip` in a copy only.** See "Which sessions".
+- **An eighth line in the signed text.** Every phone signs seven, and the address is one of them.
+- **Only the new field in the summary, and `mode` as it was.** Every app of before would then have said that such a session asks.
 
 ## What this does not cover
 
 - What a session did while nothing asked. There is no list of it but the log, and nothing takes it back.
 - Other sessions that read what it wrote. A later session in that folder follows a `CLAUDE.md` that this one changed.
 - A command that ends in the middle of the next answer and makes Claude go on by itself: what it does then counts as that answer.
+- What needs no signature elsewhere needs none here: every paired phone can stop an answer, close the session, choose its
+  model and take a waiting message back.
 - An older monad on the same database. It does not know the field, so every session asks there. It does not know the event
   either, and cannot open a session that has one in its log.
 - `monad exec --policy sandbox`, which is another thing: one run in a container that is thrown away, with no session in monadd (record
@@ -193,9 +244,13 @@ The audit has `skip_allowed` and `skip_forbidden` for each phone, and `permissio
 ## Tests
 
 `packages/engine/test/permissions.test.ts` (which sessions, which phones, when monad says yes, every message, every end, two
-monadds with real locks and one that is killed), `apps/daemon/test/app-permissions.test.ts` (the door: the computer's requests, the
-one-time numbers, a phone that does not know of it, the words of a denial, the audit), `app-permissions-monadd.test.ts` (a real
-monadd: a program that pairs itself, one that writes into the database, a kill and a new start), `checks-question.test.ts` (a run
+monadds with real locks and one that is killed), `apps/daemon/test/app-permissions.test.ts` (the door: the computer's requests; the
+phone's, with every refusal, repeats, a start that somebody has ask meanwhile, the one-time numbers, the queue, the audit; a phone
+that does not know of it; the words of a denial; and every request of `modes-examples.json` against its answer),
+`app-permissions-monadd.test.ts` (a real monadd: a program that pairs itself, one that writes into the database, a kill and a new
+start; and a phone that begins a session in monad's own loop, whose files are real ones, another phone that has it ask in the
+middle of the answer, and requests that were signed before that), `packages/protocol/test/app-modes.test.ts` (the shapes, and that the
+examples are what they say), `checks-question.test.ts` (a run
 of monad's checks), `packages/backends/test/vendor-asks.test.ts` (the pinned Claude Code against a fake model: every call that acts,
 and what it does by itself after an answer), `native/nothing-asks.test.ts` (monad's own loop), `apps/cli/test/permissions.test.ts`
 (the commands, a real monadd among them).

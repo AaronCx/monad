@@ -137,8 +137,10 @@ approval key signs the request too ("Signed requests").
 | `POST /app/v1/search` | device | Over titles and what was said (milestone 3a). A POST, because a target is not sealed |
 | `GET /app/v1/projects` | device | The registered folders, without their paths (milestone 3b); the areas and the folders picked last (`folders-v1`) |
 | `POST /app/v1/folders` | device | The names of the folders on one level of an area (`folders-v1`). A POST like the search |
-| `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b) |
-| `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b), or in a picked folder that is no repository |
+| `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b); with `?permissions=skip` one in which nothing asks (`modes-v1`, record 0018) |
+| `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b), in a picked folder that is no repository, or one in which nothing asks, and whenever its address has another word than `ask` in `permissions` (`modes-v1`) |
+| `POST /app/v1/sessions/:id/asking?permissions=skip` | device+signature | The session stops asking, between two answers (`modes-v1`, record 0018) |
+| `POST /app/v1/sessions/:id/ask-again` | device | The session asks a person again, at any moment (`modes-v1`) |
 | `GET /app/v1/sessions/:id/queue` | device | The messages that wait for the turn to end (milestone 3b) |
 | `GET /app/v1/sessions/:id/queue?signatures=true` | device | The same queue with a signature flag per message (`queue-signatures-v1`) |
 | `DELETE /app/v1/sessions/:id/queue/:promptId` | device | Take a waiting message back (milestone 3b) |
@@ -166,9 +168,10 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `app.json` or the host name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`,
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
-`mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1` and
-`providers-v1`) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
-and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016). Nothing
+`mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
+`providers-v1` and `modes-v1`) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
+and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
+`modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
 about accounts, paths or sessions. The answer waits for no vendor.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
@@ -275,8 +278,9 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   another opening of the door is 401 `nonce_refused`, on every route: the phone gets a new nonce and asks the person
   again.
 - `signedRequestRefusal` (`apps/daemon/src/app/signature.ts`) is called by the dispatcher for a route declared
-  `"device+signature"`, and for `"device+signature-in-fix"` when the session is in fix mode or in a picked folder that is
-  no repository (`SessionManager.signsMessages`), so a handler cannot forget it. An answer to a question has a kind of its own, `"device+signature-on-question"`, checked there by
+  `"device+signature"`, and for `"device+signature-in-fix"` when the session is in fix mode, in a picked folder that is
+  no repository or one in which nothing asks (`SessionManager.signsMessages`), or when the address says something else than
+  that a person is asked, so a handler cannot forget it. An answer to a question has a kind of its own, `"device+signature-on-question"`, checked there by
   `verifySignedAnswer` (section "Questions"). `pair/token` is the one route that asks by itself (`pairing.ts`), because
   it takes a request with this signature and one without.
 
@@ -328,7 +332,8 @@ archived sessions and only they; without it they are left out. A summary holds n
 
 | Field | From |
 |---|---|
-| `title`, `mode`, `createdAt` | the record |
+| `title`, `mode`, `createdAt` | the record; where nothing asks `mode` has that word, `skip` (record 0018) |
+| `permissions` | who says yes: `ask`, or `skip`, and then with `permissionsBy` and `permissionsUntil` (`modes-v1`) |
 | `lastActiveAt` | `updated_at`: every event, and a change of status or mode; never a title, a pin or an archive |
 | `state` | `closed`, `running` or `waiting_for_permission` from the status, the last also while a client is asked; otherwise `error` when the newest turn ended with an error event, else `idle`. An error outside a turn (a failed start, a failed change of mode, a vendor that reports one while idle) ends no turn |
 | `openQuestions` | the policy: questions held, and those a client is being asked (`PermissionPolicy.openCount`, which only reads) |
@@ -499,8 +504,9 @@ address. `mode` is `interactive`, or `fix` together with `ownCopy` in a register
 never said, and what is chosen in a registered or a picked folder, whose settings decide too, is checked with the same
 codes when its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below)
 comes after these and before the folder is looked at. The start is safe to repeat: `app_starts`
-keeps, by device and first message id, the session it made and the SHA-256 of the body; the same body again gives
-that session (and sends its first message, which never runs twice), another body under the same id is
+keeps, by device and first message id, the session it made and the SHA-256 of the body, or, of a start in which nothing
+asks, that of `skip`, a line break and that hash; the same start again gives
+that session (and sends its first message, which never runs twice), another body or another word under the same id is
 `prompt_id_reused`, and a start that failed gives its refusal again. Ten at once wait for the first.
 
 In order: the checks above; the folder (the registered one, its own copy, a picked one, or a chat's), where a picked
@@ -532,8 +538,8 @@ assume-unchanged), with `git worktree remove` without force, and keeps its branc
 as before; a chat's folder stays.
 
 **A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, declared `device+signature-in-fix`: the dispatcher asks
-the route whether this request must be signed (the session is in fix mode at that moment, or in a picked folder that was
-no repository), right before the handler, which runs in the same step, so the mode it was judged by is the mode it is taken in. Without the
+the route whether this request must be signed (the session is in fix mode at that moment, in a picked folder that was
+no repository, or one in which nothing asks), right before the handler, which runs in the same step, so the mode it was judged by is the mode it is taken in. Without the
 signature's headers it is refused with `signature_required` (401), so the phone signs and sends it again; a
 signature over another session, body or nonce is `signature_invalid`. The handler is told whether the dispatcher
 verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB; this route,
@@ -555,14 +561,14 @@ a restart of monadd, hold the queue (`sessions.queue_held`): it does not go on b
 sends something or takes a waiting message back, also after a restart: a phone's message goes behind the queue,
 which starts with its oldest message; a prompt from the command line runs first, and the queue goes on once that
 turn has ended well. One sent or taken back after a cancel, while the cancelled turn still ends, is that decision
-too, and the queue goes on once the turn has ended. Where messages are signed, in fix mode and in a picked folder that
-is no repository, only a signed act is the person's decision: the phone takes a message back without a signature, so
+too, and the queue goes on once the turn has ended. Where messages are signed, in fix mode, in a picked folder that
+is no repository and where nothing asks, only a signed act is the person's decision: the phone takes a message back without a signature, so
 there only a signed message lets a held queue go on.
 
 Every message of a phone's is judged again, by one function (`SessionManager.keepsBack`): as it leaves the queue, in the
 very step in which it leaves for the vendor or the model, and before one that nobody got goes back to the queue. It asks
 whether the device is still paired, whether the phone may still write there (`Projects.writable`), and whether the message
-has a signature where one is needed: it may have waited, or been taken, while the session was interactive. A message that
+has a signature where one is needed, in a session in which nothing asks one for that (record 0018): it may have waited, or been taken, while the session was interactive. A message that
 may not start holds the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for
 the person, who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered
 again and sends something.
@@ -639,7 +645,7 @@ on. The ACP path does not queue: a second prompt during a turn is refused as bef
 **Reading signature records.** A paired client that sees `queue-signatures-v1` in the machine's capabilities
 can request `GET /app/v1/sessions/:id/queue?signatures=true`. This returns the same fields, oldest first, with
 a required boolean `signatureRecorded` on each prompt (`QueueWithSignaturesSchema`). It reads `prompt_queue.signed`
-alongside that message. A signed retry of the same id does not change the original record. A false value means
+alongside that message. With `modes-v1` each also has `permissions`, the word that it was signed for (record 0018). A signed retry of the same id does not change the original record. A false value means
 there is no signature on record, including for messages stored before the column existed. A true value applies
 only to that send. It grants no other permission and does not say that the message can start.
 
@@ -2415,6 +2421,7 @@ solve" there.
   `apps/daemon/test/app-options.test.ts` (both routes: what is offered, every refusal, two phones, the limit, the log and
   the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart,
   a model that loses its efforts, and a folder with fewer models than the others).
+- `modes-v1`: record 0018, "Tests".
 - `providers-v1`: `packages/engine/test/session-options.test.ts` (what is asked and written, what is never written, two
   monadds, a database from before, a provider that cannot be used), `apps/daemon/test/app-providers.test.ts` (both routes:
   signatures, sentences, marks, bodies, every refusal, the limit, two phones, an address that changes, a model that the

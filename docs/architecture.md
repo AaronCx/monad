@@ -437,7 +437,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   the folders picked last), `POST /app/v1/folders` (capability `folders-v1`: the names on one level of an area),
   `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude
   or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
-  phone's making, signed when the session is in fix mode at that moment, or in a picked folder that is no repository), `GET` and
+  phone's making, signed when the session is in fix mode at that moment, in a picked folder that is no repository or one in
+  which nothing asks), `GET` and
   `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for
   that turn and no other) and `/close`. `GET` and `PUT /app/v1/sessions/<id>/options` (capability `options-v1`) say and
   change the model and effort of the next message (`model`, `effort` or both; ten a minute for one device), never the
@@ -451,6 +452,12 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not
   trusted, asks before every command and change, and has no copy, no fix mode, no project's instructions and no checks
   tool (decision record 0014, "Folders of an area"). A cancel too, and ten a minute for one device;
+- who says yes in a session (capability `modes-v1`, decision record 0018): `?permissions=skip` in the address of a start and of a
+  message, and `POST /app/v1/sessions/<id>/asking?permissions=skip`, each always signed, so that the signature covers it;
+  `POST /app/v1/sessions/<id>/ask-again` is not signed, works from every paired phone, and takes back every open one-time number
+  first (`AppDoor.askAgain`). A summary has `permissions`, `permissionsBy` and `permissionsUntil`, and in `mode` the same word; the
+  machine's backends and a session's options say what this phone can choose. `modes-examples.json` in `packages/protocol/src`
+  has the requests with their answers for the tests of both sides;
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a
