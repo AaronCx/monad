@@ -162,7 +162,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
     expect(said).not.toContain("account.example");
   }
   expect(log).not.toContain(baseURL);
-  for (const secret of [baseURL, "127.0.0.1", root, JSON.stringify(root).slice(1, -1), "detail"]) {
+  // The last one is the field that only the computer gets, not the word: a capability is named details-v1.
+  for (const secret of [baseURL, "127.0.0.1", root, JSON.stringify(root).slice(1, -1), '"detail":']) {
     expect(text).not.toContain(secret);
   }
 });
