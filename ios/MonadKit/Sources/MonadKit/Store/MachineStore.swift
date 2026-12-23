@@ -390,6 +390,8 @@ public actor MachineStore {
                     """)
                 try db.run("INSERT INTO owner (keys) VALUES (?)", .text(owner))
             }
+            // The texts are still in the file until then, and iOS ends an app without closing it.
+            try wipe(db)
         }
         return db
     }

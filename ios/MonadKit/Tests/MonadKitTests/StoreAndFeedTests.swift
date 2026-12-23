@@ -8,6 +8,13 @@ private func temporaryFile() -> URL {
     FileManager.default.temporaryDirectory.appending(path: "monadkit-\(UUID().uuidString)/machine.sqlite")
 }
 
+/// Whether the text is anywhere on the disk, also where SQLite keeps changes beside the file.
+private func isOnDisk(_ text: String, beside file: URL) throws -> Bool {
+    try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil).contains {
+        try Data(contentsOf: $0).range(of: Data(text.utf8)) != nil
+    }
+}
+
 private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> SessionSummary {
     SessionSummary(
         id: id, backend: "claude-acp", mode: .interactive, state: .idle, openQuestions: 0, createdAt: time, lastActiveAt: time, pinned: false,
@@ -139,15 +146,9 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         var named = summary("s")
         named.title = "pineapple"
         try await store.save([named])
-        func isThere() throws -> Bool {
-            let folder = file.deletingLastPathComponent()
-            return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains {
-                try Data(contentsOf: $0).range(of: Data("pineapple".utf8)) != nil
-            }
-        }
-        #expect(try isThere())
+        #expect(try isOnDisk("pineapple", beside: file))
         try await store.forget(session: "s")
-        #expect(try !isThere())
+        #expect(try !isOnDisk("pineapple", beside: file))
     }
 
     /// The file has the name of the computer's id, and whoever changes a link can write that there. So the keys decide whose it is.
@@ -173,8 +174,10 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         await again.close()
         let other = try MachineStore(file: file, owner: "two")
         #expect(try await isEmpty(other))
+        // At once, because iOS ends an app without closing anything.
+        #expect(try !isOnDisk("pineapple", beside: file))
         await other.close()
-        #expect(try Data(contentsOf: file).range(of: Data("pineapple".utf8)) == nil)
+        #expect(try !isOnDisk("pineapple", beside: file))
         // It does not come back with the first one either.
         #expect(try await isEmpty(MachineStore(file: file, owner: "one")))
 
