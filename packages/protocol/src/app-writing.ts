@@ -88,11 +88,10 @@ const ReadProviderSchema = z.strictObject({ ask: z.string().min(1).max(2000), ma
  * any more refuses the start before anything is made: with agreement_needed for who gets the chat, a model of monad's own
  * loop, and with folder_changed for what the folder was.
  */
-export const ShownSchema = z.strictObject({
+const ShownSchema = z.strictObject({
   provider: ReadProviderSchema.optional(),
   folder: z.strictObject({ registered: z.boolean().optional(), repository: z.boolean().optional() }).optional(),
 });
-export type Shown = z.infer<typeof ShownSchema>;
 
 /**
  * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
