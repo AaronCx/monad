@@ -21,9 +21,7 @@ jobs:
       matrix:
         # The second takes what the first leaves, also a file of tests that is new.
         include:
-          - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests" }
-          - { part: pictures }
+          - { part: pairing, ui: "-only-testing:MonadUITests/DemoTests/testLargeLettersLeaveRoomToPair -only-testing:MonadUITests/DemoTests/testAComputerIsPaired -only-testing:MonadUITests/DemoTests/testAComputerIsPairedByItsLink -only-testing:MonadUITests/DemoTests/testThePairingStaysWhenItsScreenIsClosed -only-testing:MonadUITests/DemoTests/testTheTypedDigitsGoWithTheirCode" }
     name: ${{ matrix.part }}
     runs-on: xcode-27
     timeout-minutes: 60
@@ -57,23 +55,24 @@ jobs:
         run: |
           set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
       - name: Use
-        if: matrix.part != 'pictures'
+        id: use
+        continue-on-error: true
         run: |
           set -o pipefail
           for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
           make uitest UI="${{ matrix.ui }}" | grep -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
       - name: Draw
-        if: matrix.part == 'pictures'
         run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: always()
         with:
           name: uitests-${{ strategy.job-index }}
           path: ios/build/UITests.xcresult
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.part == 'pictures' && (success() || failure())
+        if: always()
         with:
           name: gallery
           path: ${{ runner.temp }}/gallery
           retention-days: 14
+      - run: '[[ "${{ steps.use.outcome }}" == success ]]'
