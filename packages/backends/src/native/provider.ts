@@ -492,9 +492,9 @@ const ADDRESS = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi;
 const PLACE = new RegExp(
   [
     /\b\d{1,3}(?:\.\d{1,3}){3}\b|::[\da-f]|[\da-f]::|(?:\b[\da-f]{1,4}:){4}/,
-    /\b[a-z][\w.-]{0,62}:\d{2,5}\b|getaddrinfo|ENOTFOUND|EAI_AGAIN|no such host|resolve host|\bhost=/,
+    /\b[a-z][\w.-]{0,62}:\d{2,5}\b|\bport \d{2,5}\b|getaddrinfo|ENOTFOUND|EAI_AGAIN|no such host|resolve host|\bhost=/,
     /(?:\b[a-z][a-z\d-]{0,62}\.){2}[a-z]|[a-z\d]\.(?:[a-z]{2}|com|net|org|dev|app|cloud|local|lan|home|internal|corp|test|example)\b/,
-    /(?<![\w.<>/-])~?\/(?!v1\/)[\w.]|\b[a-z]:[\\/]|\\\\\w/,
+    /(?<![\w.<>/-])~?\/(?!v1\/)[\w.]|<\/[\w.-]+\/|\b[a-z]:[\\/]|\\\\\w/,
   ].map(({ source }) => source).join("|"),
   "i",
 );
@@ -550,7 +550,7 @@ export function providerErrorText(error: unknown, backend: string): string {
   // A model can be named like a host or a path, and the phone has its name. Ollama puts its public library before it.
   const rest = words.replaceAll("registry.ollama.ai/", "");
   if (PLACE.test(/[.:/]/.test(model) ? rest.replaceAll(model, "") : rest)) {
-    return `The turn failed at ${name}${status === undefined ? "" : ` (HTTP ${status})`}. monad's log on the computer has the words.`;
+    return `A request to ${name} failed${status === undefined ? "" : ` (HTTP ${status})`}. monad's log on the computer has the words.`;
   }
   return words;
 }

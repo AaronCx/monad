@@ -559,8 +559,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   behind it answered into one string, `metadata.raw`: that one is read like an answer, and a code in any other string is
   a quote. LM Studio's source is not public, so its words for length are those that its public bug tracker shows.
 - An address in any other error is written as `[address]`. Words that still name a place (numbers of an address, a host, a
-  port, a path, as in `dial tcp 100.64.0.1:11434` or `open /home/...`) are left out whole, and a sentence points to
-  monadd's log. That goes by their form: a computer's bare name in a sentence that says nothing else about it is not
+  port, a path, as in `dial tcp 100.64.0.1:11434`, `my-pc port 11434` or `open /home/...`) are left out whole, and a
+  sentence points to monadd's log. It says that a request failed, not that the turn did, which goes on after a whole
+  call. What is a place goes by its form: a computer's bare name in a sentence that says nothing else about it is not
   recognized, and `a.b.c` is taken for a host. monadd's own log has every failure with the server's address, and with the
   words but for a 401.
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,

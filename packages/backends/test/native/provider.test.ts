@@ -656,7 +656,7 @@ describe("what a failed turn says", () => {
   const TOO_LONG = "This chat no longer fits this model. Choose a model with more room.";
   const NO_ROOM =
     "This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer.";
-  const inTheLog = (status: number) => `The turn failed at openai (HTTP ${status}). monad's log on the computer has the words.`;
+  const inTheLog = (status: number) => `A request to openai failed (HTTP ${status}). monad's log on the computer has the words.`;
   const claude = (type: string, message: string, more = {}) => ({ type: "error", error: { type, message, ...more }, request_id: "req_1" });
   const gpt = (code: string | null, message: string, type = "invalid_request_error") => ({ error: { message, type, param: null, code } });
   const router = (code: number, message: string, metadata?: object) => ({ error: { code, message, metadata } });
@@ -728,9 +728,12 @@ describe("what a failed turn says", () => {
     ["a host", 502, gpt(null, "getaddrinfo ENOTFOUND my-pc.example.ts.net"), inTheLog(502)],
     ["a host without a dot", 502, gpt(null, "lookup my-pc: no such host"), inTheLog(502)],
     ["a host at home", 502, gpt(null, "cannot reach nas.local"), inTheLog(502)],
+    ["a host and its port apart, as curl says it", 502, gpt(null, "Failed to connect to my-pc port 11434 after 2 ms: Couldn't connect to server"), inTheLog(502)],
     ["a host with a port", 404, gpt(null, "no route at gateway.internal.example:8443/v1/chat/completions"), inTheLog(404)],
     ["a path", 500, gpt(null, "open /Users/somebody/.ollama/models/blobs/sha256-0123: no such file or directory"), inTheLog(500)],
     ["a path in the home folder", 500, gpt(null, "cannot load '~/models/x.gguf'"), inTheLog(500)],
+    ["a path in angle brackets", 500, gpt(null, "cannot load </Users/somebody/models/x.gguf>"), inTheLog(500)],
+    ["the same from the home folder", 500, gpt(null, "cannot load <~/models/x.gguf>"), inTheLog(500)],
     ["a path on Windows", 500, gpt(null, "open C:\\Users\\somebody\\models: The system cannot find the file"), inTheLog(500)],
     ["a share on Windows", 500, gpt(null, "open \\\\nas\\models: access denied"), inTheLog(500)],
     ["an option", 400, gpt("unsupported_parameter", "Unsupported parameter: 'reasoning.effort' is not supported with this model."), "Unsupported parameter: 'reasoning.effort' is not supported with this model."],
@@ -738,6 +741,7 @@ describe("what a failed turn says", () => {
     ["Ollama, a model without tools", 400, gpt(null, "registry.ollama.ai/library/gemma3:latest does not support tools"), "registry.ollama.ai/library/gemma3:latest does not support tools"],
     ["OpenAI, the other interface", 400, gpt(null, "This model is not supported in /v1/chat/completions. Use /v1/responses."), "This model is not supported in /v1/chat/completions. Use /v1/responses."],
     ["words with a slash and a time", 400, gpt(null, "no image and/or audio before 12:30:00 (model meta-llama/Llama-3.1-8B:latest)"), "no image and/or audio before 12:30:00 (model meta-llama/Llama-3.1-8B:latest)"],
+    ["tags of a model", 400, gpt(null, "The template has no </think> before </tool_call>"), "The template has no </think> before </tool_call>"],
     ["a rate limit", 429, gpt("rate_limit_exceeded", "Rate limit reached for requests"), "Rate limit reached for requests"],
     ["a model that is not there", 404, gpt("model_not_found", "model not found"), "model not found"],
   ])("%s", (_name, statusCode, body, text) => {

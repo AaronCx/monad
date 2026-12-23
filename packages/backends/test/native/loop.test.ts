@@ -545,6 +545,15 @@ describe("a model that fails", () => {
     ]);
   });
 
+  test("where the turn goes on after an error that names a place, the log does not say that the turn failed", async () => {
+    const error = new Error("dial tcp 10.0.0.1:11434: connection reset");
+    const run = await session([[...write("a.txt"), { type: "error", error }, finish("error")], [...say("ok"), finish()]]);
+    expect((await run.prompt("go")).stopReason).toBe("end_turn");
+    expect(errors(run.log())).toEqual([
+      "the model's answer failed after a whole call; the turn goes on: A request to openai-compatible failed. monad's log on the computer has the words.",
+    ]);
+  });
+
   test("an error right after a call's name: nothing runs, also when the tool needs no arguments", async () => {
     let ran = 0;
     const checks = () => async () => {
