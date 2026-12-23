@@ -117,17 +117,86 @@ extension FakeMachine {
         await sheet.close()
     }
 
-    /// It is made once. What becomes ready later is not taken in its place.
+    /// The first answer is what the computer saw last, and Claude can be off there from long ago. The next harness can be of another provider,
+    /// perhaps a paid one, so it is not left at that.
+    @Test(arguments: [false, true]) func theFirstChoiceIsMadeFromWhatIsSoNow(isRefresh: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.silent)
+        let sheet = try await Sheet(studio)
+        try await sheet.rests(2)
+        #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad" && sheet.new.canStart)
+        await studio.set(backends: Self.ready)
+        if isRefresh { await sheet.app.machines[0].refresh() } else { sheet.pauses.end(2) }
+        try await eventually("Claude") { sheet.new.model?.name == "Opus" }
+        #expect(sheet.new.harness == "claude-code" && sheet.new.canStart && sheet.new.effort == nil)
+        // With no harness before it there is nothing to go back to, and none after it is taken in its place.
+        await studio.set(backends: Self.silent)
+        await sheet.app.machines[0].refresh()
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(sheet.new.model?.name == "Opus" && sheet.new.modelNotice == "Claude Code does not start.")
+        await sheet.close()
+    }
+
+    /// The second answer is of now. What becomes ready later is not taken in its place.
     @Test func aLaterAnswerDoesNotChooseAnew() async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(backends: Self.silent)
         let sheet = try await Sheet(studio)
-        #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad")
-        await studio.set(backends: Self.ready)
         try await sheet.rests(2)
         sheet.pauses.end(2)
-        try await eventually("Claude is there") { sheet.new.shown.harnesses.first?.state == .ready }
+        try await sheet.rests(5)
+        #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad")
+        await studio.set(backends: Self.ready)
+        await sheet.app.machines[0].refresh()
+        #expect(sheet.new.shown.harnesses.first?.state == .ready)
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
         #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad" && sheet.new.canStart)
+        await sheet.close()
+    }
+
+    enum Touch: CaseIterable { case harness, grey, model, effort, scroll, start }
+
+    /// Whoever touched any of it has seen what is chosen, also when it is the same afterwards.
+    @Test(arguments: Touch.allCases) func whatThePersonTouchedIsNotChosenAnew(touch: Touch) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.silent)
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        try await sheet.rests(2)
+        switch touch {
+        case .harness: new.choose(harness: "monad")
+        case .grey: new.choose(harness: "claude-code")
+        case .model: new.model = new.modelGroups[0].items[0]
+        case .effort: new.effort = nil
+        case .scroll:
+            new.touched()
+            new.choosingEnded()
+        case .start:
+            await studio.refuse("POST /sessions", 500, "internal")
+            #expect(await new.start() == nil)
+        }
+        await studio.set(backends: Self.ready)
+        await sheet.app.machines[0].refresh()
+        #expect(new.shown.harnesses.first?.state == .ready)
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(new.model?.name == "qwen" && new.harness == "monad" && new.canStart)
+        await sheet.close()
+    }
+
+    /// Another computer has not answered twice yet.
+    @Test func theFirstChoiceOfAnotherComputerIsMadeAnewToo() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        await tower.set(backends: Self.silent)
+        let sheet = try await Sheet(studio, tower)
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        sheet.new.machine = sheet.app.machine(tower.id)
+        try await eventually("a choice") { sheet.new.model?.name == "qwen" }
+        try await sheet.rests(2)
+        await tower.set(backends: Self.ready)
+        sheet.pauses.end(2)
+        try await eventually("Claude") { sheet.new.model?.name == "Opus" }
         await sheet.close()
     }
 

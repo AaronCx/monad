@@ -16,7 +16,7 @@ public final class NewSessionModel {
             choseProject = false
             model = nil
             quiet?.cancel()
-            (quiet, frozen, tapped) = (nil, nil, nil)
+            (quiet, frozen, tapped, isSeen) = (nil, nil, nil, false)
             lookAgain()
             isFix = false
             inItsOwnCopy = true
@@ -36,9 +36,11 @@ public final class NewSessionModel {
     /// Choosing "No project" is a choice, even while the list is still loading.
     @ObservationIgnored private var choseProject = false
     private var loading: UUID? = UUID()
-    /// Stays as it was chosen, whatever the computer says of it later. The next one is chosen by the person.
+    /// Stays as it was chosen, whatever the computer says of it later. The next one is chosen by the person. Only the app's own first choice can
+    /// be made anew (`isOpen`).
     public var model: ModelItem? {
         didSet {
+            isOpen = false
             guard model?.id != oldValue?.id else { return }
             let before = harness(of: oldValue)
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
@@ -53,8 +55,17 @@ public final class NewSessionModel {
     private var lastHarness: String?
     /// Nil is the vendor's own, and then none is sent. A higher one costs more, so only the person takes it.
     public var effort: String? {
-        didSet { if effort == ModelItem.vendorsOwn { effort = nil } }
+        didSet {
+            isOpen = false
+            if effort == ModelItem.vendorsOwn { effort = nil }
+        }
     }
+    /// The app chose from an answer that can be from long ago, and an earlier harness is off there. What comes after that one can be of another
+    /// provider, and perhaps a paid one. So the choice is made again from each answer, until the person touches any of it, or the computer has
+    /// said how things are now.
+    private var isOpen = false
+    /// The computer has answered twice since the sheet asked it first, so it has looked meanwhile.
+    @ObservationIgnored private var isSeen = false
     /// It changes files by itself, always in a copy.
     public var isFix = false
     public var inItsOwnCopy = true
@@ -147,12 +158,19 @@ public final class NewSessionModel {
 
     /// The first of the computer that can be chosen. One that was not checked is as good as a ready one: the next can be of another provider,
     /// and perhaps a paid one.
-    private var firstChoice: ModelItem? { model == nil && frozen == nil ? offer.harnesses.first { $0.state != .off }?.items.first : nil }
-    private func chooseFirst() { if let firstChoice { model = firstChoice } }
+    private var firstChoice: ModelItem? { (model == nil || isOpen) && frozen == nil ? offer.harnesses.first { $0.state != .off }?.items.first : nil }
+    private func chooseFirst() {
+        guard let firstChoice else { return }
+        if firstChoice.id != model?.id { model = firstChoice }
+        let isOpen = !isSeen && offer.harnesses.first?.state == .off
+        // Whoever watches would hear of it each time.
+        if isOpen != self.isOpen { self.isOpen = isOpen }
+    }
 
     /// One that cannot be chosen says why, and is looked at: the person may have put it right just now.
     public func choose(harness id: String) {
         guard let one = shown.harnesses.first(where: { $0.id == id }) else { return }
+        isOpen = false
         tapped = one.state == .off ? id : nil
         if one.state == .off {
             choosingEnded()
@@ -166,7 +184,7 @@ public final class NewSessionModel {
     /// `stays`: it goes on until the next call, as while VoiceOver is there.
     public func touched(stays: Bool = false) {
         // A scroll says it again and again, and nothing is drawn anew for that.
-        if frozen == nil { frozen = offer }
+        if frozen == nil { (frozen, isOpen) = (offer, false) }
         quiet?.cancel()
         quiet = stays ? nil : Task { [weak self, pause = app.environment.pause] in
             await pause(.seconds(5))
@@ -217,6 +235,11 @@ public final class NewSessionModel {
                 } else if await machine?.readOffer() == true {
                     answers += 1
                     isFirst = answers == 1
+                    if answers == 2 {
+                        isSeen = true
+                        chooseFirst()
+                        isOpen = false
+                    }
                 }
             }
             await app.environment.pause(isFirst ? .seconds(2) : pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
@@ -253,7 +276,7 @@ public final class NewSessionModel {
     /// Asks for a fingerprint, and gives the session that began.
     public func start() async -> SessionItem? {
         guard canStart, let machine, let model else { return nil }
-        (isBusy, problem) = (true, nil)
+        (isBusy, isOpen, problem) = (true, false, nil)
         defer {
             isBusy = false
             lookIfDue()
