@@ -74,6 +74,9 @@ export function execFile(
   if (options.signal?.aborted) {
     return notStarted(abortError(options.signal));
   }
+  if (options.cwd?.includes("\0")) {
+    throw new TypeError("cwd must be a path without NUL bytes"); // Bun.spawn would take what stands before it.
+  }
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
     child = Bun.spawn([file, ...args], {

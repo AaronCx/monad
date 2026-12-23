@@ -2097,10 +2097,10 @@ Most are written up in decision record 0011, "Left open".
   about 20,000 levels deep that also fail the schema end the turn with a stack overflow; the
   missing-key message names "the environment monadd was started from" under `monad exec` too; two
   signals sent back to back can reach exec as one, which is then the graceful cancel.
-- `packages/checks`, `packages/engine/src/worktree.ts` and `apps/cli` still use
+- `packages/checks`, `packages/engine/src/worktree.ts` and `apps/cli` used
   `node:child_process`, whose `exit` event Bun 1.3.10 lost for children that ended before `spawn`
-  returned (the reason the native shell uses `Bun.spawn`). Whether their callbacks are lost the same
-  way was not tested; a fast git or check command could then hang. Worth its own check.
+  returned (the reason the native shell uses `Bun.spawn`). Their callbacks were lost the same way: fixed on
+  2026-12-22, see "The end of a program that Bun does not tell" above.
 - Test timing: "review and fix never trust a request more than the same request without its names"
   in `mode-policy.test.ts` hit its 5 s limit again under load several times in this unit (Unit 2
   code, unchanged).

@@ -49,6 +49,7 @@ describe("execFile", () => {
 
   test("a call that no program could get is thrown", () => {
     expect(() => execFile(BUN, ["a\0b"], {}, () => {})).toThrow();
+    expect(() => execFile(BUN, ["--version"], { cwd: `${import.meta.dir}\0/elsewhere` }, () => {})).toThrow();
   });
 
   test("its time runs out: ended, with what it had printed", async () => {
@@ -138,16 +139,19 @@ test("no source file waits for a program through node:child_process", () => {
         if (!/\.tsx?$/.test(file) || file.split(sep).includes("__tests__")) {
           continue;
         }
-        const names = /import\s+(.*?)\s+from\s+"(?:node:)?child_process"/s.exec(readFileSync(join(src, file), "utf8"))?.[1];
-        if (names !== undefined && names !== "{ spawnSync }") {
-          found.push(`${relative(root, join(src, file)).split(sep).join("/")}: ${names}`);
+        // Every line that names the module, however it is imported.
+        for (const [line] of readFileSync(join(src, file), "utf8").matchAll(/^.*["'`](?:node:)?child_process["'`].*$/gm)) {
+          found.push(`${relative(root, join(src, file)).split(sep).join("/")}: ${line.trim()}`);
         }
       }
     }
   }
   expect(found.sort()).toEqual([
     // It looks at exitCode itself, since it does not wait for the end of the monadd that it starts.
-    "apps/cli/src/daemon.ts: { spawn }",
-    "packages/checks/src/exec-file.ts: { execFile as nodeExecFile }",
+    'apps/cli/src/daemon.ts: import { spawn } from "node:child_process";',
+    // spawnSync has no event to lose.
+    'packages/backends/src/native/tools/shell.ts: import { spawnSync } from "node:child_process";',
+    'packages/backends/src/process-tree.ts: import { spawnSync } from "node:child_process";',
+    'packages/checks/src/exec-file.ts: import { execFile as nodeExecFile } from "node:child_process";',
   ]);
 });
