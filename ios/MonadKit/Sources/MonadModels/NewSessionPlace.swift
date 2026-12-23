@@ -1,0 +1,291 @@
+import Foundation
+import MonadKit
+
+/// A folder that can be chosen.
+public struct FolderRow: Identifiable, Equatable, Sendable {
+    public let id: Place.ID
+    /// What a tap chooses. For one that changed since the row came it can be another kind of the same folder.
+    public let place: Place
+    public let name: String
+    /// The way to it, whole up to 120 characters. Nil outside of every area.
+    public let path: String?
+    /// The area that the way begins in, when there are several.
+    public let area: String?
+    public let branch: String?
+    /// Why it cannot be used, or what a tap does now.
+    public let note: String?
+    public let isStarred: Bool
+    public let isChosen: Bool
+    /// Where a way that is longer can be read whole. A tap opens that and chooses nothing.
+    public let page: FolderStep?
+}
+
+/// Where the session starts.
+extension NewSessionModel {
+    /// What else than the lists speaks against the chosen place. It goes with the next choice.
+    enum Doubt { case looking, silent, gone, refused }
+
+    private enum Standing { case good, looking, silent, unusable, registered }
+
+    private func standing(of place: Place) -> Standing {
+        if place.id == self.place?.id, let doubt {
+            return switch doubt {
+            case .looking: .looking
+            case .silent: .silent
+            case .gone, .refused: .unusable
+            }
+        }
+        return switch known?.standing(of: place) {
+        case .good?: .good
+        case .registered?: .registered
+        case .gone?: .unusable
+        // A chat needs no list.
+        case nil: place == .chat ? .good : .unusable
+        }
+    }
+
+    // MARK: What stands on the sheet
+
+    /// No folder is known yet, and the answer can still come.
+    public var isReadingFolders: Bool { known == nil && foldersProblem == nil }
+    /// `load` asks again.
+    public var foldersProblem: String? { known == nil && isSilent ? machine.map { FolderWords.noLists($0.name) } : nil }
+
+    /// The folders, without "Other folder" and "No folder". Which ones and in what order is decided once for a sheet: later answers change
+    /// only what a row says of itself.
+    public var rows: [FolderRow] { order.map(row) }
+
+    /// Whether there is a way to folders that have no row.
+    public var hasOtherFolders: Bool { known != nil && machine?.info?.supportsFolders == true }
+    /// Beside "Other folder". Nil without an area.
+    public var otherFoldersDetail: String? { known.flatMap { $0.areas.isEmpty ? nil : FolderWords.within($0.areas.map { area($0.id) }) } }
+    /// Below "No folder", where that is all there is.
+    public var nothingToChoose: String? { known.map { $0.projects.isEmpty && $0.recent.isEmpty && $0.areas.isEmpty } == true ? FolderWords.nothingRegistered : nil }
+
+    /// Above Start: where it goes and what the agent can do there. Nil while nothing can start, and then `placeNotice` says why.
+    public var placeLine: String? { named.map(FolderWords.line) }
+
+    /// Why nothing starts in the chosen place. The app takes no other one by itself.
+    public var placeNotice: String? {
+        guard let place, let name = name(place) else { return nil }
+        return switch standing(of: place) {
+        case .good: nil
+        case .looking: FolderWords.looking
+        case .silent: FolderWords.unanswered(name)
+        case .registered: FolderWords.registeredByNow
+        case .unusable: FolderWords.unusable(name)
+        }
+    }
+
+    /// Under a picked folder, never cut.
+    public var placeFacts: [String] {
+        guard let picked = place?.picked else { return [] }
+        return [FolderWords.asksFirst] + (picked.repository == false ? [FolderWords.readsAll] : [])
+    }
+
+    /// The same behind "More".
+    public var placeDetails: [String] {
+        guard let picked = place?.picked else { return [] }
+        return [FolderWords.register] + (picked.repository == true ? [FolderWords.readsFiles] : []) + [FolderWords.gitRunsPrograms]
+            + (model?.isNative == true ? [] : [FolderWords.whichRules])
+    }
+
+    /// Under Model: monad's own loop reads neither the instructions nor the rules of a folder.
+    public var instructionsNotice: String? { model?.isNative == true && place != nil && place != .chat ? FolderWords.noInstructions : nil }
+
+    // MARK: Names
+
+    private var isMac: Bool { machine?.info?.platform == "darwin" }
+
+    private func path(_ folder: FolderRef, atMost limit: Int? = nil) -> String { Exact.path(folder.path, onMac: isMac, atMost: limit) }
+
+    /// Two with one name are told apart by the end of the id, as two computers are.
+    func area(_ id: String) -> String {
+        let areas = known?.areas ?? []
+        func name(_ area: Area) -> String { Exact.name(area.name, onMac: isMac) }
+        guard let own = areas.first(where: { $0.id == id }).map(name) else { return "" }
+        return areas.count { name($0) == own } > 1 ? "\(own) \u{B7} \(id.suffix(8))" : own
+    }
+
+    private func name(_ project: Project) -> (own: String, isTwin: Bool) {
+        let own = Exact.name(project.name, onMac: isMac)
+        return (own, known?.isTwin(project, own) == true)
+    }
+
+    private func areaIfSeveral(_ folder: FolderRef) -> String? { (known?.areas.count ?? 0) > 1 ? area(folder.areaId) : nil }
+
+    /// As one line has room for it.
+    private func name(_ place: Place) -> NamedPlace? {
+        guard let machine else { return nil }
+        var named = NamedPlace(place: place, name: "", machine: machine.name)
+        switch place {
+        case .chat: break
+        case .project(let project):
+            let (own, isTwin) = name(project)
+            named.name = Exact.cut(own, to: 90)
+            if isTwin, let folder = project.folder {
+                (named.path, named.area) = (path(folder, atMost: 90), areaIfSeveral(folder))
+            } else if isTwin {
+                named.name += " \u{B7} \(project.id.suffix(8))"
+            }
+        case .folder(let picked): (named.name, named.area) = (path(picked.ref, atMost: 90), areaIfSeveral(picked.ref))
+        }
+        return named
+    }
+
+    /// Nil while nothing can start there.
+    var named: NamedPlace? {
+        guard let place, standing(of: place) == .good, var named = name(place) else { return nil }
+        if place.project != nil { (named.isFix, named.isInCopy) = (isFix, isFix || inItsOwnCopy) }
+        return named
+    }
+
+    func row(_ place: Place) -> FolderRow {
+        let standing = standing(of: place)
+        var (next, note): (Place, String?) = (place, nil)
+        switch standing {
+        case .good: break
+        case .looking: note = FolderWords.looking
+        case .silent: note = FolderWords.notKnown
+        case .unusable:
+            note = FolderWords.cannotBeUsed
+            // As it is it can be used all the same, but only a person decides that the agent works on the files.
+            if let folder = place.project?.folder, let known, known.standing(of: place) == .gone, known.standing(of: .folder(PickedFolder(ref: folder, repository: nil))) == .good {
+                (next, note) = (known.renewed(.folder(PickedFolder(ref: folder, repository: nil))), FolderWords.onlyWithoutCopy)
+            }
+        case .registered:
+            if let picked = place.picked, case .registered(let project)? = known?.standing(of: .folder(picked)) { (next, note) = (.project(project), FolderWords.registeredByNow) }
+        }
+        let whole = place.ref.map { path($0) }
+        let isLong = (whole?.count ?? 0) > 120
+        let shown = place.project.map(name)
+        return FolderRow(
+            id: place.id, place: next,
+            name: shown.map { $0.isTwin && whole == nil ? "\($0.own) \u{B7} \(place.project!.id.suffix(8))" : $0.own }
+                ?? Exact.name(place.ref?.path.last ?? "", onMac: isMac),
+            path: isLong ? place.ref.map { path($0, atMost: 120) } : whole, area: place.ref.flatMap(areaIfSeveral),
+            branch: place.project?.branch.map(Exact.shown), note: note, isStarred: star?.isAt(place) == true, isChosen: place.id == self.place?.id,
+            page: isLong ? place.ref.map { FolderStep(folder: $0, repository: next.picked?.repository, projectId: next.project?.id) } : nil)
+    }
+
+    // MARK: Choosing
+
+    public func tap(_ row: FolderRow) {
+        if let page = row.page { trail.append(.level(page)) } else { choose(row.place) }
+    }
+
+    public func choose(_ place: Place) {
+        guard !isBusy else { return }
+        trail = []
+        // What a page of the picker says of a folder is newer than the lists.
+        self.place = place.picked?.repository == nil ? known?.renewed(place) ?? place : place
+        lookup?.cancel()
+        doubt = nil
+        // Fix mode and a copy are of a registered folder. What was set for one says nothing about another kind.
+        if place.project == nil { (isFix, inItsOwnCopy) = (false, true) }
+        if place != .chat {
+            // The same folder keeps its row. One that has none is chosen on another page, so nothing moves under a finger.
+            if let index = order.firstIndex(where: { $0.id == place.id || row($0).place.id == place.id }) { order[index] = self.place ?? place } else { order.insert(self.place ?? place, at: 0) }
+        }
+        guard let known else { return }
+        switch known.standing(of: place) {
+        case .good: findIfUnknown()
+        // It was chosen by something newer than the lists, or once more. Only a newer list can say more of it.
+        case .gone, .registered:
+            doubt = .looking
+            listOrder.drop()
+            lookup = Task { await readFolders() }
+        }
+    }
+
+    /// Whether the chosen folder is there and a repository says the folder above it.
+    private func findIfUnknown() {
+        guard case .folder(let picked)? = place, picked.repository == nil, known?.standing(of: .folder(picked)) == .good, let machine, let above = picked.ref.above,
+            let name = picked.ref.path.last else { return }
+        doubt = .looking
+        lookup?.cancel()
+        lookup = Task {
+            let answer = await machine.folders(in: above)
+            guard !Task.isCancelled, machine === self.machine, place?.id == .folder(picked.ref) else { return }
+            switch answer {
+            case .success(let level):
+                guard let found = level.folders.first(where: { $0.name.utf8.elementsEqual(name.utf8) }) else {
+                    doubt = level.more || level.unreadable > 0 ? .silent : .gone
+                    return
+                }
+                place = .folder(PickedFolder(ref: picked.ref, repository: found.repository))
+                order = order.map { $0.id == place?.id ? place! : $0 }
+                doubt = nil
+                if found.projectId != nil {
+                    // The lists do not have that yet.
+                    doubt = .looking
+                    listOrder.drop()
+                    await readFolders()
+                }
+            case .failure(.refused(_, "project_unavailable", _)): doubt = .gone
+            case .failure: doubt = .silent
+            }
+        }
+    }
+
+    // MARK: What the computer says
+
+    func readFolders() async {
+        guard let machine else { return }
+        let question = listOrder.ask()
+        let answer = await machine.loadProjects()
+        guard machine === self.machine, app.machine(machine.id) === machine else { return }
+        switch answer {
+        case .success(let list): if listOrder.takes(question) { take(list) }
+        case .failure:
+            guard listOrder.isNewest(question) else { return }
+            isSilent = true
+            if doubt == .looking, place?.picked?.repository != nil || place?.project != nil { doubt = .silent }
+        }
+    }
+
+    /// The first lists wait while the person chooses something below, because that would move down. Any wait while a start is under way: what
+    /// the person confirms stays on the sheet.
+    func take(_ list: ProjectList) {
+        if isBusy || known == nil && frozen != nil {
+            held = list
+            return
+        }
+        (held, isSilent) = (nil, false)
+        let new = KnownFolders(list, isMac: isMac)
+        let isFirst = known == nil
+        known = new
+        if isFirst {
+            let first = place ?? new.first(star)
+            place = first
+            order = new.rows(star, chosen: first, all: machine?.info?.supportsFolders != true)
+            findIfUnknown()
+        } else {
+            place = place.map(new.renewed)
+            order = order.map(new.renewed)
+            if doubt == .looking || doubt == .silent {
+                doubt = nil
+                findIfUnknown()
+            }
+        }
+        if let place, place.project != nil, standing(of: place) == .unusable { (isFix, inItsOwnCopy) = (false, true) }
+    }
+
+    // MARK: The star
+
+    /// Whether the chosen place is the one where the person starts first.
+    public var isStarred: Bool { place.map { star?.isAt($0) == true } ?? false }
+
+    /// It moves no row before the next sheet. When the phone does not keep it, it goes back.
+    public func star(_ on: Bool) {
+        guard let machine, let place, on != isStarred else { return }
+        let next = on ? Star(place) : nil
+        star = next
+        saving = Task { [before = saving] in
+            await before?.value
+            let isKept = await machine.keep(next)
+            guard machine === self.machine else { return }
+            if isKept { keptStar = next } else if star == next { star = keptStar }
+        }
+    }
+}

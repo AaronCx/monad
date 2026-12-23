@@ -12,8 +12,11 @@ public final class NewSessionModel {
         set {
             guard selectedMachine !== newValue else { return }
             selectedMachine = newValue
-            project = nil
-            choseProject = false
+            // A folder belongs to its computer, and so does what is said of it there.
+            lookup?.cancel()
+            listOrder.drop()
+            (place, doubt, known, held, order, isSilent, trail) = (nil, nil, nil, nil, [], false, [])
+            (star, keptStar, knowsStar) = (nil, nil, false)
             model = nil
             quiet?.cancel()
             (quiet, frozen, tapped, isSeen) = (nil, nil, nil, false)
@@ -29,13 +32,30 @@ public final class NewSessionModel {
             }
         }
     }
-    /// Nil for a chat without a project.
-    public var project: Project? {
-        didSet { choseProject = true }
-    }
-    /// Choosing "No project" is a choice, even while the list is still loading.
-    @ObservationIgnored private var choseProject = false
-    private var loading: UUID? = UUID()
+    /// Where it starts. Nil until the computer has said what it has or the person has chosen: a chat can be chosen before that. `choose` sets it.
+    public internal(set) var place: Place?
+    var doubt: Doubt?
+    /// Nil until the first answer.
+    var known: KnownFolders?
+    /// An answer for which it is not the moment.
+    @ObservationIgnored var held: ProjectList?
+    /// The places of the rows.
+    var order: [Place] = []
+    /// The last question about the folders had no answer.
+    var isSilent = false
+    var star: Star?
+    /// What the phone has of it.
+    @ObservationIgnored var keptStar: Star?
+    @ObservationIgnored private var knowsStar = false
+    @ObservationIgnored var saving: Task<Void, Never>?
+    /// Asks what the lists do not say of the chosen place.
+    @ObservationIgnored var lookup: Task<Void, Never>?
+    @ObservationIgnored var listOrder = AnswerOrder()
+    /// The way through the picker, for the stack of the sheet. A choice ends it.
+    public var trail: [FolderPage] = []
+
+    /// The last call of `load` and the last computer. What was asked for before that ends there.
+    @ObservationIgnored private var loading = UUID()
     /// Stays as it was chosen, whatever the computer says of it later. The next one is chosen by the person. Only the app's own first choice can
     /// be made anew (`isOpen`).
     public var model: ModelItem? {
@@ -66,14 +86,14 @@ public final class NewSessionModel {
     private var isOpen = false
     /// The computer has answered twice since the sheet asked it first, so it has looked meanwhile.
     @ObservationIgnored private var isSeen = false
-    /// It changes files by itself, always in a copy.
+    /// It changes files by itself, always in a copy. Only for a registered folder, like the next one: elsewhere neither counts.
     public var isFix = false
     public var inItsOwnCopy = true
     public private(set) var problem: String?
     public private(set) var isBusy = false
 
     /// What stood there when the person began to choose. It stands there until that is over, so that no row moves away from under a finger.
-    private var frozen: ModelOffer?
+    private(set) var frozen: ModelOffer?
     /// Ends the choosing.
     @ObservationIgnored private var quiet: Task<Void, Never>?
     /// The harness that was tapped although it cannot be chosen.
@@ -83,7 +103,7 @@ public final class NewSessionModel {
     /// There is a read to do once the person is not choosing and no start is under way.
     @ObservationIgnored private var isDue = false
 
-    private let app: AppModel
+    let app: AppModel
     /// Only an identical request on the same pairing can reuse an id after a lost reply.
     private var attempt: (computer: ObjectIdentifier, request: NewSession)?
     /// The ids of those that may have started a session, although no answer said so. What is written now can be another one.
@@ -99,11 +119,15 @@ public final class NewSessionModel {
     }
 
     public var machines: [MachineModel] { app.machines }
-    public var projects: [Project] { (machine?.projects ?? []).sorted { ($0.lastSessionAt ?? "", $1.name) > ($1.lastSessionAt ?? "", $0.name) } }
-    public var projectUnavailable: Bool {
-        guard let project else { return false }
-        return !projects.contains { $0.id == project.id }
+
+    // For the screens that know no place yet. They go with these.
+    public var projects: [Project] { known?.projects ?? [] }
+    /// Nil for a chat, and while nothing is chosen.
+    public var project: Project? {
+        get { place?.project }
+        set { choose(newValue.map(Place.project) ?? .chat) }
     }
+    public var projectUnavailable: Bool { project != nil && named == nil }
 
     // MARK: What it can run on
 
@@ -196,6 +220,7 @@ public final class NewSessionModel {
     public func choosingEnded() {
         quiet?.cancel()
         (quiet, frozen) = (nil, nil)
+        takeHeld()
         chooseFirst()
         lookIfDue()
     }
@@ -255,37 +280,41 @@ public final class NewSessionModel {
         guard let selected = machine else { return }
         let request = UUID()
         loading = request
-        await selected.loadProjects()
-        if selected.info == nil { await selected.refresh() }
-        guard loading == request, machine === selected, app.machine(selected.id) === selected else { return }
-        if !choseProject { project = projects.first }
-        if projectUnavailable {
-            isFix = false
-            inItsOwnCopy = true
+        if !knowsStar {
+            let kept = await selected.star()
+            guard machine === selected else { return }
+            if !knowsStar { (star, keptStar, knowsStar) = (kept, kept, true) }
         }
+        // It says whether there are other folders than the registered ones.
+        if selected.info == nil { await selected.refresh() }
+        await readFolders()
+        guard loading == request, machine === selected, app.machine(selected.id) === selected else { return }
         chooseFirst()
-        loading = nil
     }
 
+    /// What came when it was not the moment for it.
+    private func takeHeld() { if let held { take(held) } }
+
     public var canStart: Bool {
-        guard loading == nil, let machine, app.machine(machine.id) === machine, !machine.isKeyGone, model != nil,
-            !modelUnavailable, !effortUnavailable, !projectUnavailable else { return false }
+        guard let machine, app.machine(machine.id) === machine, !machine.isKeyGone, model != nil, !modelUnavailable, !effortUnavailable, named != nil
+        else { return false }
         return !isBusy && machine.reach.isOnline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && (!isFix || project != nil)
     }
 
     /// Asks for a fingerprint, and gives the session that began.
     public func start() async -> SessionItem? {
-        guard canStart, let machine, let model else { return nil }
+        // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
+        guard canStart, let machine, let model, let named else { return nil }
         (isBusy, isOpen, problem) = (true, false, nil)
         defer {
             isBusy = false
+            takeHeld()
             lookIfDue()
         }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var new = NewSession(
-            projectId: project?.id, backend: model.backend, model: model.choice?.id, effort: effort, mode: isFix ? .fix : .interactive,
-            ownCopy: project != nil && (isFix || inItsOwnCopy), prompt: NewPrompt(text: text))
+            projectId: named.place.project?.id, folder: named.place.picked?.ref, backend: model.backend, model: model.choice?.id, effort: effort,
+            mode: named.isFix ? .fix : .interactive, ownCopy: named.isInCopy, prompt: NewPrompt(text: text))
         if let attempt, attempt.computer == ObjectIdentifier(machine) {
             var retry = new
             retry.prompt.id = attempt.request.prompt.id
@@ -293,7 +322,7 @@ public final class NewSessionModel {
         }
         attempt = (ObjectIdentifier(machine), new)
         isSent = false
-        switch await machine.start(new, onSending: { self.isSent = $0 }) {
+        switch await machine.start(new, reason: FolderWords.reason(named), onSending: { self.isSent = $0 }) {
         case .success(let summary):
             unsure.remove(new.prompt.id)
             return machine.item(summary)

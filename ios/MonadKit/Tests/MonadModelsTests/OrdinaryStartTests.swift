@@ -358,7 +358,8 @@ private actor Replies: Transport {
         new.text = "An empty chat"
         new.project = nil
         new.model = new.models.first
-        #expect(!new.canStart)
+        // It needs no list, so it need not wait for one.
+        #expect(new.canStart)
         await studio.letGo()
         await loading.value
         #expect(await studio.requests.count { $0 == "GET /projects" } == 1)

@@ -88,7 +88,6 @@ public final class MachineModel: Identifiable {
     private(set) var unreadableQuestions: Set<String> = []
     public private(set) var info: MachineInfo?
     @ObservationIgnored private var infoOrder = AnswerOrder()
-    public private(set) var projects: [Project] = []
     public private(set) var hasMore = false
 
     private let pairedClient: MachineClient
@@ -830,16 +829,36 @@ public final class MachineModel: Identifiable {
         return model
     }
 
-    public func loadProjects() async {
-        if let found = try? await client.projects() { projects = found }
+    /// Where a session can start, as far as the computer says it without a look into its areas.
+    @discardableResult
+    public func loadProjects() async -> Result<ProjectList, MachineFailure> {
+        do { return .success(try await client.projectList()) } catch { return .failure(error) }
     }
 
-    /// The session, or why not. `onSending` is called when the start itself goes out.
+    func folders(in folder: FolderRef) async -> Result<FolderLevel, MachineFailure> {
+        do { return .success(try await client.folders(in: folder)) } catch { return .failure(error) }
+    }
+
+    /// Where the person starts first here. What an app cannot read is no star.
+    func star() async -> Star? {
+        guard let kept = try? await store.star() else { return nil }
+        return try? JSONDecoder().decode(Star.self, from: kept)
+    }
+
+    /// False when the phone does not keep it.
+    func keep(_ star: Star?) async -> Bool {
+        do {
+            try await store.save(star: star.map { try JSONEncoder().encode($0) })
+            return true
+        } catch { return false }
+    }
+
+    /// The session, or why not. `reason` is what the person confirms. `onSending` is called when the start itself goes out.
     public func start(
-        _ new: NewSession, onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
+        _ new: NewSession, reason: String, onSending: @escaping @MainActor @Sendable (_ isOut: Bool) -> Void
     ) async -> Result<SessionSummary, MachineFailure> {
         do {
-            let summary = try await client.start(new, onSending: onSending)
+            let summary = try await client.start(new, reason: reason, onSending: onSending)
             put(summary)
             return .success(summary)
         } catch {

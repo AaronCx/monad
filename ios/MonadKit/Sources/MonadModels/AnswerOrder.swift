@@ -10,6 +10,8 @@ struct AnswerOrder {
         return asked
     }
 
+    func isNewest(_ question: Int) -> Bool { question == asked }
+
     /// Whether its answer is newer than all that came.
     mutating func takes(_ question: Int) -> Bool {
         guard question > last else { return false }

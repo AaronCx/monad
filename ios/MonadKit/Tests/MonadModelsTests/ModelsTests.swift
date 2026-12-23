@@ -2016,9 +2016,11 @@ private struct SlowKey: DeviceKey {
         new.isFix = true
         #expect(new.canStart)
         new.project = nil
-        // By itself it changes files, so it needs some.
-        #expect(!new.canStart)
+        // It was to change the files of that folder by itself. A chat has none, and another folder does not inherit it.
+        #expect(!new.isFix && new.canStart)
         new.project = new.projects[1]
+        #expect(!new.isFix)
+        new.isFix = true
         let item = try #require(await new.start())
         #expect(new.problem == nil)
         #expect(item.summary.mode == .fix && item.summary.project?.name == "atlas" && item.summary.title == "Make it faster")
