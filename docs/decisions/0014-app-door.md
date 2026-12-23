@@ -565,11 +565,25 @@ because that process stands in the folder as it was then. Where the phone may no
 not sent: that process ends, an error event says so, and the message goes back to the front of the queue, which is
 held. The event names every reason that there can be, because the gate gives none: the folder, the list, the mode, which
 somebody at the computer can change while the vendor ends or starts, and a look that failed. Who cancels or closes the
-session while that process ends drops the message with its turn, and the event then does not say that it waits. A
-revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
+session while that process ends drops the message with its turn, and the event then does not say that it waits. The end
+of monadd drops no such message: it waits for the next monadd.
+
+The signature is asked for again as well, right before any message of a phone's goes to the vendor, because the computer
+can switch the session to fix mode after monadd took the message. A switch to fix mode that is under way counts as done.
+It waits for git, or for the very vendor that the message waits for, and for no turn, so it would end in the middle of
+the one that the message begins. A message without a signature is then not sent, an error event says so, and it goes back
+to the front of the held queue. Its vendor process stays. A switch that somebody asks for once the vendor has the message
+changes the turn that runs, as before: whoever does that at the computer sees the message in the log.
+
+Such an event also says what sends the message: as a rule any later message, once a phone may write there again. But
+where messages are signed by then, no later message sends one that has no signature. The person takes it back and sends
+it again, and the event says that too.
+
+A revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
 still comes up at its turn is taken back then: the machine stream says each as a change of the queue, and a repeat of
-its id answers `withdrawn`. One whose vendor was already starting is not sent, its turn ends as `cancelled`, and what
-other devices sent goes on.
+its id answers `withdrawn`. One whose vendor was already starting or ending is in no queue at that moment. It is not sent
+and does not go back to the queue either: the gate is asked once more in the step in which it would. Its turn ends as
+`cancelled`, or with the error for which it would have gone back, and what other devices sent goes on.
 
 `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
@@ -688,17 +702,19 @@ the file anew, so one that the owner has changed there since holds from then on 
   Code does not take the value of the option. That message never reached the vendor, so a phone's message is not lost.
   An error event says the vendor's reason and what to do, and in the same transaction the message goes back to the front
   of the queue, which is held. For an app the event has `"refused":"model"` or `"effort"`, the message's id as
-  `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a signed message too
-  (where messages are signed: in fix mode, and in a picked folder that is no repository). Without `"waits"` another choice
-  was made meanwhile and the message goes on by itself, unless the phone may not write there any more, where it stays
-  held, or was revoked, where it is taken back. `"waits"` says what held at that moment, which can be over at once: a
-  switch of the mode that waited for this very start ends after it, one that fails takes the mode back, and a choice made
-  through another monadd sends nothing. So an app reads the summary's `signsMessages`, and whether the queue is `held`,
-  beside it. Choosing another model sends the message, and for a refused effort another effort does too. Where messages
-  are signed a signed one is needed too, since the change is not signed. After a restart or a cancel a message is needed
-  everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the vendor got the second. Until it
-  starts again a repeat of the message answers `queued`, and it can be taken back. When somebody chose another model while
-  the vendor was still starting, the message goes on by itself, but not where messages are signed.
+  `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a message too. That is a
+  signed one where messages are signed (in fix mode, and in a picked folder that is no repository), and any one where the
+  phone may not write at that moment, once it may again. A message that waits without a signature where one is needed is
+  taken back and sent again, as the sentence says. Without `"waits"` another choice was made meanwhile and the message
+  goes on by itself, unless the phone may not write there any more, where it stays held, or was revoked, where it does
+  not go back to the queue. `"waits"` says what held at that moment, a switch to fix mode that is under way counted as
+  done. That can be over at once: another switch of the mode ends after it, one that fails takes the mode back, and a
+  choice made through another monadd sends nothing. So an app reads the summary's `signsMessages`, and whether the queue
+  is `held`, beside it. Choosing another model sends the message, and for a refused effort another effort does too. Where
+  messages are signed a signed one is needed too, since the change is not signed. After a restart or a cancel a message
+  is needed everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the vendor got the second.
+  Until it starts again a repeat of the message answers `queued`, and it can be taken back. When somebody chose another
+  model while the vendor was still starting, the message goes on by itself, but not where messages are signed.
 - *Beside a switch of the mode.* A model chosen while the session's mode is being switched is kept at once, and whether
   it sends a message that waits is decided when the switch has ended, by the mode that the session has then: until then
   a switch that fails still takes the mode back (record 0007). A switch that has to open the vendor again fails when the
@@ -2274,8 +2290,8 @@ solve" there.
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
   phone's field names). A close while the vendor starts or is opened again: `packages/engine/test/session-close.test.ts`,
   `session-openings.test.ts` (500 random rounds of one session that is closed and opened again, with a gate that holds
-  messages and takes them back), `app-writing-monadd.test.ts`, and with the pinned Claude Code
-  `packages/backends/test/vendor-close.test.ts`.
+  messages and takes them back, messages without a signature, and phones that are revoked),
+  `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`.
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
   and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too; what a

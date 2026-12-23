@@ -191,15 +191,43 @@ merged into `app/folders` on 2026-12-22. What the join decided:
 | `bun run typecheck` | ok, 6 of 6 packages |
 | every test file of `packages/*` and `apps/*` but `e2e` | 3,705 pass, 17 skip, 1 fail (194 files): a test of the checks that waits for `tsc` took longer than its 5 seconds beside other work. It passed in the run before, and its file five times in a row after. Only documents changed since |
 | the random rounds, now with a gate that holds messages and takes them back, and with steps that come in the middle of another | 500 in the test, and 6,000 others once |
-| 24 mutations of the places where a rule of one side meets a new place of the other | 22 caught. The other two took out checks that nothing could reach, and they are gone |
+| 24 mutations of the places where a rule of one side meets a new place of the other | 22 caught. The other two took out checks that are gone. Only the end of monadd reached them, and there they dropped a message that now waits for the next monadd (below) |
 
 Limits of it:
 
 - Not run: `make test` in `ios/` (nothing in `ios/` changed), Linux, Windows, the app, two real monadds.
 - A `git --version` that no kill ends holds the start of a session that is not trusted until its close, as before.
-- The second look asks for the folder and the device, not for a signature. A message that a phone sent unsigned to an
-  interactive session in a registered folder still goes out when somebody at the computer switches to fix mode while its
-  agent is started again. That was tried once; by the code it was so before the join.
+- The second look asked for the folder and the device, not for a signature. That is settled in the next part.
+
+### What the reader of that join found
+
+A reader who had not built it went over the join. Nothing in it lets a revoked phone's message run, loses one or sends one
+twice. Five smaller findings, three of them older than the join. All were seen again before they were touched, and are
+settled in the commits from `78b1a27c` on:
+
+- **A message that a phone sent without a signature could go out in fix mode,** when somebody at the computer switched the
+  session while its agent ended or started again: in a registered folder, in a copy of one and in a chat. The signature is
+  now asked for again right before the agent gets the message. A switch that waits for that very agent, or for git, counts
+  as done, because it would end in the middle of the turn.
+- **The error of a message that waits promised what did not happen.** In fix mode no later message sends one that has no
+  signature, and where a phone may not write another model alone sends nothing. The error now says what does.
+- **A revoked phone's message could go back into the queue,** when its agent refused the model or stood in a changed folder.
+  It never ran, but other phones could read it there, and the log said that it would be sent. The gate is asked once more
+  before a message goes back. At a message's turn it is asked before the signature, so that such a message holds nobody up.
+- **This file said that nothing could reach two checks that the join took out.** The end of monadd did, and lost a message
+  there. It waits for the next monadd now, and two tests hold that.
+- A switch of the mode, or a review, that a close ended said that the agent had not started yet, although it had.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 455 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e` | 3,726 pass, 17 skip, 0 fail (194 files). Only documents changed since |
+| the random rounds, now also with messages without a signature, phones that are revoked and agents that die | 500 in the test, and 20,500 others once |
+| the engine from before, and 19 mutations of these rules | all caught in the end; for three, tests were added first |
+
+As it was, and on purpose: a switch to fix mode that somebody asks for once the agent has the message changes the turn that
+runs. Not run: what the limits above name.
 
 ## The project's instructions in the phone's sessions
 
