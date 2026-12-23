@@ -43,12 +43,12 @@ public final class NewSessionModel {
             let before = harness
             harness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
-            if harness != before || model?.choice?.efforts?.contains(effort ?? ModelItem.vendorsOwn) != true { effort = efforts.last }
+            if harness != before || !efforts.contains(effort ?? "") { effort = nil }
         }
     }
     /// That of the model, by its id. It stays too when the computer does not name it any more.
     public private(set) var harness: String?
-    /// Nil is the vendor's own, and then none is sent.
+    /// Nil is the vendor's own, and then none is sent. A higher one costs more, so only the person takes it.
     public var effort: String? {
         didSet { if effort == ModelItem.vendorsOwn { effort = nil } }
     }

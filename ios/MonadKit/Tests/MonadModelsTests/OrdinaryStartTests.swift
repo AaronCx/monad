@@ -173,7 +173,7 @@ private actor Replies: Transport {
         case .model: #expect(original.model == "opus" && changed.model == "sonnet")
         case .backend: #expect(original.backend == "claude-acp" && changed.backend == "native:alternate")
         case .project: #expect(original.projectId == anchor.id && changed.projectId == harbor.id)
-        case .effort: #expect(original.effort == "high" && changed.effort == "medium")
+        case .effort: #expect(original.effort == nil && changed.effort == "medium")
         case .prompt: #expect(original.prompt.text == changed.prompt.text && !original.prompt.text.utf8.elementsEqual(changed.prompt.text.utf8))
         }
         await app.end()

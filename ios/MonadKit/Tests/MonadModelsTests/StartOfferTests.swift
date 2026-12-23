@@ -553,14 +553,14 @@ extension FakeMachine {
         await sheet.close()
     }
 
-    /// The effort stays where the new model has it too. Otherwise it is what it would be at first.
+    /// The effort stays where the new model has it too. Otherwise it is the vendor's own again.
     @Test func anotherModel() async throws {
         let studio = FakeMachine(name: "Studio")
         let models = [("opus", ["low", "high"]), ("sonnet", ["default", "low", "max"]), ("haiku", ["default"]), ("own", nil), ("fable", ["default", "high", "max"])] as [(String, [JSONValue]?)]
         await studio.set(backends: [Entry.claude("ready", models.map { Entry.model($0.0, $0.0, $0.1) })])
         let sheet = try await Sheet(studio)
         let new = sheet.new
-        #expect(new.effort == "high" && new.efforts == ["low", "high"])
+        #expect(new.effort == nil && new.efforts == ["low", "high"])
         new.effort = "low"
         new.model = new.models[1]
         #expect(new.effort == "low" && new.efforts == ["low", "max"])
@@ -568,7 +568,8 @@ extension FakeMachine {
         new.model = new.models[1]
         #expect(new.effort == "low")
         new.model = new.models[4]
-        #expect(new.effort == "max")
+        #expect(new.effort == nil)
+        new.effort = "max"
         for index in [2, 3] {
             new.model = new.models[index]
             #expect(new.effort == nil && new.efforts.isEmpty && !new.showsEfforts)
@@ -605,7 +606,7 @@ extension FakeMachine {
         #expect(new.effort == "low")
         // Its first model, and nothing of the old choice, although both have the same.
         new.choose(harness: "codex")
-        #expect(new.harness == "codex" && new.model?.backend == "codex-acp" && new.model?.name == "Opus" && new.effort == "high")
+        #expect(new.harness == "codex" && new.model?.backend == "codex-acp" && new.model?.name == "Opus" && new.effort == nil)
         new.model = new.modelGroups[0].items[1]
         new.choose(harness: "codex")
         #expect(new.model?.name == "Other" && new.harness == "codex")
@@ -639,7 +640,7 @@ extension FakeMachine {
         #expect(new.model == nil && new.harness == nil && new.effort == nil && new.explained == nil && !new.canStart)
         #expect(new.shown.harnesses.map(\.state) == [.off, .ready, .off])
         try await eventually("a choice") { new.canStart }
-        #expect(new.model?.backend == "codex-acp" && new.harness == "codex" && new.effort == "high")
+        #expect(new.model?.backend == "codex-acp" && new.harness == "codex" && new.effort == nil)
         try await sheet.rests(2)
         #expect(await tower.looks == before + 1)
         #expect(await studio.looks == others)
