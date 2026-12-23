@@ -124,7 +124,7 @@ goes there and back. Decision record 0017 has the rules, 0014 the requests ("Ano
 |---|---|
 | `bun run lint` | ok, 465 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,353 pass, 17 skip, 0 fail (219 files), after `bun run typecheck`: `gate-bypass-regression.test.ts` runs that command, and without its cache it takes longer than the test's five seconds on a busy Mac |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,361 pass, 17 skip, 0 fail (219 files), with everything up to #81 in it |
 | 46 mutations of the mark, the check, both routes, the message on its way and the errors, each taking one rule out | 40 caught at first; for four a test was added, and catches them. The other two change nothing that can be seen: each has a second check behind it |
 | 59 mutations of what the two readers led to (below) | 51 caught at first. For five a test was added, and catches them. Two were caught by tests beside the ones that had been run first. One took out a check that a second one makes too, and it is gone |
 | 26 mutations of what the third reader led to (below) | 24 caught at first. For two a test was added, and catches them |
@@ -189,7 +189,7 @@ was said to stay on the computer; the pause after a 503 used an entry that was g
   whose request is out at a server that says nothing has to be stopped first.
 - The session's own folder is in its log and in the calls of its tools, as ever. A Claude session that does not start because
   a file with the project's rules cannot be read still names that file there.
-- Nothing of this has run on Linux or on Windows yet.
+- On Linux and on Windows it has run in the repository's CI (2026-12-23), and on no computer of a person there.
 
 ## The end of a program that Bun does not tell
 
