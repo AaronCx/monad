@@ -188,6 +188,12 @@ public final class ConversationModel: Identifiable {
     /// Where the newest message with an id began, of all that came. The log has one twice when its model or effort was refused.
     @ObservationIgnored private var messages: [String: Int64] = [:]
     @ObservationIgnored private var returned: [String: Returned] = [:]
+    /// Which answer about the options is the newest.
+    @ObservationIgnored private var optionsOrder = AnswerOrder()
+    /// The last read of them brought nothing.
+    private var hasMissedOptions = false
+    /// Goes up with every connection of the feed.
+    private var connections = 0
     /// Of each message the newest refusal that came. They are kept apart, because the window can be elsewhere.
     private var refusals: [String: Refusal] = [:]
     /// Where the log has the newest change of the model or effort. Two in one declaration would not be observed.
@@ -336,6 +342,7 @@ public final class ConversationModel: Identifiable {
         let feed = SessionFeed(session: session, source: machine.client, store: machine.store, clock: ContinuousClock(), backoff: backoff)
         self.feed = feed
         loop = Task {
+            async let _ = watchOptions()
             await feed.start()
             var held: [TranscriptRow]?
             for await news in feed.news {
@@ -457,6 +464,7 @@ public final class ConversationModel: Identifiable {
         case .connected:
             isCatchingUp = false
             link = .live
+            connections += 1
             problem = nil
             Task { await machine.find(session) }
             Task {
@@ -1106,9 +1114,82 @@ public final class ConversationModel: Identifiable {
         stops[stop] = nil
     }
 
+    // MARK: What it runs on
+
+    /// The program that does the work there. Nil where the computer does not say which one it is.
+    public var harness: String? { summary.flatMap { machine.info?.harness(of: $0.backend)?.name } }
+    /// That of the next message, as `model` is. Nil for the vendor's own.
+    public var effort: String? { ModelItem.unlessOwn(summary?.effort).map(ModelWords.name(ofEffort:)) }
+    /// Whether the computer can be asked for another model or effort. An older one knows nothing of that.
+    public var canChoose: Bool { machine.info?.supportsSessionOptions == true && machine.reach.isHopeful && summary?.writable == true }
+
+    private var offer: SessionOffer? {
+        guard let options, let summary else { return nil }
+        return SessionOffer(options, on: summary.backend, info: machine.info)
+    }
+    /// Empty until the computer has said it.
+    public var modelGroups: [ModelGroup] { offer?.groups ?? [] }
+    /// The row of what the next message runs on, by its id. It can be the first one, which only says it and cannot be chosen.
+    public var markedModel: String? { offer?.markedModel }
+    /// Those beside "Default".
+    public var efforts: [String] { offer?.efforts ?? [] }
+    /// Nil is "Default". One that is not among `efforts` is marked nowhere.
+    public var markedEffort: String? { offer?.markedEffort }
+    /// Not every list has the vendor's own effort, and without it that cannot be asked for.
+    public var canChooseDefault: Bool { offer?.canChooseDefault == true }
+    /// Stands in the place of the efforts.
+    public var effortsNote: String? { offer?.effortsNote }
+    public var showsEfforts: Bool { offer?.showsEfforts == true }
+    /// There is no answer yet, and one is on its way.
+    public var isAskingOptions: Bool { canChoose && options == nil && !hasMissedOptions }
+    /// What went wrong, for where the model is chosen.
+    public var optionsProblem: String? { options == nil && hasMissedOptions ? ModelWords.noOptions(machine.name) : nil }
+
+    /// What the options depend on, as far as this phone hears of it.
+    private struct Occasion: Equatable {
+        var connection: Int
+        var backend: String
+        var model, effort: String?
+        /// The newest row that says that one was chosen, or was not accepted.
+        var row: Int64
+        /// The newest event while no turn runs. The vendor names the efforts of a model only once that ran.
+        var rest: Int64?
+    }
+
+    private var occasion: Occasion? {
+        guard canChoose, link == .live, let summary else { return nil }
+        return Occasion(
+            connection: connections, backend: summary.backend, model: summary.model, effort: summary.effort,
+            row: max(lastChoice, refusals.values.map(\.seq).max() ?? 0), rest: isWorking ? nil : summary.lastSeq)
+    }
+
+    /// Reads them each time that they can be others, for as long as the conversation is on screen.
+    private func watchOptions() async {
+        var last: Occasion?
+        for await now in Observations({ self.occasion }) {
+            guard var now else { continue }
+            // That a turn begins changes nothing.
+            now.rest = now.rest ?? last?.rest
+            guard now != last else { continue }
+            last = now
+            await loadOptions()
+        }
+    }
+
+    /// For the sheet, when it opens: now and 1 s later, because the computer answers with what it knows and looks again meanwhile.
+    public func optionsOpened() async {
+        await loadOptions()
+        await machine.pause(.seconds(1))
+        if !Task.isCancelled { await loadOptions() }
+    }
+
+    /// The person can ask for it too, where nothing came.
     public func loadOptions() async {
-        guard machine.reach != .unpaired else { return }
-        if let found = try? await machine.client.options(of: session) { options = found }
+        guard canChoose else { return }
+        let asked = optionsOrder.ask()
+        hasMissedOptions = false
+        guard let found = try? await machine.client.options(of: session) else { return hasMissedOptions = true }
+        if optionsOrder.takes(asked) { options = found }
     }
 
     public func choose(model: String? = nil, effort: String? = nil) async {

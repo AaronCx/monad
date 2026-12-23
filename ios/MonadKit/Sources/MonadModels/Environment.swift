@@ -24,7 +24,7 @@ public struct AppEnvironment: Sendable {
     public var waitsOut: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// Between two looks at what cannot be pushed.
     public var now: @Sendable () -> Date = { .now }
-    /// Between two questions of a pairing, and while somebody starts a session: between two reads, and until a touch is over.
+    /// Between two questions of a pairing, between two reads of what a session can run on, and until a touch there is over.
     public var pause: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
     public init(

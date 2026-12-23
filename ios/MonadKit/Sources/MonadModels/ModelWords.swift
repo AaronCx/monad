@@ -28,6 +28,7 @@ public enum ModelWords {
     static func runsItsOwn(_ harness: String) -> String { "\(harness) uses its own model." }
     static let notOffered = "Not offered here now. Choose another one if a message is not accepted."
     static let effortsNotKnown = "Its efforts are known once it answered here."
+    static func noOptions(_ machine: String) -> String { "\(machine) did not say what can be chosen." }
 
     // MARK: A change, in the conversation
 

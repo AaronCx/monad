@@ -1,42 +1,8 @@
 import Foundation
 import MonadKit
-import Synchronization
 import Testing
 
 @testable import MonadModels
-
-/// The pauses of a sheet. Each lasts until the test ends it.
-private final class Pauses: Sendable {
-    private struct One: Sendable { let id: UUID, time: Duration, go: CheckedContinuation<Void, Never> }
-    private let all = Mutex<[One]>([])
-    /// In seconds.
-    var waiting: [Int64] { all.withLock { $0.map(\.time.components.seconds) } }
-
-    func wait(_ time: Duration) async {
-        let id = UUID()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { go in
-                let isOver = all.withLock { all in
-                    if !Task.isCancelled { all.append(One(id: id, time: time, go: go)) }
-                    return Task.isCancelled
-                }
-                if isOver { go.resume() }
-            }
-        } onCancel: {
-            end { $0.id == id }
-        }
-    }
-
-    func end(_ seconds: Int) { end { $0.time == .seconds(seconds) } }
-
-    private func end(_ isOver: (One) -> Bool) {
-        let over = all.withLock { all in
-            defer { all.removeAll(where: isOver) }
-            return all.filter(isOver)
-        }
-        over.forEach { $0.go.resume() }
-    }
-}
 
 /// A sheet that is open.
 @MainActor private struct Sheet {

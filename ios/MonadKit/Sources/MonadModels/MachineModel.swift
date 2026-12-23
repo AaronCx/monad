@@ -87,9 +87,7 @@ public final class MachineModel: Identifiable {
     /// The keys of those that this version of the app cannot read.
     private(set) var unreadableQuestions: Set<String> = []
     public private(set) var info: MachineInfo?
-    /// How often that was asked for, and which of these times it is from.
-    @ObservationIgnored private var infoAsked = 0
-    @ObservationIgnored private var infoKept = 0
+    @ObservationIgnored private var infoOrder = AnswerOrder()
     public private(set) var projects: [Project] = []
     public private(set) var hasMore = false
 
@@ -161,6 +159,7 @@ public final class MachineModel: Identifiable {
     }
 
     public var now: Date { environment.now() }
+    func pause(_ time: Duration) async { await environment.pause(time) }
 
     // MARK: Staying in touch
 
@@ -392,7 +391,7 @@ public final class MachineModel: Identifiable {
         var isReading = true
         defer { if isReading { refreshing = nil } }
         do {
-            let asked = askForInfo()
+            let asked = infoOrder.ask()
             let info = try await client.machine()
             guard !Task.isCancelled, !ended, reach != .unpaired else { return false }
             keep(info, asked: asked)
@@ -447,21 +446,14 @@ public final class MachineModel: Identifiable {
 
     /// Only what it says of itself, and so what it offers for a session: that changes while nothing else does. Whether an answer came.
     func readOffer() async -> Bool {
-        let asked = askForInfo()
+        let asked = infoOrder.ask()
         guard let info = try? await client.machine(), !Task.isCancelled, !ended, reach != .unpaired else { return false }
         keep(info, asked: asked)
         return true
     }
 
-    private func askForInfo() -> Int {
-        infoAsked += 1
-        return infoAsked
-    }
-
-    /// Two can be under way, and the earlier answer can come last.
     private func keep(_ info: MachineInfo, asked: Int) {
-        guard asked > infoKept else { return }
-        infoKept = asked
+        guard infoOrder.takes(asked) else { return }
         if self.info?.supportsMixedSessions == true, !info.supportsMixedSessions { mixedGeneration = UUID() }
         self.info = info
         if !info.name.isEmpty, info.name != ownName {

@@ -113,7 +113,8 @@ private struct ConfirmedKey: DeviceKey {
         try await eventually("online") { machine.reach == .online }
         let talk = machine.conversation(session)
         await talk.open()
-        try await eventually("live") { talk.link == .live && talk.canSend }
+        // All that a connection asks for is there, so nothing more signs by itself.
+        try await eventually("live") { talk.link == .live && talk.canSend && talk.options != nil }
         return Screen(studio: studio, app: app, machine: machine, talk: talk, session: session)
     }
 
