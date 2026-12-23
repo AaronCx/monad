@@ -1,0 +1,255 @@
+import { APICallError, type LanguageModel } from "ai";
+import { z } from "zod";
+
+/**
+ * Ollama through its own interface (decision record 0011, "Ollama"). Only there does a request say how much text the model
+ * has to hold and that nothing of the chat may be left out, so nobody has to set anything in Ollama.
+ */
+
+type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
+type Asked = Parameters<Model["doStream"]>[0];
+type Message = Asked["prompt"][number];
+type StreamPart = Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
+type Finish = Omit<Extract<StreamPart, { type: "finish" }>, "type">;
+
+/** Where an Ollama is, and what goes there with each request. */
+export interface OllamaServer {
+  baseURL: string;
+  apiKey?: string;
+  fetch: typeof fetch;
+}
+
+/** One call can be a whole file, and comes in one line. */
+const LINE_LIMIT = 8 * 1024 * 1024;
+const ERROR_LIMIT = 64 * 1024;
+const Count = z.int().nonnegative().optional().catch(undefined);
+const Call = z.object({ id: z.string().min(1).optional(), function: z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()).nullish() }) });
+/** A line of a stream, or a whole answer. */
+const Answer = z.object({
+  message: z.object({ content: z.string().nullish(), thinking: z.string().nullish(), tool_calls: z.array(Call).nullish() }),
+  done: z.boolean().optional(),
+  done_reason: z.string().optional(),
+  prompt_eval_count: Count,
+  eval_count: Count,
+});
+type Answer = z.infer<typeof Answer>;
+/** Ollama's own form of an error, and the one of a gateway before it. */
+const Failure = z.object({ error: z.union([z.string(), z.object({ message: z.string() }).transform(({ message }) => message)]) });
+
+const notOllama = () => new Error("the server sent something that is no answer of Ollama's");
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+/** What Bun and the system say when a connection could not be made, or broke before an answer. */
+const NO_ANSWER = new Set(["ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE"]);
+
+/** An answer with a status of success. A failure is the SDK's own kind, which its second try and monad's sentences know. */
+async function ask({ baseURL, apiKey, fetch }: OllamaServer, path: string, body: object | undefined, signal?: AbortSignal): Promise<Response> {
+  const url = `${baseURL.replace(/\/$/, "")}${path}`;
+  const headers = { ...(body && { "content-type": "application/json" }), ...(apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` }) };
+  let response: Response;
+  try {
+    response = await fetch(url, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body), signal });
+  } catch (error) {
+    if (!NO_ANSWER.has(String((error as { code?: unknown }).code))) {
+      throw error;
+    }
+    const message = `Cannot connect to Ollama: ${(error as Error).message}`;
+    throw new APICallError({ message, url, requestBodyValues: {}, cause: error, isRetryable: true });
+  }
+  if (response.ok) {
+    return response;
+  }
+  const responseBody = (await textOf(response, ERROR_LIMIT)) ?? "";
+  const message = Failure.safeParse(parsed(responseBody)).data?.error ?? (response.statusText || "no words");
+  const { status: statusCode } = response;
+  const responseHeaders = Object.fromEntries(response.headers);
+  throw new APICallError({ message, url, requestBodyValues: {}, statusCode, responseHeaders, responseBody });
+}
+
+/** A body as text, or undefined when it has more bytes than `limit`: any program can sit on a port. */
+async function textOf({ body }: Response, limit: number): Promise<string | undefined> {
+  const decoder = new TextDecoder();
+  let [text, size] = ["", 0];
+  for await (const bytes of body ?? []) {
+    size += bytes.byteLength;
+    if (size > limit) {
+      return undefined; // To leave the loop is to cancel the body.
+    }
+    text += decoder.decode(bytes, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+/** One message of the chat. A result of a call is a message of its own. */
+function messagesOf(message: Message): object[] {
+  if (message.role === "system") {
+    return [{ role: "system", content: message.content }];
+  }
+  if (message.role === "tool") {
+    return message.content.flatMap((part) => {
+      if (part.type !== "tool-result") {
+        return [];
+      }
+      const { output, toolName, toolCallId } = part;
+      const content = output.type === "text" || output.type === "error-text" ? output.value : JSON.stringify(output);
+      return [{ role: "tool", content, tool_name: toolName, tool_call_id: toolCallId }];
+    });
+  }
+  const content = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+  const tool_calls = message.content.flatMap((part) =>
+    part.type === "tool-call" ? [{ id: part.toolCallId, function: { name: part.toolName, arguments: part.input } }] : [],
+  );
+  return [{ role: message.role, content, ...(tool_calls.length > 0 ? { tool_calls } : {}) }];
+}
+
+function finishOf({ done_reason: raw, done, prompt_eval_count, eval_count }: Partial<Answer>, calls: number): Finish {
+  const unified = !done ? "interrupted" : raw === "length" ? "length" : calls > 0 ? "tool-calls" : "stop";
+  return {
+    finishReason: { unified, raw },
+    usage: {
+      inputTokens: { total: prompt_eval_count, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: eval_count, text: undefined, reasoning: undefined },
+      raw: { ...(prompt_eval_count !== undefined && { prompt_eval_count }), ...(eval_count !== undefined && { eval_count }) },
+    },
+  };
+}
+
+/** The calls of an answer. They come whole. One from an older Ollama has no id. */
+const callsOf = ({ message }: Answer) =>
+  (message.tool_calls ?? []).map(({ id = crypto.randomUUID(), function: { name, arguments: input } }) => ({
+    type: "tool-call" as const,
+    toolCallId: id,
+    toolName: name,
+    input: JSON.stringify(input ?? {}),
+  }));
+
+/** The lines of a stream as the SDK's parts. */
+function readLines(): TransformStream<Uint8Array, StreamPart> {
+  const decoder = new TextDecoder();
+  let rest = "";
+  let open: "text" | "reasoning" | undefined;
+  let calls = 0;
+  let last: Partial<Answer> = {};
+  let failed = false;
+  type Out = TransformStreamDefaultController<StreamPart>;
+  const idOf = { text: "text", reasoning: "thought" };
+  const close = (out: Out) => {
+    if (open) {
+      out.enqueue({ type: `${open}-end`, id: idOf[open] });
+    }
+    open = undefined;
+  };
+  const say = (out: Out, type: "text" | "reasoning", delta: string | null | undefined) => {
+    if (!delta) {
+      return;
+    }
+    if (open !== type) {
+      close(out);
+      out.enqueue({ type: `${type}-start`, id: idOf[type] });
+      open = type;
+    }
+    out.enqueue({ type: `${type}-delta`, id: idOf[type], delta });
+  };
+  const read = (out: Out, line: string) => {
+    if (failed || line.trim() === "") {
+      return;
+    }
+    const content = parsed(line);
+    const { data } = Answer.safeParse(content);
+    if (!data) {
+      const message = Failure.safeParse(content).data?.error;
+      failed = true;
+      out.enqueue({ type: "error", error: message === undefined ? notOllama() : { message } });
+      return;
+    }
+    say(out, "reasoning", data.message.thinking);
+    say(out, "text", data.message.content);
+    for (const call of callsOf(data)) {
+      const { toolCallId: id, toolName, input } = call;
+      close(out);
+      out.enqueue({ type: "tool-input-start", id, toolName });
+      out.enqueue({ type: "tool-input-delta", id, delta: input });
+      out.enqueue({ type: "tool-input-end", id });
+      out.enqueue(call);
+      calls += 1;
+    }
+    last = data;
+  };
+  return new TransformStream({
+    start: (out) => out.enqueue({ type: "stream-start", warnings: [] }),
+    transform(bytes, out) {
+      const lines = (rest + decoder.decode(bytes, { stream: true })).split("\n");
+      rest = lines.pop() as string;
+      for (const line of lines) {
+        read(out, line);
+      }
+      if (rest.length > LINE_LIMIT) {
+        rest = "";
+        out.error(notOllama());
+      }
+    },
+    flush(out) {
+      read(out, rest + decoder.decode());
+      close(out);
+      const { finishReason, usage } = finishOf(last, calls);
+      out.enqueue({ type: "finish", finishReason: failed ? { unified: "error", raw: undefined } : finishReason, usage });
+    },
+  });
+}
+
+/**
+ * The model behind POST /api/chat. `providerOptions.ollama` are the owner's and the size of the text (`num_ctx`). They go into
+ * Ollama's own `options`, but for the two that have a place beside them.
+ */
+export function ollamaModel(modelId: string, server: OllamaServer): Model {
+  const chat = ({ prompt, tools = [], maxOutputTokens, providerOptions, abortSignal }: Asked, stream: boolean) => {
+    const { think, keep_alive, ...options } = providerOptions?.ollama ?? {};
+    const functions = tools.flatMap((tool) =>
+      tool.type === "function"
+        ? [{ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } }]
+        : [],
+    );
+    const body = {
+      model: modelId,
+      messages: prompt.flatMap(messagesOf),
+      ...(functions.length > 0 ? { tools: functions } : {}),
+      stream,
+      // Without these Ollama leaves out the oldest messages, or goes on without them in the middle of an answer, and says nothing.
+      truncate: false,
+      shift: false,
+      think,
+      keep_alive,
+      options: { ...options, num_predict: maxOutputTokens },
+    };
+    return ask(server, "/api/chat", body, abortSignal);
+  };
+  return {
+    specificationVersion: "v4",
+    provider: "ollama",
+    modelId,
+    supportedUrls: {},
+    async doStream(asked) {
+      const { body } = await chat(asked, true);
+      return { stream: (body ?? new Blob([]).stream()).pipeThrough(readLines()) };
+    },
+    async doGenerate(asked) {
+      const { data } = Answer.safeParse(parsed((await textOf(await chat(asked, false), LINE_LIMIT)) ?? ""));
+      if (!data) {
+        throw notOllama();
+      }
+      const { thinking, content } = data.message;
+      const calls = callsOf(data);
+      const said = [
+        ...(thinking ? [{ type: "reasoning" as const, text: thinking }] : []),
+        ...(content ? [{ type: "text" as const, text: content }] : []),
+      ];
+      return { content: [...said, ...calls], ...finishOf(data, calls.length), warnings: [] };
+    },
+  };
+}
