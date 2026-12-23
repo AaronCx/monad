@@ -9,6 +9,30 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var name: String
     }
 
+    /// Who gets a chat on a model of monad's own loop: all of it, with every message. A company stands behind its name only where the requests go
+    /// to its own address.
+    public struct Provider: Codable, Hashable, Sendable, Identifiable {
+        /// The name in the id of the backend.
+        public var id: String
+        /// To show: the company's, or the same as `id`.
+        public var name: String
+        /// On the computer itself.
+        public var here: Bool
+        /// Paid by use, as far as the computer knows. When not, no price is known, which is not the same as free.
+        public var paid: Bool
+        /// The whole sentence that a person agrees to, in the computer's words. They are for `Exact.shown`, with nothing beside them.
+        public var ask: String
+        /// Stands for the address that the name leads to now. It goes back as it is and is never shown. Several companies have the same one.
+        public var mark: String
+
+        public var isCompany: Bool { name != id }
+
+        /// In a few words, for a title and for what a person confirms: "Anthropic, paid by use", "pc, on another computer", "studio, on Mac mini".
+        public func inWords(on machine: String) -> String {
+            name + (isCompany ? "" : here ? ", on \(machine)" : ", on another computer") + (paid ? ", paid by use" : "")
+        }
+    }
+
     public struct Backend: Codable, Hashable, Sendable, Identifiable {
         public struct State: OpenEnum {
             public let rawValue: String
@@ -37,6 +61,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var version: String?
         /// Nil where they are not known before it runs, and where none can run.
         public var models: [ModelChoice]?
+        /// Nil from a computer without providers-v1, for Claude Code, and where the settings give its name no address.
+        public var provider: Provider?
     }
 
     public var id: String
@@ -51,6 +77,11 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var supportsHarnesses: Bool { capabilities.contains("harness-v1") }
     /// It says what a session can run on, and takes another model or effort for it.
     public var supportsSessionOptions: Bool { capabilities.contains("options-v1") }
+    /// It says who gets a chat on monad's own loop, and such a chat can change to a model of any provider.
+    public var supportsProviders: Bool { capabilities.contains("providers-v1") }
+    /// It takes what was shown with a start, and says what becomes of a message that nobody got, what a held queue waits for, where the folder
+    /// of a session is, and that the folders changed. An older one refuses a start with `shown`.
+    public var supportsDetails: Bool { capabilities.contains("details-v1") }
     /// It can name areas, whose folders a phone looks into and starts sessions in.
     public var supportsFolders: Bool { capabilities.contains("folders-v1") }
 
@@ -82,14 +113,16 @@ extension MachineInfo {
 }
 
 extension MachineInfo.Backend {
-    /// What harness-v1 brought says more of an entry that is good without it, so in a form that this version does not know it is missing.
+    /// What harness-v1 and providers-v1 brought says more of an entry that is good without it, so in a form that this version does not know it is
+    /// missing.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
             state: try fields.decode(State.self, forKey: .state), harness: try? fields.decodeIfPresent(MachineInfo.Harness.self, forKey: .harness),
             hint: try? fields.decodeIfPresent(String.self, forKey: .hint), version: try? fields.decodeIfPresent(String.self, forKey: .version),
-            models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models))
+            models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models),
+            provider: try? fields.decodeIfPresent(MachineInfo.Provider.self, forKey: .provider))
     }
 }
 
@@ -529,21 +562,66 @@ public struct AnswerReceipt: Codable, Hashable, Sendable {
 
 /// What a session can run on, and what its next message runs with. Its list is its own: the settings of its folder decide too.
 public struct SessionOptions: Codable, Hashable, Sendable {
+    /// Of the harness and the provider that it is on.
     public var models: [ModelChoice]
     /// Nil for the vendor's own, which nobody names. It can be missing in `models`, when it is not offered any more.
     public var model: String?
     /// Nil for the vendor's own.
     public var effort: String?
+    /// What the session is on from its next message on, as in its summary. Nil from a computer without details-v1.
+    public var backend: String?
+    /// Models of monad's own loop that this session runs or ran on and that the list of the computer does not have. They are chosen like those of
+    /// the list, in this session only. Nil where there is none.
+    public var own: [MachineInfo.Backend]?
+}
+
+extension SessionOptions {
+    /// What providers-v1 and details-v1 brought says more of an answer that is good without it, so in a form that this version does not know it
+    /// is missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            models: try fields.decode([ModelChoice].self, forKey: .models), model: try fields.decodeIfPresent(String.self, forKey: .model),
+            effort: try fields.decodeIfPresent(String.self, forKey: .effort), backend: try? fields.decodeIfPresent(String.self, forKey: .backend),
+            own: (try? fields.decodeIfPresent(Lenient<MachineInfo.Backend>.self, forKey: .own))?.items)
+    }
 }
 
 /// Another model or effort from the next message on, or both. What is nil stays as it is, so the vendor's own cannot be asked for.
 public struct ChangeOptions: Codable, Hashable, Sendable {
     public var model: String?
     public var effort: String?
+    /// A model of monad's own loop by its whole id, of any provider. Only for a computer with providers-v1, and alone.
+    public private(set) var backend: String?
 
     public init(model: String? = nil, effort: String? = nil) {
         self.model = model
         self.effort = effort
+    }
+
+    public static func backend(_ id: String) -> Self {
+        var change = Self()
+        change.backend = id
+        return change
+    }
+}
+
+/// That the provider of a model gets a whole chat: the sentence that the person read, and the address that was behind it then. The computer
+/// compares both with what holds now.
+public struct Agreement: Encodable, Hashable, Sendable {
+    public let backend: String
+    public let ask: String
+    public let mark: String
+
+    /// All of it is of one entry of one answer. Nil where that does not say who gets the chat.
+    public init?(_ entry: MachineInfo.Backend) {
+        guard let provider = entry.provider else { return nil }
+        (backend, ask, mark) = (entry.id, provider.ask, provider.mark)
+    }
+
+    /// By their bytes, as the computer compares them. Two spellings of one accent are equal for Swift.
+    public static func == (a: Self, b: Self) -> Bool {
+        a.backend.utf8.elementsEqual(b.backend.utf8) && a.ask.utf8.elementsEqual(b.ask.utf8) && a.mark.utf8.elementsEqual(b.mark.utf8)
     }
 }
 

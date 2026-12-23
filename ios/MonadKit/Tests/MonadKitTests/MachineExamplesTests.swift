@@ -9,6 +9,8 @@ import Testing
     private struct Examples: Decodable {
         struct Example: Decodable { var name: String; var answer: JSONValue }
         var examples: [Example]
+        /// What two sessions can run on.
+        var options: [Example]
     }
 
     private static func read(_ answer: JSONValue) throws -> MachineInfo { try JSONText.read(MachineInfo.self, from: JSONEncoder().encode(answer)) }
@@ -57,19 +59,80 @@ import Testing
         "nothing is known yet, as in the first answer after monadd started": [
             "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen and its efforts are not known",
         ],
+        "models of a company, of a gateway and of the owner's own servers, and a name without an address": [
+            "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): claude-x and its efforts are not known",
+            "monad (monad): anthropic/claude-x and its efforts are not known", "monad (monad): gpt-x and its efforts are not known",
+            "monad (monad): qwen3:8b and its efforts are not known",
+            "monad (monad): not llama, unreachable. The server studio on the computer does not answer. Start it there.",
+            "monad (monad): not opanai, not_installed. A model of opanai is not set up for monad. On the computer run: monad harness",
+        ],
     ]
 
     @Test func whatCanBeChosenOfEachAnswer() throws {
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
-        #expect(examples.count == 6 && Set(examples.map(\.name)) == Set(Self.choices.keys))
+        #expect(examples.count == 7 && Set(examples.map(\.name)) == Set(Self.choices.keys))
         for example in examples {
             let info = try Self.read(example.answer)
             #expect(Self.lines(info) == Self.choices[example.name], "\(example.name)")
-            #expect(info.supportsHarnesses && !info.supportsSessionOptions, "\(example.name)")
+            #expect(info.supportsHarnesses && info.supportsSessionOptions && info.supportsProviders && info.supportsDetails, "\(example.name)")
             // Nothing of it is lost: what was read says the same again.
             #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(info)) == example.answer, "\(example.name)")
         }
-        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == ["2.1.341", "2.1.341", "2.1.341", "2.1.341"])
+        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 5))
+    }
+
+    /// The name of a company does not say that it is the company: its requests can go to another server.
+    @Test func whoGetsAChatOnEachModel() throws {
+        let example = try #require(JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples.last)
+        let backends = try #require(Self.read(example.answer).backends)
+        #expect(backends.map { $0.provider?.id } == [nil, "anthropic", "openrouter", "openai", "pc", "studio", nil])
+        let providers = backends.compactMap(\.provider)
+        #expect(providers.map(\.name) == ["Anthropic", "OpenRouter", "openai", "pc", "studio"] && providers.map(\.isCompany) == [true, true, false, false, false])
+        #expect(providers.map(\.here) == [false, false, false, false, true] && providers.map(\.paid) == [true, true, true, false, false])
+        #expect(providers.map(\.mark) == ["company", "company", "51b6c9eacedd41f6", "7c353269a6fdfb25", providers[4].mark])
+        #expect(providers[3].ask == "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.")
+    }
+
+    /// With a part missing nobody could agree to it, so then the computer has not said who it is. Its model can be seen all the same.
+    @Test(arguments: ["id", "name", "here", "paid", "ask", "mark"]) func aProviderThatIsNotWholeIsMissing(field: String) throws {
+        let whole: [String: JSONValue] = ["id": "pc", "name": "pc", "here": false, "paid": false, "ask": "The server pc gets it.", "mark": "7c353269a6fdfb25", "later": 1]
+        for wrong in [nil, 7] as [JSONValue?] {
+            var provider = whole
+            provider[field] = wrong
+            let entry: JSONValue = ["id": "native:pc/qwen", "name": "qwen", "state": "ready", "models": [["id": "qwen", "name": "qwen"]], "provider": .object(provider)]
+            let one = try #require(Self.read(backends: [entry]).backends?.first)
+            #expect(one.provider == nil && one.models?.map(\.id) == ["qwen"])
+        }
+        let one = try Self.read(backends: [["id": "native:pc/qwen", "name": "qwen", "state": "ready", "provider": .object(whole)]]).backends?.first
+        #expect(one?.provider == MachineInfo.Provider(id: "pc", name: "pc", here: false, paid: false, ask: "The server pc gets it.", mark: "7c353269a6fdfb25"))
+    }
+
+    // MARK: What one session has
+
+    private static func options(_ answer: JSONValue) throws -> SessionOptions { try JSONText.read(SessionOptions.self, from: JSONEncoder().encode(answer)) }
+
+    @Test func whatASessionHasThatTheListDoesNot() throws {
+        let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).options
+        let read = try examples.map { try Self.options($0.answer) }
+        #expect(read.map(\.backend) == ["native:pc/unnamed", "native:anthropic/claude-x"] && read.map(\.model) == ["unnamed", "claude-x"])
+        #expect(read.map { $0.models.map(\.id) } == [["unnamed", "qwen3:8b"], ["claude-x"]])
+        #expect(read.map { $0.own?.map(\.id) } == [["native:pc/unnamed"], ["native:pc/unnamed"]] && read[1].own?.first?.provider?.mark == "7c353269a6fdfb25")
+        // Nothing of it is lost but who can say yes there, for which this version has no place.
+        for (example, options) in zip(examples, read) {
+            var fields = try #require(example.answer.object)
+            #expect(fields.removeValue(forKey: "permissions") != nil)
+            #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(options)) == .object(fields))
+        }
+    }
+
+    @Test func anAnswerIsReadWithoutWhatIsNew() throws {
+        let qwen: [String: JSONValue] = ["models": [["id": "qwen", "name": "qwen"]], "model": "qwen"]
+        let older = try Self.options(.object(qwen))
+        #expect(older.backend == nil && older.own == nil && older.model == "qwen")
+        #expect(try Self.options(.object(qwen.merging(["backend": 7, "own": ["native:pc/x"]]) { $1 })).own?.isEmpty == true)
+        #expect(try Self.options(.object(qwen.merging(["backend": ["id": "x"], "own": "native:pc/x"]) { $1 })) == older)
+        let one: JSONValue = ["id": "native:pc/x", "name": "x", "state": "ready"]
+        #expect(try Self.options(.object(qwen.merging(["own": [7, one, ["id": "native:pc/y"]]]) { $1 })).own?.map(\.id) == ["native:pc/x"])
     }
 
     /// monadd before harness-v1 says neither what a backend belongs to nor why it is not ready.
@@ -80,7 +143,7 @@ import Testing
         ])
         #expect(Self.lines(info) == ["no harness: Opus with low", "no harness: qwen and its efforts are not known"])
         #expect(info.backends?.allSatisfy { $0.harness == nil && $0.hint == nil && $0.version == nil } == true)
-        #expect(!info.supportsHarnesses && !info.supportsSessionOptions)
+        #expect(!info.supportsHarnesses && !info.supportsSessionOptions && !info.supportsProviders && !info.supportsDetails)
         #expect(try Self.read(backends: .null).backends == nil)
     }
 

@@ -1,22 +1,7 @@
 import Foundation
-import Synchronization
 import Testing
 
 @testable import MonadKit
-
-/// Keeps what a person reads before the finger.
-private final class ReadingKey: DeviceKey {
-    private let key = SoftwareKey()
-    private let all = Mutex<[String]>([])
-    var reasons: [String] { all.withLock { $0 } }
-    var kind: String { key.kind }
-    var publicKey: Data { key.publicKey }
-
-    func signature(for data: Data, reason: String) async throws -> Data {
-        all.withLock { $0.append(reason) }
-        return try await key.signature(for: data, reason: reason)
-    }
-}
 
 /// The folders of a computer, as a monadd with folders-v1 says them. The examples are a copy of
 /// packages/protocol/src/folder-examples.json, which monadd is tested with.

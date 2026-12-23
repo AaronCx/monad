@@ -58,20 +58,31 @@ import Testing
         let loop = try event("options_changed", #"{"backend":"native:openai-compatible/llama","model":"llama","by":"human"}"#)
         #expect(OptionsChanged(payload: loop.payload) == OptionsChanged(backend: "native:openai-compatible/llama", model: "llama", by: "human"))
         #expect(OptionsChanged(payload: ["backend": "claude-acp", "by": "human"]) == OptionsChanged(backend: "claude-acp", by: "human"))
+        // Only the first change to a provider has what the person agreed to.
+        let agreed = try event("options_changed", #"{"backend":"native:pc/qwen","model":"qwen","agreed":"The server pc gets it.","by":"Phone","deviceId":"d1"}"#)
+        #expect(OptionsChanged(payload: agreed.payload) == OptionsChanged(backend: "native:pc/qwen", model: "qwen", by: "Phone", deviceId: "d1", agreed: "The server pc gets it."))
         #expect(OptionsChanged(payload: ["model": "sonnet"]) == nil && OptionsChanged(payload: .null) == nil)
     }
 
     /// The message is in the queue again. The event says which one that is, and what sends it.
     @Test func aRefusalNamesTheMessageThatWaits() throws {
         let model = try event("error", #"{"message":"the vendor does not offer model \"gone\"","refused":"model","promptId":"p1","waits":"choice"}"#)
-        #expect(OptionRefused(payload: model.payload) == OptionRefused(refused: .model, promptId: "p1", waits: .choice))
+        #expect(OptionRefused(payload: model.payload) == OptionRefused(refused: .model, promptId: "p1", waits: .choice, message: #"the vendor does not offer model "gone""#))
         let fix = try event("error", #"{"message":"","refused":"effort","promptId":"p2","waits":"message"}"#)
-        #expect(OptionRefused(payload: fix.payload) == OptionRefused(refused: .effort, promptId: "p2", waits: .message))
+        #expect(OptionRefused(payload: fix.payload) == OptionRefused(refused: .effort, promptId: "p2", waits: .message, message: ""))
         // Somebody chose another one meanwhile, so it goes on by itself.
-        #expect(OptionRefused(payload: ["message": "", "refused": "model", "promptId": "p1"]) == OptionRefused(refused: .model, promptId: "p1"))
+        #expect(OptionRefused(payload: ["message": "", "refused": "model", "promptId": "p1"]) == OptionRefused(refused: .model, promptId: "p1", message: ""))
         // One of a later monadd is not taken for that.
         let later = try #require(OptionRefused(payload: ["message": "", "refused": "speed", "promptId": "p1", "waits": "payment"]))
         #expect(later.refused.rawValue == "speed" && later.waits?.rawValue == "payment" && later.waits != .choice && later.waits != .message)
+    }
+
+    /// The rows on the phone have both of them inside, as the version wrote them that kept them.
+    @Test func whatAnEarlierVersionKeptIsReadStill() throws {
+        let refused = try JSONDecoder().decode(OptionRefused.self, from: Data(#"{"refused":"model","promptId":"p1","waits":"choice"}"#.utf8))
+        #expect(refused == OptionRefused(refused: .model, promptId: "p1", waits: .choice))
+        let changed = try JSONDecoder().decode(OptionsChanged.self, from: Data(#"{"backend":"claude-acp","model":"sonnet","by":"human"}"#.utf8))
+        #expect(changed == OptionsChanged(backend: "claude-acp", model: "sonnet", by: "human"))
     }
 
     /// Nothing waits then: the turn failed like any other. Without the name of the message nobody can say which one it is about.

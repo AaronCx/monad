@@ -380,7 +380,7 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
     // MARK: A message that went back
 
     private func refusal(_ id: String, _ refused: String = "model") -> TranscriptRow.Content {
-        .refused(OptionRefused(refused: .init(rawValue: refused), promptId: id, waits: .choice))
+        .refused(OptionRefused(refused: .init(rawValue: refused), promptId: id, waits: .choice, message: "Cannot set this"))
     }
 
     /// The agent never got it, and once it goes out the log has it a second time.

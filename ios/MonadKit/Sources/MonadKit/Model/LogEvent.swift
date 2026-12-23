@@ -75,21 +75,23 @@ public struct OptionsChanged: Codable, Hashable, Sendable {
     /// "human" at the computer, or the name of a device.
     public var by: String?
     public var deviceId: String?
+    /// The sentence that a person agreed to with this change, in the computer's words. Nil where the provider had the chat before.
+    public var agreed: String?
 
-    init(backend: String, model: String? = nil, effort: String? = nil, by: String? = nil, deviceId: String? = nil) {
-        (self.backend, self.model, self.effort, self.by, self.deviceId) = (backend, model, effort, by, deviceId)
+    init(backend: String, model: String? = nil, effort: String? = nil, by: String? = nil, deviceId: String? = nil, agreed: String? = nil) {
+        (self.backend, self.model, self.effort, self.by, self.deviceId, self.agreed) = (backend, model, effort, by, deviceId, agreed)
     }
 
     public init?(payload: JSONValue) {
         guard let backend = payload["backend"]?.string else { return nil }
         self.init(
             backend: backend, model: payload["model"]?.string, effort: payload["effort"]?.string, by: payload["by"]?.string,
-            deviceId: payload["deviceId"]?.string)
+            deviceId: payload["deviceId"]?.string, agreed: payload["agreed"]?.string)
     }
 }
 
-/// What an `error` event says when the vendor did not take the session's model or effort, so that a message never reached it. That message is
-/// at the front of the queue again, and once it goes on, the log has a second prompt with its id. An error of any other kind is none of these.
+/// What an `error` event says when the vendor did not take the session's model or effort, or its provider cannot be used or nobody agreed to it,
+/// so that a message never reached it. That message is at the front of the queue again, and once it goes on, the log has a second prompt with its id. An error of any other kind is none of these.
 public struct OptionRefused: Codable, Hashable, Sendable {
     public struct Option: OpenEnum {
         public let rawValue: String
@@ -112,12 +114,17 @@ public struct OptionRefused: Codable, Hashable, Sendable {
     /// What sends it, as it was when this was written. A switch of the mode, a cancel or a restart of monadd changes it, so the mode of the
     /// session and whether its queue is held count too. Nil when somebody had made another choice by then: it goes on by itself.
     public var waits: Waits?
+    /// Why, and what to do, in the computer's words. Nil in what an earlier version of the app kept.
+    public var message: String?
 
-    init(refused: Option, promptId: String, waits: Waits? = nil) { (self.refused, self.promptId, self.waits) = (refused, promptId, waits) }
+    init(refused: Option, promptId: String, waits: Waits? = nil, message: String? = nil) {
+        (self.refused, self.promptId, self.waits, self.message) = (refused, promptId, waits, message)
+    }
 
     public init?(payload: JSONValue) {
         guard let refused = payload["refused"]?.string, let promptId = payload["promptId"]?.string else { return nil }
-        self.init(refused: Option(rawValue: refused), promptId: promptId, waits: payload["waits"]?.string.map(Waits.init(rawValue:)))
+        self.init(
+            refused: Option(rawValue: refused), promptId: promptId, waits: payload["waits"]?.string.map(Waits.init(rawValue:)), message: payload["message"]?.string)
     }
 }
 

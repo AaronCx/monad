@@ -324,14 +324,17 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     // MARK: Writing
 
     /// `reason`: what the person confirms, with the folder and the computer. Unless the last call of `onSending` was with true, nothing can have
-    /// started, whatever went wrong.
+    /// started, whatever went wrong. `isOneTry`: the person is asked once. A number that is not good any more is then a refusal like any other,
+    /// because what the person read counts for one signature. `mayAsk` as with a message.
     public func start(
-        _ session: NewSession, reason: String = "Start a session", onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+        _ session: NewSession, reason: String = "Start a session", isOneTry: Bool = false, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> SessionSummary {
         var scoped = self
         scoped.readsReceipt = true
+        scoped.mayAsk = mayAsk
         scoped.onSending = onSending
-        return try await scoped.signed("POST", ["sessions"], session, ifItRan: .again, reason: reason)
+        return try await scoped.signed("POST", ["sessions"], session, nonce: isOneTry ? try await number() : nil, ifItRan: .again, reason: reason)
     }
 
     /// `reason`: what the phone asks to confirm where each message is signed. Nil: this one is not. `ifCurrent`: asked before the person confirms
@@ -384,6 +387,31 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     public func choose(model: String?, effort: String?, in session: String) async throws(MachineFailure) -> SessionOptions {
         // The same choice twice ends in the same, and the second one is no change there.
         try await plain("PUT", ["sessions", session, "options"], ChangeOptions(model: model, effort: effort), ifItRan: .again)
+    }
+
+    /// The same with a model of monad's own loop, by its whole id: of any provider that this chat is on or agreed to. For any other one, and where
+    /// the name of one leads to the company itself by now, the failure `needsAgreement` and nothing is changed. The model that the chat has can be
+    /// chosen too: that sends what waits for a choice.
+    public func choose(backend: String, in session: String) async throws(MachineFailure) -> SessionOptions {
+        try await plain("PUT", ["sessions", session, "options"], ChangeOptions.backend(backend), ifItRan: .again)
+    }
+
+    /// The chat goes on at this model, and its provider gets all of it. Only after a tap under `Provider.ask`, whole on screen, of this very entry.
+    /// There is one signature: whatever comes back, the next one needs another tap. `machine` is the name of the computer, for the person who
+    /// confirms. `mayAsk` as with a message, and `onSending` as with a start.
+    public func agree(
+        _ entry: MachineInfo.Backend, in session: String, machine: String, mayAsk: (@MainActor @Sendable () -> Bool)? = nil,
+        onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+    ) async throws(MachineFailure) -> SessionOptions {
+        guard let provider = entry.provider, let agreement = Agreement(entry) else {
+            throw .refused(status: 0, code: "agreement_needed", message: "The computer did not say who would get this chat.")
+        }
+        var scoped = self
+        scoped.mayAsk = mayAsk
+        scoped.onSending = onSending
+        return try await scoped.signed(
+            "POST", ["sessions", session, "provider"], agreement, nonce: try await number(), ifItRan: .again,
+            reason: "Give this whole chat to \(Self.reasonLabel(provider.inWords(on: machine)))")
     }
 
     /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
@@ -480,7 +508,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             let id: String
             let projectId: String?
         }
-        let reason = projectId.map { "Start a mixed session for project \(Self.mixedReasonLabel($0))" } ?? "Start a mixed session"
+        let reason = projectId.map { "Start a mixed session for project \(Self.reasonLabel($0))" } ?? "Start a mixed session"
         var scoped = self
         scoped.readsReceipt = true
         let created: Created = try await scoped.signed("POST", ["mixed"], Start(projectId: projectId), ifItRan: .again, reason: reason)
@@ -513,10 +541,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             throw .notConfirmed("This mixed preview has already been used.")
         }
         let route = preview.destination
-        let name = Self.mixedReasonLabel(route.name)
-        let backend = Self.mixedReasonLabel(route.backend)
-        let model = Self.mixedReasonLabel(route.model)
-        let scope = route.configuredScope.map { ", configured \($0.kind.rawValue) \(Self.mixedReasonLabel($0.label))" } ?? ""
+        let name = Self.reasonLabel(route.name)
+        let backend = Self.reasonLabel(route.backend)
+        let model = Self.reasonLabel(route.model)
+        let scope = route.configuredScope.map { ", configured \($0.kind.rawValue) \(Self.reasonLabel($0.label))" } ?? ""
         var scoped = self
         scoped.readsReceipt = true
         scoped.stillReviewed = ifCurrent
@@ -525,7 +553,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
             ifItRan: .again, reason: "Send mixed turn to \(name) (\(route.transport.rawValue), \(backend) / \(model)\(scope))")
     }
 
-    private static func mixedReasonLabel(_ label: String) -> String {
+    private static func reasonLabel(_ label: String) -> String {
         Exact.shown(label.replacingOccurrences(of: "\n", with: "\\u{A}").replacingOccurrences(of: "\t", with: "\\u{9}"))
     }
 

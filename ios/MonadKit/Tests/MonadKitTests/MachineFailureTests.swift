@@ -57,7 +57,7 @@ import Testing
         "not_found", "host_refused", "browser_refused", "funnel_refused", "body_too_large", "invalid_request", "pairing_invalid", "pairing_used",
         "pairing_expired", "pairing_failed", "software_key_refused", "seal_refused", "signature_required", "not_writable", "session_closed", "queue_full",
         "prompt_id_reused", "not_queued", "project_unavailable", "backend_unavailable", "model_unavailable", "effort_unavailable", "mode_refused",
-        "question_gone", "card_changed", "choice_unknown", "always_refused", "needs_computer", "mixed_busy", "a_new_one",
+        "question_gone", "card_changed", "choice_unknown", "always_refused", "needs_computer", "mixed_busy", "agreement_needed", "a_new_one",
     ]
     /// And what is over after a while, or with another number or login.
     private static let forNow = [

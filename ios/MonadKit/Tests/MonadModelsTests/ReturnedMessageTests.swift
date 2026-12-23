@@ -1067,7 +1067,9 @@ extension FakeMachine {
         await screen.send("go")
         try await screen.isShown(["refused: model"], ["go: queued"])
         try await says(screen, Self.choice)
-        let refused = OptionRefused(refused: .model, promptId: screen.talk.outbox[0].id, waits: .choice)
+        let refused = OptionRefused(
+            refused: .model, promptId: screen.talk.outbox[0].id, waits: .choice,
+            message: "the vendor does not offer model \"opus\" (offered: sonnet). The message waits: choose another model, and it is sent.")
         #expect(screen.talk.waitsFor == .choice(refused))
         #expect(screen.talk.note(for: screen.talk.outbox[0]) == "Queued. The model was not accepted.")
         try await screen.sendFromAir("other")
@@ -1220,7 +1222,7 @@ extension FakeMachine {
         try await says(
             screen,
             "1 message waits here. Something chosen for it was not accepted. Choose another model or effort, then send a message. If this one was signed, that can start it first.")
-        #expect(screen.talk.waitsFor == .choiceAndMessage(OptionRefused(refused: .init(rawValue: "speed"), promptId: "p", waits: .init(rawValue: "luck"))))
+        #expect(screen.talk.waitsFor == .choiceAndMessage(OptionRefused(refused: .init(rawValue: "speed"), promptId: "p", waits: .init(rawValue: "luck"), message: "no")))
         await screen.app.end()
     }
 

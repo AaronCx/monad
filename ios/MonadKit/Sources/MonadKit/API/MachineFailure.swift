@@ -95,6 +95,10 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// The computer had the same request before, and does not say what became of it. So there is nothing more to say than that.
     public var isDoubt: Bool { if case .refused(_, "request_repeated", _) = self { true } else { false } }
 
+    /// Nobody agreed yet that this provider gets this chat, or it is another one by now behind the same name. Nothing was changed or started.
+    /// The person reads the sentence of now before anything is signed.
+    public var needsAgreement: Bool { if case .refused(_, "agreement_needed", _) = self { true } else { false } }
+
     /// The computer itself ended this pairing, so what belongs to it here ends too.
     public var isRemoval: Bool { self == .removed }
 
