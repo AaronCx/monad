@@ -467,6 +467,30 @@ extension MachineStore {
         await screen.end()
     }
 
+    /// The field has something else in it, so the message stays. It waits for nothing any more, and is in doubt as it was before.
+    @Test func aRepeatThatWaitsIsTakenBackAlsoWhileSomethingIsWritten() async throws {
+        let screen = try await open()
+        let lost = try await send("one", in: screen)
+        await screen.line.letGo(arrives: false)
+        await lost[0].value
+        let one = try sent("one", in: screen)
+        let sending = try await send("two", in: screen)
+        let again = Task { await screen.talk.sendAgain(one.id) }
+        try await eventually("it waits") { screen.states == [.waiting(isUnsure: true), .sending] }
+        screen.talk.draft = "half a tho"
+        await screen.talk.takeBack(one.id)
+        #expect(screen.talk.draft == "half a tho" && screen.states == [Self.inDoubt, .sending])
+        await screen.line.letGo()
+        await sending[0].value
+        await again.value
+        try await staysAt(2, screen)
+        // "Again" is there for it as before.
+        await screen.talk.sendAgain(one.id)
+        #expect(await screen.prompts() == ["two", "one"])
+        #expect(await screen.ids().last == one.id)
+        await screen.end()
+    }
+
     /// Sent once more from the field, it waits behind another one. It can be on the computer all the same, and whoever takes it back a second
     /// time is told so again.
     @Test func whatWasTakenBackInDoubtWaitsInDoubt() async throws {
