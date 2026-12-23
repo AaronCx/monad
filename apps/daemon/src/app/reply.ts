@@ -17,12 +17,12 @@ import {
 import {
   announcesBody,
   type BodyReading,
+  drainBody,
   errorBody,
   type MadeAnswer,
   PROVEN_BODY_TIMEOUT_MS,
   readBody,
   refuseAndClose,
-  refuseAndDrain,
   sendError,
   sendJson,
   sendMade,
@@ -42,8 +42,12 @@ export interface Proven {
   signPrivateKey: KeyObject;
   /** How many bytes the body may have as it is sent, so sealed. Behind a refusal no more than these are read. */
   bodyLimit: number;
-  /** Runs when a refusal goes on reading the body. It ends its connection itself then (refuseAndDrain). */
+  /** Runs when a refusal goes on reading the body. Until that is over, no revocation may close its connection. */
   onReadingOn?: () => void;
+  /** Whether the phone was revoked by now. Its connection does not stay behind a body that was refused. Never throws. */
+  revoked?: () => boolean;
+  /** Runs when the connection stays behind such a body, for the next request. */
+  onKept?: () => void;
   /** For tests. */
   bodyTimeoutMs?: number;
   /** For tests: how long an answer waits for a phone that takes nothing of it. */
@@ -59,6 +63,8 @@ export class Reply {
   /** When the time for the body is over. A Reply is made as the proof fits, and the time counts from there. */
   private readonly bodyUntil: number;
   private readonly reading: BodyReading = { size: 0, stop: () => {} };
+  /** The refusal that waits for the end of the body, or did. */
+  private refusal?: { code: AppErrorCode };
 
   constructor(
     private readonly req: IncomingMessage,
@@ -80,31 +86,36 @@ export class Reply {
     try {
       body = await readBody(this.req, this.proven.bodyLimit, this.bodyTimeLeft, this.reading);
     } catch (error) {
-      if (!this.answered) {
+      if (!this.decided) {
         throw error;
       }
     }
-    return this.answered ? undefined : body;
+    return this.decided ? undefined : body;
   }
 
   /** Throws for a sealed one that is larger than the phone reads, and nothing went out then. */
   json(status: number, value: unknown): void {
     if (!this.proven) {
       sendJson(this.res, status, value);
-    } else if (!this.answered) {
+    } else if (!this.decided) {
       sendMade(this.req, this.res, this.made(this.proven, status, wireJson(value)), this.proven.stalledMs);
     }
   }
 
   empty(status: number): void {
-    if (!this.answered) {
+    if (!this.decided) {
       sendMade(this.req, this.res, this.proven ? this.made(this.proven, status, "") : { status, headers: {}, body: new Uint8Array() });
     }
   }
 
   /**
-   * A refusal, also in the middle of the body or before it. The connection of a request whose body was not read ends
-   * with it: at once for a sender who has proven nothing, and otherwise when the rest has come (refuseAndDrain).
+   * A refusal, also in the middle of the body or before it. When the body was not read, one for a sender who has proven
+   * nothing goes out at once, and his connection ends. A known phone gets it behind the body, which is thrown away:
+   * URLSession closes a connection itself when a whole answer comes before its body is out, and other requests in line
+   * for that connection are lost with it. So the connection stays when the body came whole.
+   *
+   * It ends, and the answer says so, when such a body did not come whole, when it came in chunks, because Bun takes
+   * trailers for the next request, and when the phone was revoked.
    */
   refuse(code: AppErrorCode, headers: Record<string, string> = {}): void {
     const { req, res, proven } = this;
@@ -120,23 +131,51 @@ export class Reply {
     if (this.answered) {
       return;
     }
-    const { status, body } = errorBody(code);
-    const made = this.made(proven, status, wireJson(body));
-    const answer = { ...made, headers: { ...made.headers, ...headers } };
-    if (!unread) {
-      sendMade(req, res, answer);
+    if (this.refusal) {
+      // The phone was revoked meanwhile. But from a door that it does not know it takes no other word than door_changed.
+      if (this.refusal.code !== "door_changed") {
+        this.refusal.code = code;
+      }
       return;
     }
-    // The answer goes out in this same step, so whoever waits for the body finds the request answered.
-    this.reading.stop();
-    const over = proven.door.startDrain(proven.fields.deviceId);
-    if (over) {
-      proven.onReadingOn?.();
-      const limit = proven.bodyLimit - this.reading.size;
-      refuseAndDrain(req, res, answer, { limit, timeoutMs: this.bodyTimeLeft }, over);
-    } else {
-      sendMadeAndClose(req, res, answer);
+    const refusal = { code };
+    const answer = (): MadeAnswer => {
+      const { status, body } = errorBody(refusal.code);
+      const made = this.made(proven, status, wireJson(body));
+      return { ...made, headers: { ...made.headers, ...headers } };
+    };
+    if (!unread) {
+      sendMade(req, res, answer());
+      return;
     }
+    // Whoever waits for the body hears of this in a later step, and finds the request refused by then.
+    this.reading.stop();
+    const leave = proven.door.startDrain(proven.fields.deviceId);
+    if (!leave) {
+      sendMadeAndClose(req, res, answer());
+      return;
+    }
+    this.refusal = refusal;
+    proven.onReadingOn?.();
+    const limit = proven.bodyLimit - this.reading.size;
+    drainBody(req, { limit, timeoutMs: this.bodyTimeLeft }, (whole) => {
+      leave();
+      if (req.socket.destroyed) {
+        return;
+      }
+      const made = answer();
+      const ends = !whole || req.headers["transfer-encoding"] !== undefined || proven.revoked?.() === true;
+      if (ends) {
+        made.headers.connection = "close";
+      } else {
+        proven.onKept?.();
+      }
+      sendMade(req, res, made);
+      if (ends) {
+        // At once, or Bun would hand on the next request.
+        req.socket.destroy();
+      }
+    });
   }
 
   /** Answers with a stream of events, which is not over before one side ends it. */
@@ -146,8 +185,7 @@ export class Reply {
 
   /**
    * Runs once, when the phone loses nothing of the answer if its connection is closed now: because all of it is out, or
-   * because the connection is gone. A refusal that reads on (refuseAndDrain) is out long before that, so there it is the
-   * end of the reading, and can take as long as a body may.
+   * because the connection is gone. A refusal can wait for the body before that, for as long as a body may take.
    */
   onSent(then: () => void): void {
     const { res } = this;
@@ -172,6 +210,11 @@ export class Reply {
   /** Whether the answer went out, or nobody can get one any more. */
   get answered(): boolean {
     return this.res.headersSent || this.res.writableEnded || this.res.destroyed;
+  }
+
+  /** Whether nothing but a refusal can go out any more. */
+  private get decided(): boolean {
+    return this.refusal !== undefined || this.answered;
   }
 
   private get bodyTimeLeft(): number {

@@ -5,7 +5,6 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -15,6 +14,7 @@ import { isOnPath } from "../src/checks/on-path";
 import { runChecks } from "../src/index";
 import type { ChangedFile, CheckResult, CheckType, TrustLevel } from "../src/index";
 import { fakeTool, resolveBiome } from "./fixtures/make-repo";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * The tools an untrusted run still starts read their configuration from the
@@ -41,9 +41,9 @@ beforeEach(() => {
   writeFileSync(victim, KEEP);
 });
 
-afterEach(() => {
+afterEach(async () => {
   process.env.PATH = path;
-  rmSync(root, { recursive: true, force: true });
+  await removeDir(root);
 });
 
 function put(files: Record<string, string>): void {

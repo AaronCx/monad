@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setGitVersion } from "@aaroncx/checks";
@@ -8,6 +8,7 @@ import type { TrustLevel } from "@aaroncx/protocol";
 import { runReviewPlaybook } from "../src/playbooks/review.ts";
 import { SessionManager } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * Below git 2.38 the settings that keep git from running what a checkout
@@ -57,8 +58,8 @@ beforeAll(() => {
   git(root, "clone", "-q", origin, repoRoot);
 });
 
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+afterAll(async () => {
+  await removeDir(root);
 });
 
 beforeEach(() => {

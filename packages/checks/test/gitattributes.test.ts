@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkLint } from "../src/checks/lint";
 import { checkSecrets } from "../src/checks/secrets";
 import { diffBetween, getStagedDiff } from "../src/index";
 import type { ChangedFile, LintCheckConfig, SecretCheckConfig } from "../src/types";
+import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 
 /**
  * A pull request's own .gitattributes can tell git to call a text file
@@ -59,8 +60,8 @@ beforeEach(() => {
   git("config", "diff.image.binary", "true");
 });
 
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+  await removeDir(dir);
 });
 
 function byPath(files: ChangedFile[], path: string): ChangedFile {
