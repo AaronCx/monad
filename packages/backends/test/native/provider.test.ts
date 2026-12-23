@@ -759,12 +759,48 @@ describe("over HTTP, against a local server", () => {
     expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
   });
 
+  /** What the person said, in each request that reached the server. */
+  const asked = (bodies: { messages: { role: string; content?: unknown }[] }[]) =>
+    bodies.map(({ messages }) => messages.filter(({ role }) => role === "user").map(({ content }) => content));
+  const answers = (text: string) => sse(`${chunk({ content: text })}${done()}`);
   const over503 = (retryAfterMs: number) => () => new Response("overloaded", { status: 503, headers: { "retry-after-ms": `${retryAfterMs}` } });
   const turnOver = async ({ manager, id }: { manager: SessionManager; id: string }) => {
     while (manager.inTurn(id)) {
       await Bun.sleep(5);
     }
   };
+
+  // The conversation is made from the log, where a message stands before it is sent.
+  test("a message that was kept back is in no later request, and one that goes out after all is there once", async () => {
+    const run = await over([answers("one"), answers("two"), answers("three")]);
+    let verdict: QueueVerdict = "withdraw";
+    run.manager.gateQueue(() => verdict);
+    run.manager.submit(run.id, { promptId: "p1", text: "of a revoked phone", deviceId: "device-1" });
+    await turnOver(run);
+    verdict = "hold";
+    run.manager.submit(run.id, { promptId: "p2", text: "waits", deviceId: "device-2" });
+    await turnOver(run);
+    expect(asked(run.bodies)).toEqual([]);
+    await run.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "at the computer" }] });
+    verdict = "start";
+    run.manager.submit(run.id, { promptId: "p3", text: "last", deviceId: "device-2" });
+    while (run.bodies.length < 3) {
+      await Bun.sleep(5);
+    }
+    await turnOver(run);
+    expect(asked(run.bodies)).toEqual([["at the computer"], ["at the computer", "waits"], ["at the computer", "waits", "last"]]);
+  });
+
+  test("a close drops a message that was not sent from what a later request says too", async () => {
+    const run = await over([over503(60_000), answers("one")]);
+    run.manager.submit(run.id, { promptId: "p1", text: "before the close", deviceId: "device-1" });
+    while (run.bodies.length === 0) {
+      await Bun.sleep(5);
+    }
+    await run.manager.close(run.id);
+    await run.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "at the computer" }] });
+    expect(asked(run.bodies).at(-1)).toEqual(["at the computer"]);
+  });
 
   test("the end of monadd leaves a message whose request had failed to the next monadd, and none that a model can have", async () => {
     for (const [first, waits] of [[over503(60_000), true], [() => new Promise<Response>(() => {}), false]] as const) {

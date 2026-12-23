@@ -12,7 +12,7 @@ describeBackendContract(
   "claude-acp",
 );
 
-/** A model server that does what the fake agent does: an echo, or for "perm" one call that needs an answer. */
+/** A model server that does what the fake agent does: an echo, here of all that the person said, or for "perm" one call that needs an answer. */
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
@@ -21,7 +21,8 @@ const server = Bun.serve({
     const last = messages.at(-1);
     const asks = last?.role === "user" && JSON.stringify(last.content).includes("perm");
     const input = JSON.stringify({ path: "a.txt", content: "x" });
-    const delta = asks ? { tool_calls: [{ index: 0, id: "c", function: { name: "write_file", arguments: input } }] } : { content: "echo: hello" };
+    const said = messages.filter(({ role }) => role === "user").map(({ content }) => JSON.stringify(content));
+    const delta = asks ? { tool_calls: [{ index: 0, id: "c", function: { name: "write_file", arguments: input } }] } : { content: `echo: ${said.join(" ")}` };
     const parts = [
       { delta, finish_reason: null },
       { delta: {}, finish_reason: asks ? "tool_calls" : "stop" },

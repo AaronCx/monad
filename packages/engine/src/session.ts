@@ -321,7 +321,8 @@ export interface BackendHooks {
    */
   onVendorModeChange(reportedModeId: string): void;
   /**
-   * The session's prompt and update events in seq order. A backend that keeps
+   * The session's prompt and update events in seq order, but no prompt that
+   * nobody got (`notSent` of the event that ended its turn). A backend that keeps
    * no state of its own (the native loop) rebuilds its conversation from this
    * at the start of every turn, which is what makes it survive a daemon restart
    * or a dropped backend.
@@ -436,6 +437,8 @@ interface LiveSession {
    * monadd is neither.
    */
   cancelled?: boolean;
+  /** Whether the message of the running turn went out: its backend asked, and nothing kept it back (runTurn). */
+  sent?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
   /**
@@ -1487,6 +1490,7 @@ export class SessionManager {
       // A new turn: the vendor may leave the mode and be set back again.
       session.vendorModeRestores = undefined;
       session.cancelled = false;
+      session.sent = false;
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
       session.heldFor = undefined;
@@ -1520,7 +1524,6 @@ export class SessionManager {
     const before = session.backend;
     const message = options?.message;
     let kept: KeptBack | undefined;
-    let left = false;
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
     const beforeSend = () => {
@@ -1530,7 +1533,7 @@ export class SessionManager {
       if (kept) {
         throw new NotSentError(kept);
       }
-      left = true;
+      session.sent = true;
     };
     try {
       let backend = await this.ensureBackend(session, runsOn);
@@ -1558,7 +1561,7 @@ export class SessionManager {
         return response; // The close said how this turn ended.
       }
       options?.beforeTurnEnded?.(response.stopReason);
-      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
+      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason, ...(kept ? { notSent: session.promptSeq } : {}) });
       this.turnOver(id);
       // A message that the gate took back is no end that a person waits for: what other devices sent goes on. A cancel
       // and a close hold it all the same (finishTurn).
@@ -1571,7 +1574,7 @@ export class SessionManager {
       const notSent =
         error instanceof SessionOptionError || error instanceof NotSentError
           ? error
-          : this.shuttingDown && !left
+          : this.shuttingDown && !session.sent
             ? new NotSentError({ why: "ending" }) // Its vendor was stopped as it started, or before it had the message.
             : undefined;
       // A close says that the turn is cancelled too, as it begins. The end of monadd does not: the message waits for the next one.
@@ -1580,6 +1583,7 @@ export class SessionManager {
       } else {
         this.appendAndPublish(id, "error", {
           message: error instanceof Error ? error.message : String(error),
+          ...(notSent ? { notSent: session.promptSeq } : {}),
         });
       }
       this.turnOver(id);
@@ -1598,9 +1602,10 @@ export class SessionManager {
   private putBack(session: LiveSession, message: SubmittedPrompt, error: SessionOptionError | NotSentError, runsOn: RunOptions): boolean {
     const { id } = session;
     const refused = error instanceof SessionOptionError ? { refused: error.option, promptId: message.promptId } : undefined;
+    const notSent = session.promptSeq;
     const now = this.keepsBack(session, message);
     if (now?.why === "over") {
-      this.appendAndPublish(id, "error", { message: error.message, ...refused });
+      this.appendAndPublish(id, "error", { message: error.message, notSent, ...refused });
       return true;
     }
     // A switch that ran as the message was kept back can have ended since.
@@ -1619,6 +1624,7 @@ export class SessionManager {
     }
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: said,
+      notSent,
       ...refused,
       ...(refused && !goesOn ? { waits: choiceSends && writable ? "choice" : "message" } : {}),
     };
@@ -1934,7 +1940,7 @@ export class SessionManager {
       session.switching?.undo?.();
       session.checksAllowed = [];
       if (session.promptLock.inTurn) {
-        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled" });
+        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled", ...(session.sent ? {} : { notSent: session.promptSeq }) });
       }
       session.over.abort(new SessionWriteError("session_closed", CLOSED_MEANWHILE));
     }
@@ -2575,7 +2581,11 @@ export class SessionManager {
             );
           });
         }),
-        replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
+        replayLog: () => {
+          const events = this.store.replayKinds(id, ["prompt", "update", "turn_ended", "error"]);
+          const notSent = new Set(events.map(({ kind, payload }) => (kind === "update" ? undefined : (payload as { notSent?: number }).notSent)));
+          return events.filter(({ kind, seq }) => kind === "update" || (kind === "prompt" && !notSent.has(seq)));
+        },
         noteOffer: whileOpen((offer) => {
           try {
             const { writing } = this.store;

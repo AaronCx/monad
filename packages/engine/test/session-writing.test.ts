@@ -663,7 +663,7 @@ describe("a waiting message, judged again as it starts", () => {
     gone();
     await acted;
     await until(() => !manager.inTurn(id), "the end of the turn");
-    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT }]);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq }]);
     expect([manager.queue(id), backends[1]?.turns]).toEqual([{ held: false, prompts: [] }, []]);
   });
 
@@ -741,7 +741,7 @@ describe("a waiting message, judged again as it starts", () => {
     leave();
     await until(() => backends[2]?.turns.length === 1 || manager.queue(id).held, "the other device's message");
     expect(backends[2]?.turns.map(({ params }) => params.prompt)).toEqual([[{ type: "text", text: "say p2" }]]);
-    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT }]);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq }]);
     expect(queued).toEqual([["p2"], []]);
   });
 
@@ -1090,6 +1090,11 @@ describe("the end of monadd", () => {
     const dbPath = join(newDir(), "monad.db");
     const first = open(dbPath, { laterStartMs: 30, heedsAbort: what.includes("abort") });
     const { id } = await first.manager.create({ cwd: "/tmp/repo" });
+    // One that went out before says nothing about the next one.
+    first.manager.submit(id, message("p0"));
+    await until(() => first.backends[0]?.turns.length === 1, "the first turn");
+    first.backends[0]?.turns[0]?.end();
+    await until(() => !first.manager.inTurn(id), "its end");
     const { promise: setting, resolve: set } = Promise.withResolvers<void>();
     Object.assign(first.backends[0] as Backend, what.startsWith("starts") ? { ended: true } : { setting });
     first.manager.submit(id, message("p1"));
@@ -1101,7 +1106,7 @@ describe("the end of monadd", () => {
     set();
     await stopped;
     await until(() => !first.manager.inTurn(id), "the end of the turn");
-    expect(first.backends.flatMap(({ turns }) => turns)).toEqual([]);
+    expect(first.backends.flatMap(({ turns }) => turns)).toHaveLength(1);
     expect(first.store.replay(id).at(-1)).toMatchObject({ kind: "error", payload: { message: WAITS } });
     expect(first.manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }, { promptId: "p2" }] });
     first.store.close();
@@ -1162,6 +1167,25 @@ describe("the end of monadd", () => {
 });
 
 describe("a close under way", () => {
+  // Its vendor does not say how the turn ended, so the close does.
+  test.each([true, false])("says of the message of the turn that it ends whether that was sent: %p", async (sent) => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    manager.submit(id, message("p0"));
+    await until(() => backends[0]?.turns.length === 1, "the first turn");
+    backends[0]?.turns[0]?.end();
+    await until(() => !manager.inTurn(id), "its end");
+    if (!sent) {
+      (backends[0] as Backend).setting = new Promise(() => {});
+    }
+    manager.submit(id, message("p1"));
+    await Bun.sleep(5);
+    await manager.close(id);
+    expect(backends[0]?.turns.length).toBe(sent ? 2 : 1);
+    const { seq } = store.lastEventOfKind(id, "prompt") ?? {};
+    expect(store.lastEventOfKind(id, "turn_ended")?.payload).toEqual({ stopReason: "cancelled", ...(sent ? {} : { notSent: seq }) });
+  });
+
   test("refuses a message that arrives while the vendor exits, and the session stays closed", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const record = await manager.create({ cwd: "/tmp/repo" });
@@ -1806,7 +1830,10 @@ describe("the idle end", () => {
     await Bun.sleep(40);
     await manager.cancel(record.id);
     await until(() => store.lastEventOfKind(record.id, "turn_ended") !== undefined, "the end of the turn");
-    expect(store.lastEventOfKind(record.id, "turn_ended")?.payload).toEqual({ stopReason: "cancelled" });
+    expect(store.lastEventOfKind(record.id, "turn_ended")?.payload).toEqual({
+      stopReason: "cancelled",
+      notSent: store.lastEventOfKind(record.id, "prompt")?.seq,
+    });
     await Bun.sleep(60);
     expect(backends.flatMap((backend) => backend.turns)).toEqual([]);
     expect(store.writing.held(record.id)).toBe(true);

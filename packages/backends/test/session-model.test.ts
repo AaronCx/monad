@@ -223,6 +223,7 @@ describe("Claude's model and effort", () => {
       refused: "model",
       promptId: "while-it-runs",
       waits: "choice",
+      notSent: store.lastEventOfKind(id, "prompt")?.seq,
     });
     // Another folder may have it still, so the list for starts keeps it.
     expect(listed("claude-acp")).toEqual(["default", "opus", "sonnet", "haiku"]);

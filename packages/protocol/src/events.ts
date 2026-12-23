@@ -23,7 +23,7 @@ import { SessionIdSchema, TimestampSchema } from "./session.ts";
  * - worktree_ready: review playbook step 1 (WorktreeReadyPayload)
  * - checks: review playbook step 2, the full CheckRunResults
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
- * - turn_ended: { stopReason }
+ * - turn_ended: { stopReason, notSent? }
  * - error: { message, ...context }
  * - options_changed: what runs from the next prompt on, and who chose it (OptionsChangedPayload)
  * - mixed_cancelled: null, invalidates pending mixed previews across daemons
@@ -113,9 +113,17 @@ export const PermissionResolutionMetaSchema = z.object({
 });
 export type PermissionResolutionMeta = z.infer<typeof PermissionResolutionMetaSchema>;
 
+/**
+ * In the event that ends a turn (turn_ended or error): the seq of its prompt, when monad knows that no agent and no model
+ * got it. It stands in the log, and is in nothing that is sent later. A message that waits again gets a prompt of its own
+ * as it goes out.
+ */
+const notSent = z.number().int().positive().optional();
+
 /** Payload of a turn_ended event. */
 export const TurnEndedPayloadSchema = z.object({
   stopReason: z.string(),
+  notSent,
 });
 export type TurnEndedPayload = z.infer<typeof TurnEndedPayloadSchema>;
 
@@ -137,6 +145,7 @@ export type OptionsChangedPayload = z.infer<typeof OptionsChangedPayloadSchema>;
 /** Payload of an error event. */
 export const ErrorPayloadSchema = z.looseObject({
   message: z.string(),
+  notSent,
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 
