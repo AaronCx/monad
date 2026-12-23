@@ -203,7 +203,8 @@ public final class NewSessionModel {
     // MARK: Reading again
 
     /// Reads what the computer offers, as long as the sheet is on screen: whoever calls this ends it. What is wrong there is often being put
-    /// right while somebody waits for it.
+    /// right while somebody waits for it. Each call begins with two reads, so the sheet calls it only while the app is in front, and once more
+    /// when it is there again.
     public func watch() async {
         async let first: Void = chooseWhenItCan()
         while !Task.isCancelled {

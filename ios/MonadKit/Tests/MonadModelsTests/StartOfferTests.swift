@@ -490,6 +490,29 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// Whoever watches again, as after another app was in front, has the computer look again, and reads what it found.
+    @Test func whoeverWatchesAgainBeginsWithAPair() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        sheet.watching.cancel()
+        await sheet.watching.value
+        #expect(sheet.pauses.waiting.isEmpty)
+        await studio.look(finds: Self.silent)
+        let watching = Task { await sheet.new.watch() }
+        try await sheet.rests(2)
+        #expect(sheet.new.canStart)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(!sheet.new.canStart && sheet.new.modelNotice == "Claude Code does not start.")
+        watching.cancel()
+        await watching.value
+        await sheet.close()
+    }
+
     // MARK: What becomes of the choice
 
     /// monadd was updated while the sheet is open, and names its harnesses now. What was chosen stays, and is marked where it stands by then.
