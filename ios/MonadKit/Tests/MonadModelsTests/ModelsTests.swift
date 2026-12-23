@@ -880,6 +880,49 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// After some breaks the stream tries again only after a pause that is longer than the phone is patient. Until then nobody asked the
+    /// computer, so nothing speaks against it: the card stays, and can be answered.
+    @Test func aBreakHidesNoQuestionBeforeTheNextTry() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio, pause: .seconds(60))
+        let question = try await asks(studio, app)
+        await studio.hangUp()
+        try await eventually("a break") { machine.reach == .connecting }
+        // Many times as long as it is patient.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(machine.reach == .connecting && app.questions == [question])
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == nil)
+        #expect(await studio.open().isEmpty)
+        #expect(await between.count("GET /stream") == 1)
+        await app.end()
+    }
+
+    enum NextTry: CaseIterable, Sendable { case hangsAfterThePause, hangsAtOnce, failsAtOnce, pullToRefresh }
+
+    /// From the next try on the phone is as patient as ever, also when somebody does not wait for the pause.
+    @Test(arguments: NextTry.allCases) func afterABreakTheNextTryCounts(next: NextTry) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let waits = next == .hangsAfterThePause
+        let (app, machine, between) = try await appWithSomethingBetween(studio, pause: waits ? .milliseconds(40) : .seconds(60))
+        _ = try await asks(studio, app)
+        switch next {
+        case .hangsAfterThePause, .hangsAtOnce:
+            await between.next("GET /stream", .silence)
+            await studio.hangUp()
+        case .failsAtOnce, .pullToRefresh: await studio.set(isReachable: false)
+        }
+        if !waits { try await eventually("a break") { machine.reach == .connecting } }
+        switch next {
+        case .hangsAfterThePause: break
+        case .hangsAtOnce, .failsAtOnce: await machine.networkChanged()
+        case .pullToRefresh: await machine.refresh()
+        }
+        try await eventually("off") { isOff(machine) }
+        #expect(app.questions.isEmpty)
+        await app.end()
+    }
+
     /// Each computer has a notice of its own, and one that was not read yet must not hide the next one.
     @Test func theNoticesOfTwoComputers() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
