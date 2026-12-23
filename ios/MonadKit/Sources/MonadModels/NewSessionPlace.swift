@@ -184,12 +184,13 @@ extension NewSessionModel {
         trail = [page.areas.count == 1 && page.used.isEmpty && page.registered.isEmpty ? .level(page.areas[0].step) : .first]
     }
 
-    /// Its first page. What stands there stays as it was when it was opened.
+    /// Its first page. Which rows there are and their order stay as they were when it was opened, and what a row says is of now.
     public var firstPage: FirstPage {
-        guard let lists = pickerLists else { return FirstPage() }
+        guard let lists = pickerLists, let known else { return FirstPage() }
+        func rows(_ places: [Place]) -> [FolderRow] { places.map { row(known.renewed($0)) } }
         let isWhole = lists.projects.allSatisfy { project in order.contains { $0.id == .project(project.id) } }
         return FirstPage(
-            used: lists.recent.map { row(.folder(PickedFolder(ref: $0.folder, repository: $0.repository))) }, registered: isWhole ? [] : lists.projects.map { row(.project($0)) },
+            used: rows(lists.recent.map { .folder(PickedFolder(ref: $0.folder, repository: nil)) }), registered: isWhole ? [] : rows(lists.projects.map(Place.project)),
             areas: lists.areas.compactMap { one in area(one.id).map { FirstPage.Row(id: one.id, name: $0, step: FolderStep(folder: FolderRef(areaId: one.id, path: []))) } },
             hint: lists.areas.isEmpty ? machine.map { $0.info?.platform == "win32" ? FolderWords.noAreas($0.name) : FolderWords.nameAnArea } : nil)
     }
@@ -221,8 +222,8 @@ extension NewSessionModel {
     public func choose(_ place: Place) {
         guard !isBusy else { return }
         trail = []
-        // What a page of the picker says of a folder is newer than the lists.
-        self.place = place.picked?.repository == nil ? known?.renewed(place) ?? place : place
+        let place = known?.taken(place) ?? place
+        self.place = place
         lookup?.cancel()
         doubt = nil
         placeChosen()
@@ -230,7 +231,7 @@ extension NewSessionModel {
         if place.project == nil { (isFix, inItsOwnCopy) = (false, true) }
         if place != .chat {
             // The same folder keeps its row. One that has none is chosen on another page, so nothing moves under a finger.
-            if let index = order.firstIndex(where: place.isSameFolder) { order[index] = self.place ?? place } else { order.insert(self.place ?? place, at: 0) }
+            if let index = order.firstIndex(where: place.isSameFolder) { order[index] = place } else { order.insert(place, at: 0) }
         }
         guard let known else { return }
         switch known.standing(of: place) {
@@ -258,6 +259,7 @@ extension NewSessionModel {
                     doubt = level.more || level.unreadable > 0 ? .silent : .unusable
                     return
                 }
+                known?.repositories[picked.ref] = found.repository
                 place = .folder(PickedFolder(ref: picked.ref, repository: found.repository))
                 order = order.map { $0.id == place?.id ? place! : $0 }
                 doubt = nil

@@ -221,7 +221,7 @@ import Testing
         await stage.app.end()
     }
 
-    /// The page is newer than the lists. What it says of a folder counts, and the lists are read again where they say something else.
+    /// The page is newer than the lists, which nobody can tell from it. So where the two differ the computer is asked once more.
     @Test func aPageThatIsNewerThanTheLists() async throws {
         let stage = try await Stage(projects: [Stage.harbor], used: [(Stage.ref("github", "loglens"), "2026-12-20T00:00:00Z")])
         let (new, page) = try await page(stage, "github")
@@ -231,7 +231,9 @@ import Testing
         func use(_ name: String) throws { new.use(try #require(page.rows.first { $0.name == name }?.step)) }
 
         try use("loglens")
-        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.canStart)
+        #expect(!new.canStart && new.placeNotice == "Looking for it")
+        try await eventually("somebody looked") { new.canStart }
+        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it.")
         #expect(await stage.asked("GET /projects") == 1)
 
         // Registered since.

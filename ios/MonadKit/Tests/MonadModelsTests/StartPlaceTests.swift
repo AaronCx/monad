@@ -419,6 +419,37 @@ import Testing
         await stage.app.end()
     }
 
+    /// The picker was open while the folder changed, and the lists are newer than what stands in it.
+    @Test(arguments: [true, false]) func thePickerDoesNotOutliveANewerList(isPage: Bool) async throws {
+        let stage = try await Stage(used: [(Stage.ref("github", "loglens"), "2026-12-20T00:00:00Z")])
+        let new = await stage.sheet()
+        new.openPicker()
+        #expect(new.firstPage.used.map(\.place) == [Self.picked("github", "loglens")])
+        await stage.host.set(areas: [(Stage.developer, [.init("github", [.init("loglens")])])])
+        await new.load()
+        if isPage { new.use(FolderStep(folder: Stage.ref("github", "loglens"), repository: true)) } else { new.tap(new.firstPage.used[0]) }
+        try await eventually("it can start") { new.canStart }
+        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts.last == FolderWords.readsAll)
+        // Of the two the page can be the newer one, so there somebody looks.
+        #expect(await stage.asked("POST /folders") == (isPage ? 1 : 0))
+        await stage.app.end()
+    }
+
+    /// The page was read after the lists. A look says who is right, and once is enough.
+    @Test func aPageThatIsNewerThanTheListsIsRight() async throws {
+        let stage = try await Stage(used: [(Stage.ref("github", "loglens"), "2026-12-20T00:00:00Z")])
+        let new = await stage.sheet()
+        await stage.host.set(areas: [(Stage.developer, [.init("github", [.init("loglens")])])])
+        new.use(FolderStep(folder: Stage.ref("github", "loglens"), repository: false))
+        try await eventually("it can start") { new.canStart }
+        #expect(new.place == Self.picked("github", "loglens", repository: false))
+        new.choose(.chat)
+        new.tap(try #require(new.rows.first { $0.name == "loglens" }))
+        #expect(new.canStart && new.place == Self.picked("github", "loglens", repository: false))
+        #expect(await stage.asked("POST /folders") == 1)
+        await stage.app.end()
+    }
+
     /// monadd would start it as the registered one, and what stands under a picked one would be false.
     @Test func aPickedFolderThatIsRegisteredByNowIsChosenOnceMore() async throws {
         let stage = try await Stage(projects: [Stage.harbor], used: [(Stage.ref("github", "monad"), "2026-12-20T00:00:00Z")])

@@ -89,6 +89,8 @@ struct KnownFolders {
     let projects: [Project]
     let areas: [Area]
     let recent: [RecentFolder]
+    /// Whether a folder is a repository: as the list has it, or what a look said since.
+    var repositories: [FolderRef: Bool]
     /// How many projects have each name, as it is shown.
     private let names: [String: Int]
 
@@ -103,6 +105,7 @@ struct KnownFolders {
     init(_ list: ProjectList, isMac: Bool) {
         projects = list.projects.sorted { ($0.lastSessionAt ?? "", $1.name) > ($1.lastSessionAt ?? "", $0.name) }
         (areas, recent) = (list.areas, list.recent)
+        repositories = Dictionary(recent.map { ($0.folder, $0.repository) }) { first, _ in first }
         names = list.projects.reduce(into: [:]) { $0[Exact.name($1.name, onMac: isMac), default: 0] += 1 }
     }
 
@@ -125,8 +128,16 @@ struct KnownFolders {
         switch place {
         case .chat: place
         case .project(let old): .project(project(old.id) ?? old)
-        case .folder(let old): .folder(PickedFolder(ref: old.ref, repository: recent.first { $0.folder == old.ref }?.repository ?? old.repository))
+        case .folder(let old): .folder(PickedFolder(ref: old.ref, repository: repositories[old.ref] ?? old.repository))
         }
+    }
+
+    /// The same for one that the person takes from a row or a page. Those can have been read before the list or after it. So where the two do
+    /// not agree nobody knows it, and somebody has to look.
+    func taken(_ place: Place) -> Place {
+        guard case .folder(var picked) = place, let said = picked.repository, let known = repositories[picked.ref], said != known else { return renewed(place) }
+        picked.repository = nil
+        return .folder(picked)
     }
 
     /// A folder that was picked and is registered by now is the project: it is the same one, and more careful. The other way round nothing is
