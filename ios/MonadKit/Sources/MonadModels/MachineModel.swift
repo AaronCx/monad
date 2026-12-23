@@ -58,7 +58,7 @@ public final class MachineModel: Identifiable {
     public var name: String { isTwin ? "\(nameWithHost) \u{B7} \(id.suffix(8))" : nameWithHost }
     var nameWithHost: String { isNamesake ? "\(ownName) (\(host))" : ownName }
     var plainName: String { ownName }
-    /// The phone has no key for it any more, so it can only look, until it is paired again.
+    /// The key that a finger unlocks is void: until it is paired again, nothing can be confirmed. What needs no finger goes on.
     public let isKeyGone: Bool
     public private(set) var reach = Reach.connecting
     private(set) var accessGeneration = UUID()

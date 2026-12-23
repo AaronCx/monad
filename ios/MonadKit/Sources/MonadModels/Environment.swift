@@ -53,8 +53,8 @@ struct ComputerWithToken: Decodable {
     var credentials: Credentials
 }
 
-/// Stands where a key was that is void: after a change of Face ID or Touch ID the Secure Enclave does not give it back. The
-/// computer can still be read, and be left.
+/// Stands where a key was that is void: after a change of Face ID or Touch ID the Secure Enclave does not give it back. What
+/// needs no finger still works: reading, writing where the agent asks before it does something, stopping a turn, and leaving the computer.
 struct VoidKey: DeviceKey {
     struct Gone: Error {}
     var kind: String { "none" }

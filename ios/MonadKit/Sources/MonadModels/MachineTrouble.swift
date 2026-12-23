@@ -61,11 +61,11 @@ public struct MachineTrouble: Equatable, Sendable {
     }
 
     /// The key that a finger unlocks is void, and the one that the requests are signed with is still there.
-    static func onlyLooks(at name: String) -> Self {
+    static func cannotConfirm(on name: String) -> Self {
         var trouble = Self(.keyGone, name)
-        trouble.title = "This phone can only look at \(name)"
-        trouble.text = "Its key is gone, as it is after a change of Face ID or Touch ID."
-        trouble.line = "Can only be read: pair it again"
+        trouble.title = "This phone cannot confirm anything on \(name)"
+        trouble.text = "Its key for that is gone, as it is after a change of Face ID or Touch ID. What needs no confirmation still works."
+        trouble.line = "Cannot confirm: pair it again"
         return trouble
     }
 }
@@ -86,7 +86,7 @@ extension MachineModel {
     /// Nil while nothing speaks against it.
     public var trouble: MachineTrouble? {
         switch reach {
-        case .online, .connecting: isKeyGone ? .onlyLooks(at: name) : nil
+        case .online, .connecting: isKeyGone ? .cannotConfirm(on: name) : nil
         case .off(_, let failure): MachineTrouble(failure, name)
         case .unpaired: MachineTrouble(.removed, name)
         }

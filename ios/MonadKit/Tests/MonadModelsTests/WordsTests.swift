@@ -334,8 +334,11 @@ import Testing
         await app.end()
     }
 
-    @Test func aComputerThatOnlyShowsWhatIsThereSaysSo() async throws {
-        let studio = FakeMachine(name: "Studio")
+    /// The key that a finger unlocks is void, and the one that signs the requests is not. So it says what does not go, and all the rest goes.
+    @Test func aPhoneThatCannotConfirmSaysSoAndDoesTheRest() async throws {
+        let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x")] }
+        let asks = await studio.tell("asks")
+        let changes = await studio.tell("changes files", mode: .fix)
         var services = environment([studio])
         services.key = { _ in throw VoidKey.Gone() }
         let app = AppModel(services)
@@ -345,8 +348,25 @@ import Testing
         #expect(machine.stateLine == "Connecting" && machine.absence == "Connecting to Studio" && machine.symbol == "key.slash")
         await app.becomeActive()
         try await eventually("online") { machine.reach == .online }
-        #expect(machine.trouble?.title == "This phone can only look at Studio" && machine.stateLine == "Can only be read: pair it again")
+        #expect(machine.trouble?.title == "This phone cannot confirm anything on Studio" && machine.stateLine == "Cannot confirm: pair it again")
+        #expect(machine.trouble?.text == "Its key for that is gone, as it is after a change of Face ID or Touch ID. What needs no confirmation still works.")
         #expect(machine.symbol == "key.slash" && machine.trouble?.canPairAgain == true && machine.trouble?.canTryAgain == false && machine.absence == nil)
+        let talk = machine.conversation(asks)
+        await talk.open()
+        try await eventually("it can be written there") { talk.link == .live && talk.canSend }
+        #expect(talk.whyNotSend == nil)
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("it works on that") { talk.isWorking && talk.questions.count == 1 }
+        await talk.stop()
+        #expect(await studio.summary(of: asks)?.state == .idle && talk.problem == nil)
+        #expect(await machine.rename(asks, to: "Another name") == nil)
+        #expect(await studio.summary(of: asks)?.title == "Another name")
+        await talk.close()
+        // Only where each message has to be confirmed is the key the reason.
+        let alone = machine.conversation(changes)
+        #expect(!alone.canSend && alone.whyNotSend == "This phone has no key any more. Pair it again to write here.")
+        #expect(machine.conversation("elsewhere").whyNotSend == "Studio has not said yet what this session is, so nothing can be sent.")
         await studio.revokeAll()
         try await eventually("removed") { machine.reach == .unpaired }
         #expect(machine.trouble == MachineTrouble(.removed, "Studio") && machine.absence == Words.of(.removed, "Studio"))
