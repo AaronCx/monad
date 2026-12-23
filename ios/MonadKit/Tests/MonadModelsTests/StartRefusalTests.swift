@@ -25,7 +25,9 @@ import Testing
         Refusal(status: 409, code: "session_closed"), Refusal(status: 400, code: "model_unavailable"), Refusal(status: 400, code: "effort_unavailable"),
     ]
 
-    @Test(arguments: refusals, [loglens, .project(FolderStage.monad)]) func whatIsKeptOfARefusedStart(refusal: Refusal, place: Place) async throws {
+    @Test(arguments: refusals, [loglens, .project(FolderStage.monad), .chat]) func whatIsKeptOfARefusedStart(refusal: Refusal, place: Place) async throws {
+        // The folder of a chat is a new one at each start, so there is nothing to choose once more.
+        let isOfPlace = refusal.isOfPlace && place != .chat
         let stage = try await Stage()
         let new = await stage.sheet()
         new.choose(place)
@@ -33,10 +35,10 @@ import Testing
         #expect(await new.start() == nil)
         #expect(new.problem == Words.of(.refused(status: refusal.status, code: refusal.code, message: "The computer says \(refusal.code)."), "Studio"))
         // Whatever it was, the app takes no other folder.
-        #expect(new.place?.id == place.id && new.canStart == !refusal.isOfPlace)
+        #expect(new.place?.id == place.id && new.canStart == !isOfPlace)
         let name = place.project == nil ? "github/loglens" : "monad"
-        #expect(new.placeNotice == (refusal.isOfPlace ? "\(name) cannot be used on Studio now. Choose again." : nil))
-        if refusal.isOfPlace {
+        #expect(new.placeNotice == (isOfPlace ? "\(name) cannot be used on Studio now. Choose again." : nil))
+        if isOfPlace {
             // The lists say nothing against it, and the computer looked at the folder itself.
             try await eventually("the lists are read again") { await stage.asked("GET /projects") == 2 }
             let chosen = new.rows.first { $0.isChosen }

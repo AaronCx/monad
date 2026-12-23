@@ -347,7 +347,8 @@ public final class NewSessionModel {
             }
             if case .refused(_, let code, _) = failure, ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
                 isOfPlace = true
-                placeRefused()
+                // A chat gets a new folder at each start, so this one says nothing against the next.
+                if named.place != .chat { placeRefused() }
             }
             if isRecorded {
                 // The computer records these refusals against this id. A deliberate new Start can try again.
