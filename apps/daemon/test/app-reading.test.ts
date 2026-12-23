@@ -52,7 +52,8 @@ class ScriptedBackend implements SessionBackend {
     readonly hooks: BackendHooks,
     private readonly script: () => Script,
   ) {}
-  prompt(params: PromptRequest): Promise<PromptResponse> {
+  prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    beforeSend();
     return this.script()(this.hooks, params);
   }
   async cancel(): Promise<void> {}
@@ -790,7 +791,8 @@ describe("nothing over 32 MiB", () => {
     const record = await s.manager.create({ cwd: s.home });
     s.script.next = () => new Promise(() => {});
     const words = "\u0001".repeat(PROMPT_TEXT_MAX_BYTES);
-    for (let index = 0; index <= QUEUE_MAX; index += 1) {
+    void s.manager.prompt(record.id, text(record.id, "go")).catch(() => {}); // No phone may write in this folder.
+    for (let index = 1; index <= QUEUE_MAX; index += 1) {
       s.manager.submit(record.id, { promptId: `p${index}`, text: words, deviceId: phone.deviceId });
     }
     const answer = await phone.send("GET", `/app/v1/sessions/${record.id}/queue`);

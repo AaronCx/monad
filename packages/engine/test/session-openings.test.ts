@@ -57,6 +57,7 @@ async function round(seed: number): Promise<string[]> {
   const vendors: Array<{ opening: number; hooks: BackendHooks; running: boolean; died: boolean }> = [];
   /** The phone's messages: in which opening each was sent, whether it was signed, and what the gate said of it last. */
   const messages = new Map<string, { opening: number; signed: boolean; verdict: QueueVerdict }>();
+  const sent = new Set<string>();
   /** The phone that sends now. Those before it were revoked. */
   let phone = 1;
   /** The switch to fix mode that runs in an opening, and whether it works in the end. */
@@ -82,9 +83,17 @@ async function round(seed: number): Promise<string[]> {
           return vendor.died;
         },
         needsReopenFor: () => reopens && random.chance(0.5),
-        prompt: async ({ prompt: [first] }): Promise<PromptResponse> => {
+        prompt: async ({ prompt: [first] }, beforeSend): Promise<PromptResponse> => {
+          if (random.chance(0.3)) {
+            await hangs("model", vendor.opening);
+          }
+          beforeSend();
           const text = first?.type === "text" ? first.text : "";
           const message = messages.get(text);
+          if (message && sent.has(text)) {
+            wrong.push(`${text} went out twice`);
+          }
+          sent.add(text);
           if (message && (message.verdict !== "start" || message.opening !== vendor.opening)) {
             wrong.push(`${text} of ${message.opening}, which the gate said to ${message.verdict}, went to a vendor of ${vendor.opening}`);
           }

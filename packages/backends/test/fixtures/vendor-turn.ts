@@ -184,7 +184,7 @@ export async function vendorTurn(
     await (turn.load === undefined ? backend.newSession() : backend.loadSession(turn.load));
     await backend.setSessionMode(session.mode);
     for (const prompt of turn.prompts ?? [turn.prompt ?? "go"]) {
-      await backend.prompt({ sessionId: "vendor-turn", prompt: typeof prompt === "string" ? [{ type: "text", text: prompt }] : prompt });
+      await backend.prompt({ sessionId: "vendor-turn", prompt: typeof prompt === "string" ? [{ type: "text", text: prompt }] : prompt }, () => {});
     }
     while (turn.until?.() === false) {
       await Bun.sleep(50);

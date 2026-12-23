@@ -384,6 +384,43 @@ describe("writing to a real monadd", () => {
     expect(cwd).toContain(id);
   });
 
+  test("the end of monadd while the vendor takes a model: the message never gets to it, and goes out once at the next start", async () => {
+    const stop = async () => {
+      expect((await master("POST", "/v1/shutdown")).status).toBe(202);
+      expect(await daemon.proc.exited).toBe(0);
+    };
+    await stop();
+    const idleEnd = env.MONAD_IDLE_END_MS as string;
+    env.MONAD_IDLE_END_MS = "0"; // The vendor of the first turn is the one that is to take the model.
+    await boot();
+    env.MONAD_IDLE_END_MS = idleEnd;
+    const back = await phoneNow();
+    const project = (await back.send("GET", "/app/v1/projects")).json.projects[0];
+    const body = { projectId: project.id, backend: "claude-acp", mode: "fix", ownCopy: true, prompt: { id: "to-hold", text: "fake-agent:hold-next-config" } };
+    const id = (await signedStart(back, body)).json.id as string;
+    const state = async (from: TestPhone) => (await from.send("GET", `/app/v1/sessions/${id}`)).json.state;
+    const sends = (text: string) => vendorCalls().filter((call) => call.method === "session/prompt" && call.text === text).length;
+    await waitFor(async () => sends(body.prompt.text) === 1 && (await state(back)) === "idle", "the first turn");
+    const chosen = await back.send("PUT", `/app/v1/sessions/${id}/options`, { body: { model: "haiku" } });
+    expect(chosen.status).toBe(200);
+    const send = async (from: TestPhone, message: { id: string; text: string }) =>
+      (await from.send("POST", `/app/v1/sessions/${id}/prompt`, { body: message, nonce: await from.challenge() })).json.state;
+    const known = vendorCalls().length;
+    expect(await send(back, { id: "held-1", text: "before the end" })).toBe("started");
+    await waitFor(() => vendorCalls().slice(known).some((call) => call.method === "session/set_config_option"), "the model on its way");
+    await stop();
+    expect(sends("before the end")).toBe(0);
+
+    await boot();
+    const next = await phoneNow();
+    expect(QueueSchema.parse((await next.send("GET", `/app/v1/sessions/${id}/queue`)).json)).toMatchObject({ held: true, prompts: [{ id: "held-1" }] });
+    const { events } = (await next.send("GET", `/app/v1/sessions/${id}/events?before=end`)).json;
+    expect(events.at(-1)).toMatchObject({ kind: "error", payload: { message: "monad stopped before the message was sent. It waits: send a message, and both are sent." } });
+    expect(await send(next, { id: "held-2", text: "after the end" })).toBe("queued");
+    await waitFor(() => sends("after the end") === 1, "both messages", 30_000);
+    expect(sends("before the end")).toBe(1);
+  });
+
   test("a close while the vendor wakes: the message never gets to it, and it does not stay", async () => {
     await master("POST", "/v1/shutdown");
     await daemon.proc.exited;

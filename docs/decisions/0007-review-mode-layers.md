@@ -552,7 +552,9 @@ RULE: in an interactive session, and in a fix session that is not untrusted (`ch
 command lines. It offers "allow once" and "no". A call that starts nothing (`secrets`, `file_patterns`,
 `agent_patterns`, a disabled check) runs with no question. In fix mode one does too when the fix policy
 would let the agent's own shell run each of its commands: they are on the frozen allowlist, the session
-is trusted, and it has edited no manifest and no lockfile (decision 0009).
+is trusted, and it has edited no manifest and no lockfile (decision 0009). The mode and these are read
+once monad has put the commands together, which takes a while, and the mode is read again once git has
+prepared the fix branch for an edit: whoever switches the mode meanwhile has said what counts.
 
 What a package script stands for is shown below its line in one form alone, the one that monad surely
 understands: `<runner> run <name>`, where

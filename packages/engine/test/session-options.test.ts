@@ -97,8 +97,9 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number; shutd
         useOptions: (next) => {
           on = next;
         },
-        prompt: async (params: PromptRequest) => {
+        prompt: async (params: PromptRequest, beforeSend) => {
           check(on?.model);
+          beforeSend();
           const { promise, resolve } = Promise.withResolvers<PromptResponse>();
           const [block] = params.prompt;
           const text = block?.type === "text" ? block.text : undefined;
@@ -140,6 +141,7 @@ const waiting = ({ manager }: Open, id: string) => {
 const modelsOf = ({ seen }: Open) => seen.turns.map(({ text, on }) => `${text}: ${on?.model}`);
 const eventsOf = ({ store }: Open, id: string, kind: "prompt" | "error" | "options_changed") =>
   store.replay(id).filter((event) => event.kind === kind);
+const firstPrompt = (monad: Open, id: string) => eventsOf(monad, id, "prompt")[0]?.seq;
 const errorsOf = (monad: Open, id: string) => eventsOf(monad, id, "error").map(({ payload }) => (payload as { message: string }).message);
 const idle = ({ store }: Open, id: string) => until(() => store.get(id)?.status === "idle", "the end of the turn");
 
@@ -384,7 +386,7 @@ describe("a model that the vendor refuses as a message starts", () => {
     await until(() => seen.turns.length === 1, "the message");
     seen.turns[0]?.end();
     await idle(monad, id);
-    const payload = { message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1" };
+    const payload = { message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1", notSent: firstPrompt(monad, id) };
     expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([payload]);
     expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
@@ -408,7 +410,12 @@ describe("a model that the vendor refuses as a message starts", () => {
     manager.gateQueue(() => now);
     resolve();
     await until(() => errorsOf(monad, id).length === 1, "the refusal");
-    expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1" });
+    expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({
+      message: 'the vendor does not offer model "gone"',
+      refused: "model",
+      promptId: "p1",
+      notSent: firstPrompt(monad, id),
+    });
     const left = verdict === "hold" ? { held: true, prompts: ["p1"] } : { held: false, prompts: [] };
     expect(waiting(monad, id)).toEqual(left);
     manager.setOptions(id, claude("opus"));
@@ -534,9 +541,10 @@ describe("a model that the vendor refuses as a message starts", () => {
     resolve();
     await until(() => errorsOf(monad, id).length === 2 || waiting(monad, id).held, "the refusals");
     const refusal = { message: 'the vendor does not offer model "gone"', refused: "model" };
+    const [p1, p2] = eventsOf(monad, id, "prompt").map(({ seq }) => seq);
     expect(eventsOf(monad, id, "error").map(({ payload }) => payload)).toEqual([
-      { ...refusal, promptId: "p1" },
-      { message: `${refusal.message}. The message waits: choose another model, and it is sent.`, refused: "model", promptId: "p2", waits: "choice" },
+      { ...refusal, promptId: "p1", notSent: p1 },
+      { message: `${refusal.message}. The message waits: choose another model, and it is sent.`, refused: "model", promptId: "p2", waits: "choice", notSent: p2 },
     ]);
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p2"] });
   });
@@ -649,7 +657,9 @@ describe("a model that the vendor refuses as a message starts", () => {
     const prompt = { sessionId: id, prompt: [{ type: "text" as const, text: "from the computer" }] };
     await expect(manager.prompt(id, prompt)).rejects.toThrow('the vendor does not offer model "gone"');
     // No message of an app waits, so the event names none.
-    expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([{ message: 'the vendor does not offer model "gone"' }]);
+    expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([
+      { message: 'the vendor does not offer model "gone"', notSent: firstPrompt(monad, id) },
+    ]);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
   });
 });
@@ -784,6 +794,7 @@ describe("another model beside what else happens to the vendor", () => {
       refused: "model",
       promptId: "p1",
       waits: "message",
+      notSent: firstPrompt(monad, id),
     });
     // A choice alone sends nothing any more.
     manager.setOptions(id, claude("sonnet"), phone);

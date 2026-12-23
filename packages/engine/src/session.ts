@@ -115,21 +115,39 @@ export class ProjectRulesError extends Error {
   }
 }
 
-const NOT_SENT = {
-  /** The daemon's gate holds it. Every reason of the gate's is in it, since the gate names none. */
-  notWritable:
-    "When the agent had started, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.",
-  notSigned:
-    "Somebody at the computer switched this session to fix mode before the message was sent. There a message needs a signature, and this one has none. So it was not sent.",
-};
+/** Why a message is kept back (SessionManager.keepsBack): what is so now, or once a switch to fix mode that runs has ended. */
+interface KeptBack {
+  /**
+   * `over`: its turn was cancelled or its session closed, or its device was revoked. `ending`: monadd stops. `notWritable`:
+   * the daemon's gate holds it. `notSigned`: it needs a signature and has none.
+   */
+  why: "over" | "ending" | "notWritable" | "notSigned";
+  switching?: boolean;
+}
+
+function whyNotSent({ why, switching }: KeptBack): string {
+  switch (why) {
+    case "over":
+      return "The message was not sent: its turn was cancelled first.";
+    case "ending":
+      return "monad stopped before the message was sent.";
+    case "notWritable":
+      // Every reason of the gate's is in it, since the gate names none.
+      return switching
+        ? "Somebody at the computer is switching this session to fix mode, where a phone cannot write to it. So the message was not sent."
+        : "When the message was about to be sent, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
+    case "notSigned":
+      return `Somebody at the computer ${switching ? "is switching this session to fix mode" : "switched this session to fix mode before the message was sent"}. There a message needs a signature, and this one has none. So it was not sent.`;
+  }
+}
 
 /**
- * A phone's message that is not sent although its vendor has started. That it waits is said only where it does
+ * A message that no vendor got, for a reason of monad's. That it waits is said only where it does
  * (SessionManager.putBack).
  */
 class NotSentError extends Error {
-  constructor(readonly why: keyof typeof NOT_SENT) {
-    super(NOT_SENT[why]);
+  constructor(readonly kept: KeptBack) {
+    super(whyNotSent(kept));
   }
 }
 
@@ -221,7 +239,13 @@ export interface SessionBackend {
   useOptions?(options: RunOptions): void;
   /** Whether its process is gone: the next prompt starts another backend. Absent for one without a process. */
   readonly ended?: boolean;
-  prompt(params: PromptRequest): Promise<PromptResponse>;
+  /**
+   * Runs one turn. `beforeSend` decides whether the message may still go out, and throws when it may not. Every backend
+   * calls it in the very step in which the message leaves for the vendor or the model, behind all that it waits for first
+   * and for each try, and when it throws it sends nothing and fails the turn. A check before this call is too old: setting
+   * a model, for one, can take any time.
+   */
+  prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse>;
   cancel(): Promise<void>;
   close(): Promise<void>;
   /**
@@ -297,7 +321,8 @@ export interface BackendHooks {
    */
   onVendorModeChange(reportedModeId: string): void;
   /**
-   * The session's prompt and update events in seq order. A backend that keeps
+   * The session's prompt and update events in seq order, but no prompt that
+   * was never let out (`notSent` of the event that ended its turn). A backend that keeps
    * no state of its own (the native loop) rebuilds its conversation from this
    * at the start of every turn, which is what makes it survive a daemon restart
    * or a dropped backend.
@@ -407,8 +432,13 @@ interface LiveSession {
   idleTimer?: ReturnType<typeof setTimeout>;
   /** A vendor process that is being stopped and is no longer `backend`: a new one starts only once it has exited. */
   ending?: Promise<void>;
-  /** A cancel, or the session's close, came during the running turn: its end holds the queue, however it ends... */
+  /**
+   * Somebody cancelled the running turn, or closed the session: its end holds the queue, however it ends... The end of
+   * monadd is neither.
+   */
   cancelled?: boolean;
+  /** Whether the message of the running turn was let out: its backend asked as it sent it, and nothing kept it back. */
+  sent?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
   /**
@@ -416,8 +446,11 @@ interface LiveSession {
    * waits, the queue goes on, also when a denial ended the turn.
    */
   wordsWithDenials?: string[];
-  /** The queue waits because the vendor refused the session's model or effort: choosing another lets it go on. */
-  optionRefused?: boolean;
+  /**
+   * What lets the held queue go on besides a person's message: another choice, after the vendor refused the session's model
+   * or effort, or the end of a switch to fix mode that fails.
+   */
+  heldFor?: "option" | "switch";
   /**
    * The runs of monad-checks that were allowed where checksNeedLeave. Each of their commands may start once, and none
    * after the turn that asked (finishTurn).
@@ -425,10 +458,11 @@ interface LiveSession {
   checksAllowed: ChecksPlan[];
   /**
    * The switch of its mode that runs: a second one would take the first one's mode for the one from before. `to` is the
-   * mode that it is to have, `chose` says that a person chose another model or effort meanwhile (setOptions), and `undo`
-   * puts the mode from before back.
+   * mode that it is to have in the end. The record has it before the vendor took it, and from then on `from` is the one
+   * that it has again when the switch fails. `chose` says that a person chose another model or effort meanwhile
+   * (setOptions), and `undo` puts the mode from before back.
    */
-  switching?: { to: SessionMode; chose: boolean; undo?: () => void };
+  switching?: { to: SessionMode; from?: SessionMode; chose: boolean; undo?: () => void };
 }
 
 export interface SessionManagerOptions {
@@ -942,6 +976,12 @@ export class SessionManager {
       if (running.chose) {
         this.sendRefused(session);
       }
+      if (session.heldFor === "switch") {
+        session.heldFor = undefined;
+        if (this.get(id)?.mode !== "fix") {
+          this.goOn(session); // In fix mode a person decides what becomes of it.
+        }
+      }
     }
   }
 
@@ -971,6 +1011,7 @@ export class SessionManager {
     };
     try {
       const { mode: before } = this.mustGet(id);
+      running.from = before;
       running.undo = () => {
         running.undo = undefined;
         // Unless another monadd switched it meanwhile.
@@ -1372,11 +1413,10 @@ export class SessionManager {
   }
 
   /**
-   * How the daemon judges a waiting message as it starts, besides the engine's own rule (a message that was not
-   * signed never starts where messages are signed): whether the phone may still write there, and whether
-   * its device is still paired. Asked again for every message of a phone's once a vendor was started for it, whose
-   * process stands in the folder as it was then, and before one that no vendor got goes back to the queue. A gate that
-   * throws holds the queue.
+   * How the daemon judges a phone's message, besides the engine's own rule (one that was not signed never goes out where
+   * messages are signed): whether the phone may still write there, and whether its device is still paired. Asked as a
+   * waiting message starts, as any message goes out to the vendor, and before one that no vendor got goes back to the
+   * queue. A gate that throws holds the queue.
    */
   gateQueue(gate: (record: SessionRecord, message: SubmittedPrompt) => QueueVerdict): void {
     this.queueGate = gate;
@@ -1397,6 +1437,32 @@ export class SessionManager {
   private forMessage(session: LiveSession): SessionRecord {
     const record = this.mustGet(session.id);
     return session.switching?.to === "fix" ? { ...record, mode: "fix" } : record;
+  }
+
+  /**
+   * Why a phone's message may not go out now, or undefined when it may: the one judgement of it, as it leaves the queue, as
+   * the backend sends it and as it goes back.
+   */
+  private keepsBack(session: LiveSession, message: SubmittedPrompt): KeptBack | undefined {
+    const inMode = (record: SessionRecord): KeptBack["why"] | undefined => {
+      const verdict = this.judge(record, message);
+      if (verdict !== "start") {
+        return verdict === "withdraw" ? "over" : "notWritable";
+      }
+      return this.decides(record, message.signed) ? undefined : "notSigned";
+    };
+    const why = inMode(this.forMessage(session));
+    // Only while a switch to fix mode runs is there another mode to go back to, in which the message can be right.
+    const record = this.mustGet(session.id);
+    const from = session.switching?.to === "fix" ? (session.switching.from ?? record.mode) : undefined;
+    const whyBefore = why && from ? inMode({ ...record, mode: from }) : why;
+    if (whyBefore) {
+      return { why: whyBefore };
+    }
+    if (this.shuttingDown) {
+      return { why: "ending" };
+    }
+    return why && { why, switching: true };
   }
 
   /** Whether a phone's act is a person's decision about a held queue: where messages are signed, only a signed one is. */
@@ -1424,9 +1490,10 @@ export class SessionManager {
       // A new turn: the vendor may leave the mode and be set back again.
       session.vendorModeRestores = undefined;
       session.cancelled = false;
+      session.sent = false;
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
-      session.optionRefused = false;
+      session.heldFor = undefined;
       clearTimeout(session.idleTimer);
       session.promptSeq = append(() => this.store.setStatus(id, "running", this.pid)).seq;
       // Read in the step that put the prompt in the log: a change from now on is for the next one.
@@ -1456,6 +1523,18 @@ export class SessionManager {
     let ended: "ok" | "stopped" | "failed" = "failed";
     const before = session.backend;
     const message = options?.message;
+    let kept: KeptBack | undefined;
+    // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
+    // or takes a model can need any time.
+    const beforeSend = () => {
+      // Another monadd can have closed the session too.
+      const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
+      kept = over ? { why: "over" } : message && this.keepsBack(session, message);
+      session.sent = !kept;
+      if (kept) {
+        throw new NotSentError(kept);
+      }
+    };
     try {
       let backend = await this.ensureBackend(session, runsOn);
       if (backend.needsReopenFor?.(this.mustGet(id).mode)) {
@@ -1463,43 +1542,48 @@ export class SessionManager {
         backend = await this.ensureBackend(session, runsOn);
       }
       backend.useOptions?.(runsOn);
-      // A cancel while the backend started found nothing to cancel there: the message must not go out after it, nor
-      // after a close, which another monadd can have made too.
-      const stopped = session.cancelled || this.store.get(id)?.status === "closed";
-      const verdict = stopped ? "withdraw" : message && backend !== before ? this.judge(this.mustGet(id), message) : "start";
-      if (verdict === "hold") {
-        await this.dropBackend(session); // The next message needs one that starts in the folder as it is then.
-        throw new NotSentError("notWritable");
+      let response: PromptResponse;
+      try {
+        response = await backend.prompt(forVendor(params), beforeSend);
+      } catch (error) {
+        if (!kept) {
+          throw error;
+        }
+        if (kept.why !== "over") {
+          if (kept.why === "notWritable" && !kept.switching && backend !== before) {
+            await this.dropBackend(session); // The next message needs one that starts in the folder as it is then.
+          }
+          throw new NotSentError(kept); // Whatever the backend made of it.
+        }
+        response = { stopReason: "cancelled" };
       }
-      if (verdict === "start" && message && !this.decides(this.forMessage(session), message.signed)) {
-        throw new NotSentError("notSigned"); // The vendor stays: its folder is right, and the switch may be asking it for the mode.
-      }
-      const response: PromptResponse =
-        verdict === "withdraw" ? { stopReason: "cancelled" } : await backend.prompt(forVendor(params));
       if (isOver(session)) {
         return response; // The close said how this turn ended.
       }
       options?.beforeTurnEnded?.(response.stopReason);
-      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
+      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason, ...notSentOf(session) });
       this.turnOver(id);
       // A message that the gate took back is no end that a person waits for: what other devices sent goes on. A cancel
       // and a close hold it all the same (finishTurn).
-      ended = verdict === "withdraw" || response.stopReason === "end_turn" ? "ok" : "stopped";
+      ended = kept || response.stopReason === "end_turn" ? "ok" : "stopped";
       return response;
     } catch (error) {
       if (isOver(session)) {
         throw error;
       }
-      if (
-        (error instanceof SessionOptionError || error instanceof NotSentError) &&
-        message !== undefined &&
-        !session.cancelled && // A close says so too, as it begins. The end of monadd does not: the message waits for the next one.
-        !this.takenOver(id)
-      ) {
-        ended = this.putBack(session, message, error, runsOn) ? "ok" : "failed";
+      const notSent =
+        error instanceof SessionOptionError || error instanceof NotSentError
+          ? error
+          : this.shuttingDown && !session.sent
+            ? new NotSentError({ why: "ending" }) // Its vendor was stopped as it started, or before it had the message.
+            : undefined;
+      // A close says that the turn is cancelled too, as it begins. The end of monadd does not: the message waits for the next one.
+      if (notSent && message && !session.cancelled && !this.takenOver(id)) {
+        ended = this.putBack(session, message, notSent, runsOn) ? "ok" : "failed";
       } else {
         this.appendAndPublish(id, "error", {
           message: error instanceof Error ? error.message : String(error),
+          ...notSentOf(session),
         });
       }
       this.turnOver(id);
@@ -1517,18 +1601,29 @@ export class SessionManager {
    */
   private putBack(session: LiveSession, message: SubmittedPrompt, error: SessionOptionError | NotSentError, runsOn: RunOptions): boolean {
     const { id } = session;
-    const record = this.forMessage(session);
     const refused = error instanceof SessionOptionError ? { refused: error.option, promptId: message.promptId } : undefined;
-    const verdict = this.judge(record, message);
-    if (verdict === "withdraw") {
-      this.appendAndPublish(id, "error", { message: error.message, ...refused });
+    const now = this.keepsBack(session, message);
+    if (now?.why === "over") {
+      this.appendAndPublish(id, "error", { message: error.message, ...notSentOf(session), ...refused });
       return true;
     }
+    // A switch that ran as the message was kept back can have ended since.
+    const kept = error instanceof NotSentError ? (error.kept.switching ? now : error.kept) : undefined;
+    const record = this.forMessage(session);
     const choiceSends = refused !== undefined && this.decides(record, false);
-    const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
-    const writable = verdict === "start" && !(error instanceof NotSentError && error.why === "notWritable");
+    const goesOn = refused ? choiceSends && !isDeepStrictEqual(runOptions(record), runsOn) : kept === undefined;
+    const writable = now?.why !== "notWritable" && kept?.why !== "notWritable";
+    let said = error.message;
+    if (kept) {
+      said = `${whyNotSent(kept)} ${this.whatSends(record, message, writable)}${kept.switching ? " If the switch fails, monad sends it." : ""}`;
+    } else if (!refused) {
+      said = "The switch of this session to fix mode failed, for which a message had been kept back. It is sent now.";
+    } else if (!goesOn) {
+      said = `${said}. ${this.whatSends(record, message, writable, refused.refused)}`;
+    }
     const payload: ErrorPayload | OptionRefusedPayload = {
-      message: goesOn ? error.message : `${error.message}${refused ? "." : ""} ${this.whatSends(record, message, writable, refused?.refused)}`,
+      message: said,
+      ...notSentOf(session),
       ...refused,
       ...(refused && !goesOn ? { waits: choiceSends && writable ? "choice" : "message" } : {}),
     };
@@ -1538,14 +1633,14 @@ export class SessionManager {
         this.store.writing.setHeld(id, true);
       }
     });
-    session.optionRefused = refused !== undefined && !goesOn;
+    session.heldFor = goesOn ? undefined : refused ? "option" : kept?.switching ? "switch" : undefined;
     this.changed({ sessionId: id, kind: "queue" });
     return goesOn;
   }
 
   /**
    * What a person does to send a message that waits again, for the event that says that it waits. One without a
-   * signature never starts where messages are signed, whatever comes behind it: there it has to be sent anew.
+   * signature never goes out where messages are signed, whatever comes behind it: there it has to be sent anew.
    */
   private whatSends(record: SessionRecord, message: SubmittedPrompt, writable: boolean, refused?: SessionOptionError["option"]): string {
     // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
@@ -1557,6 +1652,9 @@ export class SessionManager {
     }
     if (!this.decides(record, message.signed)) {
       return `${waits}${refused ? ", then" : ":"} take it back and send it again.`;
+    }
+    if (!refused) {
+      return `${waits}: send a message, and both are sent.`;
     }
     return this.decides(record, false) ? `${waits}, and it is sent.` : `${waits} and send a message, and both are sent.`;
   }
@@ -1596,13 +1694,21 @@ export class SessionManager {
 
   /** Another model or effort was chosen: the queue that waits because the vendor refused the last one goes on. */
   private sendRefused(session: LiveSession): void {
+    if (session.heldFor === "option" && this.decides(this.mustGet(session.id), false)) {
+      this.goOn(session);
+    }
+  }
+
+  /** What the held queue waited for besides a person has come (LiveSession.heldFor). */
+  private goOn(session: LiveSession): void {
     const { id } = session;
-    if (session.optionRefused && !isOver(session) && this.decides(this.mustGet(id), false)) {
-      session.optionRefused = false;
-      this.releaseHold(id);
-      if (!this.takenOver(id)) {
-        this.startNext(id, session); // Otherwise the other monadd goes on with the queue as its turn ends.
-      }
+    if (isOver(session)) {
+      return;
+    }
+    session.heldFor = undefined;
+    this.releaseHold(id);
+    if (!this.takenOver(id)) {
+      this.startNext(id, session); // Otherwise the other monadd goes on with the queue as its turn ends.
     }
   }
 
@@ -1641,9 +1747,8 @@ export class SessionManager {
 
   /**
    * Starts the oldest waiting message, if no turn runs, the queue is not held and the session is not closing: its
-   * prompt goes in as it leaves the queue, in one step. The message is judged again first, as it starts now: the daemon's
-   * gate may hold the queue or take the message back, and one that was not signed never starts where messages are
-   * signed. Returns whether a turn started.
+   * prompt goes in as it leaves the queue, in one step. The message is judged again first, as it starts now (keepsBack):
+   * that holds the queue, or takes the message back. Returns whether a turn started.
    */
   private startNext(id: SessionId, session: LiveSession): boolean {
     let head: QueueEntry | undefined;
@@ -1663,12 +1768,12 @@ export class SessionManager {
       }
       // submit lets none of these wait, but a queue can be older than what it refuses.
       const refused = refusesCommand(record.backend, phonePrompt(id, head).prompt);
-      const judged = refused ? "withdraw" : this.judge(record, head);
-      const verdict = judged === "start" && !this.decides(record, head.signed) ? "hold" : judged;
-      if (verdict === "start") {
+      const kept: KeptBack | undefined = refused ? { why: "over" } : this.keepsBack(session, head);
+      if (!kept) {
         break;
       }
-      if (verdict === "hold") {
+      if (kept.why !== "over") {
+        session.heldFor = kept.switching ? "switch" : undefined;
         this.holdQueue(id);
         return false;
       }
@@ -1759,7 +1864,7 @@ export class SessionManager {
    * turn that this process runs is always reached. The row may be another live monadd's all the same, one on this
    * state directory that wrote it since, or closed by one: its claim and its queue stay as they are, and closed
    * stays closed. `by` is who cancelled, for the questions it settles: the person at the computer when absent,
-   * nobody when null.
+   * nobody when null, which is the end of monadd (shutdown). Nobody then decided about a message that no vendor has yet.
    */
   async cancel(id: SessionId, by?: Answerer | null): Promise<void> {
     const session = this.live.get(id);
@@ -1774,11 +1879,11 @@ export class SessionManager {
       if (this.runnerStopped(run)) this.finishRun(id, run, "abandonedCancel");
       return;
     }
-    if (session?.promptLock.held) {
+    if (session?.promptLock.held && by !== null) {
       session.cancelled = true;
     }
     if (session) {
-      session.optionRefused = false; // The queue waits for a person now, whatever it waited for.
+      session.heldFor = undefined; // The queue waits for a person now, whatever it waited for.
     }
     if (ours && this.store.writing.queueLength(id) > 0) {
       this.holdQueue(id, run);
@@ -1834,7 +1939,7 @@ export class SessionManager {
       session.switching?.undo?.();
       session.checksAllowed = [];
       if (session.promptLock.inTurn) {
-        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled" });
+        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled", ...notSentOf(session) });
       }
       session.over.abort(new SessionWriteError("session_closed", CLOSED_MEANWHILE));
     }
@@ -2163,8 +2268,9 @@ export class SessionManager {
   }
 
   /**
-   * Daemon shutdown: stops every backend without closing sessions, and
-   * resolves only once each has stopped, since monadd exits right after it.
+   * Daemon shutdown: cancels every turn that runs, which settles its questions too, by nobody, and then stops every
+   * backend without closing sessions. A phone's message that no vendor has yet goes back to its queue for the next monadd
+   * (runTurn). It resolves only once each backend has stopped, since monadd exits right after it.
    * That is every live backend, every backend still starting (its start is
    * aborted, then waited for, at most shutdownStartWaitMs, and what it hands
    * back is closed), and every backend dropBackend is still stopping. No
@@ -2176,6 +2282,15 @@ export class SessionManager {
     this.shuttingDown = true;
     for (const session of this.live.values()) {
       clearTimeout(session.idleTimer);
+    }
+    try {
+      for (const { id, status } of this.store.list()) {
+        if (status === "running" || status === "waiting_for_permission") {
+          await this.cancel(id, null).catch(() => {});
+        }
+      }
+    } catch (error) {
+      console.error(`monadd: the turns that run were not cancelled: ${errorMessage(error)}`); // Their vendors end all the same.
     }
     const starts = [...this.starting];
     for (const [, abort] of starts) {
@@ -2465,7 +2580,11 @@ export class SessionManager {
             );
           });
         }),
-        replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
+        replayLog: () => {
+          const events = this.store.replayKinds(id, ["prompt", "update", "turn_ended", "error"]);
+          const notSent = new Set(events.map(({ kind, payload }) => (kind === "update" ? undefined : (payload as { notSent?: number }).notSent)));
+          return events.filter(({ kind, seq }) => kind === "update" || (kind === "prompt" && !notSent.has(seq)));
+        },
         noteOffer: whileOpen((offer) => {
           try {
             const { writing } = this.store;
@@ -2539,6 +2658,11 @@ export class SessionManager {
     }
     return record;
   }
+}
+
+/** For the event that ends a turn: its prompt, when that was never let out, for whatever reason (ErrorPayload). */
+function notSentOf({ sent, promptSeq }: LiveSession): { notSent?: number } {
+  return sent ? {} : { notSent: promptSeq };
 }
 
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */

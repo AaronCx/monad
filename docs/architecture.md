@@ -246,7 +246,8 @@ every request:
   /v1/review` (the review playbook, streamed as ndjson) and `POST /v1/sessions/<id>/mode`; and
   `POST /v1/shutdown`, which answers `202 {"shuttingDown":true}` and then runs the daemon's one
   graceful shutdown (cancel in-flight turns, which resolves held permission requests as
-  cancelled, stop every vendor process, including one still starting or being stopped, then
+  cancelled and gives a phone's message that no vendor has yet back to its queue, stop every
+  vendor process, including one still starting or being stopped, then
   close the server and the store, remove `monadd.json` and
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
