@@ -153,9 +153,9 @@ type Answer = Awaited<ReturnType<TestPhone["send"]>>;
 const refusal = ({ status, json }: Answer) => [status, json?.error?.code];
 const options = (id: string) => `/app/v1/sessions/${id}/options`;
 const provider = (id: string) => `/app/v1/sessions/${id}/provider`;
-/** What can be run, without who can say yes in the session: that is app-permissions.test.ts's. */
+/** What can be run, without the backend itself, and without who can say yes in the session: that is app-permissions.test.ts's. */
 const runs = (json: unknown) => {
-  const { permissions: _permissions, ...rest } = SessionOptionsSchema.parse(json);
+  const { permissions: _permissions, backend: _backend, ...rest } = SessionOptionsSchema.parse(json);
   return rest;
 };
 const put = async (phone: TestPhone, id: string, body: unknown) => {
@@ -181,6 +181,8 @@ test("the first time a chat goes to a provider it takes a person's signature, an
   // Within the provider that it is on the new body does what the old one does.
   expect((await put(phone, id, { backend: PC2 })).json).toEqual({ models: models("qwen", "llama"), model: "llama" });
   const before = s.state(id);
+  // Which backend it is by now is in the answer itself: the model's name alone does not say whose it is.
+  expect((await phone.send("PUT", options(id), { body: { backend: PC2 } })).json.backend).toBe(PC2);
   const refused = await put(phone, id, { backend: PAID });
   expect([refused.status, refused.json]).toEqual([409, { error: { code: "agreement_needed", message: REFUSED } }]);
   expect(s.state(id)).toEqual(before);
@@ -189,7 +191,7 @@ test("the first time a chat goes to a provider it takes a person's signature, an
   expect(anthropic.ask).toStartWith("Anthropic gets this whole chat: ");
   const agreed = await agree(phone, id, PAID, anthropic);
   // The answer is the one of GET options, and that has the models of the new provider alone.
-  expect([agreed.status, runs(agreed.json)]).toEqual([200, { models: models("claude-x"), model: "claude-x" }]);
+  expect([agreed.status, runs(agreed.json), agreed.json.backend]).toEqual([200, { models: models("claude-x"), model: "claude-x" }, PAID]);
   expect((await tablet.send("GET", options(id))).json).toEqual(agreed.json);
   expect((await tablet.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ backend: PAID, model: "claude-x", effort: null });
   const by = { by: "Phone", deviceId: phone.deviceId };

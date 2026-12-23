@@ -644,6 +644,7 @@ export class AppWriting {
     const model = spec?.kind === "native" ? spec.model : record.model;
     const own = this.ownModels(record);
     return {
+      backend: record.backend,
       models: this.modelsOf(record, own),
       ...(model === undefined ? {} : { model }),
       ...(record.effort === undefined ? {} : { effort: record.effort }),

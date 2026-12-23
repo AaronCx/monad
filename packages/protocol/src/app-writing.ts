@@ -337,6 +337,8 @@ export type MachineBackend = z.infer<typeof MachineBackendSchema>;
  * list, when the vendor offers it no more.
  */
 export const SessionOptionsSchema = z.strictObject({
+  /** details-v1: what it runs on from its next message on, as `backend` in its summary. Always there since then. */
+  backend: z.string().optional(),
   models: z.array(ModelChoiceSchema),
   model: z.string().optional(),
   effort: z.string().optional(),

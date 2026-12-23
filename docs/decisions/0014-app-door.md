@@ -823,6 +823,9 @@ there holds from the next message on (record 0011, "Another model").
 **Another provider in a session** (capability `providers-v1`). A chat on monad's own loop can go on at any model of the
 machine's list that is monad's own, whoever runs it. Record 0017 says who may get a chat and why; this is the wire.
 
+With `details-v1` every answer of `GET` and `PUT .../options` and of the agreement below has `backend` too, what the session's
+summary has: the model's name alone does not say at which provider it runs.
+
 The answer of `GET` and `PUT .../options` can have `own`: entries like those of the machine's list, for models of monad's own loop
 that this session runs or ran on and that the list does not have, because `providers.json` does not name them. A session that was
 started at the computer can be on one. An app offers them beside the list, in this session alone, and chooses them like any
@@ -2331,7 +2334,8 @@ solve" there.
   stays on, since git has no one switch for it: the filters and drivers of a repository further down or of a submodule,
   and from git 2.54 on the hooks that its config names; what a fetch, a pull or a push runs for the remote; and any other
   program that a config can name for a command. Record 0009 has examples of those, and no full list. So a yes to a git
-  command there can run a program that the question does not show. The app is to say so under a picked folder.
+  command there can run a program that the question does not show. The app is to say so under a picked folder, which a
+  session's summary names since `details-v1` (`picked`).
 - **Two folders with names that look alike.** The app writes out signs that do not show. A letter of another alphabet that
   looks like a Latin one stays what it is. The start's approval names the folder with the one above it.
 - **A folder that is exchanged at the right moment.** Between monadd's last look and the start of the agent's process a

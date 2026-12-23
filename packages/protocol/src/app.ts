@@ -50,9 +50,9 @@ export const APP_CAPABILITIES = [
   // Who says yes in a session (decision record 0018): what a session and a backend can have, a signed start, change and
   // message that name it in their address, and the way back to asking.
   "modes-v1",
-  // What a start says that the person saw as they signed it (`shown`). In the event of a message that was not sent, what
-  // becomes of it (`becomes`). On the machine stream, that the lists of the folders changed. In a summary, where the
-  // folder is in an area, and that a phone picked it there (`folder`, `picked`).
+  // What a start says that the person saw as they signed it (`shown`); in the event of a message that was not sent, what
+  // becomes of it (`becomes`); on the machine stream, that the lists of the folders changed; in a summary, where the folder
+  // is in an area and that a phone picked it there (`folder`, `picked`); in a session's options, its `backend`.
   "details-v1",
 ] as const;
 
