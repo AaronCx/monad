@@ -495,8 +495,8 @@ on. The records have the rules as they are now. A last look at all of it found f
 
 ## Any model in a chat: joined with the app's two lists, and a last look
 
-Built 2026-12-23 on `app/find-models`. `app/phone-gaps` (PR #86) was merged into this branch, and the five findings of a last
-reader were settled. This is the state that goes into the next pull request, after PR #86.
+Built 2026-12-23 on `app/find-models`. `app/phone-gaps` (PR #86) was merged into this branch, and what three readers
+found after that was settled. This is the state that goes into the next pull request, after PR #86.
 
 ### Gates
 
@@ -504,8 +504,9 @@ reader were settled. This is the state that goes into the next pull request, aft
 |---|---|
 | `bun run lint` | ok, 491 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,759 pass, 17 skip, 0 fail (233 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,772 pass, 17 skip, 0 fail (233 files) |
 | 40 mutations of the wait for a server, the looks, the memory of other programs and what they share | 36 caught at first. For three a test got one more case, and catches them. The other showed a condition that did nothing good, and it was taken out |
+| 29 mutations of what the two readers after that brought | all caught |
 
 ### What met for the first time, and what was wrong there
 
@@ -522,7 +523,7 @@ reader were settled. This is the state that goes into the next pull request, aft
 - What held already, and has tests now: the later of two choices, what a held queue waits for and what is sent, where a person is asked,
   where nothing asks, and while the computer switches the mode; and a turn that ends because Ollama does not answer, with messages behind it.
 
-### What the last reader found
+### What the first of them found
 
 - **"Start Ollama" stood in the list for up to 15 seconds after it was started.** A look that finds nobody on this computer counts for no time
   now, and 3 seconds elsewhere. The same was so for up to 30 seconds of a server that is only knocked at.
@@ -531,6 +532,19 @@ reader were settled. This is the state that goes into the next pull request, aft
 - **`monad model remove`** said that a chat on the model waits. It goes on.
 - **After two quick choices** the first answer named a model and not its provider. With `details-v1` it has `backend`.
 
+### What the other two found
+
+One drove a real monadd with fake servers and a random run of requests, one a real Ollama 0.21.2.
+
+- **An Ollama behind a proxy got a chat in the other form after a 502.** `tailscale serve` says 502 while the Ollama behind it is started again.
+  monad took that for another program: the chat went on in the OpenAI-compatible form, where it can be cut or passed on to another company, and
+  a later one did as well when the Ollama was silent. The first half was found as this was looked into. Where a gateway says that it cannot
+  reach the server, no chat goes out now, and nothing is remembered (record 0011, "Ollama").
+- **Three failures came in Ollama's own words,** which name no server and nothing to do. Where a model cannot be run, or was removed in the middle of
+  a turn, monad's sentence says so. The words are in the log.
+- **A server that is only knocked at was called `ready` for up to 5 minutes after it went off.** It is 15 seconds now, as for all.
+- **On Windows `monad model` could end with a bare EPERM** when monadd read the file in that moment. It is tried again for a fifth of a second.
+
 ### Limits that remain
 
 - On Windows a refused connection takes two seconds to be refused. While no Ollama runs there, each list that a phone asks for takes its half
@@ -538,6 +552,9 @@ reader were settled. This is the state that goes into the next pull request, aft
 - That a server was another program than an Ollama is known only until monadd ends. The first chat after that, at one that is busy with
   somebody else's, ends with the sentence that it may be busy.
 - `mlx_lm.server` and KoboldCpp were fakes that answer as their public source says.
+- Whatever else a server or a gateway says of a failure reaches the phone in its own words, `Bad Gateway` for one. The list still takes a
+  gateway that says so for another program. So the models that the server behind it has are missing there for up to 15 seconds.
+- What monad does on Windows with a file that is in use was tried with a stand-in only.
 
 ## The end of a program that Bun does not tell
 
