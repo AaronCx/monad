@@ -139,9 +139,11 @@ A waiting message keeps the mode that it was signed for, in the queue and over a
 
 **One that may not go holds up the others,** because messages go in the order in which they were sent. The log says it once for each:
 `A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once
-this session asks again. Or take it back and send it again. What was sent after it waits behind it.` Both ways out need no signature.
-Taking it back, or the revocation of its phone, lets those behind it go, each by its own signature. As the session asks again, the queue
-goes on by itself, and a person is asked about all that these messages do. Three ends are different: a close sends nothing, a switch to
+this session asks again. Or take it back and send it again. What was sent after it waits behind it.` Neither way out needs a
+signature, and so a queue that is held goes on by neither with nothing asked. When that message is taken back, or its phone is revoked,
+those behind it wait on, for the next message that may go there: whoever holds a phone that is not locked can take a message back. While an
+answer runs nothing is held yet: a message that is taken back then is gone, and the next one goes as that answer ends, by its own
+signature. As the session asks again, the queue goes on by itself, and a person is asked about all that these messages do. Three ends are different: a close sends nothing, a switch to
 fix mode or to a review neither, and after a new start of monadd every queue waits for a person (record 0014), so that their next
 message sends these too. A queue that waits because somebody pressed Stop is another thing: that waits for a person, and where
 nothing asks only a message that may go there is one. A queue after an answer that failed, or that the agent broke off, waits for a

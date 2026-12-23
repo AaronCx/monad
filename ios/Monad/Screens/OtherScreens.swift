@@ -54,6 +54,7 @@ struct NewSessionScreen: View {
                     .card()
                 }
                 section("Model") {
+                    if new.modelUnavailable { ProblemLine(text: "This model is unavailable. Choose another one.") }
                     Flow {
                         ForEach(new.models) { model in
                             Button { new.model = model } label: { Chip(text: Exact.shown(model.name), isOn: new.model?.id == model.id) }
@@ -73,10 +74,10 @@ struct NewSessionScreen: View {
                 }
                 section("Permissions") {
                     VStack(spacing: 0) {
-                        mode("Ask me", "The computer’s permission rules apply. Answer any requests on the computer.", isOn: !new.isFix) { new.isFix = false }
+                        mode("Ask me", "The computer’s permission rules apply. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
                         if new.project != nil, !new.projectUnavailable {
                             Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
-                            mode("Fix by itself", "It can change files in its own copy without asking. Check the computer for permission requests.", isOn: new.isFix) { new.isFix = true }
+                            mode("Fix by itself", "It can change files in its own copy without asking. Other questions come to this phone and to the computer.", isOn: new.isFix) { new.isFix = true }
                         }
                     }
                     .card()

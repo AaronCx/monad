@@ -12,8 +12,8 @@ public actor FakeMachine: Transport {
     /// What an agent does when it gets a message.
     public enum Step: Sendable {
         case think(String)
-        /// In pieces, word by word.
-        case say(String)
+        /// In pieces, word by word. Something else where the last question of the session got a no.
+        case say(String, afterNo: String? = nil)
         /// A call that is over at once.
         case call(title: String, kind: String, command: String? = nil, output: String? = nil, change: FileChange? = nil, purpose: String? = nil)
         /// A call that waits for an answer, and then runs or not.
@@ -121,6 +121,8 @@ public actor FakeMachine: Transport {
     /// Who settled those that are over, and with which device. Nobody did when the agent took one back.
     private var settled: [String: (by: String?, device: String?)] = [:]
     private var answers: [String: CheckedContinuation<Bool, Never>] = [:]
+    /// Sessions whose last question got a no.
+    private var denied: Set<String> = []
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [Waiting]] = [:]
     private var heldQueues: Set<String> = []
@@ -453,6 +455,14 @@ public actor FakeMachine: Transport {
 
     /// Another thing that a new session can run on.
     public func add(backend: JSONValue) { backends.append(backend) }
+
+    /// What it knows of the models there by now. Of Claude's it knows none before the first session, and the efforts of one only once that ran.
+    public func set(models: JSONValue, state: String = "ready", of backend: String) {
+        backends = backends.map { known in
+            guard known["id"]?.string == backend, let fields = known.object else { return known }
+            return .object(fields.merging(["models": models, "state": .string(state)]) { $1 })
+        }
+    }
 
     private var backends: [JSONValue] = [
         ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
@@ -803,10 +813,10 @@ public actor FakeMachine: Transport {
                 if let turn = fields["promptSeq"] {
                     guard fields.count == 1, let turn = turn.integer, turn > 0 else { return Self.invalid }
                     // Another turn than the one that runs, or none at all: nothing is stopped, and that is no error.
-                    if turns[id] != nil, turn == talk.log.last(where: { $0.kind == .prompt })?.seq { cancel(id) }
+                    if turns[id] != nil, turn == talk.log.last(where: { $0.kind == .prompt })?.seq { cancel(id, by: device) }
                 } else {
                     guard fields.isEmpty else { return Self.invalid }
-                    cancel(id)
+                    cancel(id, by: device)
                 }
                 return (200, value(talks[id]!.summary))
             case ("POST", "close", 3):
@@ -816,7 +826,7 @@ public actor FakeMachine: Transport {
                     heldQueues.remove(id)
                     queueChanged(id)
                 }
-                cancel(id)
+                cancel(id, by: device)
                 append(.closed, .null, to: id)
                 talks[id]?.summary.state = .closed
                 talks[id]?.summary.writable = false
@@ -1043,10 +1053,11 @@ public actor FakeMachine: Transport {
         if turns[session] == nil { announce(session) }
     }
 
-    private func cancel(_ session: String) {
+    /// monadd names whoever stops a turn as it names one who answers.
+    private func cancel(_ session: String, by device: String) {
         if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) }
         turns[session]?.cancel()
-        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: "computer") }
+        for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: devices[device]?.name, device: device) }
     }
 
     private func update(_ update: [String: JSONValue], _ session: String) { append(.update, ["update": .object(update)], to: session) }
@@ -1072,7 +1083,8 @@ public actor FakeMachine: Transport {
         case .think(let text):
             update(["sessionUpdate": "agent_thought_chunk", "messageId": .string(call), "content": ["type": "text", "text": .string(text)]], session)
             await pause(4)
-        case .say(let text):
+        case .say(let words, let afterNo):
+            let text = denied.contains(session) ? afterNo ?? words : words
             var rest = text[...]
             while !rest.isEmpty, !Task.isCancelled {
                 let end = isPast ? rest.endIndex : rest.dropFirst().firstIndex { $0 == " " || $0 == "\n" } ?? rest.endIndex
@@ -1104,6 +1116,7 @@ public actor FakeMachine: Transport {
             tell(frame("question", value(question)))
             if isPast { return }
             let isAllowed = await withCheckedContinuation { answers[call] = $0 }
+            if isAllowed { denied.remove(session) } else { denied.insert(session) }
             if isAllowed { await pause(6) }
             finish(isAllowed ? "completed" : "failed", isAllowed ? output : nil)
         case .plan(let entries):

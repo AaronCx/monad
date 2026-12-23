@@ -118,9 +118,26 @@ It never sends a message or releases a hold. Sending a new message can restart e
 Outside fix mode, taking a message back can do that too. In fix mode the phone needs a signed
 send to resume a held queue. Withdrawal alone does not resume it.
 
-**Take back** asks the computer for the message first. When the computer cannot be asked, the text
-returns with a warning that the message may still run. The phone asks again before a changed text goes
-out, and also once the computer is back, unless that would start other messages that are on hold.
+Messages of one conversation go out one after the other. One that still waits on the phone has not
+gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
+it stays there and goes out only when you tap **Again**.
+
+**Stop** also keeps back what waits on the phone, because sent later it would start again what you stopped.
+Each of these messages stays in the conversation and goes out only when you tap **Again**. It says that it
+was not sent, or that an earlier try may have arrived. Only a message whose request is out goes on, because
+it can be on the computer already. One that still needs your confirmation, or waits until another one was
+taken back, is not out. When the turn was stopped elsewhere, or failed, the phone keeps back a message
+whose turn comes, if it knows by then that the messages on the computer are on hold. After a stop it also
+asks for nothing more that was taken back, because that can let them go on too.
+
+The words that go with a no do not wait in this line. They go out with the no, ahead of messages that still
+wait on the phone, because a no must never wait behind a message.
+
+For a message that may be on the computer, **Take back** asks the computer first. When the computer
+cannot be asked, the text returns with a warning that the message may still run. The phone asks again
+before a changed text goes out, and also once the computer is back, unless that would start other
+messages that are on hold. Sent again unchanged after another message, the text also runs after it: the
+phone asks for the first one before the other message goes out.
 
 In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Waiting in fix mode**,
 **Older queue** or **Paused queue** for synthetic examples. The first queue empties when the

@@ -296,7 +296,7 @@ import Testing
         try await eventually("the computer settled the question") { app.questions.isEmpty }
         // The card is gone by then, so it is said elsewhere, and what it means for the person.
         #expect(await app.machines[0].answer(question, yes: true) == nil)
-        #expect(app.notice?.contains("answered already on Studio, so your yes did not count") == true)
+        #expect(app.notice?.contains("answered or stopped already on Studio, so your yes did not count") == true)
         app.forgetNotice()
         #expect(app.notice == nil)
         try await eventually("gone") { app.questions.isEmpty }
@@ -880,6 +880,49 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// After some breaks the stream tries again only after a pause that is longer than the phone is patient. Until then nobody asked the
+    /// computer, so nothing speaks against it: the card stays, and can be answered.
+    @Test func aBreakHidesNoQuestionBeforeTheNextTry() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio, pause: .seconds(60))
+        let question = try await asks(studio, app)
+        await studio.hangUp()
+        try await eventually("a break") { machine.reach == .connecting }
+        // Many times as long as it is patient.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(machine.reach == .connecting && app.questions == [question])
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == nil)
+        #expect(await studio.open().isEmpty)
+        #expect(await between.count("GET /stream") == 1)
+        await app.end()
+    }
+
+    enum NextTry: CaseIterable, Sendable { case hangsAfterThePause, hangsAtOnce, failsAtOnce, pullToRefresh }
+
+    /// From the next try on the phone is as patient as ever, also when somebody does not wait for the pause.
+    @Test(arguments: NextTry.allCases) func afterABreakTheNextTryCounts(next: NextTry) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let waits = next == .hangsAfterThePause
+        let (app, machine, between) = try await appWithSomethingBetween(studio, pause: waits ? .milliseconds(40) : .seconds(60))
+        _ = try await asks(studio, app)
+        switch next {
+        case .hangsAfterThePause, .hangsAtOnce:
+            await between.next("GET /stream", .silence)
+            await studio.hangUp()
+        case .failsAtOnce, .pullToRefresh: await studio.set(isReachable: false)
+        }
+        if !waits { try await eventually("a break") { machine.reach == .connecting } }
+        switch next {
+        case .hangsAfterThePause: break
+        case .hangsAtOnce, .failsAtOnce: await machine.networkChanged()
+        case .pullToRefresh: await machine.refresh()
+        }
+        try await eventually("off") { isOff(machine) }
+        #expect(app.questions.isEmpty)
+        await app.end()
+    }
+
     /// Each computer has a notice of its own, and one that was not read yet must not hide the next one.
     @Test func theNoticesOfTwoComputers() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
@@ -891,8 +934,8 @@ private struct SlowKey: DeviceKey {
         for machine in [studio, tower] { for open in await machine.open() { await machine.answerAtTheComputer(open.key, yes: true) } }
         try await eventually("both are answered there") { app.questions.isEmpty }
         #expect(app.notice == nil)
-        let first = "Tidy up: this was answered already on Studio, so your yes did not count."
-        let second = "Move the build: this was answered already on Tower, so your no and your note did not count."
+        let first = "Tidy up: this was answered or stopped already on Studio, so your yes did not count."
+        let second = "Move the build: this was answered or stopped already on Tower, so your no and your note did not count."
         for (machine, note) in zip(app.machines, [nil, "use the other folder"]) {
             _ = await machine.answer(try #require(questions.first { $0.machineId == machine.id }), yes: note == nil, note: note)
             #expect(app.notice == (note == nil ? first : "\(first)\n\(second)"))
@@ -1575,7 +1618,7 @@ private struct SlowKey: DeviceKey {
         await studio.answerAtTheComputer(question.question.key, yes: false)
         try await eventually("settled") { app.questions.isEmpty }
         _ = await machine.answer(question, yes: true)
-        #expect(app.notice == "Tidy up: this was answered already on Studio, so your yes did not count.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already on Studio, so your yes did not count.")
         await app.end()
     }
 
@@ -1588,9 +1631,32 @@ private struct SlowKey: DeviceKey {
         await studio.answerAtTheComputer(question.question.key, yes: false)
         #expect(app.questions == [question])
         #expect(await machine.answer(question, yes: true) == nil)
-        #expect(app.notice == "Tidy up: this was answered already on Studio, so your yes did not count.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already on Studio, so your yes did not count.")
         #expect(app.questions.isEmpty)
         #expect(await between.count("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)") == 1)
+        await app.end()
+    }
+
+    /// The turn is stopped while the person confirms a yes. The computer then names whoever stopped it as it names one who answers, so
+    /// that nobody answered cannot be told apart, and the words have to be true of both.
+    @Test(arguments: ["Duo", "Tablet"]) func aTurnThatIsStoppedWhileThePersonConfirms(by: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        @MainActor final class Stopping { var stop: () async throws -> Void = {} }
+        let stopping = Stopping()
+        let (app, machine, _) = try await appWithSomethingBetween(studio) { handle in
+            SlowKey(key: try SoftwareKey(rawRepresentation: handle)) { try await stopping.stop() }
+        }
+        let question = try await asks(studio, app)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await studio.device(named: "Tablet", key: key), key: key, transport: FakeNetwork([studio])))
+        stopping.stop = {
+            try await (by == "Tablet" ? other : machine.client).cancel(question.question.sessionId)
+            try await eventually("the news of it") { app.questions.isEmpty }
+        }
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == "Tidy up: this was answered or stopped already by \(by), so your yes did not count.")
+        let end = await studio.log(of: question.question.sessionId).last { $0.kind == .permissionResolved }
+        #expect(end?.payload["outcome"]?["outcome"]?.string == "cancelled" && end?.payload["by"]?.string == by)
         await app.end()
     }
 
@@ -1628,7 +1694,7 @@ private struct SlowKey: DeviceKey {
         return .computer(200, String(decoding: try JSONEncoder().encode(["questions": [question]]), as: UTF8.self))
     }
 
-    private static let perhaps = "Tidy up: This was answered already, perhaps by your first try. Check the conversation."
+    private static let perhaps = "Tidy up: This was answered or stopped already, perhaps by this phone. Check the conversation."
     private static let gone = "Tidy up: this question does not wait any more. Your first try may have counted. Check the conversation."
 
     /// The computer took the first yes, and the phone never heard of it. The second one must not say that it did not count.
@@ -1670,6 +1736,20 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// The person stopped the turn here, and the news that the question is over do not come. The computer says that it was this phone, which
+    /// answered nothing and had no first try.
+    @Test func anAnswerAfterThisPhoneStoppedTheTurn() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.keep("question-settled")
+        try await machine.client.cancel(question.question.sessionId)
+        #expect(await studio.open().isEmpty && app.questions == [question])
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == Self.perhaps)
+        await app.end()
+    }
+
     /// iOS calls every phone "iPhone" unless an app may know its name, so the one that was faster can have the name of this one.
     @Test(arguments: [true, false]) func anotherPhoneOfTheSameNameWasFaster(news: Bool) async throws {
         let studio = FakeMachine(name: "Studio")
@@ -1686,7 +1766,7 @@ private struct SlowKey: DeviceKey {
                 "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .computer(200, #"{"accepted":false,"by":"Duo"}"#))
         }
         #expect(await machine.answer(question, yes: true) == nil)
-        #expect(app.notice == "Tidy up: this was answered already by Duo, so your yes did not count.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already by Duo, so your yes did not count.")
         await app.end()
     }
 
@@ -1700,7 +1780,7 @@ private struct SlowKey: DeviceKey {
             .computer(200, #"{"accepted":false,"by":"\#(by)"}"#))
         _ = await machine.answer(question, yes: true)
         #expect(await machine.answer(question, yes: true) == nil)
-        #expect(app.notice == "Tidy up: this was answered already \(words). Your first try may not have counted. Check the conversation.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already \(words). Your first try may not have counted. Check the conversation.")
         await app.end()
     }
 
@@ -1900,7 +1980,7 @@ private struct SlowKey: DeviceKey {
         await studio.answerAtTheComputer(first.question.key, yes: true)
         try await eventually("settled") { app.questions.isEmpty }
         _ = await machine.answer(first, yes: false, note: "wait")
-        #expect(app.notice == "Tidy up: this was answered already on Studio, so your no and your note did not count.")
+        #expect(app.notice == "Tidy up: this was answered or stopped already on Studio, so your no and your note did not count.")
         let second = try await asks(studio, app)
         machine.refusedPairing()
         #expect(app.notice == nil)

@@ -25,11 +25,11 @@ afterEach(async () => {
 });
 
 const logFile = () => join(dir, "agent.log");
-/** What the fake agents of this test were asked, in order. */
+/** What the fake agents of this test were asked, in order. The last line can be half written: it counts with its line break. */
 const asked = () =>
   readFileSync(logFile(), "utf8")
-    .trim()
     .split("\n")
+    .slice(0, -1)
     .map((line) => JSON.parse(line) as { pid: number; method: string; cwd?: string; env?: string[] });
 /** Claude's row, started as `bun fake-agent.ts <flags>`. */
 const fake = (...flags: string[]): AcpHarness => ({

@@ -131,8 +131,7 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         // Nothing can be added to what is not there.
         await #expect(throws: MachineStore.Missing()) { try await store.apply([says(2, "x")], to: "b") }
         // What was not sent is nowhere else.
-        try await store.save(draft: "unsent", for: "c")
-        try await store.save(outbox: Data("[]".utf8), for: "c")
+        try await store.save(draft: "unsent", outbox: Data("[]".utf8), for: "c")
         try await store.forget(session: "c")
         #expect(try await store.sessions().map(\.id) == ["a"])
         #expect(try await store.draft(for: "c") == "unsent")
@@ -155,8 +154,7 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
     private func fill(_ store: MachineStore) async throws {
         await store.begin("s", with: EventPage(events: [asks(1, "pineapple")], isFirst: true))
         try await store.save([summary("s")])
-        try await store.save(draft: "pineapple", for: "s")
-        try await store.save(outbox: Data("pineapple".utf8), for: "s")
+        try await store.save(draft: "pineapple", outbox: Data("pineapple".utf8), for: "s")
         await store.close()
     }
     private func isWhole(_ store: MachineStore) async throws -> Bool {
@@ -245,10 +243,29 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
 
     @Test func drafts() async throws {
         let store = try MachineStore()
-        try await store.save(draft: "half a tho", for: "s")
+        try await store.save(draft: "half a tho", outbox: nil, for: "s")
         #expect(try await store.draft(for: "s") == "half a tho")
-        try await store.save(draft: "", for: "s")
+        try await store.save(draft: "", outbox: nil, for: "s")
         #expect(try await store.draft(for: "s") == "")
+    }
+
+    /// A text that leaves the field is in the outbox, and back. Where only one half of that had room, it would be in both or in none.
+    @Test func theFieldAndTheOutboxChangeTogether() async throws {
+        let store = try MachineStore(file: temporaryFile())
+        try await store.save(draft: "first", outbox: nil, for: "s")
+        try await store.fill()
+        await #expect(throws: (any Error).self) { try await store.save(draft: "", outbox: Data(count: 1 << 20), for: "s") }
+        #expect(try await store.draft(for: "s") == "first")
+        #expect(try await store.outbox(for: "s") == nil)
+        try await store.fill(isFull: false)
+        try await store.save(draft: "", outbox: Data("first".utf8), for: "s")
+        #expect(try await store.draft(for: "s") == "")
+        #expect(try await store.outbox(for: "s") == Data("first".utf8))
+        await #expect(throws: (any Error).self) {
+            try await store.fill()
+            try await store.save(draft: String(repeating: "x", count: 1 << 20), outbox: nil, for: "s")
+        }
+        #expect(try await store.outbox(for: "s") == Data("first".utf8))
     }
 
     @Test func aDamagedFileIsMadeAnew() async throws {
@@ -297,7 +314,7 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         for id in ["a", "b"] {
             await store.begin(id, with: EventPage(events: [asks(1, "go")], isFirst: true))
             try await store.save([summary(id)])
-            try await store.save(draft: "unsent", for: id)
+            try await store.save(draft: "unsent", outbox: nil, for: id)
             try await store.release(id)
         }
         try await store.spoil("a")
@@ -324,7 +341,7 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         let turns = { (range: ClosedRange<Int64>) in range.map { asks($0, "\($0) " + String(repeating: "word ", count: 300)) } }
         await store.begin("s", with: EventPage(events: turns(101...200), isFirst: false))
         try await store.fill()
-        await #expect(throws: (any Error).self) { try await store.save(draft: String(repeating: "x", count: 1 << 20), for: "d") }
+        await #expect(throws: (any Error).self) { try await store.save(draft: String(repeating: "x", count: 1 << 20), outbox: nil, for: "d") }
         #expect(try await store.apply(turns(201...400), to: "s").count == 200)
         #expect(try await store.prepend(EventPage(events: turns(1...100), isFirst: true), to: "s").rows.count == 100)
         #expect(try await store.rows(of: "s", limit: 1000).map(\.position) == Array(1...400))
