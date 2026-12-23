@@ -19,7 +19,8 @@ run it without a daemon and without a human?
   session manager, the event log, the permission policy, attach and every client treat a native
   session as they treat a vendor one.
 - `createBackendFactory` (`packages/backends/src/factory.ts`) is the one place a session's backend
-  is chosen, by the id on its record. Nothing changes that id after the record is written.
+  is chosen, by the id on its record. Nothing changes the kind, the provider or the base URL of that id after the record is
+  written. The model in it can change between two turns, to another of the same provider ("Another model", below).
 - One model call per step, through the Vercel AI SDK (`ai` 7.1.5) `streamText` with tools that have
   no `execute`, so the SDK never runs a tool. monad runs it, after the session's permission policy
   has answered.
@@ -75,6 +76,20 @@ parseBackendId):
   equals `providers["openai-compatible"].baseURL`, because any ACP client can send `session/new`. It
   checks this on `session/new` and again at every backend start, so a stored row cannot reach a host
   the current configuration no longer allows.
+
+**Another model.** Since record 0014's `options-v1` a phone can choose another model of the same provider entry for a
+session that is there: the record's id becomes `native:<provider>/<other model>`, and the next turn asks that model with
+its own settings of `providers.json`, read anew. It gets the whole conversation from the log, so what was shortened to fit
+the last model is whole again before it is made to fit this one. The session's background commands run on. A session whose
+id has a base URL keeps its model, because `providers.json` says nothing about the models at that address.
+
+"Read anew" means the provider's address and key too. Where the owner put another `baseURL` in `providers.json` since the
+session started, the session goes on with the old one until its model changes or monadd starts again. From then on the
+new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
+the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
+name no address. It can read one: the list of harnesses (record 0016) has none, but the error of a turn that failed says
+which address did not answer, or where `providers.json` is, and that error is in the session's log. No key is in it.
+Who does not want an old conversation at a new server closes the session first.
 
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
 strict (`BackendIdSchema`); reading one back is lenient (`StoredBackendIdSchema`), so a row naming a

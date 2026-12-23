@@ -38,6 +38,7 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   effort_unavailable: { status: 400, message: "That effort is not offered for this model." },
   mode_refused: { status: 400, message: "A phone starts interactive sessions, or fix sessions in their own copy." },
   start_failed: { status: 502, message: "The session's agent could not start." },
+  too_many_changes: { status: 429, message: "This device changed the model or effort too often. Wait a minute and try again." },
   question_gone: { status: 410, message: "This question does not wait for an answer any more." },
   nonce_refused: { status: 401, message: "That took too long, or was sent before. Look at the question again and answer once more." },
   card_changed: { status: 409, message: "The question is not the one that was shown. Look at it again." },

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   type PromptRequest,
   type PromptResponse,
@@ -15,6 +16,8 @@ import type {
   ErrorPayload,
   EventKind,
   EventRecord,
+  OptionRefusedPayload,
+  OptionsChangedPayload,
   SessionId,
   SessionMode,
   SessionPr,
@@ -23,6 +26,7 @@ import type {
 } from "@aaroncx/protocol";
 import { changedSince, plannedCommands, type ProjectState, projectState, type RefusalOf } from "@aaroncx/checks";
 import {
+  deviceLabel,
   PROMPT_DEVICE_META_KEY,
   PROMPT_ID_META_KEY,
   parseBackendId,
@@ -52,9 +56,9 @@ import {
   type PermissionPolicyHooks,
   type SettledQuestion,
 } from "./policy.ts";
-import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type SessionRun, type SessionStore } from "./store.ts";
+import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
 import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
-import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
+import { ensureFixBranch, fixBranchName, readFileAtRef, unlessAborted, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
 /**
@@ -87,8 +91,8 @@ export class SessionWriteError extends Error {
 }
 
 /**
- * A model or effort that a session asks for and its backend does not offer: thrown by the backend while it starts,
- * so that the session never runs on another one without a word.
+ * A model or effort that a session asks for and its backend does not offer: thrown by the backend while it starts, or
+ * before a prompt goes to the vendor, so that the session never runs on another one without a word.
  */
 export class SessionOptionError extends Error {
   constructor(
@@ -180,6 +184,14 @@ export interface SessionWatch {
  * around a spawned vendor ACP agent.
  */
 export interface SessionBackend {
+  /**
+   * What the next prompt runs on. Called before every prompt and never during one, with the options that the session
+   * had as the prompt went into its log. The backend's kind and provider are always the ones it was started with.
+   * Optional: absent means a backend that has nothing to choose.
+   */
+  useOptions?(options: RunOptions): void;
+  /** Whether its process is gone: the next prompt starts another backend. Absent for one without a process. */
+  readonly ended?: boolean;
   prompt(params: PromptRequest): Promise<PromptResponse>;
   cancel(): Promise<void>;
   close(): Promise<void>;
@@ -263,18 +275,19 @@ export interface BackendHooks {
    */
   replayLog(): EventRecord[];
   /**
-   * What the backend offers, as it said when it started (Claude's models and efforts): kept for the phone's list
-   * of what a session can be started with. Optional, and never a reason for a start to fail.
+   * What the backend offers, as it said when it started (Claude's models and efforts): kept for what this session can
+   * change to, and for the phone's list of what a session can be started with. Optional, and never a reason for a
+   * start to fail.
    */
   noteOffer?(offer: BackendOffer): void;
 }
 
 /**
  * Starts a session's backend. `signal` is aborted when the daemon shuts down
- * before the factory has handed the backend back: the factory then stops
- * whatever vendor process it started and settles. SessionManager.shutdown
- * waits for it, and closes a backend it still hands back, but only for
- * SessionManagerOptions.shutdownStartWaitMs.
+ * or the session is closed before the factory has handed the backend back:
+ * the factory then stops whatever vendor process it started and settles.
+ * SessionManager's shutdown and close wait for it, and close a backend it
+ * still hands back, but only for SessionManagerOptions.shutdownStartWaitMs.
  */
 export type BackendFactory = (
   record: SessionRecord,
@@ -326,9 +339,26 @@ const SHUTDOWN_START_WAIT_MS = 10_000;
 
 /** Why a start is aborted, or refused, once shutdown has begun. */
 const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
+/** The same once the session was closed: what waited for that vendor is not sent. */
+const CLOSED_MEANWHILE = "the session was closed before its vendor process had started";
+/** How long git may take to give the package.json of a session's base (freezeExecAllowlist). */
+const GIT_WAIT_MS = 10_000;
 
+interface TurnOptions {
+  beforeTurnEnded?: (stopReason: string) => void;
+  /** The phone's message that the turn began with. */
+  message?: SubmittedPrompt;
+}
+
+/**
+ * One opening of a session, from its first use here to its close. A session that is opened again has the same id and
+ * another one of these. So whatever goes on after a wait holds on to it, never to the id alone: `over` says whether it
+ * is still about the session that is open now, and what is only true of one opening is kept here.
+ */
 interface LiveSession {
   id: SessionId;
+  /** Aborted by the close, in the step that takes it out of the live map. A shutdown closes no session. */
+  over: AbortController;
   backend?: SessionBackend;
   backendStarting?: Promise<SessionBackend>;
   subscribers: Set<SessionClient>;
@@ -346,9 +376,9 @@ interface LiveSession {
   lastTurnAt: number;
   /** The idle end's timer (scheduleIdleEnd). */
   idleTimer?: ReturnType<typeof setTimeout>;
-  /** A vendor process the idle end is stopping: a new one starts only once it has exited. */
+  /** A vendor process that is being stopped and is no longer `backend`: a new one starts only once it has exited. */
   ending?: Promise<void>;
-  /** A cancel came during the running turn: its end holds the queue, however it ends... */
+  /** A cancel, or the session's close, came during the running turn: its end holds the queue, however it ends... */
   cancelled?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
@@ -357,6 +387,18 @@ interface LiveSession {
    * waits, the queue goes on, also when a denial ended the turn.
    */
   wordsWithDenials?: string[];
+  /** The queue waits because the vendor refused the session's model or effort: choosing another lets it go on. */
+  optionRefused?: boolean;
+  /**
+   * The runs of monad-checks that were allowed where checksNeedLeave. Each of their commands may start once, and none
+   * after the turn that asked (finishTurn).
+   */
+  checksAllowed: ChecksPlan[];
+  /**
+   * The switch of its mode that runs: a second one would take the first one's mode for the one from before. `chose`
+   * says that a person chose another model or effort meanwhile (setOptions), and `undo` puts the mode from before back.
+   */
+  switching?: { chose: boolean; undo?: () => void };
 }
 
 export interface SessionManagerOptions {
@@ -384,13 +426,15 @@ export interface SessionManagerOptions {
    */
   containment?: ContainmentHost;
   /**
-   * How long shutdown waits for a backend still starting, after aborting
-   * its start, before it goes on without it (SHUTDOWN_START_WAIT_MS when
-   * absent). Bounded so that a factory that does not stop on the abort, its
-   * vendor never answering initialize, say, cannot hold monadd's exit.
-   * Injectable for tests.
+   * How long shutdown, or a session's close, waits for a backend still
+   * starting, after aborting its start, before it goes on without it
+   * (SHUTDOWN_START_WAIT_MS when absent). Bounded so that a factory that does
+   * not stop on the abort, its vendor never answering initialize, say, cannot
+   * hold monadd's exit. Injectable for tests.
    */
   shutdownStartWaitMs?: number;
+  /** How long a switch to fix waits for git (GIT_WAIT_MS when absent). Injectable for tests. */
+  gitWaitMs?: number;
   /**
    * How long a vendor process may sit without a turn before it is ended (IDLE_END_MS when absent; 0 never ends
    * one). The session stays, and its next message starts the vendor again. Injectable for tests.
@@ -420,7 +464,7 @@ export interface CreateSessionParams {
   id?: SessionId;
   cwd: string;
   mode?: SessionMode;
-  /** Which backend serves the session, for good. Absent means claude-acp. */
+  /** Which backend serves the session: its kind and provider for good. Absent means claude-acp. */
   backend?: BackendId;
   /**
    * Decision record 0009. Interactive sessions from `monad run` are trusted
@@ -477,23 +521,25 @@ export class SessionManager {
   private readonly stopping = new WeakSet<SessionBackend>();
   /**
    * Every backend start the factory has not yet handed back, with the
-   * controller shutdown aborts it with. A start leaves this once ensureBackend
-   * has put its backend in the session (or seen it fail), so shutdown finds
-   * every backend either here or in the live map.
+   * controller shutdown and close abort it with. A start leaves this once
+   * ensureBackend has put its backend in the session (or seen it fail), so
+   * both find every backend either here or in the live map.
    */
   private readonly starting = new Map<Promise<SessionBackend>, AbortController>();
   /**
-   * Closes dropBackend has begun and not yet seen finish. The backend is out
+   * Closes endBackend has begun and not yet seen finish. The backend is out
    * of its session by then, so shutdown waits for these as well.
    */
   private readonly dropping = new Set<Promise<void>>();
   /** Set when shutdown begins; from then on no backend starts. */
   private shuttingDown = false;
-  /** Sessions whose mode is being switched: a second switch would take the first one's mode for the one from before. */
-  private readonly switching = new Set<SessionId>();
-  /** Sessions whose close has begun: a message is refused from that moment, not only once the vendor has exited. */
-  private readonly closing = new Set<SessionId>();
+  /**
+   * The closes that run. A message is refused from the moment one begins, not only once the vendor has exited, and a
+   * second close is the same one: on its own it could end what was opened after the first.
+   */
+  private readonly closing = new Map<SessionId, Promise<void>>();
   private readonly shutdownStartWaitMs: number;
+  private readonly gitWaitMs: number;
   private readonly idleEndMs: number;
   private readonly pid: number;
   private readonly processAlive: (pid: number) => boolean;
@@ -505,11 +551,6 @@ export class SessionManager {
   private readonly allowlistInputsEdited = new Set<SessionId>();
   private readonly env: Record<string, string | undefined>;
   private readonly containment: ContainmentHost | undefined;
-  /**
-   * The runs of monad-checks that were allowed where checksNeedLeave. Each of their commands may start once, and none
-   * after the turn that asked (finishTurn).
-   */
-  private readonly checksAllowed = new Map<SessionId, ChecksPlan[]>();
   /** Each session's watchers (watch). Not in the live map: they outlive its backend and its close. */
   private readonly watchers = new Map<SessionId, Set<(event: EventRecord) => void>>();
   /** Observers of every session (observe). */
@@ -528,6 +569,7 @@ export class SessionManager {
     this.env = options.env ?? process.env;
     this.containment = options.containment;
     this.shutdownStartWaitMs = options.shutdownStartWaitMs ?? SHUTDOWN_START_WAIT_MS;
+    this.gitWaitMs = options.gitWaitMs ?? GIT_WAIT_MS;
     this.idleEndMs = options.idleEndMs ?? IDLE_END_MS;
     this.pid = options.pid ?? process.pid;
     this.processAlive = options.processAlive ?? processRuns;
@@ -597,7 +639,7 @@ export class SessionManager {
               return { project, commands: await plannedCommands(checksBinding(this.mustGet(id)), args) };
             },
             allow: (id, plan) => {
-              this.checksAllowed.set(id, [...(this.checksAllowed.get(id) ?? []), plan]);
+              this.live.get(id)?.checksAllowed.push(plan);
             },
           },
           beforeEditGrant: async (id) => {
@@ -632,15 +674,16 @@ export class SessionManager {
     if (!checksNeedLeave(this.mustGet(id))) {
       return undefined;
     }
+    const session = this.live.get(id);
     let looked: Array<{ plan: ChecksPlan; changed?: string }> | undefined;
     return async (command) => {
       if (looked === undefined) {
         const now = await this.projectNow(id);
-        looked = (this.checksAllowed.get(id) ?? []).map((plan) => ({ plan, changed: changedSince(plan.project, now) }));
+        looked = (session?.checksAllowed ?? []).map((plan) => ({ plan, changed: changedSince(plan.project, now) }));
       }
-      // The turn can have ended since.
+      // The turn can have ended since, or the session been closed.
       const allowed = looked.find(
-        ({ plan, changed }) => changed === undefined && plan.commands.includes(command) && this.checksAllowed.get(id)?.includes(plan),
+        ({ plan, changed }) => changed === undefined && plan.commands.includes(command) && session?.checksAllowed.includes(plan),
       )?.plan;
       if (allowed !== undefined) {
         allowed.commands.splice(allowed.commands.indexOf(command), 1);
@@ -793,16 +836,23 @@ export class SessionManager {
    */
   async activate(id: SessionId): Promise<SessionRecord> {
     const record = this.mustGet(id);
+    const session = this.ensureLive(id);
     if (record.mode === "fix") {
       // A session created directly in fix mode never passes through setMode,
       // so freeze its allowlist here too. Both paths are idempotent.
-      await this.freezeExecAllowlist(id);
+      await this.freezeExecAllowlist(session);
+    }
+    this.mustBeOpen(session);
+    if (this.mustGet(id).status === "closed") {
+      throw new SessionWriteError("session_closed", CLOSED_MEANWHILE); // By another monadd.
     }
     this.appendAndPublish(record.id, "session_created", this.mustGet(record.id));
     try {
-      await this.ensureBackend(record.id);
+      await this.ensureBackend(session);
     } catch (error) {
-      this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
+      if (!isOver(session)) {
+        this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
+      }
       throw error;
     }
     return this.mustGet(record.id);
@@ -842,33 +892,44 @@ export class SessionManager {
    * else stopped or replaced it while the switch ran, the switch still fails,
    * and adds no reason of its own to the log.
    *
-   * One at a time: a second switch while one runs is refused.
+   * One at a time: a second switch while one runs is refused. A model or an effort chosen meanwhile holds all the same,
+   * and what it does to a message that waits for one is decided once the switch has ended: until then the mode can
+   * still go back, and in fix mode no such choice sends anything.
+   *
+   * A switch that has not ended when its session is closed fails: the close puts the mode from before back.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
-    this.mustGet(id);
-    if (this.switching.has(id)) {
+    const session = this.ensureLive(id);
+    if (session.switching) {
       throw new Error(`cannot switch session ${id} to ${mode} while another switch of its mode is running: try again when that one has ended`);
     }
-    this.switching.add(id);
+    const running: LiveSession["switching"] = { chose: false };
+    session.switching = running;
     try {
-      return await this.switchMode(id, mode);
+      return await this.switchMode(session, running, mode);
     } finally {
-      this.switching.delete(id);
+      session.switching = undefined;
+      if (running.chose) {
+        this.sendRefused(session);
+      }
     }
   }
 
-  private async switchMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
+  private async switchMode(session: LiveSession, running: NonNullable<LiveSession["switching"]>, mode: SessionMode): Promise<SessionRecord> {
+    const { id } = session;
     if (mode === "fix") {
       // Before the backend is looked for: a message can start one meanwhile, in the mode from before.
-      await this.freezeExecAllowlist(id);
+      await this.freezeExecAllowlist(session);
     }
-    const session = this.live.get(id);
     // A backend still starting read the record before this switch, so wait
     // for it and switch it too rather than let it finish in the old mode.
-    const backend = session?.backendStarting
+    const started = session.backendStarting
       ? await session.backendStarting.catch(() => undefined)
       : undefined;
-    const lock = session && backend?.needsReopenFor?.(mode) === true ? session.promptLock : undefined;
+    this.mustBeOpen(session);
+    // One that died takes no mode any more. The next message starts another one, in the mode that is stored here.
+    const backend = started?.ended ? undefined : started;
+    const lock = backend?.needsReopenFor?.(mode) === true ? session.promptLock : undefined;
     if (lock && !lock.tryAcquire("reopen")) {
       throw new Error(
         `cannot switch session ${id} to ${mode} while a turn is running: the vendor session has to be opened again for that mode`,
@@ -880,28 +941,34 @@ export class SessionManager {
     };
     try {
       const { mode: before } = this.mustGet(id);
+      running.undo = () => {
+        running.undo = undefined;
+        // Unless another monadd switched it meanwhile.
+        if (this.get(id)?.mode === mode) {
+          store(before);
+        }
+      };
       store(mode);
       if (backend) {
         try {
           if (lock) {
-            await this.dropBackend(id);
-            await this.ensureBackend(id);
+            await this.dropBackend(session);
+            await this.ensureBackend(session);
           } else if (backend.setSessionMode) {
             await backend.setSessionMode(mode);
           }
+          this.mustBeOpen(session);
         } catch (error) {
-          // Before anything waits, and unless another switch came meanwhile.
-          if (this.get(id)?.mode === mode) {
-            store(before);
-          }
+          running.undo?.(); // Before anything waits. A close that came meanwhile did it already.
           // An in-place switch explains and stops only a backend that is
           // still the live one. One something else stopped or replaced
           // while the set_mode ran (monad answering a vendor switch, say)
           // fails on its closed connection, and explaining that stop is up
           // to whatever made it, and so does one close or shutdown is
           // closing (isLive). A reopen's failure comes from the new
-          // backend's start, so it is always explained here.
-          if (lock || this.isLive(id, backend)) {
+          // backend's start, so it is always explained here, unless the
+          // session was closed meanwhile.
+          if ((lock && !this.closedSince(session)) || this.isLive(id, backend)) {
             // The reason first: stopping the backend fails a running turn,
             // whose own error event must come after this one. The stop does
             // not depend on that write (restoreVendorMode does the same).
@@ -910,14 +977,14 @@ export class SessionManager {
                 message: `switching to ${mode} failed, so the session's vendor process was stopped and it stays in ${before} mode: ${errorMessage(error)}`,
               });
             } finally {
-              await this.dropBackend(id);
+              await this.dropBackend(session);
             }
           }
           throw error;
         }
       }
     } finally {
-      if (lock && session) {
+      if (lock) {
         lock.release();
         // A phone's message may have queued behind the reopen, which is no turn: it goes on now, unless held.
         // Otherwise the idle end counts from here: the new vendor process skipped it while the reopen held the lock.
@@ -1210,7 +1277,7 @@ export class SessionManager {
     session.promptLock.tryAcquire("turn");
     this.releaseHold(id, false);
     const params = phonePrompt(id, prompt);
-    this.startTurn(id, session, (claim) => this.appendAndPublish(id, "prompt", params, claim), params).catch(() => {
+    this.startTurn(id, session, (claim) => this.appendAndPublish(id, "prompt", params, claim), params, { message: prompt }).catch(() => {
       // In the log already: the error event of the turn.
     });
     return { state: "started" };
@@ -1301,16 +1368,20 @@ export class SessionManager {
     session: LiveSession,
     append: (claim: () => void) => EventRecord,
     params: PromptRequest,
-    options?: { beforeTurnEnded?: (stopReason: string) => void },
+    options?: TurnOptions,
   ): Promise<PromptResponse> {
+    let runsOn: RunOptions;
     try {
       // A new turn: the vendor may leave the mode and be set back again.
       session.vendorModeRestores = undefined;
       session.cancelled = false;
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
+      session.optionRefused = false;
       clearTimeout(session.idleTimer);
       session.promptSeq = append(() => this.store.setStatus(id, "running", this.pid)).seq;
+      // Read in the step that put the prompt in the log: a change from now on is for the next one.
+      runsOn = runOptions(this.mustGet(id));
       this.changed({ sessionId: id, kind: "status" });
     } catch (error) {
       try {
@@ -1323,39 +1394,136 @@ export class SessionManager {
       }
       throw error;
     }
-    return this.runTurn(id, session, params, options);
+    return this.runTurn(id, session, params, runsOn, options);
   }
 
   private async runTurn(
     id: SessionId,
     session: LiveSession,
     params: PromptRequest,
-    options?: { beforeTurnEnded?: (stopReason: string) => void },
+    runsOn: RunOptions,
+    options?: TurnOptions,
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
     try {
-      let backend = await this.ensureBackend(id);
+      let backend = await this.ensureBackend(session, runsOn);
       if (backend.needsReopenFor?.(this.mustGet(id).mode)) {
-        await this.dropBackend(id);
-        backend = await this.ensureBackend(id);
+        await this.dropBackend(session);
+        backend = await this.ensureBackend(session, runsOn);
       }
-      // A cancel while the backend started found nothing to cancel there: the message must not go out after it.
-      const response: PromptResponse = session.cancelled
-        ? { stopReason: "cancelled" }
-        : await backend.prompt(forVendor(params));
+      backend.useOptions?.(runsOn);
+      // A cancel while the backend started found nothing to cancel there: the message must not go out after it, nor
+      // after a close, which another monadd can have made too.
+      const response: PromptResponse =
+        session.cancelled || this.store.get(id)?.status === "closed"
+          ? { stopReason: "cancelled" }
+          : await backend.prompt(forVendor(params));
+      if (isOver(session)) {
+        return response; // The close said how this turn ended.
+      }
       options?.beforeTurnEnded?.(response.stopReason);
       this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason });
       this.turnOver(id);
       ended = response.stopReason === "end_turn" ? "ok" : "stopped";
       return response;
     } catch (error) {
-      this.appendAndPublish(id, "error", {
-        message: error instanceof Error ? error.message : String(error),
-      });
+      if (isOver(session)) {
+        throw error;
+      }
+      if (
+        error instanceof SessionOptionError &&
+        options?.message !== undefined &&
+        !session.cancelled &&
+        this.live.get(id) === session &&
+        !this.closing.has(id) &&
+        !this.takenOver(id)
+      ) {
+        ended = this.putBack(id, session, options.message, runsOn, error) ? "ok" : "failed";
+      } else {
+        this.appendAndPublish(id, "error", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
       this.turnOver(id);
       throw error;
     } finally {
       this.finishTurn(id, session, ended);
+    }
+  }
+
+  /**
+   * The vendor refused the session's model or effort before it got the message, so the message waits again, at the
+   * front of the queue, until a person chooses another one (setOptions). True when somebody did while the vendor
+   * started: then it goes on at once.
+   */
+  private putBack(id: SessionId, session: LiveSession, message: SubmittedPrompt, refused: RunOptions, error: SessionOptionError): boolean {
+    const record = this.mustGet(id);
+    const choiceSends = this.decides(record, false);
+    const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), refused);
+    // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
+    const other = error.option === "effort" ? "another effort or a model" : "another model";
+    const next = choiceSends
+      ? `The message waits: choose ${other}, and it is sent.`
+      : `The message waits: choose ${other} and send a message, and both are sent.`;
+    const payload: OptionRefusedPayload = {
+      message: goesOn ? error.message : `${error.message}. ${next}`,
+      refused: error.option,
+      promptId: message.promptId,
+      ...(goesOn ? {} : { waits: choiceSends ? "choice" : "message" }),
+    };
+    this.appendAndPublish(id, "error", payload, () => {
+      this.store.writing.requeue(id, message);
+      if (!goesOn) {
+        this.store.writing.setHeld(id, true);
+      }
+    });
+    session.optionRefused = !goesOn;
+    this.changed({ sessionId: id, kind: "queue" });
+    return goesOn;
+  }
+
+  /**
+   * Another model or effort for a session (decision record 0014, "Model and effort"): it holds from the next prompt
+   * on, a waiting message's included, and a running turn goes on with what it has. In the log and on the record in one
+   * step. Which are offered is the caller's to know; that the harness and the provider stay, and an address that the id
+   * names, is checked here. Where the provider's address is in providers.json, the file decides, as at a start. A
+   * vendor's process is neither started nor asked. A queue that waits because the vendor refused the last
+   * choice goes on, except in fix mode, where only a signed message is a person's decision about it.
+   */
+  setOptions(id: SessionId, options: RunOptions, by: Answerer = { kind: "computer" }): void {
+    const record = this.mustGet(id);
+    if (record.status === "closed" || this.closing.has(id)) {
+      throw new SessionWriteError("session_closed", `session ${id} is closed`);
+    }
+    const [was, is] = [parseBackendId(record.backend), parseBackendId(options.backend)];
+    if (was === undefined || is === undefined || !isDeepStrictEqual({ ...was, model: "" }, { ...is, model: "" })) {
+      throw new Error(`session ${id} stays on its harness and provider: ${record.backend} cannot become ${options.backend}`);
+    }
+    const model = is.kind === "native" ? is.model : options.model;
+    const payload: OptionsChangedPayload = {
+      backend: options.backend,
+      ...(model === undefined ? {} : { model }),
+      ...(options.effort === undefined ? {} : { effort: options.effort }),
+      ...(by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
+    };
+    this.appendAndPublish(id, "options_changed", payload, () => this.store.setOptions(id, options));
+    const session = this.live.get(id);
+    if (session?.switching) {
+      session.switching.chose = true;
+    } else if (session) {
+      this.sendRefused(session);
+    }
+  }
+
+  /** Another model or effort was chosen: the queue that waits because the vendor refused the last one goes on. */
+  private sendRefused(session: LiveSession): void {
+    const { id } = session;
+    if (session.optionRefused && !isOver(session) && this.decides(this.mustGet(id), false)) {
+      session.optionRefused = false;
+      this.releaseHold(id);
+      if (!this.takenOver(id)) {
+        this.startNext(id, session); // Otherwise the other monadd goes on with the queue as its turn ends.
+      }
     }
   }
 
@@ -1370,7 +1538,7 @@ export class SessionManager {
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
     session.promptLock.release();
     session.lastTurnAt = Date.now();
-    this.checksAllowed.delete(id);
+    session.checksAllowed = [];
     try {
       if (this.live.get(id) !== session || this.store.get(id)?.status === "closed") {
         return;
@@ -1447,6 +1615,7 @@ export class SessionManager {
           return event;
         },
         params,
+        { message: next },
       ).catch(() => {
         // In the log already.
       });
@@ -1528,6 +1697,9 @@ export class SessionManager {
     if (session?.promptLock.held) {
       session.cancelled = true;
     }
+    if (session) {
+      session.optionRefused = false; // The queue waits for a person now, whatever it waited for.
+    }
     if (ours && this.store.writing.queueLength(id) > 0) {
       this.holdQueue(id, run);
     }
@@ -1536,46 +1708,105 @@ export class SessionManager {
     } finally {
       await session?.backend?.cancel();
       // The turn may already have set itself idle while the backend acknowledged the cancel.
-      // Still notify observers of the completed cancel without writing over a successor.
-      if (ours && !this.finishRun(id, run, "localCancel") && this.store.get(id)?.status === "idle") {
+      // Still notify observers of the completed cancel without writing over a successor. A close said all there is.
+      const over = session !== undefined && isOver(session);
+      if (ours && !over && !this.finishRun(id, run, "localCancel") && this.store.get(id)?.status === "idle") {
         this.changed({ sessionId: id, kind: "status" });
       }
     }
   }
 
   /**
-   * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, and
-   * a phone's message is refused from the moment the close begins, while the vendor still exits. `by` is who closed
-   * it, for the questions that settles: the person at the computer when absent, nobody when null.
+   * Closes a session for good: backend down, closed event, status closed. What waits in its queue never runs, nor
+   * does a message whose vendor still starts: that start is aborted, and waited for as long as closeOnceStarted does. A
+   * phone's message is refused from the moment the close begins, while the vendor still exits. `by` is who closed
+   * it, for the questions that settles: the person at the computer when absent, nobody when null. A close of a session
+   * that is being closed already is that one, and ends with it.
    */
-  async close(id: SessionId, by?: Answerer | null): Promise<void> {
+  close(id: SessionId, by?: Answerer | null): Promise<void> {
+    const running = this.closing.get(id);
+    if (running) {
+      return running;
+    }
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    this.closing.set(id, promise);
+    this.closeNow(id, by)
+      .finally(() => this.closing.delete(id))
+      .then(resolve, reject);
+    return promise;
+  }
+
+  private async closeNow(id: SessionId, by?: Answerer | null): Promise<void> {
     const session = this.live.get(id);
     if (session) {
       clearTimeout(session.idleTimer);
     }
-    this.closing.add(id);
     try {
-      try {
-        this.policy.cancel(id, by);
-      } finally {
-        if (session?.backend) {
-          await this.closeLiveBackend(session.backend);
-        }
-      }
-      this.live.delete(id);
-      if (this.store.writing.withdrawAll(id) > 0) {
-        this.changed({ sessionId: id, kind: "queue" });
-      }
-      this.appendAndPublish(id, "closed", null);
-      this.setStatus(id, "closed");
+      this.policy.cancel(id, by);
     } finally {
-      this.closing.delete(id);
+      if (session) {
+        await this.closeVendorOf(session);
+      }
+    }
+    if (session) {
+      // Nothing of it goes on from here. What it still had is ended in this one step, and what comes later finds it over.
+      this.policy.cancel(id, null); // What the vendor asked on its way out.
+      session.switching?.undo?.();
+      session.checksAllowed = [];
+      if (session.promptLock.inTurn) {
+        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled" });
+      }
+      session.over.abort(new SessionWriteError("session_closed", CLOSED_MEANWHILE));
+    }
+    this.live.delete(id);
+    if (this.store.writing.withdrawAll(id) > 0) {
+      this.changed({ sessionId: id, kind: "queue" });
+    }
+    this.appendAndPublish(id, "closed", null);
+    this.setStatus(id, "closed");
+  }
+
+  /** Ends the vendor process of a session that is being closed, wherever it is: starting, running or on its way out. */
+  private async closeVendorOf(session: LiveSession): Promise<void> {
+    session.cancelled = true; // A turn whose vendor has only just started does not send its message (runTurn).
+    const start = session.backendStarting;
+    const abort = start && this.starting.get(start);
+    if (start && abort) {
+      abort.abort(new Error(CLOSED_MEANWHILE));
+      await this.closeOnceStarted(start, `the close of session ${session.id}`);
+    } else if (session.backend) {
+      await this.closeLiveBackend(session.backend);
+    }
+    await session.ending;
+    if (session.promptLock.inTurn) {
+      await Bun.sleep(0); // A turn that waited for the vendor says how it ended first: "closed" is the last word.
     }
   }
 
   /** Whether a session is being closed: it takes no message any more, though its vendor may still ask while it exits. */
   isClosing(id: SessionId): boolean {
     return this.closing.has(id);
+  }
+
+  /** Whether a session was closed, or its close has begun, since `session` became its live one. A shutdown closes none. */
+  private closedSince(session: LiveSession): boolean {
+    return this.closing.has(session.id) || isOver(session);
+  }
+
+  /** For what waited and now goes on: throws session_closed when the session was closed since, opened again or not. */
+  private mustBeOpen(session: LiveSession): void {
+    if (this.closedSince(session)) {
+      throw new SessionWriteError("session_closed", CLOSED_MEANWHILE);
+    }
+  }
+
+  /**
+   * mustBeOpen for work beside a session that waits in between, as the review playbook does. It is about the session as
+   * it is open now.
+   */
+  stillOpen(id: SessionId): () => void {
+    const session = this.ensureLive(id);
+    return () => this.mustBeOpen(session);
   }
 
   /** Whether the session's row is no longer this monadd's to write: it is closed, or another live one's claim. */
@@ -1656,15 +1887,19 @@ export class SessionManager {
     }
     session.backend = undefined;
     session.backendStarting = undefined;
+    void this.endBackend(session, backend);
+  }
+
+  /** Stops a backend that is out of its session. Until it has, the session starts no other one, nor is it closed. */
+  private async endBackend(session: LiveSession, backend: SessionBackend): Promise<void> {
     const ending = backend.close().catch(() => {});
     session.ending = ending;
     this.dropping.add(ending);
-    void ending.then(() => {
-      this.dropping.delete(ending);
-      if (session.ending === ending) {
-        session.ending = undefined;
-      }
-    });
+    await ending;
+    this.dropping.delete(ending);
+    if (session.ending === ending) {
+      session.ending = undefined;
+    }
   }
 
   /**
@@ -1695,19 +1930,15 @@ export class SessionManager {
   }
 
   /**
-   * Stops a session's live backend and forgets it, leaving the session open:
+   * Stops the live backend of `session`, which is still open, and forgets it, leaving the session open:
    * the next prompt starts a fresh backend through the factory. Held
    * permission requests are cancelled, by nobody, since the process that asked
    * is gone, and a session that waited for one between turns is idle again.
    * The close is kept in `dropping` until it ends, so a shutdown meanwhile
    * waits for it.
    */
-  private async dropBackend(id: SessionId): Promise<void> {
-    const session = this.live.get(id);
-    if (!session) {
-      return;
-    }
-    const backend = session.backend;
+  private async dropBackend(session: LiveSession): Promise<void> {
+    const { id, backend } = session;
     session.backend = undefined;
     session.backendStarting = undefined;
     try {
@@ -1718,10 +1949,7 @@ export class SessionManager {
       }
     } finally {
       if (backend) {
-        const closing = backend.close().catch(() => {});
-        this.dropping.add(closing);
-        await closing;
-        this.dropping.delete(closing);
+        await this.endBackend(session, backend);
       }
     }
   }
@@ -1750,15 +1978,15 @@ export class SessionManager {
    * reports a disallowed mode after every set_mode keeps monad sending
    * set_mode and appending events for as long as it runs.
    */
-  private async restoreVendorMode(id: SessionId, reportedModeId: string): Promise<void> {
-    const session = this.live.get(id);
+  private async restoreVendorMode(session: LiveSession, reportedModeId: string): Promise<void> {
+    const { id } = session;
     const backend =
-      session?.backend ?? (await session?.backendStarting?.catch(() => undefined));
+      session.backend ?? (await session.backendStarting?.catch(() => undefined));
     // Only the session's live backend is answered. One stopped, replaced or
     // being closed while monad waited for it to start, or while the set_mode
     // below ran, gets no set_mode, event or stop from here: explaining that
     // stop is up to whatever made it.
-    if (!session || !backend?.setSessionMode || !this.isLive(id, backend)) {
+    if (!backend?.setSessionMode || !this.isLive(id, backend)) {
       return;
     }
     let record: SessionRecord | undefined;
@@ -1769,7 +1997,7 @@ export class SessionManager {
       // so the vendor does not keep running in the one it switched to. The
       // store's error goes to the daemon log (onVendorModeChange).
       if (this.isLive(id, backend)) {
-        await this.dropBackend(id);
+        await this.dropBackend(session);
       }
       throw error;
     }
@@ -1797,7 +2025,7 @@ export class SessionManager {
         });
       } finally {
         if (this.isLive(id, backend)) {
-          await this.dropBackend(id);
+          await this.dropBackend(session);
         }
       }
       return;
@@ -1823,7 +2051,7 @@ export class SessionManager {
           reportedModeId,
         });
       } finally {
-        await this.dropBackend(id);
+        await this.dropBackend(session);
       }
       return;
     }
@@ -1841,7 +2069,7 @@ export class SessionManager {
       // what monad did to it; nothing claims the set_mode failed, and the
       // store's error goes to the daemon log (onVendorModeChange).
       if (this.isLive(id, backend)) {
-        await this.dropBackend(id);
+        await this.dropBackend(session);
       }
       throw error;
     }
@@ -1850,7 +2078,7 @@ export class SessionManager {
     // so the log keeps the order things happened in, and under the same
     // bound; a backend a mode switch has replaced meanwhile is not this one.
     if (stillReported !== undefined && this.isLive(id, backend)) {
-      await this.restoreVendorMode(id, stillReported);
+      await this.restoreVendorMode(session, stillReported);
     }
   }
 
@@ -1881,7 +2109,7 @@ export class SessionManager {
     }
     const stops = await Promise.allSettled([
       ...[...backends].map((backend) => this.closeLiveBackend(backend)),
-      ...starts.map(([start]) => this.closeOnceStarted(start)),
+      ...starts.map(([start]) => this.closeOnceStarted(start, "shutdown")),
       ...this.dropping,
     ]);
     const failed = stops.find((stop) => stop.status === "rejected");
@@ -1892,14 +2120,14 @@ export class SessionManager {
   }
 
   /**
-   * Shutdown's stop for a backend still starting, whose start it has
-   * aborted: waits for the factory and closes the backend it hands back. A
-   * start that fails has nothing left to close. The wait is bounded
-   * (shutdownStartWaitMs); past it, shutdown goes on without the start and
-   * says so in the daemon log, and a backend handed back later is closed
+   * How shutdown, or a session's close, stops a backend still starting, whose
+   * start it has aborted: waits for the factory and closes the backend it
+   * hands back. A start that fails has nothing left to close. The wait is
+   * bounded (shutdownStartWaitMs); past it, `stop` goes on without the start
+   * and says so in the daemon log, and a backend handed back later is closed
    * then.
    */
-  private async closeOnceStarted(start: Promise<SessionBackend>): Promise<void> {
+  private async closeOnceStarted(start: Promise<SessionBackend>, stop: string): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expired = new Promise<"expired">((resolve) => {
       timer = setTimeout(() => resolve("expired"), this.shutdownStartWaitMs);
@@ -1908,7 +2136,7 @@ export class SessionManager {
     clearTimeout(timer);
     if (started === "expired") {
       console.error(
-        `monadd: a vendor process was still starting ${this.shutdownStartWaitMs} ms into shutdown; shutting down without waiting for it`,
+        `monadd: a vendor process was still starting ${this.shutdownStartWaitMs} ms into ${stop}, which goes on without waiting for it`,
       );
       start.then((late) => this.closeLiveBackend(late)).catch(() => {});
       return;
@@ -1936,9 +2164,11 @@ export class SessionManager {
    *    own repo) reads the worktree's package.json, which is yours.
    *
    * Written exactly once. A session already carrying a list keeps it, so a
-   * second `--mode fix` cannot refresh it against an edited worktree.
+   * second `--mode fix` cannot refresh it against an edited worktree. So a git
+   * that does not answer in time freezes no empty list: it throws.
    */
-  private async freezeExecAllowlist(id: SessionId): Promise<void> {
+  private async freezeExecAllowlist(session: LiveSession): Promise<void> {
+    const { id } = session;
     const record = this.mustGet(id);
     if (record.execAllowlist !== undefined) {
       return;
@@ -1948,9 +2178,13 @@ export class SessionManager {
     if (record.trust !== "trusted") {
       allowlist = [];
     } else if (baseSha !== undefined && baseSha.length > 0) {
-      allowlist = execAllowlistFromManifest(
-        await readFileAtRef(record.cwd, baseSha, "package.json"),
-      );
+      const limit = AbortSignal.timeout(this.gitWaitMs);
+      const read = unlessAborted(() => readFileAtRef(record.cwd, baseSha, "package.json"), AbortSignal.any([session.over.signal, limit]));
+      const manifest = await read.catch((error: unknown) => {
+        throw limit.aborted ? new Error(`git did not answer within ${this.gitWaitMs / 1000} seconds, so nothing was changed. Try again`) : error;
+      });
+      this.mustBeOpen(session);
+      allowlist = execAllowlistFromManifest(manifest);
     } else {
       allowlist = fixExecAllowlist(record.cwd);
     }
@@ -2081,14 +2315,21 @@ export class SessionManager {
     let session = this.live.get(id);
     if (!session) {
       this.mustGet(id);
-      session = { id, subscribers: new Set(), promptLock: new PromptLock(), lastTurnAt: Date.now() };
+      session = { id, over: new AbortController(), subscribers: new Set(), promptLock: new PromptLock(), lastTurnAt: Date.now(), checksAllowed: [] };
       this.live.set(id, session);
     }
     return session;
   }
 
-  private async ensureBackend(id: SessionId): Promise<SessionBackend> {
-    const session = this.ensureLive(id);
+  /**
+   * `runsOn` is what the turn that needs the backend runs on, which can have changed on the record since. Throws when
+   * the session is closed meanwhile. A prompt of the computer opens a closed session again, but with another LiveSession.
+   */
+  private async ensureBackend(session: LiveSession, runsOn?: RunOptions): Promise<SessionBackend> {
+    const { id } = session;
+    if (session.backend?.ended) {
+      await this.dropBackend(session); // It died between two prompts. A new one restores the vendor's session.
+    }
     if (session.backend) {
       return session.backend;
     }
@@ -2103,53 +2344,87 @@ export class SessionManager {
       if (this.shuttingDown) {
         throw new Error(SHUTTING_DOWN);
       }
-      const record = this.mustGet(id);
+      this.mustBeOpen(session);
+      const record = { ...this.mustGet(id), ...runsOn };
+      /** What a vendor of a session that was closed says is about nothing any more. */
+      const whileOpen = <Said extends unknown[]>(hear: (...said: Said) => void) => (...said: Said): void => {
+        if (!isOver(session)) {
+          hear(...said);
+        }
+      };
       const hooks: BackendHooks = {
-        onUpdate: (params) => {
+        onUpdate: whileOpen((params) => {
           this.appendAndPublish(id, "update", withoutRefusedCommands(record.backend, params));
-        },
+        }),
         requestPermission: (params, signal) => {
-          const live = this.live.get(id);
+          if (isOver(session)) {
+            return Promise.resolve({ outcome: { outcome: "cancelled" } });
+          }
           // Its key goes in here, over whatever the agent put there, so the log and every client have the same one.
           const keyed = { ...params, _meta: { ...params._meta, [QUESTION_KEY_META_KEY]: randomUUID() } };
-          const answer = this.policy.request(id, keyed, live?.lastActive, signal);
+          const answer = this.policy.request(id, keyed, session.lastActive, signal, session.over.signal);
           // The count of open questions moved, and moves again when this one is settled.
           this.changed({ sessionId: id, kind: "questions" });
           const settled = () => this.changed({ sessionId: id, kind: "questions" });
           answer.then(settled, settled);
           return answer;
         },
-        setAgentSessionId: (agentSessionId) => {
+        setAgentSessionId: whileOpen((agentSessionId) => {
           this.store.setAgentSessionId(id, agentSessionId);
-        },
-        onError: (payload) => {
+        }),
+        onError: whileOpen((payload) => {
           this.appendAndPublish(id, "error", payload);
-        },
-        onVendorModeChange: (reportedModeId) => {
+        }),
+        onVendorModeChange: whileOpen((reportedModeId) => {
           // Not awaited by the backend's update handler. Every vendor
           // failure is handled inside; what can still throw is the store
           // itself (closed at shutdown), which goes to the daemon log.
-          this.restoreVendorMode(id, reportedModeId).catch((error) => {
+          this.restoreVendorMode(session, reportedModeId).catch((error) => {
             console.error(
               `monadd: answering the vendor's switch to "${reportedModeId}" for session ${id} failed: ${errorMessage(error)}`,
             );
           });
-        },
+        }),
         replayLog: () => this.store.replayKinds(id, ["prompt", "update"]),
-        noteOffer: (offer) => {
+        noteOffer: whileOpen((offer) => {
           try {
-            // A vendor names the efforts of its current model only: those of the others are kept from before.
-            const before = this.store.writing.catalog(record.backend) as BackendOffer | undefined;
-            const known = new Map((Array.isArray(before?.models) ? before.models : []).map((model) => [model.id, model.efforts]));
+            const { writing } = this.store;
+            // The folder's own settings can leave models out, or add some, so what this session can change to is its own.
+            writing.setCatalog(id, offer);
+            // A vendor names the efforts of its current model only, none too: those of the others are kept from before.
+            const before = writing.catalog(record.backend) as BackendOffer | undefined;
+            const known = Array.isArray(before?.models) ? before.models : [];
             const models = offer.models.map((model) => {
-              const efforts = model.efforts ?? known.get(model.id);
+              const efforts = model.efforts ?? known.find((each) => each.id === model.id)?.efforts;
               return efforts === undefined ? model : { ...model, efforts };
             });
-            this.store.writing.setCatalog(record.backend, { models });
+            // The list for starts is for every folder. A chat's has no settings, so what is not offered there is gone.
+            // Any other session takes no model off the list, and leaves its order.
+            const kind = writing.origin(id)?.kind;
+            const chat = kind === "chat";
+            if (!chat && record.trust !== "trusted") {
+              // The settings of a stranger's folder can call a model anything, and teach nothing. A phone's own copy of a
+              // registered folder has the person's, but an agent works there: only efforts are learned. Not that there
+              // are none, which would refuse each effort for that model everywhere: another one can run under its name.
+              if (kind !== "copy") {
+                return;
+              }
+              const taught = known.map((each) => {
+                const efforts = each.efforts ?? models.find((model) => model.id === each.id)?.efforts;
+                return efforts === undefined || efforts.length === 0 ? each : { ...each, efforts };
+              });
+              if (taught.length > 0) {
+                writing.setCatalog(record.backend, { models: taught });
+              }
+              return;
+            }
+            const added = models.filter((model) => !known.some((each) => each.id === model.id));
+            const kept = known.map((each) => models.find((model) => model.id === each.id) ?? each);
+            writing.setCatalog(record.backend, { models: chat ? models : [...kept, ...added] });
           } catch {
             // Only the phone's list of models misses it.
           }
-        },
+        }),
       };
       const abort = new AbortController();
       const start = Promise.resolve(this.createBackend(record, hooks, abort.signal));
@@ -2161,11 +2436,14 @@ export class SessionManager {
       session.backend = await start;
     } catch (error) {
       session.backendStarting = undefined;
-      throw error;
+      throw this.closedSince(session) ? new SessionWriteError("session_closed", CLOSED_MEANWHILE) : error;
     } finally {
       // In the same step that put the backend in the session, so shutdown
-      // never finds it in neither place.
+      // and close never find it in neither place.
       this.starting.delete(start);
+    }
+    if (this.closedSince(session)) {
+      throw new SessionWriteError("session_closed", CLOSED_MEANWHILE); // The close ends what was started (closeVendorOf).
     }
     session.lastTurnAt = Date.now();
     if (!session.promptLock.held) {
@@ -2181,6 +2459,15 @@ export class SessionManager {
     }
     return record;
   }
+}
+
+/** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */
+function isOver({ over }: LiveSession): boolean {
+  return over.signal.aborted;
+}
+
+function runOptions({ backend, model, effort }: SessionRecord): RunOptions {
+  return { backend, model, effort };
 }
 
 /** The prompt of a phone's message: one text block, and its id and device in _meta (decision record 0014). */

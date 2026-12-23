@@ -6,6 +6,7 @@ import { resolvePhysicalPath } from "@aaroncx/engine";
 import type { NativeProvider } from "@aaroncx/protocol";
 import { z } from "zod";
 import { envValue, nodeSearchPath, WINDOWS_CHILD_ENV_NAMES } from "../../claude.ts";
+import { killGroup, signalTree } from "../../process-tree.ts";
 import { capOutput, type Secrets } from "../output.ts";
 import { mayHold } from "./fs.ts";
 import type { NativeTool } from "./index.ts";
@@ -90,26 +91,6 @@ export function privateDir(dir: string, lstat: typeof lstatSync = lstatSync): st
   return dir;
 }
 
-type Signal = "SIGTERM" | "SIGKILL";
-
-function killGroup(pid: number, signal: Signal): void {
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    // Nothing is left of the group (ESRCH), or only zombies are (EPERM on macOS).
-  }
-}
-
-/** Signals the group a shell leads. win32 has no groups: there its process tree is killed, while it lives. */
-function signalShell(child: Shell, signal: Signal): void {
-  if (!WINDOWS) {
-    killGroup(child.pid, signal);
-  } else if (child.exitCode === null) {
-    const taskkill = win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
-    spawnSync(taskkill, ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  }
-}
-
 /** The shells of one session's live calls, each leading its own process group. */
 export class ProcessTable {
   /** With the time each was started. */
@@ -133,7 +114,7 @@ export class ProcessTable {
     this.keepRecord ||= background;
     this.save();
     void child.exited.then(() => {
-      signalShell(child, "SIGKILL");
+      signalTree(child, "SIGKILL");
       this.foreground.delete(child);
       this.background.delete(child);
       this.save();
@@ -142,8 +123,8 @@ export class ProcessTable {
 
   /** SIGTERM to a tracked shell's group, then SIGKILL after 2 s. Resolves when the shell has exited. */
   async stop(child: Shell): Promise<void> {
-    const escalate = setTimeout(() => signalShell(child, "SIGKILL"), KILL_AFTER_MS);
-    signalShell(child, "SIGTERM");
+    const escalate = setTimeout(() => signalTree(child, "SIGKILL"), KILL_AFTER_MS);
+    signalTree(child, "SIGTERM");
     await child.exited;
     clearTimeout(escalate);
   }
@@ -156,7 +137,7 @@ export class ProcessTable {
   /** For a process that is about to exit and cannot wait. */
   killSync(options: { background: boolean }): void {
     for (const child of this.tracked(options.background)) {
-      signalShell(child, "SIGKILL");
+      signalTree(child, "SIGKILL");
     }
   }
 

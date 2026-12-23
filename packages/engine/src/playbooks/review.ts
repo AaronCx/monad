@@ -380,6 +380,7 @@ export async function runReviewPlaybook(
   let install: WorktreeReadyPayload;
   let promptText: string;
   let client: PlaybookClient;
+  let mustBeOpen: () => void;
   let maxFindings: number;
   try {
     // Decision record 0009. A trusted review reads the worktree, as M2 did.
@@ -434,6 +435,8 @@ export async function runReviewPlaybook(
     });
     client = new PlaybookClient(input.onEvent);
     manager.attach(sessionId, client);
+    // Somebody can close the session while its checks run, and open it again: then this review is over.
+    mustBeOpen = manager.stillOpen(sessionId);
     manager.appendEvent(sessionId, "worktree_ready", install);
 
     const files = await diffBetween(baseSha, headSha, worktree);
@@ -454,6 +457,7 @@ export async function runReviewPlaybook(
     ) {
       noteUninstalledToolchain(results);
     }
+    mustBeOpen();
     // configSource is on the event, not inside CheckRunResults, so the
     // transcript says which rules judged this PR and where they came from.
     manager.appendEvent(sessionId, "checks", {
@@ -517,6 +521,7 @@ export async function runReviewPlaybook(
   };
   let askAgain = false;
   try {
+    mustBeOpen();
     await manager.activate(sessionId);
     await manager.prompt(
       sessionId,
@@ -543,6 +548,7 @@ export async function runReviewPlaybook(
       // it is a real prompt event in the log. Every update of the cancelled
       // turn reached the client before its prompt resolved.
       reportTextStart = client.agentText.length;
+      mustBeOpen();
       await manager.prompt(
         sessionId,
         { sessionId, prompt: [{ type: "text", text: PLAN_REJECTED_FOLLOW_UP_PROMPT }] },

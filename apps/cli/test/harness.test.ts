@@ -1,0 +1,102 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { HarnessEntry } from "@aaroncx/protocol";
+import { bootDaemon, type TestDaemon } from "../../daemon/test/helpers.ts";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { claudeLoginCommand } from "../src/client.ts";
+import { harnessText } from "../src/harness.ts";
+
+/** `monad harness` (decision record 0016): what it prints, and the command against a real monadd with the fake vendor. */
+
+setDefaultTimeout(60_000);
+
+const CLI_MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+const FAKE_AGENT = fileURLToPath(new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url));
+
+const claude: HarnessEntry = { id: "claude-acp", name: "Claude", state: "ready", harness: { id: "claude-code", name: "Claude Code" }, version: "2.1.341" };
+const local = (model: string): HarnessEntry => ({
+  id: `native:openai-compatible/${model}`,
+  name: model,
+  state: "unreachable",
+  harness: { id: "monad", name: "monad" },
+  hint: "The model server on the computer does not answer. Start it there.",
+  detail: "nothing listens at http://127.0.0.1:8080/v1, the base URL in providers.json",
+});
+
+test("a line for each entry, and each reason once", () => {
+  expect(harnessText([claude, local("qwen"), local("llama")])).toBe(
+    [
+      "HARNESS      BACKEND                         STATE        VERSION",
+      "Claude Code  claude-acp                      ready        2.1.341",
+      "monad        native:openai-compatible/qwen   unreachable",
+      "monad        native:openai-compatible/llama  unreachable",
+      "",
+      "monad: nothing listens at http://127.0.0.1:8080/v1, the base URL in providers.json",
+      "",
+    ].join("\n"),
+  );
+  expect(harnessText([claude])).toBe("HARNESS      BACKEND     STATE  VERSION\nClaude Code  claude-acp  ready  2.1.341\n");
+});
+
+test("what to do about each state", () => {
+  const reason = (entry: Partial<HarnessEntry>) => harnessText([{ ...claude, ...entry }]).split("\n").slice(3).join("\n");
+  expect(reason({ state: "not_signed_in" })).toBe(
+    `Claude Code is not signed in. Run this in your terminal:\n  ${claudeLoginCommand()}\n`,
+  );
+  expect(reason({ state: "unknown" })).toBe("Claude Code did not say whether it is signed in. A session can still be started.\n");
+  expect(reason({ state: "not_installed", hint: "for a phone", detail: "Provision it with: bun add it" })).toBe("Claude Code: Provision it with: bun add it\n");
+  expect(reason({ state: "not_installed", hint: "No model is set up." })).toBe("Claude Code: No model is set up.\n");
+  // A model's name is somebody else's text.
+  expect(harnessText([local("a\u001b[2Jb")])).toContain("native:openai-compatible/a\\u{1b}[2Jb");
+});
+
+let root: string;
+let daemon: TestDaemon;
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "monad-cli-harness-"));
+  const home = join(root, "home");
+  mkdirSync(home, { mode: 0o700 });
+  // A base URL is missing for the first, and the second is spelled wrong.
+  writeFileSync(join(home, "providers.json"), JSON.stringify({ models: { "openai-compatible/qwen": {}, "opanai/gpt-x": {} } }), { mode: 0o600 });
+  daemon = await bootDaemon(home, { MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --auth-status=authenticated` });
+});
+afterAll(async () => {
+  daemon.proc.kill("SIGKILL");
+  await daemon.proc.exited;
+  await removeDir(root);
+});
+
+async function monad(...args: string[]) {
+  const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
+    // A slow machine must not make the CLI start a monadd of its own, which would be on the user's port.
+    env: { ...process.env, MONAD_HOME: daemon.home, MONAD_DAEMON_BIN: `${process.execPath} --version` },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  return { code: await proc.exited, stdout, stderr };
+}
+
+test("the command itself", async () => {
+  const file = join(daemon.home, "providers.json");
+  expect(await monad("harness")).toEqual({
+    code: 0,
+    stdout: [
+      "HARNESS      BACKEND                   STATE          VERSION",
+      "Claude Code  claude-acp                ready",
+      "monad        native:openai-compatible  not installed",
+      "monad        native                    not installed",
+      "",
+      `monad: openai-compatible/qwen cannot run: native:openai-compatible needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file}`,
+      `monad: 1 of the names under "models" in ${file} cannot be used. A name is "<provider>/<model>", without an address, and the providers are openai-compatible, anthropic, openai`,
+      "",
+    ].join("\n"),
+    stderr: "",
+  });
+  expect(await monad("harness", "codex")).toEqual({ code: 1, stdout: "", stderr: "monad: monad harness takes no arguments\n" });
+  expect((await monad("harness", "--help")).stdout).toStartWith("Usage: monad harness\n");
+});

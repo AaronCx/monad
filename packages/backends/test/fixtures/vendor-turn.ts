@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ContentBlock, RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import { git } from "../../../engine/test/fixtures/hostile-repo.ts";
-import { AcpClientBackend, refusingRules, resolveClaudeAgentBin, vendorSessionMeta, type VendorSessionTraits } from "../../src/index.ts";
+import { AcpClientBackend, HARNESSES, refusingRules, resolveClaudeAgentBin, vendorSessionMeta, type VendorSessionTraits } from "../../src/index.ts";
 import { fakeModelApi, type ToolCall, VENDOR, vendorEnv } from "./real-vendor.ts";
 import { removeDir } from "./remove-dir.ts";
 
@@ -145,6 +145,7 @@ export async function vendorTurn(
   let commands: string[] = [];
   let sessionId = turn.load;
   const backend = await AcpClientBackend.start({
+    harness: HARNESSES["claude-acp"],
     command: [process.execPath, resolveClaudeAgentBin()],
     cwd: place.cwd,
     monadSessionId: "vendor-turn",

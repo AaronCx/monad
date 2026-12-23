@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
+import { ListHarnessesResponseSchema, MachineResponseSchema, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { TestPhone } from "./fixtures/proof-phone.ts";
+import { bootDaemon, control, type TestDaemon, waitFor } from "./helpers.ts";
+
+/**
+ * The list of harnesses of a real monadd (decision record 0016): src/main.ts under bun with a MONAD_HOME of its own, the
+ * fake ACP agent as its vendor, and a model server that is not there.
+ */
+
+setDefaultTimeout(60_000);
+
+const FAKE_AGENT = fileURLToPath(new URL("../../../packages/backends/test/fixtures/fake-agent.ts", import.meta.url));
+
+let root: string;
+let home: string;
+let daemon: TestDaemon | undefined;
+
+beforeEach(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-harnesses-")));
+  home = join(root, "home");
+});
+afterEach(async () => {
+  if (daemon && daemon.proc.exitCode === null) {
+    daemon.proc.kill("SIGKILL");
+    await daemon.proc.exited;
+  }
+  for (const { pid } of asked()) {
+    if (alive(pid)) {
+      process.kill(pid, "SIGKILL");
+    }
+  }
+  await removeDir(root);
+});
+
+const vendorLog = () => join(root, "vendor.jsonl");
+/** What the vendor's processes were asked, in order. */
+function asked(): Array<{ pid: number; method: string; cwd?: string }> {
+  return existsSync(vendorLog())
+    ? readFileSync(vendorLog(), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+    : [];
+}
+function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+async function boot(...vendor: string[]): Promise<TestDaemon> {
+  const env = { MONAD_APP_TEST: "1", MONAD_BACKEND_CMD: [process.execPath, ...vendor].join(" ") };
+  daemon = await bootDaemon(home, env, ["--app-port", "0"]);
+  return daemon;
+}
+
+async function pairedPhone({ port, token }: TestDaemon): Promise<TestPhone> {
+  const post = (path: string, body?: unknown) =>
+    fetch(`http://127.0.0.1:${port}/v1/app/${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  // The first pairing makes app.json with the machine id; what `monad device expose` would do adds the address.
+  expect((await post("pairing")).status).toBe(409);
+  const config = readAppConfig(join(home, "app.json"));
+  writeAppConfig({ machineId: config?.machineId as string, address: "https://monad-test.example.ts.net:7443" }, join(home, "app.json"));
+  const opened = (await (await post("pairing")).json()) as OpenPairingResponse;
+  const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name: "Phone", login: "phone-owner@example.com" });
+  expect((await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
+  await phone.collect();
+  expect((await post(`pairing/${opened.id}/confirm`, { digits: phone.digits() })).status).toBe(200);
+  expect((await phone.collect()).json?.status).toBe("paired");
+  return phone;
+}
+
+test("a phone learns what is wrong, and only the computer learns where", async () => {
+  const running = await boot(FAKE_AGENT, `--log=${vendorLog()}`, "--auth-status=unauthenticated");
+  const gone = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  const baseURL = `http://127.0.0.1:${gone.port}/v1`;
+  gone.stop(true);
+  writeFileSync(
+    join(home, "providers.json"),
+    JSON.stringify({ providers: { "openai-compatible": { baseURL } }, models: { "openai-compatible/qwen": {} } }),
+    { mode: 0o600 },
+  );
+  const phone = await pairedPhone(running);
+  // Before any phone asked for the list.
+  await waitFor(() => asked().some(({ method }) => method === "auth/status"), "the look that begins with the app listener");
+  let text = "";
+  const machine = async () => {
+    const { json } = await phone.machine();
+    text = JSON.stringify(json);
+    return MachineResponseSchema.parse(json);
+  };
+  await waitFor(async () => (await machine()).backends?.every(({ state }) => state !== "unknown") ?? false, "both looks");
+  expect((await machine()).capabilities).toContain("harness-v1");
+  expect((await machine()).backends).toEqual([
+    {
+      id: "claude-acp",
+      name: "Claude",
+      state: "not_signed_in",
+      harness: { id: "claude-code", name: "Claude Code" },
+      hint: "Claude Code is not signed in. On the computer run: monad harness",
+    },
+    {
+      id: "native:openai-compatible/qwen",
+      name: "qwen",
+      state: "unreachable",
+      harness: { id: "monad", name: "monad" },
+      hint: "The model server on the computer does not answer. Start it there.",
+      models: [{ id: "qwen", name: "qwen" }],
+    },
+  ]);
+  // It was asked in monad's own folder, and for no session.
+  expect(new Set(asked().map(({ method }) => method))).toEqual(new Set(["start", "auth/status"]));
+  expect(asked()[0]?.cwd).toBe(home);
+  const looks = asked().length;
+
+  const here = ListHarnessesResponseSchema.parse(await control(running, "/v1/harness"));
+  expect(here.backends.map(({ detail: _, ...entry }) => entry)).toEqual((await machine()).backends as typeof here.backends);
+  expect(here.backends[1]?.detail).toBe(`nothing listens at ${baseURL}, the base URL in providers.json`);
+  expect(asked().length).toBeGreaterThan(looks);
+  const { status } = await phone.send("GET", "/v1/harness");
+  expect(status).toBe(404);
+
+  // Without a restart, and as something that cannot be started.
+  writeFileSync(join(home, "providers.json"), "{", { mode: 0o600 });
+  expect((await machine()).backends?.[1]).toMatchObject({ id: "native", state: "not_installed" });
+  const start = { backend: "native", mode: "interactive", ownCopy: false, prompt: { id: "p1", text: "hi" } };
+  const refused = await phone.send("POST", "/app/v1/sessions", { body: start, nonce: await phone.challenge() });
+  expect([refused.status, refused.json.error.code]).toEqual([400, "backend_unavailable"]);
+
+  await control(running, "/v1/shutdown", "POST");
+  expect(await running.proc.exited).toBe(0);
+  const log = (await new Response(running.proc.stdout).text()) + (await new Response(running.proc.stderr).text());
+  expect(log).toContain("the app listener serves on");
+  // The vendor named its account in the answer, in a notification and on stderr.
+  for (const said of [text, JSON.stringify(here), log]) {
+    expect(said).not.toContain("account.example");
+  }
+  expect(log).not.toContain(baseURL);
+  for (const secret of [baseURL, "127.0.0.1", root, JSON.stringify(root).slice(1, -1), "detail"]) {
+    expect(text).not.toContain(secret);
+  }
+});
+
+test("monadd ends while a vendor does not answer, and leaves no program behind", async () => {
+  // It says nothing, and goes on when monadd is gone and its stdin is closed. So does a program that it started.
+  const hangs = join(root, "hangs.ts");
+  writeFileSync(
+    hangs,
+    `const pids = [process.pid];
+if (process.argv[2] !== "child") {
+  pids.push(Bun.spawn([process.execPath, import.meta.path, "child"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).pid);
+  const lines = pids.map((pid) => JSON.stringify({ pid, method: "start" }) + "\\n");
+  require("node:fs").appendFileSync(${JSON.stringify(vendorLog())}, lines.join(""));
+}
+setInterval(() => {}, 60_000);
+`,
+  );
+  const running = await boot(hangs);
+  // Who asked is gone too: monadd waits for no answer to it, only for the program.
+  const asking = new AbortController();
+  const answer = fetch(`http://127.0.0.1:${running.port}/v1/harness`, {
+    headers: { authorization: `Bearer ${running.token}` },
+    signal: asking.signal,
+  }).catch(() => undefined);
+  await waitFor(() => asked().length > 0, "its start");
+  asking.abort();
+  await answer;
+  await control(running, "/v1/shutdown", "POST");
+  expect(await running.proc.exited).toBe(0);
+  expect(asked()).toHaveLength(2);
+  // Killed, and gone once the system has taken it away.
+  await waitFor(() => asked().every(({ pid }) => !alive(pid)), "the end of both");
+});

@@ -41,6 +41,9 @@ export interface SessionRun {
   proof: string | null;
 }
 
+/** What a session's turns run on: what a person chose, or the vendor's own where the model or effort is absent. */
+export type RunOptions = Pick<SessionRecord, "backend" | "model" | "effort">;
+
 export type RunEnd = "recovery" | "abandonedCancel" | "localCancel";
 
 // Recheck the exact claim even when the old and new runners have the same pid.
@@ -1312,6 +1315,13 @@ export class SessionStore {
     if (result.changes === 0) {
       throw new Error(`setMode: unknown session ${id}`);
     }
+  }
+
+  /** What a session runs on from its next prompt. Called alongside the event that says so, which moves updated_at. */
+  setOptions(id: SessionId, { backend, model, effort }: RunOptions): void {
+    this.db
+      .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id")
+      .run({ id, backend, model: model ?? null, effort: effort ?? null });
   }
 
   /**

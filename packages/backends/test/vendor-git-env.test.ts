@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
@@ -13,6 +13,8 @@ import {
   RUNS_CONFIG_HOOKS,
 } from "../../engine/test/fixtures/hostile-repo.ts";
 import { createClaudeBackend, defaultChildEnv, vendorGitEnv } from "../src/index.ts";
+import { createNativeBackend } from "../src/native/index.ts";
+import { BACKEND, scriptedModel } from "./native/scripted.ts";
 
 /**
  * The git the vendor runs on its own (decision record 0009). Claude Code
@@ -201,6 +203,11 @@ describe("on git older than 2.38", () => {
   });
 });
 
+test("a start that was given up already asks git nothing", async () => {
+  const closed = vendorGitEnv("untrusted", repo.main, process.env, AbortSignal.abort(new Error("closed")));
+  expect(await closed.catch((error: Error) => error.message)).toBe("closed");
+});
+
 // The vendor runs the git its own PATH finds first, and monad picks that PATH:
 // on Linux /usr/bin/git, an old distribution's, whatever git monadd's PATH has.
 describe("an old git first on the vendor's PATH alone", () => {
@@ -268,4 +275,47 @@ describe("an old git first on the vendor's PATH alone", () => {
       }
     }
   });
+
+  // It has no time limit of its own: a dead network drive on the PATH can hold it.
+  test.each(["Claude Code", "monad's own loop"])("and one that hangs does not hold the close of a session of %s, and nothing starts after it", async (whose) => {
+    setGitVersion(undefined);
+    const [log, hold] = [join(repo.root, "held-git-calls.jsonl"), join(repo.root, "go")];
+    const env = {
+      ...process.env,
+      HOME: repo.root,
+      USERPROFILE: repo.root,
+      MONAD_HOME: join(repo.root, "monad-home"),
+      [PATH_KEY]: `${bin}${delimiter}${process.env[PATH_KEY] ?? ""}`,
+      FAKE_GIT_LOG: log,
+      FAKE_GIT_REAL: Bun.which("git") ?? "git",
+      FAKE_GIT_VERSION: "2.45.0",
+      FAKE_GIT_HOLD: hold,
+    };
+    const claude = whose === "Claude Code";
+    const createBackend = claude
+      ? createClaudeBackend({ command: [process.execPath, AGENT], env })
+      : createNativeBackend({ scratchRoot: join(repo.root, "scratch"), shellEnv: "inherit", backgroundOnClose: "kill", idBaseUrl: "loopback-or-configured", env, model: scriptedModel([]) });
+    const manager = new SessionManager({ store, createBackend });
+    const said = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { id } = manager.createRecord({ cwd: repo.main, trust: "untrusted", ...(claude ? {} : { backend: BACKEND }) });
+      const created = manager.activate(id).catch((error: unknown) => error);
+      for (let waited = 0; !existsSync(log) && waited < 20_000; waited += 20) {
+        await Bun.sleep(20);
+      }
+      await manager.close(id);
+      // It did not give up on the start: the start had ended.
+      expect(said.mock.calls).toEqual([]);
+      expect(await created).toMatchObject({ code: "session_closed" });
+      writeFileSync(hold, "");
+      // The answer is every session's, and this start has not spoiled it.
+      expect(await vendorGitEnv("untrusted", repo.main, env)).toHaveProperty("GIT_CONFIG_COUNT");
+      expect([existsSync(join(repo.main, "fake-agent-git.json")), manager.activeBackends()]).toEqual([false, []]);
+    } finally {
+      said.mockRestore();
+      writeFileSync(hold, "");
+      await manager.shutdown();
+      setGitVersion(undefined);
+    }
+  }, 60_000);
 });

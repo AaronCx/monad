@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
-import { type BackendHooks, SessionManager, SessionOptionError, SessionStore } from "@aaroncx/engine";
+import { type BackendHooks, type SessionBackend, SessionManager, SessionOptionError, SessionStore } from "@aaroncx/engine";
 import { createBackendFactory, createClaudeBackend } from "../src/index.ts";
 
 /**
  * The model and effort a session keeps (decision record 0014, milestone 3b): set through the vendor's own config
  * options at every start and every restore, before any prompt; a value the vendor does not offer stops the start
  * with SessionOptionError and is never replaced by another; what the vendor offers is noted for the phone's list.
- * A native session's model is its id's, and it has no effort.
+ * Another choice for a session that is there reaches the vendor before the next prompt, and a prompt whose model the
+ * vendor refuses never does. A native session's model is its id's, and it has no effort.
  */
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
@@ -52,13 +53,19 @@ function logged(file: string): Logged[] {
 
 function setup(dir: string, store: SessionStore, ...flags: string[]) {
   const log = join(dir, "vendor.jsonl");
+  const start = createClaudeBackend({ command: [process.execPath, FIXTURE, `--log=${log}`, ...flags] });
+  const backends: SessionBackend[] = [];
   const manager = new SessionManager({
     store,
     idleEndMs: 0,
-    createBackend: createClaudeBackend({ command: [process.execPath, FIXTURE, `--log=${log}`, ...flags] }),
+    createBackend: async (...args) => {
+      const backend = await start(...args);
+      backends.push(backend);
+      return backend;
+    },
   });
   cleanups.push(() => manager.shutdown());
-  return { manager, log };
+  return { manager, log, backends };
 }
 
 function fileStore(dir: string): SessionStore {
@@ -137,6 +144,147 @@ describe("Claude's model and effort", () => {
     ]);
     expect(store.get(record.id)).toMatchObject({ model: "opus", effort: "high" });
   });
+
+  test("another choice reaches the vendor before the next prompt, and an effort left out is its own again", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager, log } = setup(dir, store);
+    const { id } = await manager.create({ cwd: dir, model: "opus", effort: "high" });
+    const choose = (model: string, effort?: string) => manager.setOptions(id, { backend: "claude-acp", model, effort });
+    await manager.prompt(id, say(id, "one"));
+    choose("haiku");
+    await manager.prompt(id, say(id, "two"));
+    choose("sonnet", "low");
+    await manager.prompt(id, say(id, "three"));
+    // The vendor takes an effort along to the next model that has it, also when the session does not.
+    choose("opus");
+    await manager.prompt(id, say(id, "four"));
+    await manager.prompt(id, say(id, "five"));
+    const calls = logged(log).filter((call) => ["session/prompt", "session/set_config_option"].includes(call.method));
+    expect(calls.map(({ configId, value, model, effort }) => (configId ? `${configId}=${value}` : `runs ${model}, ${effort}`))).toEqual([
+      "model=opus",
+      "effort=high",
+      "runs opus, high",
+      "model=haiku",
+      "runs haiku, default",
+      "model=sonnet",
+      "effort=low",
+      "runs sonnet, low",
+      "model=opus",
+      "effort=default",
+      "runs opus, default",
+      "runs opus, default",
+    ]);
+    // The efforts of each model are known from when it ran.
+    expect(store.writing.catalog("claude-acp")).toMatchObject({
+      models: [
+        { id: "default", efforts: ["default", "low", "medium", "high"] },
+        { id: "opus", efforts: ["default", "low", "medium", "high"] },
+        { id: "sonnet", efforts: ["default", "low", "medium", "high"] },
+        { id: "haiku", efforts: ["default"] },
+      ],
+    });
+    expect(new Set(calls.map(({ pid }) => pid)).size).toBe(1);
+  }, 60_000);
+
+  test("a model that the vendor drops, as it runs or as it starts again, keeps the message until another is chosen", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const first = setup(dir, store);
+    const { id } = await first.manager.create({ cwd: dir, model: "opus" });
+    const listed = (key: string) => (store.writing.catalog(key) as { models: Array<{ id: string }> }).models.map((model) => model.id);
+    const models = () => listed(id);
+    const refused = async (manager: SessionManager, promptId: string) => {
+      const failed = Promise.withResolvers<unknown>();
+      const watch = manager.watch(id, store.newestSeq(id), ({ kind, payload }) => {
+        if (kind === "error") failed.resolve(payload);
+      });
+      manager.submit(id, { promptId, text: promptId });
+      const payload = await failed.promise;
+      watch.close();
+      expect(manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId }] });
+      return payload;
+    };
+    const goesOn = async (manager: SessionManager, model: string) => {
+      const ended = Promise.withResolvers<void>();
+      const watch = manager.watch(id, store.newestSeq(id), ({ kind }) => {
+        if (kind === "turn_ended") ended.resolve();
+      });
+      manager.setOptions(id, { backend: "claude-acp", model });
+      await ended.promise;
+      watch.close();
+    };
+
+    await first.manager.prompt(id, say(id, "fake-agent:drop-model=opus"));
+    expect(models()).toEqual(["default", "sonnet", "haiku"]);
+    expect(await refused(first.manager, "while-it-runs")).toEqual({
+      message:
+        'the vendor does not offer model "opus" (offered: default, sonnet, haiku). The message waits: choose another model, and it is sent.',
+      refused: "model",
+      promptId: "while-it-runs",
+      waits: "choice",
+    });
+    // Another folder may have it still, so the list for starts keeps it.
+    expect(listed("claude-acp")).toEqual(["default", "opus", "sonnet", "haiku"]);
+    await goesOn(first.manager, "sonnet");
+    await first.manager.shutdown();
+
+    const second = setup(dir, store, "--drop-model=sonnet");
+    await refused(second.manager, "as-it-starts");
+    expect(models()).toEqual(["default", "opus", "haiku"]);
+    await goesOn(second.manager, "opus");
+
+    const prompts = logged(first.log).filter((call) => call.method === "session/prompt") as Array<Logged & { text: string }>;
+    expect(prompts.map(({ text, model }) => [text, model])).toEqual([
+      ["fake-agent:drop-model=opus", "opus"],
+      ["while-it-runs", "sonnet"],
+      ["as-it-starts", "opus"],
+    ]);
+  }, 60_000);
+
+  test("a vendor whose process died is started again for the next message, and no model is blamed for it", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager, log, backends } = setup(dir, store);
+    const { id } = await manager.create({ cwd: dir, model: "opus" });
+    const prompts = () => logged(log).filter((call) => call.method === "session/prompt") as Array<Logged & { text: string }>;
+    const dies = async () => {
+      process.kill(prompts().at(-1)?.pid as number, "SIGKILL");
+      while (!backends.at(-1)?.ended) {
+        await Bun.sleep(5);
+      }
+    };
+    await manager.prompt(id, say(id, "one"));
+    await dies();
+    manager.setOptions(id, { backend: "claude-acp", model: "sonnet" });
+    await manager.prompt(id, say(id, "two"));
+    await dies();
+    await manager.prompt(id, say(id, "three"));
+    expect(prompts().map(({ text, model }) => [text, model])).toEqual([
+      ["one", "opus"],
+      ["two", "sonnet"],
+      ["three", "sonnet"],
+    ]);
+    expect(new Set(prompts().map(({ pid }) => pid)).size).toBe(3);
+    // Each new process has the conversation of the last one.
+    expect(logged(log).filter((call) => call.method === "session/load")).toHaveLength(2);
+    expect(store.replay(id).filter(({ kind }) => kind === "error")).toEqual([]);
+  }, 60_000);
+
+  test("a vendor that dies as it is asked for a model is not said to have refused it", async () => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager } = setup(dir, store, "--exit-at-config=haiku");
+    const { id } = await manager.create({ cwd: dir, model: "opus" });
+    manager.setOptions(id, { backend: "claude-acp", model: "haiku" });
+    const failed = Promise.withResolvers<unknown>();
+    manager.watch(id, store.newestSeq(id), ({ kind, payload }) => {
+      if (kind === "error") failed.resolve(payload);
+    });
+    manager.submit(id, { promptId: "p1", text: "one" });
+    expect(await failed.promise).toEqual({ message: "ACP connection closed" });
+    expect(manager.queue(id)).toEqual({ held: false, prompts: [] });
+  }, 60_000);
 
   test("a cancel while they are set again keeps the message from the vendor", async () => {
     const dir = tempDir();
