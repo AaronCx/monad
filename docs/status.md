@@ -31,7 +31,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). A request that came too early never counts later, and what the phone's side settled is in record 0014 (PR #80). Both: see below. No real phone has been paired yet |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
-| Any model in a chat | `app/any-model`, `app/any-model-switch` | built on the computer's side and not merged: what the loop sends (steps 1 to 3 of the plan), providers with names (4), the agreement and the switch (5). See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
+| Any model in a chat | `app/any-model`, `app/any-model-switch`, `app/find-models` | built on the computer's side and not merged: what the loop sends (steps 1 to 3 of the plan), providers with names (4), the agreement and the switch (5), Ollama through its own interface (8). See below. Finding model servers by itself, commands for `providers.json` and the app's side are not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
@@ -104,8 +104,9 @@ what the loop sends good for each of them. With them alone a session cannot chan
   is taken.
 - After a restart or a change of the model, a text far denser than usual can be refused as too long before the chat is
   shortened enough, as a rule once. Before, it was refused every time.
-- A chat that is too long for its model for good is sent at every message, and refused. Ollama does not refuse it but leaves
-  out the oldest messages, and monad does not notice.
+- A chat that is too long for its model for good is sent at every message, and refused. At its OpenAI-compatible address
+  Ollama does not refuse it but leaves out the oldest messages, and monad does not notice. Under the name `ollama` it is
+  refused ("Ollama through its own interface", below).
 - How Groq, xAI, Google, Mistral and others say that a chat is too long is not known to monad. There, also behind OpenRouter
   without its code for it, the chat is not shortened.
 - An error names no host and no path by the form of its words. A computer's bare name in an unusual sentence can get
@@ -190,6 +191,59 @@ was said to stay on the computer; the pause after a 503 used an entry that was g
 - The session's own folder is in its log and in the calls of its tools, as ever. A Claude session that does not start because
   a file with the project's rules cannot be read still names that file there.
 - On Linux and on Windows it has run in the repository's CI (2026-12-23), and on no computer of a person there.
+
+## Any model in a chat: Ollama through its own interface
+
+Built 2026-12-23 on `app/find-models`, from `7280a908`. Step 8 of the plan. One line in `providers.json`, `"ollama/qwen3:8b": {}`,
+is enough for a chat on the Ollama of this computer, and nothing has to be set in Ollama. Decision record 0011 has what is
+sent and why ("Ollama"), 0017 the name and its address.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 470 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,418 pass, 17 skip, 0 fail (222 files) |
+| 57 mutations of the request, the look, the sizes, the address, its mark, the wait for a silent server, the mixed turn and the list, each taking one rule out | 57 caught |
+
+The proof of the step in the plan is in `packages/backends/test/native/ollama-turn.test.ts`: a fake Ollama answers a chat that is too
+long with the 400 of the real one, the turn ends with its sentence and nothing was cut, and a stop while the model is loaded
+ends the wait. Trying it by hand on a real Ollama is still to be done.
+
+### What landed
+
+- **`POST /api/chat`** (`packages/backends/src/native/ollama.ts`): the size of the text goes with every request, and with `truncate`
+  and `shift` false a chat that is too long is refused, where Ollama left out its oldest messages without a word before.
+- **The name `ollama`** leads to port 11434 on this computer without an address in the file. Its mark is fixed. When a file
+  that named an Ollama elsewhere is lost, no chat goes to the one here until a person agrees.
+- **The sizes.** 32,768 tokens or the `contextWindow` of the file, and never more than the model holds. The loop goes by nine
+  tenths of it, and a quarter is the longest answer.
+- **A look before each turn,** with nothing of the chat in it: an Ollama before 0.12.6, another program on the port, and a server
+  that is off or asleep end the turn with a sentence of their own, the last one after 5 seconds. The message stays in the chat.
+- **A computer that is asleep** ends the turn after 5 seconds for every other server without a key, too.
+- **A mixed turn** can name an `ollama/...` model.
+- **`Holds little text. Good for short tasks.`** stands beside a model whose size in the file is under 16,384 tokens.
+- An address without a path needs no slash at its end in `providers.json`: `http://my-pc:11434` made the whole file unusable.
+
+### What a user of monad will notice
+
+- A provider that somebody named `ollama` with an address of their own is asked through Ollama's own interface now. Its
+  `providerOptions` go into Ollama's `options`, so those of the other interface have no effect there, and `num_ctx` and
+  `num_predict` are refused. A chat on such an entry at port 11434 of this computer asks once more, because the mark is another one.
+- An entry of another name that leads to an Ollama works as before, and is cut as before.
+- A session on Ollama reports nine tenths of the size as the size of its context.
+
+### Limits that remain
+
+- **It has been run against a fake Ollama only.** The fake one does what a real 0.21.2 did when it was asked.
+- An Ollama behind a key is not asked for its version or for what the model holds.
+- Each model has to stand in the file, and the list says that an Ollama is there without looking at its version: the first
+  message then says that it is too old. Finding the models is the next step of the plan.
+- A model that Ollama passes on to another company is not told apart. The file has to name it, and the sentence that a person
+  agrees to names the server and not that company.
+- Where a network says at once that nobody is at an address, a server that is not named `ollama` gets its two further tries
+  first, about 6 seconds, because Bun has one code for that and for a refusal.
 
 ## The end of a program that Bun does not tell
 

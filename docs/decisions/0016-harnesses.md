@@ -64,6 +64,11 @@ the clear, a proxy in between. All of these are the provider's and not the model
 cannot run are one entry,** with the id `native:<provider>`, their number in the hint, and no `models`. No session can name
 that id.
 
+**A model that holds little text says so,** since 2026-12-23: with a `contextWindow` under 16,384 tokens in `providers.json` it has
+`"description": "Holds little text. Good for short tasks."` in its entry of `models`, the field that the models of Claude have
+for theirs. It can be chosen like any other. Where the file has no size there are no such words, because the list asks no
+server what its models hold.
+
 **What is typed in the place of a name can be anything,** a key, an address or a path. So the phone gets no word of it that
 it cannot use:
 

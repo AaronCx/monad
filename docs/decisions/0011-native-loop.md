@@ -37,8 +37,8 @@ run it without a daemon and without a human?
 It is:
 
 - a loop for API-key providers and self-hosted servers: `openai-compatible` (llama.cpp
-  `llama-server`, Ollama, LM Studio, vLLM), `anthropic` and `openai` (which interface: "The paid
-  providers", below);
+  `llama-server`, LM Studio, vLLM), since 2026-12-23 `ollama` through its own interface ("Ollama", below), `anthropic` and
+  `openai` (which interface: "The paid providers", below);
 - four tools of its own (`shell`, `read_file`, `edit_file`, `write_file`) plus the three
   `monad-checks` tools in sessions monadd serves;
 - a short system prompt, `packages/backends/src/native/prompt.md`, compiled into the binary;
@@ -64,8 +64,8 @@ It is not:
 `claude-acp`, or `native:<provider>/<model>[@<base url>]` (RULE packages/protocol/src/backend.ts,
 parseBackendId):
 
-- `<provider>` is `openai-compatible`, `anthropic`, `openai`, since 2026-12-22 `openrouter`, or any other short name that
-  `providers.json` gives an address (record 0017).
+- `<provider>` is `openai-compatible`, `anthropic`, `openai`, since 2026-12-22 `openrouter`, since 2026-12-23 `ollama`, or any
+  other short name that `providers.json` gives an address (record 0017).
 - `<model>` is everything after the first `/` up to the first `@` followed by `http://` or
   `https://`. It may hold `/`, `:` and `@`; it is 1 to 200 characters with no white space and no
   control character. A model name that contains `@http://` cannot be written.
@@ -93,8 +93,9 @@ that is no longer in the file. Where the owner put another `baseURL` in `provide
 address gets the whole conversation with the next one, with the key that the file has for it. An entry that was taken out
 gets no new message and no second try of the last one, and a key that was put right helps the chat that was refused for
 it. `anthropic`, `openai` and `openrouter` need no entry: with a key in the environment they lead to the company without
-one. That is no reason to stop a chat that is there, but one that was on a server of the owner's under such a name goes to
-the company only when a person agrees (record 0017, "The company itself"). Until 2026-12-23 a session kept the old address
+one, and `ollama` leads to the one on this computer. That is no reason to stop a chat that is there, but one that was on a
+server of the owner's under such a name goes to the company, or to the Ollama here, only when a person agrees (record 0017,
+"The company itself"). Until 2026-12-23 a session kept the old address
 and key until its model changed or monadd started again. While the file cannot be read nothing is sent, because nobody
 knows then what it still allows; a phone's message waits (record 0014). Nothing else refuses a new address and nothing
 warns: the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
@@ -150,8 +151,9 @@ error, not a default), and quotes no value in an error. Its shape:
 ```
 
 Defaults: a context window of 200,000 tokens for `anthropic`, 128,000 for `openai` and `openrouter`, 32,768 for
-`openai-compatible` and any other name; `maxOutputTokens` the smaller of 8,192 and half the window. `contextWindow`
-must match the server's context size (`llama-server -c`, Ollama `num_ctx`). An `openai-compatible`
+`ollama`, `openai-compatible` and any other name; `maxOutputTokens` the smaller of 8,192 and half the window, and for
+`ollama` a quarter. `contextWindow` must match the server's context size (`llama-server -c`), but for `ollama`, which is
+asked for that size. An `openai-compatible`
 server gets `providerOptions` in its request body as they are. What monad writes into a request itself
 is refused there when the file is read, for every provider: `model`, `messages`, `input`, `prompt`,
 `system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`, `stream` and
@@ -233,6 +235,68 @@ the same, so check a privacy setting there. monadd says so in its log when it st
 with such an option is not offered, and a gateway that needs options of its own belongs under
 `openai-compatible` or a name of its own. A `providers.json` that monad refuses is in that log too, since a
 phone's list of models only goes empty.
+
+### Ollama
+
+Since 2026-12-23 the name `ollama` is asked through Ollama's own `POST /api/chat` (`packages/backends/src/native/ollama.ts`). One
+line is enough, and nobody has to set anything in Ollama:
+
+```json
+{ "models": { "ollama/qwen3:8b": {} } }
+```
+
+**Why not the OpenAI-compatible address.** Ollama loads a model with the size of text that a request asks for. Its
+OpenAI-compatible address takes no such number, so a chat there has what the server was started with, which can be 4,096
+tokens, and a longer one loses its oldest messages without a word (both seen on Ollama 0.21.2). The owner would have to set
+a variable of Ollama's first. An entry of another name that leads to an Ollama is asked at that address as before.
+
+**The address** is `http://127.0.0.1:11434/`, unless the file has another one under `ollama`; that may end in the `/v1` of the other
+interface. In the file an address without a path needs no slash at its end, whatever the provider (`http://my-pc:11434`).
+`MONAD_OLLAMA_PORT` names another port on this computer. It is for tests, which must not ask the Ollama of whoever runs them,
+and it can name no other host.
+
+**What goes with every request:**
+
+- `options.num_ctx`, the size of the text: `contextWindow` of the model, or 32,768, and never more than the model holds. Ollama
+  would lower a larger number without a word.
+- `truncate: false` and `shift: false`. A chat that is too long is refused with 400, where Ollama would leave out messages, and
+  an answer that gets too long ends, where it would drop the beginning of the chat to go on. The refusal has the sentence of
+  any chat that no longer fits.
+- `options.num_predict`, the longest answer: a quarter of the size, so that whole files fit beside it into a small one. The
+  person's own `maxOutputTokens` counts up to half of the size.
+- The model's `providerOptions`, in `options`, but for `think` and `keep_alive`, which Ollama wants beside them. `num_ctx` and
+  `num_predict` are refused there when the file is read, for this name alone: `contextWindow` and `maxOutputTokens` say it.
+
+The loop goes by nine tenths of the size, because its count of tokens is an estimate and a refusal costs a turn. That is
+also the size that a session reports to its clients. Calls of tools have their arguments as an object, their results have
+the name and the id of the call, and calls that a model made at once stand one by one as for any server of the owner's. What
+a model thought is shown and does not go back.
+
+**The look before a turn,** where the entry has no key (a word such as `ollama` is none). Each of the two questions has 5
+seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is followed, and a stop ends them.
+
+1. `GET /api/version`. Nobody answers: the sentence for a server that is off. No answer of Ollama's: `ollama does not answer
+   like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another
+   model.` Before 0.12.6: `ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose
+   another model.` An older one does not know `truncate` for a chat, and would cut without a word. In all three the
+   message stays in the chat, no other provider is asked, and monad changes no model by itself.
+2. `POST /api/show` with the model's name, for what the model holds. When that brings nothing, the turn goes on with the size of
+   the file: the chat itself then says what is wrong, such as a model that is not there.
+
+An Ollama behind a key is not looked at, because the gateway before it may let the chat alone through. There nobody checks
+the version, and the size is that of the file.
+
+**A mixed turn** (record 0015) on an `ollama/...` model is asked the same way, with the look first. Its failures read like those
+of any endpoint: `the endpoint could not be reached`, `the endpoint is too old for monad: ...`.
+
+**No turn is refused only because the model is small.** The loop's own check ends one that does not fit. A model whose
+`contextWindow` is under 16,384 tokens has `Holds little text. Good for short tasks.` in the list (record 0016).
+
+Tests: `packages/backends/test/native/ollama.test.ts` (each request and answer, the name, the address, the sizes),
+`ollama-turn.test.ts` (whole turns: the look, a chat that is too long, a stop while the model is loaded, old, strange, silent and
+absent servers, a proxy), and on a real monadd `apps/daemon/test/app-providers-monadd.test.ts` and `apps/cli/test/exec.test.ts`. The
+fake server (`packages/backends/test/fixtures/fake-ollama.ts`) does with a size and with a chat that is too long what an Ollama
+0.21.2 did when it was asked.
 
 ## What it shares with a vendor session
 
@@ -531,6 +595,12 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   The design had 120 s between chunks; Ollama sends nothing while a model writes a tool call, which
   at a local model's speed ends any long `write_file`. A stalled server is noticed after 10 minutes;
   a cancel still works at once. Bun's own 300 s fetch limit is off.
+- A server that is off: one on another computer without a key gets a connection test before each turn, which sends nothing.
+  A computer that is asleep neither takes a connection nor refuses one, and a request would wait for that as long as for a
+  slow model. After 5 seconds the turn ends with the sentence for no answer. One that refuses the connection is asked as
+  before, with the two further tries, and so is one whose network says at once that nobody is there: Bun gives both the
+  same code. A server on this computer needs no such test, one with a key gets none, and none is made where a proxy gets
+  the request, because the way past it can be shut. `ollama` has a look of its own ("Ollama"). Test: `silent-server.test.ts`.
 - Steps: 100 per turn by default (`loop.maxSteps`, `--max-steps`). The calls of the last step still
   run.
 - Wall clock in monadd: 60 minutes of model and tool time per turn (`loop.wallClockMs`). It stops
@@ -573,10 +643,10 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   end nothing. What the log's count shortened is whole again at the next message, once the model has counted, and so is
   what its own count shortened where the turn would have ended for it. That costs the server one prompt-cache miss.
   Anything else that its own count shortened stays so.
-- So a chat that really is too long is sent at every message, and the server's refusal says so. Ollama does not refuse it
-  but leaves out the oldest messages until the rest fits (`chatPrompt` in
+- So a chat that really is too long is sent at every message, and the server's refusal says so. At its OpenAI-compatible
+  address Ollama does not refuse it but leaves out the oldest messages until the rest fits (`chatPrompt` in
   [its source](https://github.com/ollama/ollama/blob/main/server/prompt.go)), and the model answers without them. monad
-  does not notice that and says nothing.
+  does not notice that and says nothing. Under the name `ollama` it is refused ("Ollama").
 - When a server refuses a request as too long and the turn fails with that, nobody knows how far it was over. A character
   is then taken for at least two budgets divided by the characters of that request: the next message finds half of the
   chat at the most, if that much can go, and it stays so. With one budget a chat in dense text was refused up to five
@@ -584,9 +654,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   `contextWindow` says: the chat then goes on after one refusal each time that it is full. A text far denser than 0.25
   can still take a second turn. After a whole call the turn goes on as it always did and nothing is learned, so that a
   one-shot run sends the same bytes.
-- Errors: a provider's message is scrubbed and cut to 500 characters. Five failures have a sentence of monad's
-  instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the
-  providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make
+- Errors: a provider's message is scrubbed and cut to 500 characters. Seven failures have a sentence of monad's
+  instead (`providerErrorText`): an Ollama that is too old and a program that is none ("Ollama"), no answer, no money or a
+  spending limit (402, and the codes and words that the providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make
   (403), and a chat that is longer than the model takes. A phone reads them, so none has the provider's words, which
   can quote a part of the key. Where the words about length name the room for the answer too, the sentence does as well:
   vLLM refuses even "hi" when `maxOutputTokens` is its whole window. A code counts only in the field for one, and words
@@ -666,8 +736,11 @@ calibration request, and the checks tools in `monad exec`.
 - How Groq, xAI, Google, Mistral and others say that a chat is too long has not been looked up. Where they say it in words
   of their own, also behind OpenRouter without its code for it, the chat is not shortened and is refused at every message.
   monadd's log then has OpenRouter's "Provider returned error" and not what `raw` says.
-- No request has gone to a real Anthropic or OpenAI endpoint, or to Ollama; the 600 s silence limit
-  rests on reading Ollama's source. A real provider can have a rule that its pages do not name.
+- No request has gone to a real Anthropic or OpenAI endpoint; the 600 s silence limit rests on reading Ollama's source. A
+  real provider can have a rule that its pages do not name. A trial of `POST /api/chat` ran on a real Ollama 0.21.2 before it
+  was built: what is here has been run against the fake one only.
+- A model that Ollama lists but another company runs (its cloud models) gets a chat like any other that the file names: monad
+  does not look for that yet.
 
 ## Revisit when
 
