@@ -5,16 +5,6 @@ import Observation
 /// What a new session will be.
 @Observable @MainActor
 public final class NewSessionModel {
-    public struct ModelItem: Identifiable, Equatable, Sendable {
-        public var backend: String
-        public var choice: ModelChoice?
-        public var name: String
-        /// A built-in provider can also send messages to a remote endpoint.
-        public var isNative: Bool { backend.hasPrefix("native:") }
-        public var isReady: Bool
-        public var id: String { "\(backend) \(choice?.id ?? "")" }
-    }
-
     public var text = ""
     private var selectedMachine: MachineModel?
     public var machine: MachineModel? {
@@ -75,14 +65,7 @@ public final class NewSessionModel {
         return !projects.contains { $0.id == project.id }
     }
 
-    public var models: [ModelItem] {
-        (machine?.info?.backends ?? []).flatMap { backend in
-            let isReady = [.ready, .unknown].contains(backend.state)
-            let choices = backend.models ?? []
-            if choices.isEmpty { return [ModelItem(backend: backend.id, choice: nil, name: backend.name, isReady: isReady)] }
-            return choices.map { ModelItem(backend: backend.id, choice: $0, name: $0.name, isReady: isReady) }
-        }
-    }
+    public var models: [ModelItem] { ModelItem.all(in: machine?.info) }
 
     /// The chosen one as the computer has it now. While the sheet is open it can learn the models of a backend that named none, or what else
     /// one of them offers, as from the first session. `model` stays as it was chosen, or the same start would be another request.

@@ -1,9 +1,25 @@
 import MonadKit
 
-/// What the phone says of the model and the effort of a session. All of it is here, so that a test can read it.
+/// What the app says of harnesses, models and efforts. All of it is here, so that a test can read it.
 public enum ModelWords {
-    /// The vendor's own effort.
-    public static let ownEffort = "Default"
+    public static let harness = "Harness"
+    public static let model = "Model"
+    public static let effort = "Effort"
+    /// The vendor's own, for which none is sent at a start.
+    public static let defaultEffort = "Default"
+
+    public static func asking(_ machine: String) -> String { "Asking \(machine)" }
+    /// Nobody looked yet, or a look gave no clear answer.
+    public static func unchecked(_ machine: String) -> String { "\(machine) cannot say whether this works. You can start all the same." }
+    static let ownModel = "Its own model. Others are listed once it ran here."
+    /// The others are listed by now.
+    static let ownModelOfSeveral = "Its own model."
+    public static func notAvailable(_ machine: String) -> String { "Not available on \(machine)." }
+    public static func noneWorks(_ machine: String) -> String { "Nothing on \(machine) can start a session now." }
+
+    static func gone(_ model: String, _ machine: String) -> String { "\(model) is not offered on \(machine) now. Choose another one." }
+    static func off(_ model: String, _ machine: String) -> String { "\(model) cannot start on \(machine) now. Choose another one." }
+    static func effortGone(_ model: String) -> String { "\(model) does not have this effort now. Choose another one or \(defaultEffort)." }
 
     // MARK: A change, in the conversation
 
@@ -21,7 +37,7 @@ public enum ModelWords {
     private static func effort(of change: OptionsChanged) -> String {
         // monad's own loop has none.
         if change.backend.hasPrefix("native:") { return "" }
-        guard let effort = change.effort, effort != "default" else { return ", effort \(ownEffort)" }
+        guard let effort = change.effort, effort != ModelItem.vendorsOwn else { return ", effort \(defaultEffort)" }
         return ", effort \(Exact.shown(effort).capitalized)"
     }
 
