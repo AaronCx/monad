@@ -144,7 +144,8 @@ or where nothing asks, that starts nothing: the phone needs a signed send to res
 When the model or the effort of a message was not accepted, the agent did not get that message. It
 waits on the computer again as the first one, and the queue is on hold. The conversation has a row
 that says so, and where you write it says what is needed: another choice, and where messages are
-signed a message after it. When the queue is still on hold after the choice, for example because the
+signed a message after it. **Choose** beside these words, and at the message itself, opens the models and
+efforts. When the queue is still on hold after the choice, for example because the
 computer started again, a message is needed there too. A computer with `details-v1` says itself what a
 queue on hold waits for. From an older one the phone goes by the refusal, and where it does not know what
 helps it says only that messages wait. A message from this phone is **Queued** again.

@@ -21,6 +21,8 @@ struct ChatScreen: View {
     /// Between the bar above and the keyboard.
     @State private var room: CGFloat = 0
     @State private var composerHeight: CGFloat = 0
+    /// Without the notice above it.
+    @State private var fieldHeight: CGFloat = 0
     @State private var linesHeight: CGFloat = 0
     @State private var noting: QuestionItem?
     /// Where "Send" was is "Stop" a moment later, and a second tap would stop what the first one began.
@@ -237,8 +239,8 @@ struct ChatScreen: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             } else if hasComposer {
                 VStack(spacing: Look.Gap.small) {
-                    if let notice = talk.heldNotice { held(notice) }
-                    composer
+                    if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
+                    composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             } else if talk.isWorking {
@@ -248,7 +250,8 @@ struct ChatScreen: View {
     }
 
     /// With very large letters, or on a phone that lies, the question needs the place. A no can have a note.
-    private var hasComposer: Bool { isReadOnly || talk.questions.isEmpty || isWriting || !type.isAccessibilitySize && height != .compact }
+    private var hasRoom: Bool { talk.questions.isEmpty || !type.isAccessibilitySize && height != .compact }
+    private var hasComposer: Bool { isReadOnly || isWriting || hasRoom }
 
     private var isReadOnly: Bool { talk.summary?.writable == false }
 
@@ -276,19 +279,53 @@ struct ChatScreen: View {
         }
     }
 
-    /// Before something is sent, because what waits can start with it. It opens the list of what that is.
+    /// Before something is sent, because what waits can start with it. It never takes the place of what one writes, and leaves some for the
+    /// conversation: with very large letters it scrolls.
     private func held(_ notice: String) -> some View {
-        Button { sheet = .waiting } label: {
-            HStack(spacing: Look.Gap.medium) {
-                Text(notice).font(.footnote).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up").font(.footnote.bold())
+        Capped(height: max(60, (room - linesHeight - fieldHeight) * 2 / 3)) {
+            ViewThatFits(in: .vertical) {
+                heldButtons(notice)
+                // "Choose" stays in sight while some lines have room above it.
+                heldButtons(notice, scrolls: true)
+                scrolling(heldButtons(notice))
             }
-            .foregroundStyle(Look.waitsText).padding(Look.Gap.medium)
-            .background(Look.waitsWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
+        }
+        .background(Look.waitsWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
+        .clipShape(.rect(cornerRadius: Look.corner, style: .continuous))
+    }
+
+    /// To the list of what waits, and to another model or effort when that has to come first.
+    private func heldButtons(_ notice: String, scrolls: Bool = false) -> some View {
+        let isLarge = type.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
+            let words = Button { sheet = .waiting } label: {
+                HStack(spacing: Look.Gap.medium) {
+                    Text(notice).font(.footnote).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up").font(.footnote.bold())
+                }
+                .foregroundStyle(Look.waitsText).padding(Look.Gap.medium).frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityHint("Shows the waiting messages").accessibilityIdentifier("chat.waiting")
+            if scrolls { scrolling(words).frame(idealHeight: 100) } else { words }
+            if talk.waitsFor != nil, talk.canChoose {
+                Button { sheet = .model } label: {
+                    Chip(text: "Choose").padding(isLarge ? .horizontal : .trailing, Look.Gap.medium).padding(.vertical, isLarge ? Look.Gap.small : 0).frame(minHeight: 44).contentShape(.rect)
+                }
+                .accessibilityHint("Shows the models and efforts").accessibilityIdentifier("chat.choose")
+            }
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Shows the waiting messages").accessibilityIdentifier("chat.waiting")
+    }
+
+    /// It fades before its lower edge, or a line that ends just there would look like the last one.
+    private func scrolling(_ content: some View) -> some View {
+        ScrollView { content.padding(.bottom, Look.fade - Look.Gap.medium) }
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [Look.waitsWash.opacity(0), Look.waitsWash], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Look.fade).allowsHitTesting(false)
+            }
     }
 
     private var composer: some View {
@@ -352,32 +389,41 @@ struct ChatScreen: View {
 
     /// A message that is not in the conversation yet.
     private func waiting(_ one: ConversationModel.Outgoing) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
+        return VStack(alignment: .trailing, spacing: 4) {
             PromptBubble(text: one.prompt.text).opacity(0.6)
-            HStack(spacing: Look.Gap.medium) {
+            layout {
                 switch one.state {
                 case .waiting(let isUnsure):
                     Text(isUnsure ? "Not sent again yet. Another message goes first. An earlier try may have arrived." : "Not sent yet. Another message goes first.")
-                        .foregroundStyle(Look.quiet).multilineTextAlignment(.trailing)
-                    Button("Take back") { Task { await talk.takeBack(one.id) } }
+                        .foregroundStyle(Look.quiet)
+                    small("Take back") { await talk.takeBack(one.id) }
                 case .sending: Text("Sending").foregroundStyle(Look.quiet)
                 case .sent: Text("Sent").foregroundStyle(Look.quiet)
                 case .queued:
-                    Text("Queued. See Waiting messages in Session. Sending can resume earlier work. Outside fix mode, taking a message back can too.").foregroundStyle(Look.quiet)
-                    Button("Take back") { Task { await talk.takeBack(one.id) } }
+                    let note = talk.note(for: one)
+                    Text(note ?? "Queued. See Waiting messages in Session. Sending can resume earlier work. Outside fix mode, taking a message back can too.")
+                        .foregroundStyle(Look.quiet)
+                    if note != nil, talk.canChoose { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
+                    small("Take back") { await talk.takeBack(one.id) }
                 case .withdrawn:
                     Text("Taken back. Restore when the message field is empty.").foregroundStyle(Look.quiet)
-                    Button("Restore") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty)
+                    small("Restore") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty)
                 case .failed(let why), .unsure(let why):
                     let isAsked = talk.withdrawing.contains(one.id)
-                    Text(why).foregroundStyle(Look.failed).multilineTextAlignment(.trailing)
-                    Button("Again") { Task { await talk.sendAgain(one.id) } }.disabled(!talk.canSend || isAsked)
-                    Button("Take back") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty || isAsked)
+                    Text(why).foregroundStyle(Look.failed)
+                    small("Again") { await talk.sendAgain(one.id) }.disabled(!talk.canSend || isAsked)
+                    small("Take back") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty || isAsked)
                 }
             }
-            .font(.caption).foregroundStyle(Look.act)
+            .font(.caption).foregroundStyle(Look.act).multilineTextAlignment(.trailing)
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, Look.Gap.large)
+    }
+
+    /// A word that can be tapped, with the room that a finger needs.
+    private func small(_ words: LocalizedStringKey, _ act: @escaping () async -> Void) -> some View {
+        Button { Task { await act() } } label: { Text(words).frame(minHeight: 44).contentShape(.rect) }
     }
 }
 
