@@ -53,6 +53,8 @@ public actor MachineStore {
     /// Counts changes, over all conversations and never back.
     public private(set) var changeCount = 0
 
+    /// 3 says whose the copy is. One of version 2 goes as a whole, also drafts and messages that were not sent: neither it nor the list of
+    /// computers of that time has any keys, so nobody can say that it is of the computer that is paired now.
     private static let version: Int64 = 3
 
     /// Without a file it lives in memory. `owner` is the computer whose sessions these are, by its keys. What another one left in the file
