@@ -336,6 +336,8 @@ struct DemoScreen: View {
                 case "changes": await demo.askAndChange(after: .seconds(8))
                 default: break
                 }
+                // The vendor does not have this model any more, and nobody knows it until a message goes out.
+                if UserDefaults.standard.bool(forKey: "refuses") { await demo.studio.set(refusedModels: ["opus"]) }
                 // A conversation with a past, for those who scroll.
                 if UserDefaults.standard.bool(forKey: "long") {
                     let talk = await demo.studio.tell("A long talk", project: "atlas", turns: (1...400).map { ("Question \($0)", [.say("Answer \($0).")]) })

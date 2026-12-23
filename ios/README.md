@@ -184,7 +184,8 @@ phone asks for the first one before the other message goes out.
 
 In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Waiting in fix mode**,
 **Older queue** or **Paused queue** for synthetic examples. The first queue empties when the
-demo enters the background.
+demo enters the background. With `-demo YES -refuses YES` the model of **Names for a sourdough starter** is not
+accepted any more, so a message there comes back and waits for another choice.
 
 ## Reading a permission card
 

@@ -259,6 +259,39 @@ final class DemoTests: XCTestCase {
         XCTAssert(view.showsMessage && view.viewport.contains(message.frame), "sent message is covered: \(view)")
     }
 
+    /// The agent does not get it. It is said where the message stands and where one writes, and the message is not lost.
+    func testAMessageThatWasNotAcceptedIsTakenBack() {
+        start(["-refuses", "YES"])
+        open("Names for a sourdough starter")
+        XCTAssert(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("Make it shorter")
+        app.buttons["Send"].tap()
+        let notice = app.buttons["chat.waiting"].firstMatch
+        XCTAssert(notice.waitForExistence(timeout: 15), "nothing says that it waits")
+        XCTAssertEqual(notice.label, "1 message waits here. The model was not accepted. Choose another one, then it can go out.")
+        XCTAssert(sees("The agent did not get a message: the model was not accepted."))
+        XCTAssert(sees("Queued. The model was not accepted."))
+        let message = app.scrollViews["conversation"].firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: Make it shorter"))
+        XCTAssertEqual(message.count, 1, "it stands there more than once")
+
+        let choose = app.buttons["chat.choose"].firstMatch
+        XCTAssert(choose.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        choose.tap()
+        let sheet = app.navigationBars["Model"].firstMatch
+        XCTAssert(sheet.waitForExistence(timeout: 10), "another model cannot be chosen")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(sheet.waitForNonExistence(timeout: 10))
+
+        let back = app.buttons["Take back"].firstMatch
+        XCTAssert(back.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        back.tap()
+        XCTAssert(composer.waitForValue("Make it shorter"), "the text is not in the field again")
+        XCTAssert(notice.waitForNonExistence(timeout: 10), "nothing waits any more")
+        XCTAssertEqual(message.count, 1)
+        XCTAssertEqual(message.firstMatch.value as? String, "The agent did not get this.")
+    }
+
     /// Into the sheet of a new session.
     private func write(_ text: String) {
         app.buttons["New session"].tap()
