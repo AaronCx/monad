@@ -1,5 +1,5 @@
-import { execFile } from "node:child_process";
 import { join } from "node:path";
+import { execFile } from "../exec-file";
 
 /** A git setting as [key, value]. */
 type GitSetting = readonly [key: string, value: string];
@@ -350,9 +350,6 @@ export interface GitOutput {
  * this package goes through here, whatever the session's trust: the checks read
  * a repository, which needs no hook of the user's. A caller with many commands
  * for one directory passes one `safeEnv` to all of them.
- *
- * node child_process (works under both node and bun): a published CLI may run
- * under node, where Bun.spawn does not exist.
  */
 async function execGit(
   args: string[],

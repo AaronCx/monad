@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
 import {
   CHECK_ORDER,
   describeDroppedConfigFields,
   detectDefaultBranch,
+  execFile,
   formatChecksMarkdown,
   getBranchDiff,
   getDefaultConfig,

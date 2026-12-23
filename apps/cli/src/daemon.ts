@@ -222,6 +222,7 @@ export async function startDaemon(port = DEFAULT_PORT): Promise<DaemonHandle> {
   proc.on("exit", (code) => {
     exited = code ?? -1;
   });
+  exited ??= proc.exitCode; // Bun sends no "exit" for one that was over before spawn returned (exec-file.ts).
 
   const deadline = Date.now() + START_TIMEOUT_MS;
   while (Date.now() < deadline) {

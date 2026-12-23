@@ -35,6 +35,19 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
+## The end of a program that Bun does not tell
+
+Found 2026-12-22 by a test that hung for 90 seconds: after some starts of monadd on a busy computer, the phone's list of
+projects never came, and no later one either until monadd was started again. Bun's `node:child_process` sends the end of
+a program before `execFile` has returned when the program is over by then, so nobody hears it, and a `timeout` waits for
+the same event. The first program that a process starts is the one at risk. With Bun 1.3.10 and 1.3.14, 17 of 2,124 fresh
+processes under load lost it, each of them where the end was known at once; with `Bun.spawn` none of 1,810 did.
+
+Every program that monad starts and waits for (git, the checks, `bun install`) now goes through one function on
+`Bun.spawn`, `packages/checks/src/exec-file.ts`, and a test refuses `node:child_process` anywhere else. Its answers were
+compared with those of node's own function in 18 cases. In 374 restarts of monadd under load, each asked for the
+projects at once, none hung; before, 15 of 30 series of at most 40 restarts did.
+
 ## Folders of an area: the computer's side
 
 Built 2026-12-22 on `app/folders`, after the two steps in the section below. `monad project add <folder> --area` names an

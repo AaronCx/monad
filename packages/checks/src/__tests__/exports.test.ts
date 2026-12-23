@@ -73,6 +73,8 @@ describe("Engine public exports", () => {
       "writeBaseline",
       "DEFAULT_BASELINE_PATH",
       "LEGACY_BASELINE_PATH",
+      // The engine and the CLI start git with it too.
+      "execFile",
       "parseAddedLines",
       "diffBetween",
       "getBranchDiff",

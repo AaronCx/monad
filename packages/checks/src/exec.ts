@@ -1,7 +1,7 @@
-import { execFile } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, readlinkSync, readSync, realpathSync } from "node:fs";
 import { basename, delimiter, dirname, join, parse } from "node:path";
 import type { TrustLevel } from "./config/loader";
+import { execFile } from "./exec-file";
 
 /** What one command did. */
 export interface RunResult {
