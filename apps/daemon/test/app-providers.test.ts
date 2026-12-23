@@ -62,14 +62,14 @@ async function setup() {
   mkdirSync(home);
   repo(folder);
   writeAppConfig({ machineId: crypto.randomUUID(), address: "https://machine.example.ts.net:7443", name: "Mac mini" }, join(home, "app.json"));
-  /** providers.json: a server "pc" at this address, two companies, and a third without a key. */
-  const configure = (pc: string | undefined) => {
+  /** providers.json: a server "pc" at this address, two companies, and a third without a key. It names these models. */
+  const configure = (pc: string | undefined, named = [PC, PC2, PAID, GATEWAY, "native:openai/gpt"]) => {
     const providers = {
       ...(pc === undefined ? {} : { pc: { baseURL: pc } }),
       anthropic: { apiKey: KEYS.anthropic },
       openrouter: { apiKey: KEYS.openrouter },
     };
-    const models = Object.fromEntries([PC, PC2, PAID, GATEWAY, "native:openai/gpt"].map((id) => [id.slice("native:".length), {}]));
+    const models = Object.fromEntries(named.map((id) => [id.slice("native:".length), {}]));
     writeFileSync(join(home, "providers.json"), JSON.stringify({ providers, models }), { mode: 0o600 });
   };
   configure("http://192.0.2.7:11434/v1");
@@ -415,6 +415,12 @@ test("a chat can go back to a model that it ran on, also where the settings neve
   const other = await s.session();
   expect(refusal(await put(phone, other, { backend: UNNAMED }))).toEqual([400, "model_unavailable"]);
   expect((await phone.send("GET", options(other))).json).not.toHaveProperty("own");
+
+  // One that the settings do not name any more is there for the chats that ran on it.
+  await put(phone, other, { backend: PC2 });
+  s.configure("http://192.0.2.7:11434/v1", [PC, PAID]);
+  const { models: offered, own: gone } = SessionOptionsSchema.parse((await phone.send("GET", options(other))).json);
+  expect([offered, gone?.map(({ id }) => id)]).toEqual([models("llama", "qwen"), [PC2]]);
 });
 
 test("a message that waits goes to the provider that holds as it is sent, and a running turn stays where it began", async () => {

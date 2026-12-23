@@ -59,11 +59,11 @@ afterEach(async () => {
 });
 
 const MODELS = { nemo: "native:pc/nemo", claude: "native:anthropic/claude-x", openai: "native:openai/gpt-x", openrouter: "native:openrouter/anthropic/claude-x" };
-/** providers.json with a server of the owner's, "pc", at this address, and the three companies. */
-function configure(pc: string | undefined, more: Record<string, object> = {}): void {
+/** providers.json with a server of the owner's, "pc", at this address, the three companies, and these models. */
+function configure(pc: string | undefined, more: Record<string, object> = {}, named = Object.values(MODELS)): void {
   const companies = Object.fromEntries(Object.entries(KEYS).map(([name, apiKey]) => [name, { apiKey }]));
   const providers = { ...(pc === undefined ? {} : { pc: { baseURL: `${pc}/v1` } }), ...companies, ...more };
-  const models = Object.fromEntries(Object.values(MODELS).map((id) => [id.slice("native:".length), {}]));
+  const models = Object.fromEntries(named.map((id) => [id.slice("native:".length), {}]));
   writeFileSync(join(home, "providers.json"), JSON.stringify({ providers, models }), { mode: 0o600 });
 }
 
@@ -166,8 +166,8 @@ const providerPath = (id: string) => `/app/v1/sessions/${id}/provider`;
 const refusal = ({ status, json }: { status: number; json: any }) => [status, json?.error?.code];
 const move = (phone: TestPhone, id: string, backend: string) => phone.send("PUT", `/app/v1/sessions/${id}/options`, { body: { backend } });
 /** What the sheet of the phone does: the sentence of the machine's list, and a person's signature over it. */
-async function agree(phone: TestPhone, id: string, backend: string) {
-  const { ask, mark } = await providerOf(phone, backend);
+async function agree(phone: TestPhone, id: string, backend: string, provider?: ModelProvider) {
+  const { ask, mark } = provider ?? (await providerOf(phone, backend));
   return await phone.send("POST", providerPath(id), { body: { backend, ask, mark }, nonce: await phone.challenge() });
 }
 const say = async (phone: TestPhone, id: string, promptId: string, text: string) =>
@@ -454,6 +454,28 @@ test("a name that leads to another server now: it gets nothing unasked, and afte
     expect([old.requests.length, moved.requests.length, servers.claude.requests.length]).toEqual([1, 1, 0]);
     expect(moved.requests[0]?.messages.flatMap(({ role, content }) => (role === "user" ? [content] : []))).toEqual(["one", "two"]);
     expect(changesIn(await eventsOf(phone, id)).map(({ backend, agreed }) => [backend, agreed !== undefined])).toEqual([[MODELS.claude, true], [MODELS.nemo, true]]);
+  } finally {
+    old.stop();
+    moved.stop();
+  }
+});
+
+test("a model that the settings do not name any more: the chat finds the way back to it, also to another address", async () => {
+  const [old, moved] = [startFakeOpenAI(), startFakeOpenAI()];
+  try {
+    const at = (baseURL: string, named?: string[]) => configure(undefined, { pc: { baseURL } }, named);
+    at(old.url);
+    const phone = await pairedPhone(await boot());
+    const id = await chat(phone, MODELS.nemo, "one");
+    expect((await agree(phone, id, MODELS.claude)).status).toBe(200);
+    at(moved.url, [MODELS.claude]);
+    expect(await providerOf(phone, MODELS.nemo)).toBeUndefined();
+    const { own } = SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+    expect(own?.map(({ id, state }) => [id, state])).toEqual([[MODELS.nemo, "unknown"]]);
+    expect(refusal(await move(phone, id, MODELS.nemo))).toEqual([409, "agreement_needed"]);
+    expect((await agree(phone, id, MODELS.nemo, own?.[0]?.provider)).status).toBe(200);
+    await turn(phone, id, "two", "two");
+    expect([old.requests.length, moved.requests.length, servers.claude.requests.length]).toEqual([1, 1, 0]);
   } finally {
     old.stop();
     moved.stop();

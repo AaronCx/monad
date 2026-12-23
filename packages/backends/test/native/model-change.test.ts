@@ -135,6 +135,10 @@ test("every message goes to the address, and with the key, that providers.json h
     expect(other.requests.map(({ model, authorization }) => [model, authorization])).toEqual([["qwen", `Bearer ${NEW_KEY}`], ["llama", `Bearer ${NEW_KEY}`]]);
     const got = other.requests[0]?.messages.flatMap(({ role, content }) => (role === "user" ? [content] : []));
     expect(got).toEqual(["one", "two"]);
+    // Back to what the file said at first.
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(fake.url)), { mode: 0o600 });
+    await run.prompt("four");
+    expect([fake.requests.length, other.requests.length, lastRequest().authorization]).toEqual([before + 1, 2, `Bearer ${OLD_KEY}`]);
   } finally {
     other.stop();
   }

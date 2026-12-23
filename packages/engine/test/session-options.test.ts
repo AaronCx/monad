@@ -62,6 +62,8 @@ function open(
     cancelling: undefined as Promise<void> | undefined,
     /** What it says as it starts, and when it is told what to run on, where it cannot. */
     refuses: undefined as Error | undefined,
+    /** Called once it has heard what to run on. */
+    heard: () => {},
     /** Each is a request that fails, and what its next try waits for. */
     failures: [] as Array<Promise<void>>,
     /** Whether the vendor that runs now has to be opened again. */
@@ -112,6 +114,7 @@ function open(
             throw vendor.refuses;
           }
           on = next;
+          vendor.heard();
         },
         prompt: async (params: PromptRequest, beforeSend) => {
           check(on?.model);
@@ -894,6 +897,22 @@ describe("another provider (decision record 0017)", () => {
         await idle(monad, id);
         expect(errorsOf(monad, id)).toEqual([]);
       }
+    });
+
+    test("goes round again where the address changes as the backend hears what to run on", async () => {
+      const path = newDb();
+      const { at, receiverOf } = world();
+      const monad = open(path, { receiverOf });
+      const { manager, seen, vendor } = monad;
+      const { id } = await manager.create({ cwd: "/tmp/repo", backend: PC });
+      vendor.heard = () => {
+        at.pc = "2"; // It read the address before.
+      };
+      send(monad, id, "phone");
+      await until(() => seen.turns.length === 1, "the turn");
+      expect([seen.told, JSON.parse(column(path, id) ?? "")]).toEqual([[PC, PC], { pc: "pc-2" }]);
+      seen.turns[0]?.end();
+      await idle(monad, id);
     });
 
     test.each(["the next provider cannot be used", "its own was taken out of the settings"] as const)("waits where %s, and stands in the chat once", async (what) => {
