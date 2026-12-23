@@ -656,7 +656,7 @@ describe("what does not start", () => {
       expect(failure).toContain("native:openai needs an API key: set OPENAI_API_KEY");
       const failed = manager.list().find(({ backend }) => backend === "native:openai/gpt-x");
       expect(errors(store.replay(failed?.id as string))).toEqual([
-        "monad cannot use openai as it is set up now. Choose another model, or run on the computer: monad harness",
+        "monad cannot use openai as it is set up now. On the computer run: monad harness",
       ]);
       expect(said.mock.calls.flat().join("\n")).toContain("native:openai needs an API key: set OPENAI_API_KEY");
     } finally {

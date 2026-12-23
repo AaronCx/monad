@@ -121,53 +121,63 @@ test("the key of any entry is one that nobody sees, whatever its name and whiche
   expect(fake.requests.slice(-3).map(({ authorization }) => authorization)).toEqual([null, null, null]);
 });
 
-test("an address that providers.json has only since then gets the whole conversation from the next change of the model on", async () => {
+test("every message goes to the address, and with the key, that providers.json has as it is sent", async () => {
   const run = await session([], real({ config: providers(fake.url) }));
   await run.prompt("one");
   const other = startFakeOpenAI();
   try {
-    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(other.url, NEW_KEY)), { mode: 0o600 });
-    // A session that runs goes on with the server that it has.
-    await run.prompt("two");
-    expect([texts().at(-1), other.requests.length]).toEqual(["user: two", 0]);
     const before = fake.requests.length;
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(other.url, NEW_KEY)), { mode: 0o600 });
+    await run.prompt("two");
     run.manager.setOptions(run.id, { backend: LLAMA });
     await run.prompt("three");
     expect(fake.requests).toHaveLength(before);
-    expect(other.requests).toMatchObject([{ model: "llama", authorization: `Bearer ${NEW_KEY}` }]);
+    expect(other.requests.map(({ model, authorization }) => [model, authorization])).toEqual([["qwen", `Bearer ${NEW_KEY}`], ["llama", `Bearer ${NEW_KEY}`]]);
     const got = other.requests[0]?.messages.flatMap(({ role, content }) => (role === "user" ? [content] : []));
-    expect(got).toEqual(["one", "two", "three"]);
+    expect(got).toEqual(["one", "two"]);
   } finally {
     other.stop();
   }
 });
 
-test("a choice looks the settings up again, also when it comes back to the model that the session had", async () => {
-  const other = startFakeOpenAI();
+test("a server whose entry was taken out gets nothing more, nor does any while the file cannot be read", async () => {
+  const run = await session([], real({ config: providers(fake.url) }));
+  await run.prompt("one");
+  const before = fake.requests.length;
+  const write = (text: string) => writeFileSync(join(run.home, "providers.json"), text, { mode: 0o600 });
+  write(JSON.stringify({ models: { "openai-compatible/qwen": {} } }));
+  expect(await run.prompt("two").catch(String)).toContain("openai-compatible");
+  write("{");
+  expect(await run.prompt("three").catch(String)).toContain("providers.json is not valid JSON");
+  expect(fake.requests).toHaveLength(before);
+  expect(errors(run.log())).toEqual([
+    "monad cannot use openai-compatible as it is set up now. On the computer run: monad harness",
+    "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness",
+  ]);
+  write(JSON.stringify(providers(fake.url)));
+  await run.prompt("four");
+  expect(fake.requests).toHaveLength(before + 1);
+});
+
+test("a key that was put right helps the chat whose request was refused for it, without another choice", async () => {
+  const gate = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      return request.headers.get("authorization") === `Bearer ${NEW_KEY}`
+        ? await fetch(new URL(new URL(request.url).pathname, fake.url), { method: "POST", headers: request.headers, body: await request.text() })
+        : Response.json({ error: { message: "wrong key" } }, { status: 401 });
+    },
+  });
   try {
-    const run = await session([], real({ config: providers(fake.url) }));
-    await run.prompt("one");
-    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(other.url, NEW_KEY)), { mode: 0o600 });
-    const before = fake.requests.length;
-    run.manager.setOptions(run.id, { backend: LLAMA });
-    run.manager.setOptions(run.id, { backend: QWEN });
-    await run.prompt("two");
-    expect(fake.requests).toHaveLength(before);
-    expect(other.requests).toMatchObject([{ model: "qwen", authorization: `Bearer ${NEW_KEY}` }]);
-    // Once: what is written after it counts from the next choice on.
-    writeFileSync(join(run.home, "providers.json"), "{");
-    await run.prompt("three");
-    expect(other.requests).toHaveLength(2);
-    // A choice that cannot be looked up ends the message with the reason, and goes nowhere else.
-    run.manager.setOptions(run.id, { backend: QWEN });
-    await expect(run.prompt("four")).rejects.toThrow("providers.json is not valid JSON");
-    expect(errors(run.log())).toEqual(["monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness"]);
-    expect([fake.requests.length, other.requests.length]).toEqual([before, 2]);
-    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(fake.url)), { mode: 0o600 });
-    await run.prompt("five");
-    expect([fake.requests.length, other.requests.length]).toEqual([before + 1, 2]);
+    const at = `http://127.0.0.1:${gate.port}/v1`;
+    const run = await session([], real({ config: providers(at) }));
+    expect(await run.prompt("one").catch(String)).toContain("openai-compatible does not accept the API key");
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(at, NEW_KEY)), { mode: 0o600 });
+    expect(await run.prompt("two").catch(String)).toMatchObject({ stopReason: "end_turn" });
+    expect(texts().at(-1)).toBe("user: one\n\ntwo");
   } finally {
-    other.stop();
+    gate.stop(true);
   }
 });
 
@@ -211,7 +221,7 @@ describe("a chat that goes to another provider while its message is on the way",
         gate.resolve();
         await Bun.sleep(100);
       }
-      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, "pc gets it");
+      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, run.receiverOf("native:pc/qwen")?.ask);
       gate.resolve();
       expect((await sent).stopReason).toBe("end_turn");
       expect(run.asked).toEqual(["user"]);
@@ -242,7 +252,7 @@ describe("a chat that goes to another provider while its message is on the way",
       const before = fake.requests.length;
       const sent = run.prompt("read it");
       await until(() => run.asked.length === 2);
-      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, "pc gets it");
+      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, run.receiverOf("native:pc/qwen")?.ask);
       gate.resolve();
       expect((await sent).stopReason).toBe("end_turn");
       expect([run.asked, fake.requests.length]).toEqual([["user", "tool", "tool"], before]);

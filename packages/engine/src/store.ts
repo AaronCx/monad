@@ -73,6 +73,7 @@ export interface SessionStoreOptions {
 
 export class SessionStoreModeError extends Error {}
 
+
 /**
  * Generation of the derived index (search_fts, session_repos, index_state),
  * kept in PRAGMA user_version. A database below it has its derived tables
@@ -1353,6 +1354,11 @@ export class SessionStore {
     if (moved.changes === 0) {
       throw new Error(`session ${id} is not on ${was} any more`);
     }
+    this.agree(id, agreed);
+  }
+
+  /** Adds to what `agreed` gives, or puts another mark in the place of the one that is there. */
+  agree(id: SessionId, agreed: Array<[string, string]>): void {
     const list = JSON.stringify(Object.fromEntries([...this.agreed(id), ...agreed]));
     this.db.query("UPDATE sessions SET agreed = $list WHERE id = $id").run({ id, list });
   }

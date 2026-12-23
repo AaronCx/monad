@@ -265,14 +265,13 @@ test("a key that was set up while the session was open is known to its next turn
   const later = [...nemo.requests.slice(1).map(({ raw }) => raw), JSON.stringify(run.log().slice(before))];
   expect(later.map((text) => text.includes(SECRET))).toEqual([false, false, false]);
   expect(nemo.requests.at(-1)?.raw).toContain("the key is [redacted]");
-  // One that is being written, or has a mistake, ends no session that runs.
+  // While it cannot be read nobody knows which keys are new in it, or what was taken out: nothing is sent. The session stays.
   writeFileSync(file, "{");
-  const log = spyOn(console, "error").mockImplementation(() => {});
+  const asked = nemo.requests.length;
+  expect(await run.prompt("and now?").catch(String)).toContain("providers.json is not valid JSON");
+  expect(nemo.requests).toHaveLength(asked);
+  writeFileSync(file, "{}");
   expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
-  const logged = log.mock.calls.flat();
-  log.mockRestore();
-  expect(logged).toEqual([`monad native: ${file} is not valid JSON; keys that are new in it are not known`]);
-  expect(errors(run.log())).toEqual([]);
 });
 
 test("a word that a local server was given for a key stays in what the person says", async () => {

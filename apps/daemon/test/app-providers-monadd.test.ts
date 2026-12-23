@@ -287,7 +287,7 @@ test("without an agreement no paid server gets a request, whatever is sent and h
     const env = { MONAD_HOME: home };
     const manager = new SessionManager({ store, env, receiverOf: (backend) => receiverOf(backend, env, "Mac mini"), createBackend: () => Promise.reject(new Error("no turn here")) });
     expect(() => manager.setOptions(id, { backend: MODELS.claude })).toThrow(expect.objectContaining({ code: "agreement_needed" }));
-    expect([store.get(id)?.backend, [...store.agreed(id)]]).toEqual([MODELS.nemo, []]);
+    expect([store.get(id)?.backend, [...store.agreed(id).keys()]]).toEqual([MODELS.nemo, ["pc"]]);
     await manager.shutdown();
     store.close();
 
@@ -460,7 +460,7 @@ test("a name that leads to another server now: it gets nothing unasked, and afte
   }
 });
 
-test("a provider that cannot be used any more: the phone is told without a key, an address or a path, and the chat goes on elsewhere", async () => {
+test("a provider that cannot be used any more: the phone is told without a key, an address or a path, and its messages wait for another one", async () => {
   configure(servers.nemo.url);
   let phone = await pairedPhone(await boot());
   const id = await chat(phone, MODELS.nemo, "read it");
@@ -471,21 +471,35 @@ test("a provider that cannot be used any more: the phone is told without a key, 
     writeFileSync(file, JSON.stringify({ providers: { ...providers, [name]: {} }, models }));
   };
   const said = async () => (await eventsOf(phone, id)).filter(({ kind }) => kind === "error").map(({ payload }) => (payload as { message: string }).message);
-  const unusable = (name: string) => `monad cannot use ${name} as it is set up now. Choose another model, or run on the computer: monad harness`;
-  const unreadable = "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness";
+  const queue = async () => {
+    const { held, prompts } = (await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json as { held: boolean; prompts: Array<{ id: string }> };
+    return [held, prompts.map((prompt) => prompt.id)];
+  };
+  const unusable =
+    "monad cannot use anthropic as it is set up now. On the computer run: monad harness. The message waits: choose another model, and it is sent.";
+  const unreadable =
+    "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness. The message was not sent. It waits: send a message, and both are sent.";
 
   // The first message there, after the key was taken out: the loop that runs hears of it.
   without("anthropic");
   await turn(phone, id, "one", "read it, one");
-  expect(await said()).toEqual([unusable("anthropic")]);
+  expect([await said(), await queue()]).toEqual([[unusable], [true, ["one"]]]);
+  expect((await eventsOf(phone, id)).at(-1)?.payload).toMatchObject({ refused: "model", promptId: "one", waits: "choice" });
+  expect((await move(phone, id, MODELS.nemo)).status).toBe(200);
+  await waitFor(async () => (await queue())[0] === false, "the message that waited");
+  await idle(phone, id);
+  configure(servers.nemo.url);
+  expect((await move(phone, id, MODELS.claude)).status).toBe(200);
   // The same as monadd starts again, for a key that would go out in the clear, and for a file that is none.
   await stop();
   configure(servers.nemo.url, { anthropic: { apiKey: KEYS.anthropic, baseURL: "http://192.0.2.7:8443/v1" } });
   phone = await again(phone);
   await turn(phone, id, "two", "read it, two");
   writeFileSync(file, `{"providers": "${KEYS.anthropic}`);
-  await turn(phone, id, "three", "read it, three");
-  expect((await said()).slice(1)).toEqual([unusable("anthropic"), unreadable]);
+  expect((await say(phone, id, "three", "read it, three")).json.state).toBe("queued");
+  await waitFor(async () => (await said()).length === 3, "the refusal");
+  await idle(phone, id);
+  expect([(await said()).slice(1), await queue()]).toEqual([[unusable, unreadable], [true, ["two", "three"]]]);
   const answers = [
     (await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`)).text,
     (await phone.send("GET", `/app/v1/sessions/${id}`)).text,
@@ -496,11 +510,16 @@ test("a provider that cannot be used any more: the phone is told without a key, 
   expect(answers.map((text) => [...shown(text), ...hidden.filter((secret) => text.includes(secret))])).toEqual([[], [], []]);
   expect(servers.claude.requests).toHaveLength(0);
 
+  // No message was lost, and the next model has each of them once.
   configure(servers.nemo.url);
   expect((await move(phone, id, MODELS.nemo)).status).toBe(200);
-  await turn(phone, id, "four", "read it, four");
+  expect((await say(phone, id, "four", "read it, four")).json.state).toBe("queued");
+  await waitFor(async () => (await queue())[0] === false, "what waited");
+  await idle(phone, id);
   expect(servers.nemo.refusals).toEqual([]);
   expect((await said()).length).toBe(3);
+  const { messages } = servers.nemo.requests.at(-1)?.body as { messages: Array<{ role: string; content: string }> };
+  expect(messages.filter(({ role }) => role === "user").map(({ content }) => content)).toEqual(["read it", ...["one", "two", "three", "four"].map((word) => `read it, ${word}`)]);
 });
 
 test("a server that is off: the message is kept, and the next provider gets it with the one after it", async () => {

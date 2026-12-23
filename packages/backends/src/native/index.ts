@@ -1,5 +1,6 @@
 /// <reference path="./text-modules.d.ts" />
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
@@ -95,8 +96,9 @@ export class NativeBackend implements SessionBackend {
    * a request with it is under way or one was answered. A request that failed leaves it with nobody.
    */
   private message: { ask: () => void; out: boolean } | undefined;
-  /** The id whose model `agent` has. */
+  /** The id whose model `agent` has, and what providers.json said then. */
   private backend: string;
+  private configured: ProvidersConfig;
 
   /**
    * Throws what is wrong with the id, providers.json or the key. Sends and writes nothing. In an untrusted
@@ -127,6 +129,7 @@ export class NativeBackend implements SessionBackend {
     this.keys = new Secrets();
     const runsOn = this.modelOf(backend, config);
     this.backend = backend;
+    this.configured = config;
     const scratchDir = join(scratchRoot, id);
     this.procs = new ProcessTable(scratchDir);
     this.shellEnv = shellEnvironment(options.shellEnv, env, cwd, this.secrets);
@@ -172,7 +175,8 @@ export class NativeBackend implements SessionBackend {
     const { idBaseUrl, env = process.env, model: scripted } = this.options;
     const { model, thinking, settings, oneCallEach, baseURL } = orSetupError(
       () => buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request }),
-      `monad cannot use ${spec.provider} as it is set up now. Choose another model, or run on the computer: monad harness`,
+      `monad cannot use ${spec.provider} as it is set up now. On the computer run: monad harness`,
+      "model",
     );
     this.learnKeys(config);
     return {
@@ -201,17 +205,20 @@ export class NativeBackend implements SessionBackend {
   }
 
   /**
-   * The next turn runs on the model that the id names now. It gets the whole conversation from the log, so what was
-   * shortened to fit another model is whole again; the background commands of the session run on. Throws as start does.
-   * A choice counts also where it came back to the model that is here: its provider can have another address by now, and a
-   * person agreed to that one (decision record 0017). Without a choice the session goes on with the server that it has.
+   * The next turn runs on the model that the id names, at the address and with the key that providers.json has now: an entry
+   * that was taken out gets nothing more, and a key that was put right helps at once. Throws as start does, also where the
+   * file cannot be read, because nobody knows then what it still allows. Another model gets the whole conversation from
+   * the log, so what was shortened to fit the one before is whole again; the background commands of the session run on.
    */
-  useOptions({ backend }: RunOptions, chosen: boolean): void {
-    if (chosen || backend !== this.backend) {
-      const runsOn = this.modelOf(backend, this.config());
-      this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
-      this.backend = backend;
+  useOptions({ backend }: RunOptions): void {
+    const config = this.config();
+    if (backend === this.backend && isDeepStrictEqual(config, this.configured)) {
+      return;
     }
+    const runsOn = this.modelOf(backend, config);
+    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
+    this.backend = backend;
+    this.configured = config;
   }
 
   /** Characters of the instructions and tool definitions, for an estimate where no usage is reported. */
@@ -280,11 +287,6 @@ export class NativeBackend implements SessionBackend {
       throw new Error("backend closed");
     }
     try {
-      this.learnKeys(loadProvidersConfig(this.options.env ?? process.env)); // One may be new since the last turn.
-    } catch (error) {
-      console.error(`monad native: ${(error as Error).message}; keys that are new in it are not known`);
-    }
-    try {
       if (this.options.model) {
         ask();
       } else {
@@ -343,11 +345,11 @@ export class NativeBackend implements SessionBackend {
 }
 
 /** What `read` gives. What it throws names files and addresses, so the session's log says `shown` in its place. */
-function orSetupError<Value>(read: () => Value, shown: string): Value {
+function orSetupError<Value>(read: () => Value, shown: string, option?: "model"): Value {
   try {
     return read();
   } catch (error) {
-    throw new BackendSetupError((error as Error).message, shown);
+    throw new BackendSetupError((error as Error).message, shown, option);
   }
 }
 
