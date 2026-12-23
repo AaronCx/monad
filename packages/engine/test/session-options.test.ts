@@ -673,6 +673,23 @@ describe("another provider (decision record 0017)", () => {
     expect(() => one.manager.setOptions(next, { backend: PAID })).toThrow(agreementNeeded);
   });
 
+  test("an agreement for the provider that the chat is on is kept, when its name leads elsewhere than before", async () => {
+    const path = newDb();
+    const { at, receiverOf } = world();
+    const monad = open(path, { receiverOf });
+    const { manager } = monad;
+    const { id } = await monad.manager.create({ cwd: "/tmp/repo", backend: PC });
+    at.pc = "2";
+    // The file is the owner's word, so the way there needs none. A person who read about the new one has agreed to it all the same.
+    expect(manager.setOptions(id, { backend: PC }, phone, receiverOf(PC))).toBe("agreed");
+    expect(JSON.parse(column(path, id) ?? "")).toEqual({ pc: "pc-2" });
+    expect(manager.setOptions(id, { backend: PC }, phone, receiverOf(PC))).toBe("same");
+    expect(eventsOf(monad, id, "options_changed")).toHaveLength(1);
+    // So the way back is open, though no message went there before the chat left.
+    manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
+    expect(manager.setOptions(id, { backend: PC })).toBe("changed");
+  });
+
   // The settings of that name are gone, or its address is: that is nobody's word on who gets the chat now.
   describe("the company itself where a server of the owner's had the chat", () => {
     const said =

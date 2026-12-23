@@ -831,7 +831,8 @@ POST /app/v1/sessions/<id>/provider
   gets the reason.
 - *A company that nobody agreed to,* where the chat was on a server of the owner's under its name: the message waits in the same way,
   with the same fields. The event says that nobody has agreed yet, and to choose the model again. The `PUT` with it then gets
-  `agreement_needed`, and the agreement sends the message. It is an `options_changed` with `agreed` and the same `backend`.
+  `agreement_needed`, and the agreement sends the message. After a restart or a cancel a message is needed too, as above. It
+  is an `options_changed` with `agreed` and the same `backend`.
 - *What is kept.* `agreed` in the event has the sentence, only where this change was the agreement. `GET .../options` does
   not say what a chat agreed to: an app tries the `PUT`, and asks when it is told to.
 - *Nothing of the settings.* No answer and no event has a key, an address or the path of `providers.json` in it, also where

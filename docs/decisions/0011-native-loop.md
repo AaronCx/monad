@@ -19,8 +19,9 @@ run it without a daemon and without a human?
   session manager, the event log, the permission policy, attach and every client treat a native
   session as they treat a vendor one.
 - `createBackendFactory` (`packages/backends/src/factory.ts`) is the one place a session's backend
-  is chosen, by the id on its record. Nothing changes the kind, the provider or the base URL of that id after the record is
-  written. The model in it can change between two turns, to another of the same provider ("Another model", below).
+  is chosen, by the id on its record. Nothing changes the kind or the base URL of that id after the record is
+  written. The model in it can change between two turns ("Another model", below), and on monad's own loop the provider
+  too, once a person agreed (record 0017).
 - One model call per step, through the Vercel AI SDK (`ai` 7.1.5) `streamText` with tools that have
   no `execute`, so the SDK never runs a tool. monad runs it, after the session's permission policy
   has answered.

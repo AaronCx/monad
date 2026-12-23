@@ -140,7 +140,7 @@ the mark now:
   that openai gets this chat as it is set up now. To agree, choose its model again. The message waits: choose another
   model, and it is sent.`
 - Naming that model again, or another one of this provider, gets `agreement_needed`, and the sheet then says "OpenAI gets
-  this whole chat". The agreement sends the message.
+  this whole chat". The agreement sends the message. After a restart or a cancel a message is needed too.
 - When the address is back in the file, naming the model again sends the message, and nobody is asked.
 - A prompt from the computer does not wait. It gets the reason as its error, and with it the three ways on: the address back in
   the file, an agreement on a phone, or a new session. There is no command at the computer that agrees.

@@ -1822,7 +1822,7 @@ export class SessionManager {
       throw new SessionOptionError("model", `no model is set up as ${backend}`);
     }
     const agreed = this.store.agreed(record.id);
-    const isNew = moves ? agreed.get(to) !== receiver?.mark : this.comesToCompany(record.id, to, receiver?.mark);
+    const isNew = to !== undefined && (moves || agreement) ? agreed.get(to) !== receiver?.mark : this.comesToCompany(record.id, to, receiver?.mark);
     if (agreement === undefined ? isNew : !isDeepStrictEqual(agreement, receiver)) {
       throw new SessionWriteError("agreement_needed", `nobody agreed that session ${record.id} goes to ${backend} as it is set up now`);
     }
