@@ -132,6 +132,34 @@ interface SessionFolder {
 }
 
 /**
+ * What is being read, by what it is: who asks for the same meanwhile shares it, so nothing is read twice at a time. Once
+ * the lists have changed nobody who asks gets what began before: that is waited for, and then read anew, once for all.
+ */
+class SharedReadings<T> {
+  private readonly running = new Map<string, { old: boolean; result: Promise<T> }>();
+
+  /** The lists changed. */
+  outdate(): void {
+    for (const reading of this.running.values()) {
+      reading.old = true;
+    }
+  }
+
+  async get(what: string, read: () => Promise<T>): Promise<T> {
+    let reading = this.running.get(what);
+    while (reading?.old) {
+      await reading.result;
+      reading = this.running.get(what);
+    }
+    if (reading === undefined) {
+      reading = { old: false, result: read().finally(() => this.running.delete(what)) };
+      this.running.set(what, reading);
+    }
+    return await reading.result;
+  }
+}
+
+/**
  * What a paired phone writes (decision record 0014, milestone 3b): a new session in a registered folder, a copy
  * of one, a folder picked in an area or a plain chat; a message, and the queue of those that wait; another model or
  * effort; that a session stops asking; a cancel and a close. Every write asks Projects.writable at the time it is made,
@@ -140,10 +168,10 @@ interface SessionFolder {
 export class AppWriting {
   /** Starts in progress, by device and first message id: a repeat waits for the first and gets what it made. */
   private readonly starting = new Map<string, Promise<Outcome<SessionSummary>>>();
-  /** The listing of the registered folders under way: requests meanwhile share it, so git runs once per folder. */
-  private listing: Promise<ProjectList> | undefined;
-  /** The same for each level of an area that is being read, by its place: one can hold very many folders. */
-  private readonly levels = new Map<string, Promise<FolderLevel | undefined>>();
+  /** The listing of the registered folders under way: git runs once per folder. */
+  private readonly listing = new SharedReadings<ProjectList>();
+  /** Each level of an area that is being read, by its place: one can hold very many folders. */
+  private readonly levels = new SharedReadings<FolderLevel | undefined>();
   private readonly cancels = new DeviceLimiter(CANCELS_PER_MINUTE);
   private readonly changes = new DeviceLimiter(OPTION_CHANGES_PER_MINUTE);
   private readonly refusals = new DeviceLimiter(REFUSALS_IN_AUDIT_PER_MINUTE);
@@ -163,8 +191,8 @@ export class AppWriting {
     options.manager.judgePermissions(permissionsJudge(options.projects, options.devices));
     // Who hears that the lists changed loads them again, and gets none whose reading began before.
     options.projects.observe(() => {
-      this.listing = undefined;
-      this.levels.clear();
+      this.listing.outdate();
+      this.levels.outdate();
     });
   }
 
@@ -197,15 +225,7 @@ export class AppWriting {
 
   /** GET /app/v1/projects: the registered folders that are usable now, the areas and the last picks, without their paths. */
   projectList(): Promise<ProjectList> {
-    if (this.listing === undefined) {
-      const listing = this.readProjects().finally(() => {
-        if (this.listing === listing) {
-          this.listing = undefined;
-        }
-      });
-      this.listing = listing;
-    }
-    return this.listing;
+    return this.listing.get("all", () => this.readProjects());
   }
 
   private async readProjects(): Promise<ProjectList> {
@@ -228,14 +248,8 @@ export class AppWriting {
 
   /** POST /app/v1/folders. Why there is nothing to see is not said: that a hidden folder is there, for one. */
   async folders(ref: FolderRef): Promise<Outcome<FolderLevel>> {
-    const place = JSON.stringify([ref.areaId, ref.path]);
-    let reading = this.levels.get(place);
-    if (reading === undefined) {
-      reading = this.options.projects.level(ref, FOLDER_LEVEL_MAX).finally(() => this.levels.delete(place));
-      this.levels.set(place, reading);
-    }
-    const level = await reading;
-    // The area can be off the list since the reading began, also for a request that came after that and shares it.
+    const level = await this.levels.get(JSON.stringify([ref.areaId, ref.path]), () => this.options.projects.level(ref, FOLDER_LEVEL_MAX));
+    // The area can be off the list since the reading began.
     const held = this.options.projects.look().areas.some(({ id }) => id === ref.areaId);
     return level && held ? ok(level) : no("project_unavailable");
   }

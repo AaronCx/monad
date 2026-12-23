@@ -482,7 +482,8 @@ area ("Folders of an area").
 (null when detached), whether git sees changes (`git status` with monad's own git: no hook, fsmonitor, filter or
 driver of the repository or the user runs, no untracked cache, no optional lock, at most 2 seconds, the reading of
 the config before it included; null when git did not answer), and the newest activity of a session in it or in a
-copy of it. No path. Requests that come while a listing runs share it, so git runs once per folder at a time. Since
+copy of it. No path. Requests that come while a listing runs share it, or where the lists changed since it began wait for
+it and share the next one ("News of the lists"), so git runs once per folder at a time. Since
 `folders-v1` each has its place in an area, `folder`, and beside `projects` stand `areas` and `recent`.
 
 **Who may write.** `Projects.writable(record)` is the one answer, asked at the time of every write and for every
@@ -1017,9 +1018,10 @@ many folders is in monadd's memory once. Where the area is off the list by the e
 
 **News of the lists** (`details-v1`). When a folder or an area is added, named anew or taken off its list, every connected
 phone gets the event `folders-changed` on the machine stream at once, with `{}`: it does not say which, and the phone loads
-`GET /app/v1/projects` and the level that it shows again. A list or a level that is asked for from then on is read anew, and
-does not share a reading that began before (above). `monad project add` and `remove` in a terminal have monadd do it
-(`/v1/projects`), so they are heard. Three things are not: what a second monadd on the same database writes, or anything else
+`GET /app/v1/projects` and the level that it shows again. A list or a level that is asked for from then on is read anew. Where
+one that began before still runs, whoever asks waits for its end and all of them share the next one, so somebody who adds many
+folders one after the other has nothing read more than once at a time. `monad project add` and `remove` in a terminal have
+monadd do it (`/v1/projects`), so they are heard. Three things are not: what a second monadd on the same database writes, or anything else
 that writes into it; a folder that is made, renamed or deleted on the disk; and what happened while the phone was not
 connected, so it loads the lists again when its stream opens. A summary's `writable` and `project` follow the lists too, and no
 `session` event comes for that alone.

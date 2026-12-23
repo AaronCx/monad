@@ -253,6 +253,19 @@ test("a list that is asked for after a folder was added has it, also while an ol
   expect([(await before).projects.length, (await after).projects.length]).toEqual([1, 2]);
 });
 
+test("folders that are added one after the other while a list is read have it read once more, not once for each", async () => {
+  const s = await setup();
+  const looked = spyOn(s.projects, "look");
+  const lists = [s.door.writing.projectList()];
+  for (const name of ["one", "two", "three", "four", "five"]) {
+    s.projects.add(repository(join(s.root, name)));
+    lists.push(s.door.writing.projectList()); // As a phone does that hears of it.
+  }
+  expect((await Promise.all(lists)).map(({ projects }) => projects.length)).toEqual([0, 5, 5, 5, 5, 5]);
+  expect(looked).toHaveBeenCalledTimes(2);
+  looked.mockRestore();
+});
+
 describe.skipIf(process.platform === "win32")("the folders of an area", () => {
   test("one level by name, and a start in a folder that nobody registered: untrusted, and no answer says a path", async () => {
     const s = await setup();
