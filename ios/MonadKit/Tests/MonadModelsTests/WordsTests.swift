@@ -208,8 +208,8 @@ import Testing
         for failure in Self.all {
             let words = Words.ofReading(failure, Self.name)
             switch failure {
-            case .refused(_, "login_refused", _), .refused(_, "clock_differs", _), .refused(_, "too_many_requests", _), .refused(_, "seal_refused", _),
-                .stranger, .keyGone:
+            case .refused(_, "login_refused", _), .refused(_, "clock_differs", _), .refused(_, "too_many_requests", _),
+                .refused(_, "too_many_streams", _), .refused(_, "seal_refused", _), .stranger, .keyGone:
                 #expect(words == Words.of(failure, Self.name), "\(failure)")
             default: #expect(words != Words.of(failure, Self.name), "\(failure)")
             }
@@ -253,6 +253,28 @@ import Testing
             await studio.set(standIn: nil)
             try await eventually("it is there again") { machine.reach == .online }
         }
+        await app.end()
+    }
+
+    /// There are rows on the screen, so only one line says how it is with the news. That this phone keeps trying is enough for a line that broke,
+    /// and too little where a person has to do something, or to wait.
+    @Test(arguments: [
+        (403, "login_refused", true), (401, "clock_differs", true), (429, "too_many_requests", true), (429, "too_many_streams", true),
+        (503, "internal", false),
+    ])
+    func aConversationSaysWhyItWaits(status: Int, code: String, isSaid: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", turns: [("ask", [.say("answer")])])
+        let app = try await app(with: studio)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.items.count == 2 }
+        await studio.refuse("GET /sessions/*/events", status, code, times: 500)
+        await studio.hangUp()
+        let words = Words.of(.refused(status: status, code: code, message: "The computer says \(code)."), "Studio")
+        try await eventually("refused") { talk.link == .lost(words) }
+        #expect(talk.isWorthSaying == isSaid && talk.items.count == 2)
+        await talk.close()
         await app.end()
     }
 

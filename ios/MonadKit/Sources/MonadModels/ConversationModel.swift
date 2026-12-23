@@ -78,8 +78,8 @@ public final class ConversationModel: Identifiable {
 
     public private(set) var items: [ConversationItem] = []
     public private(set) var link = Link.connecting
-    /// While it is lost: this phone keeps trying, but in vain until somebody signs in to Tailscale or sets a clock, so it has to be said.
-    public private(set) var needsSomebody = false
+    /// While it is lost: why has to be said, and not only that this phone keeps trying.
+    public private(set) var isWorthSaying = false
     /// What was missed is on its way in pages, and none of it is shown yet.
     public private(set) var isCatchingUp = false
     /// Nothing is known yet, not even an old copy.
@@ -352,7 +352,7 @@ public final class ConversationModel: Identifiable {
         case .disconnected(let failure, _):
             queueRevision = UUID()
             link = .lost(machine.words(for: failure))
-            needsSomebody = failure.needsSomebody
+            isWorthSaying = failure.isWorthSaying
         case .ended(let failure):
             isCatchingUp = false
             link = .ended(Words.of(failure, machine.name))

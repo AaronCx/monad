@@ -183,7 +183,7 @@ struct ChatScreen: View {
     /// Only when something is wrong, and what was there stays readable.
     @ViewBuilder private var connection: some View {
         switch talk.link {
-        case .lost where !talk.items.isEmpty && !talk.needsSomebody:
+        case .lost where !talk.items.isEmpty && !talk.isWorthSaying:
             underWay("Not connected. This phone keeps trying.")
         case .lost(let why) where !talk.items.isEmpty, .ended(let why) where !talk.items.isEmpty:
             Text(why).font(.caption).foregroundStyle(Look.ink).padding(Look.Gap.medium).card().padding(Look.Gap.small)

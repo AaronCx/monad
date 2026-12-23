@@ -220,7 +220,7 @@ import Testing
         await studio.hangUp()
         try await eventually("off, and it says why") {
             guard case .off(_, refused) = machine.reach else { return false }
-            return talk.link == .lost(Words.of(refused, "Studio")) && talk.needsSomebody
+            return talk.link == .lost(Words.of(refused, "Studio")) && talk.isWorthSaying
         }
         for stream in streams { await between.forget(stream) }
         try await eventually("back") { machine.reach == .online && talk.link == .live }
@@ -228,7 +228,7 @@ import Testing
         for stream in streams { await between.next(stream, .lost) }
         await studio.hangUp()
         try await eventually("broken") { if case .lost = talk.link { true } else { false } }
-        #expect(!talk.needsSomebody)
+        #expect(!talk.isWorthSaying)
         await talk.close()
         await app.end()
     }
@@ -248,7 +248,7 @@ import Testing
         await studio.hangUp()
         try await eventually("off, and it says why") {
             guard case .off(_, .refused(_, "login_refused", _)) = machine.reach else { return false }
-            return talk.needsSomebody
+            return talk.isWorthSaying
         }
         // Nothing of what is asked meanwhile is done, and it is said.
         talk.draft = "meanwhile"
@@ -294,7 +294,7 @@ import Testing
         await between.next(page, .computer(403, Between.refusal("login_refused")))
         let talk = machine.conversation(session)
         await talk.open()
-        try await eventually("refused") { if case .lost = talk.link { talk.needsSomebody } else { false } }
+        try await eventually("refused") { if case .lost = talk.link { talk.isWorthSaying } else { false } }
         #expect(talk.isEmpty)
         #expect(await between.count(page) == 1)
         if taps { await app.networkChanged() } else {

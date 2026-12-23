@@ -109,8 +109,8 @@ public enum Words {
         switch failure {
         case .unreadable: "Could not read this transcript. Refresh to try again."
         case .locked: "This phone is locked. The transcript goes on when it is unlocked."
-        case .keyGone, .refused(_, "too_many_requests", _), .refused(_, "seal_refused", _): of(failure, machine)
-        case _ where failure.needsSomebody: of(failure, machine)
+        case .keyGone, .refused(_, "seal_refused", _): of(failure, machine)
+        case _ where failure.isWorthSaying: of(failure, machine)
         default: failure.isFinal ? "Session unavailable." : "Connection lost. Reconnecting\u{2026}"
         }
     }

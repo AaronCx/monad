@@ -71,11 +71,12 @@ public struct MachineTrouble: Equatable, Sendable {
 }
 
 extension MachineFailure {
-    /// It can be over by itself, but not before a person did something about it. So that has to be said, and not only that this phone keeps
-    /// trying. That monadd does not run is none of these: it does not either while it is started again.
-    var needsSomebody: Bool {
+    /// This phone keeps trying, and that alone is too little to say: it is over only when a person did something about it, or not before a
+    /// minute or more. That monadd does not run is none of these: it does not either while it is started again.
+    var isWorthSaying: Bool {
         switch self {
         case .stranger, .refused(_, "login_refused", _), .refused(_, "clock_differs", _): true
+        case .refused(_, "too_many_requests", _), .refused(_, "too_many_streams", _): true
         default: false
         }
     }
