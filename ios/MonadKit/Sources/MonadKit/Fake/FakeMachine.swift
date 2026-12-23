@@ -127,6 +127,8 @@ public actor FakeMachine: Transport {
     private var denied: Set<String> = []
     /// Sessions that a phone started in a copy of their project.
     private var copies: Set<String> = []
+    /// Sessions in a picked folder that was no repository when they started.
+    private var unasked: Set<String> = []
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [Waiting]] = [:]
     private var heldQueues: Set<String> = []
@@ -140,6 +142,9 @@ public actor FakeMachine: Transport {
     /// What each start made, by the id of its first message, and why that failed.
     private var starts: [String: (body: Data, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
     private var harnesses = FakeHarnesses()
+    /// Nil is a computer without folders-v1.
+    private var folders: FakeFolders?
+    private var platform = "darwin"
     private var seq: Int64 = 0
     private var clock: Int64 = 0
     private var mixed: FakeMixed?
@@ -298,6 +303,15 @@ public actor FakeMachine: Transport {
         self.limits = limits ?? self.limits
     }
 
+    /// The areas and what is in them, in the place of what was there. Until then it is a computer without folders-v1. A folder is registered
+    /// when a project has it as its `folder`. `used`: where phones started sessions before, and when.
+    public func set(areas: [(area: Area, folders: [Folder])], used: [(folder: FolderRef, at: String)] = []) {
+        folders = FakeFolders(areas, picks: (folders?.picks ?? []) + used.map { FakeFolders.Pick(folder: $0.folder, at: $0.at) })
+    }
+
+    /// "win32" is a computer that takes no area.
+    public func set(platform: String) { self.platform = platform }
+
     /// An older monadd writes only the name of a device that answered.
     private var namesDevices = true
     public func set(namesDevices: Bool) { self.namesDevices = namesDevices }
@@ -418,6 +432,7 @@ public actor FakeMachine: Transport {
     /// As someone changes it at the computer.
     public func set(mode: SessionSummary.Mode, of session: String) {
         talks[session]?.summary.mode = mode
+        if talks[session]?.summary.signsMessages != nil { talks[session]?.summary.signsMessages = mode == .fix || unasked.contains(session) }
         announce(session)
     }
 
@@ -675,6 +690,7 @@ public actor FakeMachine: Transport {
     private static let nothing = (404, refusal("not_found", "There is nothing here."))
     private static let reused = (409, refusal("prompt_id_reused", "This message id was already used for another text."))
     private static let gone = (410, refusal("question_gone", "This question does not wait for an answer any more."))
+    private static let unseen = (404, refusal("project_unavailable", "A phone cannot use that folder now."))
     private static let invalid = (400, refusal("invalid_request", "The request is not valid."))
 
     /// The computer's clock.
@@ -750,7 +766,7 @@ public actor FakeMachine: Transport {
 
     /// All that there are for a phone, each with the names that its query may have.
     private static let routes: [String: Set<String>] = [
-        "POST /challenge": [], "GET /machine": [], "GET /stream": [], "GET /projects": [], "GET /permissions": [], "GET /limits": [], "POST /search": [],
+        "POST /challenge": [], "GET /machine": [], "GET /stream": [], "GET /projects": [], "POST /folders": [], "GET /permissions": [], "GET /limits": [], "POST /search": [],
         "DELETE /device": [], "GET /usage": ["from", "to"], "GET /sessions": ["cursor", "limit", "archived"], "POST /sessions": [], "GET /sessions/*": [],
         "PATCH /sessions/*": [], "GET /sessions/*/events": ["before", "after", "limit"], "GET /sessions/*/queue": ["signatures"],
         "DELETE /sessions/*/queue/*": [], "POST /sessions/*/prompt": [], "POST /sessions/*/cancel": [], "POST /sessions/*/close": [],
@@ -786,15 +802,22 @@ public actor FakeMachine: Transport {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
             let capabilities = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
+                + (folders == nil ? [] : ["folders-v1"])
             defer { harnesses.look() }
             return (
                 200,
                 [
-                    "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": value(capabilities),
+                    "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
                     "backends": .array(harnesses.listed),
                 ]
             )
-        case ("GET", "projects", 1): return (200, ["projects": value(projects)])
+        case ("GET", "projects", 1):
+            guard let folders else { return (200, ["projects": value(projects)]) }
+            return (200, ["projects": value(projects), "areas": value(folders.areas.map(\.area)), "recent": .array(folders.recent(projects: projects))])
+        case ("POST", "folders", 1):
+            guard let folders else { return nothing }
+            guard let ref = FakeFolders.ref(body) else { return Self.invalid }
+            return folders.level(ref, projects: projects).map { (200, $0) } ?? Self.unseen
         case ("GET", "permissions", 1):
             // Each list has new numbers. The older ones are still good.
             for index in questions.indices { questions[index].nonce = nonce(for: questions[index].key) }
@@ -824,14 +847,30 @@ public actor FakeMachine: Transport {
                     if let refusal = start.refusal { return (refusal.status, refusal.body) }
                     return (200, value(talks[start.session]!.summary))
                 }
-                let project = projects.first { $0.id == body["projectId"]?.string }
+                let (named, isCopy, isFix) = (body["projectId"]?.string, body["ownCopy"] == true, body["mode"] == "fix")
+                let ref = FakeFolders.ref(body["folder"])
+                if body["folder"] != nil, folders == nil || named != nil || ref?.isArea != false { return Self.invalid }
+                let isChat = named == nil && ref == nil
+                if isFix, !isCopy || isChat { return (400, Self.refusal("mode_refused", "A phone starts interactive sessions, or fix sessions in their own copy.")) }
+                if isChat, isCopy { return Self.invalid }
                 let choice = FakeHarnesses.Choice(backend: body["backend"]?.string ?? "", model: body["model"]?.string, effort: body["effort"]?.string)
-                if let refusal = harnesses.refusal(of: choice, inFolder: body["projectId"]?.string != nil) { return (refusal.status, refusal.body) }
-                // A folder that no test named is one all the same, and no chat.
+                if let refusal = harnesses.refusal(of: choice, inFolder: !isChat) { return (refusal.status, refusal.body) }
+                let project = projects.first { ref == nil ? $0.id == named : $0.folder == ref }
+                let picked = project == nil ? ref.flatMap { folders?.folder(at: $0) } : nil
+                // Where a test named no folder at all, any is one.
+                if !isChat, project == nil, picked == nil, ref != nil || !projects.isEmpty { return Self.unseen }
+                if picked != nil, isCopy {
+                    return (400, Self.refusal("not_registered", "Its own copy and fix mode need a folder that is registered on the computer: monad project add <folder>."))
+                }
                 let id = make(
-                    title: nil, project: project?.name ?? body["projectId"]?.string, backend: choice.backend, model: choice.model, effort: choice.effort,
+                    title: nil, project: project?.name ?? picked?.name ?? named, backend: choice.backend, model: choice.model, effort: choice.effort,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
-                if body["ownCopy"] == true || body["mode"] == "fix" { copies.insert(id) }
+                if isCopy { copies.insert(id) }
+                if let picked, let ref, let summary = talks[id]?.summary {
+                    talks[id]?.summary.project?.id = folders?.pick(ref, at: summary.createdAt) ?? ""
+                    if !picked.isRepository { unasked.insert(id) }
+                }
+                if folders != nil { talks[id]?.summary.signsMessages = isFix || unasked.contains(id) }
                 let failure = harnesses.failure(ofStarting: choice, in: id, at: place(of: id))
                 if !first.isEmpty { starts[first] = (asking.data, id, failure?.refusal) }
                 if let (refusal, message) = failure {
