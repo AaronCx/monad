@@ -609,9 +609,12 @@ extension MachineStore {
         await screen.end()
     }
 
+    enum Meanwhile: CaseIterable, Sendable { case nothing, takenBack, stopped }
+
     /// The computer is back and is asked for what was taken back without it, while the same text waits here behind another one. The computer
-    /// gives it back, and would not take that message again: it runs as a new one, and keeps its place.
-    @Test(arguments: [false, true]) func whatIsGivenBackWhileItWaitsGoesOutAsANewOne(isTakenBack: Bool) async throws {
+    /// gives it back, and would not take that message again: it runs as a new one, and keeps its place. Where it lost that place meanwhile, it
+    /// does not get another one.
+    @Test(arguments: Meanwhile.allCases) func whatIsGivenBackWhileItWaitsGoesOutAsANewOne(meanwhile: Meanwhile) async throws {
         let screen = try await open()
         try await tap("wait", in: screen).value
         try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
@@ -630,18 +633,19 @@ extension MachineStore {
         try await eventually("it is asked for") { await screen.host.isHolding }
         let one = try await tap("one", in: screen)
         #expect(screen.states == [.sending, .waiting(isUnsure: true)])
-        let back = isTakenBack ? Task { await screen.talk.takeBack(old.id) } : nil
-        if isTakenBack { try await eventually("it waits no more") { screen.states == [.sending, Self.inDoubt] } }
+        let back = meanwhile == .takenBack ? Task { await screen.talk.takeBack(old.id) } : nil
+        if meanwhile == .stopped { await screen.talk.stop() }
+        if meanwhile != .nothing { try await eventually("it waits no more") { screen.states == [.sending, Self.inDoubt] } }
         await screen.host.letGo()
         await back?.value
-        if !isTakenBack { try await eventually("nothing is in doubt") { screen.states == [.sending, .waiting(isUnsure: false)] } }
+        if meanwhile == .nothing { try await eventually("nothing is in doubt") { screen.states == [.sending, .waiting(isUnsure: false)] } }
         await screen.line.letGo()
         await two[0].value
         await one.value
-        #expect(screen.talk.problem == nil && screen.talk.draft == (isTakenBack ? "one" : ""))
-        let question = try #require(await screen.host.open().first)
-        await screen.host.answerAtTheComputer(question.key, yes: true)
-        let all = ["wait", "two"] + (isTakenBack ? [] : ["one"])
+        #expect(screen.talk.problem == nil && screen.talk.draft == (meanwhile == .takenBack ? "one" : ""))
+        if meanwhile == .stopped { #expect(try sent("one", in: screen) == ConversationModel.Outgoing(prompt: old.prompt, state: Self.inDoubt, after: old.after)) }
+        for question in await screen.host.open() { await screen.host.answerAtTheComputer(question.key, yes: true) }
+        let all = ["wait", "two"] + (meanwhile == .nothing ? ["one"] : [])
         try await eventually("all of them") { await screen.prompts() == all }
         #expect(await screen.ids().contains(old.id) == false)
         await screen.end()
