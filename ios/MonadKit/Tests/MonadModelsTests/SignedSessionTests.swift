@@ -178,8 +178,9 @@ import Testing
         await screen.end()
     }
 
-    /// By the turn of the next one the phone knows it, so for that one the finger is asked. The one before it stays, and says that it did not go.
-    @Test func theOneBehindItIsSignedAtItsTurn() async throws {
+    /// By the turn of the next one the phone knows it. A finger asked for then would come without a tap, and be taken for the one that was just
+    /// refused. So the next one stays here too, and each goes out when the person says so.
+    @Test func theOneBehindItWaitsForItsOwnTap() async throws {
         let screen = try await open()
         await screen.host.withhold("session")
         await screen.host.set(signsMessages: true, of: screen.session)
@@ -191,13 +192,18 @@ import Testing
         try await eventually("it waits for the other one") { screen.states == [.sending, .waiting(isUnsure: false)] }
         await answer.open()
         _ = await (first, second)
-        try await eventually("it is in the conversation") { screen.talk.outbox.count == 1 }
-        #expect(screen.asked.reasons == [Self.readsAll] && screen.talk.outbox.first?.prompt.text == "a")
-        if case .failed? = screen.states.first {} else { Issue.record("it says nothing: \(screen.states)") }
-        await screen.talk.sendAgain(try #require(screen.talk.outbox.first).id)
-        try await eventually("both are") { screen.talk.outbox.isEmpty }
+        #expect(screen.asked.reasons.isEmpty)
+        #expect(await screen.prompts().isEmpty)
+        #expect(screen.states == [.failed("This message must be signed: the session changes files by itself, or works in a folder that is not a repository."), .failed(Self.notYet)])
+        // It is on screen there, so nobody has to be told elsewhere.
+        #expect(screen.app.notice == nil)
+        for text in ["a", "b"] {
+            #expect(screen.talk.outbox.first?.prompt.text == text)
+            await screen.talk.sendAgain(try #require(screen.talk.outbox.first).id)
+            try await eventually("\(text) is in the conversation") { screen.talk.outbox.first?.prompt.text != text }
+        }
         #expect(screen.asked.reasons.count == 2)
-        #expect(await screen.prompts() == ["b", "a"])
+        #expect(await screen.prompts() == ["a", "b"])
         await screen.end()
     }
 
@@ -257,6 +263,29 @@ import Testing
         #expect(app.notice == nil)
         #expect(screen.asked.reasons.count == 3)
         #expect(await screen.prompts() == ["a", "b", "c"])
+        await screen.end()
+    }
+
+    /// Whoever comes back while the number of the next one is on its way opened a conversation, and no more. That one would go out before the
+    /// one that was not asked for.
+    @Test func whoComesBackIsNotAskedForTheNextOne() async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        let answer = Gate()
+        await screen.line.before("POST prompt") { await answer.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("confirmed, and on its way") { await answer.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states.count == 2 }
+        async let third: Void = screen.send("c")
+        try await eventually("both wait") { screen.states.count == 3 }
+        await screen.line.before("POST challenge") { await talk.close() }
+        await screen.line.before("POST challenge") { await talk.open() }
+        await answer.open()
+        _ = await (first, second, third)
+        #expect(screen.asked.reasons.count == 1 && screen.states.suffix(2) == [.failed(Self.notYet), .failed(Self.notYet)])
+        #expect(await screen.prompts() == ["a"])
+        await screen.line.forget()
         await screen.end()
     }
 

@@ -1085,19 +1085,32 @@ public final class ConversationModel: Identifiable {
             // An earlier try can have arrived, whatever became of this one.
             let isUnsure = error.mayHaveRun && place.isOut || place.isUnsure
             if error == .notAsked {
-                set(isUnsure ? .unsure(FolderWords.notAskedAgain) : .failed(FolderWords.notAsked), of: one.id)
-                machine.sayNotAsked(one.id, in: session, isUnsure: isUnsure)
+                needsFinger(place)
             } else if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
             } else {
                 set(isUnsure ? .unsure(error.isDoubt ? Self.unsure : "\(Self.unsure) \(why)") : .failed(why), of: one.id)
             }
+            let isUnsigned = if case .refused(_, "signature_required", _) = error { true } else { error == .notAsked }
+            // The next one would ask for a finger without a tap, which would be taken for this one, and go out before it. From the end, as in `stop`.
+            if isUnsigned {
+                for other in line.reversed() where other !== place {
+                    needsFinger(other)
+                    leave(other)
+                }
+            }
             // What this phone knew of the session was old. This one is not signed by itself: "Again" does it, when the person says so.
             if case .refused(_, let code, _) = error, ["signature_required", "not_writable", "session_closed"].contains(code) {
                 await machine.find(session, again: true)
             }
         }
+    }
+
+    /// It goes out with its own "Again" and no other way. That is said where the person is.
+    private func needsFinger(_ place: Place) {
+        set(place.isUnsure ? .unsure(FolderWords.notAskedAgain) : .failed(FolderWords.notAsked), of: place.message)
+        if !isOnScreen { machine.sayNotAsked(place.message, in: session, isUnsure: place.isUnsure) }
     }
 
     private func set(_ state: Outgoing.State, of id: String) {
