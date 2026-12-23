@@ -8,6 +8,7 @@ import {
   discardOwnCopy,
   hasChanges,
   oneLine,
+  permissionsJudge,
   type PickedFolder,
   type ProjectRow,
   ProjectRulesError,
@@ -139,6 +140,7 @@ export class AppWriting {
       }
       return options.projects.writable(record).writable ? "start" : "hold";
     });
+    options.manager.judgePermissions(permissionsJudge(options.projects, options.devices));
   }
 
   /** monadd stops: the git that makes a copy, which has no session yet that ends it, does not outlive it. */

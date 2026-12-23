@@ -1,5 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MixedDestinationFailed, MixedRouteUnavailable, MixedSessionError, type MixedSessions, oneLine, runReviewPlaybook, type SessionManager } from "@aaroncx/engine";
+import {
+  MixedDestinationFailed,
+  MixedRouteUnavailable,
+  MixedSessionError,
+  type MixedSessions,
+  oneLine,
+  PermissionsRefusedError,
+  runReviewPlaybook,
+  type SessionManager,
+} from "@aaroncx/engine";
 import {
   type DaemonStatus,
   type HarnessEntry,
@@ -18,9 +27,12 @@ import {
   MixedTurnSubmissionSchema,
   ReviewRequestSchema,
   type ReviewStreamLine,
+  type SessionId,
   SessionIdSchema,
   SetModeRequestSchema,
   type SetModeResponse,
+  SetPermissionsRequestSchema,
+  type SetPermissionsResponse,
   UpdateSessionRequestSchema,
   type UpdateSessionResponse,
 } from "@aaroncx/protocol";
@@ -41,6 +53,8 @@ export interface ControlDeps {
   mixedUnavailable?: () => MixedUnavailable[];
   /** The list of harnesses after a new look at each (harnesses.ts). */
   harnesses?: () => Promise<HarnessEntry[]>;
+  /** Has a session ask a person again (AppDoor.askAgain). False when it asked already. */
+  askAgain?: (id: SessionId) => boolean;
   version: string;
   startedAt: Date;
   /** Starts the daemon's graceful shutdown (main.ts). Must not throw. */
@@ -184,6 +198,38 @@ async function handleSetMode(
     const record = await deps.manager.setMode(sessionId, parsed.data.mode);
     const response: SetModeResponse = { session: record };
     sendJson(res, 200, response);
+  } catch (error) {
+    sendJson(res, 500, { error: errorMessage(error) });
+  }
+}
+
+const PHONE_ONLY = "Only a phone can choose that nothing asks in a session, with its approval key. Here a session can only be made to ask again.";
+
+/**
+ * POST /v1/sessions/<id>/permissions: a session asks a person again (decision record 0018). Any other choice is refused:
+ * the daemon token is no signature, and every program of the person can read it.
+ */
+async function handleSetPermissions(
+  askAgain: (id: SessionId) => boolean,
+  deps: ControlDeps,
+  req: IncomingMessage,
+  res: ServerResponse,
+  sessionId: string,
+): Promise<void> {
+  try {
+    const parsed = SetPermissionsRequestSchema.safeParse(await readBody(req).then(JSON.parse).catch(() => undefined));
+    if (!parsed.success) {
+      sendJson(res, 400, { error: 'expected {"permissions": "ask"}', code: "invalid_request" });
+    } else if (!deps.manager.get(sessionId)) {
+      sendJson(res, 404, { error: `no session ${sessionId}`, code: "not_found" });
+    } else if (parsed.data.permissions === "skip") {
+      sendJson(res, 403, { error: PHONE_ONLY, code: "phone_only" });
+    } else if (parsed.data.permissions === "auto") {
+      const { message, reason } = new PermissionsRefusedError("not_available");
+      sendJson(res, 403, { error: message, code: reason });
+    } else {
+      sendJson(res, 200, { changed: askAgain(sessionId) } satisfies SetPermissionsResponse);
+    }
   } catch (error) {
     sendJson(res, 500, { error: errorMessage(error) });
   }
@@ -432,6 +478,11 @@ export function createControlHandler(deps: ControlDeps) {
       const modeMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/mode$/);
       if (modeMatch) {
         void handleSetMode(deps, req, res, modeMatch[1] ?? "");
+        return;
+      }
+      const permissionsMatch = pathname.match(/^\/v1\/sessions\/([^/]+)\/permissions$/);
+      if (permissionsMatch && deps.askAgain) {
+        void handleSetPermissions(deps.askAgain, deps, req, res, permissionsMatch[1] ?? "");
         return;
       }
       sendJson(res, 404, { error: "not found" });

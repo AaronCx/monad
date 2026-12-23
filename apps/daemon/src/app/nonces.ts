@@ -97,6 +97,14 @@ export class NonceBook {
     }
   }
 
+  /**
+   * Drops every number that is open, of every subject, those of the questions too: what somebody signed over one and that is
+   * still on its way does nothing any more. The answers of before are kept.
+   */
+  dropOpen(): void {
+    this.open.clear();
+  }
+
   size(subject?: string): number {
     this.sweep();
     return subject === undefined ? this.open.size : [...this.open.values()].filter((e) => e.subject === subject).length;

@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import {
+  type Answerer,
   type AppKeys,
   appKeysPath,
   type DeviceRecord,
@@ -16,9 +17,12 @@ import {
 import {
   type AppConfig,
   type HarnessEntry,
+  type NotAsking,
   type OpenPairingResponse,
   type PairingStatus,
+  type PermissionsChangedPayload,
   proofPairingLink,
+  type SessionId,
   TailnetAddressSchema,
 } from "@aaroncx/protocol";
 import { harnessList } from "../harnesses.ts";
@@ -119,6 +123,7 @@ export class AppDoor {
   private lastAnswers = 0;
   private closed = false;
   private lastConfigError: string | undefined;
+  private readonly stopObserving: () => void;
   private readonly log: (line: string) => void;
 
   constructor(private readonly options: AppDoorOptions) {
@@ -142,6 +147,12 @@ export class AppDoor {
       projects: this.projects,
       devices: this.devices,
       nonces: this.nonces,
+    });
+    this.stopObserving = options.manager.observe((change) => {
+      if (change.kind === "event" && change.event.kind === "permissions_changed") {
+        const { from, to, by, deviceId, reason } = change.event.payload as PermissionsChangedPayload;
+        this.devices.audit("permissions_changed", { deviceId, detail: { sessionId: change.sessionId, from, to, by, reason } });
+      }
     });
     this.feed = new MachineFeed(options.manager, this.sessions, this.questions, { intervalMs: options.machineFeedIntervalMs });
     this.pairings = new PairingBook({
@@ -288,6 +299,39 @@ export class AppDoor {
     return device;
   }
 
+  /**
+   * Has a session ask a person again (decision record 0018), for the computer and for every paired phone: nobody signs
+   * that. First every open one-time number goes, also where the session asks already: a signed request that chooses
+   * otherwise and that got stuck on its way must not arrive after this one and undo it. Whoever wants a session to ask
+   * calls this, never the manager. False when it asked already.
+   */
+  askAgain(id: SessionId, by?: Answerer): boolean {
+    this.nonces.dropOpen();
+    return this.options.manager.askAgain(id, by);
+  }
+
+  /** Takes the right to choose that nothing asks from every phone, and ends it in every session, at once. */
+  forbidSkip(): { phones: DeviceRecord[]; sessions: number } {
+    this.nonces.dropOpen();
+    const phones = this.devices.forbidSkip();
+    return { phones, sessions: this.recheckPermissions() };
+  }
+
+  /** Ends it where the computer does not allow it any more (SessionManager.recheckPermissions). */
+  recheckPermissions(): number {
+    return this.options.manager.recheckPermissions();
+  }
+
+  /** The sessions in which something else than a person says yes. */
+  notAsking(): NotAsking[] {
+    const { manager, store } = this.options;
+    return store.sessionsNotAsking().flatMap((id) => {
+      const { permissions, deviceId, until } = manager.permissionsOf(id);
+      const by = deviceId === undefined ? undefined : this.devices.get(deviceId)?.name;
+      return permissions === "ask" ? [] : [{ id, title: store.get(id)?.title ?? null, permissions, by: by ?? "a phone", until }];
+    });
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     clearTimeout(this.retryTimer);
@@ -296,6 +340,7 @@ export class AppDoor {
     await this.queue;
     await this.stop();
     this.feed.close();
+    this.stopObserving();
     this.devices.close();
   }
 
@@ -311,6 +356,7 @@ export class AppDoor {
     }
     this.streams.endDevice(id, "revoked");
     this.logStreams.endDevice(id, "revoked");
+    this.recheckPermissions(); // What it chose goes with it.
   }
 
   /** The phones that know other keys of this computer take no answer made with these, so they are paired no longer. */

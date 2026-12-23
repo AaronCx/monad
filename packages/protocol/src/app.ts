@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { MachineBackendSchema } from "./app-writing.ts";
+import { PermissionsSchema, SessionIdSchema } from "./session.ts";
 
 /**
  * The app API: what a paired phone speaks to monadd's second listener, and the routes on the master listener
@@ -436,6 +437,26 @@ export type ListDevicesResponse = z.infer<typeof ListDevicesResponseSchema>;
 /** Answer of DELETE /v1/app/devices/:id: the device that was revoked. */
 export const RevokeDeviceResponseSchema = z.object({ removed: z.literal(true), device: DeviceSummarySchema });
 export type RevokeDeviceResponse = z.infer<typeof RevokeDeviceResponseSchema>;
+
+/** A session in which something else than a person says yes (decision record 0018), as the computer lists it. */
+export const NotAskingSchema = z.object({
+  id: SessionIdSchema,
+  title: z.string().nullable(),
+  permissions: PermissionsSchema,
+  /** The phone that chose it. */
+  by: z.string(),
+  /** When it asks again without another message. Absent while an answer runs. */
+  until: z.iso.datetime().optional(),
+});
+export type NotAsking = z.infer<typeof NotAskingSchema>;
+
+/** Answer of GET /v1/app/permissions: the phones that may choose that nothing asks, and the sessions where that is so. */
+export const AppPermissionsSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.array(NotAskingSchema) });
+export type AppPermissions = z.infer<typeof AppPermissionsSchema>;
+
+/** Answer of DELETE /v1/app/permissions/skip: the phones that could choose it, and how many sessions ask again. */
+export const ForbidSkipResponseSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.int().nonnegative() });
+export type ForbidSkipResponse = z.infer<typeof ForbidSkipResponseSchema>;
 
 /**
  * Every refusal on the master listener's /v1/app routes. `pairing` is the pairing it is about, where there is
