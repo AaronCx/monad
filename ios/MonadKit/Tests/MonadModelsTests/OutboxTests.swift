@@ -467,6 +467,27 @@ extension MachineStore {
         await screen.end()
     }
 
+    /// Sent once more from the field, it waits behind another one. It can be on the computer all the same, and whoever takes it back a second
+    /// time is told so again.
+    @Test func whatWasTakenBackInDoubtWaitsInDoubt() async throws {
+        let screen = try await open()
+        let lost = try await send("one", in: screen)
+        await screen.line.letGo(arrives: false)
+        await lost[0].value
+        let one = try sent("one", in: screen)
+        await screen.host.set(isReachable: false)
+        await screen.talk.takeBack(one.id)
+        let warning = try #require(screen.talk.takenNotice)
+        let sending = try await send("two", thatHangsBefore: "one", in: screen)
+        #expect(screen.states == [.sending, .waiting(isUnsure: true)] && screen.talk.takenNotice == nil)
+        await screen.talk.takeBack(one.id)
+        #expect(screen.talk.draft == "one" && screen.states == [.sending] && screen.talk.takenNotice == warning)
+        await screen.line.letGo(arrives: false)
+        for one in sending { await one.value }
+        try await staysAt(2, screen)
+        await screen.end()
+    }
+
     /// It waits for its second try, and the first one comes in after all.
     @Test func aRepeatThatArrivedMeanwhileDoesNotGoOut() async throws {
         let screen = try await open()
