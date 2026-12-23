@@ -280,7 +280,12 @@ describe("the model for POST /api/chat", () => {
     expect(calls.content.at(-1)).toEqual({ type: "tool-call", toolCallId: "call_0", toolName: "read_file", input: '{"path":"README.md"}' });
     const strange = other(() => new Response("<html>"), () => Response.json({ error: "no" }));
     for (const _ of [1, 2]) {
-      expect(String(await failure(model(strange.url).doGenerate({ prompt: says("hi") })))).toBe("Error: the server sent something that is no answer of Ollama's");
+      // With its status, as the SDK has it for an answer that it cannot read.
+      expect(await failure(model(strange.url).doGenerate({ prompt: says("hi") }))).toMatchObject({
+        message: "the server sent something that is no answer of Ollama's",
+        statusCode: 200,
+        isRetryable: false,
+      });
     }
   });
 });

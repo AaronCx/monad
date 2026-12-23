@@ -19,6 +19,7 @@ import {
   MixedTurnStreamLineSchema,
   sha256Hex,
 } from "@aaroncx/protocol";
+import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { createControlHandler } from "../src/control.ts";
 import { DAEMON_MAIN, waitFor } from "./helpers.ts";
@@ -1193,6 +1194,87 @@ test("direct loopback inference works with only a direct alias configured", asyn
   expect(requests.map(({ url, body }) => [url, body.model])).toEqual([
     [`${LOCAL}/chat/completions`, "local-fixture"],
   ]);
+});
+
+test("a mixed turn on Ollama asks it as a session does: looked at first, with the size of the text, and with its own counts", async () => {
+  const server = startFakeOllama({ models: { "qwen3:8b": { context: 40_960 }, small: { context: 4096 } } });
+  try {
+    writeConfig({
+      mixedModels: { local: "native:ollama/qwen3:8b", small: "native:ollama/small" },
+      models: { "ollama/small": { maxOutputTokens: 9000 } },
+    });
+    const ollama = () => new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir, MONAD_OLLAMA_PORT: server.port }));
+    sessions = ollama();
+    const id = await start();
+    const { status, body } = await turn(id, draft);
+    const said = JSON.stringify({ role: draft.role, instruction: draft.text });
+    expect([status, body.text]).toEqual([200, `echo: ${said}`]);
+    expect(body.usage).toEqual({ inputTokens: expect.any(Number), outputTokens: 7 });
+    expect(server.paths()).toEqual(["GET /api/version", "POST /api/show", "POST /api/chat"]);
+    expect(server.requests.slice(0, 2).map(({ body }) => body)).toEqual([{}, { model: "qwen3:8b" }]);
+    expect(server.chats()[0]?.body).toEqual({
+      model: "qwen3:8b",
+      messages: [{ role: "user", content: said }],
+      stream: false,
+      truncate: false,
+      shift: false,
+      options: { num_ctx: 32_768, num_predict: 2048 },
+    });
+    await turn(id, { ...draft, destination: "small" });
+    expect(server.chats()[1]?.body.options).toEqual({ num_ctx: 4096, num_predict: 2048 });
+
+    // Nothing of the text goes to one that would cut it, nor to another program.
+    const failure = async () => (await turn(id, draft)).body.error;
+    server.state.version = "0.12.5";
+    expect(await failure()).toBe(
+      "mixed destination failed: the endpoint is too old for monad: it is version 0.12.5. Update Ollama there to 0.12.6 or later, or choose another model.",
+    );
+    server.state.version = "a stranger's";
+    expect(await failure()).toStartWith("mixed destination failed: the endpoint does not answer like Ollama does.");
+    server.stop();
+    expect(await failure()).toBe("mixed destination failed: the endpoint could not be reached");
+    expect(server.chats()).toHaveLength(2);
+  } finally {
+    server.stop();
+  }
+});
+
+test("a mixed turn on an Ollama that is silent, or that answers with something else, says so", async () => {
+  const server = startFakeOllama();
+  const strange = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) => Response.json(request.url.endsWith("/api/version") ? { version: "0.21.2" } : { hello: "private words" }),
+  });
+  try {
+    server.state.silent = ["/api/version"];
+    const on = (port: unknown) => {
+      writeConfig({ mixedModels: { local: "native:ollama/qwen3:8b" } });
+      sessions = new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir, MONAD_OLLAMA_PORT: String(port) }));
+    };
+    on(server.port);
+    const id = await start();
+    expect((await turn(id, draft)).body.error).toBe("mixed destination failed: the endpoint could not be reached");
+    expect(server.paths()).toEqual(["GET /api/version"]);
+    on(strange.port);
+    expect((await turn(id, draft)).body.error).toBe("mixed destination failed: the endpoint's answer could not be read");
+  } finally {
+    server.stop();
+    await strange.stop(true);
+  }
+}, 30_000);
+
+test("an Ollama on another computer needs https for a mixed turn, as any endpoint does", async () => {
+  writeConfig({
+    providers: { ollama: { baseURL: "http://192.0.2.7:11434/" } },
+    mixedModels: { local: "native:ollama/qwen3:8b" },
+  });
+  resolver = createMixedResolver({ MONAD_HOME: dir }, fetchFixture);
+  expect(resolver.unavailable()).toEqual([{ name: "local", reason: "its endpoint needs https or a loopback address" }]);
+  writeConfig({ mixedModels: { local: "native:ollama/qwen3:8b" } });
+  resolver = createMixedResolver({ MONAD_HOME: dir }, fetchFixture);
+  expect(resolver.list()).toEqual([{ name: "local", backend: "native:ollama/qwen3:8b", model: "qwen3:8b", transport: "loopback" }]);
+  expect(requests).toEqual([]);
 });
 
 async function expectPrimaryRefused(dbPath: string) {

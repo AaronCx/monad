@@ -306,9 +306,11 @@ export function ollamaModel(modelId: string, server: OllamaServer): Model {
       return { stream: (body ?? new Blob([]).stream()).pipeThrough(readLines()) };
     },
     async doGenerate(asked) {
-      const { data } = Answer.safeParse(parsed((await textOf(await chat(asked, false), LINE_LIMIT)) ?? ""));
+      const response = await chat(asked, false);
+      const { data } = Answer.safeParse(parsed((await textOf(response, LINE_LIMIT)) ?? ""));
       if (!data) {
-        throw notOllama();
+        const { message } = notOllama();
+        throw new APICallError({ message, url: response.url, requestBodyValues: {}, statusCode: response.status });
       }
       const { thinking, content } = data.message;
       const calls = callsOf(data);

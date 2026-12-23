@@ -8,7 +8,9 @@ import {
 import { isLoopbackUrl, MixedNameSchema, MixedScopeSchema, type MixedUnavailable, parseBackendId } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { z } from "zod";
+import { UnfitServerError } from "./ollama.ts";
 import {
+  baseUrlOf,
   buildNativeModel,
   leftOutOptions,
   loadProvidersConfig,
@@ -115,11 +117,11 @@ function buildDestination(
   if ([alias, spec.provider, spec.model].some((name) => looksLikeKey(name, secrets))) {
     throw new Error("it, or its model's name, looks like an API key");
   }
-  const endpoint = spec.baseURL ?? config.providers?.[spec.provider]?.baseURL;
+  const endpoint = spec.baseURL ?? baseUrlOf(spec.provider, config, env);
   if (endpoint?.startsWith("http:") && !isLoopbackUrl(endpoint)) {
     throw new Error("its endpoint needs https or a loopback address");
   }
-  const { model, settings } = buildNativeModel(spec, config, env, {
+  const { model, settings, look } = buildNativeModel(spec, config, env, {
     idBaseUrl: "loopback-or-configured",
     oneCall: true,
     fetch: boundedFetch(request ?? nativeProviderFetch, spec.provider !== "anthropic"),
@@ -135,8 +137,8 @@ function buildDestination(
   const configuredModel = config.models?.[`${spec.provider}/${spec.model}`];
   const leftOut = leftOutOptions(spec.provider, configuredModel?.providerOptions);
   if (leftOut !== undefined) throw new Error(leftOut);
-  const configured = configuredModel?.maxOutputTokens;
-  const maxOutputTokens = configured ?? Math.min(settings.maxOutputTokens, DEFAULT_OUTPUT_TOKENS);
+  // Of an Ollama alone: an older one would cut the text without a word. The time of the turn is limit enough for another.
+  const lookFirst = spec.provider === "ollama" ? look : undefined;
   return {
     info: {
       name: alias,
@@ -156,13 +158,23 @@ function buildDestination(
         const inTime = () => {
           if (timeout.aborted) throw new MixedDestinationFailed(`no answer within ${timeoutMs / 1000} seconds`);
         };
+        let now = settings;
+        try {
+          now = (await lookFirst?.(signal, request)) ?? settings;
+        } catch (error) {
+          inTime();
+          // Whoever did not answer that has nothing of the text.
+          const isAnswer = !APICallError.isInstance(error) || error.statusCode !== undefined;
+          throw isAnswer ? failure(error) : new MixedDestinationFailed("the endpoint could not be reached");
+        }
+        const maxOutputTokens = Math.min(configuredModel?.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS, now.maxOutputTokens);
         // A single provider call avoids the native loop, tool resolution, retries, and SDK telemetry.
         let result: Awaited<ReturnType<typeof model.doGenerate>>;
         try {
           result = await model.doGenerate({
             prompt: [{ role: "user", content: [{ type: "text", text: content }] }],
             maxOutputTokens,
-            providerOptions: settings.providerOptions,
+            providerOptions: now.providerOptions,
             abortSignal: signal,
           });
         } catch (error) {
@@ -205,11 +217,12 @@ function buildDestination(
           text = text.replaceAll(key, "[redacted]");
           if (text.length > ANSWER_LIMIT) throw oversized;
         }
-        // Both chat adapters fill missing counts with zero. Retain only counts the endpoint
+        // Both of the SDK's chat adapters fill missing counts with zero. Retain only counts the endpoint
         // actually supplied. Anthropic's normalized input total also includes cache tokens.
         const { usage } = result;
-        const inputTokens = tokenCount(spec.provider === "anthropic" ? usage.inputTokens.total : usage.raw?.prompt_tokens);
-        const outputTokens = tokenCount(spec.provider === "anthropic" ? usage.outputTokens.total : usage.raw?.completion_tokens);
+        const isChat = spec.provider !== "anthropic" && spec.provider !== "ollama";
+        const inputTokens = tokenCount(isChat ? usage.raw?.prompt_tokens : usage.inputTokens.total);
+        const outputTokens = tokenCount(isChat ? usage.raw?.completion_tokens : usage.outputTokens.total);
         return {
           stopReason: unified === "length" ? "max_tokens" : "end_turn",
           text,
@@ -239,7 +252,9 @@ function failure(error: unknown): MixedDestinationFailed {
   if (known) return known;
   const codes = chain.map((at) => (at as { code?: unknown }).code).filter((code) => typeof code === "string");
   const status = chain.find((at) => APICallError.isInstance(at))?.statusCode;
+  const unfit = chain.find((at) => at instanceof UnfitServerError);
   const reason = () => {
+    if (unfit) return `the endpoint ${unfit.message}`;
     if (status === 401 || status === 403) return `the endpoint refused the credentials (HTTP ${status})`;
     if (status !== undefined && status >= 300) return `the endpoint answered HTTP ${status}`;
     // Before the status of a success: the SDK gives that to an answer whose connection broke in the middle.

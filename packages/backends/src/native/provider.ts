@@ -515,9 +515,9 @@ export interface NativeModel {
   };
   /**
    * What has to be so before a chat goes to a server of the owner's, asked before each turn. It has nothing of the chat and
-   * goes past `fetch`. Gives the settings that then hold, and throws why the server gets no chat.
+   * goes past the model's `fetch`. Gives the settings that then hold, and throws why the server gets no chat.
    */
-  look?: (signal: AbortSignal) => Promise<NativeModel["settings"]>;
+  look?: (signal: AbortSignal, fetch?: typeof globalThis.fetch) => Promise<NativeModel["settings"]>;
   /** Whether the server's chat template may take no two calls at once (callsApart in history.ts). */
   oneCallEach: boolean;
   baseURL: string;
@@ -611,9 +611,9 @@ export function buildNativeModel(
     maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
     providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
   };
-  const look = async (signal: AbortSignal) => {
+  const look = async (signal: AbortSignal, fetch = nativeProviderFetch) => {
     if (dialect === OLLAMA) {
-      return ollamaSettings(entry, await lookAtOllama(spec.model, { ...common, fetch: nativeProviderFetch }, signal));
+      return ollamaSettings(entry, await lookAtOllama(spec.model, { ...common, fetch }, signal));
     }
     await refuseSilence(baseURL, signal);
     return settings;
