@@ -273,32 +273,50 @@ export function timeFits(time: string, now: number): boolean {
 }
 
 /**
- * The requests of one device, or of one pairing, that ran at this door, so that none of them runs twice. What it refuses
- * it does not remember: a request that came too early, or to a full memory, can still run while its time fits.
+ * The requests of one device, or of one pairing, that ran at this door, so that none of them runs twice. Nor does one run
+ * later that was refused because the clocks differ: the phone says that it did not run, and somebody may have kept it.
+ * Two can still run while their time fits: one that came to a full memory, and one that does no harm then (OpenDoor).
  */
 export class RequestNumbers {
-  private readonly times = new Map<string, number>();
-  /** The latest time of a number that was forgotten: when monadd's clock goes back, it must not count as new. */
-  private forgotten = 0;
+  /** By number, until `until`: a request that ran, or one that was refused before its time. */
+  private readonly known = new Map<string, { sent: number; until: number; ran: boolean }>();
+  /** Nothing with this time or an earlier one runs any more, also when monadd's clock goes back. */
+  private over = 0;
 
-  /** Remembers a request whose proof fits, or says why it is refused. `now` is monadd's clock. */
-  take(time: string, number: string, now: number): "clock_differs" | "request_repeated" | "too_many_requests" | undefined {
-    for (const [known, sent] of this.times) {
-      if (now - sent > CLOCK_WINDOW_MS) {
-        this.times.delete(known);
-        this.forgotten = Math.max(this.forgotten, sent);
+  /**
+   * Remembers a request whose proof fits, or says why it is refused. `now` is monadd's clock, and `harmless` says that
+   * it may run after it was refused for its time.
+   */
+  take(time: string, number: string, now: number, harmless = false): "clock_differs" | "request_repeated" | "too_many_requests" | undefined {
+    for (const [other, { sent, until }] of this.known) {
+      if (now > until) {
+        this.known.delete(other);
+        this.over = Math.max(this.over, sent);
       }
     }
-    if (!timeFits(time, now) || Number(time) <= this.forgotten) {
+    const sent = Number(time);
+    const known = this.known.get(number);
+    if (known?.ran) {
+      return "request_repeated"; // Also when its time is over by now: clock_differs would say that it did not run.
+    }
+    if (!timeFits(time, now) || sent <= this.over) {
+      if (harmless) {
+        // Neither remembered nor counted.
+      } else if (sent > now && (known || this.known.size < REQUEST_NUMBERS_MAX)) {
+        const latest = Math.max(sent, known?.sent ?? 0);
+        this.known.set(number, { sent: latest, until: latest + CLOCK_WINDOW_MS, ran: false });
+      } else if (sent > this.over) {
+        this.over = sent;
+      }
       return "clock_differs";
     }
-    if (this.times.has(number)) {
+    if (known) {
       return "request_repeated";
     }
-    if (this.times.size >= REQUEST_NUMBERS_MAX) {
+    if (this.known.size >= REQUEST_NUMBERS_MAX) {
       return "too_many_requests";
     }
-    this.times.set(number, Number(time));
+    this.known.set(number, { sent, until: Math.max(sent, now) + CLOCK_WINDOW_MS, ran: true });
     return undefined;
   }
 }

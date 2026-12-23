@@ -1,10 +1,10 @@
 import { appConfigPath, ensureAppConfig, writeAppConfig } from "@aaroncx/engine";
-import { cleanDisplayName, type DeviceSummary, MachineNameSchema } from "@aaroncx/protocol";
+import { type DeviceSummary, MachineNameSchema } from "@aaroncx/protocol";
 import { daemonPairingControl, type PairingControl } from "./app-control.ts";
 import { ensureDaemon } from "./daemon.ts";
 import { exposeDoor, parseExposeFlags, tailscaleForExpose, unexposeDoor } from "./expose.ts";
 import { pairDevice } from "./pair.ts";
-import { displayText } from "./render.ts";
+import { displayText, localTime, nameKey } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
 
 /**
@@ -29,15 +29,6 @@ export function deviceUsage(): string {
   ].join("\n");
 }
 
-function localTime(iso: string | undefined): string {
-  if (iso === undefined) {
-    return "never";
-  }
-  const date = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 /** The devices as a table: name, key, paired, last seen, id. */
 export function deviceTable(devices: readonly DeviceSummary[]): string[] {
   const rows = [
@@ -60,11 +51,6 @@ export async function listDevices(control: PairingControl, terminal: Terminal): 
   }
   terminal.write(`${deviceTable(devices).join("\n")}\n`);
   return 0;
-}
-
-/** Folds a name as a person would compare it: cleaned like the phone's own, then without case. */
-function nameKey(name: string): string | undefined {
-  return cleanDisplayName(name, 1000)?.toLowerCase();
 }
 
 /** The devices `target` can mean: one id exactly, or every device with that name, or the ids it begins. */
