@@ -402,6 +402,7 @@ Measured on the development Mac, beside other work.
 |---|---|
 | `make test` | 847 pass, 0 fail: 505 of the engine (`MonadKit`), 342 of what the screens know and do (`MonadModels`) |
 | the app with its UI tests, `xcodebuild build-for-testing` for the simulator | compiles, no warnings |
+| the UI tests and the pictures of every screen, workflow "Look" on GitHub, a simulated iPhone Duo | the result is in pull request #78 |
 | `make release` | ok: none of the keys, computers and ports that only tests and the demo have is in it |
 | `bun run lint`, `bun run typecheck` | ok, 453 files; ok, 6 of 6 packages |
 | every test file of `packages/protocol`, Bun 1.3.14 | 474 pass, 0 fail (7 files) |
