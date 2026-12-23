@@ -1,7 +1,7 @@
 import Foundation
 
 /// The phone's copy of one machine's sessions, for reading without a connection. It can always be thrown away: the log on
-/// the machine is the original. It holds no key and no token. One file per machine, so that forgetting one is deleting it.
+/// the machine is the original. It holds no key. One file per machine, so that forgetting one is deleting it.
 ///
 /// An open conversation is in memory first. When the disk does not take it, because it is full or the phone is locked, it
 /// goes on from there.
@@ -41,7 +41,11 @@ public actor MachineStore {
 
     private var db: SQLite
     private let file: URL?
+    private let owner: String
     private var open: [String: Open] = [:]
+    /// Conversations whose copy went, until a new one is on disk. The old one can still be there, because the disk takes no change while it
+    /// is full. It ends before what the screen had, so whoever went on from it would miss what is between.
+    private var dropped: Set<String> = []
     /// How often the file was made anew.
     private var restarts = 0
     /// How many screens have a conversation open.
@@ -49,18 +53,21 @@ public actor MachineStore {
     /// Counts changes, over all conversations and never back.
     public private(set) var changeCount = 0
 
-    private static let version: Int64 = 2
+    /// 3 says whose the copy is. One of version 2 goes as a whole, also drafts and messages that were not sent: neither it nor the list of
+    /// computers of that time has any keys, so nobody can say that it is of the computer that is paired now.
+    private static let version: Int64 = 3
 
-    /// Without a file it lives in memory.
-    public init(file: URL? = nil) throws {
-        self.file = file
+    /// Without a file it lives in memory. `owner` is the computer whose sessions these are, by its keys. What another one left in the file
+    /// goes before anybody can read it.
+    public init(file: URL? = nil, owner: String = "") throws {
+        (self.file, self.owner) = (file, owner)
         if let file { try Self.prepare(file) }
         do {
-            db = try Self.open(file)
+            db = try Self.open(file, owner)
         } catch let failure as SQLite.Failure where file != nil && Self.isDamaged(failure) {
             try Self.remove(file!)
             try Self.prepare(file!)
-            db = try Self.open(file)
+            db = try Self.open(file, owner)
         }
     }
 
@@ -184,6 +191,10 @@ public actor MachineStore {
             }
         }
         guard restarts == before else { throw Missing() }
+        if now.builder.isUnclear {
+            drop(session)
+            throw Missing()
+        }
         defer { open[session] = now }
         let changed = now.builder.takeChanges()
         if !changed.isEmpty { changeCount += 1 }
@@ -215,6 +226,7 @@ public actor MachineStore {
             }
         }
         (open[session]!.unsaved, open[session]!.gone, open[session]!.isAnew) = ([:], [], false)
+        dropped.remove(session)
     }
 
     /// Puts a page before what is here. Where a page ends, a call or a plan can be in two halves, or have its end several
@@ -345,7 +357,7 @@ public actor MachineStore {
 
     // MARK: The file
 
-    private static func open(_ file: URL?) throws -> SQLite {
+    private static func open(_ file: URL?, _ owner: String) throws -> SQLite {
         let db = try SQLite(path: file?.path(percentEncoded: false) ?? ":memory:")
         // Exclusive, so that SQLite shares no memory through a file: iOS takes that away when the phone is locked, and the app
         // would end at the next look at it.
@@ -355,25 +367,33 @@ public actor MachineStore {
             PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;
             """)
         let version = try db.query("PRAGMA user_version") { $0.integer(0) }.first ?? 0
-        if version != Self.version {
-            // Made by another version of the app: start over rather than translate a copy.
-            try db.script(
-                """
-                DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS rows; DROP TABLE IF EXISTS drafts;
-                DROP TABLE IF EXISTS outbox;
-                CREATE TABLE sessions (
-                    id TEXT PRIMARY KEY, active_at TEXT NOT NULL DEFAULT '', summary BLOB,
-                    cursor INTEGER, has_start INTEGER NOT NULL DEFAULT 0, opened_at REAL, state BLOB
-                ) WITHOUT ROWID;
-                CREATE TABLE rows (
-                    session TEXT NOT NULL, position INTEGER NOT NULL, key TEXT, is_prompt INTEGER NOT NULL, body BLOB NOT NULL,
-                    PRIMARY KEY (session, position)
-                );
-                CREATE INDEX rows_key ON rows (session, key) WHERE key IS NOT NULL;
-                CREATE TABLE drafts (session TEXT PRIMARY KEY, text TEXT NOT NULL) WITHOUT ROWID;
-                CREATE TABLE outbox (session TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
-                PRAGMA user_version = \(Self.version);
-                """)
+        let isOwn = try version == Self.version && db.query("SELECT keys FROM owner") { $0.text(0) } == [owner]
+        if !isOwn {
+            // Made by another version of the app, or for another computer: start over rather than translate a copy or give it away. All of it
+            // or nothing, or an app that is ended in between leaves the old rows to the new owner.
+            try db.transaction {
+                try db.script(
+                    """
+                    DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS rows; DROP TABLE IF EXISTS drafts;
+                    DROP TABLE IF EXISTS outbox; DROP TABLE IF EXISTS owner;
+                    CREATE TABLE sessions (
+                        id TEXT PRIMARY KEY, active_at TEXT NOT NULL DEFAULT '', summary BLOB,
+                        cursor INTEGER, has_start INTEGER NOT NULL DEFAULT 0, opened_at REAL, state BLOB
+                    ) WITHOUT ROWID;
+                    CREATE TABLE rows (
+                        session TEXT NOT NULL, position INTEGER NOT NULL, key TEXT, is_prompt INTEGER NOT NULL, body BLOB NOT NULL,
+                        PRIMARY KEY (session, position)
+                    );
+                    CREATE INDEX rows_key ON rows (session, key) WHERE key IS NOT NULL;
+                    CREATE TABLE drafts (session TEXT PRIMARY KEY, text TEXT NOT NULL) WITHOUT ROWID;
+                    CREATE TABLE outbox (session TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
+                    CREATE TABLE owner (keys TEXT NOT NULL);
+                    PRAGMA user_version = \(Self.version);
+                    """)
+                try db.run("INSERT INTO owner (keys) VALUES (?)", .text(owner))
+            }
+            // The texts are still in the file until then, and iOS ends an app without closing it.
+            try wipe(db)
         }
         return db
     }
@@ -415,7 +435,7 @@ public actor MachineStore {
                 try? Self.prepare(file)
             }
             // Without a file that works, this run of the app goes on in memory.
-            db = try (try? Self.open(file)) ?? Self.open(nil)
+            db = try (try? Self.open(file, owner)) ?? Self.open(nil, owner)
             throw Missing()
         }
     }
@@ -433,6 +453,10 @@ public actor MachineStore {
         let pages = try db.query("PRAGMA page_count") { $0.integer(0) }.first ?? 0
         _ = try db.query("PRAGMA max_page_count = \(isFull ? pages : 1 << 30)") { $0.integer(0) }
     }
+
+    /// For tests: a disk that takes nothing, not even that something goes. One without any room is like that, because SQLite writes a
+    /// change beside the database first.
+    func refuse(_ refuses: Bool = true) throws { try db.script("PRAGMA query_only = \(refuses ? "ON" : "OFF")") }
     #endif
 
     // MARK: Rows
@@ -443,12 +467,13 @@ public actor MachineStore {
 
     private static func builder(for page: EventPage) -> TranscriptBuilder {
         TranscriptBuilder(
-            after: (page.events.first.map { $0.firstSeq ?? $0.seq } ?? 1) - 1,
+            after: (page.start ?? 1) - 1,
             isInTurn: page.startsInTurn ?? (!page.isFirst && page.events.first?.kind != .prompt))
     }
 
     private func stored(_ session: String) throws -> Place? {
-        try onAnyDisk {
+        if dropped.contains(session) { return nil }
+        return try onAnyDisk {
             try $0.query("SELECT cursor, has_start FROM sessions WHERE id = ?", .text(session)) {
                 $0.isNull(0) ? nil : Place(cursor: $0.integer(0), hasStart: $0.integer(1) == 1)
             }.first ?? nil
@@ -489,7 +514,7 @@ public actor MachineStore {
         try? save(session: session)
         let now = open[session]
         var found = Self.byPosition((now?.unsaved ?? [:]).values.filter { isIn($0.position) })
-        if now?.isAnew != true {
+        if now?.isAnew != true, !dropped.contains(session) {
             let gone = now?.gone ?? []
             let some = Int64(limit.addingReportingOverflow(gone.count).overflow ? .max : limit + gone.count)
             let stored = try read(session, "SELECT body FROM rows WHERE session = ?1 AND \(part) LIMIT ?3", .integer(border), .integer(some))
@@ -534,15 +559,21 @@ public actor MachineStore {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
-            open[session] = nil
             restarts += 1
-            try onAnyDisk { db in
-                try db.transaction {
-                    try db.run("DELETE FROM rows WHERE session = ?", .text(session))
-                    try db.run("UPDATE sessions SET cursor = NULL, has_start = 0, state = NULL WHERE id = ?", .text(session))
-                }
-            }
+            drop(session)
             throw Missing()
+        }
+    }
+
+    /// Whether the disk takes it or not, nobody finds this copy again.
+    private func drop(_ session: String) {
+        open[session] = nil
+        dropped.insert(session)
+        try? onAnyDisk { db in
+            try db.transaction {
+                try db.run("DELETE FROM rows WHERE session = ?", .text(session))
+                try db.run("UPDATE sessions SET cursor = NULL, has_start = 0, state = NULL WHERE id = ?", .text(session))
+            }
         }
     }
 }

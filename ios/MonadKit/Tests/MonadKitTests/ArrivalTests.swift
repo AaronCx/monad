@@ -139,6 +139,78 @@ private struct Story {
         }
     }
 
+    /// The computer of a story, on a line where no stream gets further than a few events. The first one gets to none.
+    private actor Slow: SessionSource {
+        let story: Story
+        /// How much of the story has happened.
+        private var head: Int
+        private var dice: Dice
+        private(set) var (streams, pages) = (0, 0)
+
+        init(_ story: Story, head: Int, seed: UInt64) { (self.story, self.head, dice) = (story, head, Dice(state: seed)) }
+
+        func events(of _: String, before seq: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage {
+            pages += 1
+            if Int.random(in: 0...4, using: &dice) == 0 { throw .unreachable("") }
+            let end = story.events.prefix(head).prefix { $0.seq < seq ?? .max }.count
+            // It goes on while the phone reads.
+            head = min(head + Int.random(in: 0...3, using: &dice), story.events.count)
+            return story.page(([0] + story.cuts).filter { $0 < end }.suffix(3).randomElement(using: &dice)!..<end)
+        }
+
+        func openEvents(of _: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
+            streams += 1
+            let rest = story.events.drop { $0.seq <= seq }
+            head = story.events.count
+            let (stream, out) = AsyncThrowingStream<StreamPart, any Error>.makeStream()
+            out.yield(.proven)
+            for event in rest.prefix(streams == 1 ? 0 : Int.random(in: 0...3, using: &dice)) {
+                out.yield(.event(Data("id: \(event.seq)\nevent: event\ndata: ".utf8) + (try! JSONEncoder().encode(event)) + Data("\n\n".utf8)))
+            }
+            if !rest.isEmpty { out.finish(throwing: URLError(.dataLengthExceedsMaximum)) }
+            // The last one stays, so nobody has to end.
+            last = out
+            return stream
+        }
+        private var last: AsyncThrowingStream<StreamPart, any Error>.Continuation?
+    }
+
+    /// Pages behind what is known, with messages that go on across the border, are as good as the stream.
+    @Test(.timeLimit(.minutes(1)), arguments: 1...100) func aPhoneThatIsTooSlowForTheStreamSeesTheSame(seed: UInt64) async throws {
+        let story = Story(seed: seed)
+        var dice = Dice(state: seed &* 7919)
+        let head = Int.random(in: 1...story.events.count, using: &dice)
+        let store = try MachineStore()
+        let known = Int.random(in: 1...head, using: &dice)
+        await store.begin("s", with: story.page(0..<known))
+        var backoff = Backoff()
+        (backoff.first, backoff.longest) = (.milliseconds(1), .milliseconds(1))
+        let machine = Slow(story, head: head, seed: seed)
+        let feed = SessionFeed(session: "s", source: machine, store: store, clock: ContinuousClock(), backoff: backoff, gather: .milliseconds(1), saveEvery: .zero)
+        let seen = Collector(feed.news)
+        await feed.start()
+        try await eventually("all of it") { try await store.place(of: "s")?.cursor == story.events.last?.seq }
+        await feed.stop()
+        try await eventually("the end") { await seen.isOver }
+        #expect(await (machine.pages > 0) == (known < story.events.count))
+        let expected = build(story.events)
+        var screen: [Int64: TranscriptRow] = [:]
+        for news in await seen.items {
+            switch news {
+            case .reset(let rows): screen = Dictionary(uniqueKeysWithValues: rows.map { ($0.position, $0) })
+            case .rows(let rows): for row in rows { screen[row.position] = row }
+            default: break
+            }
+        }
+        let first = try #require(try await store.rows(of: "s", limit: 10_000).first?.position)
+        // It has less when the copy had to come again: then it begins with its newest page.
+        #expect(try await store.rows(of: "s", limit: 10_000).map(\.position) == expected.map(\.position).filter { $0 >= first })
+        if try await store.place(of: "s")?.hasStart == true {
+            #expect(try await store.rows(of: "s", limit: 10_000) == expected)
+            #expect(screen.values.sorted { $0.position < $1.position } == expected)
+        }
+    }
+
     /// The case that it is about, to read: a command in the background ends when its turn is on no page yet.
     @Test func theEndOfACallFindsItsBeginning() async throws {
         let store = try MachineStore()

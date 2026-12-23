@@ -12,12 +12,20 @@ public struct AppEnvironment: Sendable {
     /// A key from what was kept of it.
     public var key: @Sendable (_ handle: Data) throws -> any DeviceKey
     public var handle: @Sendable (_ key: any DeviceKey) -> Data
+    /// The key that signs the requests to one computer, from what was kept of it.
+    public var requestKey: @Sendable (_ handle: Data) throws(KeyMiss) -> any RequestKey = { handle throws(KeyMiss) in try SecureEnclaveRequestKey(handle: handle) }
+    /// A new one, for a computer that is being paired. That fails while the phone is locked.
+    public var newRequestKey: @Sendable () throws -> any RequestKey = { try SecureEnclaveRequestKey() }
     public var phoneName: String
     public var backoff = Backoff()
     /// How long a computer can be silent before it counts as out of reach. A short break is none.
     public var patience: Duration = .seconds(4)
+    /// How that time goes by.
+    public var waitsOut: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// Between two looks at what cannot be pushed.
     public var now: @Sendable () -> Date = { .now }
+    /// Between two questions of a pairing.
+    public var pause: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
     public init(
         secrets: any SecretStore, folder: URL?, transport: @escaping @Sendable () -> any Transport, newKey: @escaping @Sendable () throws -> any DeviceKey,
@@ -41,8 +49,14 @@ struct SavedMachine: Codable {
     var key: Data
 }
 
-/// Stands where a key was that is void: after a change of Face ID or Touch ID the Secure Enclave does not give it back. The
-/// computer can still be read, and be left.
+/// What the Keychain had of a computer while a token stood for this phone there. Only to know it by.
+struct ComputerWithToken: Decodable {
+    struct Credentials: Decodable { var token: String }
+    var credentials: Credentials
+}
+
+/// Stands where a key was that is void: after a change of Face ID or Touch ID the Secure Enclave does not give it back. What
+/// needs no finger still works: reading, writing where the agent asks before it does something, stopping a turn, and leaving the computer.
 struct VoidKey: DeviceKey {
     struct Gone: Error {}
     var kind: String { "none" }
@@ -52,23 +66,54 @@ struct VoidKey: DeviceKey {
 
 /// What went wrong, for a person.
 public enum Words {
+    static let isItAwake = "Is it awake, and is Tailscale on here and there?"
+    static let isItBusy = "It can be busy, or the connection is too slow."
+    /// What VoiceOver says of a session's ring, whatever the reason is. The reason stands with its computer, and only one of them is that this
+    /// is out of reach.
+    public static let nothingComes = "Nothing comes from this computer"
+    static let notShown = "Nothing that it says is shown here. If monad was set up anew there, pair this phone again."
+
     public static func of(_ failure: MachineFailure, _ machine: String) -> String {
         switch failure {
         case .noMonadd: "\(machine) is on, but monadd does not answer there."
-        case .unreachable: "\(machine) cannot be reached. Is it awake, and is Tailscale on here and there?"
-        // Another login than at pairing gets this answer too, and then nothing is lost.
-        case .unpaired: "\(machine) refused this pairing. Check your Tailscale login."
-        // Tailscale named nobody, as for a phone with a tag. Somebody else than at pairing is `unpaired`.
+        case _ where failure.isBrokenLine: "The answer of \(machine) did not come through. The connection broke, or it is too slow."
+        case .busy: "\(machine) did not answer in time. \(isItBusy)"
+        case .unreachable: "\(machine) cannot be reached. \(isItAwake)"
+        case .notThrough: "That did not get through. It was too large, or the connection is too slow."
+        case .stranger: "Something else answers at the address of \(machine). \(notShown)"
+        case .removed: "\(machine) removed this phone. You can still read what is saved here."
+        case .locked: "Nothing was sent, because this phone is locked. Unlock it and try again."
+        case .keyGone: "This phone has lost its key for \(machine). Pair it again."
+        case .unpaired: "This phone is not paired with \(machine) any more."
+        // The computer's own words for these are about the way of a request, of which nobody who uses the app has heard. Tailscale can also
+        // have named nobody, as for a phone with a tag, and the computer does not say which of the two it was.
         case .refused(_, "login_refused", _):
-            "Tailscale does not tell \(machine) who uses this phone. Sign in to Tailscale on this phone with your own account."
-        case .refused(_, "too_many_failures", _): "\(machine) had too many wrong tries. Wait a minute."
-        case .refused(_, "signature_invalid", _): "That took too long. Try it once more."
-        case .refused(_, "pairing_invalid", _): "This code is not good any more. Make a new one on the computer."
-        case .refused(_, "pairing_used", _): "Another phone was faster with this code. If that was not you, say no on the computer and make a new one."
-        case .refused(_, "software_key_refused", _): "\(machine) takes only a phone with a Secure Enclave."
+            "Tailscale on this phone has another account than when you paired it with \(machine), or none that \(machine) is told of. "
+                + "Sign in to Tailscale on this phone with the account that you used then."
+        case .refused(_, "too_many_requests", _): "\(machine) got too many requests from this phone. Wait a minute."
+        case .refused(_, "too_many_streams", _):
+            "\(machine) still has earlier connections of this phone open. They end by themselves, which can take a few minutes."
+        case .refused(_, "clock_differs", _): "The clocks of this phone and of \(machine) differ by more than a minute. Set both to the right time."
+        case .refused(_, "seal_refused", _):
+            "\(machine) could not open what this phone sent. That is a fault in monad, so trying again does not help. One of the two may need an update."
+        case _ where failure.isDoubt: "It is not certain that this arrived. Look at the session before you do it again."
+        case .refused(_, "door_changed", _): "monadd on \(machine) was started again just now. Try it once more."
+        case .refused(_, "signature_invalid", _):
+            "\(machine) could not check your confirmation. Try it once more, and pair this phone again if that does not help."
         case .refused(_, _, let message): message.isEmpty ? "\(machine) said no." : message
         case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
-        case .unsigned: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
+        case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
+        }
+    }
+
+    /// Why nothing more of a mixed session comes. It is asked for again until that has no point.
+    public static func ofReading(_ failure: MachineFailure, _ machine: String) -> String {
+        switch failure {
+        case .unreadable: "Could not read this transcript. Refresh to try again."
+        case .locked: "This phone is locked. The transcript goes on when it is unlocked."
+        case .keyGone, .refused(_, "seal_refused", _): of(failure, machine)
+        case _ where failure.isWorthSaying: of(failure, machine)
+        default: failure.isFinal ? "Session unavailable." : "Connection lost. Reconnecting\u{2026}"
         }
     }
 }

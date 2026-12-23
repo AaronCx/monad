@@ -27,8 +27,8 @@
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- ATS also permits .local and LAN addresses here. The app itself
-		     (MachineAddress in MonadKit) takes nothing but https, and in a
-		     Debug build also this device, where a test's monadd listens. -->
+		     (ProofForm in MonadKit) takes nothing but https. A Debug build can
+		     be told to connect to this device, where a test's monadd listens. -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

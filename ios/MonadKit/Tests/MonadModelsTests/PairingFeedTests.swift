@@ -25,15 +25,16 @@ private actor RefusedSessionRequest: Transport {
         if let url = request.url {
             if url.path() == "\(path)/prompt", request.httpMethod == "POST" {
                 prompts += 1
-                if refused == .prompt { return unauthorized(at: url) }
+                if refused == .prompt { return await removed(request) }
             }
-            if refused == .session, url.path() == path, request.httpMethod == "GET" { return unauthorized(at: url) }
-            if refused == .remove, url.path() == "/app/v1/device", request.httpMethod == "DELETE" { return unauthorized(at: url) }
-            if refused == .answer, url.path().hasPrefix("\(path)/permissions/"), request.httpMethod == "POST" { return unauthorized(at: url) }
+            if refused == .session, url.path() == path, request.httpMethod == "GET" { return await removed(request) }
+            if refused == .remove, url.path() == "/app/v1/device", request.httpMethod == "DELETE" { return await removed(request) }
+            if refused == .answer, url.path().hasPrefix("\(path)/permissions/"), request.httpMethod == "POST" { return await removed(request) }
             if refused == .search, url.path() == "/app/v1/search" {
                 // A response already in flight can arrive after cancellation or another pairing check.
-                _ = try await machine.send(request)
-                return unauthorized(at: url)
+                refusals += 1
+                await machine.refuse("POST /search", 401, "device_revoked")
+                return try await machine.send(request)
             }
         }
         return try await machine.send(request)
@@ -43,27 +44,31 @@ private actor RefusedSessionRequest: Transport {
         guard let url = request.url, url.path() == "\(path)/events" else { return try await machine.open(request) }
         opens += 1
         guard refused == .events else { return try await machine.open(request) }
-        let (body, head) = unauthorized(at: url)
+        let (body, head) = await removed(request)
         return (head, AsyncThrowingStream { out in
             out.yield(body)
             out.finish()
         })
     }
 
-    private func unauthorized(at url: URL) -> (Data, HTTPURLResponse) {
+    /// By the computer itself. Nobody else can end a pairing.
+    private func removed(_ request: URLRequest) async -> (Data, HTTPURLResponse) {
         refusals += 1
-        let head = HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
-        let body = Data(#"{"error":{"code":"unauthorized","message":"Fixture"}}"#.utf8)
-        return (body, head)
+        return await machine.answer(request, 401, Data(Between.refusal("device_revoked").utf8))
     }
 }
 
 /// Stands between the phone and a computer, and answers instead of it when a test wants that.
 actor Between: Transport {
     enum Reply: Sendable {
+        /// Somebody else at its address, or on the way. It cannot show that it is the computer.
         case says(Int, String)
+        /// The computer itself, which does nothing that was asked for then.
+        case computer(Int, String)
         /// The computer gets the request, and the phone never gets the answer.
         case lost
+        /// The computer gets the request, and takes longer for it than the phone waits.
+        case late
         /// Nothing comes, until whoever asked gives up.
         case silence
     }
@@ -73,23 +78,29 @@ actor Between: Transport {
 
     private let machine: FakeMachine
     private var replies: [String: [Reply]] = [:]
+    private var under: (start: String, reply: Reply)?
     private var asked: [String] = []
-    private var kept: String?
 
     init(_ machine: FakeMachine) { self.machine = machine }
 
     /// What the next requests of this kind get, one each: "GET /machine".
-    func next(_ request: String, _ replies: Reply...) { self.replies[request, default: []] += replies }
+    func next(_ request: String, _ replies: Reply...) { next(request, replies) }
+    func next(_ request: String, _ replies: [Reply]) { self.replies[request, default: []] += replies }
+    /// The same for one whose end is not known yet, as with the id of a message.
+    func nextUnder(_ start: String, _ reply: Reply) { under = (start, reply) }
     /// The computer answers these itself again.
     func forget(_ request: String) { replies[request] = nil }
     func count(_ request: String) -> Int { asked.count { $0 == request } }
     /// Events of this name do not reach the phone from now on.
-    func keep(_ event: String?) { kept = event }
-    private func passes(_ frame: Data) -> Bool { kept.map { !String(decoding: frame, as: UTF8.self).hasPrefix("event: \($0)\n") } ?? true }
+    func keep(_ event: String?) async { await machine.withhold(event) }
 
     private func reply(to request: URLRequest) -> Reply? {
         let name = "\(request.httpMethod ?? "") \(request.url?.path().dropFirst("/app/v1".count) ?? "")"
         asked.append(name)
+        if let under, name.hasPrefix(under.start) {
+            self.under = nil
+            return under.reply
+        }
         guard let first = replies[name]?.first else { return nil }
         replies[name]?.removeFirst()
         return first
@@ -102,9 +113,13 @@ actor Between: Transport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         switch reply(to: request) {
         case .says(let status, let body): return (Data(body.utf8), head(request, status))
+        case .computer(let status, let body): return await machine.answer(request, status, Data(body.utf8))
         case .lost:
             _ = try await machine.send(request)
             throw URLError(.networkConnectionLost)
+        case .late:
+            _ = try await machine.send(request)
+            throw URLError(.timedOut)
         case .silence:
             try await Task.sleep(for: .seconds(60))
             throw URLError(.timedOut)
@@ -116,33 +131,28 @@ actor Between: Transport {
         switch reply(to: request) {
         case .says(let status, let body):
             return (head(request, status), AsyncThrowingStream { $0.yield(Data(body.utf8)); $0.finish() })
+        case .computer(let status, let body):
+            let (data, head) = await machine.answer(request, status, Data(body.utf8))
+            return (head, AsyncThrowingStream { $0.yield(data); $0.finish() })
         case .lost: throw URLError(.networkConnectionLost)
+        case .late: throw URLError(.timedOut)
         case .silence:
             try await Task.sleep(for: .seconds(60))
             throw URLError(.timedOut)
-        case nil:
-            let (head, frames) = try await machine.open(request)
-            let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
-            let passing = Task {
-                do {
-                    for try await frame in frames where passes(frame) { out.yield(frame) }
-                    out.finish()
-                } catch { out.finish(throwing: error) }
-            }
-            out.onTermination = { _ in passing.cancel() }
-            return (head, stream)
+        case nil: return try await machine.open(request)
         }
     }
 }
 
 /// An app on screen that is paired with this computer, and what stands between the two.
 @MainActor func appWithSomethingBetween(
-    _ machine: FakeMachine, active: Bool = true, key: (@Sendable (Data) throws -> any DeviceKey)? = nil
+    _ machine: FakeMachine, active: Bool = true, key: (@Sendable (Data) throws -> any DeviceKey)? = nil, pause: Duration? = nil
 ) async throws -> (AppModel, MachineModel, Between) {
     let between = Between(machine)
     var services = environment([machine])
     services.transport = { between }
     if let key { services.key = key }
+    if let pause { (services.backoff.first, services.backoff.longest) = (pause, pause) }
     let app = AppModel(services)
     let key = SoftwareKey()
     try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
@@ -182,26 +192,29 @@ actor Between: Transport {
         #expect(Words.of(.noMonadd, machine.name) == "Studio is on, but monadd does not answer there.")
         try await eventually("tried again until it answers") { machine.reach == .online }
         // What monadd itself says stays what it is.
-        await between.next("GET /projects", .says(status, Between.refusal("mixed_unavailable")))
+        await between.next("GET /projects", .computer(status, Between.refusal("mixed_unavailable")))
         await #expect(throws: MachineFailure.refused(status: status, code: "mixed_unavailable", message: "Fixture")) { try await machine.client.projects() }
         await app.end()
     }
 
-    /// Another Tailscale login on the phone gets the same answer as a pairing that was taken back, so nobody may be told that
-    /// the pairing is gone.
-    @Test func aRefusedPairingNamesTheTailscaleLogin() {
-        #expect(Words.of(.unpaired, "Studio") == "Studio refused this pairing. Check your Tailscale login.")
+    /// It is no matter of the Tailscale login: the computer says that in another way, and the pairing stays.
+    @Test func aPairingThatIsOverDoesNotNameTheLogin() {
+        #expect(Words.of(.unpaired, "Studio") == "This phone is not paired with Studio any more.")
+        #expect(Words.of(.removed, "Studio") == "Studio removed this phone. You can still read what is saved here.")
     }
 
-    /// monadd refuses the login only when Tailscale names nobody for the phone, as with one that has a tag. Another person than
-    /// at pairing gets the answer above.
-    @Test func aRefusedLoginIsNotSomebodyElse() {
+    /// monadd refuses the login when Tailscale names nobody for the phone, as with one that has a tag, or somebody else than at pairing. It
+    /// does not say which of the two, so the phone names both.
+    @Test func aRefusedLoginIsAnotherAccountOrNone() {
         #expect(
             Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")
-                == "Tailscale does not tell Studio who uses this phone. Sign in to Tailscale on this phone with your own account.")
+                == "Tailscale on this phone has another account than when you paired it with Studio, or none that Studio is told of. "
+                + "Sign in to Tailscale on this phone with the account that you used then.")
     }
 
-    @Test func pairingRetryResumesTheOpenConversation() async throws {
+    /// The computer says it in place of the stream of a conversation. Then no stream is opened any more, and what was missed comes after
+    /// the phone was paired again.
+    @Test func aRemovalEndsTheOpenConversationUntilThePhoneIsPairedAgain() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("Ordinary", turns: [("Start", [.say("Ready")])])
         let transport = RefusedSessionRequest(studio, session: session)
@@ -233,22 +246,23 @@ actor Between: Transport {
         #expect(await transport.opens == 2)
         #expect(talk.items.count == 2)
 
-        await app.retry(machine)
-        try await eventually("the open conversation reconnects and catches up") {
-            machine.reach == .online && talk.link == .live
-                && talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: while unpaired"]
+        let anew = try await pairAnew(app, with: studio).conversation(session)
+        #expect(anew !== talk)
+        #expect(await transport.opens == 2)
+        await anew.open()
+        await anew.open()
+        try await eventually("a conversation of the new pairing catches up") {
+            anew.link == .live && anew.items.last?.blocks.map { String($0.text.characters) } == ["You said: while unpaired"]
         }
-        #expect(machine.conversation(session) === talk)
-
-        await talk.close()
-        #expect(talk.link == .live)
-        await studio.work(on: "after retry", in: session)
+        await anew.close()
+        #expect(anew.link == .live)
+        await studio.work(on: "after it", in: session)
         try await eventually("the remaining screen receives a live reply") {
-            talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: after retry"]
+            anew.items.last?.blocks.map { String($0.text.characters) } == ["You said: after it"]
         }
         #expect(await transport.opens == 3)
-        await talk.close()
-        #expect(talk.link == .connecting)
+        await anew.close()
+        #expect(anew.link == .connecting && talk.link != .live)
         await app.end()
     }
 
@@ -267,7 +281,7 @@ actor Between: Transport {
         let requests = await studio.requests
         let reopened = ConversationModel(session: session, machine: machine, backoff: app.environment.backoff)
         await reopened.open()
-        #expect(reopened.link == .ended(Words.of(.unpaired, machine.name)))
+        #expect(reopened.link == .ended(Words.of(.removed, machine.name)))
         #expect(!reopened.isEmpty)
         #expect(reopened.items.last?.blocks.map { String($0.text.characters) } == ["Saved reply"])
         await machine.loadProjects()
@@ -291,20 +305,115 @@ actor Between: Transport {
         await talk.send()
         #expect(await transport.prompts == 1)
         #expect(machine.reach == .unpaired)
-        #expect(talk.link == .ended(Words.of(.unpaired, machine.name)))
+        #expect(talk.link == .ended(Words.of(.removed, machine.name)))
         #expect(!talk.canSend)
         let failed = try #require(talk.outbox.first)
-        #expect(failed.state == .failed(Words.of(.unpaired, machine.name)))
+        // It can have been taken just before.
+        #expect(failed.state == .unsure("Not sure whether it arrived. \(Words.of(.removed, machine.name))"))
 
+        // The computer would take it again. It is not asked.
         await transport.refuse(nil)
-        await app.retry(machine)
-        try await eventually("the conversation can send again") { machine.reach == .online && talk.link == .live && talk.canSend }
         await talk.sendAgain(failed.id)
-        try await eventually("the retried prompt receives a reply") {
-            talk.items.last?.blocks.map { String($0.text.characters) } == ["You said: try again"]
+        #expect(await transport.prompts == 1 && talk.outbox.map(\.id) == [failed.id])
+
+        let anew = try await pairAnew(app, with: studio).conversation(session)
+        await anew.open()
+        try await eventually("the conversation can send again") { anew.link == .live && anew.canSend }
+        anew.draft = "try again"
+        await anew.send()
+        try await eventually("the prompt receives a reply") {
+            anew.items.last?.blocks.map { String($0.text.characters) } == ["You said: try again"]
         }
         #expect(await transport.prompts == 2)
         #expect(await studio.log(of: session).count { $0.kind == .prompt } == 1)
+        await anew.close()
+        await app.end()
+    }
+
+    /// The computer's own word does not change. So it is asked nothing any more, whatever somebody does here, and also not to forget a
+    /// phone that it has forgotten.
+    @Test func aRemovalIsFinal() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("Ordinary", turns: [("Start", [.say("Ready")])])
+        let app = try await app(with: studio)
+        let machine = app.machines[0]
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.items.count == 2 && talk.canSend }
+        // It says so once, and would take the phone again after that. Only so can a request be seen here that must not go out.
+        await studio.refuse("POST /sessions/*/prompt", 401, "device_revoked")
+        talk.draft = "one"
+        await talk.send()
+        #expect(machine.reach == .unpaired && talk.link == .ended("Studio removed this phone. You can still read what is saved here."))
+        let requests = await studio.requests
+        await app.becomeInactive()
+        await app.becomeActive()
+        await app.networkChanged()
+        await app.phoneUnlocked()
+        await machine.refresh()
+        await machine.loadMore()
+        await machine.loadProjects()
+        if let sent = talk.outbox.first { await talk.sendAgain(sent.id) }
+        app.search("Ready")
+        await app.searching?.value
+        #expect(app.unsearched == ["Studio"])
+        #expect(await machine.rename(session, to: "b") == "Studio removed this phone. You can still read what is saved here.")
+        #expect(machine.reach == .unpaired && talk.items.count == 2 && talk.outbox.count == 1)
+        #expect(await app.remove(machine) == nil)
+        #expect(app.machines.isEmpty)
+        #expect(await studio.requests == requests)
+        await app.end()
+    }
+
+    /// What the computer says above, from somebody who cannot show that he is the computer. He can keep something from working, and that
+    /// is all.
+    @Test(arguments: ["device_revoked", "unauthorized", "login_refused"]) func nobodyElseCanEndThePairing(code: String) async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let session = await studio.tell("Ordinary", turns: [("Start", [.say("Ready")])])
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let talk = machine.conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        try await eventually("all is read") { app.mixedAccess(to: machine) != nil }
+        let access = try #require(app.mixedAccess(to: machine))
+        let page = Between.Reply.says(401, Between.refusal(code))
+        for stream in ["GET /stream", "GET /sessions/\(session)/events"] { await between.next(stream, page) }
+        await studio.hangUp()
+        try await eventually("both streams are back") { machine.reach == .online && talk.link == .live }
+
+        await between.next("GET /machine", page)
+        await machine.refresh()
+        #expect(machine.reach != .unpaired)
+        await between.next("GET /sessions/\(session)", page)
+        await machine.find(session)
+        #expect(machine.reach != .unpaired)
+        await between.next("POST /search", page)
+        app.search("Ready")
+        await app.searching?.value
+        #expect(machine.reach != .unpaired && app.unsearched == ["Studio"])
+        await between.next("GET /mixed", page)
+        await #expect(throws: MachineFailure.stranger(status: 401)) { try await access.client.mixedSessions() }
+
+        await studio.ask(["title": "Action", "folder": "/work", "choices": [["id": "n", "name": "No", "kind": "reject_once"]]], in: session)
+        try await eventually("a question") { machine.reach == .online && app.questions.count == 1 }
+        let question = app.questions[0]
+        await between.next("POST /sessions/\(session)/permissions/\(question.question.key)", page)
+        _ = await machine.answer(question, yes: false)
+        #expect(machine.reach != .unpaired && app.notice?.contains("removed this phone") != true)
+        #expect(await studio.open().count == 1)
+        await between.next("POST /sessions/\(session)/prompt", page)
+        talk.draft = "one"
+        await talk.send()
+        let sent = try #require(talk.outbox.first)
+        #expect(sent.state == .unsure("Not sure whether it arrived. \(Words.of(.stranger(status: 401), "Studio"))") && talk.canSend)
+
+        try await eventually("nothing has changed") { machine.reach == .online && talk.link == .live && app.questions.count == 1 }
+        #expect(access.isCurrent && app.mixedAccess(to: machine)?.id == access.id)
+        #expect(app.machine(studio.id) === machine)
+        // Nobody else can say that the phone is off the list either.
+        await between.next("DELETE /device", page)
+        #expect(await app.remove(machine) == "Studio could not be told. Run \"monad device revoke\" there as well.")
+        #expect(await studio.deviceList == ["Duo"])
         await talk.close()
         await app.end()
     }
@@ -322,12 +431,12 @@ actor Between: Transport {
         await studio.revokeAll()
         try await eventually("refused") { talk.machine.reach == .unpaired }
         #expect(!talk.canSend)
-        #expect(talk.whyNotSend == "Studio refused this pairing. Check your Tailscale login, then retry on the list of sessions.")
+        #expect(talk.whyNotSend == "Studio removed this phone. Pair it again to write here.")
         await talk.close()
         await app.end()
     }
 
-    @Test func aRefusedAnswerLeavesANoticeUntilRetry() async throws {
+    @Test func aRefusedAnswerLeavesANoticeUntilThePhoneIsPairedAgain() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("Private question")
         let transport = RefusedSessionRequest(studio, session: session)
@@ -340,12 +449,18 @@ actor Between: Transport {
         _ = await machine.answer(question, yes: false)
         #expect(await transport.refusals == 1)
         #expect(machine.reach == .unpaired && app.questions.isEmpty)
-        #expect(app.notice == "Could not confirm the answer. \(Words.of(.unpaired, machine.name))")
+        #expect(app.notice == "Could not confirm the answer. \(Words.of(.removed, machine.name))")
         #expect(await studio.open().count == 1)
-        await app.retry(machine)
-        #expect(machine.reach == .online && app.notice == nil && app.questions.count == 1)
-        _ = await machine.answer(question, yes: false)
+        await transport.refuse(nil)
+        let anew = try await pairAnew(app, with: studio)
         #expect(app.notice == nil)
+        try await eventually("the question is asked in the new pairing") { app.questions.count == 1 }
+        // Only as it is shown there. What was on screen before answers nothing.
+        #expect(app.questions[0].id != question.id)
+        _ = await anew.answer(question, yes: false)
+        #expect(await studio.open().count == 1)
+        _ = await anew.answer(app.questions[0], yes: false)
+        #expect(await studio.open().isEmpty && app.notice == nil)
         #expect(await transport.refusals == 1)
         await app.end()
     }
@@ -366,7 +481,7 @@ actor Between: Transport {
         let talk = machine.conversation(session)
         await talk.open()
         #expect(machine.reach == .unpaired && !talk.canSend)
-        #expect(talk.link == .ended(Words.of(.unpaired, machine.name)))
+        #expect(talk.link == .ended(Words.of(.removed, machine.name)))
         #expect(talk.items.count == 300 && !talk.isAtStart && talk.isAtEnd)
         #expect(talk.items.last?.blocks.map { String($0.text.characters) } == ["answer \(turns)"])
         for _ in 0..<4 where !talk.isAtStart {
@@ -433,7 +548,7 @@ actor Between: Transport {
     }
 
     @Test(arguments: [false, true])
-    func aLateSearchRefusalBelongsToThePairingThatSentIt(retried: Bool) async throws {
+    func aLateSearchRefusalBelongsToThePairingThatSentIt(pairedAgain: Bool) async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("Earlier work")
         let transport = RefusedSessionRequest(studio, session: session)
@@ -444,24 +559,27 @@ actor Between: Transport {
         let pending = app.searching
         try await eventually("search in flight") { await studio.isHolding }
         app.search("")
-        if retried {
-            machine.refusedPairing()
-            await app.retry(machine)
-            #expect(machine.reach == .online)
-        }
+        let now = pairedAgain ? try await pairAnew(app, with: studio) : machine
         await studio.letGo()
         await pending?.value
         #expect(await transport.refusals == 1)
-        #expect(machine.reach == (retried ? .online : .unpaired))
+        #expect(now.reach == (pairedAgain ? .online : .unpaired) && app.machine(studio.id) === now)
         #expect(app.hits == nil && app.searchText.isEmpty)
         await app.end()
     }
 
-    @Test(arguments: [false, true])
-    func removalEndsAccessEvenWhenLocalCleanupCannotFinish(alreadyRevoked: Bool) async throws {
+    enum Removal: CaseIterable, Sendable {
+        case works
+        /// The computer itself says that this phone is off its list, so there is nothing more to do there.
+        case isDoneAlready
+    }
+
+    @Test(arguments: Removal.allCases)
+    func removalEndsAccessEvenWhenLocalCleanupCannotFinish(removal: Removal) async throws {
         let studio = FakeMachine(name: "Studio")
         let transport = RefusedSessionRequest(studio, session: await studio.tell("Earlier work"))
         let (app, machine) = try await activeApp(with: studio, transport: transport)
+        let alreadyRevoked = removal != .works
         let secrets = try #require(app.environment.secrets as? FakeSecrets)
         if alreadyRevoked { await transport.refuse(.remove) }
         secrets.set(isLocked: true)
@@ -475,16 +593,25 @@ actor Between: Transport {
         await app.networkChanged()
         await machine.refresh()
         #expect(await studio.requests == before)
-        // Taken off is taken off. A refusal can come from a computer that still has this phone in its list.
-        #expect(await app.remove(machine) == (alreadyRevoked ? Self.mayStillListIt : nil))
-        #expect(await transport.refusals == (alreadyRevoked ? 2 : 0))
+        // Taken off is taken off.
+        #expect(await app.remove(machine) == nil)
+        #expect(await transport.refusals == (alreadyRevoked ? 1 : 0))
         #expect(await studio.requests.filter { $0 == "DELETE /device" }.count == (alreadyRevoked ? 0 : 1))
         #expect(app.machine(studio.id) == nil)
         await app.end()
     }
 
-    private static let mayStillListIt =
-        "Studio refused this pairing, so it may still list this phone. Run \"monad device list\" there to see, and \"monad device revoke\" to end it."
+    /// It does not take a request of another Tailscale login, so it still lists this phone, and somebody has to know that.
+    @Test func aComputerThatRefusesTheRemovalStillListsThePhone() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await app(with: studio)
+        await studio.set(login: "someone@example.com")
+        #expect(await app.remove(app.machines[0]) == "Studio could not be told. Run \"monad device revoke\" there as well.")
+        #expect(app.machines.isEmpty)
+        #expect(await studio.deviceList == ["Duo"])
+        #expect(await studio.requests.last == "DELETE /device")
+        await app.end()
+    }
 
     /// Once the phone is off the list everything is refused, also before the phone has read that it worked.
     @Test func aRemovalThatWorkedIsNoRefusal() async throws {
@@ -503,7 +630,7 @@ actor Between: Transport {
 
 /// Staying in touch with a computer whose answers fail in between.
 @MainActor @Suite struct MachineStreamTests {
-    private static let broken = Between.Reply.says(500, Between.refusal("internal"))
+    private static let broken = Between.Reply.computer(500, Between.refusal("internal"))
 
     /// The stream is open and says that the computer is there, but what was asked right after it did not come.
     @Test func aReadThatFailsAfterAConnectIsTriedAgain() async throws {
@@ -656,7 +783,9 @@ actor Between: Transport {
         await app.end()
     }
 
-    private static let refusal = Between.Reply.says(403, Between.refusal("login_refused"))
+    /// The computer has another address now than the one that this phone asks.
+    private static let refusal = Between.Reply.computer(421, Between.refusal("host_refused"))
+    private static let refused = MachineFailure.refused(status: 421, code: "host_refused", message: "Fixture")
     private func isOff(_ machine: MachineModel) -> Bool { if case .off = machine.reach { true } else { false } }
 
     /// A refusal for good ends the stream, but whatever caused it can be put right on the computer.
@@ -701,7 +830,7 @@ actor Between: Transport {
             await talk.close()
             await talk.open()
         }
-        let words = Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio")
+        let words = Words.of(Self.refused, "Studio")
         try await eventually("refused") { talk.link == .ended(words) && (theComputerToo ? isOff(machine) : machine.reach == .online) }
         // What is older can still be read meanwhile.
         let first = try #require(talk.items.first?.id)
@@ -732,7 +861,7 @@ actor Between: Transport {
         let events = "GET /sessions/\(session)/events"
         for _ in 0..<100 { await between.next(events, Self.refusal) }
         await studio.hangUp()
-        let refused = ConversationModel.Link.ended(Words.of(.refused(status: 403, code: "login_refused", message: ""), "Studio"))
+        let refused = ConversationModel.Link.ended(Words.of(Self.refused, "Studio"))
         try await eventually("refused") { talk.link == refused }
         let rows = talk.items.map(\.id)
         #expect(rows.count == 300 && !talk.isAtStart && !talk.isAtEnd)
@@ -762,7 +891,8 @@ actor Between: Transport {
     @Test func mixedSessionsCanBeOpenedDuringAShortBreak() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
         var services = environment([studio])
-        services.patience = .seconds(1)
+        let patience = Patience()
+        services.waitsOut = { _ in await patience.wait() }
         let app = AppModel(services)
         let key = SoftwareKey()
         try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
@@ -776,6 +906,7 @@ actor Between: Transport {
         try await eventually("a break") { machine.reach == .connecting }
         #expect(app.mixedAccess(to: machine)?.id == access.id && access.isCurrent)
         // It lasts.
+        patience.end()
         try await eventually("off") { isOff(machine) }
         #expect(app.mixedAccess(to: machine) == nil)
         await studio.set(isReachable: true)

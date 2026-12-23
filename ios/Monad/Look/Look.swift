@@ -1,3 +1,4 @@
+import MonadModels
 import SwiftUI
 import UIKit
 
@@ -47,6 +48,8 @@ enum Look {
     static let smallCorner: CGFloat = 10
     /// Text is easier to read when a line is not longer than this.
     static let readingWidth: CGFloat = 640
+    /// How much of a page fades before the bar at its lower edge.
+    static let fade: CGFloat = 22
 }
 
 extension Color {
@@ -84,7 +87,7 @@ extension View {
                 .background { Look.page.ignoresSafeArea(edges: .bottom) }
                 .overlay(alignment: .top) {
                     LinearGradient(colors: [Look.page.opacity(0), Look.page], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 22).offset(y: -22).allowsHitTesting(false)
+                        .frame(height: Look.fade).offset(y: -Look.fade).allowsHitTesting(false)
                 }
         }
     }
@@ -191,7 +194,7 @@ struct StateRing: View {
             case .working: "Working"
             case .waiting: "Waits for you"
             case .failed: "Failed"
-            case .off: "Computer not reachable"
+            case .off: LocalizedStringKey(Words.nothingComes)
             }
         guard let context else { return Text(state) }
         return Text("\(Text(state)), context \(context.formatted(.percent.precision(.fractionLength(0)))) full")
