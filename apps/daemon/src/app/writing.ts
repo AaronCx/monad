@@ -56,6 +56,7 @@ import {
   type SessionSummary,
   sha256Hex,
 } from "@aaroncx/protocol";
+import { SharedReadings } from "../shared-readings.ts";
 import { DeviceLimiter } from "./limiter.ts";
 import type { AppSessions } from "./sessions.ts";
 
@@ -133,34 +134,6 @@ interface SessionFolder {
   cwd: string;
   discard: () => Promise<void>;
   origin?: Pick<SessionOrigin, "kind" | "branch">;
-}
-
-/**
- * What is being read, by what it is: who asks for the same meanwhile shares it, so nothing is read twice at a time. Once
- * the lists have changed nobody who asks gets what began before: that is waited for, and then read anew, once for all.
- */
-class SharedReadings<T> {
-  private readonly running = new Map<string, { old: boolean; result: Promise<T> }>();
-
-  /** The lists changed. */
-  outdate(): void {
-    for (const reading of this.running.values()) {
-      reading.old = true;
-    }
-  }
-
-  async get(what: string, read: () => Promise<T>): Promise<T> {
-    let reading = this.running.get(what);
-    while (reading?.old) {
-      await reading.result;
-      reading = this.running.get(what);
-    }
-    if (reading === undefined) {
-      reading = { old: false, result: read().finally(() => this.running.delete(what)) };
-      this.running.set(what, reading);
-    }
-    return await reading.result;
-  }
 }
 
 /**

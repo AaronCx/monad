@@ -14,6 +14,7 @@ import {
 } from "@aaroncx/backends/native";
 import type { Receiver } from "@aaroncx/engine";
 import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
+import { SharedReadings } from "./shared-readings.ts";
 
 /**
  * The list of harnesses (decision record 0016): what a session can run on, how each stands and why. A phone gets it in
@@ -143,7 +144,7 @@ const modelsCount = (look: ServerLook) => (look.is === "ollama" && look.models.s
 class Kept<T> {
   seen: T | undefined;
   private until = 0;
-  private looking: Promise<T> | undefined;
+  private readonly looks = new SharedReadings<T>();
 
   constructor(
     private readonly look: () => Promise<T>,
@@ -164,18 +165,22 @@ class Kept<T> {
 
   /** After a look that ends from now on; one that is under way is not begun twice. */
   fresh(): Promise<T> {
-    this.looking ??= this.look().then((seen) => {
-      this.seen = seen;
-      this.until = Date.now() + this.counts(seen);
-      this.looking = undefined;
-      return seen;
+    return this.looks.get("", async () => {
+      this.seen = await this.look();
+      this.until = Date.now() + this.counts(this.seen);
+      return this.seen;
     });
-    return this.looking;
+  }
+
+  /** After a look that begins from now on: one that is under way may have asked too early. */
+  anew(): Promise<T> {
+    this.looks.outdate();
+    return this.fresh();
   }
 
   /** The end of a look that is under way. */
-  async idle(): Promise<void> {
-    await this.looking;
+  idle(): Promise<void> {
+    return this.looks.idle();
   }
 }
 
@@ -239,14 +244,13 @@ export class Harnesses {
 
   /**
    * Waits for a look at the server of a model that somebody names and that the list does not have: it can be there since a
-   * moment ago, or monadd has just started. One that is under way may have asked too early. Whoever calls judges everything
-   * after that.
+   * moment ago, or monadd has just started. Whoever calls judges everything after that.
    */
   async lookFor(backend: string): Promise<void> {
     let looking: Promise<unknown> = Promise.resolve();
     this.native((server, { id }) => {
       if (id === providerName(backend)) {
-        looking = server.idle().then(() => server.fresh());
+        looking = server.anew();
       }
       return server.seen;
     });
