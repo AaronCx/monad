@@ -120,6 +120,7 @@ public final class AppModel {
 
     /// Its keys can be used again. That can come after the app was on screen already, and what asked before that got nowhere.
     public func phoneUnlocked() async {
+        if isActive, !isLoaded { await load() }
         pairing.phoneUnlocked()
         for machine in machines { await machine.phoneUnlocked() }
     }

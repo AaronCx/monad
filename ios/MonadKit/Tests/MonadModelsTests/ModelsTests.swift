@@ -96,6 +96,28 @@ import Testing
         #expect(locked.machines.count == 1 && locked.problem == nil)
         await locked.becomeInactive()
     }
+
+    /// The unlock can come after the app is on screen. Nobody has to leave the app and come back for it.
+    @Test func theComputersAreThereAfterTheUnlock() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let secrets = FakeSecrets()
+        let first = try await app(with: studio, secrets: secrets)
+        await first.end()
+        secrets.set(isLocked: true)
+        let app = AppModel(environment([studio], secrets: secrets))
+        // Not on screen: the start reads them then, and nothing is asked before.
+        secrets.set(isLocked: false)
+        await app.phoneUnlocked()
+        #expect(app.machines.isEmpty && !app.isLoaded)
+        secrets.set(isLocked: true)
+        await app.becomeActive()
+        #expect(app.machines.isEmpty && app.problem != nil && !app.isLoaded)
+        secrets.set(isLocked: false)
+        await app.phoneUnlocked()
+        #expect(app.machines.count == 1 && app.problem == nil && app.isLoaded)
+        try await eventually("online") { app.machines.first?.reach == .online }
+        await app.becomeInactive()
+    }
 }
 
 @MainActor @Suite struct HomeTests {
