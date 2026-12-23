@@ -669,11 +669,11 @@ public final class MachineModel: Identifiable {
                 let why = "\(item.session): the agent took this question back or stopped,"
                 return isRetry ? "\(why) so none of your answers counted.\(note == nil ? "" : " Your note was not sent.")" : "\(why) \(didNotCount)"
             }
-            // Another phone can have the same name, so the name of this one means something only when it did try.
+            // The computer names whoever stopped the turn or closed the session as it names one who answered, this phone too. Another phone
+            // can have the same name, so the name of this one means something only when it did try.
             if by == "this" || isRetry && by == DeviceName.clean(environment.phoneName) {
-                return "\(item.session): This was answered already, perhaps by your first try. Check the conversation.\(noteInDoubt)"
+                return "\(item.session): This was answered or stopped already, perhaps by this phone. Check the conversation.\(noteInDoubt)"
             }
-            // The computer names whoever stopped the turn or closed the session in the same way.
             let who = "\(item.session): this was answered or stopped already \(by == "computer" || by == "human" ? "on \(name)" : "by \(by)")"
             return isRetry ? "\(who). Your first try may not have counted. Check the conversation.\(noteInDoubt)" : "\(who), \(didNotCount)"
         }

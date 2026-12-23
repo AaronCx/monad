@@ -1694,7 +1694,7 @@ private struct SlowKey: DeviceKey {
         return .computer(200, String(decoding: try JSONEncoder().encode(["questions": [question]]), as: UTF8.self))
     }
 
-    private static let perhaps = "Tidy up: This was answered already, perhaps by your first try. Check the conversation."
+    private static let perhaps = "Tidy up: This was answered or stopped already, perhaps by this phone. Check the conversation."
     private static let gone = "Tidy up: this question does not wait any more. Your first try may have counted. Check the conversation."
 
     /// The computer took the first yes, and the phone never heard of it. The second one must not say that it did not count.
@@ -1733,6 +1733,20 @@ private struct SlowKey: DeviceKey {
             "POST /sessions/\(next.question.sessionId)/permissions/\(next.question.key)", .computer(200, #"{"accepted":false,"by":"this"}"#))
         #expect(await machine.answer(next, yes: false, note: "wait") == nil)
         #expect(app.notice == "\(Self.perhaps) Your note may not have arrived.")
+        await app.end()
+    }
+
+    /// The person stopped the turn here, and the news that the question is over do not come. The computer says that it was this phone, which
+    /// answered nothing and had no first try.
+    @Test func anAnswerAfterThisPhoneStoppedTheTurn() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let question = try await asks(studio, app)
+        await between.keep("question-settled")
+        try await machine.client.cancel(question.question.sessionId)
+        #expect(await studio.open().isEmpty && app.questions == [question])
+        #expect(await machine.answer(question, yes: true) == nil)
+        #expect(app.notice == Self.perhaps)
         await app.end()
     }
 
