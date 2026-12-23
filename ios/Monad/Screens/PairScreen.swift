@@ -8,28 +8,57 @@ struct PairScreen: View {
     @State private var isAllowed = CodeCamera.isAllowed
     @State private var link = ""
     @State private var isPasting = false
+    /// How many links were pasted. The same wrong one is refused with the same words, and those are to be seen again.
+    @State private var pasted = 0
+    @State private var room: CGFloat = 0
+    /// By a finger, since the field was tapped.
+    @State private var isMoved = false
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.phoneCovered) private var isCovered
+    @Environment(\.dynamicTypeSize) private var type
     #if DEBUG
     @Environment(\.demoTerminal) private var terminal
     #endif
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: Look.Gap.wide) {
-                if pairing.isLooking { scan } else { step }
-                if !hasField { problem }
-                #if DEBUG
-                if let terminal { TerminalView(terminal: terminal) { pairing.take($0) } }
-                #endif
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: Look.Gap.wide) {
+                    // What it says is to be done before anything below it. Where something is typed it stands above the field.
+                    if !hasField { problem }
+                    if pairing.isLooking { scan } else { step }
+                    if type.isAccessibilitySize { VStack(spacing: Look.Gap.small) { otherButtons } }
+                    #if DEBUG
+                    if let terminal { TerminalView(terminal: terminal) { pairing.take($0) } }
+                    #endif
+                }
+                // In the middle while it is short. An anchor of the scroll view would keep the middle in sight also once it is long.
+                .frame(maxWidth: 420).padding(Look.Gap.wide).frame(maxWidth: .infinity, minHeight: max(0, room - Look.fade))
+                .id(Place.top)
             }
-            .frame(maxWidth: 420).padding(Look.Gap.wide).frame(maxWidth: .infinity)
+            // Nothing that has to be read stops where the page fades.
+            .contentMargins(.bottom, Look.fade, for: .scrollContent)
+            // The next page begins at its top, however far the last one was scrolled.
+            .id(page)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                room = $0
+                // Who pulls at the page or at the keyboard wants to see something else.
+                if !isMoved { showWhatIsTyped(reader) }
+            }
+            .onScrollPhaseChange { _, phase in if phase == .interacting { isMoved = true } }
+            .onChange(of: isTyping) { isMoved = false }
+            .onChange(of: Said(problem: pairing.problem, pasted: pasted)) { showProblem(reader) }
         }
-        .defaultScrollAnchor(.center, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
         .background { Look.page.ignoresSafeArea() }
-        .bottomBar { VStack(spacing: Look.Gap.small) { buttons } }
+        // With the largest letters all of them together would leave one line of the page.
+        .bottomBar {
+            VStack(spacing: Look.Gap.small) {
+                mainButton
+                if !type.isAccessibilitySize { otherButtons }
+            }
+        }
         .navigationTitle("Add a computer")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
@@ -42,6 +71,7 @@ struct PairScreen: View {
             Button("Continue") {
                 pairing.take(link)
                 link = ""
+                pasted += 1
             }
             Button("Cancel", role: .cancel) { link = "" }
         }
@@ -56,25 +86,60 @@ struct PairScreen: View {
         if let text = pairing.problem { ProblemLine(text: text).accessibilityIdentifier("pair.problem") }
     }
 
-    /// Then the keyboard can cover the end of the page.
+    private enum Page { case scan, replace, connect, compare, confirm, wait, done }
+    private var page: Page {
+        if pairing.isLooking { return .scan }
+        return switch pairing.state {
+        case .opening, .scan: .scan
+        case .replace: .replace
+        case .storing, .asking, .storingRandom, .revealing: .connect
+        case .comparing: .compare
+        case .confirming(isLate: false), .approving, .storingApproval: .confirm
+        case .confirming, .finishing, .recording: .wait
+        case .done: .done
+        }
+    }
+
+    private enum Place { case top, field }
+    private struct Said: Equatable { let problem: String?, pasted: Int }
+
+    /// It can come while one reads, or taps, at the other end of the page.
+    private func showProblem(_ reader: ScrollViewProxy) {
+        guard let text = pairing.problem else { return }
+        // Else it is lost when an alert closes in the same moment, and VoiceOver says what is behind that.
+        var said = AttributedString(text)
+        said.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(said).post()
+        withAnimation { if hasField { reader.scrollTo(Place.field, anchor: .bottom) } else { reader.scrollTo(Place.top, anchor: .top) } }
+    }
+
+    /// The keyboard leaves half of the page or less. The field stands right above it then, and what is said about the last entry above the field.
+    private func showWhatIsTyped(_ reader: ScrollViewProxy) {
+        guard isTyping else { return }
+        withAnimation { reader.scrollTo(Place.field, anchor: .bottom) }
+    }
+
+    /// Then the keyboard can cover the end of the page, and the words have a place of their own.
     private var hasField: Bool { if case .comparing = pairing.state { !pairing.isLooking } else { false } }
 
     // MARK: The camera
 
     private var scan: some View {
         VStack(spacing: Look.Gap.wide) {
-            // The camera looks through the ring.
-            ZStack {
-                if isAllowed, !isPasting {
-                    CodeCamera { text in if !isPasting { pairing.take(text) } }.frame(width: 186, height: 186).clipShape(.circle)
+            // The camera looks through the ring. Without one it is only an ornament, and gives its place to what has to be read.
+            if isAllowed || pairing.problem == nil {
+                ZStack {
+                    if isAllowed, !isPasting {
+                        CodeCamera { text in if !isPasting { pairing.take(text) } }.frame(width: 186, height: 186).clipShape(.circle)
+                    }
+                    BigRing(size: 236, point: nil)
+                    if !isAllowed {
+                        RoundedRectangle(cornerRadius: Look.smallCorner, style: .continuous).strokeBorder(Look.quiet, style: StrokeStyle(lineWidth: 2, dash: [14, 10])).frame(width: 96, height: 96)
+                        Image(systemName: "qrcode").font(.system(size: 46, weight: .light)).foregroundStyle(Look.quiet)
+                    }
                 }
-                BigRing(size: 236, point: nil)
-                if !isAllowed {
-                    RoundedRectangle(cornerRadius: Look.smallCorner, style: .continuous).strokeBorder(Look.quiet, style: StrokeStyle(lineWidth: 2, dash: [14, 10])).frame(width: 96, height: 96)
-                    Image(systemName: "qrcode").font(.system(size: 46, weight: .light)).foregroundStyle(Look.quiet)
-                }
+                .accessibilityHidden(true)
             }
-            .accessibilityHidden(true)
             VStack(spacing: Look.Gap.small) {
                 Text(PairingWords.run).foregroundStyle(Look.quiet)
                 Text(PairingWords.command).font(.title3.monospaced().weight(.semibold)).foregroundStyle(Look.ink).textSelection(.enabled)
@@ -147,6 +212,7 @@ struct PairScreen: View {
             }
             VStack(spacing: Look.Gap.medium) {
                 Text(PairingWords.thenTheFour).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
+                problem
                 // Not a field for a code out of a message: these digits come from the computer's own terminal, and nothing else may offer some.
                 TextField("Four digits", text: $pairing.four, prompt: Text(verbatim: "\u{2022}\u{2022}\u{2022}\u{2022}").foregroundStyle(Look.line))
                     .keyboardType(.asciiCapableNumberPad).textContentType(.none).autocorrectionDisabled().focused($isTyping)
@@ -156,7 +222,7 @@ struct PairScreen: View {
                         let digits = String(pairing.four.filter { $0.isASCII && $0.isNumber }.prefix(4))
                         if pairing.four != digits { pairing.four = digits }
                     }
-                problem
+                    .id(Place.field)
                 small(PairingWords.fromThereOnly)
             }
             small(PairingWords.called(pairing.phoneName))
@@ -169,35 +235,42 @@ struct PairScreen: View {
 
     // MARK: What can be tapped
 
-    @ViewBuilder private var buttons: some View {
+    @ViewBuilder private var mainButton: some View {
+        if !pairing.isLooking {
+            if let tap = pairing.tap { Button(tap) { pairing.tryAgain() }.buttonStyle(MainButton()) }
+            switch pairing.state {
+            // The way that is recommended is another code, so the yes does not look like it.
+            case .replace(_, _, hasOtherKeys: true): Button("Scan another code") { pairing.replace(false) }.buttonStyle(MainButton())
+            case .replace: Button("Pair again") { pairing.replace(true) }.buttonStyle(MainButton())
+            case .comparing: Button("Continue") { pairing.enter(pairing.four) }.buttonStyle(MainButton()).disabled(pairing.four.count < 4)
+            case .done: Button("Show the sessions") { dismiss() }.buttonStyle(MainButton())
+            default: EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder private var otherButtons: some View {
         if pairing.isLooking {
             switch pairing.state {
             case .scan, .done: EmptyView()
             default: Button("Go on with \(pairing.host)") { pairing.keepThisOne() }.buttonStyle(MainButton(isQuiet: true))
             }
         } else {
-            if let tap = pairing.tap { Button(tap) { pairing.tryAgain() }.buttonStyle(MainButton()) }
             switch pairing.state {
-            case .opening, .scan, .storing, .approving, .storingApproval, .recording: EmptyView()
-            // The way that is recommended is another code, so the yes does not look like it.
-            case .replace(_, _, hasOtherKeys: true):
-                Button("Scan another code") { pairing.replace(false) }.buttonStyle(MainButton())
-                Button("Pair anyway") { pairing.replace(true) }.buttonStyle(MainButton(isQuiet: true))
+            case .opening, .scan, .storing, .approving, .storingApproval, .recording, .done: EmptyView()
+            case .replace(_, _, hasOtherKeys: true): Button("Pair anyway") { pairing.replace(true) }.buttonStyle(MainButton(isQuiet: true))
             case .replace:
-                Button("Pair again") { pairing.replace(true) }.buttonStyle(MainButton())
                 Button("Keep the old pairing") {
                     pairing.replace(false)
                     if pairing.state == .scan { dismiss() }
                 }
                 .buttonStyle(MainButton(isQuiet: true))
             case .comparing:
-                Button("Continue") { pairing.enter(pairing.four) }.buttonStyle(MainButton()).disabled(pairing.four.count < 4)
                 if !isTyping {
                     Button(PairingWords.noCode) { pairing.computerShowsNoCode() }.buttonStyle(MainButton(isQuiet: true))
                     another
                 }
             case .asking, .storingRandom, .revealing, .confirming, .finishing: another
-            case .done: Button("Show the sessions") { dismiss() }.buttonStyle(MainButton())
             }
         }
     }
