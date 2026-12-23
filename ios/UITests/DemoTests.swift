@@ -520,11 +520,12 @@ final class DemoTests: XCTestCase {
     }
 
     /// To where a computer is added. The terminal of one that is not paired stands below it.
-    private func addAComputer() {
-        start(["-pairs", "YES"])
+    private func addAComputer(_ more: [String] = []) {
+        start(["-pairs", "YES"] + more)
         app.buttons["Settings"].firstMatch.tap()
         let add = app.buttons["Add a computer"].firstMatch
         XCTAssert(add.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !add.isHittable { app.swipeUp(velocity: .slow) }
         add.tap()
         XCTAssert(app.staticTexts["monad device pair"].firstMatch.waitForExistence(timeout: 10))
         press("demo.pair")
@@ -532,13 +533,38 @@ final class DemoTests: XCTestCase {
 
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
-    /// The page is longer than the screen, and the terminal is at its end. At the lower edge of the screen a tap is for the system.
+    /// The page is longer than the screen, and the terminal is at its end. At the lower edge of the screen a tap is for the system. What
+    /// the bar with "Continue" covers counts as one that can be tapped, and the tap is for the bar.
     private func reach(_ id: String) -> XCUIElement {
         let wanted = element(id)
         XCTAssert(wanted.waitForExistence(timeout: 10), id)
-        for _ in 0..<6 where !wanted.isHittable || wanted.frame.maxY > app.frame.maxY - 40 { app.swipeUp(velocity: .slow) }
-        XCTAssert(wanted.isHittable && wanted.frame.maxY <= app.frame.maxY - 40, id)
+        reach(wanted, id)
         return wanted
+    }
+
+    private func reach(_ wanted: XCUIElement, _ id: String) {
+        let bar = app.buttons["Continue"].firstMatch
+        var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar.exists ? bar.frame.minY : app.frame.maxY - 40) }
+        // From above the middle: below it can be the keyboard.
+        for _ in 0..<12 where !isThere {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.42))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.15)))
+        }
+        XCTAssert(isThere, id)
+    }
+
+    /// Below the title, and above where the page fades before the bar: 8 points of its edge, and 22 before it.
+    private func checkThatItCanBeRead(_ wanted: XCUIElement, _ message: String) {
+        let bar = app.buttons["Continue"].firstMatch
+        var (frame, place) = (CGRect.null, CGRect.null)
+        // The page can still be on its way there.
+        for _ in 0..<10 {
+            (frame, place) = (wanted.frame, visible)
+            if bar.exists { place.size.height = min(place.maxY, bar.frame.minY - 28) - place.minY }
+            if place.contains(frame) { return }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        XCTFail("\(message): it is at \(frame), and \(place) can be read")
     }
 
     private func press(_ id: String) { reach(id).tap() }
@@ -563,9 +589,14 @@ final class DemoTests: XCTestCase {
             field.tap()
             field.typeText(digits)
             let go = app.buttons["Continue"].firstMatch
+            checkThatItCanBeRead(field, "what is typed")
             XCTAssert(go.wait(for: \.isEnabled, toEqual: true, timeout: 5))
             go.tap()
-            if digits != four { XCTAssert(sees("You have 2 tries left."), "a wrong entry says nothing") }
+            if digits != four {
+                XCTAssert(sees("You have 2 tries left."), "a wrong entry says nothing")
+                checkThatItCanBeRead(element("pair.problem"), "what is wrong with it")
+                checkThatItCanBeRead(field, "the field for the next try")
+            }
         }
     }
 
@@ -596,7 +627,10 @@ final class DemoTests: XCTestCase {
             field.tap()
             field.typeText(text)
             app.alerts.firstMatch.buttons["Continue"].tap()
-            if text != link { XCTAssert(sees("This is not a code of monad."), "any text is a code") }
+            if text != link {
+                XCTAssert(sees("This is not a code of monad."), "any text is a code")
+                checkThatItCanBeRead(element("pair.problem"), "why the link was refused")
+            }
         }
         compareTheDigits()
         seesTheNewComputer()
@@ -619,6 +653,56 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(shown.label, six)
         app.buttons["The computer shows no code"].firstMatch.tap()
         XCTAssert(sees("Nothing was paired."), "nothing says what to do now")
+    }
+
+    /// Each page begins where one starts to read, and nothing that can be tapped is lost for want of room.
+    func testLargeLettersLeaveRoomToPair() {
+        addAComputer(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        press("demo.show")
+        XCTAssert(element("pair.six").waitForExistence(timeout: 15), "no digits")
+        let (first, go) = (app.staticTexts["You are pairing with"].firstMatch, app.buttons["Continue"].firstMatch)
+        XCTAssert(first.isHittable && go.isHittable, "the page of the digits does not begin at its top")
+        XCTAssertLessThan(first.frame.maxY, go.frame.minY, "the buttons cover the page")
+        XCTAssertGreaterThan(go.frame.minY, app.frame.height / 2, "the buttons take more than half of the screen")
+
+        // The keyboard and the bar leave a few lines of the page.
+        let (field, why) = (element("pair.four"), element("pair.problem"))
+        reach(field, "pair.four")
+        field.tap()
+        field.typeText("1234")
+        checkThatItCanBeRead(field, "what is typed")
+        go.tap()
+        XCTAssert(sees("You have 2 tries left."), "a wrong entry says nothing")
+        checkThatItCanBeRead(field, "the field for the next try")
+        XCTAssertGreaterThan(why.frame.maxY, visible.minY + 40, "the end of what is wrong with it is out of sight")
+        XCTAssertLessThanOrEqual(why.frame.maxY, field.frame.minY, "it is not above the field")
+
+        // Pulled down with the page, as there is no key to end with.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.25)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.95)))
+        XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard cannot be put away")
+        let none = app.buttons["The computer shows no code"].firstMatch
+        for _ in 0..<12 where !none.isHittable || none.frame.midY > go.frame.minY { app.swipeUp(velocity: .slow) }
+        XCTAssertLessThan(none.frame.midY, go.frame.minY, "it cannot be reached")
+        none.tap()
+        XCTAssert(sees("Nothing was paired."), "nothing says what to do now")
+        XCTAssertGreaterThanOrEqual(why.frame.minY, visible.minY, "why nothing was paired does not begin on the screen")
+        XCTAssertLessThan(why.frame.minY, app.frame.height / 2, "one has to look for it")
+
+        // The button for a link is a long way below what is said about it. The same words twice are seen twice.
+        for _ in 0..<2 {
+            let paste = app.buttons["Paste the link instead"].firstMatch
+            reach(paste, "paste")
+            paste.tap()
+            let field = app.alerts.firstMatch.secureTextFields.firstMatch
+            XCTAssert(field.waitForExistence(timeout: 10))
+            field.tap()
+            field.typeText("https://example.com")
+            app.alerts.firstMatch.buttons["Continue"].tap()
+            XCTAssert(sees("This is not a code of monad."))
+            let end = Date(timeIntervalSinceNow: 5)
+            while why.frame.minY < visible.minY, Date() < end { Thread.sleep(forTimeInterval: 0.3) }
+            XCTAssertGreaterThanOrEqual(why.frame.minY, visible.minY, "why the link was refused is out of sight")
+        }
     }
 
     /// They are the computer's for one code, and it shows others for the next one.
