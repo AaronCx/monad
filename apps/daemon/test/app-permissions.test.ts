@@ -22,6 +22,7 @@ import {
   type Question,
   type QuestionCard,
   QuestionListSchema,
+  QueueSchema,
   QueueWithSignaturesSchema,
   SessionOptionsSchema,
   type SessionSummary,
@@ -774,6 +775,11 @@ test("a denial with words lets nothing go there that somebody stopped, from the 
     await Bun.sleep(20);
     expect([who, during, backend.prompts, manager.queue(id).held]).toEqual([who, during, ["first"], true]);
     expect(manager.queue(id).prompts.map(({ text }) => text)).toEqual(["delete the old builds", "use the trash"]);
+    // Only the words of the denial say that they are that, in both reads of the queue, and the news name no message's kind.
+    for (const [query, shape] of [["", QueueSchema], ["?signatures=true", QueueWithSignaturesSchema]] as const) {
+      const read = shape.parse((await phone.send("GET", `/app/v1/sessions/${id}/queue${query}`)).json);
+      expect(read.prompts.map((message) => ("withDenial" in message ? message.withDenial : "no word"))).toEqual(["no word", true]);
+    }
     expect(store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by: string }).by)).not.toContain("policy:skip");
   }
 });

@@ -606,6 +606,7 @@ export class AppWriting {
       text: entry.text,
       queuedAt: entry.queuedAt,
       deviceId: entry.deviceId ?? null,
+      ...(entry.withDenial ? { withDenial: true as const } : {}),
     });
     if (query.signatures === "true") {
       return ok<QueueWithSignatures>({

@@ -190,6 +190,11 @@ export const QueuedPromptSchema = z.strictObject({
   queuedAt: z.string(),
   /** The device that sent it; null for one that the computer queued. */
   deviceId: z.string().nullable(),
+  /**
+   * details-v1: it is what a person wrote as they denied a question. Its signature covered that question and never who says
+   * yes, so where nothing asks it waits until the session asks again. Absent on every other message.
+   */
+  withDenial: z.literal(true).optional(),
 });
 export type QueuedPrompt = z.infer<typeof QueuedPromptSchema>;
 

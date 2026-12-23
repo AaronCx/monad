@@ -683,7 +683,7 @@ its id answers `withdrawn`. One whose vendor still starts, ends or takes a model
 sent and does not go back to the queue either: the gate is asked once more in the step in which it would. Its turn ends as
 `cancelled`, or with the error for which it would have gone back, and what other devices sent goes on.
 
-`GET /app/v1/sessions/:id/queue` answers `{sessionId, held, heldFor?, prompts: [{id, text, queuedAt, deviceId}]}`;
+`GET /app/v1/sessions/:id/queue` answers `{sessionId, held, heldFor?, prompts: [{id, text, queuedAt, deviceId, withDenial?}]}`;
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
 says every change of a queue at once, as `queue` with `{sessionId, held, heldFor?, prompts: [{id, queuedAt}]}`, also for every
 queue that has messages when a stream opens, so a phone sees a held queue there and asks for the texts; the stream
@@ -1207,7 +1207,9 @@ and does nothing: the reply is kept with the spent nonce for 15 minutes, at most
 id of its own, exactly once, behind the messages that wait already, also in fix mode. An agent can end its turn over a
 denial (`claude-agent-acp` does for a plan), and a turn that ends so holds the queue; not after a denial with words,
 which are the person's decision about how to go on, for as long as the words of any denial of that turn wait: once all
-are taken back, the end of the turn holds the rest as any other. A cancel after it still holds. When its words could not go, the whole
+are taken back, the end of the turn holds the rest as any other. A cancel after it still holds. While they wait, each answer with
+the queue says of them `"withDenial": true` (`details-v1`), and of no other message anything; those that waited before monad kept
+it look like any other. When its words could not go, the whole
 answer is refused (step 6), so that the person knows before anything is denied, and can deny without them. If monad
 fails to write them down after the denial, the answer is 500, and the audit has both.
 

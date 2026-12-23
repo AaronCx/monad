@@ -2065,6 +2065,35 @@ describe("the model and effort", () => {
   });
 });
 
+test("a waiting message keeps that it came with a denial, also as it goes back and for the next monadd; one queued before counts as any other", async () => {
+  const dbPath = join(newDir(), "monad.db");
+  const { store } = open(dbPath);
+  const now = new Date().toISOString();
+  const id = Bun.randomUUIDv7();
+  store.create({ id, cwd: "/tmp/repo", backend: "claude-acp", mode: "interactive", status: "idle", trust: "trusted", createdAt: now, updatedAt: now });
+  store.writing.enqueue(id, { promptId: "before", text: "before", signed: true });
+  store.close();
+  const db = new Database(dbPath);
+  db.exec("ALTER TABLE prompt_queue DROP COLUMN with_denial"); // As a monad of before made it, and wrote into it.
+  db.close();
+
+  const next = open(dbPath);
+  next.store.writing.enqueue(id, { promptId: "words", text: "words", signed: true, withDenial: true });
+  next.store.writing.enqueue(id, { promptId: "message", text: "message", withDenial: false });
+  next.store.writing.requeue(id, { promptId: "back", text: "back", signed: true, withDenial: true });
+  const waiting = (store: SessionStore) => store.writing.queue(id).map(({ promptId, withDenial }) => ({ promptId, withDenial }));
+  const words = true as const;
+  const all = [
+    { promptId: "back", withDenial: words },
+    { promptId: "before", withDenial: undefined },
+    { promptId: "words", withDenial: words },
+    { promptId: "message", withDenial: undefined },
+  ];
+  expect(waiting(next.store)).toEqual(all);
+  next.store.close();
+  expect(waiting(open(dbPath).store)).toEqual(all);
+});
+
 /** Takes the database back to how 1602c05 (milestone 3a) left it: no writing tables, no columns of their own. */
 function as1602c05LeftIt(dbPath: string): void {
   const db = new Database(dbPath, { strict: true });

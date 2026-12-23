@@ -41,6 +41,17 @@ test("only the opt-in queue shape carries a signature record for each waiting me
   expect(QueueNewsSchema.safeParse({ ...base, prompts: [{ ...item, signatureRecorded: false }] }).success).toBe(false);
 });
 
+test("both queue shapes say of the words of a denial that they are that, and never that a message is not (details-v1)", () => {
+  const base = { sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: true };
+  const prompt = { id: "m1", text: "use the trash", queuedAt: "t", deviceId: null };
+  const signature = { signatureRecorded: true, permissions: "ask" as const };
+  for (const [shape, more] of [[QueueSchema, {}], [QueueWithSignaturesSchema, signature]] as const) {
+    const words = { ...base, prompts: [{ ...prompt, ...more, withDenial: true }] };
+    expect<unknown>(shape.parse(words)).toEqual(words);
+    expect(shape.safeParse({ ...base, prompts: [{ ...prompt, ...more, withDenial: false }] }).success).toBe(false);
+  }
+});
+
 test("a held queue says in one of four words what it waits for, and an older monadd in none (details-v1)", () => {
   const base = { sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: true };
   for (const shape of [QueueSchema, QueueWithSignaturesSchema, QueueNewsSchema]) {

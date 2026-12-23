@@ -54,7 +54,7 @@ export const APP_CAPABILITIES = [
   // becomes of it (`becomes`); on the machine stream, that the lists of the folders changed; in a summary, where the folder
   // is in an area and that a phone picked it there (`folder`, `picked`); in a session's options, its `backend`; in the
   // refusal of a start whose id was used, the session that has it (`sessionId`); of a held queue, and in the two events of a
-  // message that waits, what for (`heldFor`).
+  // message that waits, what for (`heldFor`); of a waiting message, that it is the words of a denial (`withDenial`).
   "details-v1",
 ] as const;
 
