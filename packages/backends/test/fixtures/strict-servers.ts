@@ -143,8 +143,10 @@ export function startLlama() {
  * think: https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks and
  * https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks have what a block may come back with.
  * That half an emoji is no JSON to it is on no page, but in many reports: https://github.com/langchain-ai/deepagentsjs/issues/631.
+ * With `thinks`, the tokens of thinking in each answer, it counts a request as it is: four characters to a token, and what
+ * it thought in full. Else it says 100. `step` is what it does next.
  */
-export function startClaude() {
+export function startClaude({ thinks, step = next }: { thinks?: number; step?: typeof next } = {}) {
   const isThinking = ({ type }: Json) => type === "thinking" || type === "redacted_thinking";
   /** Every block of thinking that was given: the one before it, what stood before it, and how many its answer had. */
   const given = new Map<string, { previous?: string; prefix: string; count: number }>();
@@ -214,7 +216,7 @@ export function startClaude() {
     const last = messages.findLastIndex((message) => message.role === "user" && isSaid(message));
     const said = messages[last]?.content.filter(({ type }) => type === "text").map(({ text }) => text).join("\n");
     const results = messages.slice(last + 1).flatMap(({ content }) => content.filter(({ type }) => type === "tool_result"));
-    const { text, calls } = next("claude", said ?? "", results.map(({ content }) => content));
+    const { text, calls } = step("claude", said ?? "", results.map(({ content }) => content));
     const mark = (kind: string) => marks[marks.push(`${kind}-${marks.length}-of-claude`) - 1];
     const thoughts = [
       { type: "thinking", thinking: "", signature: mark("signature") }, // As without a summary, which is the default.
@@ -230,12 +232,17 @@ export function startClaude() {
       { type: "text", text },
       ...calls.map(({ name, input }, index) => ({ type: "tool_use", id: `toolu_${messages.length}_${index}`, name, input })),
     ];
-    return claudeEvents(blocks, body.model);
+    if (thinks === undefined) {
+      return claudeEvents(blocks, body.model);
+    }
+    const sent = messages.flatMap(({ content }) => content.filter(isThinking));
+    const tokens = Math.ceil((raw.length - JSON.stringify(sent).length) / 4) + (sent.length / thoughts.length) * thinks;
+    return claudeEvents(blocks, body.model, tokens, thinks + 10);
   }, marks);
 }
 
-function claudeEvents(blocks: Json[], model: string): object[] {
-  const usage = { input_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 10 };
+function claudeEvents(blocks: Json[], model: string, input_tokens = 100, output_tokens = 10): object[] {
+  const usage = { input_tokens, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens };
   const empty: Json = { text: { text: "" }, tool_use: { input: {} }, thinking: { thinking: "", signature: "" } };
   const deltasOf: Record<string, (block: Json) => Json[]> = {
     text: ({ text }) => [{ type: "text_delta", text }],

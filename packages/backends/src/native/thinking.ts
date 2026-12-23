@@ -93,14 +93,14 @@ const hasThought = ({ content, providerOptions }: Prompt[number]) =>
   providerOptions !== undefined || (typeof content !== "string" && content.some(({ type }) => type === "reasoning"));
 
 /**
- * Gives a model back what it thought in the running turn, because its provider wants that with the results of its calls
+ * `model`, which gets back what it thought in the running turn, because its provider wants that with the results of its calls
  * (decision record 0011): each step as it was given, with the thinking, its signatures and the calls' own ids, none of
  * which the loop puts into its messages. The marks are in memory alone, and all of it goes to no other model. Providers
  * refuse a thought when anything before it has changed since, or when one before it is missing. So all of it is dropped,
  * and begins anew with the next step, when the loop changed anything in the last request, when a step failed in
  * between, and when the person wrote.
  */
-export function keepThinking(model: Parameters<typeof wrapLanguageModel>[0]["model"]) {
+export function keepThinking(model: Parameters<typeof wrapLanguageModel>[0]["model"]): { model: typeof model; thinking: Thinking } {
   /** The last request that was answered in full: as the loop made it, and as it was sent. */
   let last: { asked: string; sent: Prompt; answer: Answer } | undefined;
   const thinking: Thinking = {
@@ -130,5 +130,5 @@ export function keepThinking(model: Parameters<typeof wrapLanguageModel>[0]["mod
     });
     return { ...rest, stream: stream.pipeThrough(reader) };
   };
-  return Object.assign(wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream } }), { thinking });
+  return { model: wrapLanguageModel({ model, middleware: { specificationVersion: "v4", wrapStream } }), thinking };
 }

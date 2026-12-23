@@ -43,7 +43,7 @@ async function at(form: Form, model: object = {}, text = "the readme\n") {
     server = startGateway(form);
     const { chatModel } = createOpenAICompatible({ name: "local", baseURL: `${server.url}/v1`, includeUsage: true });
     const backend = `native:openai-compatible/x@${server.url}/v1`;
-    setup = { backend, config: { models: { "openai-compatible/x": model } }, options: { model: keepThinking(chatModel("x")) } };
+    setup = { backend, config: { models: { "openai-compatible/x": model } }, options: keepThinking(chatModel("x")) };
   }
   const run = await session([], setup);
   writeFileSync(join(run.cwd, "README.md"), text);
@@ -116,6 +116,25 @@ test("a gateway behind a company's name gets nothing of it", async () => {
   expect([marksIn(server), server.refusals]).toEqual([[[], [], []], []]);
 });
 
+test("Claude: its thinking counts for no more than it is, also where the model is asked over the wire", async () => {
+  const read = (path: string) => ({ name: "read_file", input: { path } });
+  server = startClaude({
+    thinks: 10_000,
+    step: (_name, _said, { length }) =>
+      length === 0 ? { text: "One first.", calls: [read("small.txt")] } : length === 1 ? { text: "Now all.", calls: Array(6).fill(read("large.txt")) } : { text: "done", calls: [] },
+  });
+  diverted = divert({ "https://api.anthropic.com": server });
+  const config = { providers: { anthropic: { apiKey: "sk-test-0123456789" } }, models: { "anthropic/x": { contextWindow: 200_000, maxOutputTokens: 32_000 } } };
+  const run = await session([], { backend: "native:anthropic/x", config, options: { model: undefined } });
+  writeFileSync(join(run.cwd, "small.txt"), "small\n");
+  writeFileSync(join(run.cwd, "large.txt"), `${"0123456789".repeat(9)}\n`.repeat(170));
+  expect(await run.prompt("go").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect([server.requests.length, server.refusals, errors(run.log())]).toEqual([3, [], []]);
+  // All of it was there at the last request, in full: about 50,000 of 200,000 tokens.
+  expect(server.requests[2]?.raw).not.toContain("[output elided");
+  expect(marksIn(server)[2]?.length).toBe(2 * PER_STEP.claude);
+});
+
 describe("which steps are kept", () => {
   const thought = (text: string): Part[] => [
     { type: "reasoning-start", id: "r" },
@@ -130,7 +149,7 @@ describe("which steps are kept", () => {
   async function thoughts(scripts: Script[]) {
     const model = scriptedModel(scripts);
     const config = { providers: { anthropic: { apiKey: SECRET } } };
-    const run = await session([], { config, options: { model: keepThinking(model) } });
+    const run = await session([], { config, options: keepThinking(model) });
     await run.prompt("go");
     const prompts = model.doStreamCalls.map(({ prompt }) => prompt);
     const said = (prompt: (typeof prompts)[number] = []) =>
