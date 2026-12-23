@@ -16,7 +16,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
-import { elsewhere, isCloudName, lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
+import { elsewhere, isBroken, isCloudName, lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
 import { isSameModel, type ServerLook } from "./found.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
@@ -853,6 +853,10 @@ export function providerErrorText(error: unknown, backend: string): string {
   }
   if (cause instanceof UnfitServerError) {
     return `${name} ${cause.message}`;
+  }
+  // The SDK gives an answer that breaks before its first words the status of a success, and a cause.
+  if (isBroken(cause) || isBroken(Object(cause).cause)) {
+    return `${name} stopped in the middle of its answer. Try again later or choose another model.`;
   }
   if (status === 402 || NO_MONEY.test(toldBy(cause))) {
     return `${name} says that there is no money left on this key, or that a spending limit is reached. Add money or raise the limit there, or choose another model.`;

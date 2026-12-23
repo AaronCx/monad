@@ -246,6 +246,37 @@ describe("where nobody says who runs the model, no chat goes out", () => {
   });
 });
 
+test("a connection that breaks in the middle of an answer ends the turn in plain words, whoever sent it", async () => {
+  const broken = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(socket, bytes) {
+        const path = /^\w+ (\S+)/.exec(bytes.toString())?.[1];
+        const pages: Record<string, object> = { "/api/version": { version: "0.21.2" }, "/api/show": { details: {}, model_info: {} } };
+        const page = pages[path ?? ""];
+        if (page) {
+          const body = JSON.stringify(page);
+          socket.end(`HTTP/1.1 200 OK\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`);
+        } else if (path?.endsWith("/chat") || path?.endsWith("/completions")) {
+          const piece = path === "/api/chat" ? '{"message":{"content":"one"}}\n' : 'data: {"id":"1","choices":[{"index":0,"delta":{"content":"one"}}]}\n\n';
+          socket.write(`HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n${piece.length.toString(16)}\r\n${piece}\r\n`);
+          setTimeout(() => socket.end(), 50);
+        }
+      },
+    },
+  });
+  try {
+    const at = `http://127.0.0.1:${broken.port}/v1`;
+    for (const name of ["ollama", "openai-compatible"]) {
+      const run = await on(String(broken.port), { providers: { "openai-compatible": { baseURL: at } } }, `native:${name}/qwen3:8b`);
+      expect(await failed(run.prompt("one"))).toBe(`${name} stopped in the middle of its answer. Try again later or choose another model.`);
+    }
+  } finally {
+    broken.stop(true);
+  }
+});
+
 test("a model that cannot use tools ends the turn with monad's own words, before anything of the chat goes out", async () => {
   const server = ollama({ models: { "gemma3:4b": { context: 40_960, capabilities: ["completion", "vision"] } } });
   const run = await on(server.port, {}, "native:ollama/gemma3:4b");
