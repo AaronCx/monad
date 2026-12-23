@@ -575,13 +575,16 @@ describe("a reply to a request whose proof fits", () => {
       });
       reply.json(200, "x".repeat(req.url === "/app/v1/large" ? 16 * MIB : 1));
     });
-    const [slow, quick] = [await Wire.open(port), await Wire.open(port)];
+    const quick = await Wire.open(port);
     const ask = async (wire: Wire, target: string) => {
       const made = phone.request("GET", target);
       await wire.send(headOf(made, 0));
       return async () => opened(made, await wire.answer(), door.id).json.length;
     };
     for (let round = 0; round < 6; round += 1) {
+      // A new one each time: Linux gives a connection more room with every large answer that was read on it, up to 32 MiB
+      // on newer systems. Then it takes all of the next one for a phone that reads nothing, and the answer is out.
+      const slow = await Wire.open(port);
       silent = round % 2 === 1;
       arrived = 0;
       told = 0;
