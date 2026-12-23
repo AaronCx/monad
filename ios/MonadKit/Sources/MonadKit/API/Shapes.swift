@@ -464,10 +464,24 @@ public struct AnswerReceipt: Codable, Hashable, Sendable {
     public var by: String?
 }
 
+/// What a session can run on, and what its next message runs with. Its list is its own: the settings of its folder decide too.
 public struct SessionOptions: Codable, Hashable, Sendable {
     public var models: [ModelChoice]
+    /// Nil for the vendor's own, which nobody names. It can be missing in `models`, when it is not offered any more.
+    public var model: String?
+    /// Nil for the vendor's own.
+    public var effort: String?
+}
+
+/// Another model or effort from the next message on, or both. What is nil stays as it is, so the vendor's own cannot be asked for.
+public struct ChangeOptions: Codable, Hashable, Sendable {
     public var model: String?
     public var effort: String?
+
+    public init(model: String? = nil, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
+    }
 }
 
 public struct SearchHit: Codable, Hashable, Sendable {

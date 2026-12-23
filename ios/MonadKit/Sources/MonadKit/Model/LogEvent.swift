@@ -15,6 +15,7 @@ public struct LogEvent: Codable, Hashable, Sendable {
         public static let checks = Kind(rawValue: "checks")
         public static let reviewReport = Kind(rawValue: "review_report")
         public static let turnEnded = Kind(rawValue: "turn_ended")
+        public static let optionsChanged = Kind(rawValue: "options_changed")
         public static let error = Kind(rawValue: "error")
         public static let closed = Kind(rawValue: "closed")
         /// The phone's own: an event that it could not read. Its place in the log is known.
@@ -57,6 +58,62 @@ public struct LogEvent: Codable, Hashable, Sendable {
         init(from decoder: any Decoder) throws {
             event = (try? LogEvent(from: decoder)) ?? (try? Place(from: decoder)).map { LogEvent(seq: $0.seq, kind: .unreadable) }
         }
+    }
+}
+
+/// What an `options_changed` event says: what runs from the next message on. It can come while a turn runs, which goes on with what it has.
+public struct OptionsChanged: Hashable, Sendable {
+    /// The id of monad's own loop names its model, so it moves with it.
+    public var backend: String
+    /// Nil for the vendor's own, like the effort.
+    public var model: String?
+    public var effort: String?
+    /// "human" at the computer, or the name of a device.
+    public var by: String?
+    public var deviceId: String?
+
+    init(backend: String, model: String? = nil, effort: String? = nil, by: String? = nil, deviceId: String? = nil) {
+        (self.backend, self.model, self.effort, self.by, self.deviceId) = (backend, model, effort, by, deviceId)
+    }
+
+    public init?(payload: JSONValue) {
+        guard let backend = payload["backend"]?.string else { return nil }
+        self.init(
+            backend: backend, model: payload["model"]?.string, effort: payload["effort"]?.string, by: payload["by"]?.string,
+            deviceId: payload["deviceId"]?.string)
+    }
+}
+
+/// What an `error` event says when the vendor did not take the session's model or effort, so that a message never reached it. That message is
+/// at the front of the queue again, and once it goes on, the log has a second prompt with its id. An error of any other kind is none of these.
+public struct OptionRefused: Hashable, Sendable {
+    public struct Option: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let model = Option(rawValue: "model")
+        public static let effort = Option(rawValue: "effort")
+    }
+
+    public struct Waits: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        /// Another choice alone sends it.
+        public static let choice = Waits(rawValue: "choice")
+        /// Another choice and a new message, as in fix mode.
+        public static let message = Waits(rawValue: "message")
+    }
+
+    public var refused: Option
+    public var promptId: String
+    /// What sends it, as it was when this was written. A switch of the mode, a cancel or a restart of monadd changes it, so the mode of the
+    /// session and whether its queue is held count too. Nil when somebody had made another choice by then: it goes on by itself.
+    public var waits: Waits?
+
+    init(refused: Option, promptId: String, waits: Waits? = nil) { (self.refused, self.promptId, self.waits) = (refused, promptId, waits) }
+
+    public init?(payload: JSONValue) {
+        guard let refused = payload["refused"]?.string, let promptId = payload["promptId"]?.string else { return nil }
+        self.init(refused: Option(rawValue: refused), promptId: promptId, waits: payload["waits"]?.string.map(Waits.init(rawValue:)))
     }
 }
 

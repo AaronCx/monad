@@ -276,6 +276,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         try await get(["permissions"])
     }
 
+    /// The efforts of a model can come only after its first message there, so this is worth asking again when a turn is over.
     public func options(of session: String) async throws(MachineFailure) -> SessionOptions {
         try await get(["sessions", session, "options"])
     }
@@ -363,9 +364,11 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return try await plain("PATCH", ["sessions", session], change, ifItRan: .again)
     }
 
+    /// From the next message on. Show what the answer says and not what was asked for: an effort that the new model is not known to have is
+    /// gone. Not signed, because it gives no new right.
     public func choose(model: String?, effort: String?, in session: String) async throws(MachineFailure) -> SessionOptions {
-        struct Choice: Encodable { var model: String?; var effort: String? }
-        return try await plain("PUT", ["sessions", session, "options"], Choice(model: model, effort: effort), ifItRan: .again)
+        // The same choice twice ends in the same, and the second one is no change there.
+        try await plain("PUT", ["sessions", session, "options"], ChangeOptions(model: model, effort: effort), ifItRan: .again)
     }
 
     /// Answers a question with one of the choices of its card. "Always" is for the computer, so it is refused here already.
