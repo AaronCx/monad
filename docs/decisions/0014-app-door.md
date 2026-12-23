@@ -683,13 +683,37 @@ its id answers `withdrawn`. One whose vendor still starts, ends or takes a model
 sent and does not go back to the queue either: the gate is asked once more in the step in which it would. Its turn ends as
 `cancelled`, or with the error for which it would have gone back, and what other devices sent goes on.
 
-`GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
+`GET /app/v1/sessions/:id/queue` answers `{sessionId, held, heldFor?, prompts: [{id, text, queuedAt, deviceId}]}`;
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
-says every change of a queue at once, as `queue` with `{sessionId, held, prompts: [{id, queuedAt}]}`, also for every
+says every change of a queue at once, as `queue` with `{sessionId, held, heldFor?, prompts: [{id, queuedAt}]}`, also for every
 queue that has messages when a stream opens, so a phone sees a held queue there and asks for the texts; the stream
 of a log shows a message only once it starts, as its prompt. A close takes every waiting message back. A message that
 waited since before monadd knew `command_refused` is taken back at its turn, with an error in the log, and the queue goes
 on. The ACP path does not queue: a second prompt during a turn is refused as before.
+
+**What a held queue waits for** (`heldFor`, `details-v1`). `held` alone is the same after Stop as where the queue goes on by
+itself in a moment. So wherever `held` is true, in the three answers and in the news, `heldFor` is beside it, and nowhere else. Its
+first two words are those of `waits` ("Model and effort"), and mean the same:
+
+| `heldFor` | The queue is held | It goes on |
+|---|---|---|
+| `message` | after a stop, after an answer that failed or that the agent broke off, after a restart, where a phone may not write any more, and for everything that is none of the others | with a person's message, and where messages are not signed also as one is taken back |
+| `choice` | the vendor refused the model or the effort, or nobody agreed to its provider yet (record 0017) | with another choice alone, too, and an agreement is one |
+| `asking` | nothing asks in the session, and the first message was not signed for that (record 0018), also after that one was taken back | by itself once the session asks again, too |
+| `switch` | the first message may not go out while a switch to fix mode runs | by itself when the switch fails, too. After one that works it is `message` |
+
+A message lets the queue try whatever the word is, signed where messages are signed. It does not help a first message that may never
+go out as it is, one without a signature in fix mode for one: `signatureRecorded` says that, and it is taken back. A choice sends
+nothing where messages are signed, so there a refused model is `message` too, and `choice` again as soon as the session has left
+that. The news come also when only the word changes: as somebody stops the session, as a switch of the mode begins and ends, and as
+the session asks again or stops asking. Whether a phone may write there at all is not in it, and the summary's `writable` is read
+beside it: `waits` in the event of a refused model counts that too, and is `message` where a phone may not.
+
+The word is computed from what the monadd that serves the session keeps in memory (`LiveSession.heldFor`), and it is not written
+down, because nothing would act on it: after a restart every queue with messages waits for a person's message, neither a choice nor
+the session asking again sends one, and it says `message`. So does another monadd on the same database, whose own choices and "ask
+again" send nothing there either. When that other one has the session ask again, the first one says `message` from then on too, but
+with no news of it. A monadd from before has no `heldFor`: a held queue then waits for something that is not known.
 
 **Reading signature records.** A paired client that sees `queue-signatures-v1` in the machine's capabilities
 can request `GET /app/v1/sessions/:id/queue?signatures=true`. This returns the same fields, oldest first, with
@@ -699,8 +723,10 @@ there is no signature on record, including for messages stored before the column
 only to that send. It grants no other permission and does not say that the message can start.
 
 The check runs when a message reaches the front of the queue, and again as it is sent. The flag cannot explain why a
-queue is currently held. Even a queue of signed messages can be held after a cancel. Reading never releases a queue.
-The plain GET and successful DELETE keep `QueueSchema`. The snapshot and live `queue` events keep `QueueNewsSchema`.
+queue is currently held (`heldFor` does, above). Even a queue of signed messages can be held after a cancel. Reading never
+releases a queue.
+The plain GET and successful DELETE keep `QueueSchema`, and the snapshot and live `queue` events `QueueNewsSchema`: neither
+has the flag.
 A client should repeat the opted-in GET on changes and identify messages by session and prompt id. Without the
 capability, use plain GET and show signature status as unknown.
 
@@ -812,8 +838,8 @@ there holds from the next message on (record 0011, "Another model").
   dropped. `"waits"` says what held at that moment, a switch to fix mode that is under way counted as done. That can be over
   at once: another switch of the mode ends after it, one that fails takes the mode back, and a choice made through another
   monadd sends nothing. So an app reads the summary's `signsMessages`, and
-  whether the queue is `held`, beside it. Choosing another model sends the message, and for a refused effort another
-  effort does too. Where messages are signed a signed one is needed too, since the change is not signed. After a restart
+  whether the queue is `held`, beside it. With `details-v1` the queue's `heldFor` says it as it is now. Choosing another
+  model sends the message, and for a refused effort another effort does too. Where messages are signed a signed one is needed too, since the change is not signed. After a restart
   or a cancel a message is needed everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the
   vendor got the second: the event names the first as `"notSent"`. Until it starts again a repeat of the message answers
   `queued`, and it can be taken back. When somebody chose another model while the vendor was still starting, the message

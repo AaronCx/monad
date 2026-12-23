@@ -600,7 +600,7 @@ export class AppWriting {
     if (!this.options.manager.get(id)) {
       return no("not_found");
     }
-    const { held, prompts } = this.options.manager.queue(id);
+    const { prompts, ...hold } = this.options.manager.queue(id);
     const message = (entry: QueueEntry): QueuedPrompt => ({
       id: entry.promptId,
       text: entry.text,
@@ -610,11 +610,11 @@ export class AppWriting {
     if (query.signatures === "true") {
       return ok<QueueWithSignatures>({
         sessionId: id,
-        held,
+        ...hold,
         prompts: prompts.map((entry) => ({ ...message(entry), signatureRecorded: entry.signed, permissions: entry.permissions ?? "ask" })),
       });
     }
-    return ok({ sessionId: id, held, prompts: prompts.map(message) });
+    return ok({ sessionId: id, ...hold, prompts: prompts.map(message) });
   }
 
   /**

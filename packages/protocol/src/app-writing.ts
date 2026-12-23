@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { NativeProviderSchema } from "./backend.ts";
+import { HeldForSchema } from "./events.ts";
 import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema } from "./session.ts";
 
 /**
@@ -196,17 +197,21 @@ export type QueuedPrompt = z.infer<typeof QueuedPromptSchema>;
 export const QueueQuerySchema = z.strictObject({ signatures: z.literal("true").optional() });
 export type QueueQuery = z.infer<typeof QueueQuerySchema>;
 
-/** Plain GET .../queue and DELETE .../queue/:promptId. A held queue will not advance on its own. */
+/** details-v1: what a held queue waits for. There exactly when `held` is true; an older monadd leaves it out. */
+const heldFor = HeldForSchema.optional();
+
+/** Plain GET .../queue and DELETE .../queue/:promptId. A held queue goes on only as `heldFor` says. */
 export const QueueSchema = z.strictObject({
   sessionId: SessionIdSchema,
   held: z.boolean(),
+  heldFor,
   prompts: z.array(QueuedPromptSchema),
 });
 export type Queue = z.infer<typeof QueueSchema>;
 
 /**
  * GET .../queue?signatures=true. The stored flag concerns only this send. Older rows without a record
- * also read as false. Neither value explains a hold or grants permission. `permissions` (modes-v1) is who was to say yes in
+ * also read as false. Neither value explains a hold (`heldFor`) or grants permission. `permissions` (modes-v1) is who was to say yes in
  * the session by that signature: in one that asks less than that by now, the message waits for another.
  */
 export const QueueWithSignaturesSchema = QueueSchema.extend({
@@ -214,10 +219,11 @@ export const QueueWithSignaturesSchema = QueueSchema.extend({
 });
 export type QueueWithSignatures = z.infer<typeof QueueWithSignaturesSchema>;
 
-/** The machine stream's "queue": that the queue of a session changed. The texts are in GET .../queue. */
+/** The machine stream's "queue": that the queue of a session, or what it waits for, changed. The texts are in GET .../queue. */
 export const QueueNewsSchema = z.strictObject({
   sessionId: SessionIdSchema,
   held: z.boolean(),
+  heldFor,
   prompts: z.array(z.strictObject({ id: PromptIdSchema, queuedAt: z.string() })),
 });
 export type QueueNews = z.infer<typeof QueueNewsSchema>;

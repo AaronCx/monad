@@ -625,7 +625,7 @@ describe("a waiting message, judged again as it starts", () => {
     await phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} });
     await waitFor(() => s.store.get(id)?.status === "idle", "idle");
     const gone = await phone.send("DELETE", `/app/v1/sessions/${id}/queue/q1`);
-    expect([gone.status, gone.json]).toEqual([200, { sessionId: id, held: true, prompts: [expect.objectContaining({ id: "q2" })] }]);
+    expect([gone.status, gone.json]).toEqual([200, { sessionId: id, held: true, heldFor: "message", prompts: [expect.objectContaining({ id: "q2" })] }]);
     const plain = QueueSchema.parse(gone.json);
     const detail = await phone.send("GET", `/app/v1/sessions/${id}/queue?signatures=true`);
     expect(detail.json).toEqual({ ...plain, prompts: plain.prompts.map((message) => ({ ...message, signatureRecorded: true, permissions: "ask" })) });
@@ -724,6 +724,7 @@ describe("a waiting message, judged again as it starts", () => {
     expect(plain).toEqual({
       sessionId: id,
       held: true,
+      heldFor: "message",
       prompts: [first, next].map((message) => ({ ...message, queuedAt: expect.any(String), deviceId })),
     });
     const detail = await phone.send("GET", `${queue}?signatures=true`);
@@ -739,11 +740,38 @@ describe("a waiting message, judged again as it starts", () => {
     }, "the held queue with both messages");
     stream.close();
     const news = plain.prompts.map(({ id, queuedAt }) => ({ id, queuedAt }));
-    expect(frames()[0]).toEqual({ sessionId: id, held: true, prompts: news.slice(0, 1) });
-    expect(frames().at(-1)).toEqual({ sessionId: id, held: true, prompts: news });
+    expect(frames()[0]).toEqual({ sessionId: id, held: true, heldFor: "message", prompts: news.slice(0, 1) });
+    expect(frames().at(-1)).toEqual({ sessionId: id, held: true, heldFor: "message", prompts: news });
     expect((await phone.send("GET", queue)).json).toEqual(plain);
     expect(s.manager.queue(id)).toEqual(before);
     expect(backend.turns).toHaveLength(1);
+  });
+
+  test("a held queue says what it waits for, in each answer and on the stream, and a change of that alone is news", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, target, go, agent } = await asleep(s, phone, {});
+    s.store.setOptions(id, "claude-acp", { backend: "claude-acp", model: "refused-by-vendor" });
+    expect((await phone.send("POST", target, { body: { id: "one", text: "one" } })).json.state).toBe("started");
+    go();
+    await waitFor(() => s.manager.queue(id).held, "the refusal of its model");
+    const queue = `/app/v1/sessions/${id}/queue`;
+    const heldFor = async (query = "") => (await phone.send("GET", `${queue}${query}`)).json.heldFor;
+    const stream = await phone.openEvents("/app/v1/stream");
+    const news = () => stream.events.filter(({ name }) => name === "queue").map(({ data }) => QueueNewsSchema.parse(JSON.parse(data)));
+    await waitFor(() => news().length === 1, "the initial queue");
+    expect([await heldFor(), await heldFor("?signatures=true"), news()[0]]).toEqual(["choice", "choice", expect.objectContaining({ held: true, heldFor: "choice" })]);
+
+    // The same messages wait there after Stop, and for a person now.
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} })).status).toBe(200);
+    await waitFor(() => news().length > 1, "the news of the stop");
+    expect(news().at(-1)).toEqual({ ...(news()[0] as object), heldFor: "message" } as never);
+    s.manager.setOptions(id, { backend: "claude-acp" });
+    expect([await heldFor(), await heldFor("?signatures=true"), agent().turns.length]).toEqual(["message", "message", 1]);
+    expect((await phone.send("DELETE", `${queue}/one`)).json).toEqual({ sessionId: id, held: false, prompts: [] });
+    await waitFor(() => news().at(-1)?.held === false, "the news of the empty queue");
+    expect(news().at(-1)).toEqual({ sessionId: id, held: false, prompts: [] });
+    stream.close();
   });
 
   test("only an explicit queue GET can request signature records", async () => {

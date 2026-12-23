@@ -709,12 +709,12 @@ describe("a message in a session in which nothing asks", () => {
     for (const promptId of ["signed", "signed too"]) {
       expect(s.manager.submit(s.id, s.message({ promptId }))).toEqual({ state: "queued" });
     }
-    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "note" }, { promptId: "signed" }, { promptId: "signed too" }] });
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "asking", prompts: [{ promptId: "note" }, { promptId: "signed" }, { promptId: "signed too" }] });
     expect(s.errors(s.id)).toEqual([WAITS]);
     // Whoever holds a phone that is not locked can take a message back. That is no word on those behind it.
     s.manager.withdraw(s.id, "note");
     await Bun.sleep(20);
-    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "signed" }, { promptId: "signed too" }] });
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "asking", prompts: [{ promptId: "signed" }, { promptId: "signed too" }] });
     expect(s.backend.turns).toHaveLength(1);
     // A message that may go there is one, and all go in their order.
     s.manager.submit(s.id, s.message({ promptId: "go on" }));
@@ -750,10 +750,27 @@ describe("a message in a session in which nothing asks", () => {
     s.manager.submit(s.id, s.message({ promptId: "signed" }));
     await s.manager.cancel(s.id);
     s.manager.withdraw(s.id, "note");
-    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "signed" }] });
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message", prompts: [{ promptId: "signed" }] });
     s.manager.askAgain(s.id);
-    expect(s.manager.queue(s.id).held).toBe(true);
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message" });
     expect(s.backend.turns).toEqual([]);
+  });
+
+  test("nor does it go on when another monadd has the session ask again, and then it says that it waits for a message", async () => {
+    const s = await setup({ pid: 4242 });
+    const second = open(s.at, { pid: 5151, processAlive: () => true });
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+    expect([s.manager.queue(s.id).heldFor, second.manager.queue(s.id).heldFor]).toEqual(["asking", "message"]);
+    expect(second.manager.askAgain(s.id)).toBe(true);
+    expect(s.manager.askAgain(s.id)).toBe(false);
+    await Bun.sleep(20);
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message", prompts: [{ promptId: "note" }] });
+    expect(s.backend.turns).toEqual([]);
+    s.manager.submit(s.id, s.message({ promptId: "go on", permissions: undefined }));
+    await until(() => s.backend.turns.length === 1, "what waited");
+    s.backend.turns[0]?.end();
+    await until(() => s.backend.turns.length === 2, "the message");
+    s.backend.turns[1]?.end();
   });
 
   test("the queue goes on by itself once the session asks again, whatever ended it", async () => {

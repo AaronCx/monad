@@ -192,7 +192,8 @@ what is signed, and is what both sides test against.
 - **What a phone can choose.** Each backend in the machine's answer and the options of each session have `permissions`:
   the three words, whether this phone can choose each, and `reason` and `message` where not. An app reads that before it
   shows a choice, and need not know the rules.
-- **The queue** with `?signatures=true` says of each message which word it was signed for.
+- **The queue** with `?signatures=true` says of each message which word it was signed for. A held one says in `heldFor` what it waits
+  for (`details-v1`, record 0014): `asking` where asking again sends it, and `message` where it does not, as after Stop.
 - **The audit** has `permissions` in `session_started`, and `permissions_refused` with the session, the word that was wanted and why:
   for each refusal of the table but `turn_running` and `prompt_id_reused`, also for a signature that did not hold, and at most
   ten a minute for one phone, because the request key alone can send them.

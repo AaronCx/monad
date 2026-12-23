@@ -134,6 +134,16 @@ export const UnsentSchema = z.enum(["waits", "goes_on", "dropped"]);
 export type Unsent = z.infer<typeof UnsentSchema>;
 const becomes = UnsentSchema.optional();
 
+/**
+ * details-v1: what a held queue waits for, in the words of OptionRefusedPayload.waits and two more. `message`: a person's
+ * message, after a stop, a failure or a restart, and for whatever is not one of the others. `choice`: another choice of the
+ * model or effort alone. `asking`: that the session asks again, since nothing asks there and the first message was not signed
+ * for that. `switch`: the end of the switch of its mode that runs, if that fails. Where it is not `message`, the queue goes on
+ * by itself then; a message lets it try at any time, signed where messages are signed.
+ */
+export const HeldForSchema = z.enum(["message", "choice", "asking", "switch"]);
+export type HeldFor = z.infer<typeof HeldForSchema>;
+
 /** Payload of a turn_ended event. */
 export const TurnEndedPayloadSchema = z.object({
   stopReason: z.string(),

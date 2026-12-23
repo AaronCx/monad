@@ -41,6 +41,17 @@ test("only the opt-in queue shape carries a signature record for each waiting me
   expect(QueueNewsSchema.safeParse({ ...base, prompts: [{ ...item, signatureRecorded: false }] }).success).toBe(false);
 });
 
+test("a held queue says in one of four words what it waits for, and an older monadd in none (details-v1)", () => {
+  const base = { sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: true };
+  for (const shape of [QueueSchema, QueueWithSignaturesSchema, QueueNewsSchema]) {
+    expect(shape.safeParse({ ...base, prompts: [] }).success).toBe(true);
+    for (const heldFor of ["message", "choice", "asking", "switch"] as const) {
+      expect(shape.parse({ ...base, heldFor, prompts: [] })).toEqual({ ...base, heldFor, prompts: [] });
+    }
+    expect(shape.safeParse({ ...base, heldFor: "option", prompts: [] }).success).toBe(false);
+  }
+});
+
 /**
  * The bodies of milestone 3b's routes against the phone's own types (ios/MonadKit/Sources/MonadKit/API/Shapes.swift):
  * what monadd sends must decode there (every field that is not optional, not null; nothing it does not know), and

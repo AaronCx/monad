@@ -68,10 +68,10 @@ export class MachineFeed implements MachineSource {
     return this.asked.forDevice(key, deviceId);
   }
 
-  /** What the machine stream says of a session's queue: whether it waits for a person, and the ids that wait. */
+  /** What the machine stream says of a session's queue: whether it is held, what it waits for then, and the ids that wait. */
   private queueNews(id: SessionId): QueueNews {
-    const { held, prompts } = this.manager.queue(id);
-    return { sessionId: id, held, prompts: prompts.map((entry) => ({ id: entry.promptId, queuedAt: entry.queuedAt })) };
+    const { prompts, ...hold } = this.manager.queue(id);
+    return { sessionId: id, ...hold, prompts: prompts.map((entry) => ({ id: entry.promptId, queuedAt: entry.queuedAt })) };
   }
 
   subscribe(listener: (news: MachineNews) => void): () => void {
