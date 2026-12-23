@@ -1,5 +1,5 @@
 import { type HarnessLook, HARNESSES } from "@aaroncx/backends";
-import { addressMark, type NativeSetup, type ProviderPlace, providerPlace } from "@aaroncx/backends/native";
+import { addressMark, type NativeSetup, nativeSetup, type ProviderPlace, providerPlace } from "@aaroncx/backends/native";
 import type { Receiver } from "@aaroncx/engine";
 import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
 
@@ -80,6 +80,14 @@ export function harnessList(
     list.push({ id: "native", name: HARNESSES.native.name, harness: loop, state: "not_installed", ...native.wrong });
   }
   return list;
+}
+
+/**
+ * What the list would have of these ids, where providers.json does not name their models: a session can run on one all the
+ * same, as one that was started at the computer. No server is asked whether it is there. One that cannot run is left out.
+ */
+export function unlisted(ids: string[], env: Record<string, string | undefined>, computer: Computer): HarnessEntry[] {
+  return harnessList({ state: "unknown" }, nativeSetup(env, ids), computer).filter(({ id, models }) => models !== undefined && ids.includes(id));
 }
 
 /** The provider in the id of a model of monad's own loop. */

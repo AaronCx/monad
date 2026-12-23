@@ -225,18 +225,6 @@ export const ModelChoiceSchema = z.strictObject({
 export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
 
 /**
- * GET and PUT /app/v1/sessions/:id/options: what the session can run on, and what its next message runs with.
- * SessionOptions in the phone's code. An absent model or effort is the vendor's own. The model can be missing in the
- * list, when the vendor offers it no more.
- */
-export const SessionOptionsSchema = z.strictObject({
-  models: z.array(ModelChoiceSchema),
-  model: z.string().optional(),
-  effort: z.string().optional(),
-});
-export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
-
-/**
  * How a backend stands: signed in and able to start; its vendor's login is missing; its program, or the model it
  * needs, is not set up on the computer; its program or its model server does not answer; or monadd does not know,
  * because it has not asked yet or got no clear answer. A session may be started with a "ready" one and with an
@@ -292,6 +280,23 @@ export const MachineBackendSchema = z.strictObject({
   models: z.array(ModelChoiceSchema).optional(),
 });
 export type MachineBackend = z.infer<typeof MachineBackendSchema>;
+
+/**
+ * GET and PUT /app/v1/sessions/:id/options: what the session can run on, and what its next message runs with.
+ * SessionOptions in the phone's code. An absent model or effort is the vendor's own. The model can be missing in the
+ * list, when the vendor offers it no more.
+ */
+export const SessionOptionsSchema = z.strictObject({
+  models: z.array(ModelChoiceSchema),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  /**
+   * providers-v1: models of monad's own loop that this session runs or ran on and that the machine's list does not have,
+   * because the computer's settings do not name them. They are chosen like those of the list. Absent where there is none.
+   */
+  own: z.array(MachineBackendSchema).optional(),
+});
+export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
 
 // ---------------------------------------------------------------- the master listener's /v1/projects
 

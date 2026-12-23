@@ -65,6 +65,8 @@ export interface AppWritingOptions {
   sessions: AppSessions;
   /** The list of harnesses as far as it is known now. It is asked in every start, so it never waits. */
   harnesses: () => HarnessEntry[];
+  /** The same for models that the list does not have. */
+  unlisted: (ids: string[]) => HarnessEntry[];
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
 }
@@ -149,16 +151,12 @@ export class AppWriting {
    * Claude offers of models is what it said when it started, in any folder.
    */
   backends(): MachineBackend[] {
-    return this.options.harnesses().map(({ id, name, state, harness, hint, version, provider, models }) => ({
-      id,
-      name,
-      state,
-      harness,
-      hint,
-      version,
-      provider,
-      models: models ?? choices(this.options.store.writing.catalog(id)),
-    }));
+    return this.options.harnesses().map((entry) => this.forPhone(entry));
+  }
+
+  private forPhone({ id, name, state, harness, hint, version, provider, models }: HarnessEntry): MachineBackend {
+    const known = models ?? choices(this.options.store.writing.catalog(id));
+    return { id, name, state, harness, hint, version, provider, models: known };
   }
 
   /** GET /app/v1/projects: the registered folders that are usable now, the areas and the last picks, without their paths. */
@@ -494,20 +492,34 @@ export class AppWriting {
   private optionsOf(record: SessionRecord): SessionOptions {
     const spec = parseBackendId(record.backend);
     const model = spec?.kind === "native" ? spec.model : record.model;
+    const own = this.ownModels(record);
     return {
-      models: this.modelsOf(record),
+      models: this.modelsOf(record, own),
       ...(model === undefined ? {} : { model }),
       ...(record.effort === undefined ? {} : { effort: record.effort }),
+      ...(own.length === 0 ? {} : { own: own.map((entry) => this.forPhone(entry)) }),
     };
   }
 
   /**
-   * The models a session can change to, on the harness and the provider it has. Of Claude those that its own vendor
-   * named, because the settings of the session's folder decide too. Of monad's own loop only those that providers.json
-   * names for the same provider: another one would get the whole conversation, and so would the server of
-   * providers.json for a session whose id names an address of its own, which keeps its model.
+   * The models of monad's own loop that the session runs or ran on and that the machine's list does not have. A person can
+   * begin at the computer on a model that providers.json does not name, and has to find the way back to it.
    */
-  private modelsOf({ id, backend }: SessionRecord): ModelChoice[] {
+  private ownModels({ id }: SessionRecord): HarnessEntry[] {
+    const listed = new Set(this.options.harnesses().map((entry) => entry.id));
+    const events = this.options.store.replayKinds(id, ["session_created", "options_changed"]);
+    const ran = events.map(({ payload }) => (payload as { backend: string }).backend);
+    const ids = [...new Set(ran)].filter((backend) => parseBackendId(backend)?.kind === "native" && !listed.has(backend));
+    return ids.length === 0 ? [] : this.options.unlisted(ids);
+  }
+
+  /**
+   * The models a session can change to, on the harness and the provider it has. Of Claude those that its own vendor
+   * named, because the settings of the session's folder decide too. Of monad's own loop only those of the same provider
+   * that providers.json names or that are its `ownOnes`: another provider would get the whole conversation, and so would
+   * the server of providers.json for a session whose id names an address of its own, which keeps its model.
+   */
+  private modelsOf({ id, backend }: SessionRecord, ownOnes: HarnessEntry[]): ModelChoice[] {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       const { writing } = this.options.store;
@@ -523,7 +535,7 @@ export class AppWriting {
     if (spec.baseURL !== undefined) {
       return [own];
     }
-    const offered = this.options.harnesses().flatMap(({ id, models }) => {
+    const offered = [...ownOnes, ...this.options.harnesses()].flatMap(({ id, models }) => {
       const other = parseBackendId(id);
       return other?.kind === "native" && other.provider === spec.provider ? (models ?? []) : [];
     });
@@ -590,7 +602,7 @@ export class AppWriting {
 
   /**
    * Another model of monad's own loop from the next message on, at any provider: `backend` is the id of one in the
-   * machine's list (decision record 0017). With PUT options the chat has to be on that provider or to have agreed to it;
+   * machine's list, or of one that the session ran on (decision record 0017). With PUT options the chat has to be on that provider or to have agreed to it;
    * with the signed POST provider `agreement` is what a person agrees to. The engine judges both, in the step that writes
    * the change. How a server stands is no reason to refuse: the next message says what is wrong.
    */
@@ -600,7 +612,8 @@ export class AppWriting {
       return found;
     }
     const [now, next] = [parseBackendId(found.value.backend), parseBackendId(backend)];
-    const offered = this.options.harnesses().some((entry) => entry.id === backend && entry.models !== undefined);
+    const all = [...this.options.harnesses(), ...this.ownModels(found.value)];
+    const offered = all.some((entry) => entry.id === backend && entry.models !== undefined);
     if (now?.kind !== "native" || now.baseURL !== undefined || next?.kind !== "native" || !offered) {
       return no("model_unavailable");
     }

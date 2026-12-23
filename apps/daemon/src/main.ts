@@ -37,7 +37,7 @@ import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createControlHandler } from "./control.ts";
-import { Harnesses, receiverOf } from "./harnesses.ts";
+import { Harnesses, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
@@ -269,6 +269,7 @@ const door = new AppDoor({
     },
   }),
   harnesses: (machine) => harnesses.list({ machine, secret: token }),
+  unlisted: (ids, machine) => unlisted(ids, process.env, { machine, secret: token }),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,

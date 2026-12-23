@@ -258,8 +258,10 @@ function decoded(text: string): string {
  * Whatever is typed in the place of a name can be a key, an address or a path. So of a model that cannot run only its
  * provider is said, and its name only to the person at the computer. One that can run keeps its name, a path too, since
  * some servers call a model by its file, but not one that looks like a key: that is counted, like a name that is none.
+ *
+ * `more` are ids that count as if the file named their models.
  */
-export function nativeSetup(env: Env): NativeSetup {
+export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
   const path = providersPath(env);
   const look = "On the computer run: monad harness";
   let config: ProvidersConfig;
@@ -268,7 +270,7 @@ export function nativeSetup(env: Env): NativeSetup {
   } catch (error) {
     return { models: [], wrong: { hint: `monad cannot read its providers.json. ${look}`, detail: (error as Error).message } };
   }
-  const names = Object.keys(config.models ?? {});
+  const names = [...new Set([...Object.keys(config.models ?? {}), ...more.map((id) => id.replace(/^native:/, ""))])];
   const configured = secretKeys(config, env);
   const models: NativeSetup["models"] = [];
   const cannotRun = new Map<string, { names: string[]; why: string }>();

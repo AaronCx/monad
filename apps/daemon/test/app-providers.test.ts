@@ -18,7 +18,7 @@ import {
 } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
-import { harnessList, receiverOf } from "../src/harnesses.ts";
+import { harnessList, receiverOf, unlisted } from "../src/harnesses.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
 import { waitFor } from "./helpers.ts";
 
@@ -104,6 +104,7 @@ async function setup() {
     store,
     env,
     harnesses: (machine) => harnessList({ state: "ready" }, nativeSetup(env), { machine, secret: SECRET }),
+    unlisted: (ids, machine) => unlisted(ids, env, { machine, secret: SECRET }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,
@@ -370,6 +371,50 @@ test("a name with another address asks again, and the same address does not", as
   expect((await agree(phone, id, PC, here)).status).toBe(200);
   await away();
   expect(await back()).toEqual([200, undefined]);
+});
+
+test("a chat can go back to a model that it ran on, also where the settings never named that", async () => {
+  const s = await setup();
+  const phone = await pair(s.door);
+  // Begun at the computer, where any model of a server can be named.
+  const UNNAMED = "native:pc/unnamed";
+  const id = await s.session({ backend: UNNAMED });
+  const seen = async () => SessionOptionsSchema.parse((await phone.send("GET", options(id))).json);
+  const pc = await whoGets(phone, PC);
+  const own = {
+    id: UNNAMED,
+    name: "unnamed",
+    state: "ready",
+    harness: { id: "monad", name: "monad" },
+    provider: { id: "pc", name: "pc", here: false, paid: false, ...pc },
+    models: models("unnamed"),
+  } as const;
+  expect(await seen()).toEqual({ models: models("unnamed", "qwen", "llama"), model: "unnamed", own: [own] });
+  expect((await phone.machine()).json.backends.map(({ id }: { id: string }) => id)).not.toContain(UNNAMED);
+
+  expect((await agree(phone, id, PAID, await whoGets(phone, PAID))).status).toBe(200);
+  expect(await seen()).toEqual({ models: models("claude-x"), model: "claude-x", own: [own] });
+  const back = await put(phone, id, { backend: UNNAMED });
+  expect([back.status, back.json]).toEqual([200, { models: models("unnamed", "qwen", "llama"), model: "unnamed", own: [own] }]);
+  // On the same provider in the older form as well.
+  expect((await put(phone, id, { model: "qwen" })).json.own).toEqual([own]);
+  expect((await put(phone, id, { model: "unnamed" })).json).toMatchObject({ model: "unnamed" });
+
+  // It is agreed to like any other, at another address too, and there is none without one.
+  await put(phone, id, { backend: PAID });
+  s.configure("http://192.0.2.8:11434/v1");
+  expect(refusal(await put(phone, id, { backend: UNNAMED }))).toEqual([409, "agreement_needed"]);
+  const { ask, mark } = (await seen()).own?.[0]?.provider as ModelProvider;
+  expect((await agree(phone, id, UNNAMED, { ask, mark })).status).toBe(200);
+  await put(phone, id, { backend: PAID });
+  s.configure(undefined);
+  expect(await seen()).toEqual({ models: models("claude-x"), model: "claude-x" });
+  expect(refusal(await put(phone, id, { backend: UNNAMED }))).toEqual([400, "model_unavailable"]);
+  // Another chat has not run on it, and one that never did has none.
+  s.configure("http://192.0.2.7:11434/v1");
+  const other = await s.session();
+  expect(refusal(await put(phone, other, { backend: UNNAMED }))).toEqual([400, "model_unavailable"]);
+  expect((await phone.send("GET", options(other))).json).not.toHaveProperty("own");
 });
 
 test("a message that waits goes to the provider that holds as it is sent, and a running turn stays where it began", async () => {
