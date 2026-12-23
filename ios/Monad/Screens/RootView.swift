@@ -28,7 +28,8 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $column) {
             HomeScreen(app: app, selection: Binding(get: { selection }, set: { choose($0) }), sheet: $sheet, renaming: $renaming, problem: $problem)
-                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 380)
+                // With less than this the four buttons in its bar leave no room for the whole heading.
+                .navigationSplitViewColumnWidth(min: 380, ideal: 380, max: 400)
         } detail: {
             NavigationStack {
                 if let talk = conversation {
