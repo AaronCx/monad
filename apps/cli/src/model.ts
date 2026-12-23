@@ -196,7 +196,7 @@ class Adding {
         return 0;
     }
     if (name === "ollama") {
-      throw new Error("another program answers in the place of Ollama on this computer. Stop it there, or start Ollama");
+      throw new Error(`another program answers in the place of Ollama${place?.builtIn ? " on this computer" : ""}. Stop it there, and start Ollama`);
     }
     // Some lists are for everybody, and then a chat needs a key all the same.
     let key = this.kept !== undefined ? await this.askKey(name, "keeps the one that is there") : baseURL.startsWith("https:") ? await this.askKey(name, "for none") : undefined;
@@ -237,7 +237,7 @@ class Adding {
 
   private async absent(address: { baseURL: string } | undefined): Promise<number> {
     const { name } = this;
-    if (name === "ollama") {
+    if (this.place?.builtIn) {
       throw new Error("ollama does not answer. Install Ollama on this computer, or start it. Nothing has to be set up in monad for it.");
     }
     if (!address) {

@@ -306,6 +306,10 @@ describe("a server of the owner's", () => {
     here.stop();
     expect((await monad(["add", "ollama"])).error).toBe("ollama does not answer. Install Ollama on this computer, or start it. Nothing has to be set up in monad for it.");
     expect(read()).toBeUndefined();
+    env.MONAD_OLLAMA_PORT = String(page.port);
+    expect((await monad(["add", "ollama"])).error).toBe("another program answers in the place of Ollama on this computer. Stop it there, and start Ollama");
+    write({ providers: { ollama: { baseURL: here.url } } });
+    expect((await monad(["add", "ollama"])).error).toBe("ollama does not answer. It may be off or asleep. Nothing was changed.");
   });
 
   test("plain http through a network is said, and gets no key", async () => {
