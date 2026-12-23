@@ -56,7 +56,10 @@ Decision record 0011 has what is sent and why, with the pages that say so.
 
 - **A history that every provider takes.** Calls have ids of nine letters and digits, messages of the person are never two
   in a row, a turn that ended without an answer has a line in its place, and a key that monad learned after somebody typed it
-  is taken out. A server with Mistral's chat template refused every turn with a call before.
+  is taken out. A server with Mistral's chat template refused every turn with a call before. Calls that a model made at once
+  stand one by one for an `openai-compatible` server, where Llama's templates refuse two, and half an emoji is gone.
+- **A wrong count of tokens ends no chat.** The size of a request is an estimate. Thinking that goes back is counted beside
+  it, only the model's own count can end a turn, and a request that is refused as too long makes the next one shorter.
 - A chat whose last two outputs do not fit a smaller model is shortened further, where it ended at once before.
 - **OpenAI and Anthropic as their pages want it today,** at their own addresses only: the Responses interface with
   `store: false`, and the mark for prompt caching. Gateways and mixed turns are asked as before.
@@ -71,7 +74,9 @@ Decision record 0011 has what is sent and why, with the pages that say so.
 - A session of the loop on `openai` with no `baseURL` is asked over another interface. `providerOptions` that only the older
   one knows (`logitBias`) are left out there, and monadd says so in its log when it starts.
 - monad asks OpenAI to store no answer of such a session for later requests, unless `providerOptions` has a `store` of its own.
-- An error on the phone no longer says which address did not answer. monadd's log on the computer does.
+- An error on the phone no longer says which address did not answer. monadd's log on the computer does, and names the
+  server at every failure of a model call.
+- A key that is put into `providers.json` is known to an open session from its next message on.
 
 ### Limits that remain
 
@@ -81,7 +86,16 @@ Decision record 0011 has what is sent and why, with the pages that say so.
   provider uses them yet. A Gemini model behind `openai-compatible` still refuses the second step of a turn, as before.
 - When a result is shortened in the middle of a turn, all marks are dropped. Claude and OpenAI allow that, Gemini would refuse
   the next step. That is to be settled before a Gemini model is offered.
-- The prompt cache at Anthropic can be changed in `providerOptions` and not turned off.
+- The prompt cache at Anthropic can be changed in `providerOptions` and not turned off. After a turn of more
+  than five to eight steps with thinking it finds nothing, and the next message pays for the whole chat once.
+- DeepSeek's own API behind `openai-compatible` refuses the step after a call unless its thinking is switched off in
+  `providerOptions` (record 0011 has the words).
+- A Llama 3 model that makes two calls at once is refused at the next step of that turn, as before. The message after it
+  is taken.
+- After a restart or a change of the model, a text far denser than usual can be refused as too long once or twice before
+  the chat is shortened enough. Before, it was refused every time.
+- An error names no host and no path by the form of its words. A computer's bare name in an unusual sentence can get
+  through, and a harmless word like `a.b.c` hides the sentence. monadd's log has it.
 - Nothing of this has run on Linux or on Windows yet.
 
 ## The choice of the harness: the computer's side
