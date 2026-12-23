@@ -136,7 +136,7 @@ struct ChatScreen: View {
             }
             .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
         }
-        .environment(\.deviceId, talk.deviceId)
+        .environment(\.deviceId, talk.deviceId).environment(\.machineInfo, talk.machine.info)
         .task { await talk.open() }
         // Somebody can choose another model elsewhere.
         .task(id: [talk.summary?.model, talk.summary?.effort]) { await talk.loadOptions() }

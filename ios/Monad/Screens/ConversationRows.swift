@@ -10,6 +10,8 @@ struct ConversationRow: View {
     var continuesUp = false
     var continuesDown = false
     @Binding var isOpen: Bool
+    @Environment(\.deviceId) private var deviceId
+    @Environment(\.machineInfo) private var info
 
     var body: some View {
         switch item.row.content {
@@ -56,7 +58,7 @@ struct ConversationRow: View {
 
     /// The words of the app, and what the agent says under them, in quotes and beside a line, so that all of it is seen as such.
     @ViewBuilder private func note(_ symbol: String, _ tint: Color) -> some View {
-        if let note = RowNote(item.row.content) {
+        if let note = RowNote(item.row.content, info: info, mine: deviceId) {
             let label = Label(note.words, systemImage: symbol).font(.footnote).foregroundStyle(tint)
             if let said = note.said {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
@@ -106,6 +108,8 @@ struct Counts: View {
 extension EnvironmentValues {
     /// This phone, as the log of the conversation's computer has it.
     @Entry var deviceId = ""
+    /// What that computer said last of itself. It has the names of the models.
+    @Entry var machineInfo: MachineInfo?
 }
 
 /// A tool call: a step on the track.
