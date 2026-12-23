@@ -3,6 +3,7 @@ import {
   addressMark,
   type Found,
   GET_A_MODEL,
+  isCloudName,
   type NativeSetup,
   nativeSetup,
   OLDEST_OLLAMA,
@@ -82,7 +83,15 @@ export function harnessList(
   const list: HarnessEntry[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
   for (const { id, model, holdsLittle } of native.models) {
     const place = places.get(providerName(id));
-    const look = place && asked.has(place.id) ? standing(place, asked.get(place.id), model) : place?.here ? seen(place) : { state: "ready" as const };
+    const look = !place
+      ? { state: "ready" as const }
+      : place.company === undefined && isCloudName(model)
+        ? unfit(place, model, REASONS.elsewhere.one) // An Ollama passes it on, whether monad looks at it or not.
+        : asked.has(place.id)
+          ? standing(place, asked.get(place.id), model)
+          : place.here
+            ? seen(place)
+            : { state: "ready" as const };
     const models = [{ id: model, name: model, ...(holdsLittle ? { description: "Holds little text. Good for short tasks." } : {}) }];
     list.push({ id, name: model, harness: loop, ...provider(providerName(id)), models, ...look });
   }
@@ -365,27 +374,37 @@ function standing(place: ProviderPlace, look: ServerLook | undefined, model?: st
             detail: `what answers at ${baseURL} is no Ollama; that is ${whereIs(place)}`,
           };
     case "ollama": {
-      const named = model === undefined ? undefined : wholeName(model);
+      if (model === undefined) {
+        return { state: "ready" };
+      }
+      const named = wholeName(model);
       const found = look.models.find(({ name }) => wholeName(name) === named);
-      const why = found ? REASONS[found.fits ?? "yes"]?.one : named === undefined || look.more ? undefined : "is not there";
-      return why === undefined
-        ? { state: "ready" }
-        : {
-            ...NEEDS,
-            hint: found ? `This model of ${id} ${why}, so monad cannot work with it.` : `${id} does not have this model. On the computer run: monad harness`,
-            detail: found ? `${model} at ${baseURL} ${why}` : `the Ollama at ${baseURL} has no ${model}; get it there with: ollama pull ${model}`,
-          };
+      if (!found && !look.more) {
+        return {
+          ...NEEDS,
+          hint: `${id} does not have this model. On the computer run: monad harness`,
+          detail: `the Ollama at ${baseURL} has no ${model}; get it there with: ollama pull ${model}`,
+        };
+      }
+      const { fits = "yes" } = found ?? {};
+      return fits === "yes" ? { state: "ready" } : unfit(place, model, REASONS[fits].one);
     }
   }
 }
 
-/** Why a model of an Ollama is not offered, of one and of more. The others are, or are for no chat at all. */
-const REASONS: Partial<Record<string, { one: string; more: string }>> = {
+const unfit = ({ id, baseURL }: ProviderPlace, model: string, why: string): HarnessLook => ({
+  ...NEEDS,
+  hint: `This model of ${id} ${why}, so monad cannot work with it.`,
+  detail: `${model} at ${baseURL} ${why}`,
+});
+
+/** Why a model of an Ollama is not offered, of one and of more. */
+const REASONS = {
   "no-tools": { one: "cannot use tools", more: "cannot use tools" },
   "no-chat": { one: "is not for a chat", more: "are not for a chat" },
   elsewhere: { one: "runs at another company", more: "run at another company" },
   unshown: { one: "is broken there", more: "are broken there" },
-};
+} as const;
 
 /** A server that has not said yet what all of its models can do. The next list knows more, so nothing is said of the others. */
 function unsaid({ id, baseURL }: ProviderPlace, look: ServerLook | undefined): HarnessLook | undefined {
@@ -430,7 +449,7 @@ function leftOut(place: ProviderPlace, look: ServerLook | undefined, listed: str
   const others = look.models.filter(({ name }) => !inList.has(wholeName(name)));
   const groups = [
     ...(["no-tools", "elsewhere", "unshown"] as const).map((why) => ({
-      ...(REASONS[why] as { one: string; more: string }),
+      ...REASONS[why],
       names: others.filter(({ fits }) => fits === why).map(({ name }) => name),
     })),
   ].map(({ names, ...reason }) => ({ ...reason, names, count: names.length }));

@@ -160,6 +160,11 @@ describe("what a phone gets", () => {
         BOX,
       ],
       "an Ollama that has no model yet": [await claude("authenticated"), found({}, { ollama: { is: "ollama", models: [] } }), BOX],
+      "an Ollama that was asked a moment ago, and has not said yet what two of its models can do": [
+        await claude("authenticated"),
+        found({}, { ollama: { is: "ollama", models: [{ name: "qwen3:8b" }, { name: "gemma3:4b" }] } }),
+        BOX,
+      ],
     };
     expect(EXAMPLES.map(({ name }) => name).sort()).toEqual(Object.keys(made).sort());
 
@@ -646,6 +651,23 @@ describe("servers that are asked for their models", () => {
     expect(list({ is: "off" })[1]?.detail).toBe("nothing listens at http://192.0.2.7:11434/v1, the base URL of pc in providers.json");
     expect(said(list({ is: "ollama", models: [] }, []))).toEqual(["pc not_installed: pc has no model that monad can work with. On that computer run: ollama pull qwen3:8b"]);
     expect([said(list(undefined)), said(list(undefined, []))]).toEqual([["pc/m unknown"], []]);
+  });
+
+  test("a model with the tag of Ollama's own company is none for a chat, whoever passes it on, but where a company's own address has it", async () => {
+    const key = { apiKey: "sk-0123456789abcdef" };
+    write({
+      providers: { "openai-compatible": { baseURL: "http://127.0.0.1:1/v1" }, gateway: { baseURL: "https://models.example/v1", ...key }, openai: { baseURL: "https://gateway.example/v1", ...key }, openrouter: key },
+      models: { "openai-compatible/big:cloud": {}, "gateway/big:120b-cloud": {}, "openai/big:cloud": {}, "openrouter/big:cloud": {}, "gateway/m": {} },
+    });
+    const why = (id: string) => `not_installed: This model of ${id} runs at another company, so monad cannot work with it.`;
+    expect(await caughtUp()).toEqual([
+      `openai-compatible/big:cloud ${why("openai-compatible")}`,
+      `gateway/big:120b-cloud ${why("gateway")}`,
+      `openai/big:cloud ${why("openai")}`,
+      "openrouter/big:cloud ready",
+      "gateway/m ready",
+      "ollama/qwen3:8b ready",
+    ]);
   });
 
   test("no company is asked, nor one with a key, nor openai-compatible", async () => {

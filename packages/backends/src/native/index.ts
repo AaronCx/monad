@@ -32,7 +32,7 @@ export { lookAtServer, type ServerLook, type ServerModel, wholeName } from "./fo
 export { askForModels, type Offer, type OfferedModel } from "./catalog.ts";
 export { removeMember, setMember } from "./json-edit.ts";
 export { createMixedResolver } from "./mixed.ts";
-export { GET_A_MODEL, OLDEST_OLLAMA } from "./ollama.ts";
+export { GET_A_MODEL, isCloudName, OLDEST_OLLAMA } from "./ollama.ts";
 export {
   addressMark,
   changeProviders,

@@ -576,6 +576,40 @@
           }
         ]
       }
+    },
+    {
+      "name": "an Ollama that was asked a moment ago, and has not said yet what two of its models can do",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341"
+          },
+          {
+            "id": "native:ollama",
+            "name": "ollama",
+            "state": "unknown",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "ollama has not said yet what 2 of its models can do. Open the list again in a moment.",
+            "provider": {
+              "id": "ollama",
+              "name": "ollama",
+              "here": true,
+              "paid": false,
+              "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "6f6c6c616d610000"
+            }
+          }
+        ]
+      }
     }
   ]
 }
