@@ -469,6 +469,48 @@ import Testing
         await screen.end()
     }
 
+    /// Its turn comes when nothing can be written there any more, and the computer would refuse it after the finger.
+    @Test(arguments: [false, true]) func nobodyConfirmsWhatCannotGoOut(isClosed: Bool) async throws {
+        let screen = try await open(signs: true)
+        let answer = Gate()
+        await screen.line.after("POST prompt") { await answer.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("it is there, and its answer is on its way") { await answer.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states.last == .waiting(isUnsure: false) }
+        if isClosed { try await close(screen) } else { await screen.host.set(isWritable: false, of: screen.session) }
+        try await eventually("the news of it") { !screen.talk.canSend }
+        await answer.open()
+        _ = await (first, second)
+        #expect(screen.asked.reasons.count == 1 && screen.states.last == .failed(isClosed ? Self.closed : Self.readOnly))
+        #expect(await screen.count("POST /challenge") == 1)
+        #expect(await screen.prompts() == ["a"])
+        await screen.end()
+    }
+
+    /// The computer says of one that it knows what became of it, also where nothing new is taken.
+    @Test func whatMayHaveArrivedIsStillAskedFor() async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        await screen.host.withhold("event")
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.send("b")
+        let sent = try #require(talk.outbox.first)
+        let answer = Gate()
+        await screen.line.after("POST prompt") { await answer.wait() }
+        async let other: Void = screen.send("a")
+        try await eventually("its answer is on its way") { await answer.isWaitedFor }
+        async let again: Void = talk.sendAgain(sent.id)
+        try await eventually("it waits for the other one") { screen.states.first == .waiting(isUnsure: true) }
+        await screen.host.set(isWritable: false, of: screen.session)
+        try await eventually("the news of it") { !talk.canSend }
+        await answer.open()
+        _ = await (other, again)
+        #expect(screen.asked.reasons.count == 3 && screen.states.first == .sent)
+        #expect(await screen.prompts() == ["b", "a"])
+        await screen.end()
+    }
+
     /// Somebody writes, and it can only be read there. The field would go with all that is in it.
     @Test func aDraftStaysWhileAPhoneCannotWrite() async throws {
         let screen = try await open()

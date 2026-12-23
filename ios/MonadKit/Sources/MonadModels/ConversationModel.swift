@@ -1054,6 +1054,8 @@ public final class ConversationModel: Identifiable {
             let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : notThere
             return set(place.isUnsure ? .unsure(Self.unsure) : .failed(why), of: one.id)
         }
+        // Since the tap. Nobody should confirm what cannot go out. Of one that can have arrived the computer still says what became of it.
+        if let summary, !summary.writable, !place.isUnsure { return set(.failed(FolderWords.readOnly(isClosed: summary.state == .closed)), of: one.id) }
         do {
             let receipt = try await machine.client.send(
                 one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, on: machine.name, onMac: machine.isMac),
