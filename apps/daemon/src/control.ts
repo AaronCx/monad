@@ -502,6 +502,7 @@ export function createControlHandler(deps: ControlDeps) {
       return;
     }
     if (pathname === "/v1/sessions") {
+      deps.manager.recheckPermissions(); // As the door does it: what is over is not said any more.
       const body: ListSessionsResponse = { sessions: deps.manager.list() };
       sendJson(res, 200, body);
       return;

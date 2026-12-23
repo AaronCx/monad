@@ -303,6 +303,9 @@ export function createAppServer(options: AppServerOptions): AppServer {
       }
       reply.refuse(code);
     };
+    // What is over in a session in which nothing asks ends before anybody is told of it: an hour can have passed while the
+    // computer slept, and no timer ran.
+    services.recheckPermissions();
     // What the session is at this moment decides whether a message must be signed; the handler runs in this same step, so
     // what it was judged by is what it is taken in.
     const conditional = route.auth === "device+signature-in-fix" && route.signatureWhen?.(asked) === true;

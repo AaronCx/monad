@@ -333,6 +333,7 @@ export class AppDoor {
   /** The sessions in which something else than a person says yes. */
   notAsking(): NotAsking[] {
     const { manager, store } = this.options;
+    this.recheckPermissions(); // The hour can have passed while the computer slept, and no timer ran.
     return store.sessionsNotAsking().flatMap((id) => {
       const { permissions, deviceId, until } = manager.permissionsOf(id);
       const by = deviceId === undefined ? undefined : this.devices.get(deviceId)?.name;
@@ -423,6 +424,7 @@ export class AppDoor {
       sessions: this.sessions,
       writing: this.writing,
       questions: this.questions,
+      recheckPermissions: () => this.recheckPermissions(),
       askAgain: (device, id) => this.askAgain(id, { kind: "device", deviceId: device.id, name: device.name }),
       streamCount: (deviceId, kind) => (kind === "machine" ? this.streams : this.logStreams).count(deviceId),
       openMachineStream: (reply, device, machineId) => {

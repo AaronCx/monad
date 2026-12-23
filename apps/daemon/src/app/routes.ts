@@ -86,6 +86,8 @@ export interface AppServices {
   sessions: AppSessions;
   writing: AppWriting;
   questions: AppQuestions;
+  /** Ends what is over in the sessions in which nothing asks (SessionManager.recheckPermissions). */
+  recheckPermissions(): number;
   /** Has a session ask a person again, and takes back every open number first (AppDoor.askAgain). */
   askAgain(device: DeviceRecord, sessionId: string): void;
   /** How many streams of a kind a device holds now. */

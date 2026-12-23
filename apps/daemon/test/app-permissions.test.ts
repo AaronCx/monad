@@ -860,6 +860,31 @@ test("a phone reads who says yes in every list, on its stream, and what it can c
   stream.close();
 });
 
+test("where the hour passed while the computer slept, nothing says any more that nothing asks", async () => {
+  const now = Date.now;
+  const looks: Array<[string, (s: Awaited<ReturnType<typeof setupAllowed>>) => Promise<unknown>, unknown]> = [
+    ["the list", async ({ phone, id }) => (await phone.send("GET", "/app/v1/sessions")).json.sessions.find((each: SessionSummary) => each.id === id).permissions, "ask"],
+    ["the summary", async ({ summary, id }) => (await summary(id)).permissions, "ask"],
+    ["the options", async ({ phone, id }) => (await phone.send("GET", `/app/v1/sessions/${id}/options`)).status, 200],
+    ["a message of before", async ({ say, id }) => (await say(id, undefined, false)).json.state, "started"],
+    ["the computer's list", async ({ master, id }) => (await master("GET", "/v1/sessions")).json.sessions.find((each: { id: string }) => each.id === id).permissions, undefined],
+    ["monad permissions", async ({ master }) => (await master("GET", "/v1/app/permissions")).json.sessions, []],
+  ];
+  let slept = 0;
+  Date.now = () => now() + slept;
+  try {
+    for (const [what, look, answer] of looks) {
+      slept = 0;
+      const s = await setupAllowed();
+      await s.raise(s.id);
+      slept = HOUR + 1;
+      expect([what, await look(s), s.reasons()]).toEqual([what, answer, ["person", "hour"]]);
+    }
+  } finally {
+    Date.now = now;
+  }
+});
+
 /** What a phone sends and gets in the examples that both sides share, in this order. */
 interface Example {
   name: string;
