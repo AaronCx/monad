@@ -50,6 +50,9 @@ public final class ConversationModel: Identifiable {
         var isUnsure: Bool
         /// Sent again from the field, so its place is the new one. An earlier try is asked back before it goes out, and before any ahead of it.
         let wasTakenBack: Bool
+        /// Its request can be on the computer. Before that it can need a number, a finger or a door, and what fails or is stopped while it
+        /// waits for those says nothing of the message, which is still here then.
+        var isOut = false
         var turn: CheckedContinuation<Void, Never>?
 
         init(message: String, since: Date, knowsHold: Bool, isUnsure: Bool, wasTakenBack: Bool) {
@@ -467,11 +470,6 @@ public final class ConversationModel: Identifiable {
         outbox.append(one)
         taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
         draft = ""
-        // What was taken back must not run beside what is said instead of it.
-        for other in taken where taken.contains(other) {
-            guard goesOn(place) else { return }
-            await settle(other) { goesOn(place) }
-        }
         await goOut(from: place)
     }
 
@@ -516,19 +514,31 @@ public final class ConversationModel: Identifiable {
     /// try. Also when the turn failed since the tap, or somebody else stopped it. Then the message stays here, and its row says so.
     private func goesOn(_ place: Place) -> Bool {
         guard line.contains(where: { $0 === place }) else { return false }
-        guard !place.knowsHold, machine.heldMessages(in: session) > 0 else { return true }
+        guard !place.knowsHold, isOnHold else { return true }
+        keepBack(place)
+        return false
+    }
+
+    /// It goes out only when the person says so once more.
+    private func keepBack(_ place: Place) {
         set(place.isUnsure ? .unsure(Self.unsure) : .failed(notSent), of: place.message)
         leave(place)
-        return false
     }
 
     /// Waits for its turn, and sends it then.
     private func goOut(from place: Place) async {
+        // What was taken back must not run beside what is said instead of it.
+        for other in taken where other.mayRun && taken.contains(other) {
+            guard goesOn(place) else { return }
+            await settle(other) { goesOn(place) }
+        }
         if line.first !== place, line.contains(where: { $0 === place }) { await withCheckedContinuation { place.turn = $0 } }
         // What was taken back and sent again after this one can still wait on the computer from its first try, and would run before this one.
-        // So that is asked for as well, each once, whatever comes of it.
+        // So that is asked for as well, each once, whatever comes of it. When a request for one is under way, its answer is waited for.
         var asked: [Place] = []
-        while goesOn(place), let other = line.first(where: { other in other.isUnsure && other.wasTakenBack && !asked.contains { $0 === other } }) {
+        while goesOn(place), let other = line.first(where: { other in
+            (other.isUnsure && other.wasTakenBack || asks[other.message] != nil) && !asked.contains { $0 === other }
+        }) {
             asked.append(other)
             let id = other.message
             let answer = await askBack(id, after: outbox.first { $0.id == id }?.after) { goesOn(place) }
@@ -759,8 +769,6 @@ public final class ConversationModel: Identifiable {
 
     private func deliver(_ one: Outgoing, from place: Place) async {
         let isSigned = isSigned
-        /// It can need a number first, or a door. What fails while that is asked for says nothing of the message, which is still here then.
-        var isSent = false
         // The app can end at any moment. Whoever starts it then must not find this text in the field, as if it had never gone out.
         await writing?.value
         guard goesOn(place) else { return }
@@ -770,7 +778,8 @@ public final class ConversationModel: Identifiable {
             return set(place.isUnsure ? .unsure(Self.unsure) : .failed(why), of: one.id)
         }
         do {
-            let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned, onSending: { isSent = $0 })
+            let receipt = try await machine.client.send(
+                one.prompt, to: session, isSigned: isSigned, ifCurrent: { self.goesOn(place) }, onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
             leave(place)
             // It can be in the log already.
@@ -791,9 +800,11 @@ public final class ConversationModel: Identifiable {
                 startedBefore(one.id, at: seq)
             }
         } catch {
+            // Whoever took it out of the line meanwhile has said what became of it.
+            guard line.contains(where: { $0 === place }) else { return }
             let why = machine.words(for: error)
             // An earlier try can have arrived, whatever became of this one.
-            let isUnsure = error.mayHaveRun && isSent || place.isUnsure
+            let isUnsure = error.mayHaveRun && place.isOut || place.isUnsure
             if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
@@ -845,12 +856,9 @@ public final class ConversationModel: Identifiable {
 
     /// Ends the turn that is on the screen, also when that is not the latest news. Only where no turn is known at all, it ends whichever runs.
     public func stop() async {
-        // What waits here would go out by itself later, and start again what the person stops now. The first one can be out already.
-        for place in line.dropFirst() {
-            let isUnsure = outbox.contains { $0.id == place.message && $0.state == .waiting(isUnsure: true) }
-            set(isUnsure ? .unsure(Self.unsure) : .failed(notSent), of: place.message)
-            leave(place)
-        }
+        // What has not gone out would do so by itself later, and start again what the person stops now. From the end, or each one that goes
+        // would give its turn to the next.
+        for place in line.reversed() where !place.isOut { keepBack(place) }
         await stopTurn()
     }
 

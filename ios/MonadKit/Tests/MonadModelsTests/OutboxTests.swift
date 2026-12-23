@@ -908,6 +908,79 @@ extension MachineStore {
         try await eventually("it is asked for again") { await screen.line.isWithdrawing }
     }
 
+    /// The first one in the line can still wait for what was taken back. Nothing of it went out, so a stop keeps it here too. Nor is the
+    /// computer asked once more: taking one back would let the queue go on that the stop holds.
+    @Test(arguments: ["another", "one"]) func whatHasNotGoneOutDoesNotOutliveAStop(text: String) async throws {
+        let screen = try await open()
+        _ = try await takeBackInVain(in: screen)
+        try await askAgain(in: screen)
+        let sending = try await tap(text, in: screen)
+        #expect(screen.states == [.sending])
+        let count = await screen.line.count
+        await screen.talk.stop()
+        #expect(screen.states == [text == "one" ? Self.inDoubt : Self.notSent])
+        await screen.line.letWithdrawalsGo(arrive: false)
+        await sending.value
+        try await staysAt(count, screen)
+        #expect(try await queue(of: screen) == ["held", "a", "one"])
+        // The person can still want it. What was taken back does not run beside it. "one" is there already, and changes nothing.
+        await screen.talk.sendAgain(try sent(text, in: screen).id)
+        if text == "one" {
+            #expect(screen.states == [.queued])
+            #expect(try await queue(of: screen) == ["held", "a", "one"])
+        } else {
+            try await eventually("all of them") { await screen.prompts() == ["wait", "a", text] }
+            #expect(screen.talk.takenNotice == nil)
+        }
+        await screen.end()
+    }
+
+    /// In fix mode a message needs a number and a finger before it goes out, and Face ID can take a look at the phone for one.
+    @Test(arguments: [true, false]) func whatIsNotConfirmedYetDoesNotOutliveAStop(isStoppedHere: Bool) async throws {
+        let screen = try await open(mode: .fix)
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, isSigned: true)
+        await screen.host.hold("/challenge")
+        let one = try await tap("one", in: screen)
+        try await eventually("it asks for its number") { await screen.host.isHolding }
+        if isStoppedHere {
+            await screen.talk.stop()
+            #expect(screen.states == [Self.notSent])
+        } else {
+            try await tablet(screen).cancel(screen.session)
+        }
+        try await eventually("the news of it") { screen.talk.heldNotice != nil }
+        await screen.host.letGo()
+        await one.value
+        #expect(screen.states == [Self.notSent])
+        try await staysAt(1, screen)
+        #expect(try await queue(of: screen) == ["held", "a"])
+        // Whoever wants it all the same confirms it.
+        await screen.talk.sendAgain(try sent("one", in: screen).id)
+        try await eventually("all of them") { await screen.prompts() == ["wait", "a", "one"] }
+        await screen.end()
+    }
+
+    /// The computer is still asked for the old one. It gives that back and would not take it again, so what goes out is a new one.
+    @Test func whatIsSentAgainAfterAStopWaitsForTheComputer() async throws {
+        let screen = try await open()
+        _ = try await takeBackInVain(in: screen)
+        try await askAgain(in: screen)
+        let sending = try await tap("one", in: screen)
+        await screen.talk.stop()
+        let old = try sent("one", in: screen).id
+        let again = Task { await screen.talk.sendAgain(old) }
+        try await eventually("on its way") { screen.states == [.sending] }
+        await screen.line.letWithdrawalsGo(arrive: true)
+        await sending.value
+        await again.value
+        #expect(screen.talk.problem == nil && screen.talk.draft.isEmpty)
+        try await eventually("all of them") { await screen.prompts() == ["wait", "a", "one"] }
+        #expect(await screen.ids().contains(old) == false)
+        await screen.end()
+    }
+
     /// Before its turn a message asks for what was taken back. When that request is lost it asks once more, but not when somebody stopped the
     /// turn meanwhile.
     @Test(arguments: [true, false]) func whatWasStoppedDoesNotAskForWhatWasTakenBack(isStoppedHere: Bool) async throws {

@@ -124,8 +124,9 @@ it stays there and goes out only when you tap **Again**.
 
 **Stop** also keeps back what waits on the phone, because sent later it would start again what you stopped.
 Each of these messages stays in the conversation and goes out only when you tap **Again**. It says that it
-was not sent, or that an earlier try may have arrived. The message in front of them goes on, because it can
-be on the computer already. When the turn was stopped elsewhere, or failed, the phone keeps back a message
+was not sent, or that an earlier try may have arrived. Only a message whose request is out goes on, because
+it can be on the computer already. One that still needs your confirmation, or waits until another one was
+taken back, is not out. When the turn was stopped elsewhere, or failed, the phone keeps back a message
 whose turn comes, if it knows by then that the messages on the computer are on hold. After a stop it also
 asks for nothing more that was taken back, because that can let them go on too.
 
