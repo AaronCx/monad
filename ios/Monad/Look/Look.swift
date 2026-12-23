@@ -77,18 +77,20 @@ extension View {
             .overlay { RoundedRectangle(cornerRadius: Look.corner, style: .continuous).strokeBorder(edge) }
     }
 
-    /// A bar at the lower edge that nothing shines through. What scrolls fades before it.
-    func bottomBar(@ViewBuilder _ content: () -> some View) -> some View {
+    /// A bar at the lower edge that nothing shines through. What scrolls fades before it. `isShown`: false while there is nothing in it.
+    func bottomBar(isShown: Bool = true, @ViewBuilder _ content: () -> some View) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
-            content()
-                .frame(maxWidth: Look.readingWidth)
-                .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.small)
-                .frame(maxWidth: .infinity)
-                .background { Look.page.ignoresSafeArea(edges: .bottom) }
-                .overlay(alignment: .top) {
-                    LinearGradient(colors: [Look.page.opacity(0), Look.page], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Look.fade).offset(y: -Look.fade).allowsHitTesting(false)
-                }
+            if isShown {
+                content()
+                    .frame(maxWidth: Look.readingWidth)
+                    .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.small)
+                    .frame(maxWidth: .infinity)
+                    .background { Look.page.ignoresSafeArea(edges: .bottom) }
+                    .overlay(alignment: .top) {
+                        LinearGradient(colors: [Look.page.opacity(0), Look.page], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Look.fade).offset(y: -Look.fade).allowsHitTesting(false)
+                    }
+            }
         }
     }
 }
@@ -341,6 +343,18 @@ struct Capped: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
+    }
+}
+
+extension View {
+    /// Scrolls where it is higher than this, as some sentences are with very large letters.
+    func scrolls(above height: CGFloat) -> some View {
+        Capped(height: height) {
+            ViewThatFits(in: .vertical) {
+                self
+                ScrollView { self }.scrollIndicatorsFlash(onAppear: true)
+            }
+        }
     }
 }
 

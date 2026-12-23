@@ -278,7 +278,7 @@ final class DemoTests: XCTestCase {
         let choose = app.buttons["chat.choose"].firstMatch
         XCTAssert(choose.wait(for: \.isHittable, toEqual: true, timeout: 10))
         choose.tap()
-        let sheet = app.navigationBars["Model"].firstMatch
+        let sheet = app.navigationBars["Claude Code"].firstMatch
         XCTAssert(sheet.waitForExistence(timeout: 10), "another model cannot be chosen")
         app.buttons["Close"].firstMatch.tap()
         XCTAssert(sheet.waitForNonExistence(timeout: 10))
@@ -290,6 +290,39 @@ final class DemoTests: XCTestCase {
         XCTAssert(notice.waitForNonExistence(timeout: 10), "nothing waits any more")
         XCTAssertEqual(message.count, 1)
         XCTAssertEqual(message.firstMatch.value as? String, "The agent did not get this.")
+    }
+
+    /// While a turn runs. The sheet stays open, so that one sees what came of each tap.
+    func testAnotherModelIsChosenInAConversation() {
+        start()
+        open("Why is the map slow on first load?")
+        let chip = element("chat.model")
+        XCTAssert(chip.waitForExistence(timeout: 10))
+        XCTAssertEqual(chip.label, "Model: Sonnet 5.5, High")
+        chip.tap()
+        let sheet = app.navigationBars["Claude Code"].firstMatch
+        XCTAssert(sheet.waitForExistence(timeout: 10), "it does not say what runs the session")
+        let opus = app.buttons["Opus 5.5"].firstMatch, sonnet = app.buttons["Sonnet 5.5"].firstMatch
+        XCTAssert(opus.waitForExistence(timeout: 10) && sonnet.isSelected && !opus.isSelected)
+        XCTAssert(sees("This counts from the next message on."))
+        XCTAssert(opus.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        opus.tap()
+        XCTAssert(opus.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap did not count")
+        XCTAssertFalse(sonnet.isSelected)
+
+        let medium = app.buttons["Effort, Medium"].firstMatch
+        XCTAssert(app.buttons["Effort, High"].firstMatch.isSelected, "the effort was lost, and the model has it")
+        for _ in 0..<4 where !medium.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertGreaterThanOrEqual(medium.frame.height, 44, "it is hard to tap")
+        XCTAssert(medium.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        medium.tap()
+        XCTAssert(medium.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap did not count")
+        XCTAssert(sheet.exists)
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(sheet.waitForNonExistence(timeout: 10))
+        XCTAssert(chip.wait(for: \.label, toEqual: "Model: Opus 5.5, Medium", timeout: 10), chip.label)
+        XCTAssert(sees("From the next message on: Opus 5.5, effort High. Chosen by you."))
+        XCTAssert(sees("From the next message on: Opus 5.5, effort Medium. Chosen by you."))
     }
 
     /// Into the sheet of a new session.
@@ -352,8 +385,7 @@ final class DemoTests: XCTestCase {
         app.buttons["Start"].firstMatch.tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
         XCTAssert(sees("Look around"))
-        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Sonnet 5.5, High'")).firstMatch
-        XCTAssert(chip.waitForExistence(timeout: 10), "it runs on something else")
+        XCTAssert(element("chat.model").wait(for: \.label, toEqual: "Model: Sonnet 5.5, High", timeout: 10), "it runs on something else")
     }
 
     /// Rows that were not there come above those on screen, and nothing jumps.

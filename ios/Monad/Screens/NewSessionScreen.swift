@@ -103,13 +103,7 @@ struct NewSessionScreen: View {
     @ViewBuilder private var whatItRunsOn: some View {
         let offer = new.shown, hasList = !new.modelGroups.isEmpty
         if new.isAsking {
-            Titled(ModelWords.model) {
-                HStack(spacing: Look.Gap.small) {
-                    ProgressView().controlSize(.small)
-                    Text(ModelWords.asking(computer))
-                }
-                .font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
-            }
+            AskingForModels(computer: computer)
         } else if offer.showsHarnesses || offer.noneWorks || hasList {
             let isBeside = isWide && hasList && !type.isAccessibilitySize
             // Another layout of the same views: when the phone is folded, nothing of them begins anew.
@@ -170,16 +164,14 @@ struct NewSessionScreen: View {
                 touched()
             }
         ) {
-            if new.isUnchecked { small(ModelWords.unchecked(computer)) }
+            if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
             ForEach(offer.harnesses.first { $0.id == new.harness }?.off ?? []) { why($0.name, [reason($0)]) }
             if let model = new.model {
                 Text(verbatim: "\(computer) · \(Exact.shown(model.backend))").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
-                small("The computer chooses the endpoint. It may send messages and session context to a remote provider.")
+                QuietLine(text: "The computer chooses the endpoint. It may send messages and session context to a remote provider.")
             }
         }
     }
-
-    private func small(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair) }
 
     /// Why nothing can be started on it, in the computer's words. They can be copied, and there is nothing to tap in them.
     private func why(_ name: String, _ reasons: [String]) -> some View {
@@ -201,13 +193,8 @@ struct NewSessionScreen: View {
 
     private var foot: some View {
         VStack(spacing: Look.Gap.small) {
-            // With very large letters some sentences are longer than the screen, and "Start" has to stay on it.
-            Capped(height: max(60, height * 0.4)) {
-                ViewThatFits(in: .vertical) {
-                    notices
-                    ScrollView { notices }.scrollIndicatorsFlash(onAppear: true)
-                }
-            }
+            // "Start" has to stay on the screen.
+            notices.scrolls(above: max(60, height * 0.4))
             Button {
                 Task { if let item = await new.start() { open(item.id) } }
             } label: {
@@ -221,7 +208,7 @@ struct NewSessionScreen: View {
         VStack(spacing: Look.Gap.small) {
             if let problem = new.problem { ProblemLine(text: problem) }
             if let notice = new.modelNotice { ProblemLine(text: notice) }
-            if let absence = new.machine?.absence { small(absence) }
+            if let absence = new.machine?.absence { QuietLine(text: absence) }
         }
     }
 

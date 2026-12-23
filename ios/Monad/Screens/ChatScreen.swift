@@ -35,9 +35,11 @@ struct ChatScreen: View {
         var id: String { rawValue }
     }
 
-    init(talk: ConversationModel, opened: Set<Int64> = []) {
+    static let isOnlyRead = "This session can only be read here."
+
+    init(talk: ConversationModel, opened: Set<Int64> = [], sheet: Sheet? = nil) {
         self.talk = talk
-        _opened = State(initialValue: opened)
+        (_opened, _sheet) = (State(initialValue: opened), State(initialValue: sheet))
     }
 
     private var activity: StateRing.Activity {
@@ -230,7 +232,7 @@ struct ChatScreen: View {
             if let item = talk.questions.first, room > 0 { question(item) }
             if isReadOnly {
                 HStack {
-                    Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet)
+                    Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
                     // Another program can close a session while a turn runs in it, and that can be stopped from here. Its state is
                     // closed then, so only a question tells of the turn.
                     if talk.summary?.state == .closed, !talk.questions.isEmpty { stop }

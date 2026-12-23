@@ -140,3 +140,10 @@ struct ProblemLine: View {
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+/// A line that only explains, under what it is about.
+struct QuietLine: View {
+    var text: String
+
+    var body: some View { Text(text).font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair) }
+}

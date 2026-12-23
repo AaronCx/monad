@@ -96,6 +96,18 @@ enum Gallery {
             notice("36-notice-key-void", before: { $0.phone.loseApprovalKeys() }),
             notice("37-notice-key-gone") { $0.phone.loseRequestKeys() },
         ]
+        let models = [
+            model("44-model-sheet"),
+            model("44-model-sheet-unfolded", size: unfolded),
+            // As much as the phone shows at once, and the whole page.
+            model("44-model-sheet-large", type: .accessibility3),
+            model("44-model-sheet-large-whole", size: tall(1500), type: .accessibility3, isAlone: true),
+            model("45-model-not-offered") { demo, talk in
+                await demo.studio.set(models: [Offered.haiku], of: talk.session)
+                // Its row was still there.
+                return await !talk.choose(model: "sonnet") && talk.optionsProblem != nil
+            },
+        ]
         let messages = [
             refused("46-refused"),
             refused("46-refused-large", type: .accessibility3),
@@ -106,7 +118,7 @@ enum Gallery {
                 return talk.outbox.isEmpty
             },
         ]
-        return (screens + notices + messages + PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
+        return (screens + notices + models + messages + PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
     }
 
     private static func pictures(of step: StartStep) -> [Shot] {
@@ -149,6 +161,27 @@ enum Gallery {
             }
             guard isSaid else { throw NotReached(name: name) }
             return Stage(view: AnyView(RootView(app: demo.app)))
+        })
+    }
+
+    /// Where the model of a conversation is chosen, while the agent answers. `isAlone`: without the conversation below it. `then`: what is done there when the model of now is not offered
+    /// any more, and whether it came to that.
+    private static func model(
+        _ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, isAlone: Bool = false,
+        then: (@MainActor (Demo, ConversationModel) async -> Bool)? = nil
+    ) -> Shot {
+        Shot(name, size: size, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            await demo.studio.set(backends: [Offered.claude(), Offered.noModel])
+            let session = await demo.studio.tell(
+                "Compare the two parsers", project: "atlas", context: 0.22, turns: [("Which parser is faster?", [.say("The second one, on each of the small files.")])])
+            await demo.start(only: ["Studio"])
+            if then == nil { await demo.studio.set(state: .running, of: session) } else { await demo.studio.set(models: [Offered.sonnet, Offered.haiku], of: session) }
+            let talk = demo.app.machines[0].conversation(session)
+            return Stage(view: isAlone ? AnyView(NavigationStack { ModelScreen(talk: talk) }) : AnyView(pushed { ChatScreen(talk: talk, sheet: .model) }), act: {
+                try await reach(name) { !talk.modelGroups.isEmpty && talk.isWorking == (then == nil) }
+                if let then { try await reach(name) { await then(demo, talk) } }
+            })
         })
     }
 
@@ -219,12 +252,14 @@ enum Gallery {
                 let isWide = shot.size.width > 600
                 let stage = try await shot.stage()
                 // A window beside the app's own is not told that the app is in front.
-                let host = UIHostingController(rootView: stage.view.dynamicTypeSize(shot.type).environment(\.scenePhase, .active))
+                let host = UIHostingController(rootView: stage.view.environment(\.scenePhase, .active))
                 let window = UIWindow(windowScene: scene)
                 window.frame = CGRect(origin: .zero, size: shot.size)
                 window.overrideUserInterfaceStyle = style
                 window.traitOverrides.horizontalSizeClass = isWide ? .regular : .compact
                 window.traitOverrides.verticalSizeClass = .regular
+                // Of the window, or a sheet in it has letters of the usual size.
+                window.traitOverrides.preferredContentSizeCategory = UIContentSizeCategory(shot.type)
                 window.rootViewController = host
                 window.isHidden = false
                 window.layoutIfNeeded()

@@ -58,7 +58,7 @@ struct ModelList<Under: View>: View {
             if let efforts {
                 Titled(ModelWords.effort) {
                     if let note = efforts.note {
-                        Text(note).font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
+                        QuietLine(text: note)
                     } else {
                         Flow { ForEach([ModelItem.vendorsOwn] + efforts.values, id: \.self) { chip($0, of: efforts) } }
                     }
@@ -109,4 +109,19 @@ struct ModelList<Under: View>: View {
 /// What cannot be tapped says so by its own colour, and is not made pale as well.
 struct ChoiceButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.6 : 1) }
+}
+
+/// In the place of the list, until the computer has said what it offers.
+struct AskingForModels: View {
+    var computer: String
+
+    var body: some View {
+        Titled(ModelWords.model) {
+            HStack(spacing: Look.Gap.small) {
+                ProgressView().controlSize(.small)
+                Text(ModelWords.asking(computer))
+            }
+            .font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
+        }
+    }
 }
