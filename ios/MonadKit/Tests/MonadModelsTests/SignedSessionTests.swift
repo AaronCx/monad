@@ -472,6 +472,8 @@ import Testing
     /// Its turn comes when nothing can be written there any more, and the computer would refuse it after the finger.
     @Test(arguments: [false, true]) func nobodyConfirmsWhatCannotGoOut(isClosed: Bool) async throws {
         let screen = try await open(signs: true)
+        // With its row in the conversation the first one would make room before its answer.
+        await screen.host.withhold("event")
         let answer = Gate()
         await screen.line.after("POST prompt") { await answer.wait() }
         async let first: Void = screen.send("a")
