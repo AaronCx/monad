@@ -962,7 +962,7 @@ private struct After: Transport {
         app.pairing.take(await studio.openPairing())
         try await eventually("it tries") { await between.count("POST /pair") > 2 }
         #expect(app.pairing.state == .asking && !app.pairing.isHeld)
-        #expect(app.pairing.problem?.contains("studio.example.ts.net cannot be reached.") == true)
+        #expect(app.pairing.problem?.contains("No answer from studio.example.ts.net.") == true)
         // Its screen can be closed. The app cannot.
         app.pairing.closed()
         let before = await between.count("POST /pair")

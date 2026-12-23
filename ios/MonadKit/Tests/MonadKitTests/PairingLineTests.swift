@@ -197,7 +197,8 @@ private final class Pairing: Sendable {
     }
 
     private static let failures: [(MachineFailure, PairingAnswer)] = [
-        (.noMonadd, .noMonadd), (.unreachable("x"), .nothing), (.notThrough, .notThrough), (.stranger(status: 403), .stranger(status: 403)),
+        (.noMonadd, .noMonadd), (.unreachable("x"), .nothing), (.lineBroke, .nothing), (.lineTooSlow, .nothing), (.timedOut, .nothing),
+        (.notThrough, .notThrough), (.stranger(status: 403), .stranger(status: 403)),
         (.refused(status: 410, code: "pairing_failed", message: "x"), .refused(code: "pairing_failed")), (.unreadable("x"), .unreadable), (.locked, .locked),
         // A pairing has no computer yet that could remove this phone.
         (.keyGone, .keyGone), (.removed, .refused(code: "device_revoked")),

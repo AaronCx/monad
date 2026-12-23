@@ -63,4 +63,10 @@ import Testing
         #expect(words(2) == "These are not the four digits. Look at the terminal again. You have 2 tries left.")
         #expect(words(1) == "These are not the four digits. Look at the terminal again. You have 1 try left.")
     }
+
+    /// A computer that sleeps, one that takes too long and a line that broke are one trouble here, so its words have to be true of all three.
+    @Test func nobodySaysThatAComputerIsOutOfReachThatWasThere() {
+        let words = PairingWords.of(.unreachable, in: .asking, Self.host)
+        #expect(words == "No answer from studio.example.ts.net. Is it awake, and is Tailscale on here and there? This phone keeps trying.")
+    }
 }

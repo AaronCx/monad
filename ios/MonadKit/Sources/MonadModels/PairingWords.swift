@@ -77,7 +77,8 @@ public enum PairingWords {
     /// Why a step did not go on. What a computer wrote itself is never here: whoever changed a link can write anything.
     static func of(_ trouble: PairingTrouble, in state: PairingFlow.State, _ host: String) -> String {
         switch trouble {
-        case .unreachable: "\(host) cannot be reached. Is it awake, and is Tailscale on here and there? \(goesOn)"
+        // Also when the line broke or was too slow, so it is not said that nobody is there.
+        case .unreachable: "No answer from \(host). Is it awake, and is Tailscale on here and there? \(goesOn)"
         case .noMonadd:
             "\(host) is on, but monadd does not answer there. \(goesOn) If you ended \"monad device pair\" there, run it again and scan the new "
                 + "code."
