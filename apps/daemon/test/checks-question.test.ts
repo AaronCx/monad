@@ -73,7 +73,8 @@ beforeEach(() => {
     store,
     env: { MONAD_HOME: join(root, "monad-home") },
     createBackend: async ({ id }, hooks): Promise<SessionBackend> => ({
-      prompt: async () => {
+      prompt: async (_params, beforeSend) => {
+        beforeSend();
         await agent(
           async (params) => {
             const { outcome } = await hooks.requestPermission({ ...params, sessionId: id });
@@ -164,6 +165,27 @@ test("with nobody to answer it is cancelled, the log says why, and nothing start
   });
   expect(answer).toContain("monad did not start these");
   expect([left("build"), left("test")]).toEqual([false, false]);
+});
+
+test("where nothing asks it runs with nobody asked, once, and not what changed since", async () => {
+  manager.judgePermissions(() => ({ registered: true, allowed: true }));
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  manager.setPermissions(id, "skip", { deviceId: "d", name: "Phone" });
+  const answers: string[] = [];
+  agent = async (asks) => {
+    expect(await asks(asking())).toBe("allow-once");
+    answers.push(await call(id, FULL), await call(id, FULL));
+    expect(await asks(asking())).toBe("allow-once");
+    scripts(mark("another"));
+    answers.push(await call(id, FULL));
+  };
+  manager.submit(id, { promptId: "one", text: "run the checks", deviceId: "d", signed: true, permissions: "skip" });
+  while (manager.inTurn(id)) {
+    await Bun.sleep(20);
+  }
+  expect(store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by?: string }).by)).toEqual(["policy:skip", "policy:skip"]);
+  expect(answers.map((answer) => answer.includes("Build passed"))).toEqual([true, false, false]);
+  expect([left("build"), left("test"), left("another")]).toEqual([true, true, false]);
 });
 
 test("a script that changes between the question and the run does not run", async () => {
