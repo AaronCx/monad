@@ -602,9 +602,10 @@ test("a provider that cannot be used any more: the phone is told without a key, 
 });
 
 test("a server that is off: the message is kept, and the next provider gets it with the one after it", async () => {
+  // On Windows monadd would inherit the port of a server that was there before it, and then nothing there refuses.
+  const phone = await pairedPhone(await boot());
   const gone = startFakeOpenAI();
   configure(undefined, { pc: { baseURL: gone.url } });
-  const phone = await pairedPhone(await boot());
   const id = await chat(phone, MODELS.nemo, "one");
   gone.stop();
   await turn(phone, id, "two", "is somebody there?");
