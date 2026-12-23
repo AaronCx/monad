@@ -38,6 +38,7 @@ describe("Pipeline Runner", () => {
         checks: {
           secrets: { enabled: false, severity: "fail" },
           lint: { enabled: false, severity: "fail" },
+          typecheck: { enabled: false, severity: "fail" },
           build: { enabled: false, severity: "fail" },
           dependencies: { enabled: false, severity: "warn" },
         },
