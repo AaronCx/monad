@@ -188,7 +188,7 @@ tests are to read them too, with the app's own pull request for this list; until
 - `monad attach` still calls every agent that is not monad's own loop "claude", and the engine knows a vendor only as "not
   native". That is right as long as there is one vendor, and Codex's pull request has to change it.
 - The model and effort of a session that is there can change, and on monad's own loop the provider (record 0017). Its harness
-  cannot: record 0014, "Another model or effort in a session". Permission modes and finding model servers are pull requests of their own.
+  cannot: record 0014, "Another model or effort in a session". Who can say yes in a session is record 0018, and how the models of a server are found is record 0017.
 - The app in `ios/` does not show any of this yet.
 
 ## Tests

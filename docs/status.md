@@ -448,7 +448,8 @@ monadd runs, and a paired phone sees each. No test and no monadd of a test asks 
 ## Any model in a chat: what three readers found
 
 Settled 2026-12-23 on `app/find-models`. Two readers went through the two sections above with fake servers, and one with a real Ollama
-0.21.2. Each finding was made to fail in a test first. None was left open. The records have the rules as they are now.
+0.21.2. Each finding was made to fail in a test first. One was left as it is, because it is Ollama's own behaviour: after a stop it reads
+on. The records have the rules as they are now. A last look at all of it found five more things: the next section.
 
 ### Gates
 
@@ -491,6 +492,52 @@ Settled 2026-12-23 on `app/find-models`. Two readers went through the two sectio
   somebody chose. It was so before this branch.
 - An editor that saves `providers.json` in the same moment as `monad model` knows nothing of the lock.
 - `my-pc:11434` cannot be told from the name of a model with a tag, and is shown as one when a server has it in its list.
+
+## Any model in a chat: joined with the app's two lists, and a last look
+
+Built 2026-12-23 on `app/find-models`. `app/phone-gaps` (PR #86) was merged into this branch, and the five findings of a last
+reader were settled. This is the state that goes into the next pull request, after PR #86.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 491 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,759 pass, 17 skip, 0 fail (233 files) |
+| 40 mutations of the wait for a server, the looks, the memory of other programs and what they share | 36 caught at first. For three a test got one more case, and catches them. The other showed a condition that did nothing good, and it was taken out |
+
+### What met for the first time, and what was wrong there
+
+- **A request that waits for a server is judged by what is so then.** The machine's answer, a start, a change of the model and an agreement can
+  wait now, and a phone can choose "nothing asks" meanwhile or lose the right to it. All of that was judged after the wait already, but
+  for a phone that another monadd on the same state directory had removed: it got the machine's list, a start of it was refused later
+  and with another code, and one with "nothing asks" was written down as the refusal of a choice. All say `device_revoked` now.
+- **A change in the older form `{"model"}` that a later one overtook** was answered without `permissions`. It has them.
+- **A repeated start whose model only its server names** was refused with `agreement_needed` right after a restart, when no server had been
+  asked. What is compared is the provider, and the settings name that.
+- **The shared examples of the machine's answer** (`machine-examples.json`) had the capabilities of two different states. All have those of
+  today.
+- **One way to share what is being read.** The listings of folders and the looks at servers had two pieces of code for the same rule.
+- What held already, and has tests now: the later of two choices, what a held queue waits for and what is sent, where a person is asked,
+  where nothing asks, and while the computer switches the mode; and a turn that ends because Ollama does not answer, with messages behind it.
+
+### What the last reader found
+
+- **"Start Ollama" stood in the list for up to 15 seconds after it was started.** A look that finds nobody on this computer counts for no time
+  now, and 3 seconds elsewhere. The same was so for up to 30 seconds of a server that is only knocked at.
+- **A second chat at a server that does one thing at a time** ended after 5 seconds, and the list said "Start it there". It waits for its
+  turn now, and a server that takes the connection and says nothing is not called off any more.
+- **`monad model remove`** said that a chat on the model waits. It goes on.
+- **After two quick choices** the first answer named a model and not its provider. With `details-v1` it has `backend`.
+
+### Limits that remain
+
+- On Windows a refused connection takes two seconds to be refused. While no Ollama runs there, each list that a phone asks for takes its half
+  second.
+- That a server was another program than an Ollama is known only until monadd ends. The first chat after that, at one that is busy with
+  somebody else's, ends with the sentence that it may be busy.
+- `mlx_lm.server` and KoboldCpp were fakes that answer as their public source says.
 
 ## The end of a program that Bun does not tell
 
