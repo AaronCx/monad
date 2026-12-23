@@ -454,6 +454,20 @@ import Testing
         #expect(try await one.waiting() == ["free"])
     }
 
+    /// Another model is no signature there, also when it was chosen before the vendor said no.
+    @Test func inFixModeAChoiceMadeMeanwhileSendsNothing() async throws {
+        var one = try await refused(.fix)
+        await one.studio.holdVendor()
+        #expect(try await one.send("p1", signed: true) == .started)
+        _ = try await one.client.choose(model: "sonnet", effort: nil, in: one.session)
+        await one.studio.letVendorGo()
+        #expect(try await one.events(until: .error) == ["p1", "options_changed", "error"])
+        #expect(await one.refusals().map { $0["waits"] } == ["message"])
+        #expect(try await one.waiting() == ["held", "p1 signed"])
+        #expect(try await one.send("p2", signed: true) == .queued)
+        #expect(try await one.events(until: .turnEnded, times: 2) == ["p1", "turn_ended", "p2", "turn_ended"])
+    }
+
     /// What was cancelled before the vendor said no is over, and what is behind it waits for a person.
     @Test func aMessageThatWasCancelledMeanwhileDoesNotWait() async throws {
         var one = try await refused()
