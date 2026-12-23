@@ -198,6 +198,8 @@ struct FakeHarnesses: Sendable {
         return next
     }
 
+    mutating func forgetChanges() { changes = [:] }
+
     // MARK: A start
 
     /// Why nothing is made for a start. How a harness stands is no reason, because that can be old.

@@ -233,10 +233,11 @@ public actor FakeMachine: Transport {
     }
 
     /// monadd is started again. Its door has another id, and with the old one went the numbers, the streams and an open pairing. It does not
-    /// know any more that a choice alone would send a message.
+    /// know any more that a choice alone would send a message, nor how often a phone changed something.
     public func openDoor() {
         door.openAnew()
         optionRefused = []
+        harnesses.forgetChanges()
         (nonces, replies, pairing) = ([:], [:], nil)
         hangUp()
     }

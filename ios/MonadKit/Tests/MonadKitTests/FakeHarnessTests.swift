@@ -279,6 +279,18 @@ import Testing
         #expect(await studio.log(of: session).count { $0.kind == .optionsChanged } == 12)
     }
 
+    /// monadd has them only in its memory.
+    @Test func aRestartForgetsTheChanges() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(changeWindow: .seconds(86_400))
+        let session = await studio.tell("a", effort: "medium")
+        let client = try await phone(studio)
+        for round in 0..<10 { _ = try await client.choose(model: nil, effort: round % 2 == 0 ? "high" : "medium", in: session) }
+        await #expect(throws: Self.tooOften) { try await client.choose(model: nil, effort: "high", in: session) }
+        await studio.openDoor()
+        #expect(try await client.choose(model: nil, effort: "high", in: session).effort == "high")
+    }
+
     @Test func anOlderOneHasNoOptions() async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(harnessCapabilities: ["harness-v1"])
