@@ -745,7 +745,10 @@ describe("servers that are asked for their models", () => {
     now(14);
     await caughtUp();
     expect([looks, again.requests]).toEqual([[], []]);
+    // One that goes is called ready no longer than those that are asked for their models.
     again.stop();
+    now(15);
+    expect(await caughtUp()).toEqual(["openai-compatible/m unreachable: The model server on the computer does not answer. Start it there.", "ollama/qwen3:8b ready"]);
   });
 
   test("a look that found nobody counts for nothing here, and for three seconds elsewhere or where nothing is said", async () => {

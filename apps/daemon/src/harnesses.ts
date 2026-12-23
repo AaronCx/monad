@@ -130,18 +130,18 @@ function providerName(id: string): string {
 }
 
 /**
- * How long a look counts. What is wrong is often being put right while somebody waits for it. A program that gave no
- * clear answer can hang each time it is asked, and a session may be started with it all the same.
+ * How long a look at a vendor's program counts. What is wrong is often being put right while somebody waits for it. One that
+ * gave no clear answer can hang each time it is asked, and a session may be started with it all the same.
  */
 const LOOK_COUNTS_MS = 5 * 60_000;
 const WRONG_COUNTS_MS = 30_000;
 const lookCounts = ({ state }: HarnessLook) => (state !== "ready" && state !== "unknown" ? WRONG_COUNTS_MS : LOOK_COUNTS_MS);
 /**
- * The models of a server come and go while somebody is at it. Where a look ended before it had them all, the next one is due,
+ * A server and its models come and go while somebody is at it. Where a look ended before it had them all, the next one is due,
  * and so it is where nobody was found on this computer: who reads "Start it there" does that, and asks for the list again.
  * Elsewhere, and where somebody takes the connection and says nothing, a look takes time, and not each list shall wait for it.
  */
-const MODELS_COUNT_MS = 15_000;
+const SERVER_COUNTS_MS = 15_000;
 const NOBODY_COUNTS_MS = 3000;
 function modelsCount(look: ServerLook, here: boolean): number {
   switch (look.is) {
@@ -150,9 +150,9 @@ function modelsCount(look: ServerLook, here: boolean): number {
     case "silent":
       return NOBODY_COUNTS_MS;
     case "ollama":
-      return look.models.some(({ fits }) => fits === undefined) ? 0 : MODELS_COUNT_MS;
+      return look.models.some(({ fits }) => fits === undefined) ? 0 : SERVER_COUNTS_MS;
     default:
-      return MODELS_COUNT_MS;
+      return SERVER_COUNTS_MS;
   }
 }
 
@@ -327,7 +327,7 @@ export class Harnesses {
     for (const baseURL of here) {
       if (!this.servers.has(baseURL)) {
         const look = async (): Promise<HarnessLook> => ({ state: (await this.options.isListening(baseURL)) ? "ready" : "unreachable" });
-        this.servers.set(baseURL, new Kept(look, ({ state }) => (state === "ready" ? LOOK_COUNTS_MS : 0)));
+        this.servers.set(baseURL, new Kept(look, ({ state }) => (state === "ready" ? SERVER_COUNTS_MS : 0)));
       }
     }
     return this.servers;
