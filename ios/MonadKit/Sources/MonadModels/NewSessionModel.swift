@@ -276,7 +276,9 @@ public final class NewSessionModel {
             } else { false }
             let isUnsure = failure.mayHaveRun && isSent && !isRecorded
             // What stands on the sheet was not so any more.
-            if case .refused(_, let code, _) = failure, ["model_unavailable", "effort_unavailable", "backend_unavailable"].contains(code) { isDue = true }
+            if case .refused(_, let code, _) = failure, ["model_unavailable", "effort_unavailable", "backend_unavailable", "start_failed"].contains(code) {
+                isDue = true
+            }
             if isRecorded {
                 // The computer records these refusals against this id. A deliberate new Start can try again.
                 attempt = nil

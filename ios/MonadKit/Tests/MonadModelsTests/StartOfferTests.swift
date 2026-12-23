@@ -256,8 +256,9 @@ extension FakeMachine {
         await sheet.close()
     }
 
-    /// The list that the person chose from was old, or the settings of a folder leave something out.
-    @Test(arguments: [("model_unavailable", true), ("effort_unavailable", true), ("backend_unavailable", true), ("start_failed", false)])
+    /// The list that the person chose from was old, or the settings of a folder leave something out. One whose agent did not start is perhaps off
+    /// by now, with a word of what to do. What is wrong with a folder says nothing of the list.
+    @Test(arguments: [("model_unavailable", true), ("effort_unavailable", true), ("backend_unavailable", true), ("start_failed", true), ("folder_changed", false)])
     func aRefusedStartReadsAgain(code: String, reads: Bool) async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(backends: Self.ready)
