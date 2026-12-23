@@ -46,9 +46,15 @@ public final class ConversationModel: Identifiable {
         let since: Date
         /// At the tap the person had stopped the turn here, or could read that the queue there waits for them.
         let knowsHold: Bool
+        /// An earlier try can have arrived.
+        var isUnsure: Bool
+        /// Sent again from the field, so its place is the new one. An earlier try is asked back before it goes out, and before any ahead of it.
+        let wasTakenBack: Bool
         var turn: CheckedContinuation<Void, Never>?
 
-        init(message: String, since: Date, knowsHold: Bool) { (self.message, self.since, self.knowsHold) = (message, since, knowsHold) }
+        init(message: String, since: Date, knowsHold: Bool, isUnsure: Bool, wasTakenBack: Bool) {
+            (self.message, self.since, self.knowsHold, self.isUnsure, self.wasTakenBack) = (message, since, knowsHold, isUnsure, wasTakenBack)
+        }
     }
 
     /// What the computer says when it is asked to give a message back.
@@ -454,70 +460,71 @@ public final class ConversationModel: Identifiable {
         problem = nil
         let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
         var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
-        /// An earlier try can wait on the computer, so that one is asked for first.
-        var mayRun = same?.mayRun == true
         // Before anything is waited for, or a later one could be faster.
-        let place = queueUp(one.id)
+        let place = queueUp(one.id, isUnsure: same?.mayRun == true, wasTakenBack: same != nil)
         defer { leave(place) }
-        if line.first !== place { one.state = .waiting(isUnsure: mayRun) }
-        // It can be asked for already, because the computer is back. It gives a message back only once.
-        let ask = asks[one.id]
+        if line.first !== place { one.state = .waiting(isUnsure: place.isUnsure) }
         outbox.append(one)
         taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
         draft = ""
         // What was taken back must not run beside what is said instead of it.
         for other in taken where taken.contains(other) { await settle(other) }
-        // Whoever took it back meanwhile, or stopped the turn, has dealt with it.
-        if let ask, case .back = await ask.value, line.contains(where: { $0 === place }) { (one, mayRun) = (renew(one, at: place), false) }
-        guard await isTurn(of: place) else { return }
-        guard mayRun else { return await deliver(one, wasUnsure: false, from: place) }
-        switch await askBack(one.id, after: one.after) {
-        case .back: await deliver(renew(one, at: place), wasUnsure: false, from: place)
-        case .started(let seq): startedBefore(one.id, at: seq)
-        case .absent: await deliver(one, wasUnsure: false, from: place)
-        case .unknown: await deliver(one, wasUnsure: true, from: place)
-        }
+        await goOut(from: place)
     }
 
     private func new(_ text: String) -> Outgoing { Outgoing(prompt: NewPrompt(text: text), state: .sending, after: summary?.lastSeq) }
 
     /// The computer gave it back and would not take it again, so it is a new one from here on, in the same place.
-    private func renew(_ one: Outgoing, at place: Place) -> Outgoing {
-        var other = new(one.prompt.text)
+    private func renew(_ place: Place) {
+        guard let index = outbox.firstIndex(where: { $0.id == place.message }) else { return }
+        var other = new(outbox[index].prompt.text)
         if line.first !== place { other.state = .waiting(isUnsure: false) }
-        place.message = other.id
-        outbox = outbox.map { $0.id == one.id ? other : $0 }
-        return other
+        (place.message, place.isUnsure) = (other.id, false)
+        outbox[index] = other
     }
 
     /// The same message, with the same id: if it did arrive, it is not said twice.
     public func sendAgain(_ id: String) async {
         guard canSend, !withdrawing.contains(id), let one = outbox.first(where: { $0.id == id }) else { return }
-        let wasUnsure: Bool
+        let isUnsure: Bool
         switch one.state {
-        case .failed: wasUnsure = false
-        case .unsure: wasUnsure = true
+        case .failed: isUnsure = false
+        case .unsure: isUnsure = true
         case .waiting, .sending, .sent, .queued, .withdrawn: return
         }
         problem = nil
-        let place = queueUp(id)
+        let place = queueUp(id, isUnsure: isUnsure, wasTakenBack: false)
         defer { leave(place) }
-        set(line.first === place ? .sending : .waiting(isUnsure: wasUnsure), of: id)
-        guard await isTurn(of: place) else { return }
-        await deliver(one, wasUnsure: wasUnsure, from: place)
+        set(line.first === place ? .sending : .waiting(isUnsure: isUnsure), of: id)
+        await goOut(from: place)
     }
 
-    private func queueUp(_ id: String) -> Place {
+    private func queueUp(_ id: String, isUnsure: Bool, wasTakenBack: Bool) -> Place {
         let knowsHold = machine.heldMessages(in: session) > 0 || stopped != nil && stopped == turn
-        let place = Place(message: id, since: machine.now, knowsHold: knowsHold)
+        let place = Place(message: id, since: machine.now, knowsHold: knowsHold, isUnsure: isUnsure, wasTakenBack: wasTakenBack)
         line.append(place)
         return place
     }
 
-    /// Waits for it. False when the message was taken back meanwhile, or is in the conversation by an earlier try.
-    private func isTurn(of place: Place) async -> Bool {
+    /// Waits for its turn. Nothing goes out when the message was taken back meanwhile, or is in the conversation by an earlier try.
+    private func goOut(from place: Place) async {
         if line.first !== place, line.contains(where: { $0 === place }) { await withCheckedContinuation { place.turn = $0 } }
-        return line.first === place && outbox.contains { $0.id == place.message }
+        // What was taken back and sent again after this one can still wait on the computer from its first try, and would run before this one.
+        // So that is asked for as well, each once, whatever comes of it.
+        var asked: [Place] = []
+        while line.first === place, let other = line.first(where: { other in other.isUnsure && other.wasTakenBack && !asked.contains { $0 === other } }) {
+            asked.append(other)
+            let id = other.message
+            let answer = await askBack(id, after: outbox.first { $0.id == id }?.after)
+            guard other === place else { continue }
+            switch answer {
+            case .started(let seq): return startedBefore(id, at: seq)
+            case .absent: place.isUnsure = false
+            case .back, .unknown: break
+            }
+        }
+        guard line.first === place, let one = outbox.first(where: { $0.id == place.message }) else { return }
+        await deliver(one, from: place)
     }
 
     /// The next one is on its way from here on, so it cannot be taken back as one that waits.
@@ -640,7 +647,11 @@ public final class ConversationModel: Identifiable {
             guard case .unknown = answer else { return answer }
             if let next = asks[id], next != other { return await next.value }
         }
-        let ask = Task { await withdraw(id, after: after) }
+        let ask = Task {
+            let answer = await withdraw(id, after: after)
+            if case .back = answer, let place = line.first(where: { $0.message == id }) { renew(place) }
+            return answer
+        }
         asks[id] = ask
         defer { if asks[id] == ask { asks[id] = nil } }
         return await ask.value
@@ -726,8 +737,7 @@ public final class ConversationModel: Identifiable {
         outbox.removeAll { $0.id == one.id }
     }
 
-    /// `wasUnsure`: an earlier try can have arrived, whatever becomes of this one.
-    private func deliver(_ one: Outgoing, wasUnsure: Bool, from place: Place) async {
+    private func deliver(_ one: Outgoing, from place: Place) async {
         let isSigned = isSigned
         /// It can need a number first, or a door. What fails while that is asked for says nothing of the message, which is still here then.
         var isSent = false
@@ -738,7 +748,7 @@ public final class ConversationModel: Identifiable {
         let startsOthers = !place.knowsHold && machine.heldMessages(in: session) > 0
         guard !isEnded, !isTooOld, !startsOthers else {
             let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : startsOthers ? notSent : notThere
-            return set(wasUnsure ? .unsure(Self.unsure) : .failed(why), of: one.id)
+            return set(place.isUnsure ? .unsure(Self.unsure) : .failed(why), of: one.id)
         }
         do {
             let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned, onSending: { isSent = $0 })
@@ -758,12 +768,13 @@ public final class ConversationModel: Identifiable {
             default: set(.unsure(Self.unsure), of: one.id)
             }
             // The same message once more can have started long ago.
-            if receipt.state == .started, wasUnsure, case .started(let seq) = await lookUp(one.id, after: one.after) {
+            if receipt.state == .started, place.isUnsure, case .started(let seq) = await lookUp(one.id, after: one.after) {
                 startedBefore(one.id, at: seq)
             }
         } catch {
             let why = machine.words(for: error)
-            let isUnsure = error.mayHaveRun && isSent || wasUnsure
+            // An earlier try can have arrived, whatever became of this one.
+            let isUnsure = error.mayHaveRun && isSent || place.isUnsure
             if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)

@@ -16,6 +16,8 @@ private actor HangingLine: Transport {
     /// How often a message went out of the phone.
     private(set) var count = 0
     private var lost: [URLRequest] = []
+    /// Requests to give a message back, before they arrive. Nil while none hangs.
+    private var withdrawals: [CheckedContinuation<Bool, Never>]?
 
     init(_ host: FakeMachine) { self.host = host }
 
@@ -30,6 +32,13 @@ private actor HangingLine: Transport {
     }
     /// Only the first one goes on. Whatever comes after it hangs too.
     func letOneGo() { if !waiting.isEmpty { waiting.removeFirst().resume(returning: true) } }
+    func hangWithdrawals() { withdrawals = [] }
+    var isWithdrawing: Bool { withdrawals?.isEmpty == false }
+    func letWithdrawalsGo(arrive: Bool) {
+        let all = withdrawals ?? []
+        withdrawals = nil
+        all.forEach { $0.resume(returning: arrive) }
+    }
     /// What the phone takes for lost comes to the computer all the same.
     func bringTheLost() async throws {
         for request in lost { _ = try await host.send(request) }
@@ -37,6 +46,14 @@ private actor HangingLine: Transport {
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if withdrawals != nil, request.httpMethod == "DELETE" {
+            let limit = Task {
+                try await Task.sleep(for: .seconds(20))
+                letWithdrawalsGo(arrive: false)
+            }
+            defer { limit.cancel() }
+            guard await withCheckedContinuation({ withdrawals?.append($0) }) else { throw URLError(.networkConnectionLost) }
+        }
         guard request.httpMethod == "POST", request.url?.path().hasSuffix("/prompt") == true else { return try await host.send(request) }
         count += 1
         let answer = hangs == .answer ? try await host.send(request) : nil
@@ -651,9 +668,9 @@ extension MachineStore {
         await screen.end()
     }
 
-    /// Two were taken back in doubt. Before a new one goes out the phone asks for both, but not for one that is sent again meanwhile: that one
-    /// asks for itself once its turn has come.
-    @Test func whatIsSentAgainMeanwhileIsNotAskedForByAnother() async throws {
+    /// "one" and "two" were taken back in doubt, and "two" is sent again after "three". It waits on the computer already, so it would run
+    /// before "three": the old one is taken back before that goes out, and runs as a new one. Without an answer to "three" that has to hold too.
+    @Test(arguments: [true, false]) func whatIsSentAgainAfterAnotherDoesNotRunBeforeIt(isAnswered: Bool) async throws {
         let screen = try await open()
         try await tap("wait", in: screen).value
         try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
@@ -675,13 +692,62 @@ extension MachineStore {
         try await eventually("the first one is asked for") { await screen.host.isHolding }
         let sending = [try await tap("three", in: screen), try await tap("two", in: screen)]
         #expect(screen.states == [.sending, .waiting(isUnsure: true)])
+        if !isAnswered { await screen.line.hang(.answer) }
         await screen.host.letGo()
+        if !isAnswered {
+            try await eventually("it is there") { await screen.line.isHanging }
+            #expect(try await queue(of: screen) == ["three"])
+            #expect(screen.states == [.sending, .waiting(isUnsure: false)])
+            await screen.line.letGo(arrives: false)
+        }
         for one in sending { await one.value }
         #expect(screen.talk.problem == nil && screen.talk.draft.isEmpty)
         let question = try #require(await screen.host.open().first)
         await screen.host.answerAtTheComputer(question.key, yes: true)
         try await eventually("all of them") { await screen.prompts() == ["wait", "three", "two"] }
         #expect(await Set(screen.ids()).isDisjoint(with: old))
+        await screen.end()
+    }
+
+    /// The same when it was taken back only after "three" was sent, which waits here behind "zero". "Again" is a way of sending too.
+    @Test(arguments: [false, true]) func whatIsTakenBackAfterAnotherWasSentDoesNotRunBeforeIt(isAgain: Bool) async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        if isAgain {
+            await screen.host.refuse("POST /sessions/*/prompt", 409, "queue_full")
+            try await tap("three", in: screen).value
+        }
+        await screen.line.hang(.answer)
+        let lost = try await tap("two", in: screen)
+        try await eventually("it waits there") { await screen.line.isHanging }
+        await screen.line.letGo(arrives: false)
+        await lost.value
+        let old = try sent("two", in: screen).id
+        await screen.line.hang(.answer)
+        var sending = [try await tap("zero", in: screen)]
+        try await eventually("it hangs") { await screen.line.isHanging }
+        if isAgain {
+            let three = try sent("three", in: screen).id
+            sending.append(Task { await screen.talk.sendAgain(three) })
+            try await eventually("it waits") { try sent("three", in: screen).state == .waiting(isUnsure: false) }
+        } else {
+            sending.append(try await tap("three", in: screen))
+        }
+        await screen.line.hangWithdrawals()
+        let back = Task { await screen.talk.takeBack(old) }
+        try await eventually("it is asked for") { await screen.line.isWithdrawing }
+        await screen.line.letWithdrawalsGo(arrive: false)
+        await back.value
+        sending.append(try await tap("two", in: screen))
+        await screen.line.letOneGo()
+        try await eventually("the next one is there") { await screen.line.count == (isAgain ? 5 : 4) }
+        try await eventually("it hangs") { await screen.line.isHanging }
+        #expect(try await queue(of: screen) == ["zero", "three"])
+        await screen.line.letGo()
+        for one in sending { await one.value }
+        #expect(try await queue(of: screen) == ["zero", "three", "two"])
+        #expect(screen.talk.problem == nil && screen.talk.draft.isEmpty)
         await screen.end()
     }
 

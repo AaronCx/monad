@@ -134,7 +134,8 @@ wait on the phone, because a no must never wait behind a message.
 For a message that may be on the computer, **Take back** asks the computer first. When the computer
 cannot be asked, the text returns with a warning that the message may still run. The phone asks again
 before a changed text goes out, and also once the computer is back, unless that would start other
-messages that are on hold.
+messages that are on hold. Sent again unchanged after another message, the text also runs after it: the
+phone asks for the first one before the other message goes out.
 
 In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Waiting in fix mode**,
 **Older queue** or **Paused queue** for synthetic examples. The first queue empties when the
