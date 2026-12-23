@@ -96,9 +96,10 @@ extension MachineStore {
 
     /// An open conversation on a phone. `kept`: what its store has at the start.
     private func screen(
-        _ host: FakeMachine, _ line: HangingLine, _ session: String, kept: (draft: String, outbox: String)? = nil, now: (@Sendable () -> Date)? = nil
+        _ host: FakeMachine, _ line: HangingLine, _ session: String, kept: (draft: String, outbox: String)? = nil, folder: URL? = nil,
+        now: (@Sendable () -> Date)? = nil
     ) async throws -> Screen {
-        var services = environment([host])
+        var services = environment([host], folder: folder)
         services.transport = { line }
         if let now { services.now = now }
         let app = AppModel(services)
@@ -113,9 +114,9 @@ extension MachineStore {
     }
 
     /// Whatever is sent is answered at once, but for "wait", which has a question.
-    private func open(mode: SessionSummary.Mode = .interactive, now: (@Sendable () -> Date)? = nil) async throws -> Screen {
+    private func open(mode: SessionSummary.Mode = .interactive, folder: URL? = nil, now: (@Sendable () -> Date)? = nil) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { $0 == "wait" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok")] }
-        return try await screen(host, HangingLine(host), host.tell("a", mode: mode), now: now)
+        return try await screen(host, HangingLine(host), host.tell("a", mode: mode), folder: folder, now: now)
     }
 
     /// The app ends at this moment and is started again: the next one knows only what was written.
@@ -270,6 +271,7 @@ extension MachineStore {
     // MARK: One after the other
 
     private static let notThere = "This message is not on Studio."
+    private static let notSent = ConversationModel.Outgoing.State.failed("\(notThere) It was not sent.")
     private static let inDoubt = ConversationModel.Outgoing.State.unsure("Not sure whether it arrived.")
 
     /// Sends it as the button does, and waits only until it left the field.
@@ -602,7 +604,7 @@ extension MachineStore {
         let store = screen.app.machines[0].store
         try await eventually("all is kept") { try await store.kept(for: screen.session).outbox.components(separatedBy: "waiting").count == 3 }
         let next = try await endAndStart(screen)
-        #expect(next.states == [Self.inDoubt, Self.inDoubt, .failed("\(Self.notThere) The app ended before it was sent.")])
+        #expect(next.states == [Self.inDoubt, Self.inDoubt, Self.notSent])
         let count = await next.line.count
         try await staysAt(count, next)
         await next.line.letGo(arrives: false)
@@ -613,6 +615,47 @@ extension MachineStore {
         #expect(await next.prompts() == ["two"])
         #expect(await next.ids() == [two.id])
         await next.end()
+    }
+
+    /// The app runs on when the same computer is paired once more, so it is not said that it ended. Nothing goes out for the old pairing.
+    @Test func whatWaitedWhenTheComputerWasPairedAnewIsStillToBeSent() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "outbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let screen = try await open(folder: folder)
+        let sending = try await send("one", thatHangsBefore: "two", in: screen)
+        let two = try sent("two", in: screen)
+        let talk = try await pairAnew(screen.app, with: screen.host).conversation(screen.session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        #expect(talk.outbox.map(\.state) == [Self.inDoubt, Self.notSent])
+        await screen.line.letGo()
+        for one in sending { await one.value }
+        try await staysAt(1, screen)
+        await talk.sendAgain(two.id)
+        #expect(await screen.prompts() == ["one", "two"])
+        #expect(await screen.ids().last == two.id)
+        await talk.close()
+        await screen.end()
+    }
+
+    /// Beside a conversation that is live, nobody must read that the computer removed this phone.
+    @Test func whatTheRemovalOfThePhoneKeptBackLosesThatReason() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "outbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let screen = try await open(folder: folder)
+        let sending = try await send("one", thatHangsBefore: "two", in: screen)
+        await screen.host.revokeAll()
+        try await eventually("removed") { screen.app.machines[0].reach == .unpaired }
+        await screen.line.letGo(arrives: false)
+        for one in sending { await one.value }
+        #expect(try sent("two", in: screen).state == .failed("Studio removed this phone. You can still read what is saved here."))
+        #expect(await screen.line.count == 1)
+        let talk = try await pairAnew(screen.app, with: screen.host).conversation(screen.session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        #expect(talk.outbox.map(\.state) == [Self.inDoubt, .failed(Self.notThere)])
+        await talk.close()
+        await screen.end()
     }
 
     /// iOS can stop the app while a message waits, for hours. What the person wanted then is not what they want now.
