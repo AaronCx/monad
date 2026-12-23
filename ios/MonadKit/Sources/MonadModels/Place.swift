@@ -116,6 +116,8 @@ struct KnownFolders {
     /// Whether another one has this name too, which is that of `project` as it is shown.
     func isTwin(_ project: Project, _ name: String) -> Bool { names[name, default: 0] > (self.project(project.id) == nil ? 0 : 1) }
 
+    func hasProject(named name: String) -> Bool { names[name] != nil }
+
     func project(_ id: String) -> Project? { projects.first { $0.id == id } }
     private func project(at folder: FolderRef) -> Project? { projects.first { $0.folder == folder } }
 
@@ -177,7 +179,7 @@ struct NamedPlace {
     var name: String
     /// The way to a project whose name another one has too.
     var path: String?
-    /// Where the way begins, when there are several areas.
+    /// Where the way begins, when there are several areas, or when the way alone could be the name of a registered folder.
     var area: String?
     var machine: String
     /// Both only in a registered folder.

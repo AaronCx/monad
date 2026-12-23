@@ -115,7 +115,9 @@ extension NewSessionModel {
 
     private func name(_ project: Project) -> (own: String, isTwin: Bool) {
         let own = Exact.name(project.name, onMac: isMac)
-        return (own, known?.isTwin(project, own) == true)
+        // The way to a picked folder can be the same words.
+        let hasWay = order.contains { $0.picked.map { path($0.ref) } == own && !$0.isSameFolder(as: .project(project)) }
+        return (own, hasWay || known?.isTwin(project, own) == true)
     }
 
     private func areaIfSeveral(_ folder: FolderRef) -> String? { namedAreas.count > 1 ? area(folder.areaId) : nil }
@@ -134,7 +136,11 @@ extension NewSessionModel {
             } else if isTwin {
                 named.name += " \u{B7} \(project.id.suffix(8))"
             }
-        case .folder(let picked): (named.name, named.area) = (path(picked.ref, atMost: Exact.roomInAQuestion), areaIfSeveral(picked.ref))
+        case .folder(let picked):
+            named.name = path(picked.ref, atMost: Exact.roomInAQuestion)
+            // A way that could be the name of a registered folder says where it begins, so that nobody takes it for that one.
+            let isLikeAName = picked.ref.path.count == 1 || known?.hasProject(named: path(picked.ref)) == true
+            named.area = isLikeAName ? area(picked.ref.areaId) : areaIfSeveral(picked.ref)
         }
         return named
     }

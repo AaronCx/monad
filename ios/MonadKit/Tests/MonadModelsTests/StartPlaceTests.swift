@@ -502,7 +502,9 @@ import Testing
 
     nonisolated private static let starts = [
         Start(place: picked("github", "loglens"), line: "In github/loglens on Studio", reason: "Start a session in \u{201C}github/loglens\u{201D} on Studio", facts: 1),
-        Start(place: picked("notes", repository: false), line: "In notes on Studio. The agent can read all of it.", reason: "Start a session in \u{201C}notes\u{201D} on Studio", facts: 2),
+        Start(
+            place: picked("notes", repository: false), line: "In notes of Developer on Studio. The agent can read all of it.",
+            reason: "Start a session in \u{201C}notes\u{201D} of \u{201C}Developer\u{201D} on Studio", facts: 2),
         // Neither counts there, so that nothing is asked for that the computer refuses.
         Start(place: picked("github", "loglens"), isFix: true, line: "In github/loglens on Studio", reason: "Start a session in \u{201C}github/loglens\u{201D} on Studio", facts: 1),
         Start(place: .project(FolderStage.harbor), line: "In harbor on Studio, in a copy", reason: "Start a session in \u{201C}harbor\u{201D} on Studio"),
@@ -558,6 +560,29 @@ import Testing
             #expect(await new.start() != nil)
             #expect(stage.read.reasons.last == reason)
         }
+        await stage.app.end()
+    }
+
+    /// A registered folder has only its name there, and a picked one its way. Both can be one word, and a name can be given like a way.
+    @Test(arguments: [["loglens"], ["github", "loglens"]]) func aWayIsNotTakenForAName(path: [String]) async throws {
+        let way = path.joined(separator: "/")
+        let project = Project(id: "11111111-0000-4000-8000-00000000000a", name: way)
+        let stage = try await Stage(projects: [project], areas: [(Stage.developer, [.init("loglens", isRepository: true), .init("github", [.init("loglens", isRepository: true)])])])
+        let new = await stage.sheet()
+        #expect(new.placeLine == "In \(way) on Studio, in a copy")
+        for (place, line, reason) in [
+            (Place.folder(PickedFolder(ref: FolderRef(areaId: Stage.developer.id, path: path), repository: true)), "In \(way) of Developer on Studio", "\u{201C}\(way)\u{201D} of \u{201C}Developer\u{201D}"),
+            // Both have a row now.
+            (.project(project), "In \(way) \u{B7} 0000000a on Studio", "\u{201C}\(way) \u{B7} 0000000a\u{201D}"),
+        ] {
+            new.choose(place)
+            new.inItsOwnCopy = false
+            #expect(new.placeLine == line)
+            #expect(await new.start() != nil)
+            #expect(stage.read.reasons.last == "Start a session in \(reason) on Studio")
+        }
+        // Beside each other, where the area is the only one, the ways tell them apart.
+        #expect(new.rows.map(\.area) == [nil, nil])
         await stage.app.end()
     }
 
