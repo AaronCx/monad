@@ -17,13 +17,17 @@ struct RootView: View {
     @State private var renaming: SessionItem?
     @State private var problem: String?
     @State private var column = NavigationSplitViewColumn.sidebar
+    @State private var columns = NavigationSplitViewVisibility.all
+    /// On an unfolded phone that is held upright the list has no room beside the conversation, and lies over it.
+    private enum Shape { case folded, upright, wide }
+    @State private var shape = Shape.folded
     @State private var chosenAt = ContinuousClock.now
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.isUnderSomething) private var isUnder
 
     var body: some View {
-        NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: $column) {
-            HomeScreen(app: app, selection: $selection, sheet: $sheet, renaming: $renaming, problem: $problem)
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $column) {
+            HomeScreen(app: app, selection: Binding(get: { selection }, set: { choose($0) }), sheet: $sheet, renaming: $renaming, problem: $problem)
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 380)
         } detail: {
             NavigationStack {
@@ -35,6 +39,17 @@ struct RootView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        // With the keyboard's part of the screen: above it an upright phone would be wide. Each change counts, because iOS can hide the
+        // list by itself when the phone is folded shut, and does not always show it again.
+        .background {
+            Color.clear.onGeometryChange(for: Shape.self) {
+                min($0.size.width, $0.size.height) < 600 ? .folded : $0.size.width < $0.size.height ? .upright : .wide
+            } action: {
+                shape = $0
+                arrange()
+            }
+            .ignoresSafeArea()
+        }
         .asksForName($renaming) { item, name in
             guard let machine = app.machine(of: item) else { return }
             Task { problem = await machine.rename(item.summary.id, to: name) }
@@ -44,6 +59,7 @@ struct RootView: View {
         .onChange(of: selection, initial: true) {
             chosenAt = .now
             column = selection == nil ? .sidebar : .detail
+            arrange()
         }
         // Back in the list of a folded phone nothing is open, so the same session can be opened again. Who is quick taps the
         // next one while the last is still on its way out, and its end is not a wish to go back.
@@ -75,6 +91,14 @@ struct RootView: View {
         }
     }
 
+    /// Also the one that is open already: whoever taps it wants to see it.
+    private func choose(_ session: String?) {
+        selection = session
+        arrange()
+    }
+
+    private func arrange() { columns = shape == .upright && selection != nil ? .detailOnly : .all }
+
     private var conversation: ConversationModel? {
         guard let selection, let machine = app.machines.first(where: { selection.hasPrefix($0.id + " ") }) else { return nil }
         return machine.conversation(String(selection.dropFirst(machine.id.count + 1)))
@@ -82,7 +106,7 @@ struct RootView: View {
 
     private func open(_ session: String) {
         sheet = nil
-        selection = session
+        choose(session)
     }
 
     private var nothing: some View {
