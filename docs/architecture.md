@@ -432,8 +432,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   `event: live` between the two, as `text/event-stream`), `POST /app/v1/search` (`q`, `limit`). A page, a list and one
   event hold at most 32 MiB, which is what a phone reads. The machine stream says `hello`, then a `session` for each
   session that is not archived and whenever one changes, `session-gone`, since milestone 3b a `queue` whenever the
-  queue of a session changes, and since milestone 4 a `question` for every one that waits and as each is asked, and
-  `question-settled` with who did;
+  queue of a session changes, since milestone 4 a `question` for every one that waits and as each is asked, and
+  `question-settled` with who did, and with `details-v1` a `folders-changed` when a folder or an area is added or taken off
+  (`Projects.observe`);
 - what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths, the areas and
   the folders picked last), `POST /app/v1/folders` (capability `folders-v1`: the names on one level of an area),
   `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude
@@ -459,6 +460,10 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   first (`AppDoor.askAgain`). A summary has `permissions`, `permissionsBy` and `permissionsUntil`, and in `mode` the same word; the
   machine's backends and a session's options say what this phone can choose. `modes-examples.json` in `packages/protocol/src`
   has the requests with their answers for the tests of both sides;
+- small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person
+  saw as they signed it, which refuses the start when it is not so any more (`AppWriting.changedSince`); `becomes` beside
+  every `notSent` in the log (`waits`, `goes_on` or `dropped`); `folder` and `picked` in a summary; `backend` in a session's
+  options;
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a

@@ -36,8 +36,53 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | built on the computer's side and not merged: the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
+| What the app could not close by itself | `app/phone-gaps` | built on the computer's side and not merged (`details-v1`): see below. The app uses none of it yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## What the app could not close by itself: the computer's side
+
+Built 2026-12-23 on `app/phone-gaps`, from `20602abb`. The app's side built its screens for the switch of models and for folders
+against the computer's code, and wrote down what it cannot close from there. Four of these are done here, all behind one
+capability, `details-v1`, each a new field or event beside what was there. An app that does not know them goes on as before,
+and so does a new app with an older monadd. Decision record 0014 has the requests.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 476 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,513 pass, 17 skip, 0 fail (226 files) |
+| 28 mutations, each taking one rule out (each look, each part that is compared, who tells of a new folder, the older list, each word for a message that was not sent, each field) | 26 caught at first. For one a test got one more case, and catches it. One showed a check that nothing needed, and it is gone |
+
+### What landed
+
+- **A start carries what was shown** (`shown`): the sentence and the mark of the model's provider, and whether the folder was
+  registered and a repository. What is not so any more refuses the start before anything is made, with `agreement_needed` or
+  `folder_changed`, and the message's id stays free. monadd looks before it makes the folder and once more in the step that
+  makes the session.
+- **An event with `notSent` says what becomes of the message** (`becomes`): `waits`, `goes_on` or `dropped`, for every way that
+  leads there, written in the step that decides it. `waits` of a refused model means what it did.
+- **News of the folders** (`folders-changed` on the machine stream, with nothing in it) when a folder or an area is added, named
+  anew or taken off, also from `monad project` in a terminal. A list that is asked for after it is read anew.
+- **Small fields.** `folder` in a summary is the place of the session's folder in an area, and `picked` says that a phone picked it
+  there. A session's options name their `backend`. `machine-examples.json` has the capabilities of now and two answers of
+  the options with `own`.
+
+### What a user of monad will notice
+
+- Nothing yet: the app has to use it first.
+
+### Limits that remain
+
+- Between the second look and the first message the agent starts, which can take a while. A folder that changes then is refused
+  as before (`folder_changed`), but the session is there, closed. An address that changes in `providers.json` then gets the
+  message, as the owner's word (record 0017).
+- `folders-changed` tells what this monadd wrote. What a second monadd on the same database writes, what is made or deleted on the
+  disk, and what happened while the phone was away it learns when it loads the lists.
+- What the app's list has beside these is not built: how much a model can take, a field that says a provider is a company,
+  events for a message that was taken back or went along to another provider, and the folder of a closed session.
 
 ## Sessions in which nothing asks: the computer's side
 
@@ -252,6 +297,7 @@ for the provider that the chat is on already is kept, and two sentences of the r
   company's own address while the environment has its key. A turn that it is answering goes on until it ends or is stopped.
 - A chat from before the list of agreements has no mark until its next message, which goes where the file leads then.
 - A phone's start is signed with the backend's id alone: when the file changes between the list and the start, the file decides.
+  Since `details-v1` ("What the app could not close by itself", above) a start can carry the sentence and the mark too.
 - A chat at the computer that waits for an agreement needs a phone, the old address in the file, or a new session.
 - A server that is named by the computer's own name, or by its address in a network, counts as one on another computer.
 - When the file `token` in monad's state directory is deleted, each chat asks once more for each provider, but for the one that

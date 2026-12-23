@@ -2504,6 +2504,12 @@ solve" there.
   the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart,
   a model that loses its efforts, and a folder with fewer models than the others).
 - `modes-v1`: record 0018, "Tests".
+- `details-v1`: `packages/engine/test/not-sent.test.ts` (what becomes of a message that was not sent, for every way that leads
+  there, held against the queue and the log of the same step), `apps/daemon/test/app-providers.test.ts` and
+  `app-folders.test.ts` (a start with what was shown, right and wrong in each part, and with settings or a folder that change
+  while a copy is made; the news of the lists, also from a real monadd; the summary's `folder` and `picked`),
+  `harnesses.test.ts` (the options in `machine-examples.json`), and `packages/protocol/test/app-writing.test.ts` and
+  `app-sessions.test.ts` (the shapes).
 - `providers-v1`: `packages/engine/test/session-options.test.ts` (what is asked and written, what is never written, two
   monadds, a database from before, a provider that cannot be used, the company in the place of a server of the owner's),
   `apps/daemon/test/app-providers.test.ts` (both routes:
