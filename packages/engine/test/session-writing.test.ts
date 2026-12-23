@@ -885,6 +885,180 @@ describe("a waiting message, judged again as it starts", () => {
   });
 });
 
+/** A message that is kept back for a switch to fix mode while that runs, which can fail. */
+describe("a switch to fix mode", () => {
+  const SWITCHING =
+    "Somebody at the computer is switching this session to fix mode. There a message needs a signature, and this one has none. So it was not sent. It waits: take it back and send it again. If the switch fails, monad sends it.";
+  const errorsOf = (store: SessionStore, id: string) =>
+    store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message);
+  const gate = () => {
+    const { promise, resolve, reject } = Promise.withResolvers<undefined>();
+    promise.catch(() => {});
+    return { promise, open: () => resolve(undefined), fail: () => reject(new Error("no such mode")) };
+  };
+
+  /** A message on its way to a vendor that takes a model for it, and then the switch, which waits for that vendor too. */
+  async function switching(first: { signed?: boolean } = {}) {
+    const monad = open(join(newDir(), "monad.db"));
+    const { manager, backends } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const [model, mode] = [gate(), gate()];
+    Object.assign(backends[0] as Backend, { setting: model.promise, setSessionMode: () => mode.promise });
+    manager.submit(id, { ...message("p1"), ...first });
+    const switched = manager.setMode(id, "fix").then(({ mode }) => mode, String);
+    await until(() => monad.store.get(id)?.mode === "fix", "the vendor's turn to take the mode");
+    return { ...monad, id, model, mode, switched };
+  }
+
+  test.each([["not signed", {}, SWITCHING], [
+    "signed, where a phone may not write in fix mode",
+    { signed: true },
+    "Somebody at the computer is switching this session to fix mode, where a phone cannot write to it. So the message was not sent. It waits: once a phone may write here again, send a message, and both are sent. If the switch fails, monad sends it.",
+  ]])("that the vendor refuses gives back the message that it held: %s", async (_name, first: { signed?: boolean }, said) => {
+    const { store, manager, backends, id, model, mode, switched } = await switching(first);
+    if (first.signed) {
+      manager.gateQueue((record) => (record.mode === "fix" ? "hold" : "start"));
+    }
+    model.open();
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect(errorsOf(store, id)).toEqual([said]);
+    // The switch still asks that vendor for the mode.
+    expect([backends[0]?.closed, manager.queue(id)]).toMatchObject([false, { held: true, prompts: [{ promptId: "p1" }] }]);
+    manager.submit(id, { ...message("p2"), ...first });
+    expect(manager.queue(id).held).toBe(true);
+    mode.fail();
+    expect([await switched, store.get(id)?.mode]).toEqual(["Error: no such mode", "interactive"]);
+    for (const [turn, text] of ["say p1", "say p2"].entries()) {
+      await until(() => (backends[1]?.turns.length ?? 0) > turn, text);
+      expect(backends[1]?.turns[turn]?.params.prompt).toEqual([{ type: "text", text }]);
+      backends[1]?.turns[turn]?.end();
+    }
+  });
+
+  test("asks the vendor that was started for the message that it holds, which stays for it", async () => {
+    const mode = gate();
+    const { store, manager, backends, starts } = open(join(newDir(), "monad.db"), {
+      laterStartMs: 20,
+      made: (backend) => {
+        backend.setSessionMode = () => mode.promise;
+      },
+    });
+    manager.gateQueue((record) => (record.mode === "fix" ? "hold" : "start"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    Object.assign(backends[0] as Backend, { ended: true });
+    manager.submit(id, { ...message("p1"), signed: true });
+    await until(() => starts() === 2, "the start");
+    const switched = manager.setMode(id, "fix");
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect([manager.queue(id).held, backends[1]?.closed, errorsOf(store, id).length]).toEqual([true, false, 1]);
+    mode.open();
+    expect((await switched).mode).toBe("fix");
+    expect(backends[1]?.closed).toBe(false);
+  });
+
+  test("holds a message that it finds in the queue, and gives that one back too", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const mode = gate();
+    (backends[0] as Backend).setSessionMode = () => mode.promise;
+    manager.submit(id, message("p1"));
+    manager.submit(id, message("p2"));
+    await until(() => backends[0]?.turns.length === 1, "the turn");
+    const switched = manager.setMode(id, "fix").catch(String);
+    await until(() => store.get(id)?.mode === "fix", "the vendor's turn to take the mode");
+    backends[0]?.turns[0]?.end();
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect(manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p2" }] });
+    mode.fail();
+    await switched;
+    await until(() => backends[1]?.turns.length === 1, "the message");
+    expect(backends[1]?.turns[0]?.params.prompt).toEqual([{ type: "text", text: "say p2" }]);
+  });
+
+  test("that is refused because of the turn whose message it holds gives that back", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"));
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const model = gate();
+    const first = Object.assign(backends[0] as Backend, { setting: model.promise });
+    first.needsReopenFor = (mode) => mode === "fix";
+    manager.submit(id, message("p1"));
+    model.open();
+    expect(await manager.setMode(id, "fix").catch(String)).toContain("while a turn is running");
+    await until(() => first.turns.length === 1, "the message");
+    expect([store.get(id)?.mode, errorsOf(store, id).length]).toEqual(["interactive", 1]);
+  });
+
+  test.each(["cancel", "take the mode after all"])("gives nothing back after a %s", async (what) => {
+    const { store, manager, backends, id, model, mode, switched } = await switching();
+    model.open();
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    // Nobody hears of a queue that seems to go on.
+    const heard: boolean[] = [];
+    manager.observe(({ kind }) => kind === "queue" && heard.push(manager.queue(id).held));
+    if (what === "cancel") {
+      await manager.cancel(id);
+      mode.fail();
+    } else {
+      mode.open();
+    }
+    await switched;
+    await Bun.sleep(10);
+    expect([backends.length, backends[0]?.turns, manager.queue(id)]).toMatchObject([1, [], { held: true, prompts: [{ promptId: "p1" }] }]);
+    expect([store.get(id)?.mode, heard.includes(false)]).toEqual([what === "cancel" ? "interactive" : "fix", false]);
+  });
+
+  test("gives nothing back that waits since for something else: a turn that failed", async () => {
+    const { manager, backends, id, model, mode, switched } = await switching();
+    model.open();
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    const answer = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "here" }] }).catch(String);
+    await until(() => backends[0]?.turns.length === 1, "the computer's prompt");
+    backends[0]?.turns[0]?.fail(new Error("no more credit"));
+    await answer;
+    mode.fail();
+    await switched;
+    await Bun.sleep(10);
+    expect([backends.length, manager.queue(id)]).toMatchObject([1, { held: true, prompts: [{ promptId: "p1" }] }]);
+  });
+
+  test("of a session that was closed lets nothing go on in the one that is opened after it", async () => {
+    const { manager, backends, id, model, mode, switched } = await switching();
+    model.open();
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    await manager.close(id);
+    void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "here" }] }).catch(() => {});
+    await until(() => backends[1]?.turns.length === 1, "the computer's prompt");
+    manager.submit(id, message("p2"));
+    await manager.cancel(id);
+    mode.fail();
+    await switched;
+    backends[1]?.turns[0]?.end("cancelled");
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect([backends[1]?.turns.length, manager.queue(id)]).toMatchObject([1, { held: true, prompts: [{ promptId: "p2" }] }]);
+  });
+
+  // The backend can need a while to fail the turn.
+  test.each(["fails", "ends"])("that %s before the message is back in the queue is not said to run", async (how) => {
+    const { store, manager, backends, id, model, mode, switched } = await switching();
+    const refusal = gate();
+    (backends[0] as Backend).refusing = refusal.promise;
+    model.open();
+    await Bun.sleep(5);
+    how === "fails" ? mode.fail() : mode.open();
+    await switched;
+    refusal.open();
+    if (how === "fails") {
+      await until(() => backends[1]?.turns.length === 1, "the message");
+      expect(errorsOf(store, id).at(-1)).toBe("The switch of this session to fix mode failed, for which a message had been kept back. It is sent now.");
+      expect(manager.queue(id)).toEqual({ held: false, prompts: [] });
+    } else {
+      await until(() => !manager.inTurn(id), "the end of the turn");
+      expect(errorsOf(store, id)).toEqual([`${NOT_SIGNED} It waits: take it back and send it again.`]);
+      expect(manager.queue(id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }] });
+    }
+  });
+});
+
 /** monadd ends while a message is on its way, as its shutdown does it: a cancel of each turn, by nobody, and then the vendors. */
 describe("the end of monadd", () => {
   const WAITS = "monad stopped before the message was sent. It waits: send a message, and both are sent.";

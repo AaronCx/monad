@@ -677,6 +677,25 @@ describe.skipIf(process.platform === "win32")("a switch to fix whose git hangs",
     expect(seen).toMatchObject({ starts: 1, running: 1, messages: 0 });
   });
 
+  test("gives the message back that it held, when git answers too late", async () => {
+    const { dir, base, asked } = await slowGit();
+    const monad = open(dir);
+    const { manager, seen, store } = monad;
+    const { id } = await manager.create({ cwd: dir, trust: "trusted", base });
+    const limit = new AbortController();
+    const limits = spyOn(AbortSignal, "timeout").mockImplementation(() => limit.signal);
+    closers.push(() => limits.mockRestore());
+    const switched = manager.setMode(id, "fix").catch((error: Error) => error.message);
+    await until(asked, "git");
+    manager.submit(id, { promptId: "p1", text: "write it" });
+    await until(() => !manager.inTurn(id), "the end of its turn");
+    expect([seen.messages, manager.queue(id)]).toMatchObject([0, { held: true, prompts: [{ promptId: "p1" }] }]);
+    limit.abort();
+    expect(await switched).toContain("git did not answer within 10 seconds");
+    await until(() => seen.messages === 1, "the message");
+    expect([store.get(id)?.mode, seen.starts, manager.queue(id)]).toEqual(["interactive", 1, { held: false, prompts: [] }]);
+  });
+
   // No kill ends a git that waits for a network drive that is gone.
   test.each([true, false])("ends at its limit with nothing changed, and works once git answers (a kill ends that git: %p)", async (ends) => {
     const { dir, base, asked, hangs, go } = await slowGit();

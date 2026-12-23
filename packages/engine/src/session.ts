@@ -115,16 +115,17 @@ export class ProjectRulesError extends Error {
   }
 }
 
-/** Why a message is kept back (SessionManager.keepsBack). */
+/** Why a message is kept back (SessionManager.keepsBack): what is so now, or once a switch to fix mode that runs has ended. */
 interface KeptBack {
   /**
    * `over`: its turn was cancelled or its session closed, or its device was revoked. `ending`: monadd stops. `notWritable`:
    * the daemon's gate holds it. `notSigned`: it needs a signature and has none.
    */
   why: "over" | "ending" | "notWritable" | "notSigned";
+  switching?: boolean;
 }
 
-function whyNotSent({ why }: KeptBack): string {
+function whyNotSent({ why, switching }: KeptBack): string {
   switch (why) {
     case "over":
       return "The message was not sent: its turn was cancelled first.";
@@ -132,9 +133,11 @@ function whyNotSent({ why }: KeptBack): string {
       return "monad stopped before the message was sent.";
     case "notWritable":
       // Every reason of the gate's is in it, since the gate names none.
-      return "When the message was about to be sent, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
+      return switching
+        ? "Somebody at the computer is switching this session to fix mode, where a phone cannot write to it. So the message was not sent."
+        : "When the message was about to be sent, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
     case "notSigned":
-      return "Somebody at the computer switched this session to fix mode before the message was sent. There a message needs a signature, and this one has none. So it was not sent.";
+      return `Somebody at the computer ${switching ? "is switching this session to fix mode" : "switched this session to fix mode before the message was sent"}. There a message needs a signature, and this one has none. So it was not sent.`;
   }
 }
 
@@ -440,8 +443,11 @@ interface LiveSession {
    * waits, the queue goes on, also when a denial ended the turn.
    */
   wordsWithDenials?: string[];
-  /** The queue waits because the vendor refused the session's model or effort: choosing another lets it go on. */
-  optionRefused?: boolean;
+  /**
+   * What lets the held queue go on besides a person's message: another choice, after the vendor refused the session's model
+   * or effort, or the end of a switch to fix mode that fails.
+   */
+  heldFor?: "option" | "switch";
   /**
    * The runs of monad-checks that were allowed where checksNeedLeave. Each of their commands may start once, and none
    * after the turn that asked (finishTurn).
@@ -449,10 +455,11 @@ interface LiveSession {
   checksAllowed: ChecksPlan[];
   /**
    * The switch of its mode that runs: a second one would take the first one's mode for the one from before. `to` is the
-   * mode that it is to have, `chose` says that a person chose another model or effort meanwhile (setOptions), and `undo`
-   * puts the mode from before back.
+   * mode that it is to have in the end. The record has it before the vendor took it, and from then on `from` is the one
+   * that it has again when the switch fails. `chose` says that a person chose another model or effort meanwhile
+   * (setOptions), and `undo` puts the mode from before back.
    */
-  switching?: { to: SessionMode; chose: boolean; undo?: () => void };
+  switching?: { to: SessionMode; from?: SessionMode; chose: boolean; undo?: () => void };
 }
 
 export interface SessionManagerOptions {
@@ -966,6 +973,12 @@ export class SessionManager {
       if (running.chose) {
         this.sendRefused(session);
       }
+      if (session.heldFor === "switch") {
+        session.heldFor = undefined;
+        if (this.get(id)?.mode !== "fix") {
+          this.goOn(session); // In fix mode a person decides what becomes of it.
+        }
+      }
     }
   }
 
@@ -995,6 +1008,7 @@ export class SessionManager {
     };
     try {
       const { mode: before } = this.mustGet(id);
+      running.from = before;
       running.undo = () => {
         running.undo = undefined;
         // Unless another monadd switched it meanwhile.
@@ -1434,8 +1448,15 @@ export class SessionManager {
       }
       return this.decides(record, message.signed) ? undefined : "notSigned";
     };
-    const why = inMode(this.forMessage(session)) ?? (this.shuttingDown ? "ending" : undefined);
-    return why && { why };
+    const record = this.mustGet(session.id);
+    // While a switch to fix mode runs, the message has to be right for both ends of it: in the mode from before, and in fix.
+    const toFix = session.switching?.to === "fix" ? session.switching : undefined;
+    const why = inMode({ ...record, mode: toFix?.from ?? record.mode }) ?? (this.shuttingDown ? "ending" : undefined);
+    if (why) {
+      return { why };
+    }
+    const whyInFix = toFix && inMode(this.forMessage(session));
+    return whyInFix && { why: whyInFix, switching: true };
   }
 
   /** Whether a phone's act is a person's decision about a held queue: where messages are signed, only a signed one is. */
@@ -1465,7 +1486,7 @@ export class SessionManager {
       session.cancelled = false;
       session.actedAfterCancel = false;
       session.wordsWithDenials = undefined;
-      session.optionRefused = false;
+      session.heldFor = undefined;
       clearTimeout(session.idleTimer);
       session.promptSeq = append(() => this.store.setStatus(id, "running", this.pid)).seq;
       // Read in the step that put the prompt in the log: a change from now on is for the next one.
@@ -1523,9 +1544,8 @@ export class SessionManager {
           throw error;
         }
         if (kept.why !== "over") {
-          if (kept.why === "notWritable" && session.switching?.to !== "fix" && backend !== before) {
-            // The next message needs one that starts in the folder as it is then. A switch may be asking this one for the mode.
-            await this.dropBackend(session);
+          if (kept.why === "notWritable" && !kept.switching && backend !== before) {
+            await this.dropBackend(session); // The next message needs one that starts in the folder as it is then.
           }
           throw new NotSentError(kept); // Whatever the backend made of it.
         }
@@ -1580,12 +1600,22 @@ export class SessionManager {
       this.appendAndPublish(id, "error", { message: error.message, ...refused });
       return true;
     }
+    // A switch that ran as the message was kept back can have ended since.
+    const kept = error instanceof NotSentError ? (error.kept.switching ? now : error.kept) : undefined;
     const record = this.forMessage(session);
     const choiceSends = refused !== undefined && this.decides(record, false);
-    const goesOn = choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
-    const writable = now?.why !== "notWritable" && !(error instanceof NotSentError && error.kept.why === "notWritable");
+    const goesOn = refused ? choiceSends && !isDeepStrictEqual(runOptions(record), runsOn) : kept === undefined;
+    const writable = now?.why !== "notWritable" && kept?.why !== "notWritable";
+    let said = error.message;
+    if (kept) {
+      said = `${whyNotSent(kept)} ${this.whatSends(record, message, writable)}${kept.switching ? " If the switch fails, monad sends it." : ""}`;
+    } else if (!refused) {
+      said = "The switch of this session to fix mode failed, for which a message had been kept back. It is sent now.";
+    } else if (!goesOn) {
+      said = `${said}. ${this.whatSends(record, message, writable, refused.refused)}`;
+    }
     const payload: ErrorPayload | OptionRefusedPayload = {
-      message: goesOn ? error.message : `${error.message}${refused ? "." : ""} ${this.whatSends(record, message, writable, refused?.refused)}`,
+      message: said,
       ...refused,
       ...(refused && !goesOn ? { waits: choiceSends && writable ? "choice" : "message" } : {}),
     };
@@ -1595,7 +1625,7 @@ export class SessionManager {
         this.store.writing.setHeld(id, true);
       }
     });
-    session.optionRefused = refused !== undefined && !goesOn;
+    session.heldFor = goesOn ? undefined : refused ? "option" : kept?.switching ? "switch" : undefined;
     this.changed({ sessionId: id, kind: "queue" });
     return goesOn;
   }
@@ -1656,13 +1686,21 @@ export class SessionManager {
 
   /** Another model or effort was chosen: the queue that waits because the vendor refused the last one goes on. */
   private sendRefused(session: LiveSession): void {
+    if (session.heldFor === "option" && this.decides(this.mustGet(session.id), false)) {
+      this.goOn(session);
+    }
+  }
+
+  /** What the held queue waited for besides a person has come (LiveSession.heldFor). */
+  private goOn(session: LiveSession): void {
     const { id } = session;
-    if (session.optionRefused && !isOver(session) && this.decides(this.mustGet(id), false)) {
-      session.optionRefused = false;
-      this.releaseHold(id);
-      if (!this.takenOver(id)) {
-        this.startNext(id, session); // Otherwise the other monadd goes on with the queue as its turn ends.
-      }
+    if (isOver(session)) {
+      return;
+    }
+    session.heldFor = undefined;
+    this.releaseHold(id);
+    if (!this.takenOver(id)) {
+      this.startNext(id, session); // Otherwise the other monadd goes on with the queue as its turn ends.
     }
   }
 
@@ -1727,6 +1765,7 @@ export class SessionManager {
         break;
       }
       if (kept.why !== "over") {
+        session.heldFor = kept.switching ? "switch" : undefined;
         this.holdQueue(id);
         return false;
       }
@@ -1836,7 +1875,7 @@ export class SessionManager {
       session.cancelled = true;
     }
     if (session) {
-      session.optionRefused = false; // The queue waits for a person now, whatever it waited for.
+      session.heldFor = undefined; // The queue waits for a person now, whatever it waited for.
     }
     if (ours && this.store.writing.queueLength(id) > 0) {
       this.holdQueue(id, run);
