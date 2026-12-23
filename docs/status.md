@@ -45,7 +45,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 Built 2026-12-23 on `app/phone-gaps`, from `20602abb`. The app's side built its screens for the switch of models and for folders
 against the computer's code, and wrote down what it cannot close from there. Four of these are done here, all behind one
 capability, `details-v1`, each a new field or event beside what was there. An app that does not know them goes on as before,
-and so does a new app with an older monadd. Decision record 0014 has the requests.
+and so does a new app with an older monadd. Decision record 0014 has the requests. Two readers went over it, and what they
+found is fixed or stands in that record.
 
 ### Gates
 
@@ -53,19 +54,21 @@ and so does a new app with an older monadd. Decision record 0014 has the request
 |---|---|
 | `bun run lint` | ok, 476 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,513 pass, 17 skip, 0 fail (226 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,518 pass, 17 skip, 0 fail (226 files) |
 | 28 mutations, each taking one rule out (each look, each part that is compared, who tells of a new folder, the older list, each word for a message that was not sent, each field) | 26 caught at first. For one a test got one more case, and catches it. One showed a check that nothing needed, and it is gone |
+| 12 more in what was changed for the readers (the held queue, the repeated start, the readings that are shared) | all caught |
 
 ### What landed
 
 - **A start carries what was shown** (`shown`): the sentence and the mark of the model's provider, and whether the folder was
   registered and a repository. What is not so any more refuses the start before anything is made, with `agreement_needed` or
   `folder_changed`, and the message's id stays free. monadd looks before it makes the folder and once more in the step that
-  makes the session.
+  makes the session, and again when a start is repeated whose first message never went in.
 - **An event with `notSent` says what becomes of the message** (`becomes`): `waits`, `goes_on` or `dropped`, for every way that
   leads there, written in the step that decides it. `waits` of a refused model means what it did.
 - **News of the folders** (`folders-changed` on the machine stream, with nothing in it) when a folder or an area is added, named
-  anew or taken off, also from `monad project` in a terminal. A list that is asked for after it is read anew.
+  anew or taken off, also from `monad project` in a terminal. A list that is asked for after it is read anew, and never twice at
+  a time, however many folders are added in a row.
 - **Small fields.** `folder` in a summary is the place of the session's folder in an area, and `picked` says that a phone picked it
   there. A session's options name their `backend`. `machine-examples.json` has the capabilities of now and two answers of
   the options with `own`.
@@ -79,6 +82,8 @@ and so does a new app with an older monadd. Decision record 0014 has the request
 - Between the second look and the first message the agent starts, which can take a while. A folder that changes then is refused
   as before (`folder_changed`), but the session is there, closed. An address that changes in `providers.json` then gets the
   message, as the owner's word (record 0017).
+- After a lost answer an app has to send the very body again that it sent first, with its `shown`. With what the lists say by
+  then the same id is refused (`prompt_id_reused`), and a new id would run the message twice.
 - `folders-changed` tells what this monadd wrote. What a second monadd on the same database writes, what is made or deleted on the
   disk, and what happened while the phone was away it learns when it loads the lists.
 - What the app's list has beside these is not built: how much a model can take, a field that says a provider is a company,

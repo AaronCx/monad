@@ -2517,9 +2517,10 @@ solve" there.
   a model that loses its efforts, and a folder with fewer models than the others).
 - `modes-v1`: record 0018, "Tests".
 - `details-v1`: `packages/engine/test/not-sent.test.ts` (what becomes of a message that was not sent, for every way that leads
-  there, held against the queue and the log of the same step), `apps/daemon/test/app-providers.test.ts` and
-  `app-folders.test.ts` (a start with what was shown, right and wrong in each part, and with settings or a folder that change
-  while a copy is made; the news of the lists, also from a real monadd; the summary's `folder` and `picked`),
+  there, held against the queue and the log of the same step, also with a second monadd),
+  `apps/daemon/test/app-providers.test.ts` and `app-folders.test.ts` (a start with what was shown, right and wrong in each
+  part, with settings or a folder that change while a copy is made, and sent again after monadd was stopped before its first
+  message; the news of the lists, also from a real monadd, and how often they are read; the summary's `folder` and `picked`),
   `harnesses.test.ts` (the options in `machine-examples.json`), and `packages/protocol/test/app-writing.test.ts` and
   `app-sessions.test.ts` (the shapes).
 - `providers-v1`: `packages/engine/test/session-options.test.ts` (what is asked and written, what is never written, two
