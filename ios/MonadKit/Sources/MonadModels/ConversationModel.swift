@@ -173,6 +173,7 @@ public final class ConversationModel: Identifiable {
         didSet {
             guard outbox != oldValue else { return }
             keep()
+            machine.forgetNotAsked(oldValue.filter { !outbox.contains($0) }.map(\.id), in: session)
             // One that went back is shown here or in the conversation.
             let changed = Set(outbox.map(\.id)).symmetricDifference(oldValue.map(\.id))
             if !changed.isEmpty, window.rows.contains(where: { $0.wentBack == true && $0.promptId.map(changed.contains) == true }) { show() }
@@ -328,6 +329,7 @@ public final class ConversationModel: Identifiable {
     /// Each `open` goes with a `close`.
     public func open() async {
         screens += 1
+        machine.forgetNotAsked(in: session)
         guard loop == nil else { return }
         if !isDraftLoaded {
             let kept = (try? await machine.store.draft(for: session)) ?? ""
@@ -422,6 +424,9 @@ public final class ConversationModel: Identifiable {
         link = .connecting
         await stopping?.value
     }
+
+    /// The question of Face ID and Touch ID has only the last name of the folder, so what it is about has to be there to be seen.
+    private var isOnScreen: Bool { screens > 0 && machine.isOn }
 
     /// Its computer is gone from this phone, or is another one now.
     func end() async {
@@ -1036,7 +1041,7 @@ public final class ConversationModel: Identifiable {
         do {
             let receipt = try await machine.client.send(
                 one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, on: machine.name, onMac: machine.info?.isMac == true),
-                ifCurrent: { self.goesOn(place) }, onSending: { place.isOut = $0 })
+                ifCurrent: { self.goesOn(place) }, mayAsk: { self.isOnScreen }, onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
             leave(place)
             // It can be in the log already, and what that says of it is newer.
@@ -1069,7 +1074,10 @@ public final class ConversationModel: Identifiable {
             let why = machine.words(for: error)
             // An earlier try can have arrived, whatever became of this one.
             let isUnsure = error.mayHaveRun && place.isOut || place.isUnsure
-            if isUnsure, case .notConfirmed = error {
+            if error == .notAsked {
+                set(isUnsure ? .unsure(FolderWords.notAskedAgain) : .failed(FolderWords.notAsked), of: one.id)
+                machine.sayNotAsked(one.id, in: session, isUnsure: isUnsure)
+            } else if isUnsure, case .notConfirmed = error {
                 // That nothing was sent is true of this try alone.
                 set(.unsure("Not confirmed. This try was not sent, but an earlier one may have arrived."), of: one.id)
             } else {

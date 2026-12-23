@@ -112,7 +112,7 @@ public final class MachineModel: Identifiable {
     private let environment: AppEnvironment
     private let transport: any Transport
     /// The app wants news of it. The loop can have ended by itself all the same, after a refusal for good.
-    @ObservationIgnored private var isOn = false
+    @ObservationIgnored private(set) var isOn = false
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var losing: Task<Void, Never>?
     /// It began when an open line broke, and the pause before the next try is part of it.
@@ -311,7 +311,8 @@ public final class MachineModel: Identifiable {
             reach = .unpaired
             (questions, unreadableQuestions) = ([], [])
             lastSettlement = nil
-            notice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil
+            answerNotice = outstandingAnswers > 0 ? "Could not confirm the answer. \(Words.of(failure, name))" : nil
+            notAsked = []
             outstandingAnswers = 0
             onRefusal()
             for entry in conversations.values { entry.model?.pairingRefused() }
@@ -647,8 +648,26 @@ public final class MachineModel: Identifiable {
     }
 
     /// What an answer did not do. The card that it was for can be gone by then, so it is said elsewhere too.
-    public private(set) var notice: String?
-    public func forgetNotice() { notice = nil }
+    private var answerNotice: String?
+    /// Messages that need a finger, and whose conversation was not on screen when their turn came.
+    private var notAsked: [(message: String, session: String, isUnsure: Bool)] = []
+
+    /// What did not go out, and is not said where the person is. Neither hides the other.
+    public var notice: String? {
+        var notices = [answerNotice].compactMap(\.self)
+        for one in notAsked {
+            let words = FolderWords.notAsked(in: summary(of: one.session)?.title ?? "A session", isUnsure: one.isUnsure)
+            if !notices.contains(words) { notices.append(words) }
+        }
+        return notices.isEmpty ? nil : notices.joined(separator: "\n")
+    }
+    public func forgetNotice() { (answerNotice, notAsked) = (nil, []) }
+
+    func sayNotAsked(_ message: String, in session: String, isUnsure: Bool) { notAsked.append((message, session, isUnsure)) }
+    /// Nil for all of the session: its conversation is open, and says it at each of them.
+    func forgetNotAsked(_ messages: [String]? = nil, in session: String) {
+        notAsked.removeAll { $0.session == session && messages?.contains($0.message) != false }
+    }
 
     /// The question is as it was on screen, as far as this phone knows, also when its computer is out of reach.
     private func isOpen(_ item: QuestionItem) -> Bool {
@@ -673,14 +692,14 @@ public final class MachineModel: Identifiable {
         let notThisTry = "This try\(note == nil ? " was" : " and its note were") not sent, but an earlier one may have arrived. Check the conversation."
         guard item.id.pairing == accessGeneration else {
             if isRetry {
-                notice = "\(item.session): The pairing with \(name) changed. \(notThisTry)"
-            } else if note != nil { notice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
+                answerNotice = "\(item.session): The pairing with \(name) changed. \(notThisTry)"
+            } else if note != nil { answerNotice = "\(item.session): The pairing with \(name) changed, so your note was not sent." }
             return nil
         }
         func unsent(_ why: String) -> String { note == nil ? why : "\(Self.sentence(why)) Your note was not sent." }
         let noteInDoubt = note == nil ? "" : " Your note may not have arrived."
         /// That the pairing was refused meanwhile has been said, and not what became of the note.
-        func addNote() { if let said = notice { notice = said + noteInDoubt } }
+        func addNote() { if let said = answerNotice { answerNotice = said + noteInDoubt } }
         /// `by` as the computer said it.
         func settled(by: String?) -> String {
             let didNotCount = "so your \(yes ? "yes" : note == nil ? "no" : "no and your note") did not count."
@@ -709,22 +728,22 @@ public final class MachineModel: Identifiable {
             let what = isRetry ? notThisTry : "Nothing was sent.\(note == nil ? "" : " Your note was not sent either.")"
             return "\(item.session): \(Self.sentence(Words.of(why, name))) \(what)"
         }
-        notice = nil
+        answerNotice = nil
         if isKeyGone {
-            notice = unsent("This phone has no key for \(name) any more. Pair it again.")
-            return notice
+            answerNotice = unsent("This phone has no key for \(name) any more. Pair it again.")
+            return answerNotice
         }
         guard isOpen(item) else {
-            notice = end ?? unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
+            answerNotice = end ?? unsent("\(item.session): this question changed or does not wait any more on \(name). Check the current question.")
             return nil
         }
         guard reach.isHopeful else {
-            notice = notSent()
+            answerNotice = notSent()
             return nil
         }
         guard let choice = yes ? item.card?.allowOnce : item.card?.reject else {
-            notice = unsent("This question has to be answered on \(name).")
-            return notice
+            answerNotice = unsent("This question has to be answered on \(name).")
+            return answerNotice
         }
         tried.insert(item.id)
         outstandingAnswers += 1
@@ -738,7 +757,7 @@ public final class MachineModel: Identifiable {
             guard item.id.pairing == accessGeneration else { return nil }
             settle(item, by: receipt.by)
             if receipt.accepted { return nil }
-            notice = settled(by: receipt.by)
+            answerNotice = settled(by: receipt.by)
             return nil
         } catch {
             let isUnsure = error.mayHaveRun && isSent
@@ -749,13 +768,13 @@ public final class MachineModel: Identifiable {
             }
             // Someone may have answered meanwhile, and then the question is another one or gone.
             if case .refused(_, "card_changed", _) = error, let end {
-                notice = end
+                answerNotice = end
                 return nil
             }
             // Refused by this phone while the question is as it was: the connection went while the person confirmed.
             if case .refused(0, "card_changed", _) = error, isOpen(item) {
-                notice = notSent()
-                return pending(item) ? notice : nil
+                answerNotice = notSent()
+                return pending(item) ? answerNotice : nil
             }
             let isRead = if case .refused = error { await readAll() } else { false }
             guard item.id.pairing == accessGeneration else {
@@ -770,14 +789,14 @@ public final class MachineModel: Identifiable {
                 words = "Not confirmed. \(notThisTry)"
             } else if case .refused = error, let end {
                 // This one did not count, and the question is over all the same.
-                notice = end
+                answerNotice = end
                 return nil
             } else if isRetry, !isRead {
                 // Only a new list says that the question still waits, and so that no earlier try counted. Why this one was turned
                 // away is left out: "answer once more" is wrong then, and with very large letters the card needs the room.
                 words = notThisTry
             } else { words = unsent(words) }
-            notice = "\(item.session): \(words)"
+            answerNotice = "\(item.session): \(words)"
             if pending(item) { return words }
             return nil
         }

@@ -291,6 +291,9 @@ permission cards that monadd makes for each tool, with neutral names and paths.
   nothing, answers no question, and sends nothing where messages are signed or in a mixed session. The request key
   goes on, so whoever holds the unlocked phone can still do all that it is enough for. `monad device revoke` on the
   computer ends that.
+- The app asks for a face or a finger for a message only over the conversation that it belongs to. When its turn comes
+  while something else is on screen, or another app, it is not sent. The message says so, and so does a notice where
+  you are by then. **Again** at the message sends it.
 - Every request is signed for one computer, one address and one moment, and is good once. What has a body
   is sealed in both directions. The method, the path and the length of a request are not hidden.
 - An answer or an event counts only when it shows, by the keys that were in the code, that the computer made it for

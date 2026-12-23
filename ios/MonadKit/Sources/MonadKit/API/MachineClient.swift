@@ -162,6 +162,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     private var onRefusal: (@MainActor @Sendable (MachineFailure) -> Void)?
     private var stillPending: (@MainActor @Sendable () -> Bool)?
     private var stillReviewed: (@MainActor @Sendable () -> Bool)?
+    /// Whether the person has before them what the question of Face ID or Touch ID is about.
+    private var mayAsk: (@MainActor @Sendable () -> Bool)?
     /// Set for a message, a start and a removal, which can go on without the phone. What the computer says of it counts also
     /// when the pairing was refused meanwhile, because it answers this very one.
     private var readsReceipt = false
@@ -333,15 +335,17 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
     }
 
     /// `reason`: what the phone asks to confirm where each message is signed. Nil: this one is not. `ifCurrent`: asked before the person confirms
-    /// and before it goes out. With false it does not, and the failure is `notConfirmed`. `onSending` as with a start.
+    /// and before it goes out. With false it does not, and the failure is `notConfirmed`. `mayAsk`: asked right before each question, and not after
+    /// it, because whoever confirmed can leave. With false nobody is asked, and the failure is `notAsked`. `onSending` as with a start.
     public func send(
         _ prompt: NewPrompt, to session: String, reason: String?, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil,
-        onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+        mayAsk: (@MainActor @Sendable () -> Bool)? = nil, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> PromptReceipt {
         let path = ["sessions", session, "prompt"]
         var scoped = self
         scoped.readsReceipt = true
         scoped.stillReviewed = ifCurrent
+        scoped.mayAsk = mayAsk
         scoped.onSending = onSending
         guard let reason else { return try await scoped.plain("POST", path, prompt, ifItRan: .again) }
         return try await scoped.signed("POST", path, prompt, ifItRan: .again, reason: reason)
@@ -583,6 +587,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         func confirmed(_ nonce: String) async throws(MachineFailure) -> Data {
             let fields = SignedRequestFields(method: method, target: target, machineId: machineId, subjectId: deviceId, nonce: nonce, body: body)
             try await checkPairing(sending: true)
+            if await mayAsk?() == false { throw .notAsked }
             let signature: String
             do { signature = try await key.sign(fields, reason: reason) } catch { throw .notConfirmed(error.localizedDescription) }
             return try await ask(method, target, body, approval: Approval(nonce: nonce, signature: signature), ifItRan: ifItRan)

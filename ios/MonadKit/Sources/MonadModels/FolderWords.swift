@@ -108,6 +108,17 @@ public enum FolderWords {
         return "Send to a session that can read everything in \(folder) on \(machine)"
     }
 
+    /// At a message whose turn came while its conversation was not on screen.
+    static let notAsked = "Not sent yet, because it needs your fingerprint."
+    /// The same when an earlier try can have arrived.
+    static let notAskedAgain = "Not sure whether it arrived. Trying again needs your fingerprint."
+    /// The same where the person is by then. `isUnsure`: an earlier try can have arrived.
+    static func notAsked(in title: String, isUnsure: Bool) -> String {
+        isUnsure
+            ? "\(title): not sure whether a message arrived. Trying again needs your fingerprint. Open it and tap Again."
+            : "\(title): a message was not sent yet, because it needs your fingerprint. Open it and tap Again."
+    }
+
     /// Nil also in fix mode, where the mode says it.
     static func whySigned(_ session: SessionSummary?) -> String? {
         guard let session, session.needsSignature, session.mode != .fix else { return nil }

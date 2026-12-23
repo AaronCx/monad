@@ -274,6 +274,32 @@ private final class CountedKey: DeviceKey {
         #expect(phone.key.asked == 4)
     }
 
+    /// Asked right before each question, and not after it: whoever confirmed can leave.
+    @Test func nobodyIsAskedToConfirmWhatTheyDoNotSee() async throws {
+        let phone = try await Phone(mode: .fix)
+        let looks = Mutex([Bool]())
+        @Sendable func see(_ next: [Bool]) { looks.withLock { $0 = next } }
+        func send() async throws {
+            _ = try await phone.client.send(
+                NewPrompt(text: "x"), to: phone.session, reason: "Send", mayAsk: { looks.withLock { $0.isEmpty ? false : $0.removeFirst() } })
+        }
+        await #expect(throws: MachineFailure.notAsked) { try await send() }
+        #expect(phone.key.asked == 0 && phone.between.targets == ["POST /app/v1/challenge"])
+        see([true])
+        try await send()
+        #expect(phone.key.asked == 1)
+        await phone.machine.refuse("POST /sessions/*/prompt", 401, "nonce_refused")
+        see([true])
+        await #expect(throws: MachineFailure.notAsked) { try await send() }
+        #expect(phone.key.asked == 2)
+        await phone.machine.refuse("POST /sessions/*/prompt", 401, "nonce_refused")
+        see([true, true])
+        try await send()
+        #expect(phone.key.asked == 4)
+        // The second one can have to wait for the end of the first one's turn.
+        try await eventually("both ran") { await phone.machine.log(of: phone.session).count { $0.kind == .prompt } == 2 }
+    }
+
     /// It ends whatever runs when it comes, and that can be another turn a moment later. With the number of its turn it can only end that.
     @Test func cancelIsNeverRepeated() async throws {
         let phone = try await Phone()

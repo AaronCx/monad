@@ -29,6 +29,9 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// be there again at any moment, as with a computer that is off, but the person has something else to look at.
     public static let noMonadd = MachineFailure.unreachable("monadd does not answer behind Tailscale.")
 
+    /// Nobody was asked to confirm: the person had something else before them.
+    public static let notAsked = MachineFailure.notConfirmed("What it is about was not on screen.")
+
     // The line broke, was closed or was too slow, and the computer was there a moment before. Nobody has to look whether it is awake.
     /// Also of a computer that is there and whose answers get lost on the way.
     public static let lineBroke = MachineFailure.unreachable("The connection broke.")
