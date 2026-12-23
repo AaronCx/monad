@@ -196,10 +196,16 @@ import Testing
                 "Studio removed this phone. You can still read what is saved here.",
             ])
         #expect(trouble(.keyGone)[0] == "This phone has lost its key for Studio")
+        let clocks = MachineFailure.refused(status: 401, code: "clock_differs", message: "")
+        #expect(
+            trouble(clocks) == [
+                "The clocks of this phone and of Studio differ", "They are more than a minute apart. Set both to the right time.",
+                "Its clock and the one of this phone differ",
+            ])
         // Each of these has a title and a line of its own, and the whole sentence below.
-        let own = ["login_refused", "clock_differs", "too_many_requests", "too_many_streams", "seal_refused"].compactMap { code in Self.signed.first { $0.code == code } }
+        let own = ["login_refused", "too_many_requests", "too_many_streams", "seal_refused"].compactMap { code in Self.signed.first { $0.code == code } }
         let troubles = own.map { MachineTrouble($0.failure, Self.name) } + [MachineTrouble(.unreadable("x"), Self.name)]
-        #expect(Set(troubles.map(\.title)).count == 6 && Set(troubles.map(\.line)).count == 6)
+        #expect(Set(troubles.map(\.title) + trouble(clocks).prefix(1)).count == 6 && Set(troubles.map(\.line) + trouble(clocks).suffix(1)).count == 6)
         #expect(troubles.map(\.text) == (own.map(\.failure) + [.unreadable("x")]).map { Words.of($0, Self.name) })
     }
 
@@ -245,6 +251,7 @@ import Testing
         }
         await studio.hangUp()
         let trouble = MachineTrouble(failure, "Studio")
+        #expect(!trouble.text.hasPrefix(trouble.title), "the same sentence twice, one under the other")
         try await eventually("it says why") { machine.trouble == trouble }
         #expect(machine.stateLine == trouble.line && machine.absence == Words.of(failure, "Studio") && machine.symbol == trouble.symbol)
         #expect(app.nothingWaits == "Studio \(reason == .away ? "cannot be reached" : "sends nothing"), so a question can still wait there.")

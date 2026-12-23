@@ -44,7 +44,7 @@ public struct MachineTrouble: Equatable, Sendable {
             title = "\(name) does not accept the Tailscale account of this phone"
             line = "Does not accept the Tailscale account of this phone"
         case .refused(_, "clock_differs", _):
-            title = "The clocks of this phone and of \(name) differ"
+            (title, text) = ("The clocks of this phone and of \(name) differ", "They are more than a minute apart. Set both to the right time.")
             line = "Its clock and the one of this phone differ"
         case .refused(_, "too_many_requests", _):
             title = "\(name) asks this phone to wait"
