@@ -8,6 +8,8 @@ public final class ConversationModel: Identifiable {
     /// A message that is not in the log yet.
     public struct Outgoing: Identifiable, Equatable, Codable, Sendable {
         public enum State: Equatable, Codable, Sendable {
+            /// Behind another message, and this try has not gone out. `isUnsure`: an earlier one may have arrived.
+            case waiting(isUnsure: Bool)
             case sending
             /// On the computer, and any moment in the conversation.
             case sent
@@ -35,6 +37,16 @@ public final class ConversationModel: Identifiable {
         var after: Int64?
         /// The computer could not be asked for it.
         var mayRun: Bool
+    }
+
+    /// The place of a message among those that go out, from the tap on.
+    private final class Place {
+        /// Changes when the computer would not take the old one again.
+        var message: String
+        let since: Date
+        var turn: CheckedContinuation<Void, Never>?
+
+        init(message: String, since: Date) { (self.message, self.since) = (message, since) }
     }
 
     /// What the computer says when it is asked to give a message back.
@@ -117,6 +129,8 @@ public final class ConversationModel: Identifiable {
     private var taken: [Taken] = [] {
         didSet { if taken != oldValue { keep() } }
     }
+    /// The first one is on its way, and the others wait until it is known what became of it, or that nobody knows.
+    @ObservationIgnored private var line: [Place] = []
     /// The requests to give a message back that are under way.
     @ObservationIgnored private var asks: [String: Task<Answer, Never>] = [:]
     /// Where the newest row began that ever came. What is before it does not come with the news any more.
@@ -201,12 +215,15 @@ public final class ConversationModel: Identifiable {
                 if draft.isEmpty { draft = kept }
                 // What was on its way when the app ended may have arrived or not. Of the others the computer has said it.
                 outbox = (sent?.outbox ?? []).map { message in
-                    switch message.state {
-                    case .sent, .queued, .withdrawn: message
+                    let state: Outgoing.State = switch message.state {
+                    case .sent, .queued, .withdrawn: message.state
                     // It is not there.
-                    case .failed where sent?.isExact == true: message
-                    case .sending, .failed, .unsure: Outgoing(prompt: message.prompt, state: .unsure(Self.unsure), after: message.after)
+                    case .failed where sent?.isExact == true: message.state
+                    // It can be old by now, so it goes out only when the person says so.
+                    case .waiting(isUnsure: false): .failed("\(notThere) The app ended before it was sent.")
+                    case .waiting, .sending, .failed, .unsure: .unsure(Self.unsure)
                     }
+                    return Outgoing(prompt: message.prompt, state: state, after: message.after)
                 } + outbox
                 taken = (sent?.taken ?? []) + taken
                 isDraftLoaded = true
@@ -306,6 +323,9 @@ public final class ConversationModel: Identifiable {
     }
 
     private static let unsure = "Not sure whether it arrived."
+    private var notThere: String { "This message is not on \(machine.name)." }
+    /// A message that could not go out for so long may not be what the person wants any more. iOS can stop the app for hours meanwhile.
+    private static let longestWait = 300.0
     private static let started = "This message has started already, so it cannot be taken back."
     /// A message cannot go out before it is known whether it has to be signed.
     public var canSend: Bool {
@@ -427,22 +447,28 @@ public final class ConversationModel: Identifiable {
         guard !text.isEmpty, canSend else { return }
         problem = nil
         let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
-        let one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
+        var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
+        // Before anything is waited for, or a later one could be faster.
+        let place = queueUp(one.id)
+        defer { leave(place) }
+        if line.first !== place { one.state = .waiting(isUnsure: same?.mayRun == true) }
         outbox.append(one)
         taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
         draft = ""
         // What was taken back must not run beside what is said instead of it.
         for other in taken { await settle(other) }
-        guard let same, same.mayRun else { return await deliver(one, wasUnsure: false) }
+        guard await isTurn(of: place) else { return }
+        guard let same, same.mayRun else { return await deliver(one, wasUnsure: false, from: place) }
         switch await askBack(one.id, after: one.after) {
         case .back:
             // The computer would not take it again, so this is a new one.
             let other = new(text)
+            place.message = other.id
             outbox = outbox.map { $0.id == one.id ? other : $0 }
-            await deliver(other, wasUnsure: false)
+            await deliver(other, wasUnsure: false, from: place)
         case .started(let seq): startedBefore(one.id, at: seq)
-        case .absent: await deliver(one, wasUnsure: false)
-        case .unknown: await deliver(one, wasUnsure: true)
+        case .absent: await deliver(one, wasUnsure: false, from: place)
+        case .unknown: await deliver(one, wasUnsure: true, from: place)
         }
     }
 
@@ -455,11 +481,38 @@ public final class ConversationModel: Identifiable {
         switch one.state {
         case .failed: wasUnsure = false
         case .unsure: wasUnsure = true
-        case .sending, .sent, .queued, .withdrawn: return
+        case .waiting, .sending, .sent, .queued, .withdrawn: return
         }
         problem = nil
-        set(.sending, of: id)
-        await deliver(one, wasUnsure: wasUnsure)
+        let place = queueUp(id)
+        defer { leave(place) }
+        set(line.first === place ? .sending : .waiting(isUnsure: wasUnsure), of: id)
+        guard await isTurn(of: place) else { return }
+        await deliver(one, wasUnsure: wasUnsure, from: place)
+    }
+
+    private func queueUp(_ id: String) -> Place {
+        let place = Place(message: id, since: machine.now)
+        line.append(place)
+        return place
+    }
+
+    /// Waits for it. False when the message was taken back meanwhile, or is in the conversation by an earlier try.
+    private func isTurn(of place: Place) async -> Bool {
+        if line.first !== place, line.contains(where: { $0 === place }) { await withCheckedContinuation { place.turn = $0 } }
+        return line.first === place && outbox.contains { $0.id == place.message }
+    }
+
+    /// The next one is on its way from here on, so it cannot be taken back as one that waits.
+    private func leave(_ place: Place) {
+        guard let index = line.firstIndex(where: { $0 === place }) else { return }
+        line.remove(at: index)
+        place.turn?.resume()
+        place.turn = nil
+        guard index == 0, let next = line.first else { return }
+        set(.sending, of: next.message)
+        next.turn?.resume()
+        next.turn = nil
     }
 
     /// Said until the computer can be asked, or until the message is in the conversation.
@@ -473,11 +526,18 @@ public final class ConversationModel: Identifiable {
 
     /// Takes a message back. Its text is in the field again, unless something else is there.
     public func takeBack(_ id: String) async {
-        guard let one = outbox.first(where: { $0.id == id }), withdrawing.insert(id).inserted else { return }
+        guard var one = outbox.first(where: { $0.id == id }), withdrawing.insert(id).inserted else { return }
         defer { withdrawing.remove(id) }
         problem = nil
+        if case .waiting(let isUnsure) = one.state {
+            line.first { $0.message == id }.map(leave)
+            // It is nowhere but here, so there is nobody to ask.
+            guard isUnsure else { return giveBack(one, mayRun: false) }
+            one.state = .unsure(Self.unsure)
+            set(one.state, of: id)
+        }
         switch one.state {
-        case .sending, .sent: return
+        case .waiting, .sending, .sent: return
         case .withdrawn: restore(one)
         case .failed: if draft.isEmpty { giveBack(one, mayRun: false) }
         case .queued, .unsure:
@@ -634,7 +694,7 @@ public final class ConversationModel: Identifiable {
     private func giveBack(_ one: Outgoing, mayRun: Bool) {
         guard outbox.contains(where: { $0.id == one.id }) else { return }
         guard draft.isEmpty else {
-            set(mayRun ? .unsure(Self.unsure) : .failed("This message is not on \(machine.name)."), of: one.id)
+            set(mayRun ? .unsure(Self.unsure) : .failed(notThere), of: one.id)
             return
         }
         taken.append(Taken(prompt: one.prompt, after: one.after, mayRun: mayRun))
@@ -650,14 +710,21 @@ public final class ConversationModel: Identifiable {
     }
 
     /// `wasUnsure`: an earlier try can have arrived, whatever becomes of this one.
-    private func deliver(_ one: Outgoing, wasUnsure: Bool) async {
+    private func deliver(_ one: Outgoing, wasUnsure: Bool, from place: Place) async {
         let isSigned = isSigned
         /// It can need a number first, or a door. What fails while that is asked for says nothing of the message, which is still here then.
         var isSent = false
         // The app can end at any moment. Whoever starts it then must not find this text in the field, as if it had never gone out.
         await writing?.value
+        let isTooOld = machine.now.timeIntervalSince(place.since) > Self.longestWait
+        guard !isEnded, !isTooOld else {
+            let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : notThere
+            return set(wasUnsure ? .unsure(Self.unsure) : .failed(why), of: one.id)
+        }
         do {
             let receipt = try await machine.client.send(one.prompt, to: session, isSigned: isSigned, onSending: { isSent = $0 })
+            // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
+            leave(place)
             // It can be in the log already.
             guard receipt.id == one.id else { set(.unsure(Self.unsure), of: one.id); return }
             switch receipt.state {

@@ -13,6 +13,7 @@ private actor HangingLine: Transport {
     private var waiting: [CheckedContinuation<Bool, Never>] = []
     /// How often a message went out of the phone.
     private(set) var count = 0
+    private var lost: [URLRequest] = []
 
     init(_ host: FakeMachine) { self.host = host }
 
@@ -25,12 +26,26 @@ private actor HangingLine: Transport {
         waiting = []
         all.forEach { $0.resume(returning: arrives) }
     }
+    /// What the phone takes for lost comes to the computer all the same.
+    func bringTheLost() async throws {
+        for request in lost { _ = try await host.send(request) }
+        lost = []
+    }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard request.httpMethod == "POST", request.url?.path().hasSuffix("/prompt") == true else { return try await host.send(request) }
         count += 1
         if hangs {
-            guard await withCheckedContinuation({ waiting.append($0) }) else { throw URLError(.networkConnectionLost) }
+            // Not for ever, or a test that fails before it lets go would never end.
+            let limit = Task {
+                try await Task.sleep(for: .seconds(20))
+                letGo(arrives: false)
+            }
+            defer { limit.cancel() }
+            guard await withCheckedContinuation({ waiting.append($0) }) else {
+                lost.append(request)
+                throw URLError(.networkConnectionLost)
+            }
         }
         return try await host.send(request)
     }
@@ -66,7 +81,7 @@ extension MachineStore {
             await host.log(of: session).filter { $0.kind == .prompt }.compactMap { $0.payload["prompt"]?.array?.first?["text"]?.string }
         }
         func ids() async -> [String] { await host.log(of: session).compactMap { $0.payload["_meta"]?["monad.sh/promptId"]?.string } }
-        var states: [ConversationModel.Outgoing.State] { get async { await talk.outbox.map(\.state) } }
+        @MainActor var states: [ConversationModel.Outgoing.State] { talk.outbox.map(\.state) }
         func end() async {
             await talk.close()
             await app.end()
@@ -74,9 +89,12 @@ extension MachineStore {
     }
 
     /// An open conversation on a phone. `kept`: what its store has at the start.
-    private func screen(_ host: FakeMachine, _ line: HangingLine, _ session: String, kept: (draft: String, outbox: String)? = nil) async throws -> Screen {
+    private func screen(
+        _ host: FakeMachine, _ line: HangingLine, _ session: String, kept: (draft: String, outbox: String)? = nil, now: (@Sendable () -> Date)? = nil
+    ) async throws -> Screen {
         var services = environment([host])
         services.transport = { line }
+        if let now { services.now = now }
         let app = AppModel(services)
         let key = SoftwareKey()
         try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
@@ -89,9 +107,9 @@ extension MachineStore {
     }
 
     /// Whatever is sent is answered at once, but for "wait", which has a question.
-    private func open(mode: SessionSummary.Mode = .interactive) async throws -> Screen {
+    private func open(mode: SessionSummary.Mode = .interactive, now: (@Sendable () -> Date)? = nil) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { $0 == "wait" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok")] }
-        return try await screen(host, HangingLine(host), host.tell("a", mode: mode))
+        return try await screen(host, HangingLine(host), host.tell("a", mode: mode), now: now)
     }
 
     /// The app ends at this moment and is started again: the next one knows only what was written.
@@ -133,7 +151,7 @@ extension MachineStore {
         try await eventually("on its way") { await screen.line.isHanging }
         let next = try await endAndStart(screen)
         #expect(next.talk.draft.isEmpty)
-        #expect(await next.states == [.unsure("Not sure whether it arrived.")])
+        #expect(next.states == [.unsure("Not sure whether it arrived.")])
         await screen.line.letGo()
         await sending.value
         await next.end()
@@ -184,17 +202,17 @@ extension MachineStore {
         screen.talk.draft = "run it"
         await screen.talk.send()
         let refused = ConversationModel.Outgoing.State.failed("The computer says queue_full.")
-        #expect(await screen.states == [refused])
+        #expect(screen.states == [refused])
         let store = screen.app.machines[0].store
         try await eventually("it is kept") { try await store.kept(for: screen.session).outbox.contains("queue_full") }
         let next = try await endAndStart(screen)
-        #expect(await next.states == [refused])
+        #expect(next.states == [refused])
         // Sent again it is in doubt from the moment in which it goes out.
         await next.line.hang()
         let sending = Task { await next.talk.sendAgain(next.talk.outbox[0].id) }
         try await eventually("on its way") { await next.line.isHanging }
         let last = try await endAndStart(next)
-        #expect(await last.states == [.unsure("Not sure whether it arrived.")])
+        #expect(last.states == [.unsure("Not sure whether it arrived.")])
         await last.line.letGo()
         await sending.value
         await last.end()
@@ -205,7 +223,277 @@ extension MachineStore {
         let host = FakeMachine(name: "Studio")
         let row = #"{"prompt":{"id":"m1","text":"run it"},"state":{"failed":{"_0":"Not found"}},"after":1}"#
         let screen = try await screen(host, HangingLine(host), host.tell("a"), kept: ("", list.replacing("%", with: row)))
-        #expect(await screen.states == [.unsure("Not sure whether it arrived.")])
+        #expect(screen.states == [.unsure("Not sure whether it arrived.")])
+        await screen.end()
+    }
+
+    // MARK: One after the other
+
+    private static let notThere = "This message is not on Studio."
+    private static let inDoubt = ConversationModel.Outgoing.State.unsure("Not sure whether it arrived.")
+
+    /// Sends it as the button does, and waits only until it left the field.
+    private func tap(_ text: String, in screen: Screen) async throws -> Task<Void, Never> {
+        screen.talk.draft = text
+        let sending = Task { await screen.talk.send() }
+        try await eventually("it left the field") { screen.talk.draft.isEmpty }
+        return sending
+    }
+
+    /// Sends the first one, which hangs, and the others after it.
+    private func send(_ first: String, thatHangsBefore others: String..., in screen: Screen) async throws -> [Task<Void, Never>] {
+        await screen.line.hang()
+        var all = [try await tap(first, in: screen)]
+        try await eventually("it hangs") { await screen.line.isHanging }
+        for text in others { all.append(try await tap(text, in: screen)) }
+        return all
+    }
+
+    private func sent(_ text: String, in screen: Screen) throws -> ConversationModel.Outgoing {
+        try #require(screen.talk.outbox.last { $0.prompt.text == text })
+    }
+
+    /// Nothing went out since, also not after a while.
+    private func staysAt(_ count: Int, _ screen: Screen) async throws {
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await screen.line.count == count)
+    }
+
+    /// "Delete the folder", and then "no, do not".
+    @Test(arguments: [SessionSummary.Mode.interactive, .fix]) func theNextOneWaitsForTheOneBefore(mode: SessionSummary.Mode) async throws {
+        let screen = try await open(mode: mode)
+        let sending = try await send("one", thatHangsBefore: "two", "three", in: screen)
+        #expect(screen.states == [.sending, .waiting(isUnsure: false), .waiting(isUnsure: false)])
+        try await staysAt(1, screen)
+        await screen.line.letGo()
+        for one in sending { await one.value }
+        #expect(await screen.prompts() == ["one", "two", "three"])
+        await screen.end()
+    }
+
+    /// Each of them is told to go to the door that is open now, and goes out a second time.
+    @Test func aNewDoorChangesNoOrder() async throws {
+        let screen = try await open()
+        for round in 0..<10 {
+            await screen.host.openDoor()
+            let sending = [try await tap("a\(round)", in: screen), try await tap("b\(round)", in: screen)]
+            for one in sending { await one.value }
+        }
+        #expect(await screen.prompts() == (0..<10).flatMap { ["a\($0)", "b\($0)"] })
+        await screen.end()
+    }
+
+    /// "Again" is a way of sending too, so it goes out behind what was sent before it.
+    @Test(arguments: [false, true]) func theSameOnceMoreHasItsPlaceInTheLine(isUnsure: Bool) async throws {
+        let screen = try await open()
+        if isUnsure {
+            let sending = try await send("one", in: screen)
+            await screen.line.letGo(arrives: false)
+            await sending[0].value
+        } else {
+            await screen.host.refuse("POST /sessions/*/prompt", 409, "queue_full")
+            try await tap("one", in: screen).value
+        }
+        let one = try sent("one", in: screen)
+        let sending = try await send("two", in: screen)
+        let again = Task { await screen.talk.sendAgain(one.id) }
+        try await eventually("it waits") { screen.states == [.waiting(isUnsure: isUnsure), .sending] }
+        // A second tap changes nothing.
+        await screen.talk.sendAgain(one.id)
+        try await staysAt(2, screen)
+        await screen.line.letGo()
+        await sending[0].value
+        await again.value
+        #expect(await screen.prompts() == ["two", "one"])
+        #expect(await screen.ids().last == one.id)
+        await screen.end()
+    }
+
+    /// Nobody knows for how long the first one stays in doubt.
+    @Test func aMessageInDoubtHoldsNoOther() async throws {
+        let screen = try await open()
+        let sending = try await send("one", thatHangsBefore: "two", in: screen)
+        await screen.line.letGo(arrives: false)
+        for one in sending { await one.value }
+        guard case .unsure = try sent("one", in: screen).state else { Issue.record("\(screen.states)"); return }
+        #expect(await screen.prompts() == ["two"])
+        await screen.end()
+    }
+
+    /// With its receipt it has its place on the computer. What the phone asks after that is for the row alone.
+    @Test func whatIsAskedAfterTheReceiptHoldsNoOther() async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        await screen.host.hold("/queue")
+        let first = try await tap("one", in: screen)
+        try await eventually("the queue is asked for") { await screen.host.isHolding }
+        let second = try await tap("two", in: screen)
+        try await eventually("it goes out") { await screen.line.count == 3 }
+        await screen.host.letGo()
+        await first.value
+        await second.value
+        #expect(screen.talk.outbox.suffix(2).map(\.state) == [.queued, .queued])
+        await screen.end()
+    }
+
+    /// It is nowhere but here, so nobody has to be asked, and it is the same message when it is sent after all.
+    @Test func aMessageThatWaitsIsTakenBackAtOnce() async throws {
+        let screen = try await open()
+        let sending = try await send("one", thatHangsBefore: "two", "three", in: screen)
+        let two = try sent("two", in: screen)
+        await screen.talk.takeBack(two.id)
+        #expect(screen.talk.draft == "two" && screen.states == [.sending, .waiting(isUnsure: false)])
+        #expect(screen.talk.takenNotice == nil && screen.talk.problem == nil)
+        await sending[1].value
+        #expect(await screen.host.requests.allSatisfy { !$0.hasPrefix("DELETE ") })
+        // Now it goes behind the third one.
+        let again = try await tap("two", in: screen)
+        await screen.line.letGo()
+        for one in [sending[0], sending[2], again] { await one.value }
+        #expect(await screen.prompts() == ["one", "three", "two"])
+        #expect(await screen.ids().last == two.id)
+        await screen.end()
+    }
+
+    /// The field has something else in it, which stays. The message stays too, and does not go out.
+    @Test func aMessageThatWaitsIsTakenBackAlsoWhileSomethingIsWritten() async throws {
+        let screen = try await open()
+        let sending = try await send("one", thatHangsBefore: "two", in: screen)
+        screen.talk.draft = "half a tho"
+        let two = try sent("two", in: screen)
+        await screen.talk.takeBack(two.id)
+        #expect(screen.talk.draft == "half a tho" && screen.states == [.sending, .failed(Self.notThere)])
+        await screen.line.letGo()
+        for one in sending { await one.value }
+        try await staysAt(1, screen)
+        screen.talk.draft = ""
+        await screen.talk.takeBack(two.id)
+        #expect(screen.talk.draft == "two" && screen.talk.outbox.allSatisfy { $0.id != two.id })
+        #expect(await screen.prompts() == ["one"])
+        await screen.end()
+    }
+
+    /// Only the second try waits here. The first one can be there, so the computer is asked for it as ever.
+    @Test func aRepeatThatWaitsIsTakenBackOnTheComputerToo() async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        let sending = try await send("one", in: screen)
+        await screen.line.letGo(arrives: false)
+        await sending[0].value
+        try await screen.line.bringTheLost()
+        let one = try sent("one", in: screen)
+        let others = try await send("two", in: screen)
+        let again = Task { await screen.talk.sendAgain(one.id) }
+        try await eventually("it waits") { screen.talk.outbox.contains { $0.id == one.id && $0.state == .waiting(isUnsure: true) } }
+        await screen.talk.takeBack(one.id)
+        await again.value
+        #expect(await screen.host.requests.contains("DELETE /sessions/\(screen.session)/queue/\(one.id)"))
+        #expect(screen.talk.draft == "one" && screen.talk.takenNotice == nil)
+        await screen.line.letGo()
+        await others[0].value
+        try await staysAt(3, screen)
+        await screen.end()
+    }
+
+    /// It waits for its second try, and the first one comes in after all.
+    @Test func aRepeatThatArrivedMeanwhileDoesNotGoOut() async throws {
+        let screen = try await open()
+        let sending = try await send("one", in: screen)
+        await screen.line.letGo(arrives: false)
+        await sending[0].value
+        let one = try sent("one", in: screen)
+        let others = try await send("two", thatHangsBefore: "three", in: screen)
+        let again = Task { await screen.talk.sendAgain(one.id) }
+        try await eventually("it waits") { screen.states == [.waiting(isUnsure: true), .sending, .waiting(isUnsure: false)] }
+        try await screen.line.bringTheLost()
+        try await eventually("in the conversation") { screen.states == [.sending, .waiting(isUnsure: false)] }
+        await screen.line.letGo()
+        for one in others { await one.value }
+        await again.value
+        #expect(await screen.prompts() == ["one", "two", "three"])
+        try await staysAt(3, screen)
+        await screen.end()
+    }
+
+    /// What was taken back is asked for before something else goes out. Whoever sends once more meanwhile is not faster.
+    @Test func whatWaitsForSomethingTakenBackKeepsItsPlace() async throws {
+        let screen = try await open()
+        let sending = try await send("old", in: screen)
+        await screen.line.letGo(arrives: false)
+        await sending[0].value
+        let old = try sent("old", in: screen)
+        await screen.host.set(isReachable: false)
+        await screen.talk.takeBack(old.id)
+        #expect(screen.talk.takenNotice != nil)
+        screen.talk.draft = ""
+        await screen.host.hold("/queue/\(old.id)")
+        await screen.host.set(isReachable: true)
+        try await eventually("it is asked for") { await screen.host.isHolding }
+        let others = [try await tap("one", in: screen), try await tap("two", in: screen)]
+        #expect(screen.states == [.sending, .waiting(isUnsure: false)])
+        try await staysAt(1, screen)
+        await screen.host.letGo()
+        for one in others { await one.value }
+        #expect(await screen.prompts() == ["one", "two"])
+        await screen.end()
+    }
+
+    /// It never went out, so it is not in doubt. It does not go out by itself either: nobody knows how old it is by then.
+    @Test func whatWaitedWhenTheAppEndedIsStillToBeSent() async throws {
+        let screen = try await open()
+        let lost = try await send("zero", in: screen)
+        await screen.line.letGo(arrives: false)
+        await lost[0].value
+        let sending = try await send("one", thatHangsBefore: "two", in: screen)
+        let zero = try sent("zero", in: screen).id
+        let again = Task { await screen.talk.sendAgain(zero) }
+        try await eventually("all wait") { screen.states == [.waiting(isUnsure: true), .sending, .waiting(isUnsure: false)] }
+        let store = screen.app.machines[0].store
+        try await eventually("all is kept") { try await store.kept(for: screen.session).outbox.components(separatedBy: "waiting").count == 3 }
+        let next = try await endAndStart(screen)
+        #expect(next.states == [Self.inDoubt, Self.inDoubt, .failed("\(Self.notThere) The app ended before it was sent.")])
+        let count = await next.line.count
+        try await staysAt(count, next)
+        await next.line.letGo(arrives: false)
+        for one in sending + [again] { await one.value }
+        #expect(await next.prompts() == [])
+        let two = try sent("two", in: next)
+        await next.talk.sendAgain(two.id)
+        #expect(await next.prompts() == ["two"])
+        #expect(await next.ids() == [two.id])
+        await next.end()
+    }
+
+    /// iOS can stop the app while a message waits, for hours. What the person wanted then is not what they want now.
+    @Test(arguments: [299, 301]) func whatWaitedForTooLongDoesNotGoOut(seconds: Double) async throws {
+        let ahead = Mutex(0.0)
+        let screen = try await open { Date.now + ahead.withLock(\.self) }
+        let sending = try await send("one", thatHangsBefore: "two", in: screen)
+        ahead.withLock { $0 = seconds }
+        await screen.line.letGo()
+        for one in sending { await one.value }
+        #expect(await screen.prompts() == (seconds < 300 ? ["one", "two"] : ["one"]))
+        if seconds > 300 { #expect(try sent("two", in: screen).state == .failed("\(Self.notThere) It waited here for more than 5 minutes.")) }
+        await screen.end()
+    }
+
+    /// Of an earlier try nobody knows more than before, only because this one did not go out.
+    @Test func aRepeatThatWaitedForTooLongStaysInDoubt() async throws {
+        let ahead = Mutex(0.0)
+        let screen = try await open { Date.now + ahead.withLock(\.self) }
+        let lost = try await send("zero", in: screen)
+        await screen.line.letGo(arrives: false)
+        await lost[0].value
+        let sending = try await send("one", in: screen)
+        let zero = try sent("zero", in: screen)
+        let again = Task { await screen.talk.sendAgain(zero.id) }
+        try await eventually("it waits") { screen.states == [.waiting(isUnsure: true), .sending] }
+        ahead.withLock { $0 = 301 }
+        await screen.line.letGo()
+        await sending[0].value
+        await again.value
+        #expect(try sent("zero", in: screen).state == Self.inDoubt)
+        #expect(await screen.prompts() == ["one"])
         await screen.end()
     }
 }
