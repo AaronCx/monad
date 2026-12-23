@@ -302,6 +302,10 @@ public final class ConversationModel: Identifiable {
         return isKnown && summary?.needsSignature == false ? .choice(refusal.what) : .choiceAndMessage(refusal.what)
     }
 
+    /// Above the composer: the sheet of the start said that the folder is a repository, and it was none any more. The first message was in by
+    /// then. Until the person writes the next one, because whoever does that knows. What stays true of it is `whySigned`.
+    public var folderNotice: String? { machine.openedUnasked.contains(session) ? FolderWords.noRepository : nil }
+
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
         guard one.state == .queued, let refused = waitsFor?.refusal, refused.promptId == one.id else { return nil }
@@ -607,6 +611,7 @@ public final class ConversationModel: Identifiable {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, canSend else { return }
         problem = nil
+        machine.openedUnasked.remove(session)
         let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
         var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
         // Before anything is waited for, or a later one could be faster.

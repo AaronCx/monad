@@ -114,34 +114,78 @@ import Testing
         await stage.app.end()
     }
 
-    /// The sheet said that it is a repository, and by then it was none. The first message is in, so the conversation says it, until the
-    /// person writes the next one.
-    @Test func aFolderThatWasNoRepositoryAnyMore() async throws {
-        let stage = try await Stage()
+    // MARK: A folder that was no repository any more
+
+    /// A sheet on which this repository is chosen, and it is none any more.
+    private func sheetWithoutItsRepository(_ stage: FolderStage) async throws -> NewSessionModel {
         await stage.app.becomeActive()
         try await eventually("online") { stage.machine.reach == .online }
         let new = await stage.sheet()
         new.choose(Self.loglens)
         #expect(new.placeFacts == [FolderWords.asksFirst])
-        let first = try #require(await new.start())
-        #expect(stage.machine.conversation(first.summary.id).folderNotice == nil)
         await stage.host.set(areas: [(Stage.developer, [.init("github", [.init("loglens")]), .init("notes")])])
-        new.text = "And the tests"
-        let item = try #require(await new.start())
-        let talk = stage.machine.conversation(item.summary.id)
-        #expect(item.summary.needsSignature && talk.folderNotice == "This folder is no repository, so the agent can read everything in it without asking.")
+        return new
+    }
+
+    /// The computer cannot refuse that: the request does not say what stood on the sheet. The first message is in, so the conversation says it,
+    /// until this person writes the next one. That one is signed, and the finger is asked with the same thing.
+    @Test func theConversationSaysWhatTheSheetDidNot() async throws {
+        let stage = try await Stage()
+        let new = try await sheetWithoutItsRepository(stage)
+        let session = try #require(await new.start()).summary.id
+        #expect(stage.read.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Studio"])
+        let talk = stage.machine.conversation(session)
+        let notice = "This folder is no repository, so the agent can read everything in it without asking."
+        #expect(talk.folderNotice == notice && talk.isSigned && talk.whySigned != nil)
         await talk.open()
-        try await eventually("the first answer") { !talk.isWorking && talk.items.count == 2 }
-        #expect(talk.folderNotice != nil)
-        _ = try await stage.machine.client.send(NewPrompt(text: "more"), to: item.summary.id, reason: "Send")
-        try await eventually("the second answer") { talk.items.count == 4 }
-        #expect(talk.folderNotice == nil)
-        // Whoever read that it is none does not need to hear it again.
-        await new.load()
-        new.choose(.folder(PickedFolder(ref: Stage.ref("notes"), repository: false)))
-        let known = try #require(await new.start())
-        #expect(known.summary.needsSignature && stage.machine.conversation(known.summary.id).folderNotice == nil)
+        try await eventually("the first answer") { talk.link == .live && !talk.isWorking && talk.items.count == 2 }
+        // Another phone writes there. That tells this person nothing.
+        let key = SoftwareKey()
+        let tablet = try #require(MachineClient(await stage.host.device(named: "Tablet", key: key), key: key, transport: stage.host))
+        _ = try await tablet.send(NewPrompt(text: "more"), to: session, reason: "Send")
+        try await eventually("its answer") { talk.items.count == 4 }
+        #expect(talk.folderNotice == notice)
+        // Whoever goes away and comes back has written nothing.
         await talk.close()
+        await talk.open()
+        try await eventually("live again") { talk.link == .live && talk.canSend }
+        #expect(talk.folderNotice == notice)
+
+        talk.draft = "And the tests"
+        await talk.send()
+        #expect(talk.folderNotice == nil)
+        #expect(stage.read.reasons.dropFirst() == ["Send to a session that can read everything in \u{201C}loglens\u{201D} on Studio"])
+        // It is said once, however much comes after it.
+        try await eventually("the last answer") { !talk.isWorking && talk.items.count == 6 }
+        #expect(talk.folderNotice == nil && talk.whySigned != nil)
+        await talk.close()
+        await stage.app.end()
+    }
+
+    /// The first try got through and its answer did not. The second one gets the session of the first.
+    @Test func aStartWithoutAnAnswerSaysItToo() async throws {
+        let stage = try await Stage()
+        let new = try await sheetWithoutItsRepository(stage)
+        await stage.line.after("POST sessions", times: 2) { throw URLError(.networkConnectionLost) }
+        #expect(await new.start() == nil)
+        await stage.line.forget()
+        let item = try #require(await new.start())
+        #expect(stage.machine.conversation(item.summary.id).folderNotice != nil)
+        #expect(try await stage.machine.client.sessions().sessions.count == 1)
+        await stage.app.end()
+    }
+
+    /// The sheet said how it is.
+    @Test(arguments: [loglens, .folder(PickedFolder(ref: FolderStage.ref("notes"), repository: false)), .project(FolderStage.monad), .chat])
+    func whereTheSheetWasRightNothingIsAdded(place: Place) async throws {
+        let stage = try await Stage()
+        let new = await stage.sheet()
+        new.choose(place)
+        // In fix mode each message is signed too, and that stood there as well.
+        if place.project != nil { new.isFix = true }
+        let item = try #require(await new.start())
+        #expect(item.summary.needsSignature == (place.project != nil || place.picked?.repository == false))
+        #expect(stage.machine.conversation(item.summary.id).folderNotice == nil)
         await stage.app.end()
     }
 }

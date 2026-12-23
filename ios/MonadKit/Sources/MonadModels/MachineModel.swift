@@ -89,7 +89,8 @@ public final class MachineModel: Identifiable {
     public private(set) var info: MachineInfo?
     @ObservationIgnored private var infoOrder = AnswerOrder()
     public private(set) var hasMore = false
-    /// Sessions that began in a folder that was no repository any more, though the person had read that it was one. Only while the app runs.
+    /// Sessions that began in a folder that was no repository any more, though the person had read that it was one, and in which they wrote
+    /// nothing since. Only while the app runs.
     var openedUnasked: Set<String> = []
 
     private let pairedClient: MachineClient
