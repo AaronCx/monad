@@ -134,7 +134,7 @@ public struct OptionRefused: Codable, Hashable, Sendable {
     /// Why, and what to do, in the computer's words. Nil in what an earlier version of the app kept.
     public var message: String?
 
-    init(refused: Option, promptId: String, waits: Waits? = nil, message: String? = nil) {
+    public init(refused: Option, promptId: String, waits: Waits? = nil, message: String? = nil) {
         (self.refused, self.promptId, self.waits, self.message) = (refused, promptId, waits, message)
     }
 

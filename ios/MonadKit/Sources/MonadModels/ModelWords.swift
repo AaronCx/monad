@@ -116,28 +116,38 @@ public enum ModelWords {
     public static let didNotArrive = "The agent did not get this."
     static let tooLong = "The agent did not get this. The chat is too long for its model."
 
+    /// The computer says of a message that waits why it does.
+    static let messageHeld = "A message waits. The computer said:"
+    /// On the computer's own loop, where the model is not always what was wrong.
+    static let refusedAsSaid = "The agent did not get a message. The computer said:"
+
     /// For the conversation, where it stays. What it waits for now is said where one writes.
     static func refused(_ option: OptionRefused.Option) -> String { "The agent did not get a message: \(notAccepted(option))" }
 
     /// At the message, while it waits.
-    static func queued(_ option: OptionRefused.Option, canStartOthers: Bool) -> String {
-        "Queued. \(sentence(notAccepted(option)))" + (canStartOthers ? " Taking it back can start the others." : "")
+    static func queued(_ option: OptionRefused.Option, canStartOthers: Bool, isMonad: Bool = false) -> String {
+        "Queued. \(isMonad ? "Its model did not get it." : sentence(notAccepted(option)))" + (canStartOthers ? " Taking it back can start the others." : "")
     }
 
     /// Where one writes. "Can" and "if": a stop or a restart of the computer lets only a message send what waits, and one that was sent
-    /// before the switch to fix mode is not signed.
-    static func notice(_ waits: ConversationModel.WaitsFor, _ count: Int) -> String {
+    /// before the switch to fix mode is not signed. `isMonad`: the model can be the right one, and only its provider was not set up, or nobody had
+    /// agreed to it. `isSigned`: messages are signed there, or it is not known.
+    static func notice(_ waits: ConversationModel.WaitsFor, _ count: Int, isMonad: Bool = false, isSigned: Bool = true) -> String {
         let option = waits.refusal.refused
         let other = switch option {
         case .model: "another one"
         case .effort: "another one or a model"
         default: "another model or effort"
         }
-        let what = "\(count == 1 ? "1 message waits" : "\(count) messages wait") here. \(sentence(notAccepted(option, count))) Choose \(other), then"
+        let why = isMonad
+            ? "\(count == 1 ? "Its model did not get it." : "The model did not get the first one.") Choose a model, the same one or another, then"
+            : "\(sentence(notAccepted(option, count))) Choose \(other), then"
+        let what = "\(count == 1 ? "1 message waits" : "\(count) messages wait") here. \(why)"
         return switch waits {
         case .choice: "\(what) \(count == 1 ? "it" : "they") can go out."
-        case .choiceAndMessage:
+        case .choiceAndMessage where isSigned:
             "\(what) send a message. If \(count == 1 ? "this one was" : "they were") signed, that can start \(count == 1 ? "it" : "them") first."
+        case .choiceAndMessage: "\(what) send a message. That can start \(count == 1 ? "it" : "them") first."
         }
     }
 

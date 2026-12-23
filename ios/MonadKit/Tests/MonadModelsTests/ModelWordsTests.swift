@@ -28,6 +28,14 @@ import Testing
     private static let notices = ["model", "effort", "speed"].flatMap { option in
         [false, true].flatMap { message in [1, 3].map { ModelWords.notice(waits(option, message: message), $0) } }
     }
+    /// On the computer's own loop, where messages are not signed, and for what is no choice.
+    private static let onHold = [false, true].flatMap { message in
+        [1, 3].flatMap { count in [true, false].map { ModelWords.notice(waits("model", message: message), count, isMonad: true, isSigned: $0) } }
+    } + [1, 3].flatMap { count in
+        [HeldFor.asking, .switching, nil].map {
+            HeldQueue(count: count, first: "p", heldFor: $0, saysWhy: true, refused: nil, needsSignature: false, isWritable: true, isMonad: false).notice
+        }
+    }
     private static let captions = ["model", "effort", "speed"].flatMap { option in
         [false, true].map { ModelWords.queued(.init(rawValue: option), canStartOthers: $0) }
     }
@@ -52,11 +60,11 @@ import Testing
     ]
     /// What is no sentence.
     private static let parts = titles + [
-        ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid, ModelWords.spokenModel("claude-x", effort: nil, isPaid: true),
+        ModelWords.messageHeld, ModelWords.refusedAsSaid, ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid, ModelWords.spokenModel("claude-x", effort: nil, isPaid: true),
         ModelWords.chosen("claude-x", under: "Anthropic, paid by use"), agreed(by: "Duo", deviceId: "duo"),
         ModelWords.spoken(ModelItem(ModelChoice(id: "claude-x", name: "claude-x"), on: "native:anthropic/claude-x"), under: "Anthropic, paid by use", isMarked: true),
     ]
-    private static let all = changes + refusals + notices + captions + [ModelWords.didNotArrive, ModelWords.tooLong] + atAStart + inASession + whereAProviderIsChosen
+    private static let all = changes + refusals + notices + Array(Set(onHold)) + captions + [ModelWords.didNotArrive, ModelWords.tooLong] + atAStart + inASession + whereAProviderIsChosen
         + [switched("native:pc/qwen", by: "Duo", deviceId: "duo")]
 
     /// On a computer that says who gets a chat.

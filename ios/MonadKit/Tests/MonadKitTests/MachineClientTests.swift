@@ -96,6 +96,18 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(request.value(forHTTPHeaderField: "Monad-Signature") == nil)
     }
 
+    /// Whoever takes one back needs all of it. The others are not said, and of a queue that cannot be read none is.
+    @Test func oneWaitingMessageCanBeReadWhole() async throws {
+        let long = String(repeating: "a", count: 300) + "\u{202E}!"
+        let rows = #"{"id":"one","text":"\#(long)","queuedAt":"","deviceId":null},{"id":"two","text":"b","queuedAt":"","deviceId":null}"#
+        let counter = Counter((200, queueResponse(rows)), (200, queueResponse(rows)), (200, queueResponse(rows, session: "other")), (409, #"{"error":{"code":"x y"}}"#))
+        let client = try client(counter)
+        #expect(try await client.text(ofWaiting: "one", in: Self.queueSession) == long)
+        #expect(try await client.text(ofWaiting: "three", in: Self.queueSession) == nil)
+        for _ in 0..<2 { await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) { try await client.text(ofWaiting: "one", in: Self.queueSession) } }
+        #expect(counter.requests.allSatisfy { $0.httpMethod == "GET" && $0.url?.query() == nil })
+    }
+
     /// A message without an id that can be read waits like the others, so it counts.
     @Test func theNewsOfAQueueNameItsMessages() throws {
         func queue(_ prompts: String) throws -> MachineEvent {

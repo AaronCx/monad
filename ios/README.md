@@ -125,7 +125,9 @@ When the model or the effort of a message was not accepted, the agent did not ge
 waits on the computer again as the first one, and the queue is on hold. The conversation has a row
 that says so, and where you write it says what is needed: another choice, and where messages are
 signed a message after it. When the queue is still on hold after the choice, for example because the
-computer started again, a message is needed there too. A message from this phone is **Queued** again.
+computer started again, a message is needed there too. A computer with `details-v1` says itself what a
+queue on hold waits for. From an older one the phone goes by the refusal, and where it does not know what
+helps it says only that messages wait. A message from this phone is **Queued** again.
 It can be taken back, and the phone does not send it a second time by itself. If its text was in the
 field already, the phone asks the computer for it, with the limits below.
 

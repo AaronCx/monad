@@ -263,10 +263,19 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     /// The messages waiting to run in this session, in the machine's queue order.
     public func queue(in session: String, signatures: Bool) async throws(MachineFailure) -> WaitingQueue {
+        try await readQueue(of: session, signatures: signatures).queue
+    }
+
+    /// One waiting message, whole, for whoever takes it back: a queue has only the beginning of each. Nil when it does not wait there.
+    public func text(ofWaiting prompt: String, in session: String) async throws(MachineFailure) -> String? {
+        try await readQueue(of: session, signatures: false).wire["prompts"]?.array?.first { $0["id"]?.string == prompt }?["text"]?.string
+    }
+
+    private func readQueue(of session: String, signatures: Bool) async throws(MachineFailure) -> (queue: WaitingQueue, wire: JSONValue) {
         guard UUID(uuidString: session) != nil else { throw .unreadable("Invalid waiting queue session.") }
         do {
             let wire: JSONValue = try await get(["sessions", session, "queue"], ["signatures": signatures ? "true" : nil])
-            return try WaitingQueue.read(wire, session: session, signatures: signatures)
+            return (try WaitingQueue.read(wire, session: session, signatures: signatures), wire)
         } catch .refused(let status, let code, _) {
             // The code says who answered and why. The words can have a message in them, and so can what has not the form of a code.
             let isCode = !code.isEmpty && code.utf8.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) || $0 == UInt8(ascii: "_") }

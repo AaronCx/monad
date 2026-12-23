@@ -127,6 +127,7 @@ public struct TranscriptBuilder: Sendable {
                 if let newest { live[newest]?.becomes = event.becomes }
             } else {
                 begin(.failure(message: event.payload["message"]?.string ?? ""), event)
+                if let newest { live[newest]?.held = MessageHeld(payload: event.payload) }
                 keepBack(event)
             }
         case .optionsChanged:

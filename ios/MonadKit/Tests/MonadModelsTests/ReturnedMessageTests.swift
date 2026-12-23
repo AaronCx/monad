@@ -74,8 +74,12 @@ extension FakeMachine {
 
     /// Claude Code does not take Opus, which the session has. "first" waits for an answer, and everything else is over at once. `wasClosed`:
     /// somebody at the computer opened the session again, and the log keeps the close of before.
-    private func open(mode: SessionSummary.Mode = .interactive, refuses: Set<String> = ["opus"], wasClosed: Bool = false) async throws -> Screen {
+    /// `isOlder`: a computer that does not say what a held queue waits for.
+    private func open(
+        mode: SessionSummary.Mode = .interactive, refuses: Set<String> = ["opus"], wasClosed: Bool = false, isOlder: Bool = false
+    ) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
+        if isOlder { await host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1"]) }
         let session = await host.tell("a", mode: mode)
         if wasClosed { await host.add(.closed, .null, to: session) }
         await host.set(refusedModels: refuses)
@@ -1049,7 +1053,12 @@ extension FakeMachine {
     private static let choiceAndMessage =
         "1 message waits here. The model was not accepted. Choose another one, then send a message. If this one was signed, that can start it first."
 
-    /// A message with this id that was refused and waits, as the computer writes it. Nothing here makes it go on by itself.
+    /// After a restart a computer that says what a held queue waits for has one word for all of them, and it is a message.
+    private static func afterRestart(_ isOlder: Bool) -> String {
+        isOlder ? choice : "1 message waits here. The model was not accepted. Choose another one, then send a message. That can start it first."
+    }
+
+    /// A message with this id that was refused and waits, as the computer writes it. Nothing here makes it go on by itself, as after a restart.
     private func refuse(_ id: String, in screen: Screen, _ option: String = "model", waits: String? = "choice", isHeld: Bool = true) async {
         var error: [String: JSONValue] = ["message": "no", "refused": .string(option), "promptId": .string(id)]
         error["waits"] = waits.map(JSONValue.string)
@@ -1100,9 +1109,10 @@ extension FakeMachine {
     }
 
     /// The computer goes by how it is now, and so does the phone.
-    @Test func theModeOfNowCounts() async throws {
-        let screen = try await open(refuses: [])
+    @Test(arguments: [false, true]) func theModeOfNowCounts(isOlder: Bool) async throws {
+        let screen = try await open(refuses: [], isOlder: isOlder)
         await refuse("p", in: screen)
+        await screen.host.hold(queueOf: screen.session, for: .choice)
         try await says(screen, Self.choice)
         await screen.host.set(mode: .fix, of: screen.session)
         try await says(screen, Self.choiceAndMessage)
@@ -1113,6 +1123,7 @@ extension FakeMachine {
         try await says(screen, Self.choiceAndMessage)
         await screen.host.set(signsMessages: false, of: screen.session)
         await refuse("p", in: screen, waits: "message")
+        await screen.host.hold(queueOf: screen.session, for: .choice)
         try await screen.isShown(["refused: model", "(go)", "refused: model"])
         try await says(screen, Self.choice)
         await screen.app.end()
@@ -1129,10 +1140,10 @@ extension FakeMachine {
     }
 
     /// After a restart or a stop the choice alone sends nothing. The queue stays as it is and makes no news, so the phone asks.
-    @Test func whatIsStillOnHoldAfterTheChoiceNeedsAMessage() async throws {
-        let screen = try await open(refuses: [])
+    @Test(arguments: [false, true]) func whatIsStillOnHoldAfterTheChoiceNeedsAMessage(isOlder: Bool) async throws {
+        let screen = try await open(refuses: [], isOlder: isOlder)
         await refuse("p", in: screen)
-        try await says(screen, Self.choice)
+        try await says(screen, Self.afterRestart(isOlder))
         let gate = Gate()
         await screen.line.after("GET queue", times: .max) { await gate.wait() }
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
@@ -1156,8 +1167,8 @@ extension FakeMachine {
     }
 
     /// The news of the queue come after the rows, when the phone was away in between.
-    @Test func thatItIsStillOnHoldCanComeWithTheNews() async throws {
-        let screen = try await open(refuses: [])
+    @Test(arguments: [false, true]) func thatItIsStillOnHoldCanComeWithTheNews(isOlder: Bool) async throws {
+        let screen = try await open(refuses: [], isOlder: isOlder)
         await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
         await refuse("p", in: screen)
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
@@ -1167,7 +1178,9 @@ extension FakeMachine {
         try await eventually("not known") { screen.app.machines[0].reach == .online && screen.app.machines[0].heldIds(in: screen.session) == nil && screen.talk.link == .live }
         #expect(screen.talk.heldNotice == nil)
         await screen.host.withhold(nil)
-        await screen.host.say("queue", ["sessionId": .string(screen.session), "held": true, "prompts": [["id": "p"]]])
+        var news: [String: JSONValue] = ["sessionId": .string(screen.session), "held": true, "prompts": [["id": "p"]]]
+        if !isOlder { news["heldFor"] = "message" }
+        await screen.host.say("queue", .object(news))
         try await says(screen, Self.today)
         await screen.app.end()
     }
@@ -1191,10 +1204,10 @@ extension FakeMachine {
     }
 
     /// The computer could not be asked just then. When the conversation is opened again, it is.
-    @Test func whetherItIsStillOnHoldIsAskedForAgain() async throws {
-        let screen = try await open(refuses: [])
+    @Test(arguments: [false, true]) func whetherItIsStillOnHoldIsAskedForAgain(isOlder: Bool) async throws {
+        let screen = try await open(refuses: [], isOlder: isOlder)
         await refuse("p", in: screen)
-        try await says(screen, Self.choice)
+        try await says(screen, Self.afterRestart(isOlder))
         await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
         try await says(screen, nil)
@@ -1215,9 +1228,9 @@ extension FakeMachine {
         await screen.app.end()
     }
 
-    /// From a later monadd. What is needed is not known, so all of it is said.
+    /// The word of the refusal is all that there is from one that does not say it of the queue. What is needed is not known, so all of it is said.
     @Test func whatThisVersionDoesNotKnowIsNotPromised() async throws {
-        let screen = try await open(refuses: [])
+        let screen = try await open(refuses: [], isOlder: true)
         await refuse("p", in: screen, "speed", waits: "luck")
         try await says(
             screen,
@@ -1227,10 +1240,10 @@ extension FakeMachine {
     }
 
     /// The refusal is of another message, or it is over: the message went out since, and waits for something else.
-    @Test func aRefusalThatIsOverSaysNothing() async throws {
-        let screen = try await open(refuses: [])
+    @Test(arguments: [false, true]) func aRefusalThatIsOverSaysNothing(isOlder: Bool) async throws {
+        let screen = try await open(refuses: [], isOlder: isOlder)
         await refuse("p", in: screen)
-        try await says(screen, Self.choice)
+        try await says(screen, Self.afterRestart(isOlder))
         await screen.host.setQueueSample(in: screen.session, signatures: true, held: true, rows: [("q", "other", true)])
         try await says(screen, Self.today)
         await screen.host.add(.prompt, ["prompt": [["type": "text", "text": "go"]], "_meta": ["monad.sh/promptId": "p"]], to: screen.session)
@@ -1241,14 +1254,14 @@ extension FakeMachine {
     }
 
     /// Whoever reads further up has neither row on the screen.
-    @Test func itIsSaidAlsoWhenTheEndIsNotOnTheScreen() async throws {
-        let screen = try await open(refuses: [])
+    @Test(arguments: [false, true]) func itIsSaidAlsoWhenTheEndIsNotOnTheScreen(isOlder: Bool) async throws {
+        let screen = try await open(refuses: [], isOlder: isOlder)
         for number in 0..<1500 { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("\(number)")]]], to: screen.session) }
         try await eventually("all") { screen.shown.last == "1499" }
         for _ in 0..<10 where screen.talk.isAtEnd { await screen.talk.loadOlder() }
         #expect(!screen.talk.isAtEnd)
         await refuse("p", in: screen)
-        try await says(screen, Self.choice)
+        try await says(screen, Self.afterRestart(isOlder))
         #expect(!screen.shown.contains("refused: model"))
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
         try await says(screen, Self.today)

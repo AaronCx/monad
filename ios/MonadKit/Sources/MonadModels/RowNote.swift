@@ -6,8 +6,9 @@ public struct RowNote: Equatable, Sendable {
     public var words: String
     public var said: String?
 
-    /// Nil for a row that is no note. `info` has the names of the models, and `mine` is the id that the computer has for this phone.
-    public init?(_ content: TranscriptRow.Content, info: MachineInfo? = nil, mine: String = "") {
+    /// Nil for a row that is no note. `info` has the names of the models, and `mine` is the id that the computer has for this phone. `isMonad`: the
+    /// chat is on the computer's own loop.
+    public init?(_ content: TranscriptRow.Content, info: MachineInfo? = nil, mine: String = "", isMonad: Bool = false) {
         switch content {
         case .quoted(let text): self.init(words: "The agent says it was told:", said: text)
         // Who it was is not in the log.
@@ -23,6 +24,7 @@ public struct RowNote: Equatable, Sendable {
             case .optionsChanged: self.init(words: ModelWords.changed)
             default: self.init(words: "Something this app does not show:", said: kind)
             }
+        case .refused(let refused) where isMonad && refused.message != nil: self.init(words: ModelWords.refusedAsSaid, said: refused.message)
         case .refused(let refused): self.init(words: ModelWords.refused(refused.refused))
         // The sentence is the computer's, and somebody agreed to it.
         case .options(let change): self.init(words: ModelWords.changed(change, info, mine: mine), said: change.agreed)

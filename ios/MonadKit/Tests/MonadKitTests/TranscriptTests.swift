@@ -440,6 +440,14 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(becomes(refused) == [.dropped, .dropped])
     }
 
+    /// The computer says of a message that waits which one it is, and no turn ended with it.
+    @Test func theRowKeepsWhichMessageWaits() {
+        let held = LogEvent(seq: 2, kind: .error, payload: ["message": "A message waits.", "heldFor": "asking", "promptId": "p"])
+        let rows = build([asks(1, "go", id: "p"), held, LogEvent(seq: 3, kind: .error, payload: ["message": "x", "promptId": "p"])])
+        #expect(rows.map(\.held?.promptId) == [nil, "p", nil] && rows[1].held?.heldFor == .asking)
+        #expect(rows[1].content == .failure(message: "A message waits.") && rows.allSatisfy { $0.wentBack == nil })
+    }
+
     /// The number is that of a message, or it says nothing here.
     @Test func onlyAMessageIsMarkedAsNotSent() {
         let rows = build([asks(1, "go", id: "p"), says(2, "ok"), keepsBack(3, 2), keepsBack(4, 99)])

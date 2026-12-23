@@ -71,11 +71,13 @@ public final class MachineModel: Identifiable {
     private var queueVerification: UUID?
     var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
     /// The messages in each queue that waits for a person, and how many they are: one that this version cannot read waits too.
-    private var heldQueues: [String: (count: Int, ids: [String])] = [:]
+    private var heldQueues: [String: (count: Int, ids: [String], heldFor: HeldFor?)] = [:]
     /// Zero also when it is not known.
     func heldMessages(in session: String) -> Int { machineFeedOpen ? heldQueues[session]?.count ?? 0 : 0 }
     /// Nil when it does not wait for a person, and when that is not known.
     func heldIds(in session: String) -> [String]? { machineFeedOpen ? heldQueues[session]?.ids : nil }
+    /// Nil also where the computer does not say it.
+    func heldFor(in session: String) -> HeldFor? { machineFeedOpen ? heldQueues[session]?.heldFor : nil }
     private(set) var mixedGeneration = UUID()
     private var ended = false
     /// Newest first.
@@ -537,8 +539,9 @@ public final class MachineModel: Identifiable {
 
     private func take(_ event: MachineEvent) async {
         found()
-        if case .queue(let session, let held, let count, let ids, _) = event {
-            heldQueues[session] = held == true ? count.map { ($0, ids ?? []) } : nil
+        if case .queue(let session, let held, let count, let ids, let heldFor) = event {
+            // All of it anew, and so without a word where this one has none.
+            heldQueues[session] = held == true ? count.map { ($0, ids ?? [], heldFor) } : nil
             conversations[session]?.model?.queueChanged()
             return
         }

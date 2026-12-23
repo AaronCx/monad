@@ -325,13 +325,23 @@ public final class ConversationModel: Identifiable {
     /// The newest refusal of a message that waits for a person there, from this phone or another one.
     private var heldRefusal: Refusal? { machine.heldIds(in: session)?.compactMap { refusals[$0] }.max { $0.seq < $1.seq } }
 
-    /// Nil when none waits for another choice, as far as this phone knows. The computer goes by the session as it is now and not as it was
-    /// then, and without a word of what it waits for, somebody had made another choice by then. One that went out since waits for something else.
-    public var waitsFor: WaitsFor? {
-        guard let refusal = heldRefusal, let waits = refusal.what.waits, refusal.seq > max(lastChoice, messages[refusal.what.promptId] ?? 0) else { return nil }
-        let isKnown = waits == .choice || waits == .message
-        return isKnown && summary?.needsSignature == false ? .choice(refusal.what) : .choiceAndMessage(refusal.what)
+    /// The same, unless somebody made another choice since, or the message went out since and waits for something else.
+    private var openRefusal: OptionRefused? { heldRefusal.flatMap { $0.seq > max(lastChoice, messages[$0.what.promptId] ?? 0) ? $0.what : nil } }
+
+    /// The chat is on the computer's own loop, and can be handed to another provider.
+    private var isOnMonad: Bool { summary.map { ModelItem.isNative($0.backend) } == true && machine.info?.supportsProviders == true }
+
+    /// Nil when nothing is on hold, as far as this phone knows.
+    private var held: HeldQueue? {
+        let count = machine.heldMessages(in: session)
+        guard count > 0 else { return nil }
+        return HeldQueue(
+            count: count, first: machine.heldIds(in: session)?.first ?? "", heldFor: machine.heldFor(in: session), saysWhy: machine.info?.supportsDetails == true,
+            refused: openRefusal, needsSignature: summary?.needsSignature, isWritable: summary?.writable == true, isMonad: isOnMonad)
     }
+
+    /// Nil when none waits for another choice, as far as this phone knows. The choice can have sent it by now.
+    public var waitsFor: WaitsFor? { isChoiceOpen ? nil : held?.waitsFor }
 
     /// Above the composer: the sheet of the start said that the folder is a repository, and it was none any more. The first message was in by
     /// then. Until the person writes the next one, because whoever does that knows. What stays true of it is `whySigned`.
@@ -339,24 +349,21 @@ public final class ConversationModel: Identifiable {
 
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
-        guard one.state == .queued, let refused = waitsFor?.refusal, refused.promptId == one.id else { return nil }
-        return ModelWords.queued(refused.refused, canStartOthers: summary?.needsSignature == false && machine.heldMessages(in: session) > 1)
+        guard one.state == .queued, let held, let refused = held.refused, refused.waits != nil, refused.promptId == one.id else { return nil }
+        return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false && held.takingOneBackStartsOthers, isMonad: isOnMonad)
     }
 
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. Where
     /// messages are signed only one that was starts, and taking one back starts none.
     public var heldNotice: String? {
-        let count = machine.heldMessages(in: session)
-        guard count > 0, canSend else { return nil }
-        if let waitsFor { return ModelWords.notice(waitsFor, count) }
         // The choice can have sent what waited.
-        if isChoiceOpen { return nil }
-        return switch (isSigned, count) {
-        case (true, 1): "1 message waits here. If it was signed, sending starts it first."
-        case (true, _): "\(count) messages wait here. If they were signed, sending starts them first."
-        case (false, 1): "1 message waits here. Sending can start it first."
-        case (false, _): "\(count) messages wait here. Sending a message or taking one back can start them."
-        }
+        canSend && !isChoiceOpen ? held?.notice : nil
+    }
+
+    /// What the app says of a row that is no message and no step. Nil for any other.
+    public func note(on row: TranscriptRow) -> RowNote? {
+        if let held = row.held { return RowNote(words: ModelWords.messageHeld, said: held.message) }
+        return RowNote(row.content, info: machine.info, mine: deviceId, isMonad: isOnMonad)
     }
 
     // MARK: On screen
@@ -847,6 +854,30 @@ public final class ConversationModel: Identifiable {
             case .unknown: giveBack(one, mayRun: true)
             }
         }
+    }
+
+    /// Whether the message that this row names waits still, and can be taken back there.
+    public func canTakeBack(_ row: Int64) -> Bool {
+        guard summary?.writable == true, let id = heldMessage(row) else { return false }
+        return machine.heldIds(in: session)?.contains(id) == true && !withdrawing.contains(id)
+    }
+
+    private func heldMessage(_ row: Int64) -> String? { items.first { $0.id == row }?.row.held?.promptId }
+
+    /// Takes back the message that this row names. It can be one that never was among those here, as the first one of a session, and then its text
+    /// comes from the queue. From there on it is like any that waits, so it is not lost when no answer comes.
+    public func takeBack(row: Int64) async {
+        guard canTakeBack(row), let id = heldMessage(row) else { return }
+        problem = nil
+        if !outbox.contains(where: { $0.id == id }) {
+            let text: String?
+            do { text = try await machine.client.text(ofWaiting: id, in: session) } catch { return problem = machine.words(for: error) }
+            guard let text else { return problem = waitsNoMore }
+            if !outbox.contains(where: { $0.id == id }) {
+                outbox.insert(Outgoing(prompt: NewPrompt(id: id, text: text), state: .queued, after: row), at: 0)
+            }
+        }
+        await takeBack(id)
     }
 
     /// The computer is back, and can be asked for what was taken back without it.
