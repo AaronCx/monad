@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { isSameModel, lookAtServer, type ServerLook } from "../../src/native/found.ts";
-import { type FakeModel, startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { type FakeModel, KOBOLD, startFakeOllama } from "../fixtures/fake-ollama.ts";
 
 /** A look at a server for the list of models (decision record 0017, "Servers that are found"): what it asks, and what it takes. */
 
@@ -126,10 +126,13 @@ test("a model that Ollama cannot show is no reason to lose the others, and is as
   expect(server.paths.filter((path) => path === "/api/show")).toHaveLength(3);
 });
 
-test("an Ollama that is too old says so, and is asked for no list", async () => {
+test("an Ollama that is too old says so, and is asked for no list; another program with an old version of its pages is another program", async () => {
   const server = ollama({ version: "0.11.4" });
   expect(await see(server.url)).toEqual({ is: "old", version: "0.11.4" });
-  expect(server.paths()).toEqual(["GET /api/version"]);
+  expect(server.paths()).toEqual(["GET /api/version", "GET /"]);
+  const kobold = other((path) => KOBOLD[path]?.() ?? new Response("no", { status: 404 }));
+  expect(await see(kobold.url)).toEqual({ is: "other" });
+  expect(kobold.paths).toEqual(["/api/version", "/"]);
 });
 
 /** It waits between its pieces, because server and reader are one process here. */

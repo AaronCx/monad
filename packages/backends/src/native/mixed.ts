@@ -137,8 +137,6 @@ function buildDestination(
   const configuredModel = config.models?.[`${spec.provider}/${spec.model}`];
   const leftOut = leftOutOptions(spec.provider, configuredModel?.providerOptions);
   if (leftOut !== undefined) throw new Error(leftOut);
-  // Where it can be an Ollama: an older one would cut the text without a word. The time of the turn is limit enough for another.
-  const lookFirst = spec.provider === "openai-compatible" ? undefined : look;
   return {
     info: {
       name: alias,
@@ -160,7 +158,7 @@ function buildDestination(
         };
         let now = settings;
         try {
-          now = (await lookFirst?.(signal, request)) ?? settings;
+          now = (await look?.(signal, request)) ?? settings;
         } catch (error) {
           inTime();
           // Whoever did not answer that has nothing of the text.

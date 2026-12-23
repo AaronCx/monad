@@ -6,8 +6,9 @@
  * - A chat that is longer is refused with 400 when `truncate` is false. Otherwise its oldest messages are left out, and
  *   the answer comes with 200 and says nothing of it (`cut` counts them). One before 0.12.6 does not know `truncate`.
  * - Arguments of a call are an object, and a string is refused. A model without tools refuses a request that has any.
- * - A model with `remote` runs at another company. /api/tags and /api/show name it, but the latter not where the name's tag
- *   ends in "cloud": such a question goes on to that company, whose answer has no word of it.
+ * - A model with `remote` runs at another company. /api/tags, /api/show and each line of an answer name it, but /api/show not
+ *   where the name's tag ends in "cloud": such a question goes on to that company, whose answer has no word of it.
+ * - Its first page says that it is an Ollama, which other programs with some of its pages do not (`KOBOLD`).
  *
  * What it answers follows from the last message of the person:
  *
@@ -54,6 +55,17 @@ const atLeast = (version: string, least: number[]) => {
 
 const remoteOf = (model: string, remote_host: string) => ({ remote_model: model, remote_host });
 
+/**
+ * The pages of Ollama's that KoboldCpp has too, as its public source has them (koboldcpp.py, read 2026-12-23): always the same old version, a
+ * list, and any model with tools. Its first page is its own.
+ */
+export const KOBOLD: Record<string, () => Response> = {
+  "/": () => new Response("<!DOCTYPE html><html><title>KoboldAI Lite</title></html>", { headers: { "content-type": "text/html" } }),
+  "/api/version": () => Response.json({ version: "0.7.0" }),
+  "/api/tags": () => Response.json({ models: [{ name: "koboldcpp/some-model", model: "koboldcpp/some-model:latest", digest: "b5dc5e78", details: { family: "koboldcpp" } }] }),
+  "/api/show": () => Response.json({ modelfile: "KoboldCpp", capabilities: ["completion", "tools"], details: {}, model_info: {} }),
+};
+
 /** The lines of one answer; undefined at the end when it never comes to one. */
 function answer(messages: Json[]): (Json | undefined)[] {
   const at = messages.findLastIndex(({ role }) => role === "user");
@@ -91,6 +103,8 @@ export function startFakeOllama(
     cut: 0,
     /** The paths that get no answer, as on a computer that is asleep behind something that takes connections for it. */
     silent: [] as string[],
+    /** Makes another answer to /api/show from the right one, which has no body for a model that is not there. */
+    show: undefined as ((shown?: Json) => Response) | undefined,
   };
   const refuse = (error: string, status = 400) => Response.json({ error }, { status });
 
@@ -124,7 +138,8 @@ export function startFakeOllama(
       return new Promise(() => {});
     }
     const counts = { prompt_eval_count: tokensOf(sent, tools), eval_count: 7, total_duration: 1 };
-    const lines = answer(sent).map((line) => line && { model, created_at: "2026-12-23T10:00:00Z", done: false, ...line, ...(line.done && counts) });
+    const from = found.remote && remoteOf(model, found.remote);
+    const lines = answer(sent).map((line) => line && { model, created_at: "2026-12-23T10:00:00Z", done: false, ...line, ...from, ...(line.done && counts) });
     if (!stream) {
       const whole = Object.assign({}, ...lines);
       const said = lines.flatMap((line) => (line?.message ? [line.message as Json] : []));
@@ -197,16 +212,17 @@ export function startFakeOllama(
           });
         case "POST /api/show": {
           const { context, capabilities = ["completion", "tools"], remote } = state.models[asked.body.model] ?? {};
-          return context === undefined
-            ? refuse(`model '${asked.body.model}' not found`, 404)
-            : Response.json({
-                license: "words ".repeat(2000),
-                details: { family: "fake" },
-                model_info: { "general.architecture": "fake", "fake.context_length": context, "fake.vision.context_length": 77 },
-                capabilities,
-                ...(remote && !asked.body.model.endsWith("cloud") && remoteOf(asked.body.model, remote)),
-              });
+          const shown = context === undefined ? undefined : {
+            license: "words ".repeat(2000),
+            details: { family: "fake" },
+            model_info: { "general.architecture": "fake", "fake.context_length": context, "fake.vision.context_length": 77 },
+            capabilities,
+            ...(remote && !asked.body.model.endsWith("cloud") && remoteOf(asked.body.model, remote)),
+          };
+          return state.show?.(shown) ?? (shown ? Response.json(shown) : refuse(`model '${asked.body.model}' not found`, 404));
         }
+        case "GET /":
+          return new Response("Ollama is running");
         case "POST /api/chat":
           return await chat(asked);
         default:

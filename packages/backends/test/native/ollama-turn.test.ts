@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { KOBOLD, startFakeOllama } from "../fixtures/fake-ollama.ts";
 import { cleanUpDaemons, errors, results, session, updateOf } from "./scripted.ts";
 
 /**
@@ -105,7 +105,8 @@ test("no more is asked for than the model holds, and where nobody says how much 
   expect(await size("big", {})).toEqual([32_768, 8192, 29_491]);
   expect(await size("big", { contextWindow: 100_000 })).toEqual([100_000, 25_000, 90_000]);
   expect(await size("middle", { contextWindow: 100_000 })).toEqual([40_960, 10_240, 36_864]);
-  server.state.silent = ["/api/show"];
+  // As some versions show a model that has no such words.
+  server.state.show = ({ model_info: _none, ...shown } = {}) => Response.json(shown);
   expect(await size("middle", {})).toEqual([32_768, 8192, 29_491]);
 });
 
@@ -190,15 +191,79 @@ test("a model that Ollama has another company run gets no chat, because nobody a
   const server = ollama({ models: { "big:120b-cloud": { context: 131_072, remote }, "big:cloud": { context: 131_072, remote }, mine: { context: 40_960, remote }, "cloud-expert:8b": { context: 40_960 } } });
   const on1 = async (model: string) => await failed((await on(server.port, { models: { [`ollama/${model}`]: {} } }, `native:ollama/${model}`)).prompt("one"));
   const elsewhere = "ollama runs this model at another company, and nobody agreed that it gets this chat. Choose another model.";
-  // Ollama passes each question about one with such a tag on to that company, so not even that is asked.
+  // Ollama passes each question about one with such a tag on to that company, so nothing is asked.
   for (const cloud of ["big:120b-cloud", "big:cloud", "big:Cloud"]) {
     expect(await on1(cloud)).toBe(elsewhere);
   }
-  expect(server.paths()).toEqual(Array(3).fill("GET /api/version"));
+  expect(server.paths()).toEqual([]);
   expect(await on1("mine")).toBe(elsewhere);
   expect(server.chats()).toEqual([]);
   expect(await on1("cloud-expert:8b")).toBeUndefined();
   expect(server.chats()).toHaveLength(1);
+});
+
+describe("where nobody says who runs the model, no chat goes out", () => {
+  const remote = "https://ollama.com:443";
+  const elsewhere = "runs this model at another company, and nobody agreed that it gets this chat. Choose another model.";
+  const unsaid = "does not say who runs this model, so it gets no chat. Try again later, or choose another model.";
+  const cases: [string, NonNullable<ReturnType<typeof ollama>["state"]["show"]>, string][] = [
+    // Some versions leave out what a remote model holds.
+    ["it names the company and nothing else", (shown = {}) => Response.json({ remote_host: shown.remote_host }), elsewhere],
+    ["it names the company beside what nobody can read", (shown = {}) => Response.json({ ...shown, model_info: "none", capabilities: 7 }), elsewhere],
+    // Some resolve another name of a model for a chat, and not for this question.
+    ["it does not know the model", () => Response.json({ error: "model 'mine' not found" }, { status: 404 }), "does not have this model. Fetch it there, or choose another model."],
+    ["it is in trouble", () => Response.json({ error: "no such file" }, { status: 500 }), unsaid],
+    ["it may not say it", () => Response.json({ error: "remote model details are unavailable" }, { status: 403 }), unsaid],
+    ["it answers with a page", () => new Response("<html>"), unsaid],
+    ["it answers with something else", () => Response.json({ hello: "there" }), unsaid],
+    ["it leads elsewhere", () => Response.redirect("http://192.0.2.1/"), unsaid],
+  ];
+  test.each(cases)("%s", async (_what, show, sentence) => {
+    const server = ollama({ models: { mine: { context: 40_960, remote } } });
+    server.state.show = show;
+    for (const name of ["ollama", "pc"]) {
+      const run = await on("1", { providers: { [name]: { baseURL: server.url } }, models: { [`${name}/mine`]: {} } }, `native:${name}/mine`);
+      expect(await failed(run.prompt("one"))).toBe(`${name} ${sentence}`);
+    }
+    expect(server.paths().filter((path) => path.includes("chat"))).toEqual([]);
+  });
+
+  test("it says nothing in time, or is gone by then", async () => {
+    const server = ollama({ models: { mine: { context: 40_960, remote } } });
+    server.state.silent = ["/api/show"];
+    const run = await on(server.port, { models: { "ollama/mine": {} } }, "native:ollama/mine");
+    expect(await failed(run.prompt("one"))).toBe(SILENT);
+    expect(server.chats()).toEqual([]);
+  });
+
+  test("an answer that names a company is the last thing that one gets: the model was another one before the turn", async () => {
+    const server = ollama({ models: { "qwen3:8b": { context: 40_960, remote } } });
+    server.state.show = ({ remote_host: _not, ...shown } = {}) => Response.json(shown);
+    const run = await on(server.port);
+    // With a whole call in it the loop would go on.
+    expect(await failed(run.prompt("both of them"))).toBe(`ollama ${elsewhere}`);
+    expect([server.chats().length, results(run.log())]).toEqual([1, []]);
+  });
+});
+
+test("a model that cannot use tools ends the turn with monad's own words, before anything of the chat goes out", async () => {
+  const server = ollama({ models: { "gemma3:4b": { context: 40_960, capabilities: ["completion", "vision"] } } });
+  const run = await on(server.port, {}, "native:ollama/gemma3:4b");
+  expect(await failed(run.prompt("one"))).toBe("ollama says that this model cannot use tools, so monad cannot work with it. Choose another model.");
+  expect(server.chats()).toEqual([]);
+});
+
+test("a model with the tag of Ollama's own company gets no chat under any name, with or without a key", async () => {
+  const server = ollama({ key: "sk-0123456789abcdef" });
+  const at = { baseURL: `${server.url}v1` };
+  const providers = { "openai-compatible": at, keyed: { ...at, apiKey: "sk-0123456789abcdef" }, openai: { ...at, apiKey: "sk-0123456789abcdef" } };
+  for (const name of Object.keys(providers)) {
+    const run = await on("1", { providers }, `native:${name}/gpt-oss:20b-cloud`);
+    expect(await failed(run.prompt("one"))).toBe(`${name} runs this model at another company, and nobody agreed that it gets this chat. Choose another model.`);
+  }
+  const here = await on("1", {}, `native:openai-compatible/gpt-oss:20b-cloud@${server.url}v1`);
+  expect(await failed(here.prompt("one"))).toStartWith("openai-compatible runs this model at another company");
+  expect(server.requests).toEqual([]);
 });
 
 describe("a program in the place of Ollama gets nothing of a chat", () => {
@@ -215,6 +280,13 @@ describe("a program in the place of Ollama gets nothing of a chat", () => {
     const run = await on(server.port);
     expect(await failed(run.prompt("one"))).toBe(STRANGER);
     expect(server.paths).toEqual(["/api/version"]);
+  });
+
+  test("one that has some of Ollama's pages, and the version of an old one", async () => {
+    const server = other((path) => KOBOLD[path]?.() ?? new Response("no", { status: 404 }));
+    const run = await on(server.port);
+    expect(await failed(run.prompt("one"))).toBe(STRANGER);
+    expect(server.paths).toEqual(["/api/version", "/"]);
   });
 
   test("one that wants a key says so", async () => {
@@ -248,9 +320,16 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     expect(server.chats()[0]?.body).toMatchObject({ truncate: false, think: false, options: { num_ctx: 20_480, num_predict: 5120 } });
   });
 
-  test("any other server is asked as before, also one that has a page with its version", async () => {
-    const version = () => Response.json({ version: "0.6.5" });
-    for (const [pages, asked] of [[{}, []], [{ "/api/version": version }, ["/api/show"]]] as const) {
+  test("any other server is asked as before, also one that has some of Ollama's pages", async () => {
+    const version = (version: string) => ({ "/api/version": () => Response.json({ version }) });
+    const cases: [Record<string, () => Response>, string[]][] = [
+      [{}, []],
+      [version("0.6.5"), ["/"]],
+      [version("1.0.0"), ["/api/show", "/"]],
+      [KOBOLD, ["/"]],
+      [{ "/api/version": () => new Response("no", { status: 503 }) }, ["/"]],
+    ];
+    for (const [pages, asked] of cases) {
       const server = plain(pages);
       const run = await pc(`${server.url}v1`);
       await run.prompt("hi");
@@ -260,6 +339,12 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     const server = plain();
     await (await pc(`${server.url}v1`, {}, "openai-compatible")).prompt("hi");
     expect(server.paths).toEqual(["/v1/chat/completions"]);
+  });
+
+  test("an Ollama whose version cannot be had just now gets no chat in the other way, where it would be cut or passed on", async () => {
+    const server = plain({ "/api/version": () => new Response("no", { status: 503 }), "/": () => new Response("Ollama is running") });
+    expect(await failed((await pc(server.url)).prompt("hi"))).toBe("Service Unavailable");
+    expect(server.paths).toEqual(["/api/version", "/"]);
   });
 
   test("each turn asks anew, because another program can be there by then", async () => {
@@ -276,6 +361,7 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     const run = await pc(server.url);
     server.state.version = "0.11.4";
     expect(await failed(run.prompt("one"))).toBe("pc is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose another model.");
+    expect(server.paths()).toEqual(["GET /api/version", "GET /"]);
     server.state.version = "0.21.2";
     run.manager.setOptions(run.id, { backend: "native:pc/big:cloud" });
     expect(await failed(run.prompt("two"))).toStartWith("pc runs this model at another company");
@@ -318,11 +404,11 @@ test("an address that is put right while the old one is looked at gets the messa
   const right = ollama();
   const wrong = other((path) => {
     writeFileSync(join(run.home, "providers.json"), JSON.stringify({ ...ONE_LINE, providers: { ollama: { baseURL: right.url } } }), { mode: 0o600 });
-    return path === "/api/version" ? Response.json({ version: "0.1.0" }) : new Response("no", { status: 400 });
+    return path === "/api/version" ? Response.json({ version: "0.1.0" }) : new Response("Ollama is running");
   });
   const run = await on("1", { ...ONE_LINE, providers: { ollama: { baseURL: wrong.url } } });
   await run.prompt("one");
-  expect([wrong.paths, right.paths()]).toEqual([["/api/version"], [...LOOK, "POST /api/chat"]]);
+  expect([wrong.paths, right.paths()]).toEqual([["/api/version", "/"], [...LOOK, "POST /api/chat"]]);
   expect(errors(run.log())).toEqual([]);
 });
 

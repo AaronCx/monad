@@ -16,7 +16,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
-import { lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
+import { elsewhere, isCloudName, lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
 import { isSameModel, type ServerLook } from "./found.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
@@ -725,7 +725,12 @@ export function buildNativeModel(
     maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
     providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
   };
+  // An Ollama passes such a model on whichever interface asks. Under a name that is not looked at, the tag alone says so.
+  const isElsewhere = !isOwnAddress(provider, baseURL) && isCloudName(spec.model);
   const look = async (signal: AbortSignal, fetch = nativeProviderFetch) => {
+    if (isElsewhere) {
+      throw elsewhere();
+    }
     if (dialect !== OLLAMA && !isHereUrl(baseURL)) {
       await refuseSilence(baseURL, signal);
       signal.throwIfAborted();
@@ -734,13 +739,17 @@ export function buildNativeModel(
       return settings;
     }
     const seen = await lookAtOllama(spec.model, { ...common, baseURL: ollamaRoot(baseURL), fetch }, signal, dialect === OLLAMA);
+    if (!options.oneCall && seen?.capabilities?.includes("tools") === false) {
+      throw new UnfitServerError("says that this model cannot use tools, so monad cannot work with it. Choose another model.");
+    }
     return seen ? ollamaSettings(entry, seen.context) : settings;
   };
   return {
     ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
     settings,
-    // A known one on this computer takes a connection or refuses it at once, and has nothing else to be asked.
-    ...(isOpen && (dialect === OLLAMA || isUnknown || !isHereUrl(baseURL)) ? { look } : {}),
+    // A known one on this computer takes a connection or refuses it at once, and has nothing else to be asked. For one call
+    // its own limit is short enough.
+    ...(isElsewhere || (isOpen && (dialect === OLLAMA || isUnknown || !(options.oneCall || isHereUrl(baseURL)))) ? { look } : {}),
     oneCallEach: dialect === "local" || dialect === OLLAMA,
     baseURL,
   };

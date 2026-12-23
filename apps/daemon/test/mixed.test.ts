@@ -1253,12 +1253,35 @@ test("a mixed turn on an Ollama under a name of the owner's is one on Ollama too
   }
 });
 
+test("a mixed turn needs no tools of a model, and gets none that another company runs, whatever its server is called", async () => {
+  const context = 40_960;
+  const server = startFakeOllama({ models: { talks: { context, capabilities: ["completion"] }, mine: { context, remote: "https://ollama.com:443" } } });
+  try {
+    const at = { baseURL: `${server.url}v1` };
+    writeConfig({
+      providers: { mini: at, "openai-compatible": at },
+      mixedModels: { talks: "native:mini/talks", mine: "native:mini/mine", tag: "native:mini/big:cloud", plain: "native:openai-compatible/big:120b-cloud" },
+    });
+    sessions = new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir }));
+    const id = await start();
+    expect((await turn(id, { ...draft, destination: "talks" })).status).toBe(200);
+    for (const destination of ["mine", "tag", "plain"]) {
+      expect((await turn(id, { ...draft, destination })).body.error).toBe(
+        "mixed destination failed: the endpoint runs this model at another company, and nobody agreed that it gets this chat. Choose another model.",
+      );
+    }
+    expect(server.paths().filter((path) => path.startsWith("POST"))).toEqual(["POST /api/show", "POST /api/chat", "POST /api/show"]);
+  } finally {
+    server.stop();
+  }
+});
+
 test("a mixed turn on an Ollama that is silent, or that answers with something else, says so", async () => {
   const server = startFakeOllama();
   const strange = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (request) => Response.json(request.url.endsWith("/api/version") ? { version: "0.21.2" } : { hello: "private words" }),
+    fetch: ({ url }) => Response.json(url.endsWith("/api/version") ? { version: "0.21.2" } : url.endsWith("/api/show") ? { details: {} } : { hello: "private words" }),
   });
   try {
     server.state.silent = ["/api/version"];

@@ -1,7 +1,6 @@
 import { refuseProxy } from "@aaroncx/engine";
-import { APICallError } from "ai";
 import { z } from "zod";
-import { isCloudName, isTooOld, listOf, type OllamaServer, shownBy, versionOf } from "./ollama.ts";
+import { isCloudName, isSilence, isTooOld, listOf, type OllamaServer, saysItIsOllama, shownBy, versionOf } from "./ollama.ts";
 import { goesThroughProxy, knock, looksLikeKey, nativeProviderFetch, ollamaRoot } from "./provider.ts";
 
 /**
@@ -130,11 +129,10 @@ export function lookAtServer(
         return { is: "other" };
       }
       if (isTooOld(version)) {
-        return { is: "old", version };
+        return (await saysItIsOllama(server, signal)) ? { is: "old", version } : { is: "other" };
       }
     } catch (error) {
-      const nobody = APICallError.isInstance(error) && error.statusCode === undefined; // Where a proxy kept it from knocking.
-      return { is: signal.aborted ? "silent" : nobody ? "off" : "other" };
+      return { is: signal.aborted ? "silent" : isSilence(error) ? "off" : "other" }; // Where a proxy kept it from knocking.
     }
     const list = await listOf(server, signal).catch(() => undefined);
     if (list) {
