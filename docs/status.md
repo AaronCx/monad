@@ -32,7 +32,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). A request that came too early never counts later, and what the phone's side settled is in record 0014 (PR #80). Both: see below. No real phone has been paired yet |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
-| Any model in a chat | `app/any-model`, `app/any-model-switch` | built on the computer's side and not merged: what the loop sends (steps 1 to 3 of the plan), providers with names (4), the agreement and the switch (5). See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
+| Any model in a chat | `app/any-model`, `app/any-model-switch` | built on the computer's side: what the loop sends (steps 1 to 3 of the plan) is merged (PR #82), and providers with names (4), the agreement and the switch (5) are the next pull request. See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | built on the computer's side and not merged: the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
@@ -191,7 +191,7 @@ goes there and back. Decision record 0017 has the rules, 0014 the requests ("Ano
 |---|---|
 | `bun run lint` | ok, 465 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,361 pass, 17 skip, 0 fail (219 files), with everything up to #81 in it |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,362 pass, 17 skip, 0 fail (219 files), with everything up to #82 in it |
 | 46 mutations of the mark, the check, both routes, the message on its way and the errors, each taking one rule out | 40 caught at first; for four a test was added, and catches them. The other two change nothing that can be seen: each has a second check behind it |
 | 59 mutations of what the two readers led to (below) | 51 caught at first. For five a test was added, and catches them. Two were caught by tests beside the ones that had been run first. One took out a check that a second one makes too, and it is gone |
 | 26 mutations of what the third reader led to (below) | 24 caught at first. For two a test was added, and catches them |
@@ -205,6 +205,9 @@ loop's own estimate, and smaller things.
 A third reader looked at the result on the same day and found what that had brought in, settled from `d0e235b` on: when
 `providers.json` was lost, a chat on a server of the owner's under a company's name went to the company; a proxy got a chat that
 was said to stay on the computer; the pause after a 503 used an entry that was gone; and two smaller things.
+
+A fourth reader tried once more to get a chat to a provider that nobody had agreed to, and could not. What it led to: an agreement
+for the provider that the chat is on already is kept, and two sentences of the records say more exactly when a message goes out.
 
 ### What landed
 
