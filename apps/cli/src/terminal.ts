@@ -20,6 +20,11 @@ export interface Terminal {
   ask(question: string, signal?: AbortSignal): Promise<string | undefined>;
   /** The same for a key: nothing of what is typed or pasted is shown, not even its length. */
   askHidden(question: string): Promise<string | undefined>;
+  /**
+   * Waits for `work`, and whatever is typed or pasted meanwhile is neither shown nor an answer to the next question: a key
+   * that is pasted twice, for one. Undefined after Ctrl-C.
+   */
+  quietly<T>(work: Promise<T>): Promise<T | undefined>;
   /** Calls `handler` at Ctrl-C while no question is open. Returns what stops listening. */
   onInterrupt(handler: () => void): () => void;
 }
@@ -42,6 +47,30 @@ export function processTerminal(): Terminal {
         process.stdout.write("\n");
       }
       return answer;
+    },
+    async quietly(work) {
+      const { stdin } = process;
+      if (!interactive) {
+        return await work;
+      }
+      const { promise: interrupted, resolve } = Promise.withResolvers<undefined>();
+      // Without this the terminal itself shows what is typed. Ctrl-C is then a character too.
+      const listener = (typed: Buffer | string): void => {
+        if (typed.includes("\u0003")) {
+          process.stdout.write("\n");
+          resolve(undefined);
+        }
+      };
+      stdin.setRawMode(true);
+      stdin.on("data", listener);
+      stdin.resume();
+      try {
+        return await Promise.race([work, interrupted]);
+      } finally {
+        stdin.off("data", listener);
+        stdin.pause();
+        stdin.setRawMode(false);
+      }
     },
     onInterrupt(handler) {
       const listener = (): void => handler();

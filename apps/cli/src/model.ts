@@ -18,6 +18,7 @@ import {
   refuseKey,
   removeMember,
   type ServerLook,
+  type ServerModel,
   setMember,
 } from "@aaroncx/backends/native";
 import { isHereUrl, NATIVE_PROVIDERS, safeBaseUrl } from "@aaroncx/protocol";
@@ -62,6 +63,8 @@ const KEY_ASKED = "A key is asked for, and is never part of a command.";
 /** Many hold more, and a chat that grows that far makes every step dear. */
 const LONGEST_CONTEXT = 200_000;
 const LONGEST_ANSWER = 32_000;
+/** For the look at a server, which here has a person waiting for the whole of it. */
+const LOOK_LIMIT_MS = 15_000;
 /** So many models are shown at a time. */
 const SHOWN = 30;
 
@@ -153,31 +156,46 @@ class Adding {
 
   private async company(name: string, { company, baseURL }: ProviderPlace): Promise<number> {
     const who = company ?? `the server that providers.json names ${name}`;
-    const isIts = company !== undefined;
     if (isOpenToRead(baseURL)) {
       throw this.unreadable(who);
+    }
+    if (company === undefined) {
+      this.say(`providers.json has another address for ${name}: ${baseURL}. The key goes there.`);
     }
     const key = await this.askKey(company ?? name, this.kept === undefined ? undefined : "keeps the one that is there");
     if (key === undefined && this.kept === undefined) {
       this.say(`No key. ${UNCHANGED}`);
       return 1;
     }
-    if (!isIts) {
-      this.say(`Asking ${who}.`);
-    }
-    const offer = await askForModels(name, baseURL, key ?? this.kept, this.options.fetch);
+    const offer = await this.askFor(who, baseURL, key ?? this.kept);
     if (offer.is !== "models") {
       throw this.refusal(offer, who, key === undefined);
     }
     return await this.finish({ who: company ?? name, offer, key });
   }
 
+  /** Asks for the list of models, and says so: it can take a while. */
+  private async askFor(who: string, baseURL: string, key: string | undefined): Promise<Offer> {
+    this.say(`Asking ${who}.`);
+    return this.heard(await this.options.terminal.quietly(askForModels(this.name, baseURL, key, this.options.fetch)));
+  }
+
+  /** What there is at an address. The questions about models that are still open end with this. */
+  private async look(baseURL: string): Promise<ServerLook> {
+    this.say(`Asking ${this.name}.`);
+    const stop = new AbortController();
+    const looking = this.options.look?.(baseURL) ?? lookAtServer(baseURL, { limitMs: LOOK_LIMIT_MS })(stop.signal);
+    try {
+      return this.heard(await this.options.terminal.quietly(looking));
+    } finally {
+      stop.abort();
+    }
+  }
+
   private async server(baseURL: string): Promise<number> {
-    const { name, url, place } = this;
-    const isNew = place === undefined;
-    const address = isNew ? { baseURL } : undefined;
-    const look: ServerLook =
-      name === "openai-compatible" || place?.keyed ? { is: "other" } : await (this.options.look ?? ((at) => lookAtServer(at)(new AbortController().signal)))(baseURL);
+    const { name, place } = this;
+    const address = place === undefined ? { baseURL } : undefined;
+    const look: ServerLook = name === "openai-compatible" || place?.keyed ? { is: "other" } : await this.look(baseURL);
     switch (look.is) {
       case "barred":
         throw new Error(`${look.why}. ${UNCHANGED}`);
@@ -191,7 +209,7 @@ class Adding {
         return 0;
       case "ollama":
         this.write(address, undefined, []);
-        this.ollama(look.models.filter(({ fits }) => fits === "yes").map((model) => model.name), isHereUrl(baseURL));
+        this.ollama(look.models, isHereUrl(baseURL));
         this.warnOfNetwork(baseURL);
         return 0;
     }
@@ -200,7 +218,7 @@ class Adding {
     }
     // Some lists are for everybody, and then a chat needs a key all the same.
     let key = this.kept !== undefined ? await this.askKey(name, "keeps the one that is there") : baseURL.startsWith("https:") ? await this.askKey(name, "for none") : undefined;
-    let offer = await askForModels(name, baseURL, key ?? this.kept, this.options.fetch);
+    let offer = await this.askFor(name, baseURL, key ?? this.kept);
     if (offer.is === "refused" && key === undefined && this.kept === undefined) {
       if (isOpenToRead(baseURL)) {
         throw this.unreadable(name);
@@ -210,7 +228,7 @@ class Adding {
         this.say(`No key. ${UNCHANGED}`);
         return 1;
       }
-      offer = await askForModels(name, baseURL, key, this.options.fetch);
+      offer = await this.askFor(name, baseURL, key);
     }
     if (offer.is === "off") {
       return await this.absent(address);
@@ -220,19 +238,25 @@ class Adding {
         ? new Error(`what answers there is no Ollama and gives no list of models. The address of such a server often ends in /v1. ${UNCHANGED}`)
         : this.refusal(offer, name, key === undefined);
     }
-    return await this.finish({ who: name, offer, key, isNew: url !== undefined && isNew });
+    return await this.finish({ who: name, offer, key });
   }
 
   /** What an Ollama has: there is nothing to choose. */
-  private ollama(models: string[], here: boolean): void {
+  private ollama(seen: ServerModel[], here: boolean): void {
+    const models = seen.filter(({ fits }) => fits === "yes").map(({ name }) => name);
+    const open = seen.filter(({ fits }) => fits === undefined).length;
+    const unsaid = `${this.name} has not said yet what ${open} of its models can do. They come into monad's list as soon as it has.`;
     if (models.length === 0) {
-      this.say(`${this.name} has no model yet that monad can work with. On ${here ? "this" : "that"} computer ${GET_A_MODEL}`);
+      this.say(open > 0 ? unsaid : `${this.name} has no model yet that monad can work with. On ${here ? "this" : "that"} computer ${GET_A_MODEL}`);
       return;
     }
     this.say(`${this.name} is an Ollama, and its models are in monad's list. One that is fetched or removed there comes or goes by itself.`);
     const more = models.length - SHOWN;
     this.say([...models.slice(0, SHOWN).map((model) => `  ${displayText(model)}`), ...(more > 0 ? [`  and ${more} more`] : [])].join("\n"));
     this.say(`Try one: monad run --backend native:${this.name}/${displayText(models[0] as string)}`);
+    if (open > 0) {
+      this.say(unsaid);
+    }
   }
 
   private async absent(address: { baseURL: string } | undefined): Promise<number> {
@@ -254,7 +278,7 @@ class Adding {
   }
 
   /** The choice, and all that is written, in one step at the end. */
-  private async finish({ who, offer, key, isNew = false }: { who: string; offer: Extract<Offer, { is: "models" }>; key?: string; isNew?: boolean }): Promise<number> {
+  private async finish({ who, offer, key }: { who: string; offer: Extract<Offer, { is: "models" }>; key?: string }): Promise<number> {
     const chosen = await this.choose(who, offer.models, key !== undefined);
     const known = isCompany(this.name);
     if (chosen.length === 0 && (this.named.length === 0 || key === undefined)) {
@@ -262,7 +286,8 @@ class Adding {
       return 1;
     }
     const paid = key !== undefined && !known ? isYes(await this.ask("Do you pay for what is used there? (y/N) ")) : undefined;
-    this.write(isNew ? { baseURL: offer.baseURL } : undefined, { key, paid }, chosen);
+    // One that was off when its address was written down has it as it was typed, and its models can be under /v1.
+    this.write(known || offer.baseURL === this.place?.baseURL ? undefined : { baseURL: offer.baseURL }, { key, paid }, chosen);
     this.report(who, offer.baseURL, chosen);
     return 0;
   }
@@ -364,7 +389,7 @@ class Adding {
     return this.heard(await this.options.terminal.ask(question));
   }
 
-  private heard(answer: string | undefined): string {
+  private heard<T>(answer: T | undefined): T {
     if (answer === undefined) {
       throw new Interrupted();
     }
@@ -442,6 +467,11 @@ async function remove(argv: string[], { terminal, env }: ModelOptions): Promise<
     model !== undefined || under.length === 0 ? undefined : under.length === 1 ? "its model" : `its ${under.length} models`,
   ].filter((part) => part !== undefined);
   const what = model === undefined ? [name, ...parts].join(", ").replace(/, ([^,]*)$/, " and $1") : `the model ${displayText(target)}`;
+  const place = providerPlace(name, env);
+  if (model !== undefined && place && !place.keyed && !isCompany(name) && name !== "openai-compatible") {
+    const stays = name === "ollama" ? "The model stays in monad's list as long as ollama has it" : `If ${name} is an Ollama, the model stays in monad's list as long as it is there`;
+    terminal.write(`${stays}, and only its settings go. To take the model away: ollama rm ${displayText(model)}, on the computer that it is on.\n`);
+  }
   const answer = await terminal.ask(`Take ${what} out of providers.json? (y/N) `);
   if (answer === undefined) {
     throw new Interrupted();
@@ -460,7 +490,9 @@ async function remove(argv: string[], { terminal, env }: ModelOptions): Promise<
 
 export async function runModel(argv: string[], options: ModelOptions): Promise<number> {
   const [sub, ...rest] = argv;
-  if (sub === undefined || sub === "help" || sub === "--help" || sub === "-h") {
+  const isHelp = (word: string | undefined) => word === "--help" || word === "-h";
+  // A server can be named "help", but then an address follows.
+  if (sub === undefined || sub === "help" || argv.some(isHelp) || (rest.length === 1 && rest[0] === "help")) {
     options.terminal.write(`${modelUsage()}\n`);
     return 0;
   }

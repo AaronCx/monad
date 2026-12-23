@@ -28,7 +28,7 @@ import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
 
 export type { TurnStats } from "./loop.ts";
-export { lookAtServer, type ServerLook, wholeName } from "./found.ts";
+export { lookAtServer, type ServerLook, type ServerModel, wholeName } from "./found.ts";
 export { askForModels, type Offer, type OfferedModel } from "./catalog.ts";
 export { removeMember, setMember } from "./json-edit.ts";
 export { createMixedResolver } from "./mixed.ts";

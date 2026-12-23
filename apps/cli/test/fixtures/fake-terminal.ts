@@ -48,6 +48,14 @@ export class FakeTerminal implements Terminal {
     return await this.ask(question);
   }
 
+  async quietly<T>(work: Promise<T>): Promise<T | undefined> {
+    const { promise: interrupted, resolve } = Promise.withResolvers<undefined>();
+    const stop = this.onInterrupt(() => resolve(undefined));
+    const answer = await Promise.race([work, interrupted]);
+    stop();
+    return answer;
+  }
+
   onInterrupt(handler: () => void): () => void {
     this.interrupt = handler;
     return () => {

@@ -176,7 +176,10 @@ describe("a company with a key", () => {
     write({ providers: { anthropic: { baseURL: `${url}v1` } } });
     const { code, said } = await monad(["add", "anthropic"], [KEY, "1"]);
     expect([code, asked]).toEqual([0, [{ path: "GET /v1/models", key: KEY }]]);
-    expect(said).toContain("the server that providers.json names anthropic");
+    // Before the key is asked for, because the name says something else.
+    const [before, after] = said.split("API key for") as [string, string];
+    expect(before).toBe(`providers.json has another address for anthropic: ${url}v1. The key goes there.\n`);
+    expect(after).toContain("Asking the server that providers.json names anthropic.");
     expect(JSON.parse(read() as string)).toEqual({ providers: { anthropic: { baseURL: `${url}v1`, apiKey: KEY } }, models: { "anthropic/claude-x": {} } });
     // The same rule as for a chat: a key does not go through a network in the clear.
     write({ providers: { openai: { baseURL: "http://192.0.2.7/v1" } } });
@@ -263,6 +266,41 @@ describe("a server of the owner's", () => {
     expect((await monad(["add", "pc", "--url", gone.url], ["y"])).code).toBe(0);
     expect(JSON.parse(read() as string)).toEqual({ providers: { pc: { baseURL: gone.url } } });
     expect((await monad(["add", "pc"])).error).toBe("pc does not answer. It may be off or asleep. Nothing was changed.");
+  });
+
+  test("one that was off when its address was written gets the address that its models are under, once it answers", async () => {
+    const { url } = serve({ key: false });
+    await monad(["add", "studio", "--url", url], ["y"], undefined, { is: "off" });
+    expect(JSON.parse(read() as string)).toEqual({ providers: { studio: { baseURL: url } } });
+    expect((await monad(["add", "studio"], ["1"])).code).toBe(0);
+    const written = { providers: { studio: { baseURL: `${url}v1` } }, models: { "studio/m-one": {} } };
+    expect(JSON.parse(read() as string)).toEqual(written);
+    // One that is right is not touched, whatever else the entry has, and a company has none of its own.
+    const mine = `{"providers":{"studio":{ "baseURL" : "${url}v1", "paid":false}},"models":{"studio/m-one":{}}}`;
+    write(mine);
+    expect([(await monad(["add", "studio"], ["1"])).code, read()]).toEqual([0, mine]);
+  });
+
+  test("an Ollama that is slow to say what its models can do is waited for, and what is still open is no missing model", async () => {
+    const pc = ollama({ models: { "qwen3:8b": { context: 40_960 } } });
+    const slow = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: async (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/api/show") await Bun.sleep(2500);
+        return await fetch(new URL(pathname, pc.url), { method: request.method, body: request.method === "POST" ? await request.text() : undefined });
+      },
+    });
+    stops.push(() => slow.stop(true));
+    const { said } = await monad(["add", "pc", "--url", `http://127.0.0.1:${slow.port}`]);
+    expect(said).toStartWith("Asking pc.\npc is an Ollama, and its models are in monad's list.");
+    expect(said).toContain("  qwen3:8b\n");
+    const seeing = async (...models: Extract<ServerLook, { is: "ollama" }>["models"]) => (await monad(["add", "pc"], [], undefined, { is: "ollama", models })).said;
+    expect(await seeing({ name: "one" }, { name: "two" })).toBe("Asking pc.\npc has not said yet what 2 of its models can do. They come into monad's list as soon as it has.\n");
+    expect(await seeing({ name: "one", fits: "yes" }, { name: "two" })).toContain("  one\nTry one: monad run --backend native:pc/one\npc has not said yet what 1 of its models can do.");
+    expect(await seeing({ name: "one", fits: "no-tools" })).toBe("Asking pc.\npc has no model yet that monad can work with. On this computer run: ollama pull qwen3:8b\n");
   });
 
   test("any other server: its list, the address where that is, and no key unless it wants one", async () => {
@@ -386,9 +424,12 @@ describe("what the command refuses", () => {
   });
 
   test("its help", async () => {
-    for (const args of [[], ["--help"], ["help"]]) {
-      expect((await monad(args)).said).toStartWith("Usage: monad model <command>\n");
+    for (const args of [[], ["--help"], ["help"], ["add", "--help"], ["add", "help"], ["add", "openai", "-h"], ["remove", "-h"], ["remove", "help"]]) {
+      const terminal = new FakeTerminal({ interactive: false });
+      expect([await runModel(args, { terminal, env }), terminal.output]).toEqual([0, expect.stringMatching(/^Usage: monad model <command>\n/)]);
     }
+    // It is a name too.
+    expect((await monad(["add", "help", "--url", "http://192.0.2.7"], [], undefined, { is: "ollama", models: [] })).code).toBe(0);
   });
 });
 
@@ -419,6 +460,10 @@ describe("remove", () => {
     expect(read()).toBe(FILE.replace('"openai/a": {}, ', ""));
     // An Ollama's model is there because the Ollama has it.
     expect((await monad(["remove", "pc/other"])).error).toContain("ollama rm");
+    const { said } = await monad(["remove", "pc/b"], ["y"]);
+    expect(said).toStartWith("If pc is an Ollama, the model stays in monad's list as long as it is there, and only its settings go. To take the model away: ollama rm b, on the computer that it is on.\nTake the model pc/b out");
+    write({ models: { "ollama/a": { contextWindow: 9000 } } });
+    expect((await monad(["remove", "ollama/a"], [""])).said).toStartWith("The model stays in monad's list as long as ollama has it, and only its settings go.");
   });
 });
 
@@ -488,6 +533,47 @@ describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
     expect(run.screen()).not.toContain(KEY.slice(0, 12));
     expect(run.screen()).not.toContain("*");
     expect(JSON.parse(read() as string)).toMatchObject({ providers: { anthropic: { apiKey: KEY } }, models: { "anthropic/m-two": {} } });
+  });
+
+  test("a key that is pasted again while the server is asked is on no screen and answers no question, and Ctrl-C ends the wait", async () => {
+    const waiting: (() => void)[] = [];
+    const slow = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch: async () => {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+        return Response.json({ data: [{ id: "m-one" }] });
+      },
+    });
+    stops.push(() => slow.stop(true));
+    write({ providers: { anthropic: { baseURL: `http://127.0.0.1:${slow.port}/v1` } } });
+    const before = read();
+    const started = async (count: number) => {
+      const run = inTerminal("model", "add", "anthropic");
+      await run.reads("paste it: ");
+      await Bun.sleep(300);
+      run.press(`${KEY}\r`);
+      await waitFor(() => waiting.length === count, "the question to the server");
+      run.press(`${KEY}\r`);
+      await Bun.sleep(300);
+      return run;
+    };
+    const run = await started(1);
+    waiting[0]?.();
+    await run.reads("part of a name: ");
+    await Bun.sleep(300);
+    run.press("\r");
+    expect(await run.proc.exited).toBe(1);
+    expect(run.screen()).toContain("No model was chosen.");
+    expect(run.screen()).not.toContain(KEY.slice(0, 12));
+    const stopped = await started(2);
+    stopped.press("\u0003");
+    expect(await stopped.proc.exited).toBe(130);
+    waiting[1]?.(); // A server of Bun's does not stop before its answers are done.
+    expect(stopped.screen()).toContain("Nothing was changed.");
+    expect(stopped.screen()).not.toContain(KEY.slice(0, 12));
+    expect(read()).toBe(before);
   });
 
   test("Ctrl-C at the key ends the command with 130, and the file is as it was", async () => {

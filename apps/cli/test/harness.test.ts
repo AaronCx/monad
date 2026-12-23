@@ -61,6 +61,39 @@ test("who gets a chat, whether that is here and whether it is paid by use", () =
   );
 });
 
+test("what is left out is not called not installed, a server that has not said all is not asked to sign in, and what a phone reads of a model is there", () => {
+  const provider = { id: "ollama", name: "ollama", here: true, paid: false, ask: "The whole sentence.", mark: "0123456789abcdef" };
+  const base = { harness: { id: "monad", name: "monad" }, provider };
+  const model = (id: string, description?: string) => ({ ...base, id: `native:ollama/${id}`, name: id, models: [{ id, name: id, ...(description === undefined ? {} : { description }) }] });
+  const little = "Holds little text. Good for short tasks.";
+  expect(
+    harnessText([
+      { ...model("big"), state: "ready" },
+      { ...model("tiny", little), state: "ready" },
+      { ...model("small", little), state: "ready" },
+      { ...model("gone"), state: "not_installed", detail: "the Ollama has no gone" },
+      { ...base, id: "native:ollama", name: "ollama", state: "not_installed", hint: "for a phone", detail: "at http://127.0.0.1:1/: a cannot use tools" },
+      { ...base, id: "native:pc", name: "pc", state: "unknown", hint: "for a phone", detail: "the Ollama at http://192.0.2.7/ has not said yet what these models can do: b" },
+    ]),
+  ).toBe(
+    [
+      "HARNESS  BACKEND              PROVIDER                  STATE          VERSION",
+      "monad    native:ollama/big    ollama, on this computer  ready",
+      "monad    native:ollama/tiny   ollama, on this computer  ready",
+      "monad    native:ollama/small  ollama, on this computer  ready",
+      "monad    native:ollama/gone   ollama, on this computer  not installed",
+      "monad    native:ollama        ollama, on this computer  left out",
+      "monad    native:pc            ollama, on this computer  unknown",
+      "",
+      "native:ollama/tiny, native:ollama/small: Holds little text. Good for short tasks.",
+      "monad: the Ollama has no gone",
+      "monad: at http://127.0.0.1:1/: a cannot use tools",
+      "monad: the Ollama at http://192.0.2.7/ has not said yet what these models can do: b",
+      "",
+    ].join("\n"),
+  );
+});
+
 test("what to do about each state", () => {
   const reason = (entry: Partial<HarnessEntry>) => harnessText([{ ...claude, ...entry }]).split("\n").slice(3).join("\n");
   expect(reason({ state: "not_signed_in" })).toBe(
