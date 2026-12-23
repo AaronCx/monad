@@ -88,7 +88,8 @@ public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String
     public var description: String?
-    /// Nil when nobody knows them yet: Claude tells those of a model only once it ran. Empty when it has none.
+    /// Nil when nobody knows them yet: Claude tells those of a model only once it ran. Nil too for a model of monad's own loop, and there none
+    /// ever come: monadd takes no effort for it. Empty when the model has none.
     public var efforts: [String]?
 }
 
