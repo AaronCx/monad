@@ -278,7 +278,12 @@ test("asking again takes back every number that a phone could still sign with, a
     expect(door.askAgain(id)).toBe(raised);
     // A signed request that got stuck on its way, as one that chooses skip will be, finds its number gone.
     const start = { projectId: null, backend: "claude-acp", mode: "interactive", prompt: { id: crypto.randomUUID(), text: "late" } };
-    expect(refusal(await phone.send("POST", "/app/v1/sessions", { body: start, nonce: number }))).toEqual([401, "nonce_refused"]);
+    const late = await phone.send("POST", "/app/v1/sessions", { body: start, nonce: number });
+    expect([...refusal(late), late.json.error.message]).toEqual([
+      401,
+      "nonce_refused",
+      "That took too long, was sent before, or was taken back because somebody had a session ask again. Look at it again, then sign once more.",
+    ]);
     const card = question as Question;
     const { choices } = JSON.parse(card.card) as QuestionCard;
     const yes = { cardSha256: sha256Hex(card.card), choiceId: choices[0]?.id };
@@ -350,7 +355,7 @@ test("the messages of a phone that does not know of it wait or are refused, sign
   expect([...refusal(signed), signed.json.error.message]).toEqual([
     409,
     "permissions_changed",
-    "Who says yes in this session has changed. Look at it again, then send the message once more.",
+    "Who says yes in this session has changed. Look at it again, then send the message once more. If the same comes back, have the session ask again. On the computer: monad permissions ask <session>",
   ]);
   expect(manager.queue(id).prompts).toEqual([]);
 

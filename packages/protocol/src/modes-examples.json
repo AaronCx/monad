@@ -145,7 +145,7 @@
       "answer": {
         "error": {
           "code": "permissions_changed",
-          "message": "Who says yes in this session has changed. Look at it again, then send the message once more."
+          "message": "Who says yes in this session has changed. Look at it again, then send the message once more. If the same comes back, have the session ask again. On the computer: monad permissions ask <session>"
         }
       }
     },
@@ -159,7 +159,7 @@
       "answer": {
         "error": {
           "code": "signature_required",
-          "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository."
+          "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
         }
       }
     },
@@ -173,7 +173,7 @@
       "answer": {
         "error": {
           "code": "signature_required",
-          "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository."
+          "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
         }
       }
     },

@@ -94,7 +94,7 @@
     {
       "status": 401,
       "code": "signature_required",
-      "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository."
+      "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
     }
   ]
 }
