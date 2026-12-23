@@ -2,7 +2,7 @@ import { type OpenPairingResponse, type PairingStatus, parseProofPairingLink } f
 import type { PairingControl, Refusal } from "./app-control.ts";
 import { encodeQr } from "./qr.ts";
 import { drawQr, fittingQuietZone, NARROW_QUIET_ZONE, qrWidth } from "./qr-terminal.ts";
-import { displayText } from "./render.ts";
+import { displayText, localTime, nameKey } from "./render.ts";
 import { isYes, type Terminal } from "./terminal.ts";
 
 /**
@@ -357,6 +357,8 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
       }
       if (confirmed.code === "wrong_digits") {
         say(withPhoneNote("The digits were wrong three times: this code is used up. Run monad device pair for a new one.", confirmed.pairing));
+        // From a changed link both sides make other digits, so the right ones do not fit either.
+        say("If you typed what the phone showed, the link was changed on its way there. Scan the next code from this screen.");
       } else if (confirmed.pairing.state === "confirmed") {
         return await withoutTheFour();
       } else {
@@ -383,6 +385,14 @@ export async function pairDevice(deps: PairDeps): Promise<number> {
     say(
       `Paired: ${quoted(asked.phone.name)} can reach this computer now. monad device list shows it, and monad device revoke ${collected.deviceId ?? "<id>"} removes it.`,
     );
+    // Whether it is the same phone, monadd cannot know. Paired anew it has new keys, and the old entry keeps working.
+    const named = nameKey(asked.phone.name);
+    const devices = await control.devices().catch(() => []);
+    for (const older of devices.filter((d) => d.id !== collected.deviceId && nameKey(d.name) === named)) {
+      say(
+        `Another phone called ${quoted(older.name)} is on the list, paired ${localTime(older.pairedAt)}. If it is this one from before, take it off: monad device revoke ${older.id}`,
+      );
+    }
     return PAIRED;
   } finally {
     stopListening();
