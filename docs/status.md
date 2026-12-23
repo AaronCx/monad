@@ -28,19 +28,19 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a phone and a computer have not answered a question together yet |
-| Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract (PR #68) and the computer's side (PR #71) are merged: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
+| Proof on both sides | `app/proof-contract`, `app/proof-daemon` | the contract (PR #68) and the computer's side (PR #71, and #74 for refused requests) are merged: see below. The app's side is not in the source tree yet, and no phone is paired before it is there |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
-| The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side (PR #75): see below. The app's side is not in the source tree |
-| Any model in a chat | `app/any-model` | the first three steps are built, all of them in monad's own loop: see below. Changing the provider of a session, agreeing to it, OpenRouter and the app's side are not |
+| The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
+| Any model in a chat | `app/any-model` | the first three steps are built and reviewed, all of them in monad's own loop: see below. Changing the provider of a session, agreeing to it, OpenRouter and the app's side are not |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
 ## Any model in a chat: what the loop sends
 
-Built 2026-12-22 on `app/any-model`, from `3c02d79` of `app/harness-options`. A chat on monad's own loop is to go on at any
-model: one on this computer, a paid one, and back. These three steps make what the loop sends good for each of them. A
-session still cannot change its provider: the engine refuses it, and only the tests write another one into its record.
-Decision record 0011 has what is sent and why, with the pages that say so.
+Built 2026-12-22 on `app/any-model`, from `3c02d79` of `app/harness-options`, with `main` up to `882066b` (PR #75) in it.
+A chat on monad's own loop is to go on at any model: one on this computer, a paid one, and back. These three steps make
+what the loop sends good for each of them. A session still cannot change its provider: the engine refuses it, and only
+the tests write another one into its record. Decision record 0011 has what is sent and why, with the pages that say so.
 
 ### Gates
 
@@ -48,10 +48,13 @@ Decision record 0011 has what is sent and why, with the pages that say so.
 |---|---|
 | `bun run lint` | ok, 458 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages` and `apps` but `e2e`, one at a time, Bun 1.3.14, after the fixes of the review | 3,703 pass, 17 skip (196 files). Two tests of `packages/checks`, which this branch does not touch, first ran into their limit of 5 s beside other work; their file passed in each of nine more runs |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, with `main` in it | 4,024 pass, 17 skip, 0 fail (215 files) |
 | a one-shot `monad exec` on a fake local server, the bodies of its requests before the first step and after each one | the same bytes but for the ids of the calls |
+| the same after the last fixes: 480 random one-shot runs of the loop, many near the budget, with refusals and with errors in the middle of an answer, against `5f9310e` | the same bytes in every run but for the ids. In 240 more with half an emoji in the answers, that character is the only other difference |
+| 300 random chats of 16 messages that move between six sizes of model, with restarts and with text of two densities, before the last fixes and after them | all of the last four messages failed in 20 chats before and in 6 after. Those 6 are too long for their model with everything shortened |
 | 54 mutations, each taking one rule out (the ids, one message of the person, the line, the keys, the second shortening, each address and option, each sentence, each reason to drop the thinking, and so on) | 50 caught at first. For three a test was added, and catches them. The last one showed a filter that did nothing, and it is gone |
 | 27 more for the fixes of the review (the count of tokens, calls one by one, half an emoji, words that name a place, and so on) | 25 caught at first; for the other two a test was added, and catches them |
+| 48 more for the fixes of the last two readings (the forms of a refusal, what is thinking, what is whole again, and so on) | 41 caught at first; for six a test was added, and catches them; the last one showed half of a pattern that did nothing, and it is gone |
 
 ### What landed
 
@@ -60,7 +63,11 @@ Decision record 0011 has what is sent and why, with the pages that say so.
   is taken out. A server with Mistral's chat template refused every turn with a call before. Calls that a model made at once
   stand one by one for an `openai-compatible` server, where Llama's templates refuse two, and half an emoji is gone.
 - **A wrong count of tokens ends no chat.** The size of a request is an estimate. Thinking that goes back is counted beside
-  it, only the model's own count can end a turn, and a request that is refused as too long makes the next one shorter.
+  it, and is never taken for more than the server says that the model thought. The first request of a turn is sent unless
+  it is too long at the least size, so the server corrects a wrong number. What such a number had shortened is whole again
+  after that, and a request that is refused as too long makes the next one shorter, by half where that much can go.
+- **A refusal as too long is recognized** in the words or codes of Anthropic, OpenAI, OpenRouter and what stands behind it,
+  llama.cpp, vLLM and LM Studio.
 - A chat whose last two outputs do not fit a smaller model is shortened further, where it ended at once before.
 - **OpenAI and Anthropic as their pages want it today,** at their own addresses only: the Responses interface with
   `store: false`, and the mark for prompt caching. Gateways and mixed turns are asked as before.
@@ -93,8 +100,12 @@ Decision record 0011 has what is sent and why, with the pages that say so.
   `providerOptions` (record 0011 has the words).
 - A Llama 3 model that makes two calls at once is refused at the next step of that turn, as before. The message after it
   is taken.
-- After a restart or a change of the model, a text far denser than usual can be refused as too long once or twice before
-  the chat is shortened enough. Before, it was refused every time.
+- After a restart or a change of the model, a text far denser than usual can be refused as too long before the chat is
+  shortened enough, as a rule once. Before, it was refused every time.
+- A chat that is too long for its model for good is sent at every message, and refused. Ollama does not refuse it but leaves
+  out the oldest messages, and monad does not notice.
+- How Groq, xAI, Google, Mistral and others say that a chat is too long is not known to monad. There, also behind OpenRouter
+  without its code for it, the chat is not shortened.
 - An error names no host and no path by the form of its words. A computer's bare name in an unusual sentence can get
   through, and a harmless word like `a.b.c` hides the sentence. monadd's log has it.
 - Nothing of this has run on Linux or on Windows yet.

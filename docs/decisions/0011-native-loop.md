@@ -541,13 +541,13 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   OpenAI), or than the model wrote, where that is not said. What is above that is text denser than the turn began with,
   and the number goes up: tool outputs of that kind were taken for thinking before, and when "the thinking" was dropped
   near the budget, the next request was refused. What is shortened by a count with thinking in it is whole again at the
-  next message. The input budget is the window less `maxOutputTokens`. Above 90% of it,
-  the oldest tool outputs become one line each, down to 60%, never the last two. Still over: the most of the model's own
-  text per step and of each call argument that requests hold is halved, from 64,000 characters down to 500. Still over:
-  the last two outputs become a line too, if the person has written since they came; those of the running turn never do.
-  A chat with two large outputs ended at once on a small model before, also at "hello". Still over: the turn ends
-  (`max_tokens` in ACP, `context_exhausted` in exec), under the condition that follows. Messages are never dropped,
-  prompts are never cut, and the log keeps everything.
+  next message. The input budget is the window less `maxOutputTokens`. Above 90% of it, the oldest tool outputs become
+  one line each, down to 60%, never the last two. Still over: the most of the model's own text per step and of each call
+  argument that requests hold is halved, from 64,000 characters down to 500. Still over: the last two outputs become a
+  line too, if the person has written since they came; those of the running turn never do. A chat with two large outputs
+  ended at once on a small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP,
+  `context_exhausted` in exec), under the condition that follows. Messages are never dropped, prompts are never cut, and
+  the log keeps everything.
 - A turn ends for its size without a request only after its first one and by this model's own count, or when it is too
   long at 0.25. A wrong number would never be corrected otherwise, and the chat would be over. The count in the log, for
   the first request after a restart or on another model, can have thinking in it, and is taken for one token a character
@@ -565,8 +565,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   chat at the most, if that much can go, and it stays so. With one budget a chat in dense text was refused up to five
   times, once for each halving. That can be more than one token a character, since the server's window can be smaller than
   `contextWindow` says: the chat then goes on after one refusal each time that it is full. A text far denser than 0.25
-  can still take a second turn. After a whole call the turn
-  goes on as it always did and nothing is learned, so that a one-shot run sends the same bytes.
+  can still take a second turn. After a whole call the turn goes on as it always did and nothing is learned, so that a
+  one-shot run sends the same bytes.
 - Errors: a provider's message is scrubbed and cut to 500 characters. Five failures have a sentence of monad's
   instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the
   providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make
