@@ -448,8 +448,9 @@ export function idBaseUrlRefusal(spec: NativeSpec, env: Env, config = loadProvid
 }
 
 export interface NativeModel {
-  /** With what keepThinking knows, at a company's own address. */
-  model: Exclude<LanguageModel, string> & { thinking?: Thinking };
+  model: Exclude<LanguageModel, string>;
+  /** What keepThinking knows, at a company's own address. Beside the model, because a wrapper around that would lose it. */
+  thinking: Thinking | undefined;
   settings: {
     contextWindow: number;
     maxOutputTokens: number;
@@ -540,7 +541,7 @@ export function buildNativeModel(
   const { contextWindow = usual, ...set } = config.models?.[`${provider}/${spec.model}`] ?? {};
   const model = models[dialect]()(spec.model);
   return {
-    model: asCompany ? keepThinking(model) : model,
+    ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
     settings: {
       contextWindow,
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),

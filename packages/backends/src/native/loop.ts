@@ -47,7 +47,7 @@ const NO_TOKENS = {
 export type TurnStats = typeof NO_TOKENS & { steps: number; stop: "running" | Ending | "error" };
 
 /** What one backend keeps for all its turns. */
-export interface Agent extends Pick<NativeModel, "model" | "settings" | "oneCallEach"> {
+export interface Agent extends Pick<NativeModel, "model" | "thinking" | "settings" | "oneCallEach"> {
   instructions: string;
   tools: NativeTool<any>[];
   toolSet: ToolSet;
@@ -243,11 +243,11 @@ export class Turn {
       }
     };
     if (this.thought > 0 && size() > 0.9 * budget) {
-      agent.model.thinking?.drop();
+      agent.thinking?.drop();
       this.thought = 0;
     }
     if (size() > 0.9 * budget) {
-      agent.isGuessed ||= agent.model.thinking?.sent;
+      agent.isGuessed ||= agent.thinking?.sent;
       shorten(toolMessages(this.messages).slice(0, -2));
     }
     while (size() > budget && agent.saidLimit > LEAST_SAID) {
@@ -266,7 +266,7 @@ export class Turn {
   /** One model call and the tool calls it asks for. Returns how the turn ends, if it does. */
   private async step(): Promise<Ending | undefined> {
     const { agent, messages, signal } = this;
-    const { thinking } = agent.model;
+    const { thinking } = agent;
     this.stats.steps += 1;
     const chars = this.charsIn(messages);
     const { text, calls, usage, finishReason, failure } = await this.stream();

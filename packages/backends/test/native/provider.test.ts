@@ -716,16 +716,16 @@ describe("what only a company's own address gets", () => {
     at();
     const { url, body, native } = await requestFrom("openrouter/anthropic/claude-x");
     expect([url, body.cache_control, body.max_tokens]).toEqual(["https://openrouter.ai/api/v1/chat/completions", EPHEMERAL, 8192]);
-    expect([native.settings.contextWindow, native.model.thinking]).toEqual([128_000, expect.objectContaining({ sent: false })]);
+    expect([native.settings.contextWindow, native.thinking]).toEqual([128_000, expect.objectContaining({ sent: false })]);
     const other = await requestFrom("openrouter/z-ai/glm-5");
     expect(Object.keys(other.body).sort()).toEqual(["max_tokens", "messages", "model", "stream", "stream_options"]);
     // What a model thought goes back to any of them.
-    expect(other.native.model.thinking).toBeDefined();
+    expect(other.native.thinking).toBeDefined();
     at(undefined, { cache_control: { ...EPHEMERAL, ttl: "1h" }, provider: { data_collection: "deny" } });
     expect((await requestFrom("openrouter/anthropic/claude-x")).body).toMatchObject({ cache_control: { ...EPHEMERAL, ttl: "1h" }, provider: { data_collection: "deny" } });
     at("https://gateway.example/v1");
     const gateway = await requestFrom("openrouter/anthropic/claude-x");
-    expect([gateway.url, gateway.body.cache_control, gateway.native.model.thinking]).toEqual(["https://gateway.example/v1/chat/completions", undefined, undefined]);
+    expect([gateway.url, gateway.body.cache_control, gateway.native.thinking]).toEqual(["https://gateway.example/v1/chat/completions", undefined, undefined]);
   });
 
   test("a gateway in their place is asked as before", async () => {

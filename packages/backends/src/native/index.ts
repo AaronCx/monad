@@ -66,6 +66,8 @@ export interface NativeBackendOptions {
   env?: Record<string, string | undefined>;
   /** For tests: used instead of the model the id names. It makes no request, so `beforeSend` is asked as the turn begins. */
   model?: NativeModel["model"];
+  /** For tests: what keepThinking knows of that one. */
+  thinking?: NativeModel["thinking"];
 }
 
 /** How a turn's ending is called in ACP, where the name differs. */
@@ -162,19 +164,20 @@ export class NativeBackend implements SessionBackend {
   }
 
   /** What a turn asks for and how its failures read, by the backend id. Throws what is wrong with the id or its settings. */
-  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "settings" | "oneCallEach" | "errorText"> {
+  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "thinking" | "settings" | "oneCallEach" | "errorText"> {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
     }
-    const { idBaseUrl, env = process.env } = this.options;
-    const { model, settings, oneCallEach, baseURL } = orSetupError(
+    const { idBaseUrl, env = process.env, model: scripted } = this.options;
+    const { model, thinking, settings, oneCallEach, baseURL } = orSetupError(
       () => buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request }),
       `monad cannot use ${spec.provider} as it is set up now. Choose another model, or run on the computer: monad harness`,
     );
     this.learnKeys(config);
     return {
-      model: this.options.model ?? this.watched(model),
+      model: scripted ?? this.watched(model),
+      thinking: scripted ? this.options.thinking : thinking,
       settings,
       oneCallEach,
       errorText: (error) => {

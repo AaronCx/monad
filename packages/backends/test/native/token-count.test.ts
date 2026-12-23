@@ -82,9 +82,9 @@ const NO_ROOM =
 const textOf = (request: Request | undefined) => JSON.stringify(request?.prompt);
 
 /** The chat goes on in a new monadd, on a model with these settings. */
-async function goOn(run: Awaited<ReturnType<typeof session>>, model: NonNullable<Setup["options"]>["model"], config: object) {
+async function goOn(run: Awaited<ReturnType<typeof session>>, options: Setup["options"], config: object) {
   await run.manager.shutdown();
-  const next = daemon([], { store: run.store, root: run.root, config, options: { model } });
+  const next = daemon([], { store: run.store, root: run.root, config, options });
   const attached = client();
   next.manager.attach(run.id, attached);
   return async (text: string) => {
@@ -100,7 +100,7 @@ test.each([
 ])("a turn whose thinking fills the window goes on without it, and so does the chat: %s", async (_name, steps, thinks) => {
   const claude = counting({ window: 200_000, thinks });
   const settings = models(200_000, 32_000);
-  const run = await session([], { config: settings, options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: settings, options: keepThinking(claude.model) });
   readme(run, 600);
   expect(await run.prompt(`read ${steps}`)).toMatchObject({ stopReason: "end_turn" });
   expect(Math.max(...claude.inputs)).toBeWithin(100_000, 168_000); // It had its thinking as long as there was room.
@@ -113,7 +113,7 @@ test.each([
 
 test("a long message after a turn with much thinking is sent", async () => {
   const claude = counting({ window: 200_000, thinks: 5000 });
-  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 32_000), options: keepThinking(claude.model) });
   readme(run, 60);
   await run.prompt("read 2");
   expect(await run.prompt("a".repeat(63_000))).toMatchObject({ stopReason: "end_turn" });
@@ -122,11 +122,11 @@ test("a long message after a turn with much thinking is sent", async () => {
 
 test.each([25_000, 60_000])("a short chat with a thought of %i tokens moves to a small model, and nothing of it is cut", async (thinks) => {
   const claude = counting({ window: 200_000, thinks });
-  const run = await session([], { config: models(200_000, 64_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 64_000), options: keepThinking(claude.model) });
   readme(run, 600);
   await run.prompt("read 1");
   const local = counting({ window: 32_768 });
-  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  const prompt = await goOn(run, { model: local.model }, models(32_768, 8192));
   expect(await prompt("hello")).toBe("end_turn");
   expect(JSON.stringify(local.model.doStreamCalls[0]?.prompt)).not.toContain("[output elided");
   expect(await prompt("hello again")).toBe("end_turn");
@@ -134,10 +134,10 @@ test.each([25_000, 60_000])("a short chat with a thought of %i tokens moves to a
 
 test("a count from the log ends no turn, even when nothing is left to shorten", async () => {
   const claude = counting({ window: 200_000, thinks: 60_000 });
-  const run = await session([], { config: models(200_000, 64_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 64_000), options: keepThinking(claude.model) });
   await run.prompt("a word ".repeat(4000));
   const local = counting({ window: 32_768 });
-  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  const prompt = await goOn(run, { model: local.model }, models(32_768, 8192));
   expect(await prompt("hello")).toBe("end_turn");
   expect(local.inputs).toEqual([expect.any(Number)]);
 });
@@ -149,7 +149,7 @@ test("a small model that thinks answers after a restart", async () => {
   for (const text of ["one", "two", "three"]) {
     expect(await run.prompt(text)).toMatchObject({ stopReason: "end_turn" });
   }
-  const prompt = await goOn(run, local(), settings);
+  const prompt = await goOn(run, { model: local() }, settings);
   expect(await prompt("four")).toBe("end_turn");
   expect(await prompt("five")).toBe("end_turn");
 });
@@ -163,7 +163,7 @@ test.each([0.6, 1])("at %d tokens a character a chat that a restart made whole a
     expect(await run.prompt("read 1")).toMatchObject({ stopReason: "end_turn" });
   }
   const next = local();
-  const prompt = await goOn(run, next.model, settings);
+  const prompt = await goOn(run, { model: next.model }, settings);
   expect([await prompt("and now?"), await prompt("and now?"), await prompt("and then?")]).toEqual([TOO_LONG, "end_turn", "end_turn"]);
 });
 
@@ -181,7 +181,7 @@ test.each(refusals)("whatever form a refusal as too long has, the next message f
   for (let turn = 1; turn <= 10; turn += 1) {
     await run.prompt("read 1");
   }
-  const prompt = await goOn(run, counting({ window: 32_768, perChar: 0.6, refuse }).model, settings);
+  const prompt = await goOn(run, { model: counting({ window: 32_768, perChar: 0.6, refuse }).model }, settings);
   expect([await prompt("and now?"), await prompt("and now?"), await prompt("and then?")]).toEqual([sentence, "end_turn", "end_turn"]);
 });
 
@@ -207,7 +207,7 @@ test.each([
   ["OpenAI's sizes", 128_000, 8192, 0],
 ])("outputs that are denser than the turn's beginning are no thinking: %s", async (_name, window, answer, room) => {
   const paid = counting({ window, room, thinks: 300 });
-  const run = await session([], { config: models(window, answer), options: { model: keepThinking(paid.model) } });
+  const run = await session([], { config: models(window, answer), options: keepThinking(paid.model) });
   readme(run, 14_000, CHINESE);
   expect(await run.prompt("read 60 by 3").catch(String)).toMatchObject({ stopReason: "end_turn" });
   expect(errors(run.log())).toEqual([]);
@@ -217,7 +217,7 @@ test.each([
 
 test("what the model writes in a dense text is no thinking where the server says how much was", async () => {
   const claude = counting({ window: 200_000, room: 32_000, thinks: 300, reports: true, writes: 9000 });
-  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 32_000), options: keepThinking(claude.model) });
   readme(run, 14_000, CHINESE);
   expect(await run.prompt("write 15, read 20 by 3").catch(String)).toMatchObject({ stopReason: "end_turn" });
   expect(errors(run.log())).toEqual([]);
@@ -225,7 +225,7 @@ test("what the model writes in a dense text is no thinking where the server says
 
 test("where it does not say so, the turn's first count is still the least that a character is", async () => {
   const claude = counting({ window: 200_000, room: 32_000, perChar: 0.5, thinks: 300, writes: 9000, perChinese: 0.5 });
-  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 32_000), options: keepThinking(claude.model) });
   readme(run, 14_000);
   expect(await run.prompt("write 15, read 20 by 3").catch(String)).toMatchObject({ stopReason: "end_turn" });
   expect(errors(run.log())).toEqual([]);
@@ -234,7 +234,7 @@ test("where it does not say so, the turn's first count is still the least that a
 test("a request that its thinking made too long says nothing about the text", async () => {
   const claude = counting({ window: 100_000, thinks: 30_000 });
   // The settings have a larger window than the server, so nothing is dropped before it refuses.
-  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 32_000), options: keepThinking(claude.model) });
   readme(run, 9000);
   expect(await run.prompt("read 6").catch(String)).toBe(TOO_LONG);
   expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
@@ -243,7 +243,7 @@ test("a request that its thinking made too long says nothing about the text", as
 
 test("what is cut while thinking makes the count uncertain is whole again at the next message", async () => {
   const claude = counting({ window: 200_000, thinks: 7000 });
-  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 32_000), options: keepThinking(claude.model) });
   readme(run, 15_000);
   expect(await run.prompt(`read 12\n${CHINESE.repeat(5000)}`)).toMatchObject({ stopReason: "end_turn" });
   expect(textOf(claude.model.doStreamCalls.at(-1))).toContain("[output elided");
@@ -263,7 +263,7 @@ test("nor are they once much thinking has been dropped", async () => {
       return answer < 8 ? 28_000 : 300;
     },
   });
-  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 32_000), options: keepThinking(claude.model) });
   readme(run, 60);
   expect(await run.prompt("read 40 by 3").catch(String)).toMatchObject({ stopReason: "end_turn" });
   expect(errors(run.log())).toEqual([]);
@@ -271,7 +271,7 @@ test("nor are they once much thinking has been dropped", async () => {
 
 test("the thinking of all the steps before is no text either: nothing is shortened for it", async () => {
   const claude = counting({ window: 200_000, thinks: (answer) => (answer <= 5 ? 25_000 : 100) });
-  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 32_000), options: keepThinking(claude.model) });
   readme(run, 15_000);
   expect(await run.prompt("read 14")).toMatchObject({ stopReason: "end_turn" });
   expect(Math.max(...claude.inputs)).toBeGreaterThan(130_000);
@@ -281,7 +281,7 @@ test("the thinking of all the steps before is no text either: nothing is shorten
 
 test("outputs that are lighter than the turn's beginning are not taken for as dense", async () => {
   const claude = counting({ window: 200_000, thinks: 100 });
-  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 32_000), options: keepThinking(claude.model) });
   readme(run, 15_000);
   // About 390,000 characters: some 125,000 tokens, or 310,000 if each counted as those of the message do.
   expect(await run.prompt(`read 25\n${CHINESE.repeat(5000)}`)).toMatchObject({ stopReason: "end_turn" });
@@ -291,11 +291,11 @@ test("outputs that are lighter than the turn's beginning are not taken for as de
 
 test("what the log's count had shortened is whole again once the model has counted itself", async () => {
   const claude = counting({ window: 200_000, thinks: 20_000 });
-  const run = await session([], { config: models(200_000, 64_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 64_000), options: keepThinking(claude.model) });
   readme(run, 3000);
   await run.prompt("read 10");
   const local = counting({ window: 32_768 });
-  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  const prompt = await goOn(run, { model: local.model }, models(32_768, 8192));
   const requests = local.model.doStreamCalls;
   expect(await prompt("read 1")).toBe("end_turn");
   expect(textOf(requests[0])).toContain("[output elided");
@@ -314,11 +314,11 @@ test("what the log's count had shortened is whole again once the model has count
 
 test("a server that counts nothing: what the log's count had shortened stays so", async () => {
   const claude = counting({ window: 200_000, thinks: 2000 });
-  const run = await session([], { config: models(200_000, 64_000), options: { model: keepThinking(claude.model) } });
+  const run = await session([], { config: models(200_000, 64_000), options: keepThinking(claude.model) });
   readme(run, 3000);
   await run.prompt("read 10");
   const local = scriptedModel(Array(2).fill([...say("ok"), finish("stop", {})]));
-  const prompt = await goOn(run, local, models(32_768, 8192));
+  const prompt = await goOn(run, { model: local }, models(32_768, 8192));
   await prompt("hello");
   await prompt("a word ".repeat(500));
   const [first, second] = local.doStreamCalls;
@@ -334,7 +334,7 @@ test("the answers that the log's count had cut are whole again too", async () =>
     await run.prompt("tell me");
   }
   const local = counting({ window: 32_768 });
-  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  const prompt = await goOn(run, { model: local.model }, models(32_768, 8192));
   expect([await prompt("hello"), await prompt("and now?")]).toEqual(["end_turn", "end_turn"]);
   const whole = local.model.doStreamCalls.map((request) => textOf(request).split(answer).length - 1);
   expect(whole).toEqual([0, 8]);
@@ -352,7 +352,7 @@ test("a refusal takes half of the chat, where that much can go, so the next one 
     await run.prompt("tell me");
   }
   const local = counting({ window: 32_768 });
-  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  const prompt = await goOn(run, { model: local.model }, models(32_768, 8192));
   const endings = [];
   for (let turn = 1; turn <= 5; turn += 1) {
     endings.push(await prompt("and now?"));
@@ -385,7 +385,7 @@ test.each([
   readme(run, 15_000);
   await run.prompt(light);
   const local = counting({ window: 32_768 });
-  const prompt = await goOn(run, local.model, settings);
+  const prompt = await goOn(run, { model: local.model }, settings);
   const endings = [];
   for (let turn = 1; turn <= 6; turn += 1) {
     endings.push(await prompt("and now?"));
