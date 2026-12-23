@@ -922,21 +922,22 @@ public final class ConversationModel: Identifiable {
     private static func refusal(in event: LogEvent) -> String? { event.kind == .error ? OptionRefused(payload: event.payload)?.promptId : nil }
 
     /// What the log of the computer says of a message, the newest of it. Not every row of it was on this phone, so it is read back to where
-    /// the message was sent.
+    /// the message was sent. A close of before says nothing: a message at the computer opens a closed session again, and its log keeps the close.
     private func lookUp(_ id: String, after: Int64?) async -> Answer {
-        var isClosed = false
+        var closed: Int64 = 0, prompt: Int64 = 0
         var before: Int64?
         while true {
             let page: EventPage
             do { page = try await machine.client.events(of: session, before: before) }
             catch .refused(_, "not_found", _) { return .absent(isClosed: true) }
             catch { return .unknown(nil) }
-            isClosed = isClosed || page.events.contains { $0.kind == .closed }
+            closed = max(closed, page.events.last { $0.kind == .closed }?.seq ?? 0)
+            prompt = max(prompt, page.events.last { $0.kind == .prompt }?.seq ?? 0)
             if let event = page.events.last(where: { $0.kind == .prompt && Self.id(of: $0) == id || Self.refusal(in: $0) == id }) {
-                return event.kind == .prompt ? .started(event.seq) : .returned(event.seq, isClosed: isClosed)
+                return event.kind == .prompt ? .started(event.seq) : .returned(event.seq, isClosed: closed > event.seq)
             }
             guard !page.isFirst, let first = page.events.first?.seq, first > after ?? 0, first < before ?? .max else {
-                return .absent(isClosed: isClosed)
+                return .absent(isClosed: closed > prompt)
             }
             before = first
         }

@@ -72,10 +72,12 @@ extension FakeMachine {
         }
     }
 
-    /// Claude Code does not take Opus, which the session has. "first" waits for an answer, and everything else is over at once.
-    private func open(mode: SessionSummary.Mode = .interactive, refuses: Set<String> = ["opus"]) async throws -> Screen {
+    /// Claude Code does not take Opus, which the session has. "first" waits for an answer, and everything else is over at once. `wasClosed`:
+    /// somebody at the computer opened the session again, and the log keeps the close of before.
+    private func open(mode: SessionSummary.Mode = .interactive, refuses: Set<String> = ["opus"], wasClosed: Bool = false) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
         let session = await host.tell("a", mode: mode)
+        if wasClosed { await host.add(.closed, .null, to: session) }
         await host.set(refusedModels: refuses)
         let key = SoftwareKey(), own = SoftwareKey()
         let air = try #require(MachineClient(await host.device(named: "Air", key: key), key: key, transport: host))
@@ -94,8 +96,8 @@ extension FakeMachine {
 
     /// "go" is in the queue behind a turn. When that one ends, "go" starts, and the vendor has not said yet what it thinks of the model. Of its
     /// start and of what comes after it the conversation hears nothing yet.
-    private func openWithOneThatStarts() async throws -> Screen {
-        let screen = try await open(refuses: [])
+    private func openWithOneThatStarts(wasClosed: Bool = false) async throws -> Screen {
+        let screen = try await open(refuses: [], wasClosed: wasClosed)
         await screen.send("first")
         try await eventually("the question") { await !screen.host.open().isEmpty }
         await screen.send("go")
@@ -226,8 +228,8 @@ extension FakeMachine {
     // MARK: What runs
 
     /// It started, so the computer has nothing to give back, and by the time that is read it waits there again.
-    @Test func whatIsRefusedWhileItIsTakenBackIsTakenBack() async throws {
-        let screen = try await openWithOneThatStarts()
+    @Test(arguments: [false, true]) func whatIsRefusedWhileItIsTakenBackIsTakenBack(wasClosed: Bool) async throws {
+        let screen = try await openWithOneThatStarts(wasClosed: wasClosed)
         try await letItStart(screen)
         let (host, session) = (screen.host, screen.session)
         await screen.line.after("DELETE queue") { try await host.refuseNow(in: session) }
@@ -272,8 +274,8 @@ extension FakeMachine {
     }
 
     /// The queue was asked for while the message ran, so it says nothing of a message that is back.
-    @Test func whatIsRefusedAfterTheQueueWasAskedForWaitsThere() async throws {
-        let screen = try await openWithOneThatStarts()
+    @Test(arguments: [false, true]) func whatIsRefusedAfterTheQueueWasAskedForWaitsThere(wasClosed: Bool) async throws {
+        let screen = try await openWithOneThatStarts(wasClosed: wasClosed)
         let (host, session) = (screen.host, screen.session)
         await screen.line.after("GET queue") { try await host.refuseNow(in: session) }
         let asked = await screen.count("GET /sessions/\(session)/queue")
@@ -389,6 +391,27 @@ extension FakeMachine {
         #expect(screen.waiting.last == "go: failed(\"This message is not on Studio. It was not sent.\")")
         #expect(try await !screen.queue().contains("go"))
         #expect(await screen.prompts().filter { $0 == "go" } == ["go"])
+        await screen.app.end()
+    }
+
+    /// The person sends the same once more, and the phone asks the first try back. It is not said to be nowhere while it waits there, and no
+    /// second one goes out beside it.
+    @Test(arguments: [false, true]) func whatIsRefusedWhileItIsSentAgainIsAskedForOnceMore(wasClosed: Bool) async throws {
+        let screen = try await open(refuses: [], wasClosed: wasClosed)
+        let (host, session, talk) = (screen.host, screen.session, screen.talk)
+        await host.holdVendor()
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
+        try await screen.hear(false)
+        await screen.send("go")
+        await talk.takeBack(talk.outbox[0].id)
+        #expect(talk.takenNotice != nil)
+        await host.set(refusedModels: ["opus"])
+        await screen.line.after("DELETE queue") { try await host.refuseNow(in: session) }
+        await screen.send("go")
+        #expect(screen.waiting == ["go: failed(\"This message is not on Studio. It was not sent.\")"])
+        #expect(try await screen.queue().isEmpty)
+        #expect(await screen.prompts() == ["go"])
         await screen.app.end()
     }
 
@@ -712,9 +735,9 @@ extension FakeMachine {
         await screen.app.end()
     }
 
-    /// A closed session gives nothing back, and what waited there never runs.
-    @Test(arguments: [true, false]) func whereNothingCanBeWrittenTheComputerSaysWhatBecameOfIt(isClosed: Bool) async throws {
-        let screen = try await open()
+    /// A closed session gives nothing back, and what waited there never runs. That it was closed once says nothing.
+    @Test(arguments: [true, false], [false, true]) func whereNothingCanBeWrittenTheComputerSaysWhatBecameOfIt(isClosed: Bool, wasClosed: Bool) async throws {
+        let screen = try await open(wasClosed: wasClosed)
         await screen.send("go")
         try await screen.isShown(["refused: model"], ["go: queued"])
         await screen.host.withhold("queue")
@@ -725,6 +748,21 @@ extension FakeMachine {
         } else {
             #expect(screen.talk.draft.isEmpty && screen.waiting == ["go: queued"] && screen.talk.problem != nil)
         }
+        await screen.app.end()
+    }
+
+    /// The log does not have it, so it never came or it waits. The close is from before it was sent.
+    @Test(arguments: [true, false]) func whetherItWaitsNobodyKnowsWhereNothingCanBeWritten(isClosed: Bool) async throws {
+        let screen = try await open(refuses: [], wasClosed: true)
+        await screen.send("first")
+        try await eventually("the question") { await !screen.host.open().isEmpty }
+        try await screen.isShown(["first"])
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.send("go")
+        #expect(screen.isUnsure)
+        if isClosed { try await screen.air.close(screen.session) } else { await screen.host.set(isWritable: false, of: screen.session) }
+        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && (screen.talk.takenNotice == nil) == isClosed)
         await screen.app.end()
     }
 
