@@ -256,14 +256,14 @@ turn: it is an Ollama when it names a version and can show the model, or when it
 some of Ollama's pages for programs that know nothing else. KoboldCpp always names version 0.7.0, which is not its own, and calls
 itself something else on its first page (read in its source, 2026-12-23), so it is no old Ollama. Any other server gets the
 OpenAI-compatible form as before, after these questions. Its trouble is still for the request to say, but for silence (the table below).
-There the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
-`reasoning_effort`, does nothing at an Ollama; `think` says it. `openai-compatible` is never asked: it keeps to the form that it is
+At an Ollama the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
+`reasoning_effort`, does nothing there; `think` says it. `openai-compatible` is never asked: it keeps to the form that it is
 called after, and an Ollama behind it has the size that it was started with.
 
 **One that does one thing at a time** says nothing to these questions while it has a chat. `mlx_lm.server` was so up to its version 0.28.3 (read in
 its source). So monadd remembers, as long as it runs, at which addresses another program was the last that said what it is. If one of these takes
 the connection and lets the 5 seconds of the first question pass, the chat goes there all the same and waits for its turn. An
-Ollama that came into its place and is silent as well would get that chat in the other form; its first answer ends that. Under the name
+Ollama that came into its place and is silent as well would get that chat in the other form, in which it can be cut or passed on (above); its first answer to a question ends that. Under the name
 `ollama` nothing is ever taken for another program.
 
 **The address** of `ollama` is `http://127.0.0.1:11434/`, unless the file has another one under `ollama`; that may end in the `/v1` of the other

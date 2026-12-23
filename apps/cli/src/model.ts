@@ -479,7 +479,8 @@ async function remove(argv: string[], { terminal, env }: ModelOptions): Promise<
     const without = under.reduce((text, id) => removeMember(text, ["models", id]), before);
     return model === undefined ? removeMember(without, ["providers", name]) : without;
   });
-  terminal.write("Done. A chat that is on it stays, and goes on when you choose another model for it.\n");
+  // Without its provider a chat can go nowhere. It needs no line for its model.
+  terminal.write(`Done. A chat that is on it ${entry ? "stays, and goes on when you choose another model for it" : "goes on"}.\n`);
   return 0;
 }
 

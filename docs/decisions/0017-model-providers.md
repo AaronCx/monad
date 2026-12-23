@@ -196,7 +196,8 @@ is shown by `monad harness`. They need no monadd: that reads the file for each r
   asked for another one. Two commands at the same moment go one after the other, with a lock beside the file (`providers.json.lock`),
   which counts for two seconds if its command was killed. An editor knows nothing of it.
 - **`monad model remove pc/<model>`** takes the settings of a model out. Where that has it from an Ollama it stays in the list, and the
-  command says so before it asks.
+  command says so before it asks. A chat that is on it goes on, there and at any other server, with the usual size. Only one whose
+  provider was taken out waits until somebody chooses another model for it.
 - **What is refused:** `--url` for `anthropic`, `openai`, `openrouter`, `ollama` and `openai-compatible`, and another address for a name that
   exists: chats agreed to the old one, and its owner may think so too. `monad model remove` first.
 - It ends with the advice to set a spending limit at the provider, which is the only hard stop, and says so when plain `http`

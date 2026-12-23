@@ -456,7 +456,8 @@ describe("remove", () => {
   test("a provider with its key and its models, once the person says so", async () => {
     write(FILE);
     expect([(await monad(["remove", "openai"], [""])).code, (await monad(["remove", "openai"], [undefined])).code, read()]).toEqual([1, 130, FILE]);
-    const { code, questions } = await monad(["remove", "openai"], ["y"]);
+    const { code, questions, said } = await monad(["remove", "openai"], ["y"]);
+    expect(said).toEndWith("Done. A chat that is on it stays, and goes on when you choose another model for it.\n");
     expect([code, questions]).toEqual([0, ["Take openai, its API key and its 2 models out of providers.json? (y/N) "]]);
     expect(read()).toBe('{\n  "providers": {\n    "pc": { "baseURL": "http://192.0.2.7:11434/" }\n  },\n  "models": { "pc/b": {} }\n}');
     // Another name can begin with the same letters.
@@ -473,6 +474,8 @@ describe("remove", () => {
     expect((await monad(["remove", "pc/other"])).error).toContain("ollama rm");
     const { said } = await monad(["remove", "pc/b"], ["y"]);
     expect(said).toStartWith("If pc is an Ollama, the model stays in monad's list as long as it is there, and only its settings go. To take the model away: ollama rm b, on the computer that it is on.\nTake the model pc/b out");
+    // The provider is still there, and a chat needs no line for its model.
+    expect(said).toEndWith("Done. A chat that is on it goes on.\n");
     write({ models: { "ollama/a": { contextWindow: 9000 } } });
     expect((await monad(["remove", "ollama/a"], [""])).said).toStartWith("The model stays in monad's list as long as ollama has it, and only its settings go.");
     // These are asked for no models, so what the file says is all that there is.
