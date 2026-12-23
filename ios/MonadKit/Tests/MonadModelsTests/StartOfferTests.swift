@@ -5,32 +5,6 @@ import Testing
 
 @testable import MonadModels
 
-/// Passes everything on, and keeps back the answer to the next question of what the computer offers, as on a slow line.
-private actor SlowOffer: Transport {
-    private let host: FakeMachine
-    private var keeps = false
-    private var go: CheckedContinuation<Void, Never>?
-    var isHolding: Bool { go != nil }
-
-    init(_ host: FakeMachine) { self.host = host }
-
-    func keepBack() { keeps = true }
-    func letGo() {
-        go?.resume()
-        go = nil
-    }
-
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let isKept = keeps && request.url?.path() == "/app/v1/machine"
-        if isKept { keeps = false }
-        let answer = try await host.send(request)
-        if isKept { await withCheckedContinuation { go = $0 } }
-        return answer
-    }
-
-    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await host.open(request) }
-}
-
 /// The pauses of a sheet. Each lasts until the test ends it.
 private final class Pauses: Sendable {
     private struct One: Sendable { let id: UUID, time: Duration, go: CheckedContinuation<Void, Never> }
@@ -140,7 +114,7 @@ extension FakeMachine {
     /// The answer that was asked for first comes last, and it is the older one.
     @Test(arguments: [false, true]) func anOlderAnswerThatComesLastIsThrownAway(isRefresh: Bool) async throws {
         let studio = FakeMachine(name: "Studio")
-        let line = SlowOffer(studio)
+        let (line, gate) = (Line(studio), Gate())
         var phone = environment([studio])
         phone.transport = { line }
         let app = AppModel(phone)
@@ -149,13 +123,13 @@ extension FakeMachine {
         try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
         let machine = app.machines[0]
         await studio.set(backends: [Entry.claude("unreachable", nil)])
-        await line.keepBack()
+        await line.after("GET machine") { await gate.wait() }
         let first = Task { if isRefresh { await machine.refresh() } else { _ = await machine.readOffer() } }
-        try await eventually("the first answer is on its way") { await line.isHolding }
+        try await eventually("the first answer is on its way") { await gate.isWaitedFor }
         await studio.set(backends: [Entry.claude()])
         #expect(await machine.readOffer())
         #expect(machine.info?.backends?.map(\.state) == [.ready])
-        await line.letGo()
+        await gate.open()
         await first.value
         #expect(machine.info?.backends?.map(\.state) == [.ready])
         // The rest of what was read with it is as new as ever.

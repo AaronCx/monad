@@ -85,3 +85,57 @@ struct AskingKey: DeviceKey {
     try await eventually("all computers") { app.machines.allSatisfy { $0.reach == .online } }
     return app
 }
+
+/// A line on which something happens at the computer just before a request comes, or before its answer does.
+actor Line: Transport {
+    typealias Event = @Sendable () async throws -> Void
+    private struct Hook {
+        let request: String
+        let isBefore: Bool
+        var times: Int
+        let run: Event
+    }
+
+    let host: FakeMachine
+    private var hooks: [Hook] = []
+
+    init(_ host: FakeMachine) { self.host = host }
+
+    /// `request`: "DELETE queue", "POST prompt", the method and the part of the path that says what it is. What throws loses the request, or
+    /// the answer to it.
+    func before(_ request: String, times: Int = 1, _ run: @escaping Event) { hooks.append(Hook(request: request, isBefore: true, times: times, run: run)) }
+    func after(_ request: String, times: Int = 1, _ run: @escaping Event) { hooks.append(Hook(request: request, isBefore: false, times: times, run: run)) }
+
+    func forget() { hooks = [] }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let parts = request.url?.pathComponents ?? []
+        let name = "\(request.httpMethod ?? "GET") \(parts.count > 5 ? parts[5] : parts.last ?? "")"
+        try await happen(name, isBefore: true)
+        let answer = try await host.send(request)
+        try await happen(name, isBefore: false)
+        return answer
+    }
+
+    func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await host.open(request) }
+
+    private func happen(_ request: String, isBefore: Bool) async throws {
+        guard let index = hooks.firstIndex(where: { $0.request == request && $0.isBefore == isBefore && $0.times > 0 }) else { return }
+        hooks[index].times -= 1
+        try await hooks[index].run()
+    }
+}
+
+/// Opened once.
+actor Gate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    var count: Int { waiting.count }
+    var isWaitedFor: Bool { count > 0 }
+    func wait() async { if !isOpen { await withCheckedContinuation { waiting.append($0) } } }
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+}

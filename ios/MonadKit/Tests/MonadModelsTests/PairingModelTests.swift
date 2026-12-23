@@ -57,18 +57,6 @@ private struct SlowKey: DeviceKey {
     }
 }
 
-/// The finger is asked for, and nothing goes on until it is there.
-private actor Gate {
-    private(set) var isAsked = false
-    private var go: CheckedContinuation<Void, Never>?
-
-    func wait() async {
-        isAsked = true
-        await withCheckedContinuation { go = $0 }
-    }
-    func open() { go?.resume() }
-}
-
 /// A Keychain that does not answer for some names, and does for the others.
 private final class PartlyLocked: SecretStore, @unchecked Sendable {
     struct Locked: Error {}
@@ -554,7 +542,7 @@ private struct After: Transport {
         pairing.readAnother()
         #expect(pairing.isLooking)
         pairing.enter(four)
-        try await eventually("the finger") { await gate.isAsked }
+        try await eventually("the finger") { await gate.isWaitedFor }
         #expect(pairing.state == .approving && !pairing.isLooking)
         pairing.readAnother()
         #expect(!pairing.isLooking)
@@ -580,7 +568,7 @@ private struct After: Transport {
         let pairing = app.pairing
         pairing.take(await studio.openPairing())
         pairing.enter(try await theFour(of: studio, for: pairing))
-        try await eventually("the finger") { await gate.isAsked }
+        try await eventually("the finger") { await gate.isWaitedFor }
         clock.turn(by: 301)
         await app.becomeActive()
         #expect(pairing.state == .scan && !pairing.isLooking && pairing.problem == PairingWords.of(.over))
@@ -614,7 +602,7 @@ private struct After: Transport {
             isRead.turnOn()
         }
         pairing.enter(four)
-        try await eventually("the finger") { await gate.isAsked }
+        try await eventually("the finger") { await gate.isWaitedFor }
         try await Task.sleep(for: .milliseconds(20))
         #expect(isRead.isOn && pairing.state == .approving)
         await gate.open()
