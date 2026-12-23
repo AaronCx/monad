@@ -1,9 +1,8 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
 import nodePath, { dirname, join, resolve } from "node:path";
-import { NO_LAZY_FETCH, NO_REMOTE, requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "@aaroncx/checks";
+import { execFile, NO_LAZY_FETCH, NO_REMOTE, requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "@aaroncx/checks";
 import type { TrustLevel } from "@aaroncx/protocol";
 import type { PathFlavor } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";

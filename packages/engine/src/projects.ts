@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import nodePath from "node:path";
+import { execFile } from "@aaroncx/checks";
 import type { FolderLevel, FolderRef, RecentFolder, SessionRecord } from "@aaroncx/protocol";
 import { containmentOf, type PathFlavor } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";

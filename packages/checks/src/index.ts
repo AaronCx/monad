@@ -47,6 +47,9 @@ export {
   LEGACY_BASELINE_PATH,
 } from "./config/allowlist";
 
+// How monad starts a program and waits for it
+export { execFile } from "./exec-file";
+
 // Diff + git helpers
 export { parseAddedLines } from "./diff/parse";
 export {

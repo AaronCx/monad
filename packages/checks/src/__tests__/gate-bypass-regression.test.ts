@@ -33,6 +33,9 @@ function input(over: Partial<PipelineInput>): PipelineInput {
 // A real-shaped hardcoded credential the named scanners must catch.
 const AWS_KEY_FILE = file("config.ts", 'const key = "AKIAIOSFODNN7EXAMPLE";');
 
+// A check that the config turns off stays off with this. The others would run on the whole of monad here.
+const ONLY_SECRETS = { only: ["secrets" as const] };
+
 describe("C5: a partial caller config must not disable/downgrade other checks", () => {
   it("keeps secrets running at blocking severity when only an unrelated check is set", async () => {
     // Pre-fix: shallow `{...defaults, ...config}` replaced the whole `checks`
@@ -43,6 +46,7 @@ describe("C5: a partial caller config must not disable/downgrade other checks", 
         files: [AWS_KEY_FILE],
         config: { checks: { lint: { enabled: false } } } as Partial<PipelineConfig>,
       }),
+      ONLY_SECRETS,
     );
 
     const secrets = res.checks.find((c) => c.type === "secrets");
@@ -58,6 +62,7 @@ describe("C5: a partial caller config must not disable/downgrade other checks", 
         // user only tweaks the entropy threshold; severity must stay the default "fail"
         config: { checks: { secrets: { enabled: true, entropy_threshold: 4.0 } } } as Partial<PipelineConfig>,
       }),
+      ONLY_SECRETS,
     );
     const secrets = res.checks.find((c) => c.type === "secrets")!;
     expect(secrets.status).toBe("fail");
