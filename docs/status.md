@@ -191,7 +191,7 @@ merged into `app/folders` on 2026-12-22. What the join decided:
 | `bun run typecheck` | ok, 6 of 6 packages |
 | every test file of `packages/*` and `apps/*` but `e2e` | 3,705 pass, 17 skip, 1 fail (194 files): a test of the checks that waits for `tsc` took longer than its 5 seconds beside other work. It passed in the run before, and its file five times in a row after. Only documents changed since |
 | the random rounds, now with a gate that holds messages and takes them back, and with steps that come in the middle of another | 500 in the test, and 6,000 others once |
-| 24 mutations of the places where a rule of one side meets a new place of the other | 22 caught. The other two took out checks that are gone. Only the end of monadd reached them, and there they dropped a message that now waits for the next monadd (below) |
+| 24 mutations of the places where a rule of one side meets a new place of the other | 22 caught. The other two took out checks that are gone. Only the end of monadd reached them, and there they dropped a message. It waits for the next monadd since "What the last reader found" (below) |
 
 Limits of it:
 
@@ -215,7 +215,7 @@ settled in the commits from `78b1a27c` on:
   It never ran, but other phones could read it there, and the log said that it would be sent. The gate is asked once more
   before a message goes back. At a message's turn it is asked before the signature, so that such a message holds nobody up.
 - **This file said that nothing could reach two checks that the join took out.** The end of monadd did, and lost a message
-  there. It waits for the next monadd now, and two tests hold that.
+  there. The engine kept it from then on, but not yet in the order in which monadd really ends: see the next part.
 - A switch of the mode, or a review, that a close ended said that the agent had not started yet, although it had.
 
 | Command, on Bun 1.3.14 | Result |
@@ -228,6 +228,60 @@ settled in the commits from `78b1a27c` on:
 
 As it was, and on purpose: a switch to fix mode that somebody asks for once the agent has the message changes the turn that
 runs. Not run: what the limits above name.
+
+### What the last reader found
+
+Another reader went over those commits, and saw no message that an agent got twice and none of a revoked phone back in the
+queue. Four findings, all seen again before they were touched, and settled in the commits from `06ee6845` on (record 0014,
+"The queue"):
+
+- **"Right before the agent gets the message" was not right before.** The check was in the engine, and the ACP client then
+  waited for the agent to take the model. In that time the computer could switch the session to fix mode, or revoke the
+  phone, and the message still went out. The backend asks now, in the step that sends: the ACP client, and monad's own loop
+  in the call of its first request. One function judges a message, wherever it is asked.
+- **The end of the real monadd dropped a message that no agent had yet,** although the record said that it waits. It cancels
+  the running turns first, and that counted as a person's cancel. The manager makes those cancels itself now, so the tests
+  run the order that monadd has. Such a message waits for the next monadd, and one of the tests ends a real monadd.
+- **A switch to fix mode that failed left the queue held, and the log said that the session had been switched.** The queue
+  goes on by itself then, and the event says that the switch is under way and what happens if it fails.
+- **A signed message to a picked folder could still run in fix mode** when the switch waited for the same agent. The folder
+  is judged with the switch counted as done too.
+
+The same kind of gap, a wait between a check and its use, was looked for elsewhere. The answers of a phone to questions,
+its cancels and closes, and mixed sessions have none. The policy had two: an edit that waited for git, and a run of the
+checks that monad still looked at, were granted by the mode from before a switch. Both read it again now.
+
+A review of these corrections in a fresh context found four more things, settled the same way. All are about monad's own
+loop but the third:
+
+- **A message that was kept back still reached the model with the next one.** The loop makes each conversation from the
+  log, where the message stands before it is sent. One that waited and was sent later stood there twice. The event that
+  ends a turn names a prompt that was not sent (`notSent`), and the loop leaves it out. The test that every backend runs
+  had only looked for an answer. It looks at what was said now.
+- **The same held for a message whose loop could not even start,** so the event names every prompt that was never let
+  out, whatever the reason. After such a start "try again" is therefore not enough: the message has to be sent again, as with
+  any other agent. One whose request failed or found no server had been judged, and stays in the conversation.
+- **A signed message waited for a switch from review to fix that had worked.** It goes out in fix mode, as before.
+- **The end of monadd dropped a message whose first request had failed,** while the loop waited to ask again.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 455 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, in three parts at once | 213 of 213 files, 4,041 pass, 0 fail, 17 skipped |
+| the random rounds, now also with an agent that takes a model before a message, and a look that none goes out twice | 500 in the test, and 6,000 others once |
+| the engine from before, with the new tests | each finding red |
+| 43 mutations, each new rule taken out by itself | all caught in the end: where one was not, a test was added, and three rules that changed nothing are gone |
+
+Limits of it:
+
+- A start of an agent that does not end within its limit as monadd stops is as a crash: that message does not wait. The next
+  monadd says that its turn was interrupted.
+- monad's own loop asks again before it repeats a first request that failed. The later requests of a turn are not asked
+  about: they are the turn that runs.
+- After a crash nobody knows whether the message of the turn was let out. Its prompt stays in what monad's own loop sends
+  later.
+- Not run: the pinned Claude Code on a real login, Linux, Windows, the app, two real monadds.
 
 ## The project's instructions in the phone's sessions
 

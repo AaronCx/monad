@@ -555,25 +555,51 @@ too, and the queue goes on once the turn has ended. Where messages are signed, i
 is no repository, only a signed act is the person's decision: the phone takes a message back without a signature, so
 there only a signed message lets a held queue go on.
 
-Every waiting message is judged again as it is about to start. One with no signature on record never starts where
-messages are signed (it may have waited while the session was interactive), and one in a folder where the phone may no
-longer write does not start either (`Projects.writable`, asked then). Either holds the queue, which the machine stream
-reports (`held: true`). A client can show the messages waiting for the person, who takes them back (and, where messages
-are signed, then sends a signed one), or has the folder registered again and sends something. The folder is looked at
-once more where the vendor had to start for a phone's message, after the idle end say, or was opened again for it,
-because that process stands in the folder as it was then. Where the phone may not write there any more the message is
-not sent: that process ends, an error event says so, and the message goes back to the front of the queue, which is
-held. The event names every reason that there can be, because the gate gives none: the folder, the list, the mode, which
-somebody at the computer can change while the vendor ends or starts, and a look that failed. Who cancels or closes the
-session while that process ends drops the message with its turn, and the event then does not say that it waits. The end
-of monadd drops no such message: it waits for the next monadd.
+Every message of a phone's is judged again, by one function (`SessionManager.keepsBack`): as it leaves the queue, in the
+very step in which it leaves for the vendor or the model, and before one that nobody got goes back to the queue. It asks
+whether the device is still paired, whether the phone may still write there (`Projects.writable`), and whether the message
+has a signature where one is needed: it may have waited, or been taken, while the session was interactive. A message that
+may not start holds the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for
+the person, who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered
+again and sends something.
 
-The signature is asked for again as well, right before any message of a phone's goes to the vendor, because the computer
-can switch the session to fix mode after monadd took the message. A switch to fix mode that is under way counts as done.
-It waits for git, or for the very vendor that the message waits for, and for no turn, so it would end in the middle of
-the one that the message begins. A message without a signature is then not sent, an error event says so, and it goes back
-to the front of the held queue. Its vendor process stays. A switch that somebody asks for once the vendor has the message
-changes the turn that runs, as before: whoever does that at the computer sees the message in the log.
+**The step in which it leaves.** Between a message's start and its sending a vendor can start, be opened again or take
+another model, and each can need any time. What was checked before that is old by then. So the engine gives the backend the
+question together with the message (`SessionBackend.prompt`, `beforeSend`), and every backend asks it right before it sends,
+with no wait in between: the ACP client once the model and the effort are set, monad's own loop in the call that sends the
+turn's first request to the model. It also asks whether the turn was cancelled or the session closed meanwhile, for a
+prompt of the computer too. monad's own loop asks again before it repeats a request that failed. The later requests of a
+turn are the turn that runs, and are not asked about. One test runs against every backend and says that each asks.
+
+A message stands in the log before it is sent, and monad's own loop makes each conversation from the log. So the event
+that ends a turn names its prompt when that was never let out to an agent or a model, whatever the reason: it was kept
+back, the session was closed, or the vendor could not start (`"notSent"`, the prompt's number in the log, in the `error`
+or the `turn_ended`). That prompt is in no later request. Else a revoked phone's message, or one without a signature,
+would reach the model with the next one, and nobody would have judged it. An app can show by it that a message was not
+sent. A message that was right as it was let out belongs to the conversation from then on, as every one before it, also
+when its request failed or found no server. After a crash nobody knows, so no event names the prompt, and it stays too.
+
+A message that may not go out is not sent, an error event says why, and it goes back to the front of the queue, which is
+held. Where the phone may not write any more, a process that was started or opened again for the message ends, because it
+stands in the folder as it was then. The event names every reason that there can be, because the gate gives none: the
+folder, the list, the mode, and a look that failed. Who cancels or closes the session meanwhile drops the message with its
+turn, and no event says that it waits.
+
+**A switch to fix mode that is under way.** It waits for git, or for the very vendor that the message waits for, and for
+no turn, so it would end in the middle of the one that the message begins. While it runs a message is therefore judged
+as in fix mode: it needs a signature, and a folder where the phone may write in fix mode, which a picked folder that is
+no repository is not. The event of one that would be right in the mode from before says that the switch is under way,
+and that monad sends the message if it fails. So it does: a switch that fails, or is refused, lets the queue go on that
+it held, unless somebody cancelled or another turn failed meanwhile. After one that works the queue stays held, for a
+person. A switch that somebody asks for once the vendor has the message changes the turn that runs, as before: whoever
+does that at the computer sees the message in the log.
+
+**The end of monadd** is no person's decision about a message. It cancels every turn that runs and then ends the vendors
+(`SessionManager.shutdown`). A message that no vendor and no model got by then goes back to the front of its queue, an
+event says so, and the next monadd holds that queue for a person, as after any restart. A message that they can have is
+not sent again; in monad's own loop that is one whose request is under way, not one whose request had failed. A vendor
+that still starts when the wait for it is over (`shutdownStartWaitMs`) is as a crash: the next monadd says that the turn
+was interrupted, and that message does not wait.
 
 Such an event also says what sends the message: as a rule any later message, once a phone may write there again. But
 where messages are signed by then, no later message sends one that has no signature. The person takes it back and sends
@@ -581,8 +607,8 @@ it again, and the event says that too.
 
 A revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
 still comes up at its turn is taken back then: the machine stream says each as a change of the queue, and a repeat of
-its id answers `withdrawn`. One whose vendor was already starting or ending is in no queue at that moment. It is not sent
-and does not go back to the queue either: the gate is asked once more in the step in which it would. Its turn ends as
+its id answers `withdrawn`. One whose vendor still starts, ends or takes a model is in no queue at that moment. It is not
+sent and does not go back to the queue either: the gate is asked once more in the step in which it would. Its turn ends as
 `cancelled`, or with the error for which it would have gone back, and what other devices sent goes on.
 
 `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
@@ -600,8 +626,8 @@ alongside that message. A signed retry of the same id does not change the origin
 there is no signature on record, including for messages stored before the column existed. A true value applies
 only to that send. It grants no other permission and does not say that the message can start.
 
-The check runs when a message reaches the front of the queue. The flag cannot explain why a queue is
-currently held. Even a queue of signed messages can be held after a cancel. Reading never releases a queue.
+The check runs when a message reaches the front of the queue, and again as it is sent. The flag cannot explain why a
+queue is currently held. Even a queue of signed messages can be held after a cancel. Reading never releases a queue.
 The plain GET and successful DELETE keep `QueueSchema`. The snapshot and live `queue` events keep `QueueNewsSchema`.
 A client should repeat the opted-in GET on changes and identify messages by session and prompt id. Without the
 capability, use plain GET and show signature status as unknown.
@@ -628,7 +654,7 @@ answers the summary too.
 closed it, the end of a turn that runs here can still stand behind `closed`.) From its first use to its close a session
 is one `LiveSession` in monadd, and when it is opened again it is another one with the same id. The close marks the old
 one as over in the step that forgets it, and whatever waited meanwhile asks for that mark before it goes on, not for
-the id: a start, a turn, a message that is judged again once its vendor has started ("The queue", above), a cancel, a
+the id: a start, a turn, a message that is judged again as it goes to its vendor ("The queue", above), a cancel, a
 switch of the mode, a call of the vendor, a question that monad still puts together, a run of the checks, a review. So
 nothing that is left of a closed session touches the log, the status, the mode, the questions, the queue or the allowed
 checks of the one that came after it. A switch of the mode that had not ended when the session was closed fails, and
@@ -702,19 +728,20 @@ the file anew, so one that the owner has changed there since holds from then on 
   Code does not take the value of the option. That message never reached the vendor, so a phone's message is not lost.
   An error event says the vendor's reason and what to do, and in the same transaction the message goes back to the front
   of the queue, which is held. For an app the event has `"refused":"model"` or `"effort"`, the message's id as
-  `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a message too. That is a
-  signed one where messages are signed (in fix mode, and in a picked folder that is no repository), and any one where the
-  phone may not write at that moment, once it may again. A message that waits without a signature where one is needed is
-  taken back and sent again, as the sentence says. Without `"waits"` another choice was made meanwhile and the message
-  goes on by itself, unless the phone may not write there any more, where it stays held, or was revoked, where it does
-  not go back to the queue. `"waits"` says what held at that moment, a switch to fix mode that is under way counted as
-  done. That can be over at once: another switch of the mode ends after it, one that fails takes the mode back, and a
-  choice made through another monadd sends nothing. So an app reads the summary's `signsMessages`, and whether the queue
-  is `held`, beside it. Choosing another model sends the message, and for a refused effort another effort does too. Where
-  messages are signed a signed one is needed too, since the change is not signed. After a restart or a cancel a message
-  is needed everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the vendor got the second.
-  Until it starts again a repeat of the message answers `queued`, and it can be taken back. When somebody chose another
-  model while the vendor was still starting, the message goes on by itself, but not where messages are signed.
+  `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a message too. That is
+  a signed one where messages are signed (in fix mode, and in a picked folder that is no repository), and any one where
+  the phone may not write at that moment, once it may again. A message that waits without a signature where one is
+  needed is taken back and sent again, as the sentence says. Without `"waits"` another choice was made meanwhile and the
+  message goes on by itself, unless the phone may not write there any more, where it stays held, or was revoked, where
+  it does not go back to the queue. `"waits"` says what held at that moment, a switch to fix mode that is under way
+  counted as done. That can be over at once: another switch of the mode ends after it, one that fails takes the mode
+  back, and a choice made through another monadd sends nothing. So an app reads the summary's `signsMessages`, and
+  whether the queue is `held`, beside it. Choosing another model sends the message, and for a refused effort another
+  effort does too. Where messages are signed a signed one is needed too, since the change is not signed. After a restart
+  or a cancel a message is needed everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the
+  vendor got the second: the event names the first as `"notSent"`. Until it starts again a repeat of the message answers
+  `queued`, and it can be taken back. When somebody chose another model while the vendor was still starting, the message
+  goes on by itself, but not where messages are signed.
 - *Beside a switch of the mode.* A model chosen while the session's mode is being switched is kept at once, and whether
   it sends a message that waits is decided when the switch has ended, by the mode that the session has then: until then
   a switch that fails still takes the mode back (record 0007). A switch that has to open the vendor again fails when the
@@ -2291,7 +2318,11 @@ solve" there.
   phone's field names). A close while the vendor starts or is opened again: `packages/engine/test/session-close.test.ts`,
   `session-openings.test.ts` (500 random rounds of one session that is closed and opened again, with a gate that holds
   messages and takes them back, messages without a signature, and phones that are revoked),
-  `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`.
+  `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`. That each
+  backend asks as it sends: `packages/backends/test/contract.ts` (the ACP client and monad's own loop),
+  `session-model.test.ts` (each reason, while Claude's model is set) and `native/provider.test.ts` (the very step, a
+  request that is repeated). A switch to fix mode that fails, and the end of monadd: `session-writing.test.ts`,
+  `session-close.test.ts` (a git that hangs) and `app-writing-monadd.test.ts` (a real monadd).
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
   and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too; what a

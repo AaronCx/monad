@@ -227,6 +227,11 @@ rebuild from the log equals what the loop built, in this backend and in the next
 reviewed, a reviewer's fuzz run also rebuilt every prefix of 450 generated logs, every place monadd
 could die, into well-formed requests).
 
+- A prompt that was never let out is left out, for good: the event that ends its turn names it
+  (`notSent`, decision record 0014, "The queue"). It may be of a phone that was revoked. So the model
+  knows as much as a vendor's agent would, and after a start that failed the message is sent again, not
+  "try again". A prompt whose request failed, or found no server, stays, so "try again" does there. So
+  does one of a turn that a crash ended.
 - Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
   as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
 - Reasoning text is never sent back to any provider, live or rebuilt.
