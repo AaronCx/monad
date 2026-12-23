@@ -49,6 +49,9 @@ public struct MachineTrouble: Equatable, Sendable {
         case .refused(_, "too_many_requests", _):
             title = "\(name) asks this phone to wait"
             line = "Got too many requests from this phone"
+        case .refused(_, "too_many_streams", _):
+            title = "\(name) has no connection free for this phone"
+            line = "Still has earlier connections of this phone open"
         case .refused(_, "seal_refused", _):
             title = "\(name) cannot read what this phone sends"
             line = "Cannot read what this phone sends"

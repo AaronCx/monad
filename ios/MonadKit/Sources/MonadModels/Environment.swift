@@ -89,6 +89,8 @@ public enum Words {
             "Tailscale on this phone has another account than when you paired it with \(machine), or none that \(machine) is told of. "
                 + "Sign in to Tailscale on this phone with the account that you used then."
         case .refused(_, "too_many_requests", _): "\(machine) got too many requests from this phone. Wait a minute."
+        case .refused(_, "too_many_streams", _):
+            "\(machine) still has earlier connections of this phone open. They end by themselves, which can take a few minutes."
         case .refused(_, "clock_differs", _): "The clocks of this phone and of \(machine) differ by more than a minute. Set both to the right time."
         case .refused(_, "seal_refused", _):
             "\(machine) could not open what this phone sent. That is a fault in monad, so trying again does not help. One of the two may need an update."

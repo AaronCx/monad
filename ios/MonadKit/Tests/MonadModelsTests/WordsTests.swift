@@ -46,12 +46,15 @@ import Testing
         Signed(
             401, "signature_invalid", "The request's signature is not valid.",
             words: "Studio could not check your confirmation. Try it once more, and pair this phone again if that does not help."),
+        // Those are of a line that broke, and nobody can close them.
+        Signed(
+            429, "too_many_streams", "This device has too many streams of this kind open. Close one first.",
+            words: "Studio still has earlier connections of this phone open. They end by themselves, which can take a few minutes."),
         // Of what was asked for.
         Signed(404, "not_found", "There is nothing here."),
         Signed(413, "body_too_large", "The request is too large."),
         Signed(408, "request_timeout", "The request took too long to arrive."),
         Signed(400, "invalid_request", "The request is not valid."),
-        Signed(429, "too_many_streams", "This device has too many streams of this kind open. Close one first."),
         Signed(401, "signature_required", "This request must be signed: the session changes files by itself."),
         Signed(403, "not_writable", "A phone can read this session but not write to it."),
         Signed(409, "session_closed", "This session is closed."),
@@ -130,7 +133,7 @@ import Testing
     @Test func everyFailureHasItsSentence() {
         for failure in Self.all { #expect(Words.of(failure, Self.name) == sentence(failure), "\(failure)") }
         let own = Self.signed.compactMap(\.words)
-        #expect(own.count == 7 && Set(own + Self.unsigned.map(sentence)).count == own.count + 13)
+        #expect(own.count == 8 && Set(own + Self.unsigned.map(sentence)).count == own.count + 13)
         #expect(Words.of(.refused(status: 418, code: "new_code", message: ""), Self.name) == "Studio said no.")
     }
 
@@ -194,9 +197,9 @@ import Testing
             ])
         #expect(trouble(.keyGone)[0] == "This phone has lost its key for Studio")
         // Each of these has a title and a line of its own, and the whole sentence below.
-        let own = ["login_refused", "clock_differs", "too_many_requests", "seal_refused"].compactMap { code in Self.signed.first { $0.code == code } }
+        let own = ["login_refused", "clock_differs", "too_many_requests", "too_many_streams", "seal_refused"].compactMap { code in Self.signed.first { $0.code == code } }
         let troubles = own.map { MachineTrouble($0.failure, Self.name) } + [MachineTrouble(.unreadable("x"), Self.name)]
-        #expect(Set(troubles.map(\.title)).count == 5 && Set(troubles.map(\.line)).count == 5)
+        #expect(Set(troubles.map(\.title)).count == 6 && Set(troubles.map(\.line)).count == 6)
         #expect(troubles.map(\.text) == (own.map(\.failure) + [.unreadable("x")]).map { Words.of($0, Self.name) })
     }
 
