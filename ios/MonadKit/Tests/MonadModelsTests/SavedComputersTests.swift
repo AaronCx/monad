@@ -196,7 +196,7 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
         let app = AppModel(environment([studio, other], folder: folder))
         var (closed, talks): ([String], [ConversationModel]) = ([], [])
-        app.onOtherKeys = { closed.append($0) }
+        app.onLeave = { closed.append($0) }
         for (machine, draft) in [(studio, ""), (studio, "half a tho"), (other, "")] {
             let key = SoftwareKey()
             try await app.add(machine.device(named: "Duo", key: key), name: "Studio", key: key)
@@ -207,6 +207,29 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
             talk.draft = "half a tho"
         }
         #expect(closed == [studio.id])
+        await app.end()
+    }
+
+    /// The session on the screen is known by the id of its computer, as in `RootView`, and one with other keys has the same id. It would find
+    /// the session of the old one open and be asked for it.
+    @Test(arguments: [false, true]) func whatIsOpenGoesWithItsComputer(isTakenOffByHand: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let other = FakeMachine(name: "Studio", address: "studio-2", id: studio.id)
+        let session = await studio.tell("a")
+        let app = AppModel(environment([studio, other]))
+        let (first, second) = (SoftwareKey(), SoftwareKey())
+        try await app.add(studio.device(named: "Duo", key: first), name: "Studio", key: first)
+        await app.becomeActive()
+        try await eventually("its session") { app.sessions.count == 1 }
+        var selection: String? = app.sessions[0].id
+        app.onLeave = { if selection?.hasPrefix($0 + " ") == true { selection = nil } }
+        if isTakenOffByHand { #expect(await app.remove(app.machines[0]) == nil) }
+        try await app.add(other.device(named: "Duo", key: second), name: "Studio", key: second)
+        let open = selection.flatMap { selection in app.machines.first { selection.hasPrefix($0.id + " ") } }?.conversation(session)
+        await open?.open()
+        #expect(open == nil && selection == nil)
+        try await eventually("online") { app.machines[0].reach == .online }
+        #expect(await other.requests.allSatisfy { !$0.contains(session) })
         await app.end()
     }
 
@@ -254,13 +277,15 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         let key = SoftwareKey()
         try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
         let before = try store.read("computers")
+        var closed: [String] = []
+        app.onLeave = { closed.append($0) }
         store.set(isStuck: true)
         #expect(await app.remove(app.machines[0]) == "The Keychain did not take the change.")
-        #expect(app.machines.map(\.id) == [studio.id])
+        #expect(app.machines.map(\.id) == [studio.id] && closed.isEmpty)
         #expect(try store.read("computers") == before)
         store.set(isStuck: false)
         #expect(await app.remove(app.machines[0]) == nil)
-        #expect(app.machines.isEmpty)
+        #expect(app.machines.isEmpty && closed == [studio.id])
         #expect(try app.savedComputer(studio.id) == nil)
         await app.end()
     }

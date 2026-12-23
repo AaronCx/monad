@@ -50,9 +50,9 @@ public final class AppModel {
     public let environment: AppEnvironment
     /// Adding a computer. There is one, whoever looks at it.
     @ObservationIgnored public private(set) lazy var pairing = PairingModel(self)
-    /// Called with the id of a computer right before one with other keys takes its place. What is open of the old one has to be closed
-    /// then, or the same session is asked for at the new one.
-    @ObservationIgnored public var onOtherKeys: (_ machineId: String) -> Void = { _ in }
+    /// Called with the id of a computer right before it goes: somebody took it off this phone, or one with other keys takes its place. What
+    /// is open of it has to be closed then, or the same session is asked for at whoever has this id next.
+    @ObservationIgnored public var onLeave: (_ machineId: String) -> Void = { _ in }
     private var saved: [SavedMachine] = []
     private var isActive = false
     @ObservationIgnored private(set) var searching: Task<Void, Never>?
@@ -187,7 +187,7 @@ public final class AppModel {
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { throw NoKeychain() }
         saved = all
         if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) {
-            if machines[old].computerKeys != credentials.computerKeys { onOtherKeys(credentials.machineId) }
+            if machines[old].computerKeys != credentials.computerKeys { onLeave(credentials.machineId) }
             // It lets go of the file first, with what was written and not sent.
             await machines.remove(at: old).end()
         }
@@ -233,6 +233,7 @@ public final class AppModel {
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { return "The Keychain did not take the change." }
         saved = all
         let remainingHits = hits?.filter { $0.machineId != machine.id }
+        onLeave(machine.id)
         machines.removeAll { $0.id == machine.id }
         if filter == machine.id { filter = nil }
         hits = remainingHits

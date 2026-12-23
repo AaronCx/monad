@@ -46,8 +46,8 @@ struct RootView: View {
             guard column == .sidebar, width == .compact, selection != nil else { return }
             if .now - chosenAt < .seconds(1) { column = .detail } else { selection = nil }
         }
-        // One with other keys has the same id, and what was open is none of its sessions.
-        .onAppear { app.onOtherKeys = { if selection?.hasPrefix($0 + " ") == true { selection = nil } } }
+        // The next one with this id can have other keys, and what was open is none of its sessions.
+        .onAppear { app.onLeave = { if selection?.hasPrefix($0 + " ") == true { selection = nil } } }
         // One that began before the app was ended goes on by itself, and the person has to see it.
         .onChange(of: app.pairing.goesOn, initial: true) { if app.pairing.goesOn, sheet == nil { sheet = .pair } }
         .sheet(item: $sheet) { sheet in

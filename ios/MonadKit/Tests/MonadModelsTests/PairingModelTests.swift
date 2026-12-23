@@ -193,7 +193,7 @@ private struct After: Transport {
         let (pairing, old) = (app.pairing, app.machines[0])
         pairing.isOnScreen = true
         let device = try #require(try app.savedComputer(studio.id)).credentials.deviceId
-        app.onOtherKeys = { _ in Issue.record("it has the same keys") }
+        app.onLeave = { _ in Issue.record("it has the same keys") }
         let talk = old.conversation(session)
         await talk.open()
         try await eventually("live") { talk.link == .live }
@@ -306,7 +306,7 @@ private struct After: Transport {
             try await eventually("removed") { old.reach == .unpaired }
         }
         var closed: [String] = []
-        app.onOtherKeys = {
+        app.onLeave = {
             #expect(app.machines.first === old)
             closed.append($0)
         }
