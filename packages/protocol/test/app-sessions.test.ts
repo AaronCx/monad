@@ -36,6 +36,7 @@ const SWIFT: Record<string, SwiftFields> = {
     model: false,
     effort: false,
     mode: true,
+    permissions: false,
     state: true,
     openQuestions: true,
     lastLine: false,
@@ -60,7 +61,12 @@ const SWIFT: Record<string, SwiftFields> = {
 };
 
 /** The fields monad sends that the phone does not read, by type. Each is named here so that none is a typo. */
-const EXTRA: Record<string, string[]> = { LogEvent: ["sessionId"], Hello: ["deviceId"] };
+const EXTRA: Record<string, string[]> = {
+  LogEvent: ["sessionId"],
+  Hello: ["deviceId"],
+  // Until its build that shows them (modes-v1).
+  SessionSummary: ["permissionsBy", "permissionsUntil"],
+};
 
 /** Whether a JSON value decodes as the Swift type: every field it needs, no name it does not know. */
 function expectSwiftReads(type: string, value: unknown): void {
@@ -87,6 +93,7 @@ const summary = {
   model: "qwen",
   effort: null,
   mode: "interactive",
+  permissions: "ask",
   state: "error",
   openQuestions: 0,
   lastLine: "Trying again",

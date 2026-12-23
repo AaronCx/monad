@@ -296,18 +296,25 @@ export function createAppServer(options: AppServerOptions): AppServer {
     const body = Buffer.from(opened);
     const request: SignedRequest = { method: fields.method, target: fields.target, rawHeaders: req.rawHeaders, body };
     const approved = fields.approvalNonce !== NO_APPROVAL;
-    // A message to a session in fix mode at this moment, or in a picked folder that is no repository, must be signed;
-    // the handler runs in this same step, so the mode it was judged by is the mode it is taken in.
-    const conditional = route.auth === "device+signature-in-fix" && route.signatureWhen?.(params, services) === true;
+    const asked = { params, query: parsedQuery.data ?? {}, services };
+    const refuseSignature = (code: AppErrorCode) => {
+      if (device) {
+        route.signatureRefused?.({ ...asked, device }, code);
+      }
+      reply.refuse(code);
+    };
+    // What the session is at this moment decides whether a message must be signed; the handler runs in this same step, so
+    // what it was judged by is what it is taken in.
+    const conditional = route.auth === "device+signature-in-fix" && route.signatureWhen?.(asked) === true;
     if (conditional && !approved) {
-      reply.refuse("signature_required");
+      refuseSignature("signature_required");
       return;
     }
     const signatureDue = route.auth === "device+signature" || conditional;
     if (device && signatureDue) {
       const refusal = signedRequestRefusal(request, { machineId, subjectId: device.id, publicKey: device.publicKey }, services.nonces);
       if (refusal) {
-        reply.refuse(refusal);
+        refuseSignature(refusal);
         return;
       }
     }
@@ -351,9 +358,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
         device,
         approval: approved ? request : undefined,
         machineId,
-        services,
-        params,
-        query: parsedQuery.data ?? {},
+        ...asked,
         signed: signatureDue || keepReply !== undefined,
         keepReply,
       });

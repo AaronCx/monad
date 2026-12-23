@@ -131,7 +131,7 @@ export class AppDoor {
     this.keysPath = appKeysPath({ MONAD_HOME: dirname(options.configPath) });
     this.devices = new DeviceStore({ dbPath: options.dbPath });
     this.projects = options.projects ?? new Projects(options.store, { env: options.env });
-    this.sessions = new AppSessions(options.manager, options.store, this.projects);
+    this.sessions = new AppSessions(options.manager, options.store, this.projects, this.devices);
     this.writing = new AppWriting({
       manager: options.manager,
       store: options.store,
@@ -415,6 +415,7 @@ export class AppDoor {
       sessions: this.sessions,
       writing: this.writing,
       questions: this.questions,
+      askAgain: (device, id) => this.askAgain(id, { kind: "device", deviceId: device.id, name: device.name }),
       streamCount: (deviceId, kind) => (kind === "machine" ? this.streams : this.logStreams).count(deviceId),
       openMachineStream: (reply, device, machineId) => {
         openMachineStream(reply, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));

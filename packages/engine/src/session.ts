@@ -21,6 +21,7 @@ import type {
   Permissions,
   PermissionsChangedPayload,
   PermissionsReason,
+  PermissionsRefusal,
   SessionId,
   SessionMode,
   SessionPr,
@@ -1574,6 +1575,11 @@ export class SessionManager {
    */
   judgePermissions(judge: PermissionsJudge): void {
     this.permissionsJudge = judge;
+  }
+
+  /** Why this phone cannot choose that a session stops asking; undefined where it can (whyItAsks). Changes nothing. */
+  whyNot(id: SessionId, to: Exclude<Permissions, "ask">, deviceId: string): PermissionsRefusal | undefined {
+    return this.whyItAsks(this.mustGet(id), to, deviceId);
   }
 
   /** Who says yes in a session, as it is written down. Changes nothing. */

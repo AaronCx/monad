@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MAX_SESSION_TITLE_LENGTH } from "./control.ts";
 import { SearchKindSchema } from "./search.ts";
-import { SessionIdSchema } from "./session.ts";
+import { PermissionsSchema, SessionIdSchema } from "./session.ts";
 
 /**
  * What a paired phone reads (decision record 0014, milestone 3a): the list of sessions, pages and the stream
@@ -62,8 +62,17 @@ export const SessionSummarySchema = z.strictObject({
   /** The model chosen for it; for a native session its backend's; null for the backend's own default. */
   model: z.string().nullable(),
   effort: z.string().nullable(),
-  /** "interactive", "review" or "fix". */
+  /**
+   * "interactive", "review" or "fix". Where not a person says yes it is the word of `permissions` instead, because an app
+   * that does not know that field takes "interactive" for a session that asks.
+   */
   mode: z.string(),
+  /** modes-v1: who says yes there. A reader takes a word that it does not know for a session that may not ask. */
+  permissions: PermissionsSchema,
+  /** modes-v1: the phone that chose it. Absent where the session asks. */
+  permissionsBy: z.strictObject({ deviceId: z.string(), name: z.string() }).optional(),
+  /** modes-v1: when it asks again without another message. Absent where it asks, and while an answer runs. */
+  permissionsUntil: z.string().optional(),
   state: SessionStateSchema,
   /** Questions that wait for a person: held, or being asked on a client. */
   openQuestions: z.int().nonnegative(),
@@ -78,8 +87,9 @@ export const SessionSummarySchema = z.strictObject({
   /** Whether this phone may write to it now (Projects.writable, decision record 0014). */
   writable: z.boolean(),
   /**
-   * folders-v1: whether a message to it needs the approval key's signature: in fix mode, and in a picked folder that was
-   * no repository as the session started. An older monadd does not send it: then the mode decides alone.
+   * folders-v1: whether a message to it needs the approval key's signature: in fix mode, in a picked folder that was no
+   * repository as the session started, and where not a person says yes. An older monadd does not send it: then the mode
+   * decides alone.
    */
   signsMessages: z.boolean(),
   /** The number of its newest event. */

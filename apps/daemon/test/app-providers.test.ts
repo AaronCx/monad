@@ -150,7 +150,15 @@ type Answer = Awaited<ReturnType<TestPhone["send"]>>;
 const refusal = ({ status, json }: Answer) => [status, json?.error?.code];
 const options = (id: string) => `/app/v1/sessions/${id}/options`;
 const provider = (id: string) => `/app/v1/sessions/${id}/provider`;
-const put = (phone: TestPhone, id: string, body: unknown) => phone.send("PUT", options(id), { body });
+/** What can be run, without who can say yes in the session: that is app-permissions.test.ts's. */
+const runs = (json: unknown) => {
+  const { permissions: _permissions, ...rest } = SessionOptionsSchema.parse(json);
+  return rest;
+};
+const put = async (phone: TestPhone, id: string, body: unknown) => {
+  const answer = await phone.send("PUT", options(id), { body });
+  return answer.status === 200 ? { ...answer, json: runs(answer.json) } : answer;
+};
 /** The signed request of the sheet that asks. */
 const agree = async (phone: TestPhone, id: string, backend: unknown, agreement: { ask: unknown; mark: unknown }) =>
   await phone.send("POST", provider(id), { body: { backend, ...agreement }, nonce: await phone.challenge() });
@@ -178,7 +186,7 @@ test("the first time a chat goes to a provider it takes a person's signature, an
   expect(anthropic.ask).toStartWith("Anthropic gets this whole chat: ");
   const agreed = await agree(phone, id, PAID, anthropic);
   // The answer is the one of GET options, and that has the models of the new provider alone.
-  expect([agreed.status, SessionOptionsSchema.parse(agreed.json)]).toEqual([200, { models: models("claude-x"), model: "claude-x" }]);
+  expect([agreed.status, runs(agreed.json)]).toEqual([200, { models: models("claude-x"), model: "claude-x" }]);
   expect((await tablet.send("GET", options(id))).json).toEqual(agreed.json);
   expect((await tablet.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ backend: PAID, model: "claude-x", effort: null });
   const by = { by: "Phone", deviceId: phone.deviceId };
@@ -379,7 +387,7 @@ test("a chat can go back to a model that it ran on, also where the settings neve
   // Begun at the computer, where any model of a server can be named.
   const UNNAMED = "native:pc/unnamed";
   const id = await s.session({ backend: UNNAMED });
-  const seen = async () => SessionOptionsSchema.parse((await phone.send("GET", options(id))).json);
+  const seen = async () => runs((await phone.send("GET", options(id))).json);
   const pc = await whoGets(phone, PC);
   const own = {
     id: UNNAMED,

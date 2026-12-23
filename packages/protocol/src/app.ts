@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { MachineBackendSchema } from "./app-writing.ts";
-import { PermissionsSchema, SessionIdSchema } from "./session.ts";
+import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema } from "./session.ts";
 
 /**
  * The app API: what a paired phone speaks to monadd's second listener, and the routes on the master listener
@@ -47,6 +47,9 @@ export const APP_CAPABILITIES = [
   "questions-v1",
   // The folders of an area, and a start in one of them; `signsMessages` in a session's summary.
   "folders-v1",
+  // Who says yes in a session (decision record 0018): what a session and a backend can have, a signed start, change and
+  // message that name it in their address, and the way back to asking.
+  "modes-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
@@ -85,8 +88,9 @@ export const APP_ERROR_CODES = [
   "project_rules_unreadable",
   "too_many_changes",
   "agreement_needed",
-  // Who says yes in a session (decision record 0018): it cannot change while an answer runs, and a message was not signed
-  // for what is so now.
+  // Who says yes in a session (decision record 0018): it cannot be that there or for this phone, and `reason` says why; it
+  // cannot change while an answer runs; and a message was not signed for what is so now.
+  "permissions_refused",
   "turn_running",
   "permissions_changed",
   // Milestone 4, questions.
@@ -115,9 +119,12 @@ export const APP_ERROR_CODES = [
 export const AppErrorCodeSchema = z.enum(APP_ERROR_CODES);
 export type AppErrorCode = z.infer<typeof AppErrorCodeSchema>;
 
-/** Body of every refusal on the app listener: a code and one plain sentence, never a path or a stack. */
+/**
+ * Body of every refusal on the app listener: a code and one plain sentence, never a path or a stack. With
+ * `permissions_refused` also the reason, whose sentence the message then is.
+ */
 export const AppErrorSchema = z.object({
-  error: z.object({ code: AppErrorCodeSchema, message: z.string() }),
+  error: z.object({ code: AppErrorCodeSchema, message: z.string(), reason: PermissionsRefusalSchema.optional() }),
 });
 export type AppError = z.infer<typeof AppErrorSchema>;
 
