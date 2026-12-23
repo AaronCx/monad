@@ -19,6 +19,7 @@ import {
   StoredSessionRecordSchema,
   type TitleSource,
 } from "@aaroncx/protocol";
+import { addColumn } from "./columns.ts";
 import {
   deriveTitle,
   foldedHasWords,
@@ -432,11 +433,12 @@ export class SessionStore {
       const last = this.mixed ? "mixed_projects" : "events";
       if (this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(last)) check.deferred();
       else check.immediate();
+      this.migrate();
+      this.writing = new WritingTables(this.db);
     } catch (error) {
       this.db.close();
       throw error;
     }
-    this.migrate();
     if (!this.mixed) {
       // An older monadd knows only the status and pid. Every write by one must drop the previous
       // claim, even if it happens to write the same pid. Assign a fresh number even for these pid-only
@@ -456,7 +458,6 @@ export class SessionStore {
       `);
       if (dbPath && dbPath !== ":memory:") this.runnerLock = new RunnerLock(options.runnerRoot ?? dirname(dbPath));
     }
-    this.writing = new WritingTables(this.db);
     if (this.indexed) {
       try {
         this.createIndexTables();
@@ -512,8 +513,7 @@ export class SessionStore {
 
   private migrate(): void {
     // M1 databases predate the base/head/pr columns and M2 databases predate
-    // trust and exec_allowlist; add them in place. SQLite has no ADD COLUMN IF
-    // NOT EXISTS, so a duplicate-column error means the migration already ran.
+    // trust and exec_allowlist; add them in place.
     // pr holds the SessionPr as JSON and exec_allowlist the frozen fix
     // allowlist as a JSON string array; a null trust reads back as untrusted
     // and a null exec_allowlist as no allowlist at all (record 0009).
@@ -550,11 +550,7 @@ export class SessionStore {
       ["permissions_proof", "TEXT"],
     ];
     for (const [column, type] of columns) {
-      try {
-        this.db.exec(`ALTER TABLE sessions ADD COLUMN ${column} ${type};`);
-      } catch {
-        // Column already present.
-      }
+      addColumn(this.db, "sessions", `${column} ${type}`);
     }
   }
 

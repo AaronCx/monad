@@ -91,6 +91,9 @@ capability, which no app has seen yet.
 
 - A session in which nothing asks asks again when a phone archives it, also with the app as it is. For the rest the app has to
   use it first.
+- The first start of this version adds a column to the database. Where another program writes into that for seconds at that very
+  moment, monadd ends, and `monadd.log` has `database is locked`. The next start adds it. An older version went on without such a
+  column, and whatever reads it failed until the next start.
 
 ### Limits that remain
 

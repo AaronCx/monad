@@ -2559,8 +2559,9 @@ solve" there.
 - `details-v1`: `packages/engine/test/not-sent.test.ts` (what becomes of a message that was not sent, for every way that
   leads there, held against the queue and the log of the same step, also with a second monadd; what the held queue waits for
   then, and after each stop, switch, change of who says yes and restart, with its news), `session-writing.test.ts` (the words
-  of a denial in the queue, also in a database from before), `apps/daemon/test/app-writing.test.ts` (the session of a used
-  start id, and what a held queue says in each answer and on the stream), `app-providers.test.ts` and `app-folders.test.ts`
+  of a denial in the queue, also in a database from before), `store.test.ts` (a database from before that cannot get a column
+  now), `apps/daemon/test/app-writing.test.ts` (the session of a used start id, and what a held queue says in each answer and
+  on the stream), `app-providers.test.ts` and `app-folders.test.ts`
   (a start with what was shown, right and wrong in each part, with settings or a folder that change while a copy is made, and
   sent again after monadd was stopped before its first message; the news of the lists, also from a real monadd, and how often
   they are read; the summary's `folder` and `picked`), `harnesses.test.ts` (the options in `machine-examples.json`), and

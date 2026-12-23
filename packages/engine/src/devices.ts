@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { type KeyKind, KeyKindSchema } from "@aaroncx/protocol";
+import { addColumn } from "./columns.ts";
 
 /**
  * The phones paired with this machine, and the audit of everything that touched them (decision record 0014).
@@ -165,14 +166,7 @@ export class DeviceStore {
       );
     `);
     for (const column of ["request_key", "machine_keys", "pairing_id"]) {
-      try {
-        // A table from before the proof on both sides.
-        this.db.exec(`ALTER TABLE app_devices ADD COLUMN ${column} TEXT;`);
-      } catch (error) {
-        if (!String(error).includes("duplicate column name")) {
-          throw error;
-        }
-      }
+      addColumn(this.db, "app_devices", `${column} TEXT`); // A table from before the proof on both sides.
     }
     this.revokeTokenDevices();
   }

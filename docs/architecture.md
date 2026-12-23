@@ -197,8 +197,11 @@ append or of the queue's insert), the queue (`prompt_queue`), the starts
 (`app_starts`) and what a backend offers, in all and in each session (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
 `runner_pid` (the process that set the session running or waiting) of `sessions`, and `permissions` with three more: who says yes
 in a session, the phone that chose it, and the monadd in which it did (decision record 0018). A monad that predates them reads
-past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
-private SQLite locks in `session-runners/` under the daemon's state directory, even with `--db`.
+past them. A database from before gets the columns that it lacks as the store opens (`packages/engine/src/columns.ts`). Where that
+fails, because another program has been writing into it for seconds, monadd ends and says so in `monadd.log`: without them it
+could not read a queue, for one. The next start adds them. For ordinary sessions, `session_runners` binds
+each active turn or wait to its store's private SQLite locks in `session-runners/` under the daemon's state directory, even
+with `--db`.
 Startup can distinguish a released runner from another process with the same ID (decision record 0014,
 "Writing"). The locks require a private local filesystem. A missing or replaced file says nothing, and
 neither does a copy of the database on another computer: the pid then decides.

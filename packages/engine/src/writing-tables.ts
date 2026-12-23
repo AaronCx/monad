@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { type Permissions, PermissionsSchema, type SessionId } from "@aaroncx/protocol";
+import { addColumn } from "./columns.ts";
 
 /**
  * What the phone's writing keeps in monad's database (decision record 0014, milestone 3b), on the session store's
@@ -197,11 +198,7 @@ export class WritingTables {
     // A queue made before a message kept whether it was signed, or for what, or that it came with a denial: its messages
     // count as not signed, or for ask, or as any other.
     for (const column of ["signed INTEGER NOT NULL DEFAULT 0", "permissions TEXT", "with_denial INTEGER NOT NULL DEFAULT 0"]) {
-      try {
-        db.exec(`ALTER TABLE prompt_queue ADD COLUMN ${column}`);
-      } catch {
-        // Column already present.
-      }
+      addColumn(db, "prompt_queue", column);
     }
   }
 
