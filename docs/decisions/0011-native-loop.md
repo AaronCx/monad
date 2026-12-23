@@ -160,16 +160,16 @@ may know nothing of it and is asked as before.
   [guide to reasoning](https://developers.openai.com/api/docs/guides/reasoning) says to use it for function calling, and
   that Chat Completions "does not support function calling with GPT-6 Astra or GPT-6.1 Sol". Every request of the loop
   has the whole chat, so nothing has to stay at OpenAI for the next one, which is what `store` would do for at least 30 days.
-- **Anthropic: `cacheControl: { type: "ephemeral" }`,** one mark at the top of the request
-  ([automatic caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#automatic-caching)). Without
-  it Claude reads, and charges, the whole chat in full at every step. The mark holds for five minutes from the last use.
-  After a long turn it finds nothing, even within those: what was thought in the turn is not sent again, so all that was
-  kept since the turn's first call is of no use, and Claude looks
-  [at most 20 positions back](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) for something older.
-  A step has two or three of them (words, calls, results). So after a turn in which the model thought and that had more
-  than five steps, or more than eight without words between the calls, the next message reads the whole chat anew, once,
-  at 1.25 times the price of input in place of a tenth of it or less. A second mark, on the message that began the last turn, would prevent it. It is not there: what is sent
-  changes only where a provider refuses it or its page forbids it.
+- **Anthropic: `cacheControl: { type: "ephemeral" }`,** one mark at the top of the request ([automatic
+  caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#automatic-caching)). Without it Claude
+  reads, and charges, the whole chat in full at every step. The mark holds for five minutes from the last use. After a
+  long turn it finds nothing, even within those: what was thought in the turn is not sent again, so all that was kept
+  since the turn's first call is of no use, and Claude looks [at most 20 positions
+  back](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) for something older. A step has two or
+  three of them (words, calls, results). So after a turn in which the model thought and that had more than five steps,
+  or more than eight without words between the calls, the next message reads the whole chat anew, once, at 1.25 times
+  the price of input in place of a tenth of it or less. A second mark, on the message that began the last turn, would
+  prevent it. It is not there: what is sent changes only where a provider refuses it or its page forbids it.
 
 What the owner sets in `providerOptions` wins over both, `{ "store": true }` for one. Any `store` of the owner's counts:
 with `null` nothing is said about it, and then OpenAI stores. Two options are left out at OpenAI, and monadd's log says so
@@ -209,11 +209,12 @@ uses them; an `openai-compatible` one gets nothing new, so a local model is aske
   and no message of the loop has it. So the loop counts it apart from them (Limits, below). Near the budget all of it is
   dropped before any tool output is shortened, since a shortened output would end it too.
 
-Two limits. DeepSeek's own API, an `openai-compatible` one, wants the thinking of all turns back as `reasoning_content` in
-every request with tools, and answers 400 without it
-([thinking mode](https://api-docs.deepseek.com/guides/thinking_mode)). It thinks unless told not to, so there the step
-after a call fails until its model has `"providerOptions": { "thinking": { "type": "disabled" } }`. And at Google a mark that is missing in the running turn is an error, so after the thinking was dropped in the
-middle of a turn a Gemini model would end that turn; its page has a word to send in place of a mark, which is not used.
+Two limits. DeepSeek's own API, an `openai-compatible` one, wants the thinking of all turns back as `reasoning_content`
+in every request with tools, and answers 400 without it
+([thinking mode](https://api-docs.deepseek.com/guides/thinking_mode)). It thinks unless told not to, so there the step after a call
+fails until its model has `"providerOptions": { "thinking": { "type": "disabled" } }`. And at Google a mark that is
+missing in the running turn is an error, so after the thinking was dropped in the middle of a turn a Gemini model would
+end that turn; its page has a word to send in place of a mark, which is not used.
 
 The `openai` and `anthropic` providers take only the options that their SDK knows, by its names
 (`inferenceGeo`, `serviceTier`), and leave out any other without an error: a wire name such as
@@ -532,15 +533,16 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   call (arguments that parse as JSON) had arrived; the failure is then logged. A call with no
   argument text at all counts as cut off and does not run. An answer the provider marks `interrupted`
   is an error.
-- Context: the next request's size is estimated from the provider's last count (tokens per character,
-  never below 0.25). Only a request without thinking says what a character is. What a model got back of its thinking in
-  the running turn is counted beside it, and is gone with the turn. The input budget is the window less `maxOutputTokens`. Above 90% of it, the
-  oldest tool outputs become one line each, down to 60%, never the last two. Still over: the most of
-  the model's own text per step and of each call argument that requests hold is halved, from 64,000
-  characters down to 500. Still over: the last two outputs become a line too, if the person has written
-  since they came; those of the running turn never do. A chat with two large outputs ended at once on a
-  small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP, `context_exhausted` in
-  exec). Messages are never dropped, prompts are never cut, and the log keeps everything.
+- Context: the next request's size is estimated from the provider's last count (tokens per character, never
+  below 0.25). Only a request without thinking says what a character is. What a model got back of its thinking
+  in the running turn is counted beside it, and is gone with the turn. The input budget is the window less
+  `maxOutputTokens`. Above 90% of it, the oldest tool outputs become one line each, down to 60%, never the
+  last two. Still over: the most of the model's own text per step and of each call argument that requests hold
+  is halved, from 64,000 characters down to 500. Still over: the last two outputs become a line too, if the
+  person has written since they came; those of the running turn never do. A chat with two large outputs ended
+  at once on a small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP,
+  `context_exhausted` in exec). Messages are never dropped, prompts are never cut, and the log keeps
+  everything.
 - A turn ends for its size without a request only by this model's own count, or when it is too long at 0.25. A wrong
   number would never be corrected otherwise, and the chat would be over. The count in the log, for the first request after
   a restart or on another model, can have thinking in it: it shortens, is taken for one token a character at the most,
