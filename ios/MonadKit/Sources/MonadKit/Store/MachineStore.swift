@@ -138,6 +138,32 @@ public actor MachineStore {
         }
     }
 
+    /// Where a new session starts first on this phone, as whoever asks writes it. Names of folders are private, so it is not in the
+    /// preferences, which a backup has.
+    public func star() throws -> Data? {
+        try onAnyDisk { db in
+            try Self.hasStar(db) ? db.query("SELECT body FROM star WHERE keys = ?", .text(owner)) { $0.blob(0) }.first : nil
+        }
+    }
+
+    /// Its table is made for the first one and not at opening: a disk that is full still opens.
+    public func save(star: Data?) throws {
+        try onAnyDisk { db in
+            try db.transaction {
+                if let star {
+                    try db.script("CREATE TABLE IF NOT EXISTS star (keys TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID")
+                    try db.run("INSERT OR REPLACE INTO star (keys, body) VALUES (?, ?)", .text(owner), .blob(star))
+                } else if try Self.hasStar(db) {
+                    try db.run("DELETE FROM star")
+                }
+            }
+        }
+    }
+
+    private static func hasStar(_ db: SQLite) throws -> Bool {
+        try !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'star'") { $0.integer(0) }.isEmpty
+    }
+
     // MARK: Conversations
 
     /// Nil when nothing of the conversation is here.
@@ -385,7 +411,7 @@ public actor MachineStore {
                 try db.script(
                     """
                     DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS rows; DROP TABLE IF EXISTS drafts;
-                    DROP TABLE IF EXISTS outbox; DROP TABLE IF EXISTS owner;
+                    DROP TABLE IF EXISTS outbox; DROP TABLE IF EXISTS owner; DROP TABLE IF EXISTS star;
                     CREATE TABLE sessions (
                         id TEXT PRIMARY KEY, active_at TEXT NOT NULL DEFAULT '', summary BLOB,
                         cursor INTEGER, has_start INTEGER NOT NULL DEFAULT 0, opened_at REAL, state BLOB
@@ -404,6 +430,10 @@ public actor MachineStore {
             }
             // The texts are still in the file until then, and iOS ends an app without closing it.
             try wipe(db)
+        } else if (try? hasStar(db)) == true, (try? db.query("SELECT 1 FROM star WHERE keys <> ?", .text(owner)) { $0.integer(0) })?.isEmpty == false {
+            // The version before does not know this table, and leaves it there when the file becomes that of another computer.
+            try? db.run("DELETE FROM star WHERE keys <> ?", .text(owner))
+            try? wipe(db)
         }
         return db
     }
