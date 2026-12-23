@@ -117,6 +117,7 @@ import Testing
         let log = await studio.log(of: made[0].id)
         #expect(log.map(\.kind) == [.sessionCreated, .error, .closed])
         #expect(log[1].payload == ["message": "the vendor does not offer model \"opus\" (offered: sonnet)"])
+        #expect(try await client.machine().backends?.first?.models == [Self.opus, Self.sonnet])
         await #expect(throws: Self.refused(409, "prompt_id_reused", "This message id was already used for another text.")) {
             try await client.start(new("claude-acp", "sonnet", "medium", folder: "f"))
         }
@@ -683,6 +684,25 @@ import Testing
         #expect(try await one.client.choose(model: "opus", effort: nil, in: session) == SessionOptions(models: models, model: "opus"))
         #expect(try await one.events(until: .turnEnded) == ["options_changed", "p1", "turn_ended"])
         #expect(try await one.waiting() == ["free"])
+    }
+
+    /// The list says what the event says, also where nobody knew an effort before. Another list of a test is as the test has it.
+    @Test func anEffortRefusedBeforeAnyWasKnownLeavesNone() async throws {
+        let studio = FakeMachine(name: "Studio")
+        func claude(_ model: JSONValue) -> [JSONValue] { [["id": "claude-acp", "name": "Claude", "state": "ready", "models": [model]]] }
+        await studio.set(backends: claude(["id": "opus", "name": "Opus 5.5"]))
+        await studio.set(refusedModels: [], refusedEfforts: ["max"])
+        let session = await studio.tell("a", effort: "max")
+        var one = try await Refused(studio, phone(studio), session)
+        _ = try await one.send("p1")
+        _ = try await one.events(until: .error)
+        #expect(await one.refusals().first?["message"]?.string?.contains("\"max\" (offered: none)") == true)
+        let none = [ModelChoice(id: "opus", name: "Opus 5.5", efforts: [])]
+        #expect(try await one.client.options(of: session).models == none)
+        #expect(try await one.client.machine().backends?.first?.models == none)
+        await studio.set(backends: claude(["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]]))
+        #expect(try await one.client.options(of: session).models == [Self.opus])
+        #expect(try await one.client.machine().backends?.first?.models == [Self.opus])
     }
 
     @Test func aRefusedMessageCanBeTakenBack() async throws {
