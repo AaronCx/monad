@@ -467,7 +467,7 @@ export function buildNativeModel(
 }
 
 /** Where a code can be in an error, and where its words begin. A server may quote what it was sent in any other place. */
-const CODE = String.raw`"(?:type|code|error_code)":\s*"[^"]*`;
+const CODE = String.raw`"\w*(?:type|code)":\s*"[^"]*`;
 const WORDS = String.raw`(?:^|"(?:message|error|detail)":\s*")`;
 /** How providers name an empty account or a spending limit that is reached: codes, and words where there is no code. */
 const NO_MONEY = new RegExp(
@@ -475,14 +475,17 @@ const NO_MONEY = new RegExp(
     `${WORDS}(?:your credit balance|insufficient credits|you have reached your (?:specified )?(?:workspace )?API usage limits|budget limit)`,
   "im",
 );
-/** How they and the model servers name a chat that is longer than the model takes. */
+/** How they and the model servers name a chat that is longer than the model takes. The last line has LM Studio's words. */
+const LENGTH = [
+  "prompt is too long|exceed context limit|exceeds the (?:available )?context|maximum context length",
+  "(?:fit in|greater than the|reached|loaded with) context length",
+].join("|");
 const TOO_LONG = new RegExp(
-  `${CODE}(?:context_length_exceeded|exceed_context_size|request_too_large)|` +
-    `${WORDS}[^"\n]*?(?:prompt is too long|maximum context length|exceeds the (?:available )?context)`,
+  `${CODE}(?:context_length_exceeded|exceed_context_size|request_too_large)|${WORDS}[^"\n]*?(?:${LENGTH})`,
   "im",
 );
 /** Where such words name the room for the answer too: a short chat gets them when that room is as large as the window. */
-const WITH_ANSWER = /in the (completion|output)|max_(completion_|output_)?tokens/i;
+const WITH_ANSWER = /(in|for) the (completion|output)|max_(completion_|output_)?tokens/i;
 
 const ADDRESS = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi;
 /** Words that name a place without a scheme: numbers of an address, a host, a port, a path. It may take others for one. */
@@ -497,10 +500,16 @@ const PLACE = new RegExp(
 );
 
 const causeOf = (error: unknown) => (RetryError.isInstance(error) ? error.lastError : error);
-/** All that a failure says. An error in the middle of an answer has a body too: the SDK reads it from there. */
+/** What the provider behind OpenRouter answered itself, as JSON or in words, is one string there. */
+const RAW = /"raw":\s*"((?:[^"\\]|\\.)*)"/g;
+/**
+ * All that a failure says. An error in the middle of an answer has a body too: the SDK reads it from there. A string
+ * keeps the quotes in it escaped, so that no code in what a server quotes counts. Only `RAW` is read like an answer.
+ */
 const toldBy = (cause: unknown) => {
   const { responseBody, data } = Object(cause) as Partial<APICallError>;
-  return cause instanceof Error ? `${cause.message}\n${responseBody}\n${JSON.stringify(data)}` : String(JSON.stringify(cause));
+  const said = cause instanceof Error ? [JSON.stringify({ message: cause.message, data }), responseBody] : [JSON.stringify(cause)];
+  return said.join("\n").replace(RAW, (_, answer: string) => `\n${answer.replace(/\\(.)/g, "$1")}\n`);
 };
 
 /** Whether a model call failed because the chat is longer than the model takes. */

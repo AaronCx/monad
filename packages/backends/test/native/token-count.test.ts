@@ -14,35 +14,49 @@ import { call, cleanUpDaemons, client, daemon, errors, finish, type Part, type R
 setDefaultTimeout(60_000);
 afterEach(cleanUpDaemons);
 
+/** The words of a server that refuses a request as too long. */
+type Refuse = (input: number, window: number) => { message: string; body?: object };
+const promptTooLong: Refuse = (input, window) => ({ message: `prompt is too long: ${input} tokens > ${window} maximum` });
+const chineseIn = (text: string) => text.match(/[\u4e00-\u9fff]/g)?.length ?? 0;
+
 interface Counting {
   window: number;
   perChar?: number;
-  /** Tokens of thinking in each answer. */
-  thinks?: number;
+  /** What a Chinese character counts for, whatever the others do. */
+  perChinese?: number;
+  /** Tokens of thinking in each answer, or in the first, the second and so on. */
+  thinks?: number | ((answer: number) => number);
+  /** Tokens for the answer that are refused too when they do not fit with the request. */
+  room?: number;
+  refuse?: Refuse;
 }
-/** A model that reads README.md `reads` times in a turn whose message says so ("read 3"), and then answers. */
-function counting({ window, perChar = 0.25, thinks = 0 }: Counting) {
+/** A model that reads README.md `reads` times in a turn whose message says so ("read 3", "read 3 by 4"), and then answers. */
+function counting({ window, perChar = 0.25, perChinese = 0.8, thinks = 0, room = 0, refuse = promptTooLong }: Counting) {
   const inputs: number[] = [];
+  const thinkingOf = typeof thinks === "number" ? () => thinks : thinks;
   const step: Script = ({ prompt, tools }: Request) => {
-    const blocks = prompt.flatMap(({ content }) => (typeof content === "string" ? [] : content as { type: string; text?: string }[]));
+    const blocks = prompt.flatMap(({ content }) => (typeof content === "string" ? [] : content as { type: string; providerOptions?: { anthropic: { signature: string } } }[]));
     const thoughts = blocks.filter(({ type }) => type === "reasoning");
-    const chars = JSON.stringify([prompt, tools]).length - JSON.stringify(thoughts).length;
-    const input = Math.ceil(perChar * chars) + thinks * thoughts.length;
+    const text = JSON.stringify([prompt, tools]);
+    const chars = text.length - JSON.stringify(thoughts).length;
+    const input = Math.ceil(perChar * chars + (perChinese - perChar) * chineseIn(text)) + thoughts.reduce((sum, { providerOptions }) => sum + Number(providerOptions?.anthropic.signature), 0);
     inputs.push(input);
-    if (input > window) {
-      const message = `prompt is too long: ${input} tokens > ${window} maximum`;
-      throw new APICallError({ message, url: "http://127.0.0.1:9/v1", requestBodyValues: {}, statusCode: 400 });
+    if (input + room > window) {
+      const { message, body } = refuse(input, window);
+      const responseBody = body && JSON.stringify(body);
+      throw new APICallError({ message, url: "http://127.0.0.1:9/v1", requestBodyValues: {}, statusCode: 400, responseBody });
     }
     const turn = prompt.slice(prompt.findLastIndex(({ role }) => role === "user"));
     const [said] = (turn[0]?.content ?? []) as { text: string }[];
-    const reads = Number(/^read (\d+)/.exec(said?.text ?? "")?.[1] ?? 0);
+    const [, reads = 0, atOnce = 1] = /^read (\d+)(?: by (\d+))?/.exec(said?.text ?? "")?.map(Number) ?? [];
     const goesOn = turn.filter(({ role }) => role === "tool").length < reads;
+    const tokens = thinkingOf(inputs.length);
     const thought: Part[] = [
       { type: "reasoning-start", id: "r" }, // Hidden, as Claude's is by default: its length is only in the count.
-      { type: "reasoning-end", id: "r", providerMetadata: { anthropic: { signature: "sign" } } },
+      { type: "reasoning-end", id: "r", providerMetadata: { anthropic: { signature: `${tokens}` } } },
     ];
-    const parts = goesOn ? call("read_file", { path: "README.md" }) : say("ok");
-    return [...(thinks > 0 ? thought : []), ...parts, finish(goesOn ? "tool-calls" : "stop", { input, output: thinks + 10 })];
+    const parts = goesOn ? Array.from({ length: atOnce || 1 }, () => call("read_file", { path: "README.md" })).flat() : say("ok");
+    return [...(tokens > 0 ? thought : []), ...parts, finish(goesOn ? "tool-calls" : "stop", { input, output: tokens + 10 })];
   };
   return { inputs, model: scriptedModel(Array(200).fill(step)) };
 }
@@ -50,8 +64,11 @@ function counting({ window, perChar = 0.25, thinks = 0 }: Counting) {
 const models = (contextWindow: number, maxOutputTokens: number) => ({
   models: { "openai-compatible/test": { contextWindow, maxOutputTokens } },
 });
-const readme = (run: { cwd: string }, characters: number) =>
-  writeFileSync(join(run.cwd, "README.md"), `${"0123456789".repeat(9)}\n`.repeat(Math.ceil(characters / 91)));
+const readme = (run: { cwd: string }, characters: number, ten = "0123456789") =>
+  writeFileSync(join(run.cwd, "README.md"), `${ten.repeat(9)}\n`.repeat(Math.ceil(characters / 91)));
+const TOO_LONG = "Error: This chat no longer fits this model. Choose a model with more room.";
+const NO_ROOM =
+  "Error: This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer.";
 
 /** The chat goes on in a new monadd, on a model with these settings. */
 async function goOn(run: Awaited<ReturnType<typeof session>>, model: NonNullable<Setup["options"]>["model"], config: object) {
@@ -139,9 +156,26 @@ test.each([
   }
   const next = local();
   const prompt = await goOn(run, next.model, settings);
-  const TOO_LONG = "Error: This chat no longer fits this model. Choose a model with more room.";
   for (let refused = 0; refused < times; refused += 1) {
     expect(await prompt("and now?")).toBe(TOO_LONG);
   }
   expect([await prompt("and now?"), await prompt("and then?")]).toEqual(["end_turn", "end_turn"]);
+});
+
+/** Each as provider.test.ts has it, with where it comes from. */
+const refusals: [string, Refuse, string][] = [
+  ["OpenRouter's own code", () => ({ message: "Provider returned error", body: { error: { code: 400, metadata: { error_type: "context_length_exceeded" } } } }), TOO_LONG],
+  ["a provider's words behind OpenRouter", (input, window) => ({ message: "Provider returned error", body: { error: { code: 400, metadata: { raw: JSON.stringify({ error: promptTooLong(input, window) }) } } } }), TOO_LONG],
+  ["Claude before 4.5", (input, window) => ({ message: `input length and \`max_tokens\` exceed context limit: ${input} + 8192 > ${window}, decrease input length or \`max_tokens\` and try again` }), NO_ROOM],
+  ["LM Studio", () => ({ message: "Bad Request", body: { error: "The number of tokens to keep from the initial prompt is greater than the context length. Try to load the model with a larger context length, or provide a shorter input." } }), TOO_LONG],
+];
+test.each(refusals)("whatever form a refusal as too long has, the next message finds the chat shorter: %s", async (_name, refuse, sentence) => {
+  const settings = models(32_768, 8192);
+  const run = await session([], { config: settings, options: { model: counting({ window: 32_768, perChar: 0.6 }).model } });
+  readme(run, 15_000);
+  for (let turn = 1; turn <= 10; turn += 1) {
+    await run.prompt("read 1");
+  }
+  const prompt = await goOn(run, counting({ window: 32_768, perChar: 0.6, refuse }).model, settings);
+  expect([await prompt("and now?"), await prompt("and now?"), await prompt("and then?")]).toEqual([sentence, "end_turn", "end_turn"]);
 });

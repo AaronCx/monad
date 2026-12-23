@@ -661,6 +661,10 @@ describe("what a failed turn says", () => {
   const gpt = (code: string | null, message: string, type = "invalid_request_error") => ({ error: { message, type, param: null, code } });
   const router = (code: number, message: string, metadata?: object) => ({ error: { code, message, metadata } });
 
+  /** What a provider behind OpenRouter answered itself is a string in `raw`, beside OpenRouter's own general words. */
+  const behind = (raw: object | string, metadata = {}) =>
+    router(400, "Provider returned error", { raw: typeof raw === "string" ? raw : JSON.stringify(raw), ...metadata });
+
   /** From the pages of Anthropic, OpenAI and OpenRouter on errors and limits, and of the model servers. */
   test.each<[string, number, object, string]>([
     ["Anthropic, a key", 401, claude("authentication_error", "invalid x-api-key"), NO_KEY],
@@ -670,6 +674,9 @@ describe("what a failed turn says", () => {
     ["Anthropic, an own limit", 400, claude("invalid_request_error", "You have reached your specified API usage limits. You will regain access on 2026-09-01 at 00:00 UTC."), NO_MONEY],
     ["Anthropic, the tier's limit", 429, claude("rate_limit_error", "Your organization has crossed its threshold.", { details: { error_code: "enforced_spend_limit_reached" } }), NO_MONEY],
     ["Anthropic, length", 400, claude("invalid_request_error", "prompt is too long: 208310 tokens > 200000 maximum"), TOO_LONG],
+    // Models before Claude 4.5 refuse a chat and an answer that together do not fit. Anthropic's page on context windows
+    // says so without the words, which are in https://github.com/slopus/happy/issues/73.
+    ["Anthropic, both", 400, claude("invalid_request_error", "input length and `max_tokens` exceed context limit: 198882 + 21333 > 200000, decrease input length or `max_tokens` and try again"), NO_ROOM],
     ["Anthropic, size", 413, claude("request_too_large", "Request exceeds the maximum allowed number of bytes."), TOO_LONG],
     ["a proxy before it, size", 413, gpt(null, "Request Entity Too Large"), TOO_LONG],
     ["OpenAI, a key", 401, gpt("invalid_api_key", `Incorrect API key provided: ${SECRET}. You can find your API key at https://platform.openai.com/account/api-keys.`), NO_KEY],
@@ -691,10 +698,29 @@ describe("what a failed turn says", () => {
     ["vLLM, the answer's own limit", 400, gpt(null, "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 8192 tokens and your request has 122 input tokens (8192 > 8192 - 122)."), NO_ROOM],
     ["vLLM, length", 400, gpt(null, "This model's maximum context length is 8192 tokens. However, your request has 9000 input tokens. Please reduce the length of the input messages."), TOO_LONG],
     ["OpenRouter, both", 400, router(400, "This endpoint's maximum context length is 32768 tokens. However, you requested about 40000 tokens (39000 of text input, 1000 in the output)."), NO_ROOM],
+    // https://openrouter.ai/docs/api/reference/errors-and-debugging has the code. What providers were seen to answer there
+    // is in https://github.com/tensorpass/aiconnect/issues/1042 (DeepInfra), https://github.com/aaif-goose/goose/issues/12964
+    // (SGLang's words) and https://github.com/langchain-ai/langchainjs/pull/12172 (Claude's).
+    ["OpenRouter, length by its code alone", 400, router(400, "Provider returned error", { error_type: "context_length_exceeded" }), TOO_LONG],
+    ["OpenRouter, length by the provider's code", 400, behind({ error: { message: "Input too long: 333417 input tokens, limit is 131072 for this model", type: "invalid_request_error", param: null, code: "context_length_exceeded" } }), TOO_LONG],
+    ["OpenRouter, that code beside it", 400, behind("Bad request", { provider_error_code: "context_length_exceeded" }), TOO_LONG],
+    ["OpenRouter, length in the provider's words", 400, behind(claude("invalid_request_error", "prompt is too long: 1156046 tokens > 1000000 maximum")), TOO_LONG],
+    ["OpenRouter, words that are no JSON", 400, behind("prompt is too long: 1156046 tokens > 1000000 maximum"), TOO_LONG],
+    ["OpenRouter, both in the provider's words", 400, behind({ object: "error", message: "Requested token count exceeds the model's maximum context length of 1048576 tokens. You requested a total of 1082013 tokens: 370759 tokens from the input messages and 711254 tokens for the completion. Please reduce the number of tokens in the input messages or the completion to fit within the limit.", type: "BadRequestError", param: null, code: 400 }), NO_ROOM],
+    ["OpenRouter, a provider's quota", 429, behind(gpt("insufficient_quota", "You exceeded your current quota", "insufficient_quota")), NO_MONEY],
+    ["OpenRouter, a provider's credit", 400, behind(claude("invalid_request_error", "Your credit balance is too low to access the Anthropic API.")), NO_MONEY],
+    // LM Studio's source is not public. Its words are in its own bug tracker, issues 237, 2205, 2256 and 1251.
+    ["LM Studio, length, until 2025", 400, { error: "<LM Studio error> Trying to keep the first 15857 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough. Try to load the model with a larger context length, or provide a shorter input. Error Data: n/a, Additional Data: n/a" }, TOO_LONG],
+    ["LM Studio, length", 400, { error: "The number of tokens to keep from the initial prompt is greater than the context length (n_keep: 8485 >= n_ctx: 8192). Try to load the model with a larger context length, or provide a shorter input." }, TOO_LONG],
+    ["LM Studio, in the middle of the answer", 400, { error: "Reached context length of 4096 tokens with model (arch: qwen3vlmoe) that does not currently support mid-generation context overflow. Try reloading with a larger context length or shortening the prompt/chat." }, TOO_LONG],
     // A server may quote what it was sent.
     ["the person's words about money", 400, { error: { message: "Invalid request", input: [{ content: "why my credit balance is negative, and what a spend_limit is" }] } }, "Invalid request"],
     ["the same in the message", 400, gpt(null, "Cannot parse: why is my credit balance negative"), "Cannot parse: why is my credit balance negative"],
     ["the person's words about length", 400, { error: { message: "Invalid request", input: [{ content: "it says prompt is too long" }] } }, "Invalid request"],
+    ["a file about codes", 400, { error: { message: "Invalid request", input: '{"code": "insufficient_quota", "type": "context_length_exceeded"}' } }, "Invalid request"],
+    ["the same in the message", 400, gpt(null, 'Cannot parse: {"code": "insufficient_quota", "type": "context_length_exceeded"}'), 'Cannot parse: {"code": "insufficient_quota", "type": "context_length_exceeded"}'],
+    // Groq gives the model's own words back: https://console.groq.com/docs/tool-use/local-tool-calling.
+    ["the same behind OpenRouter", 400, behind({ error: { message: "Failed to call a function.", type: "invalid_request_error", code: "tool_use_failed", failed_generation: '{"content": {"code": "insufficient_quota", "type": "context_length_exceeded"}}' } }), "Provider returned error"],
     // Words that name a place are for monadd's log alone.
     ["Ollama's proxy, an address", 502, gpt(null, "dial tcp 100.64.12.7:11434: connect: connection refused"), inTheLog(502)],
     ["an address behind another one", 500, gpt(null, 'do request: Post "http://127.0.0.1:52311/completion": dial tcp 127.0.0.1:52311: connect: connection refused'), inTheLog(500)],
@@ -715,7 +741,8 @@ describe("what a failed turn says", () => {
     ["a rate limit", 429, gpt("rate_limit_exceeded", "Rate limit reached for requests"), "Rate limit reached for requests"],
     ["a model that is not there", 404, gpt("model_not_found", "model not found"), "model not found"],
   ])("%s", (_name, statusCode, body, text) => {
-    const { message } = (body as { error: { message: string } }).error;
+    const { error: said } = body as { error: { message: string } | string };
+    const message = typeof said === "string" ? "Bad Request" : said.message; // The SDK reads no other form.
     const error = new APICallError({ message, url, requestBodyValues: { secret: SECRET }, statusCode, responseBody: JSON.stringify(body) });
     const retried = new RetryError({ message: "Failed after 3 attempts", reason: "maxRetriesExceeded", errors: [error] });
     expect(providerErrorText(error, "native:openai/gpt-x")).toBe(text);
@@ -766,24 +793,29 @@ describe("what a failed turn says", () => {
       { type: "response.output_item.added", output_index: 0, item },
       { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "so" },
     ];
-    const cases: [string, object[]][] = [
-      ["openai-compatible/m", [{ ...chunk, ...text }, { ...chunk, ...router(402, "Insufficient funds"), choices: [{ index: 0, delta: {}, finish_reason: "error" }] }]],
-      ["anthropic/m", [started, claude("billing_error", "Payment failed")]],
-      ["openai/m", [...responses, { type: "error", code: "insufficient_quota", message: "You exceeded it", param: null, sequence_number: 4 }]],
+    const broken = { choices: [{ index: 0, delta: {}, finish_reason: "error" }] };
+    const lmStudio = "Input does not fit in context length. The input has 31430 tokens, but the context length only supports 30000 tokens.";
+    const cases: [string, object[], sentence: string, detail: string][] = [
+      ["openai-compatible/m", [{ ...chunk, ...text }, { ...chunk, ...router(402, "Insufficient funds"), ...broken }], NO_MONEY, "Insufficient funds (HTTP 402, "],
+      ["anthropic/m", [started, claude("billing_error", "Payment failed")], NO_MONEY, "Payment failed (HTTP 400, "],
+      ["openai/m", [...responses, { type: "error", code: "insufficient_quota", message: "You exceeded it", param: null, sequence_number: 4 }], NO_MONEY, "You exceeded it (HTTP 429, "],
+      ["openai-compatible/m", [{ ...chunk, ...router(400, "Provider returned error", { error_type: "context_length_exceeded" }), ...broken }], TOO_LONG, "Provider returned error (HTTP 400, "],
+      // With status 200, as one saw it on the wire: https://github.com/lmstudio-ai/lmstudio-bug-tracker/issues/2322.
+      ["openai-compatible/m", [{ error: { message: lmStudio }, message: lmStudio }], TOO_LONG, `${lmStudio} (`],
     ];
     write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } } });
     const details: (string | undefined)[] = [];
-    for (const [id, list] of cases) {
+    for (const [id, list, sentence] of cases) {
       const fetch = (async () => events(list)) as unknown as typeof globalThis.fetch;
       const { model, settings } = buildNativeModel(spec(id), loadProvidersConfig(env), { ...env, ANTHROPIC_API_KEY: SECRET, OPENAI_API_KEY: SECRET }, { idBaseUrl: "any", fetch });
       let failure: unknown;
       for await (const part of streamText({ model, prompt: "hi", maxRetries: 0, providerOptions: settings.providerOptions, onError: () => {} }).fullStream) {
         failure ??= part.type === "error" ? part.error : undefined;
       }
-      expect([id, providerErrorText(failure, `native:${id}`)]).toEqual([id, NO_MONEY.replace("openai", id.split("/", 1)[0] as string)]);
+      expect([id, providerErrorText(failure, `native:${id}`)]).toEqual([id, sentence.replace("openai", id.split("/", 1)[0] as string)]);
       details.push(providerErrorDetail(failure, address));
     }
-    expect(details).toEqual([`Insufficient funds (HTTP 402, ${address})`, `Payment failed (HTTP 400, ${address})`, `You exceeded it (HTTP 429, ${address})`]);
+    expect(details).toEqual(cases.map(([, , , detail]) => `${detail}${address})`));
   });
 
   test("something that is not an error", () => {

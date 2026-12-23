@@ -555,7 +555,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   (403), and a chat that is longer than the model takes. A phone reads them, so none has the provider's words, which
   can quote a part of the key. Where the words about length name the room for the answer too, the sentence does as well:
   vLLM refuses even "hi" when `maxOutputTokens` is its whole window. A code counts only in the field for one, and words
-  about money only where a message begins, because a server may quote what it was sent.
+  about money only where a message begins, because a server may quote what it was sent. OpenRouter puts what the provider
+  behind it answered into one string, `metadata.raw`: that one is read like an answer, and a code in any other string is
+  a quote. LM Studio's source is not public, so its words for length are those that its public bug tracker shows.
 - An address in any other error is written as `[address]`. Words that still name a place (numbers of an address, a host, a
   port, a path, as in `dial tcp 100.64.0.1:11434` or `open /home/...`) are left out whole, and a sentence points to
   monadd's log. That goes by their form: a computer's bare name in a sentence that says nothing else about it is not
@@ -611,6 +613,9 @@ calibration request, and the checks tools in `monad exec`.
 - A key that begins with another configured key is only partly redacted. A `providers.json` saved
   with a byte order mark is refused as invalid JSON. SDK warnings go to stderr at every step, up to the first `{` of
   each text: one can quote a part of the request, with thinking that OpenAI sealed.
+- How Groq, xAI, Google, Mistral and others say that a chat is too long has not been looked up. Where they say it in words
+  of their own, also behind OpenRouter without its code for it, the chat is not shortened and is refused at every message.
+  monadd's log then has OpenRouter's "Provider returned error" and not what `raw` says.
 - No request has gone to a real Anthropic or OpenAI endpoint, or to Ollama; the 600 s silence limit
   rests on reading Ollama's source. A real provider can have a rule that its pages do not name.
 
