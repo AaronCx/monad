@@ -635,9 +635,9 @@ export function buildNativeModel(
 
 /**
  * What an Ollama is asked for, and what the loop goes by. The size is the file's, or the usual one, and never more than the
- * model's `maximum`: Ollama would lower it to that without a word. The loop is told nine
- * tenths of it, because its count is an estimate and Ollama refuses a chat that is over. A quarter is the longest answer,
- * so that whole files fit beside it into a small one. The person's own number for that counts up to half of the size.
+ * model's `maximum`: Ollama would lower it to that without a word. The loop is told nine tenths of it, because its count is
+ * an estimate and Ollama refuses a chat that is over. A quarter is the longest answer, so that whole files fit beside it
+ * into a small one. The person's own number for that counts up to half of the size.
  */
 function ollamaSettings(entry: z.infer<typeof ModelEntry>, maximum = Number.POSITIVE_INFINITY): NativeModel["settings"] {
   const { contextWindow = DEFAULT_CONTEXT_WINDOW, maxOutputTokens, providerOptions } = entry;

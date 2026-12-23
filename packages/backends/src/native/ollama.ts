@@ -45,12 +45,15 @@ const parsed = (text: string): unknown => {
   }
 };
 
+const urlOf = ({ baseURL }: OllamaServer, path: string) => `${baseURL.replace(/\/$/, "")}${path}`;
+
 /** What Bun and the system say when a connection could not be made, or broke before an answer. */
 const NO_ANSWER = new Set(["ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE"]);
 
 /** An answer with a status of success. A failure is the SDK's own kind, which its second try and monad's sentences know. */
-async function ask({ baseURL, apiKey, fetch }: OllamaServer, path: string, body: object | undefined, signal?: AbortSignal): Promise<Response> {
-  const url = `${baseURL.replace(/\/$/, "")}${path}`;
+async function ask(server: OllamaServer, path: string, body: object | undefined, signal?: AbortSignal): Promise<Response> {
+  const { apiKey, fetch } = server;
+  const url = urlOf(server, path);
   const headers = { ...(body && { "content-type": "application/json" }), ...(apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` }) };
   let response: Response;
   try {
@@ -114,7 +117,7 @@ async function question(server: OllamaServer, path: string, body: object | undef
       throw error;
     }
     const message = `Ollama did not answer within ${LOOK_LIMIT_MS / 1000} s`;
-    throw new APICallError({ message, url: `${server.baseURL}${path.slice(1)}`, requestBodyValues: {}, cause: error });
+    throw new APICallError({ message, url: urlOf(server, path), requestBodyValues: {}, cause: error });
   }
 }
 
