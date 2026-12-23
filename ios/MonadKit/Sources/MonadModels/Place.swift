@@ -22,14 +22,18 @@ public enum Place: Equatable, Sendable {
     public var project: Project? { if case .project(let project) = self { project } else { nil } }
     public var picked: PickedFolder? { if case .folder(let picked) = self { picked } else { nil } }
     var ref: FolderRef? { project?.folder ?? picked?.ref }
+    private var projectId: String? { project?.id ?? picked?.projectId }
     /// Also as another kind: a registered folder can have been picked before that, or since it is not registered any more.
-    func isSameFolder(as other: Place) -> Bool { id == other.id || ref != nil && ref == other.ref }
+    func isSameFolder(as other: Place) -> Bool { id == other.id || ref != nil && ref == other.ref || projectId != nil && projectId == other.projectId }
 }
 
 public struct PickedFolder: Equatable, Sendable {
     public var ref: FolderRef
     /// In one that is none the agent reads everything without asking. Nil while nobody knows it, and then nothing starts there.
     public var repository: Bool?
+    /// Of the project that is there, by what the level above says of it. With one area inside another the list can name the same folder by
+    /// another way.
+    var projectId: String?
 
     public init(ref: FolderRef, repository: Bool?) { (self.ref, self.repository) = (ref, repository) }
 }
@@ -119,16 +123,19 @@ struct KnownFolders {
         switch place {
         case .chat: .good
         case .project(let project): self.project(project.id) == nil ? .gone : .good
-        case .folder(let picked): project(at: picked.ref).map(Standing.registered) ?? (areas.contains { $0.id == picked.ref.areaId } ? .good : .gone)
+        case .folder(let picked):
+            (picked.projectId.flatMap(project) ?? project(at: picked.ref)).map(Standing.registered) ?? (areas.contains { $0.id == picked.ref.areaId } ? .good : .gone)
         }
     }
 
     /// The same place with what is so of it now.
     func renewed(_ place: Place) -> Place {
         switch place {
-        case .chat: place
-        case .project(let old): .project(project(old.id) ?? old)
-        case .folder(let old): .folder(PickedFolder(ref: old.ref, repository: repositories[old.ref] ?? old.repository))
+        case .chat: return place
+        case .project(let old): return .project(project(old.id) ?? old)
+        case .folder(var picked):
+            picked.repository = repositories[picked.ref] ?? picked.repository
+            return .folder(picked)
         }
     }
 

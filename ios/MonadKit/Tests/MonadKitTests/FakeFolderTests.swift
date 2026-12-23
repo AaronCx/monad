@@ -103,6 +103,22 @@ import Testing
         #expect(try await client.projectList().recent.isEmpty)
     }
 
+    /// With one area inside another the list names a registered folder by one of them. A level of the other one and a start there know it too.
+    @Test func aRegisteredFolderIsFoundByEitherOfTwoAreas() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let inner = Area(id: "a1b2c3d4-0000-4000-8000-000000000002", name: "github")
+        let app = FolderRef(areaId: inner.id, path: ["app"])
+        await studio.set(areas: [(Self.developer, Self.tree), (inner, [Folder("app", isRepository: true, projectId: "p")])], used: [(app, "2026-12-20T00:00:00Z")])
+        let client = try await phone(studio)
+        // Until it is registered the id says nothing.
+        #expect(try await client.folders(in: FolderRef(areaId: inner.id, path: [])).folders.map(\.projectId) == [nil])
+        #expect(try await client.projectList().recent.map(\.folder) == [app])
+        await studio.set(projects: [Project(id: "p", name: "The app", folder: ref("github", "app"))])
+        #expect(try await client.folders(in: FolderRef(areaId: inner.id, path: [])).folders.map(\.projectId) == ["p"])
+        #expect(try await client.projectList().recent.isEmpty)
+        #expect(try await client.start(new(app)).project?.name == "The app")
+    }
+
     /// What is wrong with several things at once: the mode, then the agent, then the folder, then the copy. Nothing is made of any.
     @Test func whatAPickedFolderDoesNotTake() async throws {
         let studio = FakeMachine(name: "Studio")

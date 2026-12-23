@@ -855,7 +855,7 @@ public actor FakeMachine: Transport {
                 if isChat, isCopy { return Self.invalid }
                 let choice = FakeHarnesses.Choice(backend: body["backend"]?.string ?? "", model: body["model"]?.string, effort: body["effort"]?.string)
                 if let refusal = harnesses.refusal(of: choice, inFolder: !isChat) { return (refusal.status, refusal.body) }
-                let project = projects.first { ref == nil ? $0.id == named : $0.folder == ref }
+                let project = if let ref { folders?.project(at: ref, among: projects) } else { projects.first { $0.id == named } }
                 let picked = project == nil ? ref.flatMap { folders?.folder(at: $0) } : nil
                 // Where a test named no folder at all, any is one.
                 if !isChat, project == nil, picked == nil, ref != nil || !projects.isEmpty { return Self.unseen }

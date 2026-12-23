@@ -6,18 +6,21 @@ extension FakeMachine {
     public struct Folder: Sendable {
         public var name: String
         public var isRepository: Bool
+        /// Of a registered one that the list of projects names by its way in another area. With one area inside another there are two ways.
+        public var projectId: String?
         public var folders: [Folder]
 
-        public init(_ name: String, isRepository: Bool = false, _ folders: [Folder] = []) {
+        public init(_ name: String, isRepository: Bool = false, projectId: String? = nil, _ folders: [Folder] = []) {
             self.name = name
             self.isRepository = isRepository
+            self.projectId = projectId
             self.folders = folders
         }
     }
 }
 
 /// The areas of the stand-in for the computer. The rules are monadd's: `level`, `recent` and `pick` in packages/engine/src/projects.ts. Which
-/// folders are registered says the list of projects.
+/// folders are registered says the list of projects, and for another way to one of them the folder itself.
 struct FakeFolders: Sendable {
     typealias Folder = FakeMachine.Folder
 
@@ -57,13 +60,18 @@ struct FakeFolders: Sendable {
         return folders(in: above)?.first { $0.name.utf8.elementsEqual(name.utf8) }
     }
 
+    /// monadd goes by the path of a folder, and not by the way that a phone names.
+    func project(at ref: FolderRef, among projects: [Project]) -> Project? {
+        projects.first { $0.folder == ref } ?? folder(at: ref)?.projectId.flatMap { id in projects.first { $0.id == id } }
+    }
+
     func level(_ ref: FolderRef, projects: [Project]) -> JSONValue? {
         let english = Locale(identifier: "en")
         let all = folders(in: ref)?.filter { !Self.isClosed($0.name) }
             .sorted { $0.isRepository != $1.isRepository ? $0.isRepository : $0.name.compare($1.name, locale: english) == .orderedAscending }
         return all.map { all in
             let rows = all.prefix(5_000).map { folder -> JSONValue in
-                let id = projects.first { $0.folder == FolderRef(areaId: ref.areaId, path: ref.path + [folder.name]) }?.id
+                let id = projects.first { $0.id == folder.projectId || $0.folder == FolderRef(areaId: ref.areaId, path: ref.path + [folder.name]) }?.id
                 return ["name": .string(folder.name), "repository": .bool(folder.isRepository), "projectId": id.map(JSONValue.string) ?? .null]
             }
             return ["folders": .array(rows), "more": .bool(all.count > rows.count)]
@@ -72,7 +80,7 @@ struct FakeFolders: Sendable {
 
     func recent(projects: [Project]) -> [JSONValue] {
         let known = picks.sorted { $0.at > $1.at }.compactMap { pick -> JSONValue? in
-            guard let folder = folder(at: pick.folder), !projects.contains(where: { $0.folder == pick.folder }) else { return nil }
+            guard let folder = folder(at: pick.folder), project(at: pick.folder, among: projects) == nil else { return nil }
             return [
                 "areaId": .string(pick.folder.areaId), "path": .array(pick.folder.path.map(JSONValue.string)), "repository": .bool(folder.isRepository),
                 "lastSessionAt": .string(pick.at),

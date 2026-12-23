@@ -160,7 +160,11 @@ extension NewSessionModel {
                 (next, note) = (known.renewed(.folder(PickedFolder(ref: folder, repository: nil))), FolderWords.onlyWithoutCopy)
             }
         case .registered:
-            if let picked = place.picked, case .registered(let project)? = known?.standing(of: .folder(picked)) { (next, note) = (.project(project), FolderWords.registeredByNow) }
+            // With one area inside another the same project can have a row of its own. Where that one is chosen there is nothing left to do here.
+            if case .registered(let project)? = known?.standing(of: place) {
+                next = .project(project)
+                note = next.id == self.place?.id ? nil : FolderWords.registeredByNow
+            }
         }
         let whole = place.ref.map { path($0) }
         let isLong = (whole?.count ?? 0) > 120
@@ -170,7 +174,7 @@ extension NewSessionModel {
             name: shown.map { $0.isTwin && whole == nil ? "\($0.own) \u{B7} \(place.project!.id.suffix(8))" : $0.own }
                 ?? Exact.name(place.ref?.path.last ?? "", onMac: isMac),
             path: isLong ? place.ref.map { path($0, atMost: 120) } : whole, area: place.ref.flatMap(areaIfSeveral),
-            branch: place.project?.branch.map(Exact.shown), note: note, isStarred: star?.isAt(place) == true, isChosen: place.id == self.place?.id,
+            branch: place.project?.branch.map(Exact.shown), note: note, isStarred: star?.isAt(place) == true, isChosen: [place.id, next.id].contains(self.place?.id),
             page: isLong ? place.ref.map { FolderStep(folder: $0, repository: next.picked?.repository, projectId: next.project?.id) } : nil)
     }
 
@@ -231,7 +235,7 @@ extension NewSessionModel {
         if place.project == nil { (isFix, inItsOwnCopy) = (false, true) }
         if place != .chat {
             // The same folder keeps its row. One that has none is chosen on another page, so nothing moves under a finger.
-            if let index = order.firstIndex(where: place.isSameFolder) { order[index] = place } else { order.insert(place, at: 0) }
+            if let index = order.firstIndex(where: { $0.id == place.id }) ?? order.firstIndex(where: place.isSameFolder) { order[index] = place } else { order.insert(place, at: 0) }
         }
         guard let known else { return }
         switch known.standing(of: place) {
@@ -259,9 +263,9 @@ extension NewSessionModel {
                     doubt = level.more || level.unreadable > 0 ? .silent : .unusable
                     return
                 }
-                said(picked.ref, isRepository: found.repository)
+                said(picked.ref, isRepository: found.repository, projectId: found.projectId)
                 doubt = nil
-                if found.projectId != nil {
+                if let id = found.projectId, known?.project(id) == nil {
                     // The lists do not have that yet.
                     doubt = .looking
                     listOrder.drop()
@@ -274,9 +278,11 @@ extension NewSessionModel {
     }
 
     /// Of the chosen folder, by the computer. Nil: what it said before is not so any more.
-    private func said(_ folder: FolderRef, isRepository: Bool?) {
-        let now = Place.folder(PickedFolder(ref: folder, repository: isRepository))
+    private func said(_ folder: FolderRef, isRepository: Bool?, projectId: String? = nil) {
         known?.repositories[folder] = isRepository
+        var picked = PickedFolder(ref: folder, repository: isRepository)
+        picked.projectId = projectId
+        let now = Place.folder(picked)
         place = now
         order = order.map { $0.id == now.id ? now : $0 }
     }

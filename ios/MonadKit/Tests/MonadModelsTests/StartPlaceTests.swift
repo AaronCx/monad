@@ -218,6 +218,31 @@ import Testing
         await stage.app.end()
     }
 
+    /// One area is inside another, and the list names a registered folder by one of the two. Picked by the other one the computer would start it as
+    /// the project all the same: trusted, and on the files themselves.
+    @Test(arguments: [true, false]) func aFolderInTwoAreasIsTheProjectThatItIs(isInTheLists: Bool) async throws {
+        let stage = try await Stage(projects: [Stage.harbor], areas: [(Stage.developer, Stage.tree), (Stage.work, [.init("monad", isRepository: true, projectId: Stage.monad.id)])])
+        await stage.star(Self.picked("monad", area: Stage.work))
+        // Registered since.
+        if isInTheLists { await stage.host.set(projects: [Stage.harbor, Stage.monad]) } else {
+            await stage.line.before("POST folders") { await stage.host.set(projects: [Stage.harbor, Stage.monad]) }
+        }
+        let new = await stage.sheet()
+        try await eventually("somebody looked") { new.placeNotice != "Looking for it" }
+        #expect(new.placeNotice == "Registered by now. Choose it again." && new.rows[0].note == "Registered by now. Choose it again." && !new.canStart && new.placeLine == nil)
+        #expect(await stage.asked("GET /projects") == (isInTheLists ? 2 : 3))
+        let rows = new.rows.map(\.id)
+        new.tap(new.rows[0])
+        #expect(new.place == .project(Stage.monad) && new.canStart && new.placeLine == "In monad on Studio, in a copy" && new.placeFacts.isEmpty)
+        // It can have a row by either way. Both are chosen then, and none moves away from under the finger.
+        #expect(new.rows.map(\.isChosen) == (isInTheLists ? [true, true, false] : [true, false]) && new.rows.allSatisfy { $0.note == nil })
+        #expect(new.rows.map(\.id) == (isInTheLists ? rows : [.project(Stage.monad.id), .project(Stage.harbor.id)]))
+        #expect(await new.start() != nil)
+        let start = try #require(try await stage.starts.first)
+        #expect(start.projectId == Stage.monad.id && start.folder == nil && start.ownCopy)
+        await stage.app.end()
+    }
+
     /// One that is not registered any more would be used without a copy, on the files themselves. Only a person decides that.
     @Test func aStarThatIsNotRegisteredAnyMoreIsOneTapAway() async throws {
         let stage = try await Stage()
