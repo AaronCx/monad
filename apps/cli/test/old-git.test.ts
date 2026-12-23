@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 
 /**
  * monad on a machine whose git is too old for untrusted work: the git first on
@@ -58,8 +59,9 @@ beforeAll(() => {
   git("commit", "-q", "-m", "feature");
 }, 60_000);
 
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+afterAll(async () => {
+  // Windows can hold the program that was just built and run for a moment longer.
+  await removeDir(root);
 });
 
 /** `monad checks` of feature against main, with the old git first on PATH, and the git commands it ran. */
