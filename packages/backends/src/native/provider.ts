@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
-import { connect } from "node:net";
+import net from "node:net";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
@@ -346,20 +346,22 @@ export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
 
 /** A server on this computer takes or refuses a connection at once; Windows tries for 2 s before it says so. */
 const CONNECT_LIMIT_MS = 5000;
+const SILENCE = new Error("no answer");
 
 /**
- * Whether a program listens at a base URL on this computer. It connects and sends nothing: no key and no question for
- * a model, and no proxy of the environment comes between, as with a request.
+ * What becomes of a connection to a base URL, which is closed at once. Nothing is sent: no key and no question for a model,
+ * and no proxy of the environment comes between, as with a request.
  */
-export async function isListening(baseURL: string): Promise<boolean> {
+async function knock(baseURL: string, signal?: AbortSignal): Promise<"open" | "shut" | "silent"> {
   const { hostname, port, protocol } = new URL(baseURL);
   // A server can be on one of the two addresses of localhost alone.
   const hosts = hostname === "localhost" ? ["127.0.0.1", "::1"] : [hostname.replace(/^\[|\]$/g, "")];
   const tries = hosts.map(
     (host) =>
       new Promise<void>((resolve, reject) => {
-        const socket = connect({ host, port: Number(port) || (protocol === "https:" ? 443 : 80) });
-        const limit = setTimeout(() => socket.destroy(new Error("no answer")), CONNECT_LIMIT_MS);
+        const socket = net.connect({ host, port: Number(port) || (protocol === "https:" ? 443 : 80) });
+        const limit = setTimeout(() => socket.destroy(SILENCE), CONNECT_LIMIT_MS);
+        signal?.addEventListener("abort", () => socket.destroy(), { once: true });
         socket.once("connect", () => {
           resolve();
           socket.destroy();
@@ -372,9 +374,25 @@ export async function isListening(baseURL: string): Promise<boolean> {
       }),
   );
   return await Promise.any(tries).then(
-    () => true,
-    () => false,
+    () => "open",
+    ({ errors }: AggregateError) => (errors.includes(SILENCE) ? "silent" : "shut"),
   );
+}
+
+/** Whether a program listens at a base URL on this computer. */
+export const isListening = async (baseURL: string): Promise<boolean> => (await knock(baseURL)) === "open";
+
+/**
+ * Ends the wait for a computer that is asleep, which neither takes a connection nor refuses one. Any other trouble is for
+ * the request to say. Behind a proxy the way past it can be shut, and there the proxy says what it cannot reach.
+ */
+async function refuseSilence(baseURL: string, signal: AbortSignal): Promise<void> {
+  const { http_proxy, HTTP_PROXY, https_proxy, HTTPS_PROXY } = process.env;
+  const proxy = baseURL.startsWith("https:") ? https_proxy || HTTPS_PROXY : http_proxy || HTTP_PROXY;
+  if (!proxy && (await knock(baseURL, signal)) === "silent") {
+    const message = `no connection within ${CONNECT_LIMIT_MS / 1000} s`;
+    throw new APICallError({ message, url: baseURL, requestBodyValues: {} });
+  }
 }
 
 const entryOf = (provider: string, { providers = {} }: ProvidersConfig) =>
@@ -588,16 +606,23 @@ export function buildNativeModel(
   const model = models[dialect]()(spec.model);
   // Not behind a key: such a gateway may let the chat through alone.
   const isOpen = apiKey === undefined || isPlaceholder(apiKey);
-  const lookFirst = async (signal: AbortSignal) =>
-    ollamaSettings(entry, await lookAtOllama(spec.model, { ...common, fetch: nativeProviderFetch }, signal));
+  const settings = dialect === OLLAMA ? ollamaSettings(entry) : {
+    contextWindow,
+    maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
+    providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
+  };
+  const look = async (signal: AbortSignal) => {
+    if (dialect === OLLAMA) {
+      return ollamaSettings(entry, await lookAtOllama(spec.model, { ...common, fetch: nativeProviderFetch }, signal));
+    }
+    await refuseSilence(baseURL, signal);
+    return settings;
+  };
   return {
     ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
-    settings: dialect === OLLAMA ? ollamaSettings(entry) : {
-      contextWindow,
-      maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
-      providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
-    },
-    ...(dialect === OLLAMA && isOpen ? { look: lookFirst } : {}),
+    settings,
+    // Another server on this computer takes a connection or refuses it at once, and has nothing else to be asked.
+    ...(isOpen && (dialect === OLLAMA || !isHereUrl(baseURL)) ? { look } : {}),
     oneCallEach: dialect === "local" || dialect === OLLAMA,
     baseURL,
   };
