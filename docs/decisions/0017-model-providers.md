@@ -194,7 +194,10 @@ is shown by `monad harness`. They need no monadd: that reads the file for each r
   its text and replaced, with mode 0600. Every byte that is not of the entry stays, comments being no JSON anyway. A file that
   monad does not read is left alone. If the entry's address changed while the person typed, nothing is written: the key was
   asked for another one. Two commands at the same moment go one after the other, with a lock beside the file (`providers.json.lock`),
-  which counts for two seconds if its command was killed. An editor knows nothing of it.
+  which counts for two seconds if its command was killed. An editor knows nothing of it. Windows lets nobody replace a file that another
+  program has open, and monadd reads this one for each list and message. So there it is tried again for a fifth of a second
+  (`replaceOwnFile`), and a lock that cannot be taken away for that reason makes no written change a failed one. This was read and tried
+  with a stand-in, not on Windows.
 - **`monad model remove pc/<model>`** takes the settings of a model out. Where that has it from an Ollama it stays in the list, and the
   command says so before it asks. A chat that is on it goes on, there and at any other server, with the usual size. Only one whose
   provider was taken out waits until somebody chooses another model for it.

@@ -530,6 +530,19 @@ describe("a change of providers.json", () => {
     expect(readdirSync(home)).toEqual(["providers.json"]);
   }, 30_000);
 
+  test("a lock that cannot be taken away does not make a change that is written a failed one", () => {
+    write(PLAIN);
+    const lock = `${file()}.lock`;
+    changeProviders(env, (text) => {
+      // Stands for one that another program has open on Windows.
+      rmSync(lock);
+      mkdirSync(lock);
+      return add(text);
+    });
+    expect(loadProvidersConfig(env).models).toEqual({ "anthropic/claude-x": {} });
+    rmSync(lock, { recursive: true });
+  });
+
   test("makes the file, and monad's folder, where there is none", () => {
     env = { MONAD_HOME: join(home, "new", "folder") };
     changeProviders(env, add);

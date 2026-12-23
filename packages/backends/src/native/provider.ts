@@ -233,7 +233,11 @@ function oneAtATime(lock: string, work: () => void): void {
   try {
     work();
   } finally {
-    rmSync(lock, { force: true });
+    try {
+      rmSync(lock, { force: true });
+    } catch {
+      // Windows refuses it while another program has the file open. The work is done, and the lock does not count for long.
+    }
   }
 }
 
