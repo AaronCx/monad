@@ -26,12 +26,16 @@ interface Counting {
   perChinese?: number;
   /** Tokens of thinking in each answer, or in the first, the second and so on. */
   thinks?: number | ((answer: number) => number);
+  /** Whether the server says how many tokens of an answer were thinking, as Anthropic and OpenAI do. */
+  reports?: boolean;
+  /** Characters of a file in Chinese that the model writes in each step of a turn whose message begins with "write". */
+  writes?: number;
   /** Tokens for the answer that are refused too when they do not fit with the request. */
   room?: number;
   refuse?: Refuse;
 }
 /** A model that reads README.md `reads` times in a turn whose message says so ("read 3", "read 3 by 4"), and then answers. */
-function counting({ window, perChar = 0.25, perChinese = 0.8, thinks = 0, room = 0, refuse = promptTooLong }: Counting) {
+function counting({ window, perChar = 0.25, perChinese = 0.8, thinks = 0, reports = false, writes = 0, room = 0, refuse = promptTooLong }: Counting) {
   const inputs: number[] = [];
   const thinkingOf = typeof thinks === "number" ? () => thinks : thinks;
   const step: Script = ({ prompt, tools }: Request) => {
@@ -48,15 +52,20 @@ function counting({ window, perChar = 0.25, perChinese = 0.8, thinks = 0, room =
     }
     const turn = prompt.slice(prompt.findLastIndex(({ role }) => role === "user"));
     const [said] = (turn[0]?.content ?? []) as { text: string }[];
-    const [, reads = 0, atOnce = 1] = /^read (\d+)(?: by (\d+))?/.exec(said?.text ?? "")?.map(Number) ?? [];
-    const goesOn = turn.filter(({ role }) => role === "tool").length < reads;
+    const [, writing = "0", reads = "0", atOnce = "1"] = /^(?:write (\d+), )?read (\d+)(?: by (\d+))?/.exec(said?.text ?? "") ?? [];
+    const done = turn.filter(({ role }) => role === "tool").length;
+    const isWriting = done < Number(writing);
+    const goesOn = done < Number(writing) + Number(reads);
     const tokens = thinkingOf(inputs.length);
     const thought: Part[] = [
       { type: "reasoning-start", id: "r" }, // Hidden, as Claude's is by default: its length is only in the count.
       { type: "reasoning-end", id: "r", providerMetadata: { anthropic: { signature: `${tokens}` } } },
     ];
-    const parts = goesOn ? Array.from({ length: atOnce || 1 }, () => call("read_file", { path: "README.md" })).flat() : say("ok");
-    return [...(tokens > 0 ? thought : []), ...parts, finish(goesOn ? "tool-calls" : "stop", { input, output: tokens + 10 })];
+    const read = () => Array.from({ length: Number(atOnce) }, () => call("read_file", { path: "README.md" })).flat();
+    const write = () => call("write_file", { path: "own.txt", content: CHINESE.repeat(writes / 10) });
+    const parts = goesOn ? (isWriting ? write() : read()) : say("ok");
+    const output = tokens + 10 + (isWriting ? Math.ceil(perChinese * writes) : 0);
+    return [...(tokens > 0 ? thought : []), ...parts, finish(goesOn ? "tool-calls" : "stop", { input, output, reasoning: reports ? tokens : undefined })];
   };
   return { inputs, model: scriptedModel(Array(200).fill(step)) };
 }
@@ -204,6 +213,43 @@ test.each([
   expect(errors(run.log())).toEqual([]);
   expect(Math.max(...paid.inputs)).toBeGreaterThan(0.8 * (window - answer));
   expect(await run.prompt("go on")).toMatchObject({ stopReason: "end_turn" });
+});
+
+test("what the model writes in a dense text is no thinking where the server says how much was", async () => {
+  const claude = counting({ window: 200_000, room: 32_000, thinks: 300, reports: true, writes: 9000 });
+  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 14_000, CHINESE);
+  expect(await run.prompt("write 15, read 20 by 3").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect(errors(run.log())).toEqual([]);
+});
+
+test("where it does not say so, the turn's first count is still the least that a character is", async () => {
+  const claude = counting({ window: 200_000, room: 32_000, perChar: 0.5, thinks: 300, writes: 9000, perChinese: 0.5 });
+  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 14_000);
+  expect(await run.prompt("write 15, read 20 by 3").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect(errors(run.log())).toEqual([]);
+});
+
+test("a request that its thinking made too long says nothing about the text", async () => {
+  const claude = counting({ window: 100_000, thinks: 30_000 });
+  // The settings have a larger window than the server, so nothing is dropped before it refuses.
+  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 9000);
+  expect(await run.prompt("read 6").catch(String)).toBe(TOO_LONG);
+  expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+  expect(textOf(claude.model.doStreamCalls.at(-1))).not.toContain("[output elided");
+});
+
+test("what is cut while thinking makes the count uncertain is whole again at the next message", async () => {
+  const claude = counting({ window: 200_000, thinks: 7000 });
+  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 15_000);
+  expect(await run.prompt(`read 12\n${CHINESE.repeat(5000)}`)).toMatchObject({ stopReason: "end_turn" });
+  expect(textOf(claude.model.doStreamCalls.at(-1))).toContain("[output elided");
+  expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+  expect(textOf(claude.model.doStreamCalls.at(-1))).not.toContain("[output elided");
+  expect(claude.inputs.at(-1)).toBeLessThan(0.9 * 168_000);
 });
 
 test("nor are they once much thinking has been dropped", async () => {

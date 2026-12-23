@@ -536,9 +536,12 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
 - Context: the next request's size is estimated from the provider's last count (tokens per character, never
   below 0.25). What a model got back of its thinking in the running turn is counted beside it, and is gone with the
   turn: it is what a request and its answer have more than their text has at the number so far. It cannot be more than
-  the model has written since it last got none of it back. What is above that is text denser than the turn began with,
+  the server says that the model thought since it last got none of it back
+  ([`thinking_tokens`](https://platform.claude.com/docs/en/api/messages/create) at Anthropic, `reasoning_tokens` at
+  OpenAI), or than the model wrote, where that is not said. What is above that is text denser than the turn began with,
   and the number goes up: tool outputs of that kind were taken for thinking before, and when "the thinking" was dropped
-  near the budget, the next request was refused. The input budget is the window less `maxOutputTokens`. Above 90% of it,
+  near the budget, the next request was refused. What is shortened by a count with thinking in it is whole again at the
+  next message. The input budget is the window less `maxOutputTokens`. Above 90% of it,
   the oldest tool outputs become one line each, down to 60%, never the last two. Still over: the most of the model's own
   text per step and of each call argument that requests hold is halved, from 64,000 characters down to 500. Still over:
   the last two outputs become a line too, if the person has written since they came; those of the running turn never do.
@@ -630,6 +633,9 @@ calibration request, and the checks tools in `monad exec`.
 - A key that begins with another configured key is only partly redacted. A `providers.json` saved
   with a byte order mark is refused as invalid JSON. SDK warnings go to stderr at every step, up to the first `{` of
   each text: one can quote a part of the request, with thinking that OpenAI sealed.
+- Where a server does not say how much of an answer was thinking, a model that writes long files in a text denser than
+  the turn began with can still have the next step refused near the budget. Anthropic and OpenAI, the only ones that get
+  any thinking back, document that they say it.
 - How Groq, xAI, Google, Mistral and others say that a chat is too long has not been looked up. Where they say it in words
   of their own, also behind OpenRouter without its code for it, the chat is not shortened and is refused at every message.
   monadd's log then has OpenRouter's "Provider returned error" and not what `raw` says.

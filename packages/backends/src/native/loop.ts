@@ -72,7 +72,7 @@ export interface Agent extends Pick<NativeModel, "model" | "settings" | "oneCall
   tokensPerChar?: number;
   /** Whether that is from this model's own count of a request without thinking. No other may end a turn. */
   isCounted?: boolean;
-  /** Whether what is elided or cut may be so for a number that was none of that. After the next count it is whole again. */
+  /** Whether what is elided or cut may be so for a number that is not that. After the next count it is whole again. */
   isGuessed?: boolean;
 }
 
@@ -109,8 +109,8 @@ export class Turn {
   private messages: ModelMessage[] = [];
   /** Tokens of the next request that are in none of these: what the model gets back of its thinking in this turn. */
   private thought = 0;
-  /** What the model has written since it last got none of its thinking back: it has thought no more than that. */
-  private written = 0;
+  /** The most that can be: what the model has thought, or written, since it last got none of its thinking back. */
+  private mostThought = 0;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -221,7 +221,8 @@ export class Turn {
    * model wrote, or one answer that ran away would end the session. The last two outputs go only when the turn would
    * end without that, and only if the person has written since they came. A count that is not this model's own can be
    * far too high, so it shortens, and what is returned is the least size there can be. Its own count of an earlier turn
-   * can be too, where the person sent another kind of text since. Only a request that is sent corrects either.
+   * can be too, where the person sent another kind of text since, and so can one that had thinking in it. Only a request
+   * that is sent corrects them.
    */
   private shrink(budget: number): number {
     const { agent } = this;
@@ -241,6 +242,7 @@ export class Turn {
       this.thought = 0;
     }
     if (size() > 0.9 * budget) {
+      agent.isGuessed ||= agent.model.thinking?.sent;
       shorten(toolMessages(this.messages).slice(0, -2));
     }
     while (size() > budget && agent.saidLimit > LEAST_SAID) {
@@ -278,7 +280,7 @@ export class Turn {
     }
     const step = stepMessages(text, finished, agent.saidLimit);
     if (thinking && usage?.inputTokens !== undefined) {
-      this.weigh(usage.inputTokens, usage.outputTokens ?? 0, thinking.sent, this.charsIn([...messages, ...step.slice(0, 1)]));
+      this.weigh(usage, thinking.sent, this.charsIn([...messages, ...step.slice(0, 1)]));
     }
     messages.push(...step);
     if (failure !== undefined && !signal.aborted) {
@@ -305,14 +307,16 @@ export class Turn {
 
   /**
    * Tells what the model thought from the text, in the tokens of a request and its answer: they have both, and `chars`
-   * are of the text alone. It has thought no more than it has written, so the rest is text, also where that is denser
-   * than what the turn began with. And no less than nothing, so the text is not denser than all of it over its length.
+   * are of the text alone. It has thought no more than the server says, or than it has written where that says nothing.
+   * So the rest is text, also where that is denser than what the turn began with. And it has thought no less than
+   * nothing, so the text is not denser than all of it over its length.
    */
-  private weigh(input: number, output: number, wasSent: boolean, chars: number): void {
+  private weigh(usage: LanguageModelUsage, wasSent: boolean, chars: number): void {
     const { agent } = this;
-    const all = input + output;
-    this.written = (wasSent ? this.written : 0) + output;
-    const perChar = Math.min(all / chars, Math.max((all - this.written) / chars, agent.tokensPerChar ?? 0));
+    const { inputTokens = 0, outputTokens = 0, outputTokenDetails } = usage;
+    const all = inputTokens + outputTokens;
+    this.mostThought = (wasSent ? this.mostThought : 0) + (outputTokenDetails.reasoningTokens ?? outputTokens);
+    const perChar = Math.min(all / chars, Math.max((all - this.mostThought) / chars, agent.tokensPerChar ?? 0));
     agent.tokensPerChar = Math.max(TOKENS_PER_CHAR, perChar);
     this.thought = Math.max(0, all - Math.ceil(agent.tokensPerChar * chars));
   }
