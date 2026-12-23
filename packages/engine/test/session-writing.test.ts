@@ -956,6 +956,30 @@ describe("a switch to fix mode", () => {
     expect(backends[1]?.closed).toBe(false);
   });
 
+  // No phone may write in a review. The record is in fix mode already, so the door takes a signed message.
+  test.each([true, false])("from a review counts as done for a message, which goes out where it is right (signed: %p)", async (signed) => {
+    const mode = gate();
+    const { store, manager, backends } = open(join(newDir(), "monad.db"), {
+      made: (backend) => {
+        backend.setSessionMode = () => mode.promise;
+      },
+    });
+    manager.gateQueue((record) => (record.mode === "review" ? "hold" : "start"));
+    const { id } = await manager.create({ cwd: "/tmp/repo", mode: "review", trust: "untrusted" });
+    const switched = manager.setMode(id, "fix");
+    await until(() => store.get(id)?.mode === "fix", "the vendor's turn to take the mode");
+    manager.submit(id, { ...message("p1"), signed });
+    await until(() => backends[0]?.turns.length === 1 || !manager.inTurn(id), "what became of it");
+    expect([backends[0]?.turns.length, manager.queue(id).held]).toEqual(signed ? [1, false] : [0, true]);
+    expect(errorsOf(store, id)).toEqual(
+      signed
+        ? []
+        : [`${NOT_SENT} It waits: once a phone may write here again, send a message, and both are sent. In fix mode take it back instead and send it again: it has no signature.`],
+    );
+    mode.open();
+    expect((await switched).mode).toBe("fix");
+  });
+
   test("holds a message that it finds in the queue, and gives that one back too", async () => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
     const { id } = await manager.create({ cwd: "/tmp/repo" });

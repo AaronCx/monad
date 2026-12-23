@@ -1448,15 +1448,18 @@ export class SessionManager {
       }
       return this.decides(record, message.signed) ? undefined : "notSigned";
     };
+    const why = inMode(this.forMessage(session));
+    // Only while a switch to fix mode runs is there another mode to go back to, in which the message can be right.
     const record = this.mustGet(session.id);
-    // While a switch to fix mode runs, the message has to be right for both ends of it: in the mode from before, and in fix.
-    const toFix = session.switching?.to === "fix" ? session.switching : undefined;
-    const why = inMode({ ...record, mode: toFix?.from ?? record.mode }) ?? (this.shuttingDown ? "ending" : undefined);
-    if (why) {
-      return { why };
+    const from = session.switching?.to === "fix" ? (session.switching.from ?? record.mode) : undefined;
+    const whyBefore = why && from ? inMode({ ...record, mode: from }) : why;
+    if (whyBefore) {
+      return { why: whyBefore };
     }
-    const whyInFix = toFix && inMode(this.forMessage(session));
-    return whyInFix && { why: whyInFix, switching: true };
+    if (this.shuttingDown) {
+      return { why: "ending" };
+    }
+    return why && { why, switching: true };
   }
 
   /** Whether a phone's act is a person's decision about a held queue: where messages are signed, only a signed one is. */
