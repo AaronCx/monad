@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, te
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeOpenAI } from "../fixtures/fake-openai.ts";
+import { divert } from "../fixtures/strict-servers.ts";
 import { cleanUpDaemons, daemon, errors, results, session, type Setup, shape, updateOf } from "./scripted.ts";
 
 /**
@@ -161,6 +162,34 @@ test("a server whose entry was taken out gets nothing more, nor does any while t
   write(JSON.stringify(providers(fake.url)));
   await run.prompt("four");
   expect(fake.requests).toHaveLength(before + 1);
+});
+
+test("a session whose id has an address that the file names no more: no choice is offered, because none would help", async () => {
+  const [at, elsewhere] = ["https://models.example/v1", "https://other.example/v1"];
+  const run = await session([], real({ backend: `${QWEN}@${at}`, config: providers(at) }));
+  writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(elsewhere)), { mode: 0o600 });
+  run.manager.submit(run.id, { promptId: "p1", text: "hello", deviceId: "device-1" });
+  while (run.manager.inTurn(run.id)) {
+    await Bun.sleep(2);
+  }
+  const { seq } = run.store.lastEventOfKind(run.id, "prompt") as { seq: number };
+  const message =
+    "monad cannot use openai-compatible as it is set up now. On the computer run: monad harness. The message was not sent. It waits: send a message, and both are sent.";
+  expect(run.log().at(-1)?.payload).toEqual({ message, notSent: seq });
+  expect(run.manager.queue(run.id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }] });
+  // What the sentence says holds once the file names the address again.
+  writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(at)), { mode: 0o600 });
+  const diverted = divert({ "https://models.example": { url: new URL(fake.url).origin } });
+  try {
+    run.manager.submit(run.id, { promptId: "p2", text: "and now?", deviceId: "device-1" });
+    while (run.manager.inTurn(run.id)) {
+      await Bun.sleep(2);
+    }
+  } finally {
+    diverted.mockRestore();
+  }
+  expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
+  expect(texts().slice(1)).toEqual(["user: hello", "assistant: echo: hello", "user: and now?"]);
 });
 
 test("a key that was put right helps the chat whose request was refused for it, without another choice", async () => {

@@ -176,7 +176,7 @@ export class NativeBackend implements SessionBackend {
     const { model, thinking, settings, oneCallEach, baseURL } = orSetupError(
       () => buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request }),
       `monad cannot use ${spec.provider} as it is set up now. On the computer run: monad harness`,
-      "model",
+      spec.baseURL === undefined ? "model" : undefined, // With an address of its own it keeps its model, so no choice helps.
     );
     this.learnKeys(config);
     return {
