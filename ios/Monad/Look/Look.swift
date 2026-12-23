@@ -198,7 +198,10 @@ struct StateRing: View {
                 Circle().fill(Look.waits).frame(width: unit * 0.46)
                     .overlay { if scheme == .light { Circle().strokeBorder(Look.waitsText, lineWidth: max(1, unit * 0.045)) } }
             case .failed:
-                Image(systemName: "xmark").resizable().scaledToFit().fontWeight(.black).foregroundStyle(Look.failed).frame(width: unit * 0.3)
+                // Drawn, and no symbol: the button of a bar takes that for its own image, and is then as large as half of a folded screen.
+                ForEach([45.0, -45], id: \.self) { angle in
+                    Capsule().fill(Look.failed).frame(width: unit * 0.38, height: unit * 0.095).rotationEffect(.degrees(angle))
+                }
             }
         }
         .frame(width: unit, height: unit)
