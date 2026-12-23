@@ -151,38 +151,68 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try !isOnDisk("pineapple", beside: file))
     }
 
-    /// The file has the name of the computer's id, and whoever changes a link can write that there. So the keys decide whose it is.
-    @Test func whatAnotherComputerLeftIsNotThere() async throws {
+    /// A session with a row, a draft and a message that was not sent.
+    private func fill(_ store: MachineStore) async throws {
+        await store.begin("s", with: EventPage(events: [asks(1, "pineapple")], isFirst: true))
+        try await store.save([summary("s")])
+        try await store.save(draft: "pineapple", for: "s")
+        try await store.save(outbox: Data("pineapple".utf8), for: "s")
+        await store.close()
+    }
+    private func isWhole(_ store: MachineStore) async throws -> Bool {
+        let (rows, sessions, place) = (try await store.rows(of: "s"), try await store.sessions(), try await store.place(of: "s"))
+        let (draft, outbox) = (try await store.draft(for: "s"), try await store.outbox(for: "s"))
+        return rows.count == 1 && sessions.count == 1 && place?.cursor == 1 && draft == "pineapple" && outbox == Data("pineapple".utf8)
+    }
+    private func isEmpty(_ store: MachineStore) async throws -> Bool {
+        let (rows, sessions, place) = (try await store.rows(of: "s"), try await store.sessions(), try await store.place(of: "s"))
+        let (draft, outbox) = (try await store.draft(for: "s"), try await store.outbox(for: "s"))
+        return rows.isEmpty && sessions.isEmpty && place == nil && draft.isEmpty && outbox == nil
+    }
+    private func owner(_ signKey: String, _ agreeKey: String) -> String {
+        Credentials(machineId: "m", address: "", deviceId: "d", proof: .init(signKey: signKey, agreeKey: agreeKey, door: "", requestKey: Data())).computerKeys
+    }
+
+    /// The file has the name of the computer's id, and whoever changes a link can write that there. So the keys decide whose it is, and both of
+    /// them have to be the same.
+    @Test(arguments: [("other", "agree"), ("sign", "other"), ("other", "other")]) func whatAnotherComputerLeftIsNotThere(signKey: String, agreeKey: String) async throws {
         let file = temporaryFile()
-        func fill(_ store: MachineStore) async throws {
-            await store.begin("s", with: EventPage(events: [asks(1, "pineapple")], isFirst: true))
-            try await store.save([summary("s")])
-            try await store.save(draft: "pineapple", for: "s")
-            try await store.save(outbox: Data("pineapple".utf8), for: "s")
-            await store.close()
-        }
-        func isEmpty(_ store: MachineStore) async throws -> Bool {
-            let (rows, sessions, place) = (try await store.rows(of: "s"), try await store.sessions(), try await store.place(of: "s"))
-            let (draft, outbox) = (try await store.draft(for: "s"), try await store.outbox(for: "s"))
-            return rows.isEmpty && sessions.isEmpty && place == nil && draft.isEmpty && outbox == nil
-        }
-        try await fill(MachineStore(file: file, owner: "one"))
-        let again = try MachineStore(file: file, owner: "one")
-        #expect(try await again.rows(of: "s").count == 1)
-        #expect(try await again.draft(for: "s") == "pineapple")
-        #expect(try await again.outbox(for: "s") != nil)
+        try await fill(MachineStore(file: file, owner: owner("sign", "agree")))
+        let again = try MachineStore(file: file, owner: owner("sign", "agree"))
+        #expect(try await isWhole(again))
         await again.close()
-        let other = try MachineStore(file: file, owner: "two")
+        let other = try MachineStore(file: file, owner: owner(signKey, agreeKey))
         #expect(try await isEmpty(other))
         // At once, because iOS ends an app without closing anything.
         #expect(try !isOnDisk("pineapple", beside: file))
         await other.close()
         #expect(try !isOnDisk("pineapple", beside: file))
         // It does not come back with the first one either.
-        #expect(try await isEmpty(MachineStore(file: file, owner: "one")))
+        #expect(try await isEmpty(MachineStore(file: file, owner: owner("sign", "agree"))))
+    }
 
-        // An earlier version of the app did not write down whose it is.
-        try MachineStore.remove(file)
+    /// An app can be ended at any moment. A file that was emptied in part would open for nobody any more, or give the rest to the new owner.
+    @Test func theEmptyingIsOneStep() async throws {
+        let file = temporaryFile()
+        func change(_ sql: String) throws {
+            let db = try SQLite(path: file.path(percentEncoded: false))
+            try db.script(sql)
+            db.close()
+        }
+        try await fill(MachineStore(file: file, owner: "one"))
+        // A view does not go as a table does, and by then other tables are gone.
+        try change("ALTER TABLE outbox RENAME TO kept; CREATE VIEW outbox AS SELECT * FROM kept")
+        #expect(throws: SQLite.Failure.self) { _ = try MachineStore(file: file, owner: "two") }
+        try change("DROP VIEW outbox; ALTER TABLE kept RENAME TO outbox")
+        let first = try MachineStore(file: file, owner: "one")
+        #expect(try await isWhole(first))
+        await first.close()
+        #expect(try await isEmpty(MachineStore(file: file, owner: "two")))
+    }
+
+    /// An earlier version of the app did not write down whose it is.
+    @Test func aCopyWithoutAnOwnerIsOfNobody() async throws {
+        let file = temporaryFile()
         try await fill(MachineStore(file: file, owner: "one"))
         let db = try SQLite(path: file.path(percentEncoded: false))
         try db.script("DROP TABLE owner; PRAGMA user_version = 2")
@@ -190,7 +220,7 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         let later = try MachineStore(file: file, owner: "one")
         #expect(try await isEmpty(later))
         try await fill(later)
-        #expect(try await MachineStore(file: file, owner: "one").draft(for: "s") == "pineapple")
+        #expect(try await isWhole(MachineStore(file: file, owner: "one")))
     }
 
     @Test func theOldestConversationsGoWhenSpaceIsShort() async throws {
