@@ -3,8 +3,7 @@
 Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading"), what it writes the same
 day (milestone 3b, "Writing"), on 2026-12-21 the questions it answers (milestone 4, "Questions") and the opt-in
 routes of mixed sessions ("Mixed sessions"), and on 2026-12-22 how both sides prove themselves ("Proof on both sides")
-Status: accepted. monadd's side is built, all of it. The app's side of "Proof on both sides" is not yet: the app in
-`ios/` still speaks what was before it, a token and a link of version 1, and cannot pair with this monadd
+Status: accepted. Both sides are built, all of it. No real phone has been paired with this monadd yet
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
 Milestone 3a fills the door with what a paired phone reads: the section "Reading" below. Milestone 3b adds what it
@@ -247,8 +246,7 @@ The format lives in `packages/protocol/src/app.ts`, with verify-only test vector
 `packages/protocol/src/app-vectors.json` for the phone's own tests (the key that made them was thrown away;
 ECDSA signatures are randomized, so a client checks that it builds the same text and hash and that the
 signatures verify). The file also names the two headers and the signature's encoding, and holds a query
-percent-encoded as it goes on the wire, with the same signature refused over another encoding of it. Its lists "digits"
-and "tokens" are of the pairing before "Proof on both sides"; only the app's code still reads them, and they go with it.
+percent-encoded as it goes on the wire, with the same signature refused over another encoding of it.
 
 - Headers `Monad-Nonce` and `Monad-Signature`, each exactly once.
 - The signed text, UTF-8, lines joined with `\n`, no final newline: `monad-app-v1`, the method, the path with
@@ -897,8 +895,8 @@ public keys and nothing else about a phone's secrets. A key that signs never sea
 request: each kind of text has a first line of its own. The phone's public keys are no secret: whoever sees a signature
 and what was signed can compute the key that made it.
 
-**Open:** whether the request key can be used only while the phone is unlocked, or from its first unlock after a start
-on. This changes no bytes, and monadd cannot see it.
+**The request key can be used only while the phone is unlocked,** and leaves neither the phone nor its backup. So nothing
+is asked in the background of a locked phone. monadd cannot see which rule a phone's key has.
 
 ### Encodings
 
@@ -1248,7 +1246,9 @@ there, and then from the last event that opened. While a later piece has begun t
 large one takes longer than that on a slow line, and one piece may take 5 minutes at most. The largest needs 1.2 Mbit/s
 for that. On a slower line it would come again with every new stream and never arrive, so after a piece that ran into
 the 5 minutes the phone first reads that log in pages, from the end back to the last number that it has, and then opens
-the stream after the newest event of these. A page has no such limit. That a stream ends says nothing.
+the stream after the newest event of these. A page has no such limit. It reads pages too when the connection broke twice
+inside the same event, and when a stream sent more than any event can be before a new one had opened. That a stream ends
+says nothing.
 
 **The refusals of the proof**, all signed, each about this request, which had not run when monadd answered. Three can
 come after it did: `device_revoked`, `request_repeated`, and `clock_differs` more than a minute after monadd took it, by
@@ -1345,7 +1345,11 @@ and it refuses such a link: at least the newest 100, and none of them goes becau
 was thrown away could otherwise be read again, with three new entries and five new minutes.
 
 **Another code** can be read at every step, and takes the place of the item with its keys. It never touches the record of
-a computer that is paired already. What is no link that the app takes changes nothing. Where the item is missing or not whole, the app throws away what is left and needs a new code.
+a computer that is paired already. What is no link that the app takes changes nothing. When the link has the machine id
+of a computer that the phone knows, the phone compares both keys. With the same ones it says that this computer is
+paired already. With others it does not say so, because anybody who can change a link can write a known id into it: it
+names the host of the link, says that the link may have been changed, and asks. After a yes it is another computer, and
+nothing that was kept of the old one, no row, no draft and no message that was not sent, goes over to it. Where the item is missing or not whole, the app throws away what is left and needs a new code.
 
 Once the phone has `random` it never asks `pair` for it again: monadd would give it the same one, but whoever changed the
 link has seen `reveal` by then and gives it one that he looked for, with which his six digits fit (tried: 20 of 20 times,
@@ -1750,7 +1754,7 @@ line:
 - `pair` with the id of a pairing whose device exists gets a signed `pairing_used` until its five minutes are over or the
   next one is opened, and then the unsigned 403.
 
-The app has to hold these, and no test does yet, because its side is not built:
+The app has to hold these. Its own tests in `ios/` are the place for them, and docs/status.md says which were tried how:
 
 - A `clock_differs` more than 30 seconds after the signature is not told as a wrong clock. An event that takes two
   minutes to come does not end a stream, and one that is still coming after 5 minutes does. A log with an event of 30
