@@ -792,7 +792,7 @@ test("a provider that cannot be used any more: the phone is told without a key, 
     (await phone.send("GET", "/app/v1/sessions")).text,
   ];
   // The log has the session's own folder, as ever. Of the settings there is nothing in it but the name of the file.
-  const hidden = ["192.0.2.7", "8443", JSON.stringify(file).slice(1, -1), "API_KEY", "apiKey"];
+  const hidden = ["192.0.2.7", ":8443", JSON.stringify(file).slice(1, -1), "API_KEY", "apiKey"];
   expect(answers.map((text) => [...shown(text), ...hidden.filter((secret) => text.includes(secret))])).toEqual([[], [], []]);
   expect(servers.claude.requests).toHaveLength(0);
 

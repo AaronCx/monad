@@ -1210,15 +1210,15 @@ describe("over HTTP, against a local server", () => {
 
   test("a turn with a call, from a server that gives no ids and no finish reason", async () => {
     const run = await over([
-      sse(`${toolCall('{"path":')}${chunk({ tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }] })}data: [DONE]\n\n`),
-      sse(`${chunk({ reasoning_content: "hm" })}${chunk({ content: "It says hi." })}${done()}`),
+      sse(`${chunk({ reasoning_content: "thinking aloud" })}${toolCall('{"path":')}${chunk({ tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }] })}data: [DONE]\n\n`),
+      sse(`${chunk({ reasoning_content: "thinking aloud" })}${chunk({ content: "It says hi." })}${done()}`),
     ]);
     writeFileSync(join(run.cwd, "a.txt"), "hi\n");
     const response = await run.prompt("read it");
     expect(response).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 5 } });
     expect(results(run.log())).toEqual(["1\thi\n"]);
     expect(run.bodies[1]?.messages.map(({ role }) => role)).toEqual(["system", "user", "assistant", "tool"]);
-    expect(JSON.stringify(run.bodies[1])).not.toContain("hm");
+    expect(JSON.stringify(run.bodies[1])).not.toContain("thinking aloud");
   });
 
   test("a server that answers nothing at all is given up on, headers or not", async () => {
