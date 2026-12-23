@@ -128,8 +128,9 @@ public actor FakeMachine: Transport {
     private var heldQueues: Set<String> = []
     private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
-    /// What each start made, by the id of its first message.
-    private var starts: [String: (body: Data, session: String)] = [:]
+    /// What each start made, by the id of its first message, and why that failed.
+    private var starts: [String: (body: Data, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
+    private var harnesses = FakeHarnesses()
     private var seq: Int64 = 0
     private var clock: Int64 = 0
     private var mixed: FakeMixed?
@@ -366,7 +367,7 @@ public actor FakeMachine: Transport {
         _ title: String?, project: String? = nil, model: String = "opus", mode: SessionSummary.Mode = .interactive, context: Double? = nil,
         pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
     ) async -> String {
-        let id = make(title: title, project: project, backend: model == "qwen" ? "native:qwen" : "claude-acp", model: model, effort: nil, mode: mode)
+        let id = make(title: title, project: project, backend: harnesses.backend(with: model) ?? "claude-acp", model: model, effort: nil, mode: mode)
         for (prompt, steps) in turns {
             append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
@@ -454,20 +455,26 @@ public actor FakeMachine: Transport {
     public func work(on text: String, in session: String) { start(NewPrompt(text: text), in: session) }
 
     /// Another thing that a new session can run on.
-    public func add(backend: JSONValue) { backends.append(backend) }
+    public func add(backend: JSONValue) { harnesses.backends.append(backend) }
 
     /// What it knows of the models there by now. Of Claude's it knows none before the first session, and the efforts of one only once that ran.
     public func set(models: JSONValue, state: String = "ready", of backend: String) {
-        backends = backends.map { known in
+        harnesses.backends = harnesses.backends.map { known in
             guard known["id"]?.string == backend, let fields = known.object else { return known }
             return .object(fields.merging(["models": models, "state": .string(state)]) { $1 })
         }
     }
 
-    private var backends: [JSONValue] = [
-        ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
-        ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
-    ]
+    /// All that a new session can run on, each as the computer says it.
+    public func set(backends: [JSONValue]) { harnesses.backends = backends }
+
+    /// An older computer has neither "harness-v1" nor "options-v1".
+    public func set(harnessCapabilities: [String]) { harnesses.capabilities = harnessCapabilities }
+
+    /// Claude Code takes none of these from now on, whatever the list of the computer says.
+    public func set(refusedModels: Set<String>, refusedEfforts: Set<String> = []) {
+        (harnesses.refusedModels, harnesses.refusedEfforts) = (refusedModels, refusedEfforts)
+    }
 
     // MARK: Transport
 
@@ -715,12 +722,12 @@ public actor FakeMachine: Transport {
         switch (method, path.first ?? "", path.count) {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
-            let capabilities = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities
+            let capabilities = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
             return (
                 200,
                 [
                     "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": value(capabilities),
-                    "backends": .array(backends),
+                    "backends": .array(harnesses.listed),
                 ]
             )
         case ("GET", "projects", 1): return (200, ["projects": value(projects)])
@@ -746,18 +753,26 @@ public actor FakeMachine: Transport {
             return (200, ["sessions": value(Array(sorted.dropFirst(from).prefix(limit))), "next": next])
         case ("POST", "sessions", 1):
             return signed {
-                // A start that comes again gives the session that the first one made.
+                // A start that comes again gives the session that the first one made, or fails like it.
                 let first = body["prompt"]?["id"]?.string ?? ""
                 if let start = starts[first] {
                     guard start.body == asking.data else { return Self.reused }
+                    if let refusal = start.refusal { return (refusal.status, refusal.body) }
                     return (200, value(talks[start.session]!.summary))
                 }
                 let project = projects.first { $0.id == body["projectId"]?.string }
-                let model = body["model"]?.string
+                let choice = FakeHarnesses.Choice(backend: body["backend"]?.string ?? "", model: body["model"]?.string, effort: body["effort"]?.string)
+                if let refusal = harnesses.refusal(of: choice, inFolder: body["projectId"]?.string != nil) { return (refusal.status, refusal.body) }
                 let id = make(
-                    title: nil, project: project?.name, backend: body["backend"]?.string ?? "", model: model, effort: body["effort"]?.string,
+                    title: nil, project: project?.name, backend: choice.backend, model: choice.model, effort: choice.effort,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
-                if !first.isEmpty { starts[first] = (asking.data, id) }
+                let failure = harnesses.failure(ofStarting: choice)
+                if !first.isEmpty { starts[first] = (asking.data, id, failure?.refusal) }
+                if let (refusal, message) = failure {
+                    append(.error, ["message": .string(message)], to: id)
+                    close(id, by: device)
+                    return (refusal.status, refusal.body)
+                }
                 start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id)
                 return (200, value(talks[id]!.summary))
             }
@@ -820,17 +835,7 @@ public actor FakeMachine: Transport {
                 }
                 return (200, value(talks[id]!.summary))
             case ("POST", "close", 3):
-                // What waits never runs then.
-                for waiting in queued[id] ?? [] { promptReceipts[id]?[waiting.prompt.id]?.state = .withdrawn }
-                if queued.removeValue(forKey: id)?.isEmpty == false {
-                    heldQueues.remove(id)
-                    queueChanged(id)
-                }
-                cancel(id, by: device)
-                append(.closed, .null, to: id)
-                talks[id]?.summary.state = .closed
-                talks[id]?.summary.writable = false
-                announce(id)
+                close(id, by: device)
                 return (200, [:])
             case ("GET", "options", 3), ("PUT", "options", 3):
                 if method == "PUT" {
@@ -839,7 +844,7 @@ public actor FakeMachine: Transport {
                     announce(id)
                 }
                 let now = talks[id]!.summary
-                let models = backends.first { $0["id"]?.string == now.backend }?["models"]?.array ?? []
+                let models = harnesses.backends.first { $0["id"]?.string == now.backend }?["models"]?.array ?? []
                 let model = models.first { $0["id"]?.string == now.model } ?? models.first
                 let effort = model?["efforts"] == nil ? JSONValue.null : .string(now.effort ?? "high")
                 return (200, ["models": .array(models), "model": model?["id"] ?? .null, "effort": effort])
@@ -939,7 +944,8 @@ public actor FakeMachine: Transport {
         let time = tick()
         talks[id] = Talk(
             summary: SessionSummary(
-                id: id, title: title, project: project.map { .init(id: $0, name: $0) }, backend: backend, model: model, effort: effort, mode: mode, state: .idle,
+                id: id, title: title, project: project.map { .init(id: $0, name: $0) }, backend: backend, model: model ?? FakeHarnesses.model(in: backend),
+                effort: effort, mode: mode, state: .idle,
                 openQuestions: 0, createdAt: time, lastActiveAt: time, pinned: false, archived: false, writable: true, lastSeq: 0))
         order.append(id)
         append(.sessionCreated, .null, to: id)
@@ -1051,6 +1057,20 @@ public actor FakeMachine: Transport {
         if talks[session]?.summary.state != .closed { talks[session]?.summary.state = .idle }
         startNext(in: session)
         if turns[session] == nil { announce(session) }
+    }
+
+    private func close(_ session: String, by device: String) {
+        // What waits never runs then.
+        for waiting in queued[session] ?? [] { promptReceipts[session]?[waiting.prompt.id]?.state = .withdrawn }
+        if queued.removeValue(forKey: session)?.isEmpty == false {
+            heldQueues.remove(session)
+            queueChanged(session)
+        }
+        cancel(session, by: device)
+        append(.closed, .null, to: session)
+        talks[session]?.summary.state = .closed
+        talks[session]?.summary.writable = false
+        announce(session)
     }
 
     /// monadd names whoever stops a turn as it names one who answers.

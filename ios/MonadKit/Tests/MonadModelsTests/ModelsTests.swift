@@ -2004,7 +2004,7 @@ private struct SlowKey: DeviceKey {
         #expect(new.project?.name == "harbor")
         #expect(new.models.map(\.name) == ["Opus 5.5", "Sonnet 5.5", "Qwen3.8 27B"])
         #expect(new.models.map(\.isNative) == [false, false, true])
-        #expect(new.models.map(\.backend) == ["claude-acp", "claude-acp", "native:qwen"])
+        #expect(new.models.map(\.backend) == ["claude-acp", "claude-acp", "native:openai-compatible/qwen"])
         #expect(new.effort == "high")
         new.model = new.models[2]
         #expect(new.effort == nil)
