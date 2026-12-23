@@ -326,6 +326,18 @@ function rowToSession(row: SessionRow): SessionRecord {
   });
 }
 
+/** The providers in an `agreed` column, each with its mark. None where it holds anything else. */
+function agreedIn(value: string | null | undefined): Map<string, string> {
+  let list: unknown;
+  try {
+    list = JSON.parse(value ?? "null");
+  } catch {
+    return new Map();
+  }
+  const entries = typeof list === "object" && list !== null && !Array.isArray(list) ? Object.entries(list) : [];
+  return new Map(entries.filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
 /** A stored JSON string array, or undefined when absent or unreadable. */
 function parseJsonArray(value: string | null): string[] | undefined {
   if (value === null) {
@@ -1346,14 +1358,21 @@ export class SessionStore {
    */
   agreed(id: SessionId): Map<string, string> {
     const row = this.db.query<{ agreed: string | null }, { id: string }>("SELECT agreed FROM sessions WHERE id = $id").get({ id });
-    let list: unknown;
-    try {
-      list = JSON.parse(row?.agreed ?? "null");
-    } catch {
-      return new Map();
-    }
-    const entries = typeof list === "object" && list !== null && !Array.isArray(list) ? Object.entries(list) : [];
-    return new Map(entries.filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    return agreedIn(row?.agreed);
+  }
+
+  /**
+   * What the sessions that are not closed run on in monad's own loop, and the providers that they agreed to: whoever has one
+   * of these is told why it is not there (decision record 0017).
+   */
+  providersInUse(): { backends: string[]; providers: string[] } {
+    const rows = this.db
+      .query<{ backend: string; agreed: string | null }, []>(
+        "SELECT DISTINCT backend, agreed FROM sessions WHERE status <> 'closed' AND (backend LIKE 'native:%' OR agreed IS NOT NULL)",
+      )
+      .all();
+    const backends = rows.map(({ backend }) => backend).filter((backend) => backend.startsWith("native:"));
+    return { backends: [...new Set(backends)], providers: [...new Set(rows.flatMap(({ agreed }) => [...agreedIn(agreed).keys()]))] };
   }
 
   /** Adds to what `agreed` gives, or puts another mark in the place of the one that is there. */
