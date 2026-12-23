@@ -144,7 +144,9 @@ Taking it back, or the revocation of its phone, lets those behind it go, each by
 goes on by itself, and a person is asked about all that these messages do. Three ends are different: a close sends nothing, a switch to
 fix mode or to a review neither, and after a new start of monadd every queue waits for a person (record 0014), so that their next
 message sends these too. A queue that waits because somebody pressed Stop is another thing: that waits for a person, and where
-nothing asks only a message that may go there is one.
+nothing asks only a message that may go there is one. A queue after an answer that failed, or that the agent broke off, waits for a
+person too. Where the session asks, the words of a denial let it go on after such a break. Where nothing asks they do not: they
+wait with the rest, and the log says so when they are the next in the queue.
 
 ## At the phone
 
@@ -222,10 +224,14 @@ sessions, and commands that it has started can go on after it asks again.`
 - **Two monadds on one database** (record 0014, "Writing"). The row names the process in which it was chosen and the lock file
   that this one holds, as a turn does. A monadd that starts ends it only where that lock is free, or, where there is none,
   no such process runs. So one that starts beside another changes nothing there. Only the monadd that is named says yes. "Ask
-  again" in either of them counts in both.
+  again" in either of them counts in both. Three things hold only in the one that serves the session: a queue that waited for the
+  session to ask again goes on by itself, "ask again" counts though the database is locked, and a stop holds the first message
+  while the agent still starts. After "ask again" in the other one, that queue goes on with the person's next message.
 - **An idle vendor** ends after 30 minutes as before, and comes back with the next message. That ends nothing here.
 - **Fix mode afterwards.** Its list of commands that need no question holds only as long as the session wrote neither package.json nor a
   lockfile (record 0009). While nothing asked it can have done that by any command, so after that the list counts for nothing there.
+- **A review afterwards.** A review runs monad's checks with no question, as ever (record 0007), and so also the scripts that the
+  session wrote while nothing asked. Only the computer can switch a session to a review.
 
 ## At the computer
 

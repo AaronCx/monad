@@ -857,6 +857,33 @@ describe("a message in a session in which nothing asks", () => {
     s.backend.turns[2]?.end();
   });
 
+  test.each(["end_turn", "cancelled", "refusal", "max_tokens"])("and say so, also where the agent ends that answer with %s", async (stopReason) => {
+    const s = await setup();
+    const waits = () => s.errors(s.id).filter((said) => said.startsWith("A message waits: nothing asks")).length;
+    const running = await s.turn();
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true, permissions: undefined }));
+    running.end(stopReason);
+    await idle(s);
+    expect([waits(), s.backend.turns.length, s.manager.queue(s.id).held]).toEqual([1, 1, true]);
+    s.manager.askAgain(s.id);
+    await until(() => s.backend.turns.length === 2, "the words");
+    s.backend.turns[1]?.end();
+    await idle(s);
+    expect([waits(), s.manager.queue(s.id).prompts]).toEqual([1, []]);
+  });
+
+  test("but in such an answer they let nothing else go that waits for a person", async () => {
+    const s = await setup();
+    const running = await s.turn();
+    s.manager.submit(s.id, s.message({ promptId: "queued" }));
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true, permissions: undefined }));
+    running.end("refusal");
+    await idle(s);
+    await Bun.sleep(20);
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "queued" }, { promptId: "note" }] });
+    expect(s.backend.turns).toHaveLength(1);
+  });
+
   test("one that was signed for it goes also where the session asks by then, and there a person is asked", async () => {
     const s = await setup();
     s.manager.askAgain(s.id);
