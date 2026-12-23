@@ -1059,6 +1059,26 @@ test("a repeated start whose first message never went in sends it only to whom t
   expect([(await begin("one", { shown })).json.id, prompts(one)]).toEqual([one, 1]);
 });
 
+test("the same for a model that the list does not have as the start is repeated: what counts is who gets it", async () => {
+  // So right after monadd's start, when no server was asked yet.
+  const s = await setup();
+  const phone = await pair(s.door);
+  s.configure("http://192.0.2.7:11434/v1", [PC, NEW]);
+  const body = { backend: NEW, mode: "interactive", prompt: { id: "one", text: "say one" }, shown: { provider: await whoGets(phone, NEW) } };
+  const begin = async () => await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+  const submit = spyOn(s.manager, "submit").mockImplementation(() => {
+    throw new Error("stopped");
+  });
+  expect((await begin()).status).toBe(500);
+  submit.mockRestore();
+  s.configure("http://192.0.2.8:11434/v1", [PC]);
+  expect(refusal(await begin())).toEqual([409, "agreement_needed"]);
+  s.configure("http://192.0.2.7:11434/v1", [PC]);
+  const again = await begin();
+  expect([again.status, again.json.backend]).toEqual([200, NEW]);
+  await waitFor(() => s.turns.length === 1, "the first message");
+});
+
 test("a message that waits goes to the provider that holds as it is sent, and a running turn stays where it began", async () => {
   const s = await setup();
   const phone = await pair(s.door);

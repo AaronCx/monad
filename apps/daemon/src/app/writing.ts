@@ -502,7 +502,8 @@ export class AppWriting {
       }
     }
     if (shown?.provider) {
-      const now = this.backends().find(({ id }) => id === backend)?.provider;
+      // The list need not have the model at this moment: a start is repeated after a restart too, before its server was asked.
+      const now = [...this.options.harnesses(), ...this.options.unlisted([backend])].find(({ id }) => id === backend)?.provider;
       if (now?.ask !== shown.provider.ask || now.mark !== shown.provider.mark) {
         return "agreement_needed";
       }
