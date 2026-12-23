@@ -455,24 +455,25 @@ public final class ConversationModel: Identifiable {
         problem = nil
         let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
         var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
+        /// An earlier try can wait on the computer, so that one is asked for first.
+        var mayRun = same?.mayRun == true
         // Before anything is waited for, or a later one could be faster.
         let place = queueUp(one.id)
         defer { leave(place) }
-        if line.first !== place { one.state = .waiting(isUnsure: same?.mayRun == true) }
+        if line.first !== place { one.state = .waiting(isUnsure: mayRun) }
+        // It can be asked for already, because the computer is back. It gives a message back only once.
+        let ask = asks[one.id]
         outbox.append(one)
         taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
         draft = ""
         // What was taken back must not run beside what is said instead of it.
-        for other in taken { await settle(other) }
+        for other in taken where taken.contains(other) { await settle(other) }
+        // Whoever took it back meanwhile, or stopped the turn, has dealt with it.
+        if let ask, case .back = await ask.value, line.contains(where: { $0 === place }) { (one, mayRun) = (renew(one, at: place), false) }
         guard await isTurn(of: place) else { return }
-        guard let same, same.mayRun else { return await deliver(one, wasUnsure: false, from: place) }
+        guard mayRun else { return await deliver(one, wasUnsure: false, from: place) }
         switch await askBack(one.id, after: one.after) {
-        case .back:
-            // The computer would not take it again, so this is a new one.
-            let other = new(text)
-            place.message = other.id
-            outbox = outbox.map { $0.id == one.id ? other : $0 }
-            await deliver(other, wasUnsure: false, from: place)
+        case .back: await deliver(renew(one, at: place), wasUnsure: false, from: place)
         case .started(let seq): startedBefore(one.id, at: seq)
         case .absent: await deliver(one, wasUnsure: false, from: place)
         case .unknown: await deliver(one, wasUnsure: true, from: place)
@@ -480,6 +481,15 @@ public final class ConversationModel: Identifiable {
     }
 
     private func new(_ text: String) -> Outgoing { Outgoing(prompt: NewPrompt(text: text), state: .sending, after: summary?.lastSeq) }
+
+    /// The computer gave it back and would not take it again, so it is a new one from here on, in the same place.
+    private func renew(_ one: Outgoing, at place: Place) -> Outgoing {
+        var other = new(one.prompt.text)
+        if line.first !== place { other.state = .waiting(isUnsure: false) }
+        place.message = other.id
+        outbox = outbox.map { $0.id == one.id ? other : $0 }
+        return other
+    }
 
     /// The same message, with the same id: if it did arrive, it is not said twice.
     public func sendAgain(_ id: String) async {

@@ -591,6 +591,78 @@ extension MachineStore {
         await screen.end()
     }
 
+    /// The computer is back and is asked for what was taken back without it, while the same text waits here behind another one. The computer
+    /// gives it back, and would not take that message again: it runs as a new one, and keeps its place.
+    @Test(arguments: [false, true]) func whatIsGivenBackWhileItWaitsGoesOutAsANewOne(isTakenBack: Bool) async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        await screen.line.hang(.answer)
+        let lost = try await tap("one", in: screen)
+        try await eventually("it waits there") { await screen.line.isHanging }
+        await screen.line.letGo(arrives: false)
+        await lost.value
+        let old = try sent("one", in: screen)
+        let two = try await send("two", in: screen)
+        await screen.host.set(isReachable: false)
+        await screen.talk.takeBack(old.id)
+        #expect(screen.talk.draft == "one" && screen.talk.takenNotice != nil)
+        await screen.host.hold("/queue/\(old.id)")
+        await screen.host.set(isReachable: true)
+        try await eventually("it is asked for") { await screen.host.isHolding }
+        let one = try await tap("one", in: screen)
+        #expect(screen.states == [.sending, .waiting(isUnsure: true)])
+        let back = isTakenBack ? Task { await screen.talk.takeBack(old.id) } : nil
+        if isTakenBack { try await eventually("it waits no more") { screen.states == [.sending, Self.inDoubt] } }
+        await screen.host.letGo()
+        await back?.value
+        if !isTakenBack { try await eventually("nothing is in doubt") { screen.states == [.sending, .waiting(isUnsure: false)] } }
+        await screen.line.letGo()
+        await two[0].value
+        await one.value
+        #expect(screen.talk.problem == nil && screen.talk.draft == (isTakenBack ? "one" : ""))
+        let question = try #require(await screen.host.open().first)
+        await screen.host.answerAtTheComputer(question.key, yes: true)
+        let all = ["wait", "two"] + (isTakenBack ? [] : ["one"])
+        try await eventually("all of them") { await screen.prompts() == all }
+        #expect(await screen.ids().contains(old.id) == false)
+        await screen.end()
+    }
+
+    /// Two were taken back in doubt. Before a new one goes out the phone asks for both, but not for one that is sent again meanwhile: that one
+    /// asks for itself once its turn has come.
+    @Test func whatIsSentAgainMeanwhileIsNotAskedForByAnother() async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        for text in ["one", "two"] {
+            await screen.line.hang(.answer)
+            let lost = try await tap(text, in: screen)
+            try await eventually("it waits there") { await screen.line.isHanging }
+            await screen.line.letGo(arrives: false)
+            await lost.value
+        }
+        let old = [try sent("one", in: screen).id, try sent("two", in: screen).id]
+        await screen.host.set(isReachable: false)
+        for id in old {
+            screen.talk.draft = ""
+            await screen.talk.takeBack(id)
+        }
+        await screen.host.hold("/queue/\(old[0])")
+        await screen.host.set(isReachable: true)
+        try await eventually("the first one is asked for") { await screen.host.isHolding }
+        let sending = [try await tap("three", in: screen), try await tap("two", in: screen)]
+        #expect(screen.states == [.sending, .waiting(isUnsure: true)])
+        await screen.host.letGo()
+        for one in sending { await one.value }
+        #expect(screen.talk.problem == nil && screen.talk.draft.isEmpty)
+        let question = try #require(await screen.host.open().first)
+        await screen.host.answerAtTheComputer(question.key, yes: true)
+        try await eventually("all of them") { await screen.prompts() == ["wait", "three", "two"] }
+        #expect(await Set(screen.ids()).isDisjoint(with: old))
+        await screen.end()
+    }
+
     // MARK: After a stop
 
     /// The turn waits for an answer. "one" is on the computer behind it, and this phone does not know that yet. "two" waits here.
