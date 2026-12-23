@@ -332,10 +332,10 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return try await scoped.signed("POST", ["sessions"], session, ifItRan: .again, reason: reason)
     }
 
-    /// `isSigned` for a session in fix mode, where a message alone can change files. `ifCurrent`: asked before the person confirms and before
-    /// it goes out. With false it does not, and the failure is `notConfirmed`. `onSending` as with a start.
+    /// `reason`: what the phone asks to confirm where each message is signed. Nil: this one is not. `ifCurrent`: asked before the person confirms
+    /// and before it goes out. With false it does not, and the failure is `notConfirmed`. `onSending` as with a start.
     public func send(
-        _ prompt: NewPrompt, to session: String, isSigned: Bool, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil,
+        _ prompt: NewPrompt, to session: String, reason: String?, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil,
         onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> PromptReceipt {
         let path = ["sessions", session, "prompt"]
@@ -343,9 +343,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         scoped.readsReceipt = true
         scoped.stillReviewed = ifCurrent
         scoped.onSending = onSending
-        return isSigned
-            ? try await scoped.signed("POST", path, prompt, ifItRan: .again, reason: "Send to a session that changes files by itself")
-            : try await scoped.plain("POST", path, prompt, ifItRan: .again)
+        guard let reason else { return try await scoped.plain("POST", path, prompt, ifItRan: .again) }
+        return try await scoped.signed("POST", path, prompt, ifItRan: .again, reason: reason)
     }
 
     /// `turn`: the number that its message has in the log. Only that turn ends then, and a stop that comes again finds no other one.

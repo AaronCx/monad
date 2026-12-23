@@ -55,14 +55,16 @@ import Testing
         Signed(413, "body_too_large", "The request is too large."),
         Signed(408, "request_timeout", "The request took too long to arrive."),
         Signed(400, "invalid_request", "The request is not valid."),
-        Signed(401, "signature_required", "This request must be signed: the session changes files by itself."),
+        Signed(401, "signature_required", "This message must be signed: the session changes files by itself, or works in a folder that is not a repository."),
         Signed(403, "not_writable", "A phone can read this session but not write to it."),
         Signed(409, "session_closed", "This session is closed."),
         Signed(409, "queue_full", "Too many messages wait for this session already."),
         Signed(409, "prompt_id_reused", "This message id was already used for another text."),
         Signed(409, "not_queued", "This message does not wait any more."),
         Signed(400, "command_refused", "This command works only in Claude's own terminal."),
-        Signed(404, "project_unavailable", "That folder is not registered on this computer, or not usable now."),
+        Signed(404, "project_unavailable", "A phone cannot use that folder now."),
+        Signed(409, "folder_changed", "That folder changed while the session was starting. Nothing was sent. Choose it again."),
+        Signed(400, "not_registered", "Its own copy and fix mode need a folder that is registered on the computer: monad project add <folder>."),
         Signed(400, "backend_unavailable", "This computer does not offer that agent."),
         // Of these the app knows why they can be right although the list had it, and what became of the change.
         Signed(
@@ -76,6 +78,9 @@ import Testing
             words: "This phone changed the model or effort on Studio too often, so this change was not made. Wait a minute and try again."),
         Signed(400, "mode_refused", "A phone starts interactive sessions, or fix sessions in their own copy."),
         Signed(502, "start_failed", "The session's agent could not start."),
+        Signed(
+            409, "project_rules_unreadable",
+            "monad cannot read the permission rules in this project's .claude folder. Fix the file on the computer, then start again."),
         Signed(410, "question_gone", "This question does not wait for an answer any more."),
         Signed(401, "nonce_refused", "That took too long, or was sent before. Look at the question again and answer once more."),
         Signed(409, "card_changed", "The question is not the one that was shown. Look at it again."),

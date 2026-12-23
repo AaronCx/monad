@@ -265,8 +265,10 @@ public final class ConversationModel: Identifiable {
 
     /// A message can be sent: it goes out now, or when the turn ends.
     public var isWorking: Bool { [.running, .waiting].contains(summary?.state) }
-    /// A message alone can change files there, so it is signed.
-    public var isSigned: Bool { summary?.mode == .fix }
+    /// The computer takes each message only signed, as far as this phone knows.
+    public var isSigned: Bool { summary?.needsSignature == true }
+    /// For the sheet of the session, below `permissions`. Nil where there is nothing to add to that.
+    public var whySigned: String? { FolderWords.whySigned(summary) }
     /// By its name, or whose it is where nobody chose one.
     public var model: String? {
         guard let summary else { return nil }
@@ -313,7 +315,7 @@ public final class ConversationModel: Identifiable {
         if let waitsFor { return ModelWords.notice(waitsFor, count) }
         // The choice can have sent what waited.
         if isChoiceOpen { return nil }
-        return switch (summary?.needsSignature == true, count) {
+        return switch (isSigned, count) {
         case (true, 1): "1 message waits here. If it was signed, sending starts it first."
         case (true, _): "\(count) messages wait here. If they were signed, sending starts them first."
         case (false, 1): "1 message waits here. Sending can start it first."
@@ -1023,7 +1025,6 @@ public final class ConversationModel: Identifiable {
     }
 
     private func deliver(_ one: Outgoing, from place: Place) async {
-        let isSigned = isSigned
         // The app can end at any moment. Whoever starts it then must not find this text in the field, as if it had never gone out.
         await writing?.value
         guard goesOn(place) else { return }
@@ -1034,7 +1035,8 @@ public final class ConversationModel: Identifiable {
         }
         do {
             let receipt = try await machine.client.send(
-                one.prompt, to: session, isSigned: isSigned, ifCurrent: { self.goesOn(place) }, onSending: { place.isOut = $0 })
+                one.prompt, to: session, reason: FolderWords.reason(ofMessageTo: summary, on: machine.name, onMac: machine.info?.isMac == true),
+                ifCurrent: { self.goesOn(place) }, onSending: { place.isOut = $0 })
             // With an answer it has its place on the computer. What is asked for from here on is for its row alone.
             leave(place)
             // It can be in the log already, and what that says of it is newer.
@@ -1073,6 +1075,8 @@ public final class ConversationModel: Identifiable {
             } else {
                 set(isUnsure ? .unsure(error.isDoubt ? Self.unsure : "\(Self.unsure) \(why)") : .failed(why), of: one.id)
             }
+            // What this phone knew of the session was old. This one is not signed by itself: "Again" does it, when the person says so.
+            if case .refused(_, "signature_required", _) = error { await machine.find(session, again: true) }
         }
     }
 

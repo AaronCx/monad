@@ -65,8 +65,8 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
 - it removed this phone: the computer said so itself and signed it. That is final. You can still read what is
   saved on the phone, and pair it again;
 - this phone has lost its key for it, as after a change of Face ID or Touch ID: pair the phone again. After
-  such a change it can still read ordinary sessions until then, write to interactive ones and stop a turn. See
-  [the two keys](#security-and-design-rules).
+  such a change it can still read ordinary sessions until then, write to those where messages are not signed, and
+  stop a turn. See [the two keys](#security-and-design-rules).
 
 After a removal and with a lost key only a new pairing helps. In the other cases the phone keeps the pairing and
 tries again. Where it cannot know whether something that you sent arrived, it says that. When you revoke the only
@@ -106,8 +106,11 @@ Each row shows the message ID and a preview of up to 200 Unicode scalars with hi
 escaped. Long previews may be clipped on screen. Tap **Refresh** to check again.
 
 On a computer advertising `queue-signatures-v1`, **No signature recorded** means the computer
-has none on file for this send. This includes older entries without a record. In fix mode,
-such a message cannot start when it reaches the front. Later messages wait behind it.
+has none on file for this send. This includes older entries without a record. Where messages are
+signed, such a message cannot start when it reaches the front. Later messages wait behind it.
+Messages are signed in fix mode, and where a session was started from a phone in a folder that is
+neither registered nor a repository, because the agent reads all that is in it without asking. The
+computer says of each session whether it is one.
 **Signature recorded** applies only to that send and grants no other permission. With only
 `prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.
 An unavailable queue or a failed read does not mean the queue is empty.
@@ -115,8 +118,8 @@ An unavailable queue or a failed read does not mean the queue is empty.
 **On hold** describes the whole queue. A stop, an error or a restart can also leave it on
 hold, and then the computer does not report why. This view only reads the queue while open and active.
 It never sends a message or releases a hold. Sending a new message can restart earlier work.
-Outside fix mode, taking a message back can do that too. In fix mode the phone needs a signed
-send to resume a held queue. Withdrawal alone does not resume it.
+Where messages are not signed, taking a message back can do that too. Where they are, the phone
+needs a signed send to resume a held queue. Withdrawal alone does not resume it.
 
 When the model or the effort of a message was not accepted, the agent did not get that message. It
 waits on the computer again as the first one, and the queue is on hold. The conversation has a row
@@ -280,14 +283,14 @@ permission cards that monadd makes for each tool, with neutral names and paths.
 ## Security and design rules
 
 - For each pairing the phone makes two keys in the Secure Enclave. The request key signs every request and
-  asks nobody, but only while the phone is unlocked. It is enough to read, to write to an interactive session and
-  to stop a turn of an ordinary one, so none of these asks for a face or a finger. The approval key signs what
-  can change the computer, after Face ID or Touch ID. A simulator has both in software, and `monadd` takes such an
-  approval key in its test mode only.
+  asks nobody, but only while the phone is unlocked. It is enough to read, to write to a session where messages are
+  [not signed](#waiting-messages) and to stop a turn of an ordinary one, so none of these asks for a face or a finger.
+  The approval key signs what can change the computer or show an agent a whole folder, after Face ID or Touch ID. A
+  simulator has both in software, and `monadd` takes such an approval key in its test mode only.
 - When the enrolled faces or fingers change, the approval key is void. Until it is paired again the phone starts
-  nothing, answers no question, and sends nothing in fix mode or in a mixed session. The request key goes on, so
-  whoever holds the unlocked phone can still do all that it is enough for. `monad device revoke` on the computer
-  ends that.
+  nothing, answers no question, and sends nothing where messages are signed or in a mixed session. The request key
+  goes on, so whoever holds the unlocked phone can still do all that it is enough for. `monad device revoke` on the
+  computer ends that.
 - Every request is signed for one computer, one address and one moment, and is good once. What has a body
   is sealed in both directions. The method, the path and the length of a request are not hidden.
 - An answer or an event counts only when it shows, by the keys that were in the code, that the computer made it for

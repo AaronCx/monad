@@ -1,10 +1,9 @@
 import Foundation
 import MonadKit
 
-/// What the app says of the folders in which a session starts. All of it is here, so that a test can read it.
-public enum FolderWords {}
-
-extension FolderWords {
+/// What the app says of the folders in which a session starts, and of the sessions in which each message is signed for the sake of one. All of
+/// it is here, so that a test can read it.
+public enum FolderWords {
     public static let folder = "Folder"
     public static let otherFolder = "Other folder"
     public static let noFolder = "No folder"
@@ -96,4 +95,34 @@ extension FolderWords {
     static let nameAnArea = "To start in other folders, name an area on the computer: monad project add ~/Developer --area"
     /// Windows takes no area.
     static func noAreas(_ machine: String) -> String { "\(machine) has no areas. Register a folder there: monad project add <folder>" }
+
+    // MARK: Where each message is signed
+
+    // In fix mode, and in a picked folder that is no repository. There the agent reads without a question whatever a person keeps in it.
+
+    /// What the phone asks to confirm for a message. Nil where none is signed. The folder has only its last name there.
+    static func reason(ofMessageTo session: SessionSummary?, on machine: String, onMac: Bool) -> String? {
+        guard let session, session.needsSignature else { return nil }
+        if session.mode == .fix { return "Send to a session that changes files by itself" }
+        let folder = session.project.map { Exact.quoted(Exact.name($0.name, onMac: onMac, atMost: 90)) } ?? "its folder"
+        return "Send to a session that can read everything in \(folder) on \(machine)"
+    }
+
+    /// Nil also in fix mode, where the mode says it.
+    static func whySigned(_ session: SessionSummary?) -> String? {
+        guard let session, session.needsSignature, session.mode != .fix else { return nil }
+        return "The agent can read everything in its folder without asking, so each message needs your fingerprint."
+    }
+
+    /// At a message that is queued, where nothing else is known of it.
+    public static func queued(isSigned: Bool) -> String {
+        let waits = "Queued. See Waiting messages in Session. Sending can resume earlier work."
+        return isSigned ? "\(waits) One with no signature recorded there cannot start: take it back and send it again." : "\(waits) Taking a message back can too."
+    }
+
+    /// Below the list of the messages that wait.
+    public static func waiting(isSigned: Bool) -> String {
+        let recorded = "A recorded signature applies only to that send. It does not mean the queue can run."
+        return isSigned ? "Here a message with no signature on record cannot start. Messages behind it wait too. \(recorded)" : recorded
+    }
 }

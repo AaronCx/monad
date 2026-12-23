@@ -917,7 +917,12 @@ public actor FakeMachine: Transport {
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
                 if talk.summary.needsSignature {
                     if asking.approval == nil {
-                        return (401, Self.refusal("signature_required", "This request must be signed: the session changes files by itself."))
+                        return (
+                            401,
+                            Self.refusal(
+                                "signature_required",
+                                "This message must be signed: the session changes files by itself, or works in a folder that is not a repository.")
+                        )
                     }
                     return signed { submit(prompt, in: id, isSigned: true, by: device) }
                 }

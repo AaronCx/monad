@@ -826,8 +826,8 @@ final class Counter: Transport, @unchecked Sendable {
         let receipt = #"{"id":"n","state":"queued"}"#
         let counter = Counter((200, receipt), (200, #"{"nonce":"\#(Self.nonce)"}"#), (200, receipt))
         let client = try client(counter)
-        #expect(try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", isSigned: false).state == .queued)
-        _ = try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", isSigned: true)
+        #expect(try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", reason: nil).state == .queued)
+        _ = try await client.send(NewPrompt(id: "n", text: "hi"), to: "s1", reason: "Send")
         #expect(counter.requests.map { $0.value(forHTTPHeaderField: "Monad-Signature") != nil } == [false, false, true])
     }
 

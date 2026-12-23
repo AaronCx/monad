@@ -95,7 +95,7 @@ extension NewSessionModel {
 
     // MARK: Names
 
-    private var isMac: Bool { machine?.info?.platform == "darwin" }
+    private var isMac: Bool { machine?.info?.isMac == true }
 
     private func path(_ folder: FolderRef, atMost limit: Int? = nil) -> String { Exact.path(folder.path, onMac: isMac, atMost: limit) }
 

@@ -133,7 +133,7 @@ import Testing
         await talk.open()
         try await eventually("the first answer") { !talk.isWorking && talk.items.count == 2 }
         #expect(talk.folderNotice != nil)
-        _ = try await stage.machine.client.send(NewPrompt(text: "more"), to: item.summary.id, isSigned: true)
+        _ = try await stage.machine.client.send(NewPrompt(text: "more"), to: item.summary.id, reason: "Send")
         try await eventually("the second answer") { talk.items.count == 4 }
         #expect(talk.folderNotice == nil)
         // Whoever read that it is none does not need to hear it again.

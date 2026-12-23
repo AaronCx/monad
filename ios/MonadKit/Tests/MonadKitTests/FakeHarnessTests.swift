@@ -431,7 +431,7 @@ import Testing
         // A message to another model teaches nothing of this one.
         for (id, models) in [(other, [hidden, Self.sonnet]), (session, [Self.opus, Self.sonnet])] {
             var log = News(try await client.openEvents(of: id, after: 0))
-            _ = try await client.send(NewPrompt(text: "go"), to: id, isSigned: false)
+            _ = try await client.send(NewPrompt(text: "go"), to: id, reason: nil)
             for _ in 0..<Self.rounds { if try await log.nextInTheLog().kind == .turnEnded { break } }
             #expect(try await client.options(of: session).models == models)
             #expect(try await client.machine().backends?.first?.models == models)
@@ -499,7 +499,7 @@ import Testing
             let queue = try await client.queue(in: session, signatures: true)
             return [queue.held ? "held" : "free"] + queue.prompts.map { "\($0.id) \($0.signatureRecorded == true ? "signed" : "not signed")" }
         }
-        func send(_ id: String, signed: Bool = false) async throws -> PromptReceipt.State { try await client.send(NewPrompt(id: id, text: "say \(id)"), to: session, isSigned: signed).state }
+        func send(_ id: String, signed: Bool = false) async throws -> PromptReceipt.State { try await client.send(NewPrompt(id: id, text: "say \(id)"), to: session, reason: signed ? "Send" : nil).state }
     }
 
     private func refused(_ mode: SessionSummary.Mode = .interactive, models: Set<String> = ["opus"], efforts: Set<String> = []) async throws -> Refused {
@@ -679,7 +679,7 @@ import Testing
         var other = try await refused()
         let studio = other.studio, closed = await studio.tell("b")
         await studio.holdVendor()
-        _ = try await other.client.send(NewPrompt(id: "p1", text: "say p1"), to: closed, isSigned: false)
+        _ = try await other.client.send(NewPrompt(id: "p1", text: "say p1"), to: closed, reason: nil)
         _ = try await other.send("p1")
         try await other.client.close(closed)
         await studio.letVendorGo()

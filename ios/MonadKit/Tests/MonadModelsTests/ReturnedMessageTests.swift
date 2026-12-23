@@ -60,7 +60,7 @@ extension FakeMachine {
             talk.draft = text
             await talk.send()
         }
-        func sendFromAir(_ text: String, isSigned: Bool = false) async throws { _ = try await air.send(NewPrompt(text: text), to: session, isSigned: isSigned) }
+        func sendFromAir(_ text: String, isSigned: Bool = false) async throws { _ = try await air.send(NewPrompt(text: text), to: session, reason: isSigned ? "Send" : nil) }
         func isLive() async throws { try await eventually("live") { talk.link == .live } }
         /// The news of the conversation come, or none do while everything else goes on.
         func hear(_ hears: Bool) async throws {
@@ -187,7 +187,7 @@ extension FakeMachine {
         #expect(screen.shown == ["(go)", "refused: model"] && screen.waiting.isEmpty)
         // Another phone does the same with its own.
         let own = NewPrompt(text: "other")
-        _ = try await screen.air.send(own, to: screen.session, isSigned: false)
+        _ = try await screen.air.send(own, to: screen.session, reason: nil)
         try await screen.isShown(["(go)", "refused: model", "(other)", "refused: model"])
         try await screen.air.withdraw(prompt: own.id, from: screen.session)
         #expect(screen.shown == ["(go)", "refused: model", "(other)", "refused: model"])

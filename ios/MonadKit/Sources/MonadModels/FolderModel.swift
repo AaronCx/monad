@@ -48,7 +48,7 @@ public final class FolderModel {
 
     // MARK: What stands there
 
-    private var isMac: Bool { machine.info?.platform == "darwin" }
+    private var isMac: Bool { machine.info?.isMac == true }
     private func shown(_ name: String) -> String { Exact.name(name, onMac: isMac) }
 
     public var title: String { step.folder.path.last.map(shown) ?? area ?? FolderWords.folder }

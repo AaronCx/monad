@@ -53,6 +53,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var supportsSessionOptions: Bool { capabilities.contains("options-v1") }
     /// It can name areas, whose folders a phone looks into and starts sessions in.
     public var supportsFolders: Bool { capabilities.contains("folders-v1") }
+    /// Whether an accent apart from its letter is the same name there (`Exact.name`).
+    public var isMac: Bool { platform == "darwin" }
 
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
