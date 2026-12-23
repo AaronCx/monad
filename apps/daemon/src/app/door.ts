@@ -155,7 +155,7 @@ export class AppDoor {
         this.devices.audit("permissions_changed", { deviceId, detail: { sessionId: change.sessionId, from, to, by, reason } });
       }
     });
-    this.feed = new MachineFeed(options.manager, this.sessions, this.questions, { intervalMs: options.machineFeedIntervalMs });
+    this.feed = new MachineFeed(options.manager, this.sessions, this.questions, this.projects, { intervalMs: options.machineFeedIntervalMs });
     this.pairings = new PairingBook({
       devices: this.devices,
       nonces: this.nonces,

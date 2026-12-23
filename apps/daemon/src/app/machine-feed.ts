@@ -1,5 +1,6 @@
-import { type QuestionChange, type SessionManager, settledBy } from "@aaroncx/engine";
+import { type Projects, type QuestionChange, type SessionManager, settledBy } from "@aaroncx/engine";
 import {
+  MACHINE_STREAM_FOLDERS_CHANGED,
   MACHINE_STREAM_PER_SECOND,
   MACHINE_STREAM_QUESTION,
   MACHINE_STREAM_QUESTION_SETTLED,
@@ -32,7 +33,8 @@ interface Pending {
  * The machine streams' one source (decision record 0014, milestone 3a): it observes every session while a
  * stream is open, and tells each stream when a session's summary changed (state, title, last line, context,
  * questions, marks), at most MACHINE_STREAM_PER_SECOND times a second per session and always with its last
- * state, or that a session left the list (archived). Each summary is computed once for all streams.
+ * state, or that a session left the list (archived). Each summary is computed once for all streams. That the lists of
+ * the folders changed goes to every stream at once.
  */
 export class MachineFeed implements MachineSource {
   private readonly listeners = new Set<(news: MachineNews) => void>();
@@ -44,6 +46,7 @@ export class MachineFeed implements MachineSource {
     private readonly manager: SessionManager,
     private readonly sessions: AppSessions,
     private readonly asked: Pick<AppQuestions, "open" | "forDevice">,
+    private readonly projects: Pick<Projects, "observe">,
     options: { intervalMs?: number } = {},
   ) {
     this.intervalMs = options.intervalMs ?? 1000 / MACHINE_STREAM_PER_SECOND;
@@ -65,10 +68,10 @@ export class MachineFeed implements MachineSource {
     return this.asked.forDevice(key, deviceId);
   }
 
-  /** What the machine stream says of a session's queue: whether it waits for a person, and the ids that wait. */
+  /** What the machine stream says of a session's queue: whether it is held, what it waits for then, and the ids that wait. */
   private queueNews(id: SessionId): QueueNews {
-    const { held, prompts } = this.manager.queue(id);
-    return { sessionId: id, held, prompts: prompts.map((entry) => ({ id: entry.promptId, queuedAt: entry.queuedAt })) };
+    const { prompts, ...hold } = this.manager.queue(id);
+    return { sessionId: id, ...hold, prompts: prompts.map((entry) => ({ id: entry.promptId, queuedAt: entry.queuedAt })) };
   }
 
   subscribe(listener: (news: MachineNews) => void): () => void {
@@ -88,6 +91,7 @@ export class MachineFeed implements MachineSource {
           change.kind === "queue" ? this.queueChanged(change.sessionId) : this.changed(change.sessionId),
         ),
         this.manager.observeQuestions((change) => this.questionChanged(change)),
+        this.projects.observe(() => this.toEveryone({ name: MACHINE_STREAM_FOLDERS_CHANGED, data: {} })),
       ];
       this.stopObserving = () => {
         for (const stop of stops) {

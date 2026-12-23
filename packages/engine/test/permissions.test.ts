@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { plannedCommands } from "@aaroncx/checks";
-import { type PermissionsRefusal, PermissionsRefusalSchema, publicKeyOf, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
+import { ErrorPayloadSchema, type PermissionsRefusal, PermissionsRefusalSchema, publicKeyOf, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 import { checksBinding } from "../src/checks-binding.ts";
 import { DeviceStore } from "../src/devices.ts";
@@ -709,12 +709,12 @@ describe("a message in a session in which nothing asks", () => {
     for (const promptId of ["signed", "signed too"]) {
       expect(s.manager.submit(s.id, s.message({ promptId }))).toEqual({ state: "queued" });
     }
-    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "note" }, { promptId: "signed" }, { promptId: "signed too" }] });
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "asking", prompts: [{ promptId: "note" }, { promptId: "signed" }, { promptId: "signed too" }] });
     expect(s.errors(s.id)).toEqual([WAITS]);
     // Whoever holds a phone that is not locked can take a message back. That is no word on those behind it.
     s.manager.withdraw(s.id, "note");
     await Bun.sleep(20);
-    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "signed" }, { promptId: "signed too" }] });
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "asking", prompts: [{ promptId: "signed" }, { promptId: "signed too" }] });
     expect(s.backend.turns).toHaveLength(1);
     // A message that may go there is one, and all go in their order.
     s.manager.submit(s.id, s.message({ promptId: "go on" }));
@@ -725,6 +725,22 @@ describe("a message in a session in which nothing asks", () => {
       s.backend.turns[at + 1]?.end();
     }
     expect(s.errors(s.id)).toEqual([WAITS]);
+  });
+
+  test("the log names the message, and what it waits for in the queue's own word, for each that comes to the front", async () => {
+    const s = await setup();
+    const events = () => s.store.replayKinds(s.id, ["error"]).map(({ payload }) => ErrorPayloadSchema.parse(payload));
+    for (const promptId of ["one", "two"]) {
+      s.manager.submit(s.id, s.message({ promptId, withDenial: true }));
+    }
+    const said = (promptId: string) => ({ message: WAITS, heldFor: "asking" as const, promptId });
+    expect([events(), s.manager.queue(s.id).heldFor]).toEqual([[said("one")], "asking"]);
+    s.manager.withdraw(s.id, "one");
+    expect(events()).toEqual([said("one")]);
+    s.manager.submit(s.id, s.message({ promptId: "signed" }));
+    expect([events(), s.manager.queue(s.id).heldFor]).toEqual([[said("one"), said("two")], "asking"]);
+    expect(ErrorPayloadSchema.safeParse({ message: WAITS, heldFor: "option" }).success).toBe(false);
+    expect(ErrorPayloadSchema.safeParse({ message: WAITS, promptId: 1 }).success).toBe(false);
   });
 
   test("nor does its phone's revocation; asking again sends the rest, and there a person is asked", async () => {
@@ -750,10 +766,27 @@ describe("a message in a session in which nothing asks", () => {
     s.manager.submit(s.id, s.message({ promptId: "signed" }));
     await s.manager.cancel(s.id);
     s.manager.withdraw(s.id, "note");
-    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "signed" }] });
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message", prompts: [{ promptId: "signed" }] });
     s.manager.askAgain(s.id);
-    expect(s.manager.queue(s.id).held).toBe(true);
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message" });
     expect(s.backend.turns).toEqual([]);
+  });
+
+  test("nor does it go on when another monadd has the session ask again, and then it says that it waits for a message", async () => {
+    const s = await setup({ pid: 4242 });
+    const second = open(s.at, { pid: 5151, processAlive: () => true });
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+    expect([s.manager.queue(s.id).heldFor, second.manager.queue(s.id).heldFor]).toEqual(["asking", "message"]);
+    expect(second.manager.askAgain(s.id)).toBe(true);
+    expect(s.manager.askAgain(s.id)).toBe(false);
+    await Bun.sleep(20);
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message", prompts: [{ promptId: "note" }] });
+    expect(s.backend.turns).toEqual([]);
+    s.manager.submit(s.id, s.message({ promptId: "go on", permissions: undefined }));
+    await until(() => s.backend.turns.length === 1, "what waited");
+    s.backend.turns[0]?.end();
+    await until(() => s.backend.turns.length === 2, "the message");
+    s.backend.turns[1]?.end();
   });
 
   test("the queue goes on by itself once the session asks again, whatever ended it", async () => {
@@ -818,13 +851,28 @@ describe("a message in a session in which nothing asks", () => {
     }
   });
 
-  test("a switch to fix mode or to a review sends nothing that waited", async () => {
-    for (const mode of ["fix", "review"] as const) {
+  test.each(["fix", "review"] as const)("a switch to %s sends nothing that waited, which waits for its end meanwhile, and one that fails sends it", async (mode) => {
+    for (const fails of [false, true]) {
       const s = await setup();
       s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
-      await s.manager.setMode(s.id, mode);
-      await Bun.sleep(10);
-      expect([mode, s.manager.queue(s.id).held, s.backend.turns.length]).toEqual([mode, true, 0]);
+      let meanwhile: unknown;
+      s.backend.setSessionMode = async () => {
+        meanwhile = s.manager.queue(s.id);
+        if (fails) {
+          throw new Error("the vendor refuses");
+        }
+      };
+      await s.manager.setMode(s.id, mode).catch(() => {});
+      expect(meanwhile).toMatchObject({ held: true, heldFor: "switch", prompts: [{ promptId: "note" }] });
+      if (fails) {
+        const next = () => s.backends.get(s.id)?.turns[0]; // The switch stopped the vendor that did not take the mode.
+        await until(() => next() !== undefined, "the words");
+        next()?.end();
+      } else {
+        await Bun.sleep(10);
+        expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message", prompts: [{ promptId: "note" }] });
+      }
+      expect(s.backend.turns).toEqual([]);
     }
   });
 
@@ -920,9 +968,10 @@ describe("a message in a session in which nothing asks", () => {
     s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true, permissions: undefined }));
     running.end("refusal");
     await idle(s);
+    expect(s.manager.queue(s.id).heldFor).toBe("message");
     s.manager.askAgain(s.id);
     await Bun.sleep(20);
-    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "note" }] });
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message", prompts: [{ promptId: "note", withDenial: true }] });
     expect([s.errors(s.id), s.backend.turns.length]).toEqual([[], 1]);
     s.manager.submit(s.id, s.message({ promptId: "next", permissions: "ask" }));
     for (const count of [2, 3]) {

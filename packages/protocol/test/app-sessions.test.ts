@@ -65,7 +65,7 @@ const EXTRA: Record<string, string[]> = {
   LogEvent: ["sessionId"],
   Hello: ["deviceId"],
   // Until its build that shows them (modes-v1).
-  SessionSummary: ["permissionsBy", "permissionsUntil"],
+  SessionSummary: ["permissionsBy", "permissionsUntil", "folder", "picked"],
 };
 
 /** Whether a JSON value decodes as the Swift type: every field it needs, no name it does not know. */
@@ -125,6 +125,16 @@ describe("the shapes of milestone 3a, as the phone reads them", () => {
     const page = SessionPageSchema.parse({ sessions: [summary], next: "MjAyNi0xMi0xNw" });
     expectSwiftReads("SessionPage", page);
     expectSwiftReads("SessionPage", SessionPageSchema.parse({ sessions: [], next: null }));
+    // details-v1: where the folder is in an area, and that nobody registered it. Never a path, and `picked` is there or not.
+    const folder = { areaId: "a1b2c3d4-0000-4000-8000-000000000001", path: ["github", "monad"] };
+    for (const more of [{ folder }, { folder, picked: true }, { picked: true }]) {
+      const placed = { ...project, ...more };
+      expect(SessionSummarySchema.parse(placed)).toEqual(placed as never);
+      expectSwiftReads("SessionSummary", placed);
+    }
+    for (const wrong of [{ folder: "/home/someone/github" }, { folder: { ...folder, cwd: "/" } }, { folder: null }, { picked: false }]) {
+      expect({ wrong, ok: SessionSummarySchema.safeParse({ ...project, ...wrong }).success }).toEqual({ wrong, ok: false });
+    }
     // A field too many is caught here, before a phone ignores it.
     expect(SessionSummarySchema.safeParse({ ...summary, cwd: "/home/someone" }).success).toBe(false);
   });

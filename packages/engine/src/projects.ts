@@ -218,15 +218,34 @@ const byName = new Intl.Collator("en").compare;
 
 /** What the phone's list and its writing need of the folders. */
 export class Projects {
+  private readonly observers = new Set<() => void>();
+
   constructor(
     private readonly store: SessionStore,
     private readonly host: FolderHost = {},
   ) {}
 
+  /**
+   * Hears each time that a folder or an area is added, named anew or taken off its list here. `monad project` has monadd do
+   * that. What another process writes into the database itself is not heard. Gives how to stop.
+   */
+  observe(observer: () => void): () => void {
+    this.observers.add(observer);
+    return () => this.observers.delete(observer);
+  }
+
+  private changed(): void {
+    for (const observer of this.observers) {
+      observer();
+    }
+  }
+
   /** Registers a folder by its real path; a name of the person's, or the folder's own. Throws ProjectFolderError. */
   add(given: string, name?: string): ProjectRow {
     const real = this.realFolder(given, folderRefusal);
-    return this.store.writing.addProject(real, name ?? hostOf(this.host).path.basename(real));
+    const project = this.store.writing.addProject(real, name ?? hostOf(this.host).path.basename(real));
+    this.changed();
+    return project;
   }
 
   /**
@@ -242,7 +261,9 @@ export class Projects {
     if (!isRead) {
       throw new ProjectFolderError(`${real} cannot be registered: ${UNREADABLE}`);
     }
-    return this.store.writing.addProject(real, name ?? hostOf(this.host).path.basename(real), "areas");
+    const area = this.store.writing.addProject(real, name ?? hostOf(this.host).path.basename(real), "areas");
+    this.changed();
+    return area;
   }
 
   /** The real path of a folder that the person named. Throws ProjectFolderError when it may not be what was asked for. */
@@ -292,7 +313,11 @@ export class Projects {
    * that it started in a picked folder which is still registered or in an area.
    */
   remove(id: string): ProjectRow | undefined {
-    return this.store.writing.removeProject(id) ?? this.store.writing.removeProject(id, "areas");
+    const removed = this.store.writing.removeProject(id) ?? this.store.writing.removeProject(id, "areas");
+    if (removed) {
+      this.changed();
+    }
+    return removed;
   }
 
   /** What is usable at this moment. */
@@ -403,7 +428,7 @@ export class Projects {
    * Whether a phone may write to a session now, and which folder it belongs to (decision record 0014): the one function
    * every write and every summary asks.
    */
-  writable(record: SessionRecord, look: FolderLook = this.look()): { writable: boolean; project?: Pick<ProjectRow, "id" | "name"> } {
+  writable(record: SessionRecord, look: FolderLook = this.look()): { writable: boolean; project?: Pick<ProjectRow, "id" | "name" | "path"> } {
     if (record.pr !== undefined || record.mode === "review" || record.status === "closed") {
       return { writable: false };
     }
@@ -436,7 +461,7 @@ export class Projects {
       if (project) {
         return { writable: true, project };
       }
-      const picked = { id: origin.projectId, name: hostOf(this.host).path.basename(real) };
+      const picked = { id: origin.projectId, name: hostOf(this.host).path.basename(real), path: real };
       return this.place(real, look) ? { writable: true, project: picked } : { writable: false };
     }
     const project = look.projects.find((candidate) => candidate.path === real);

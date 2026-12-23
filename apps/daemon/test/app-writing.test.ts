@@ -357,6 +357,54 @@ describe("starting a session", () => {
   });
 });
 
+describe("the id of a start that is used for another one", () => {
+  const MESSAGE = "This message id was already used for something else.";
+  const refused = ({ status, json }: PhoneResponse) => ({ status, json });
+
+  test("is refused with the session that has it, to the phone that used it and to no other", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const body = (text: string, more: object = {}) => newSession({ id: "once", text }, { projectId: project.id, ...more });
+    const id = (await start(phone, body("Fix it"))).json.id as string;
+    const used = { status: 409, json: { error: { code: "prompt_id_reused", message: MESSAGE, sessionId: id } } };
+    expect(refused(await start(phone, body("Something else")))).toEqual(used);
+    expect(refused(await signed(phone, "POST", "/app/v1/sessions?permissions=skip", body("Fix it")))).toEqual(used);
+    expect((await phone.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ id });
+
+    // For another phone the id is a new one: it gets a session of its own, and never hears of this.
+    const other = await pairedPhone(s, "Other");
+    const theirs = (await start(other, body("Something else"))).json.id as string;
+    expect(theirs).not.toBe(id);
+    expect((await start(other, body("Fix it"))).json.error.sessionId).toBe(theirs);
+    expect((await start(phone, body("Something else"))).json.error.sessionId).toBe(id);
+
+    // A message's id is used in the session that the phone named itself, so there is nothing to say.
+    await waitFor(() => s.backends.get(id)?.turns.length === 1, "the first turn");
+    expect(refused(await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: "once", text: "again" } }))).toEqual({
+      status: 409,
+      json: { error: { code: "prompt_id_reused", message: MESSAGE } },
+    });
+  });
+
+  test("names the closed session of a start that failed, and none that the phone cannot read", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const body = (text: string, model?: string) => newSession({ id: "once", text }, { projectId: project.id, ...(model ? { model } : {}) });
+    expect((await start(phone, body("Fix it", "refused-by-vendor"))).json.error).toEqual({ code: "model_unavailable", message: expect.any(String) });
+    const { error } = (await start(phone, body("Fix it"))).json;
+    expect(error).toEqual({ code: "prompt_id_reused", message: MESSAGE, sessionId: s.manager.list()[0]?.id });
+    const session = `/app/v1/sessions/${error.sessionId}`;
+    expect((await phone.send("GET", session)).json).toMatchObject({ state: "closed" });
+
+    const read = spyOn(s.store, "listing").mockImplementation(() => undefined);
+    cleanups.push(() => read.mockRestore());
+    expect((await phone.send("GET", session)).status).toBe(404);
+    expect((await start(phone, body("Fix it"))).json).toEqual({ error: { code: "prompt_id_reused", message: MESSAGE } });
+  });
+});
+
 /** The same phone, at the port of a door opened anew on the same state. */
 async function pairedPhoneAgain(s: Setup, phone: TestPhone): Promise<TestPhone> {
   await s.door.start();
@@ -577,7 +625,7 @@ describe("a waiting message, judged again as it starts", () => {
     await phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} });
     await waitFor(() => s.store.get(id)?.status === "idle", "idle");
     const gone = await phone.send("DELETE", `/app/v1/sessions/${id}/queue/q1`);
-    expect([gone.status, gone.json]).toEqual([200, { sessionId: id, held: true, prompts: [expect.objectContaining({ id: "q2" })] }]);
+    expect([gone.status, gone.json]).toEqual([200, { sessionId: id, held: true, heldFor: "message", prompts: [expect.objectContaining({ id: "q2" })] }]);
     const plain = QueueSchema.parse(gone.json);
     const detail = await phone.send("GET", `/app/v1/sessions/${id}/queue?signatures=true`);
     expect(detail.json).toEqual({ ...plain, prompts: plain.prompts.map((message) => ({ ...message, signatureRecorded: true, permissions: "ask" })) });
@@ -676,6 +724,7 @@ describe("a waiting message, judged again as it starts", () => {
     expect(plain).toEqual({
       sessionId: id,
       held: true,
+      heldFor: "message",
       prompts: [first, next].map((message) => ({ ...message, queuedAt: expect.any(String), deviceId })),
     });
     const detail = await phone.send("GET", `${queue}?signatures=true`);
@@ -691,11 +740,38 @@ describe("a waiting message, judged again as it starts", () => {
     }, "the held queue with both messages");
     stream.close();
     const news = plain.prompts.map(({ id, queuedAt }) => ({ id, queuedAt }));
-    expect(frames()[0]).toEqual({ sessionId: id, held: true, prompts: news.slice(0, 1) });
-    expect(frames().at(-1)).toEqual({ sessionId: id, held: true, prompts: news });
+    expect(frames()[0]).toEqual({ sessionId: id, held: true, heldFor: "message", prompts: news.slice(0, 1) });
+    expect(frames().at(-1)).toEqual({ sessionId: id, held: true, heldFor: "message", prompts: news });
     expect((await phone.send("GET", queue)).json).toEqual(plain);
     expect(s.manager.queue(id)).toEqual(before);
     expect(backend.turns).toHaveLength(1);
+  });
+
+  test("a held queue says what it waits for, in each answer and on the stream, and a change of that alone is news", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, target, go, agent } = await asleep(s, phone, {});
+    s.store.setOptions(id, "claude-acp", { backend: "claude-acp", model: "refused-by-vendor" });
+    expect((await phone.send("POST", target, { body: { id: "one", text: "one" } })).json.state).toBe("started");
+    go();
+    await waitFor(() => s.manager.queue(id).held, "the refusal of its model");
+    const queue = `/app/v1/sessions/${id}/queue`;
+    const heldFor = async (query = "") => (await phone.send("GET", `${queue}${query}`)).json.heldFor;
+    const stream = await phone.openEvents("/app/v1/stream");
+    const news = () => stream.events.filter(({ name }) => name === "queue").map(({ data }) => QueueNewsSchema.parse(JSON.parse(data)));
+    await waitFor(() => news().length === 1, "the initial queue");
+    expect([await heldFor(), await heldFor("?signatures=true"), news()[0]]).toEqual(["choice", "choice", expect.objectContaining({ held: true, heldFor: "choice" })]);
+
+    // The same messages wait there after Stop, and for a person now.
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} })).status).toBe(200);
+    await waitFor(() => news().length > 1, "the news of the stop");
+    expect(news().at(-1)).toEqual({ ...(news()[0] as object), heldFor: "message" } as never);
+    s.manager.setOptions(id, { backend: "claude-acp" });
+    expect([await heldFor(), await heldFor("?signatures=true"), agent().turns.length]).toEqual(["message", "message", 1]);
+    expect((await phone.send("DELETE", `${queue}/one`)).json).toEqual({ sessionId: id, held: false, prompts: [] });
+    await waitFor(() => news().at(-1)?.held === false, "the news of the empty queue");
+    expect(news().at(-1)).toEqual({ sessionId: id, held: false, prompts: [] });
+    stream.close();
   });
 
   test("only an explicit queue GET can request signature records", async () => {

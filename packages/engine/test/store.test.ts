@@ -260,6 +260,32 @@ test.each(["ordinary", "mixed"])("opening an %s database that has its tables wai
   }
 }, 20_000);
 
+test.each([["sessions", "permissions"], ["prompt_queue", "with_denial"]])("a database of before whose %s cannot get the column %s now is not opened, and is whole at the next start", (table, column) => {
+  const dbPath = tempDbPath();
+  openStore(dbPath).close();
+  const writer = new Database(dbPath);
+  writer.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+  const { exec } = Database.prototype;
+  let failed: Database | undefined;
+  const spy = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string) {
+    failed = this;
+    return exec.call(this, sql.replace("busy_timeout = 5000", "busy_timeout = 20"));
+  });
+  try {
+    writer.exec("BEGIN IMMEDIATE");
+    expect(() => openStore(dbPath)).toThrow("database is locked");
+  } finally {
+    spy.mockRestore();
+    writer.close();
+  }
+  expect(() => failed?.exec("SELECT 1")).toThrow("closed"); // On Windows its folder could not be removed otherwise.
+  const store = openStore(dbPath);
+  const { id } = store.create(makeRecord());
+  store.writing.enqueue(id, { promptId: "p1", text: "p1", withDenial: true });
+  store.setPermissions(id, undefined, { permissions: "skip", deviceId: "d", pid: process.pid });
+  expect([store.writing.queue(id), store.get(id)]).toMatchObject([[{ promptId: "p1", withDenial: true }], { permissions: "skip" }]);
+});
+
 test("a new database is made after the process that writes to it, and gets every table", async () => {
   const dbPath = tempDbPath();
   // Two monads that open the same new file: the second one finds no tables while the first one makes them.

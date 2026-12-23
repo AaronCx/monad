@@ -673,7 +673,7 @@ describe("a waiting message, judged again as it starts", () => {
     gone();
     await acted;
     await until(() => !manager.inTurn(id), "the end of the turn");
-    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq }]);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq, becomes: "dropped" }]);
     expect([manager.queue(id), backends[1]?.turns]).toEqual([{ held: false, prompts: [] }, []]);
   });
 
@@ -751,7 +751,7 @@ describe("a waiting message, judged again as it starts", () => {
     leave();
     await until(() => backends[2]?.turns.length === 1 || manager.queue(id).held, "the other device's message");
     expect(backends[2]?.turns.map(({ params }) => params.prompt)).toEqual([[{ type: "text", text: "say p2" }]]);
-    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq }]);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq, becomes: "dropped" }]);
     expect(queued).toEqual([["p2"], []]);
   });
 
@@ -1340,7 +1340,7 @@ describe("a close under way", () => {
     await manager.close(id);
     expect(backends[0]?.turns.length).toBe(sent ? 2 : 1);
     const { seq } = store.lastEventOfKind(id, "prompt") ?? {};
-    expect(store.lastEventOfKind(id, "turn_ended")?.payload).toEqual({ stopReason: "cancelled", ...(sent ? {} : { notSent: seq }) });
+    expect(store.lastEventOfKind(id, "turn_ended")?.payload).toEqual({ stopReason: "cancelled", ...(sent ? {} : { notSent: seq, becomes: "dropped" }) });
   });
 
   test("refuses a message that arrives while the vendor exits, and the session stays closed", async () => {
@@ -1990,6 +1990,7 @@ describe("the idle end", () => {
     expect(store.lastEventOfKind(record.id, "turn_ended")?.payload).toEqual({
       stopReason: "cancelled",
       notSent: store.lastEventOfKind(record.id, "prompt")?.seq,
+      becomes: "dropped",
     });
     await Bun.sleep(60);
     expect(backends.flatMap((backend) => backend.turns)).toEqual([]);
@@ -2062,6 +2063,35 @@ describe("the model and effort", () => {
     const again = open(dbPath);
     expect(again.store.get(record.id)).toMatchObject({ model: "opus", effort: "high" });
   });
+});
+
+test("a waiting message keeps that it came with a denial, also as it goes back and for the next monadd; one queued before counts as any other", async () => {
+  const dbPath = join(newDir(), "monad.db");
+  const { store } = open(dbPath);
+  const now = new Date().toISOString();
+  const id = Bun.randomUUIDv7();
+  store.create({ id, cwd: "/tmp/repo", backend: "claude-acp", mode: "interactive", status: "idle", trust: "trusted", createdAt: now, updatedAt: now });
+  store.writing.enqueue(id, { promptId: "before", text: "before", signed: true });
+  store.close();
+  const db = new Database(dbPath);
+  db.exec("ALTER TABLE prompt_queue DROP COLUMN with_denial"); // As a monad of before made it, and wrote into it.
+  db.close();
+
+  const next = open(dbPath);
+  next.store.writing.enqueue(id, { promptId: "words", text: "words", signed: true, withDenial: true });
+  next.store.writing.enqueue(id, { promptId: "message", text: "message", withDenial: false });
+  next.store.writing.requeue(id, { promptId: "back", text: "back", signed: true, withDenial: true });
+  const waiting = (store: SessionStore) => store.writing.queue(id).map(({ promptId, withDenial }) => ({ promptId, withDenial }));
+  const words = true as const;
+  const all = [
+    { promptId: "back", withDenial: words },
+    { promptId: "before", withDenial: undefined },
+    { promptId: "words", withDenial: words },
+    { promptId: "message", withDenial: undefined },
+  ];
+  expect(waiting(next.store)).toEqual(all);
+  next.store.close();
+  expect(waiting(open(dbPath).store)).toEqual(all);
 });
 
 /** Takes the database back to how 1602c05 (milestone 3a) left it: no writing tables, no columns of their own. */

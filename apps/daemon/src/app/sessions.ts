@@ -1,5 +1,6 @@
 import {
   type DeviceStore,
+  isPicked,
   oneLine,
   type Projects,
   readEventPage,
@@ -76,6 +77,7 @@ export class AppSessions {
     // a list looks at the folders once for all its summaries.
     const record = this.store.get(listing.id);
     const { writable, project } = record ? this.projects.writable(record, look) : { writable: false, project: undefined };
+    const folder = project && this.projects.place(project.path, look);
     const openQuestions = this.manager.openQuestions(listing.id);
     const { summary } = listing;
     let state: SessionState;
@@ -93,6 +95,8 @@ export class AppSessions {
       id: listing.id,
       title: listing.title ?? null,
       project: project ? { id: project.id, name: project.name } : null,
+      ...(folder === undefined ? {} : { folder }),
+      ...(isPicked(this.store.writing.origin(listing.id)?.kind) ? { picked: true } : {}),
       backend: listing.backend,
       model: record?.model ?? (backend?.kind === "native" ? backend.model : null),
       effort: record?.effort ?? null,
@@ -205,14 +209,21 @@ export class AppSessions {
    * PATCH /app/v1/sessions/:id: the title (null for the derived one), pinned, archived; none of them is activity.
    * Undefined for a session that does not exist, "invalid" for a title that shows nothing as one line. A refused
    * request changes nothing.
+   *
+   * No session in which nothing asks goes out of sight (decision record 0018): one that is archived asks again first
+   * (`askAgain`, as the phone's own request for it), and where that fails nothing is changed. Only such a one, because it
+   * takes back the open numbers of every phone.
    */
-  update(id: SessionId, change: AppUpdateSessionRequest): SessionSummary | "invalid" | undefined {
+  update(id: SessionId, change: AppUpdateSessionRequest, askAgain: () => void): SessionSummary | "invalid" | undefined {
     if (this.store.listing(id) === undefined) {
       return undefined;
     }
     const title = typeof change.title === "string" ? oneLine(wellFormedText(change.title)) : change.title;
     if (title === "") {
       return "invalid";
+    }
+    if (change.archived === true && this.manager.permissionsOf(id).permissions !== "ask") {
+      askAgain();
     }
     if (title !== undefined) {
       this.manager.setTitle(id, title);

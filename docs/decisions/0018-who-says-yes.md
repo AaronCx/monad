@@ -139,9 +139,13 @@ A waiting message keeps the mode that it was signed for, in the queue and over a
 
 **One that may not go holds up the others,** because messages go in the order in which they were sent. The log says it once for each:
 `A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once
-this session asks again. Or take it back and send it again. What was sent after it waits behind it.` Neither way out needs a
-signature, and so a queue that is held goes on by neither with nothing asked. When that message is taken back, or its phone is revoked,
-those behind it wait on, for the next message that may go there: whoever holds a phone that is not locked can take a message back. While an
+this session asks again. Or take it back and send it again. What was sent after it waits behind it.` For an app that event, and the one
+of a first message that somebody stopped, have two fields since `details-v1`: `"promptId"`, the message's id, and `"heldFor"`, what it
+waits for, in the queue's own word (record 0014): `"asking"` in this one, `"message"` in the other. No other event has `"heldFor"`.
+
+Neither way out needs a signature, and so a queue that is held goes on by neither with nothing asked. When that message is taken back,
+or its phone is revoked, those behind it wait on, for the next message that may go there: whoever holds a phone that is not locked can
+take a message back. While an
 answer runs nothing is held yet: a message that is taken back then is gone, and the next one goes as that answer ends, by its own
 signature. As the session asks again, the queue goes on by itself, and a person is asked about all that these messages do. Three ends are different: a close sends nothing, a switch to
 fix mode or to a review neither, and after a new start of monadd every queue waits for a person (record 0014), so that their next
@@ -192,7 +196,10 @@ what is signed, and is what both sides test against.
 - **What a phone can choose.** Each backend in the machine's answer and the options of each session have `permissions`:
   the three words, whether this phone can choose each, and `reason` and `message` where not. An app reads that before it
   shows a choice, and need not know the rules.
-- **The queue** with `?signatures=true` says of each message which word it was signed for.
+- **The queue** with `?signatures=true` says of each message which word it was signed for. A held one says in `heldFor` what it waits
+  for (`details-v1`, record 0014): `asking` where asking again sends it, and `message` where it does not, as after Stop. And the
+  words of a denial have `"withDenial": true` in every answer with a queue, since a phone could not else say why these were not signed
+  for this. It is kept with the message (`prompt_queue.with_denial`), over a restart too, and changes nothing of what becomes of it.
 - **The audit** has `permissions` in `session_started`, and `permissions_refused` with the session, the word that was wanted and why:
   for each refusal of the table but `turn_running` and `prompt_id_reused`, also for a signature that did not hold, and at most
   ten a minute for one phone, because the request key alone can send them.
@@ -203,7 +210,7 @@ By itself, or because somebody wants it. From then on the session asks, from the
 
 | `reason` | When | The sentence in the log |
 |---|---|---|
-| `person` | somebody at the computer or on any paired phone wants it to ask | From now on this session asks. What it has already started goes on. |
+| `person` | somebody at the computer or on any paired phone wants it to ask, or archives it on a phone | From now on this session asks. What it has already started goes on. |
 | `hour` | an hour in which no message went out, counted from the choice or from the end of the last answer. A message that was kept back, or waits, does not count. An answer that runs is never cut | No message went out for an hour. This session asks again. |
 | `restart` | its monadd is gone, ended well or not | monad was restarted. This session asks again. |
 | `computer` | the phone lost the right or its pairing, or the folder left its list, at once | The computer does not allow it any more. This session asks again. What it has already started goes on. |
@@ -219,6 +226,12 @@ sessions, and commands that it has started can go on after it asks again.`
   (`app_numbers` counts how often it was done, and a number from before the last time is void). A question that was open gets a new
   number as a phone reads it again. It is never counted and needs no right to write in the session: nothing may be in its way. So any
   paired phone can take the open numbers of the others whenever it wants, and they sign once more.
+- **Archiving ends it too.** No phone hears what an archived session does, so one in which nothing asks would go on out of sight. So
+  `PATCH /app/v1/sessions/:id` with `"archived": true` has such a session ask again first, exactly as the request above does: the
+  open numbers are void, the event is there with `person` and that phone, and what waited for that goes out, and a person is asked.
+  Where that fails nothing is archived, but a session that this monadd serves asks all the same (the next point). A session that
+  asks already is only archived, and no number of anybody's is touched. An app needs to know nothing of it. Bringing a session
+  back changes nothing of who says yes. The computer has no way to archive one.
 - **It holds before it is written down.** monadd notes the wish in memory first, and from then on says yes to nothing in that session.
   Where the database is locked by another process, monadd waits for it, for up to 5 seconds a try, and answers nothing
   meanwhile. Then the request fails with 500 `internal`, the row still has the old word, and the next look at the session writes it.
@@ -275,6 +288,9 @@ The audit has `skip_allowed` and `skip_forbidden` for each phone, and `permissio
 ## What this does not cover
 
 - What a session did while nothing asked. There is no list of it but the log, and nothing takes it back.
+- A session that is archived already. A phone can still choose there that nothing asks, with its signature, and the list of archived
+  sessions says so (`permissions`); no news do. A signed choice that was stuck on its way as a session that asked was archived counts
+  as well, within the minute that its number holds. Nothing runs there without another signed message.
 - Other sessions that read what it wrote. A later session in that folder follows a `CLAUDE.md` that this one changed.
 - A command that ends in the middle of the next answer and makes Claude go on by itself: what it does then counts as that answer.
 - What needs no signature elsewhere needs none here: every paired phone can stop an answer, close the session, choose its
@@ -289,9 +305,9 @@ The audit has `skip_allowed` and `skip_forbidden` for each phone, and `permissio
 
 `packages/engine/test/permissions.test.ts` (which sessions, which phones, when monad says yes, every message, every end, two
 monadds with real locks and one that is killed; what waits, what it says and what lets it go; a database that is locked),
-`apps/daemon/test/app-permissions.test.ts` (the door: the computer's requests; the phone's, with every refusal, repeats, a
-start that somebody has ask or stops meanwhile, the one-time numbers, those of another monadd, the queue, the audit; a phone that
-does not know of it; the words of a denial; an hour that passed in sleep; a database that is locked; and every request of
+`apps/daemon/test/app-permissions.test.ts` (the door: the computer's requests; the phone's, with every refusal, repeats, a start that
+somebody has ask or stops meanwhile, the one-time numbers, those of another monadd, the queue, the audit; a phone that does not know of
+it; the words of a denial; a session that is archived; an hour that passed in sleep; a database that is locked; and every request of
 `modes-examples.json` against its answer),
 `app-permissions-monadd.test.ts` (a real monadd: a program that pairs itself, one that writes into the database, a kill and a new
 start; and a phone that begins a session in monad's own loop, whose files are real ones, another phone that has it ask in the

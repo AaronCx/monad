@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { type Permissions, PermissionsSchema, type SessionId } from "@aaroncx/protocol";
+import { addColumn } from "./columns.ts";
 
 /**
  * What the phone's writing keeps in monad's database (decision record 0014, milestone 3b), on the session store's
@@ -21,7 +22,8 @@ import { type Permissions, PermissionsSchema, type SessionId } from "@aaroncx/pr
  *
  * And four columns of `sessions`: `model`, `effort`, `queue_held` and `runner_pid`. A monad that predates them reads
  * past them. A waiting message keeps whether its device signed it (`prompt_queue.signed`), and who was to say yes in
- * the session by that signature (`prompt_queue.permissions`, decision record 0018).
+ * the session by that signature (`prompt_queue.permissions`, decision record 0018), and that it is the words of a denial
+ * (`prompt_queue.with_denial`), which only a phone that shows the queue reads.
  */
 
 export interface ProjectRow {
@@ -74,10 +76,12 @@ export interface QueueEntry {
   signed: boolean;
   /** Who says yes in the session that its signature was for. Absent is ask, and so is a word that this monad does not know. */
   permissions?: Permissions;
+  /** It is what a person wrote as they denied a question (SubmittedPrompt.withDenial). Absent otherwise. */
+  withDenial?: true;
 }
 
 /** A message as it goes into the queue. */
-type Waiting = Pick<QueueEntry, "promptId" | "text" | "deviceId" | "permissions"> & { signed?: boolean };
+type Waiting = Pick<QueueEntry, "promptId" | "text" | "deviceId" | "permissions"> & { signed?: boolean; withDenial?: boolean };
 
 export interface StartRow {
   deviceId: string;
@@ -119,13 +123,14 @@ export function promptIdOf(payload: unknown): { promptId: string; deviceId?: str
   return { promptId, ...(typeof deviceId === "string" ? { deviceId } : {}) };
 }
 
-function columnsOf({ promptId, text, deviceId, signed, permissions }: Waiting) {
+function columnsOf({ promptId, text, deviceId, signed, permissions, withDenial }: Waiting) {
   return {
     promptId,
     text,
     deviceId: deviceId ?? null,
     signed: signed === true ? 1 : 0,
     permissions: permissions === undefined || permissions === "ask" ? null : permissions,
+    withDenial: withDenial === true ? 1 : 0,
   };
 }
 
@@ -171,7 +176,8 @@ export class WritingTables {
         device_id TEXT,
         queued_at TEXT NOT NULL,
         signed INTEGER NOT NULL DEFAULT 0,
-        permissions TEXT
+        permissions TEXT,
+        with_denial INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_prompt_queue_session ON prompt_queue(session_id, position);
       CREATE TABLE IF NOT EXISTS app_starts (
@@ -189,13 +195,10 @@ export class WritingTables {
         seen_at TEXT NOT NULL
       );
     `);
-    // A queue made before a message kept whether it was signed, or for what: its messages count as not signed, or for ask.
-    for (const column of ["signed INTEGER NOT NULL DEFAULT 0", "permissions TEXT"]) {
-      try {
-        db.exec(`ALTER TABLE prompt_queue ADD COLUMN ${column}`);
-      } catch {
-        // Column already present.
-      }
+    // A queue made before a message kept whether it was signed, or for what, or that it came with a denial: its messages
+    // count as not signed, or for ask, or as any other.
+    for (const column of ["signed INTEGER NOT NULL DEFAULT 0", "permissions TEXT", "with_denial INTEGER NOT NULL DEFAULT 0"]) {
+      addColumn(db, "prompt_queue", column);
     }
   }
 
@@ -387,10 +390,10 @@ export class WritingTables {
   queue(sessionId: SessionId): QueueEntry[] {
     return this.db
       .query<
-        { prompt_id: string; text: string; device_id: string | null; queued_at: string; signed: number; permissions: string | null },
+        { prompt_id: string; text: string; device_id: string | null; queued_at: string; signed: number; permissions: string | null; with_denial: number },
         { sessionId: string }
       >(
-        "SELECT prompt_id, text, device_id, queued_at, signed, permissions FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
+        "SELECT prompt_id, text, device_id, queued_at, signed, permissions, with_denial FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
       )
       .all({ sessionId })
       .map((row) => ({
@@ -400,6 +403,7 @@ export class WritingTables {
         queuedAt: row.queued_at,
         signed: row.signed === 1,
         ...(row.permissions === null ? {} : { permissions: PermissionsSchema.catch("ask").parse(row.permissions) }),
+        ...(row.with_denial === 1 ? { withDenial: true as const } : {}),
       }));
   }
 
@@ -431,8 +435,8 @@ export class WritingTables {
         .run({ sessionId, promptId: entry.promptId, hash: textSha256(entry.text), deviceId: entry.deviceId ?? null, now });
       this.db
         .query(
-          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at, signed, permissions)
-           VALUES ($sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions)`,
+          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at, signed, permissions, with_denial)
+           VALUES ($sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions, $withDenial)`,
         )
         .run({ sessionId, now, ...columnsOf(entry) });
     });
@@ -445,8 +449,8 @@ export class WritingTables {
   requeue(sessionId: SessionId, entry: Waiting): void {
     this.db
       .query(
-        `INSERT INTO prompt_queue (position, session_id, prompt_id, text, device_id, queued_at, signed, permissions)
-         VALUES ((SELECT COALESCE(MIN(position), 1) - 1 FROM prompt_queue), $sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions)`,
+        `INSERT INTO prompt_queue (position, session_id, prompt_id, text, device_id, queued_at, signed, permissions, with_denial)
+         VALUES ((SELECT COALESCE(MIN(position), 1) - 1 FROM prompt_queue), $sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions, $withDenial)`,
       )
       .run({ sessionId, now: new Date().toISOString(), ...columnsOf(entry) });
     this.db

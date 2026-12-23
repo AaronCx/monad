@@ -175,7 +175,7 @@ test("a session whose id has an address that the file names no more: no choice i
   const { seq } = run.store.lastEventOfKind(run.id, "prompt") as { seq: number };
   const message =
     "monad cannot use openai-compatible as it is set up now. On the computer run: monad harness. The message was not sent. It waits: send a message, and both are sent.";
-  expect(run.log().at(-1)?.payload).toEqual({ message, notSent: seq });
+  expect(run.log().at(-1)?.payload).toEqual({ message, notSent: seq, becomes: "waits" });
   expect(run.manager.queue(run.id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }] });
   // What the sentence says holds once the file names the address again.
   writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(at)), { mode: 0o600 });

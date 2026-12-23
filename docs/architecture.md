@@ -197,8 +197,11 @@ append or of the queue's insert), the queue (`prompt_queue`), the starts
 (`app_starts`) and what a backend offers, in all and in each session (`backend_catalog`); and the columns `model`, `effort`, `queue_held` and
 `runner_pid` (the process that set the session running or waiting) of `sessions`, and `permissions` with three more: who says yes
 in a session, the phone that chose it, and the monadd in which it did (decision record 0018). A monad that predates them reads
-past them. For ordinary sessions, `session_runners` binds each active turn or wait to its store's
-private SQLite locks in `session-runners/` under the daemon's state directory, even with `--db`.
+past them. A database from before gets the columns that it lacks as the store opens (`packages/engine/src/columns.ts`). Where that
+fails, because another program has been writing into it for seconds, monadd ends and says so in `monadd.log`: without them it
+could not read a queue, for one. The next start adds them. For ordinary sessions, `session_runners` binds
+each active turn or wait to its store's private SQLite locks in `session-runners/` under the daemon's state directory, even
+with `--db`.
 Startup can distinguish a released runner from another process with the same ID (decision record 0014,
 "Writing"). The locks require a private local filesystem. A missing or replaced file says nothing, and
 neither does a copy of the database on another computer: the pid then decides.
@@ -432,8 +435,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   `event: live` between the two, as `text/event-stream`), `POST /app/v1/search` (`q`, `limit`). A page, a list and one
   event hold at most 32 MiB, which is what a phone reads. The machine stream says `hello`, then a `session` for each
   session that is not archived and whenever one changes, `session-gone`, since milestone 3b a `queue` whenever the
-  queue of a session changes, and since milestone 4 a `question` for every one that waits and as each is asked, and
-  `question-settled` with who did;
+  queue of a session changes, since milestone 4 a `question` for every one that waits and as each is asked, and
+  `question-settled` with who did, and with `details-v1` a `folders-changed` when a folder or an area is added or taken off
+  (`Projects.observe`);
 - what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths, the areas and
   the folders picked last), `POST /app/v1/folders` (capability `folders-v1`: the names on one level of an area),
   `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude
@@ -446,12 +450,12 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   harness. With `backend` alone (capability `providers-v1`) the `PUT` takes a chat of monad's own loop to a model of any
   provider that it is on or agreed to, and `POST /app/v1/sessions/<id>/provider` (`backend`, `ask`, `mark`), always signed, is a
   person's agreement to a new one, which gets the whole chat (decision record 0017). With the `queue-signatures-v1` capability, only the queue GET accepts
-  `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
-  carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
-  at the time of each write, and once more when a vendor was started for its message, in a registered folder, a copy
-  monadd made of one, a chat's folder, or the folder that a phone picked for this session
-  (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not
-  trusted, asks before every command and change, and has no copy, no fix mode, no project's instructions and no checks
+  `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events carry
+  only the session id, hold flag with what it waits for, message ids and times. A phone writes only where
+  `Projects.writable` permits it at the time of each write, and once more when a vendor was started for its message, in
+  a registered folder, a copy monadd made of one, a chat's folder, or the folder that a phone picked for this session
+  (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not trusted, asks before every
+  command and change, and has no copy, no fix mode, no project's instructions and no checks
   tool (decision record 0014, "Folders of an area"). A cancel too, and ten a minute for one device;
 - who says yes in a session (capability `modes-v1`, decision record 0018): `?permissions=skip` in the address of a start and of a
   message, and `POST /app/v1/sessions/<id>/asking?permissions=skip`, each always signed, so that the signature covers it;
@@ -459,6 +463,12 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   first (`AppDoor.askAgain`). A summary has `permissions`, `permissionsBy` and `permissionsUntil`, and in `mode` the same word; the
   machine's backends and a session's options say what this phone can choose. `modes-examples.json` in `packages/protocol/src`
   has the requests with their answers for the tests of both sides;
+- small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person
+  saw as they signed it, which refuses the start when it is not so any more (`AppWriting.changedSince`); `becomes` beside
+  every `notSent` in the log (`waits`, `goes_on` or `dropped`); `folder` and `picked` in a summary; `backend` in a session's
+  options; `sessionId` in the `prompt_id_reused` of a start; `heldFor` beside `held`, what a held queue waits for (`message`,
+  `choice`, `asking` or `switch`, from `LiveSession.heldFor`), and with `promptId` in the two events of a message that waits;
+  `withDenial` at a waiting message; and a session in which nothing asks asks again as it is archived (`AppSessions.update`);
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a

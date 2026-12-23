@@ -274,8 +274,9 @@ function device(ctx: RouteContext): DeviceRecord {
 function answer<T>(ctx: RouteContext, outcome: Outcome<T>): void {
   if (outcome.ok) {
     ctx.reply.json(200, outcome.value);
-  } else if (outcome.reason) {
-    const { status, body } = errorBody(outcome.code, outcome.reason);
+  } else if (outcome.reason !== undefined || outcome.sessionId !== undefined) {
+    const { ok: _ok, code, ...more } = outcome;
+    const { status, body } = errorBody(code, more);
     ctx.reply.json(status, body);
   } else {
     ctx.reply.refuse(outcome.code);
@@ -405,7 +406,8 @@ export const APP_ROUTES: readonly AppRoute[] = [
       if (!body) {
         return;
       }
-      const summary = ctx.services.sessions.update(param(ctx, "id"), body);
+      const id = param(ctx, "id");
+      const summary = ctx.services.sessions.update(id, body, () => ctx.services.askAgain(device(ctx), id));
       if (summary === "invalid") {
         ctx.reply.refuse("invalid_request");
       } else if (summary === undefined) {

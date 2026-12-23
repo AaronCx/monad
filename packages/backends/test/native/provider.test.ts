@@ -1242,7 +1242,7 @@ describe("over HTTP, against a local server", () => {
   test("a message that does not fit in the model's context is in no later request", async () => {
     const run = await over([answers("one")]);
     expect((await run.prompt("too much ".repeat(40_000))).stopReason).toBe("max_tokens");
-    expect(run.log().at(-1)?.payload).toMatchObject({ notSent: run.store.lastEventOfKind(run.id, "prompt")?.seq });
+    expect(run.log().at(-1)?.payload).toMatchObject({ notSent: run.store.lastEventOfKind(run.id, "prompt")?.seq, becomes: "dropped" });
     await run.prompt("less");
     expect(asked(run.bodies)).toEqual([["less"]]);
   });
@@ -1290,8 +1290,8 @@ describe("over HTTP, against a local server", () => {
       const message = expect.stringContaining("There a message needs a signature, and this one has none.");
       expect(run.log().at(-1)).toMatchObject(
         revoked
-          ? { kind: "turn_ended", payload: { stopReason: "cancelled", notSent } }
-          : { kind: "error", payload: { message, notSent } },
+          ? { kind: "turn_ended", payload: { stopReason: "cancelled", notSent, becomes: "dropped" } }
+          : { kind: "error", payload: { message, notSent, becomes: "waits" } },
       );
       expect(run.manager.queue(run.id)).toMatchObject(
         revoked ? { held: false, prompts: [] } : { held: true, prompts: [{ promptId: "p1" }] },

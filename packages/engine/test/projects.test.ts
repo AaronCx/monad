@@ -451,7 +451,7 @@ describe.skipIf(process.platform === "win32")("an area, and the folders that a p
     expect(projects.writable(old).writable).toBe(false);
     const { session, projectId } = start("github", "app");
     expect(projectId).toBe(registered.id);
-    expect(projects.writable(session)).toEqual({ writable: true, project: { id: projectId, name: "app" } });
+    expect(projects.writable(session)).toEqual({ writable: true, project: { id: projectId, name: "app", path: session.cwd } });
     expect(projects.writable(old).writable).toBe(false);
     // Whatever the computer made of it since: it is no longer what the phone picked.
     for (const more of [{ mode: "fix" }, { mode: "review" }, { trust: "trusted" }, { status: "closed" }] as const) {
@@ -473,7 +473,7 @@ describe.skipIf(process.platform === "win32")("an area, and the folders that a p
     projects.remove(id);
     expect(projects.writable(first.session).writable).toBe(false);
     expect((await projects.addArea(work)).id).toBe(id);
-    expect(projects.writable(first.session)).toEqual({ writable: true, project: { id: first.projectId, name: "notes" } });
+    expect(projects.writable(first.session)).toEqual({ writable: true, project: { id: first.projectId, name: "notes", path: first.session.cwd } });
     git(join(work, "notes"), "init", "-q");
     expect(projects.add(join(work, "notes")).id).toBe(first.projectId);
     // The folder became a link to another one of the area: it is not what was picked.

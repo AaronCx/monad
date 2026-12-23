@@ -16,6 +16,7 @@ import type {
   ErrorPayload,
   EventKind,
   EventRecord,
+  HeldFor,
   OptionRefusedPayload,
   OptionsChangedPayload,
   Permissions,
@@ -27,6 +28,7 @@ import type {
   SessionPr,
   SessionRecord,
   TrustLevel,
+  Unsent,
 } from "@aaroncx/protocol";
 import { changedSince, plannedCommands, type ProjectState, projectState, type RefusalOf } from "@aaroncx/checks";
 import {
@@ -558,8 +560,8 @@ interface LiveSession {
   wordsWithDenials?: string[];
   /**
    * What lets the held queue go on besides a person's message: another choice, after the vendor refused the session's model
-   * or effort, the end of a switch to fix mode that fails, or that a person is asked again, where nothing asks and the
-   * first message was not signed for that.
+   * or effort, the end of a switch to fix mode or to a review that fails, or that a person is asked again, where nothing
+   * asks and the first message was not signed for that.
    */
   heldFor?: "option" | "switch" | "asking";
   /** The message of which the log said last that it waits until the session asks again. */
@@ -1118,12 +1120,14 @@ export class SessionManager {
       if (mode !== "interactive") {
         this.endPermissions(id, "mode", { kind: "computer" }); // Before anything waits, and for good if the switch fails.
       }
+      this.waitsAnew(session);
       return await this.switchMode(session, running, mode);
     } catch (error) {
       // Its vendor process may have run all the time.
       const closed = error instanceof SessionWriteError && error.code === "session_closed";
       throw closed ? new SessionWriteError("session_closed", "the session was closed before the switch of its mode had ended") : error;
     } finally {
+      const waited = session.heldFor;
       session.switching = undefined;
       if (running.chose) {
         this.sendRefused(session);
@@ -1134,6 +1138,7 @@ export class SessionManager {
           this.goOn(session); // In fix mode a person decides what becomes of it.
         }
       }
+      this.waitsAnew(session, waited);
     }
   }
 
@@ -1160,6 +1165,7 @@ export class SessionManager {
     const store = (to: SessionMode) => {
       this.store.setMode(id, to);
       this.changed({ sessionId: id, kind: "mode" });
+      this.waitsAnew(session); // A choice sends nothing in fix mode.
     };
     try {
       const { mode: before } = this.mustGet(id);
@@ -1240,7 +1246,8 @@ export class SessionManager {
   /**
    * Pins or archives a session, or takes either back (the phone's marks,
    * decision record 0014). Neither is activity, and neither starts anything:
-   * an archived session is only left out of the phone's list. False for a
+   * an archived session is only left out of the phone's list. Who archives one
+   * in which nothing asks has it ask again first (AppSessions.update). False for a
    * session that does not exist.
    */
   setMarks(id: SessionId, marks: { pinned?: boolean; archived?: boolean }): boolean {
@@ -1510,7 +1517,8 @@ export class SessionManager {
       writing.enqueue(id, prompt);
       if (stopped) {
         this.holdQueue(id);
-        this.appendAndPublish(id, "error", { message: STOPPED_FIRST });
+        const payload: ErrorPayload = { message: STOPPED_FIRST, heldFor: "message", promptId: prompt.promptId };
+        this.appendAndPublish(id, "error", payload);
       } else if (decides) {
         this.releaseHold(id, false);
         session.actedAfterCancel = session.cancelled === true;
@@ -1534,10 +1542,37 @@ export class SessionManager {
     return { state: "started" };
   }
 
-  /** The messages that wait for a session's turn to end, oldest first, and whether they wait for a person. */
-  queue(id: SessionId): { held: boolean; prompts: QueueEntry[] } {
+  /**
+   * The messages that wait for a session's turn to end, oldest first, whether they wait for more than that, and then for
+   * what. That is known only here, where they were kept back: for the next monadd and another one they wait for a message,
+   * and nothing else sends them there.
+   */
+  queue(id: SessionId): { held: boolean; heldFor?: HeldFor; prompts: QueueEntry[] } {
     this.mustGet(id);
-    return { held: this.store.writing.held(id), prompts: this.store.writing.queue(id) };
+    const prompts = this.store.writing.queue(id);
+    return this.store.writing.held(id) ? { held: true, heldFor: this.waitsNowFor(this.live.get(id)), prompts } : { held: false, prompts };
+  }
+
+  /**
+   * What sends the held queue of a session, as it is now. A choice sends nothing where only a signed message does
+   * (sendRefused), nor does "ask again" where another monadd has done that already (endPermissions).
+   */
+  private waitsNowFor(session: LiveSession | undefined): HeldFor {
+    switch (session?.heldFor) {
+      case "option":
+        return this.decides(this.forMessage(session), false) ? "choice" : "message";
+      case "asking":
+        return this.store.permissionsRow(session.id) === undefined ? "message" : "asking";
+      default:
+        return session?.heldFor ?? "message";
+    }
+  }
+
+  /** A held queue that waited for more than a message can wait for something else now: whoever shows it hears of that. */
+  private waitsAnew({ id, heldFor }: LiveSession, before = heldFor): void {
+    if (before !== undefined && this.store.writing.held(id)) {
+      this.changed({ sessionId: id, kind: "queue" });
+    }
   }
 
   /** The sessions that have messages waiting. */
@@ -1689,6 +1724,7 @@ export class SessionManager {
       }
       throw error;
     }
+    this.waitsAnew(session);
     return "changed";
   }
 
@@ -1832,6 +1868,7 @@ export class SessionManager {
       } else if (session.heldFor === "asking") {
         this.goOn(session);
       }
+      this.waitsAnew(session);
     }
     return true;
   }
@@ -2085,19 +2122,22 @@ export class SessionManager {
     const record = this.forMessage(session);
     const choiceSends = refused !== undefined && this.decides(record, false);
     const goesOn = error instanceof NotSentError ? kept === undefined : choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
+    // What goes on is judged once more as it leaves the queue, in this very step, and waits there if it may not go out, or
+    // where a turn of another monadd that failed meanwhile holds the queue.
+    const isSent = goesOn && now === undefined && !this.store.writing.held(id);
     const writable = now?.why !== "notWritable" && kept?.why !== "notWritable";
     const whatSends = (refused?: SessionOptionError["option"]) => this.whatSends(record, message, writable, now?.why === "notSignedForThis", refused);
     let said = why;
     if (kept) {
       said = `${whyNotSent(kept)} ${whatSends()}${kept.switching ? " If the switch fails, monad sends it." : ""}`;
     } else if (error instanceof NotSentError) {
-      said = `${whyNotSent(error.kept.switching ? { why: "switchFailed" } : error.kept)} It is sent now.`;
+      said = `${whyNotSent(error.kept.switching ? { why: "switchFailed" } : error.kept)} ${isSent ? "It is sent now." : whatSends()}`;
     } else if (!goesOn) {
       said = `${why}. ${refused ? "" : "The message was not sent. "}${whatSends(option)}`;
     }
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: said,
-      ...notSentOf(session),
+      ...notSentOf(session, isSent ? "goes_on" : "waits"),
       ...refused,
       ...(refused && !goesOn ? { waits: choiceSends && writable ? "choice" : "message" } : {}),
     };
@@ -2336,7 +2376,8 @@ export class SessionManager {
         this.holdQueue(id);
         if (session.heldFor === "asking" && session.told !== head.promptId) {
           session.told = head.promptId;
-          this.appendAndPublish(id, "error", { message: WAITS_UNTIL_ASKED });
+          const payload: ErrorPayload = { message: WAITS_UNTIL_ASKED, heldFor: "asking", promptId: head.promptId };
+          this.appendAndPublish(id, "error", payload);
         }
         return false;
       }
@@ -2449,8 +2490,10 @@ export class SessionManager {
     if (session && by !== null) {
       session.cancelled = true;
     }
-    if (session) {
+    if (session?.heldFor) {
+      const waited = session.heldFor;
       session.heldFor = undefined; // The queue waits for a person now, whatever it waited for.
+      this.waitsAnew(session, waited);
     }
     if (ours && this.store.writing.queueLength(id) > 0) {
       this.holdQueue(id, run);
@@ -3239,9 +3282,12 @@ export class SessionManager {
   }
 }
 
-/** For the event that ends a turn: its prompt, when that was never let out, for whatever reason (ErrorPayload). */
-function notSentOf({ sent, promptSeq }: LiveSession): { notSent?: number } {
-  return sent ? {} : { notSent: promptSeq };
+/**
+ * For the event that ends a turn: its prompt, when that was never let out, for whatever reason, and what becomes of it
+ * (ErrorPayload). Only putBack has one that is not over with its turn.
+ */
+function notSentOf({ sent, promptSeq }: LiveSession, becomes: Unsent = "dropped"): { notSent?: number; becomes?: Unsent } {
+  return sent ? {} : { notSent: promptSeq, becomes };
 }
 
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */

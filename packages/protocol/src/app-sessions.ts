@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FolderRefSchema } from "./app-writing.ts";
 import { MAX_SESSION_TITLE_LENGTH } from "./control.ts";
 import { SearchKindSchema } from "./search.ts";
 import { PermissionsSchema, SessionIdSchema } from "./session.ts";
@@ -57,6 +58,13 @@ export const SessionSummarySchema = z.strictObject({
    * is in no list of projects; null for a plain chat and anything else.
    */
   project: ProjectNameSchema.nullable(),
+  /** details-v1: where that folder is in an area now, a registered one too. Absent where it is in none, and without `project`. */
+  folder: FolderRefSchema.optional(),
+  /**
+   * details-v1: a phone picked its folder in an area, where nobody had registered it, so nobody has said that its files are
+   * the person's own. That stays with the session.
+   */
+  picked: z.literal(true).optional(),
   /** As the session names it: "claude-acp", "native:<provider>/<model>[@<base url>]". */
   backend: z.string(),
   /** The model chosen for it; for a native session its backend's; null for the backend's own default. */
