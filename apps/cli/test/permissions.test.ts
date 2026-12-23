@@ -8,7 +8,7 @@ import { DeviceStore, writeAppConfig } from "@aaroncx/engine";
 import { type AppPermissions, type DaemonInfo, type DeviceSummary, type NotAsking, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "../../daemon/test/fixtures/proof-phone.ts";
-import { bootDaemon, connectClient, initialize } from "../../daemon/test/helpers.ts";
+import { bootDaemon, connectClient, endDaemon, initialize } from "../../daemon/test/helpers.ts";
 import { daemonPairingControl } from "../src/app-control.ts";
 import { daemonPermissionsControl, type PermissionsControl, runPermissions } from "../src/permissions.ts";
 import { type Answer, FakeTerminal } from "./fixtures/fake-terminal.ts";
@@ -157,10 +157,7 @@ test("against a real monadd: the phones of now and not a later one, what the oth
   mkdirSync(home);
   writeAppConfig({ machineId: crypto.randomUUID(), address: "https://monad-test.example.ts.net:7443" }, join(home, "app.json"));
   const daemon = await bootDaemon(home, { MONAD_APP_TEST: "1", MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT}` }, ["--app-port", "0"]);
-  cleanups.push(async () => {
-    daemon.proc.kill("SIGKILL");
-    await daemon.proc.exited;
-  });
+  cleanups.push(() => endDaemon(daemon));
   const info = JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo;
   const handle = { url: `http://127.0.0.1:${daemon.port}`, token: daemon.token, info };
   const pairing = daemonPairingControl(handle);

@@ -809,7 +809,7 @@ describe("a monadd that starts", () => {
 
   test("ends it for one that was killed, by the locks alone: its process number runs again, and it had no turn", async () => {
     const at = place();
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures", "free-session.ts"), at.home, at.repo], { stdout: "pipe", stderr: "inherit" });
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures", "free-session.ts"), at.home, at.repo], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
     const { value } = await child.stdout.getReader().read();
     const id = new TextDecoder().decode(value).trim();
     const alone = open(at, { processAlive: () => true });

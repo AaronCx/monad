@@ -9,7 +9,7 @@ import { writeAppConfig } from "@aaroncx/engine";
 import { AppPermissionsSchema, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, connectClient, initialize, type TestDaemon } from "./helpers.ts";
+import { bootDaemon, connectClient, endDaemon, initialize, type TestDaemon } from "./helpers.ts";
 
 /**
  * Sessions in which nothing asks (decision record 0018), against a real monadd with the fake ACP agent: what a program of
@@ -43,12 +43,7 @@ test("a program with the daemon token pairs itself and gets nothing by it; one t
     daemon = await bootDaemon(home, env, ["--app-port", "0"]);
     return daemon;
   };
-  const kill = async () => {
-    daemon?.proc.kill("SIGKILL");
-    await daemon?.proc.exited;
-    daemon = undefined;
-  };
-  cleanups.push(kill);
+  cleanups.push(() => daemon && endDaemon(daemon));
   const first = await boot();
   const master = async (method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> => {
     const response = await fetch(`http://127.0.0.1:${daemon?.port}${path}`, {
@@ -99,7 +94,8 @@ test("a program with the daemon token pairs itself and gets nothing by it; one t
   // It ends with its monadd, and the log and the audit say so.
   write(first.proc.pid);
   client.connection.close();
-  await kill();
+  first.proc.kill("SIGKILL");
+  await first.proc.exited;
   await boot();
   expect((await list()).sessions).toEqual([]);
   const db = new Database(join(home, "monad.db"), { readonly: true });

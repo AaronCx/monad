@@ -84,6 +84,17 @@ export async function bootDaemon(
 }
 
 /** One request to the control API, and its JSON answer. */
+/**
+ * Has monadd end by itself, which waits for its vendors, on every system. The vendors of one that is killed still write
+ * into HOME as its folder is removed, and so make it again.
+ */
+export async function endDaemon({ port, token, proc }: TestDaemon): Promise<void> {
+  if (proc.exitCode === null) {
+    await fetch(`http://127.0.0.1:${port}/v1/shutdown`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => proc.kill("SIGKILL"));
+  }
+  await proc.exited;
+}
+
 export async function control<T>(daemon: DaemonAddress, path: string, method = "GET"): Promise<T> {
   const headers = { Authorization: `Bearer ${daemon.token}` };
   const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, { method, headers });
