@@ -276,12 +276,51 @@ loop but the third:
 Limits of it:
 
 - A start of an agent that does not end within its limit as monadd stops is as a crash: that message does not wait. The next
-  monadd says that its turn was interrupted.
-- monad's own loop asks again before it repeats a first request that failed. The later requests of a turn are not asked
-  about: they are the turn that runs.
+  monadd says that its turn was interrupted (it did not before the next part).
+- monad's own loop asks again before it repeats a first request that failed (each kind of failure, since the next part). The
+  later requests of a turn are not asked about: they are the turn that runs.
 - After a crash nobody knows whether the message of the turn was let out. Its prompt stays in what monad's own loop sends
   later.
 - Not run: the pinned Claude Code on a real login, Linux, Windows, the app, two real monadds.
+
+### What a reader of the sending found
+
+An independent reader then went over those nine commits. The one judgement of a message holds for the agents that speak
+ACP. Three findings, each seen red in a test first, settled in the commits from `ed9b50cb` on (record 0014, "The
+queue"):
+
+- **monad's own loop sent a message again without asking** when the failure came inside an answer with status 200, as
+  from a provider that is overloaded. The message of a phone that was revoked in that wait went out a second time, and
+  one without a signature ran a turn in fix mode. Every request of a turn's first step asks now, whatever failed before
+  it. The end of monadd in that wait lost the message, and gives it back now: what a stream brings is watched for an
+  error that comes before any answer.
+- **A start that outlasted the end of monadd lost its message without a word,** although the record promised one. The
+  end of monadd set the session idle while its turn still waited. It leaves that to the turn, so the next monadd finds
+  the session running and says that it was interrupted.
+- **A mode that the agent refused lost a message on its way,** because monad stops such an agent, which could still be
+  taking a model for the message. It goes back to the queue and out to the next agent. The stand-in for an agent in the
+  engine's tests had hidden this: it did not fail a waiting message when it was closed, as the real client does.
+
+A review of these corrections in a fresh context found one more thing: the last one took any switch that ran for the
+cause. An agent that monad stopped because it left its mode, while a switch waited for git, had its message tried again
+and again until git answered. Only the agent that the switch itself stopped counts now.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 455 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, in three parts at once | 213 of 213 files, 4,065 pass, 0 fail, 17 skipped |
+| the random rounds | 500 in the test, and 6,000 others once |
+| the code from before, with the new tests | each finding red |
+| 21 mutations, each new rule taken out by itself | all caught in the end: where one was not, a test was added, and one condition that changed nothing is gone |
+
+The limits above still hold, and two more:
+
+- An agent that dies while a switch asks it for the mode counts as one that refused it. Its message has one more try.
+- When a person cancels a message whose agent still starts, and monadd ends before that start does, the log does not say
+  how that turn ended. It was so before.
+
+Not run beside what is named there: a real monadd that is killed while it ends.
 
 ## The project's instructions in the phone's sessions
 
