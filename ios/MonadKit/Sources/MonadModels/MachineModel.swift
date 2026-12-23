@@ -78,6 +78,9 @@ public final class MachineModel: Identifiable {
     func heldIds(in session: String) -> [String]? { machineFeedOpen ? heldQueues[session]?.ids : nil }
     /// Nil also where the computer does not say it.
     func heldFor(in session: String) -> HeldFor? { machineFeedOpen ? heldQueues[session]?.heldFor : nil }
+    /// Goes up when the folders of the computer changed, and when that can have been missed. Whoever shows some of them reads them anew.
+    private(set) var folderNews = 0
+    @ObservationIgnored private var readingOpen: Task<Void, Never>?
     private(set) var mixedGeneration = UUID()
     private var ended = false
     /// Newest first.
@@ -272,6 +275,8 @@ public final class MachineModel: Identifiable {
                 if !Task.isCancelled, !ended, reach != .unpaired {
                     if queueVerification != nil { queueVerification = UUID() }
                     machineFeedOpen = true
+                    // Nobody tells what was changed while there was no line.
+                    if info?.supportsDetails == true { folderNews += 1 }
                 }
             case .event(let event):
                 guard let event = try? MachineEvent(event) else { continue }
@@ -600,9 +605,26 @@ public final class MachineModel: Identifiable {
                 lastSettlement = (identity(question), by)
             }
             questions.removeAll { $0.key == key }
+        case .foldersChanged:
+            folderNews += 1
+            readOpenSessions()
         // The proof of its stream says which machine it is.
-        case .hello, .queue, .foldersChanged, .other:
+        case .hello, .queue, .other:
             break
+        }
+    }
+
+    /// Whether a phone may write to a session goes with its folder, and no news of the session itself come for that alone. One read at a time, and
+    /// all of them once more when there were news meanwhile, however many.
+    private func readOpenSessions() {
+        guard readingOpen == nil else { return }
+        readingOpen = Task {
+            var seen: Int?
+            while seen != folderNews, !ended {
+                seen = folderNews
+                for session in conversations.filter({ $0.value.model != nil }).keys { await find(session, again: true) }
+            }
+            readingOpen = nil
         }
     }
 

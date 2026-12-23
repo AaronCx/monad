@@ -52,6 +52,8 @@ public final class NewSessionModel {
     /// Asks what the lists do not say of the chosen place.
     @ObservationIgnored var lookup: Task<Void, Never>?
     @ObservationIgnored var listOrder = AnswerOrder()
+    /// Of the folders, that are under way.
+    var reads = 0
     /// The way through the picker, for the stack of the sheet. A choice ends it.
     public var trail: [FolderPage] = []
     /// What the computer had said when the picker was opened.
@@ -235,12 +237,14 @@ public final class NewSessionModel {
     /// when it is there again.
     public func watch() async {
         async let first: Void = chooseWhenItCan()
+        async let news: Void = readFoldersAtNews()
         while !Task.isCancelled {
             let round = Task { await look() }
             self.round = round
             await withTaskCancellationHandler { await round.value } onCancel: { round.cancel() }
         }
         await first
+        await news
     }
 
     /// The first answer with something in it can also come with everything else that is read of a computer.

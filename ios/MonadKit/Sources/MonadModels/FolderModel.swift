@@ -32,7 +32,7 @@ public final class FolderModel {
     public private(set) var state = State.loading
     /// Another read of a page that is there had no answer. What was read before still stands there.
     public private(set) var problem: String?
-    /// All of the answer, in its order. It is read once for a page, so no row moves.
+    /// All of the answer, in its order. It is read again only when the folders changed or the person wants it, so no row moves by itself.
     public private(set) var rows: [Row] = []
     /// Those that the search finds, and all without one.
     public private(set) var hits: [Row] = []
@@ -43,6 +43,8 @@ public final class FolderModel {
     private let machine: MachineModel
     private var level: FolderLevel?
     @ObservationIgnored private var order = AnswerOrder()
+    /// Those that are under way.
+    private var reads = 0
 
     init(machine: MachineModel, step: FolderStep, area: String?) { (self.machine, self.step, self.area) = (machine, step, area) }
 
@@ -100,6 +102,17 @@ public final class FolderModel {
     /// Whenever the page comes on screen. What was read stays, and a read that ended with the page begins anew.
     public func load() async { if state == .loading { await read() } }
 
+    /// The same for as long as the page is on screen, and once more whenever the folders of the computer changed. One read at a time, and one
+    /// after it, however often that was said.
+    public func watch() async {
+        var seen = machine.folderNews
+        await load()
+        for await (news, isFree) in Observations({ (self.machine.folderNews, self.reads == 0) }) where isFree && news != seen {
+            seen = news
+            await read()
+        }
+    }
+
     /// The person wants it, by a pull or after a failure.
     public func again() async {
         if case .failed = state { state = .loading }
@@ -107,6 +120,8 @@ public final class FolderModel {
     }
 
     private func read() async {
+        reads += 1
+        defer { reads -= 1 }
         let question = order.ask()
         let answer = await machine.folders(in: step.folder)
         // The page went away, or it was asked once more meanwhile.
