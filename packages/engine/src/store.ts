@@ -1377,7 +1377,6 @@ export class SessionStore {
     }
   }
 
-
   /** End our wait between turns only if the session still belongs to this runner and is still waiting. */
   clearPermissionWait(id: SessionId, runnerPid: number): boolean {
     const result = this.db
