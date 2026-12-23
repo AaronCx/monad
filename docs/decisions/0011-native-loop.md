@@ -545,12 +545,21 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   at once on a small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP,
   `context_exhausted` in exec). Messages are never dropped, prompts are never cut, and the log keeps
   everything.
-- A turn ends for its size without a request only by this model's own count, or when it is too long at 0.25. A wrong
-  number would never be corrected otherwise, and the chat would be over. The count in the log, for the first request after
-  a restart or on another model, can have thinking in it: it shortens, is taken for one token a character at the most,
-  and ends nothing. When a server refuses a request as too long, a character is taken for at least the budget divided by
-  the characters of that request. The turn has failed, and the next message finds the chat shortened. A text far denser
-  than 0.25 can take two such turns.
+- A turn ends for its size without a request only after its first one and by this model's own count, or when it is too
+  long at 0.25. A wrong number would never be corrected otherwise, and the chat would be over. The count in the log, for
+  the first request after a restart or on another model, can have thinking in it, and is taken for one token a character
+  at the most. This model's own count of an earlier turn can be too high too, where the person has sent another kind of
+  text since: after 16,000 Chinese characters a log in English looked nearly twice as long as it was. Both shorten and
+  end nothing, and what they shortened is whole again at the next message once the model has counted, which costs the
+  server one prompt-cache miss.
+- So a chat that really is too long is sent at every message, and the server's refusal says so. Ollama refuses nothing: it
+  leaves out the oldest messages itself until the rest fits (`chatPrompt` in
+  [its source](https://github.com/ollama/ollama/blob/main/server/prompt.go)), and the model answers without them.
+- When a server refuses a request as too long and the turn fails with that, nobody knows how far it was over. A character
+  is then taken for at least two budgets divided by the characters of that request: the next message finds half of the
+  chat at the most, if that much can go, and it stays so. With one budget a chat in dense text was refused up to five
+  times, once for each halving. A text far denser than 0.25 can still take a second turn. After a whole call the turn
+  goes on as it always did and nothing is learned, so that a one-shot run sends the same bytes.
 - Errors: a provider's message is scrubbed and cut to 500 characters. Five failures have a sentence of monad's
   instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the
   providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make

@@ -145,10 +145,7 @@ test("a small model that thinks answers after a restart", async () => {
   expect(await prompt("five")).toBe("end_turn");
 });
 
-test.each([
-  [0.6, 1],
-  [1, 2],
-])("at %d tokens a character a chat that a restart made whole again is refused %i times, and then short enough", async (perChar, times) => {
+test.each([0.6, 1])("at %d tokens a character a chat that a restart made whole again is refused once, and then short enough", async (perChar) => {
   const local = () => counting({ window: 32_768, perChar });
   const settings = models(32_768, 8192);
   const run = await session([], { config: settings, options: { model: local().model } });
@@ -158,10 +155,7 @@ test.each([
   }
   const next = local();
   const prompt = await goOn(run, next.model, settings);
-  for (let refused = 0; refused < times; refused += 1) {
-    expect(await prompt("and now?")).toBe(TOO_LONG);
-  }
-  expect([await prompt("and now?"), await prompt("and then?")]).toEqual(["end_turn", "end_turn"]);
+  expect([await prompt("and now?"), await prompt("and now?"), await prompt("and then?")]).toEqual([TOO_LONG, "end_turn", "end_turn"]);
 });
 
 /** Each as provider.test.ts has it, with where it comes from. */
@@ -180,6 +174,22 @@ test.each(refusals)("whatever form a refusal as too long has, the next message f
   }
   const prompt = await goOn(run, counting({ window: 32_768, perChar: 0.6, refuse }).model, settings);
   expect([await prompt("and now?"), await prompt("and now?"), await prompt("and then?")]).toEqual([sentence, "end_turn", "end_turn"]);
+});
+
+test("a server that says in the middle of an answer that it is too long: the next message finds the chat shorter", async () => {
+  // LM Studio's words for it, with a call already made.
+  const error = { message: "Reached context length of 7000 tokens with model (arch: x) that does not currently support mid-generation context overflow." };
+  const read = () => call("read_file", { path: "README.md" });
+  const more = [...read(), finish("tool-calls", {})];
+  const failed = [{ type: "error", error } as const, finish("error", {})];
+  const run = await session([more, more, more, more, [...read(), ...failed], failed, [...say("ok"), finish("stop", {})]], { config: models(12_000, 1000) });
+  readme(run, 3000);
+  expect(await run.prompt("go").catch(String)).toBe(TOO_LONG);
+  const requests = run.model.doStreamCalls;
+  // The turn itself goes on after a whole call as if the server had only failed: a one-shot run sends what it always did.
+  expect(textOf(requests[5])).not.toContain("[output elided");
+  expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+  expect(textOf(requests[6])).toContain("[output elided");
 });
 
 /** The outputs are denser than what the turn began with, and what the model thinks is little. */
@@ -231,4 +241,118 @@ test("outputs that are lighter than the turn's beginning are not taken for as de
   expect(await run.prompt(`read 25\n${CHINESE.repeat(5000)}`)).toMatchObject({ stopReason: "end_turn" });
   expect(textOf(claude.model.doStreamCalls.at(-1))).not.toContain("[output elided");
   expect(claude.inputs.at(-1)).toBeWithin(120_000, 150_000);
+});
+
+test("what the log's count had shortened is whole again once the model has counted itself", async () => {
+  const claude = counting({ window: 200_000, thinks: 20_000 });
+  const run = await session([], { config: models(200_000, 64_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 3000);
+  await run.prompt("read 10");
+  const local = counting({ window: 32_768 });
+  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  const requests = local.model.doStreamCalls;
+  expect(await prompt("read 1")).toBe("end_turn");
+  expect(textOf(requests[0])).toContain("[output elided");
+  expect(requests[1]?.prompt.slice(0, -2)).toEqual(requests[0]?.prompt as never); // Not within a turn.
+  expect(await prompt("and now?")).toBe("end_turn");
+  expect(textOf(requests[2])).not.toContain("[output elided");
+  expect(local.inputs.at(-1)).toBeLessThan(0.9 * 24_576);
+  // What the model's own count shortens stays so, which keeps what the server has read.
+  readme(run, 15_000);
+  await prompt("read 6");
+  await prompt("and then?");
+  const [last, before] = [requests.at(-1)?.prompt, requests.at(-2)?.prompt];
+  expect(textOf(requests.at(-1))).toContain("[output elided");
+  expect(last?.slice(0, before?.length)).toEqual(before as never);
+});
+
+test("a server that counts nothing: what the log's count had shortened stays so", async () => {
+  const claude = counting({ window: 200_000, thinks: 2000 });
+  const run = await session([], { config: models(200_000, 64_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 3000);
+  await run.prompt("read 10");
+  const local = scriptedModel(Array(2).fill([...say("ok"), finish("stop", {})]));
+  const prompt = await goOn(run, local, models(32_768, 8192));
+  await prompt("hello");
+  await prompt("a word ".repeat(500));
+  const [first, second] = local.doStreamCalls;
+  expect(textOf(first)).toContain("[output elided");
+  expect(second?.prompt.slice(0, first?.prompt.length)).toEqual(first?.prompt as never);
+});
+
+test("the answers that the log's count had cut are whole again too", async () => {
+  const answer = "a word ".repeat(1000);
+  const claude = scriptedModel(Array(8).fill([...say(answer), finish("stop", { input: 100_000, output: 1000 })]));
+  const run = await session([], { config: models(200_000, 64_000), options: { model: claude } });
+  for (let turn = 1; turn <= 8; turn += 1) {
+    await run.prompt("tell me");
+  }
+  const local = counting({ window: 32_768 });
+  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  expect([await prompt("hello"), await prompt("and now?")]).toEqual(["end_turn", "end_turn"]);
+  const whole = local.model.doStreamCalls.map((request) => textOf(request).split(answer).length - 1);
+  expect(whole).toEqual([0, 8]);
+});
+
+test("a refusal takes half of the chat, where that much can go, so the next one is short enough", async () => {
+  // Two dense outputs and dense answers, which are cut to half their length again and again until the request fits.
+  const model = scriptedModel([
+    ...Array(2).fill([...call("read_file", { path: "README.md" }), finish("tool-calls", { input: 5000, output: 10 })]),
+    ...Array(8).fill([...say(CHINESE.repeat(800)), finish("stop", { input: 10_000, output: 1000 })]),
+  ]);
+  const run = await session([], { config: models(200_000, 32_000), options: { model } });
+  readme(run, 15_000, CHINESE);
+  for (let turn = 1; turn <= 8; turn += 1) {
+    await run.prompt("tell me");
+  }
+  const local = counting({ window: 32_768 });
+  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  const endings = [];
+  for (let turn = 1; turn <= 5; turn += 1) {
+    endings.push(await prompt("and now?"));
+  }
+  expect(endings).toEqual([TOO_LONG, ...Array(4).fill("end_turn")]);
+});
+
+test("what a refusal had shortened stays so, or the whole chat would be refused at every second message", async () => {
+  const settings = models(32_768, 8192);
+  // The other model counts a Chinese character like any other, so its count says nothing about this one's.
+  const run = await session([], { config: settings, options: { model: counting({ window: 200_000, perChinese: 0.25 }).model } });
+  readme(run, 15_000, CHINESE);
+  await run.prompt("read 3");
+  readme(run, 15_000);
+  await run.prompt("read 2");
+  const local = counting({ window: 32_768 });
+  const prompt = await goOn(run, local.model, settings);
+  const endings = [];
+  for (let turn = 1; turn <= 6; turn += 1) {
+    endings.push(await prompt("and now?"));
+  }
+  expect(endings).toEqual([TOO_LONG, ...Array(5).fill("end_turn")]);
+});
+
+test("a dense message does not end the chat for a light one behind it", async () => {
+  const local = counting({ window: 32_768 });
+  const run = await session([], { config: models(32_768, 8192), options: { model: local.model } });
+  readme(run, 3000);
+  await run.prompt("read 1");
+  expect(await run.prompt(CHINESE.repeat(1600))).toMatchObject({ stopReason: "end_turn" });
+  // Some 23,000 tokens in all, and about 40,000 if each character counted as those of the message before do.
+  expect(await run.prompt("a line of a log\n".repeat(2100))).toMatchObject({ stopReason: "end_turn" });
+  expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
+  expect(errors(run.log())).toEqual([]);
+  expect(textOf(local.model.doStreamCalls.at(-1))).not.toContain("[output elided"); // It was for that number alone.
+});
+
+test("a chat that is too long gets the server's own word at every message, and shorter ones an answer", async () => {
+  const local = counting({ window: 32_768 });
+  const run = await session([], { config: models(32_768, 8192), options: { model: local.model } });
+  await run.prompt(CHINESE.repeat(2500));
+  const long = CHINESE.repeat(2000);
+  const endings = [];
+  for (const text of [long, "and now?", "and then?"]) {
+    endings.push(await run.prompt(text).catch(String));
+  }
+  expect(endings).toEqual([TOO_LONG, TOO_LONG, TOO_LONG]);
+  expect(local.inputs).toHaveLength(4);
 });
