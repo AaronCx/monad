@@ -5,7 +5,7 @@ import Testing
 
 /// A made-up session, with everything that can make two ways of reading it differ: work that ends turns later, plans and
 /// turns that a page cuts, turns that just stop, another model in the middle of a reply, a message that goes out twice
-/// because the first time its model was refused.
+/// because the first time its model was refused or nobody sent it.
 private struct Story {
     var events: [LogEvent] = []
     /// Where a page can begin: at a prompt, or within a turn between two messages.
@@ -24,6 +24,7 @@ private struct Story {
             let message = back ?? "p\(turn)"
             back = nil
             add(.prompt, ["prompt": [["type": "text", "text": .string("ask \(message)")]], "_meta": ["monad.sh/promptId": .string(message)]])
+            let number = seq
             for step in 0..<Int.random(in: 0...9, using: &dice) {
                 if chance(3) { cuts.append(events.count) }
                 // Some vendors count their calls from the start in each turn.
@@ -63,10 +64,13 @@ private struct Story {
             }
             switch Int.random(in: 0...4, using: &dice) {
             case 0 where chance(2):
-                add(.error, ["message": "failed", "refused": "model", "promptId": .string(message)])
+                add(.error, ["message": "failed", "refused": "model", "promptId": .string(message), "notSent": .integer(number)])
                 // It goes out next, or somebody takes it back.
                 if !chance(3) { back = message }
             case 0: add(.error, ["message": "failed"])
+            case 1 where chance(2):
+                if chance(2) { add(.turnEnded, ["stopReason": "cancelled", "notSent": .integer(number)]) } else { add(.error, ["message": "failed", "notSent": .integer(number)]) }
+                if !chance(3) { back = message }
             case 1: break
             case 2: add(.turnEnded, ["stopReason": "cancelled"])
             default: add(.turnEnded, ["stopReason": "end_turn"])

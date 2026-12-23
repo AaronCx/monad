@@ -38,6 +38,10 @@ public struct LogEvent: Codable, Hashable, Sendable {
         self.payload = payload
     }
 
+    /// Of the end of a turn: the number of its message, when that never went out to the agent, whatever the reason. Whether it waits again only
+    /// the queue says.
+    public var notSent: Int64? { [.error, .turnEnded].contains(kind) ? payload["notSent"]?.integer : nil }
+
     /// An event of the stream. Nil only for one without a number, which has no place in the log.
     init?(_ event: ServerSentEvent) {
         if let read = try? JSONText.read(LogEvent.self, from: Data(event.data.utf8)) {

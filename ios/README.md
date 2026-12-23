@@ -126,6 +126,11 @@ computer started again, a message is needed there too. A message from this phone
 It can be taken back, and the phone does not send it a second time by itself. If its text was in the
 field already, the phone asks the computer for it, with the limits below.
 
+The agent can miss a message for another reason too: the computer started again first, or somebody
+stopped the turn. The computer's log says so, and the phone then asks the queue. When the message waits
+there, it is **Queued** again, and sending a message lets the queue go on. When it does not, the message
+stays where it was in the conversation, and below it stands how its turn ended.
+
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
 it stays there and goes out only when you tap **Again**.

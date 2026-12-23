@@ -8,8 +8,11 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     /// When it began, as monadd wrote it.
     public var ts: String
     public var content: Content
-    /// Of a message that the agent did not get, because the model or the effort was refused. Once it goes out, the log has it again.
+    /// Of a message that the agent did not get, because the model or the effort was refused or its turn ended before. When it goes out after
+    /// all, the log has it again.
     public var wentBack: Bool?
+    /// Of the end of such a turn: where the message is.
+    var notSent: Int64?
 
     public var id: Int64 { position }
 

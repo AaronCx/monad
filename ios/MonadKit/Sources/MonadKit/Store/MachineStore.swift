@@ -272,9 +272,14 @@ public actor MachineStore {
             whole.insert(found.rows[last].position)
         }
         // What became of a message can be on the page after it.
-        for case (.refused(let refused), let seq) in border.map({ ($0.content, $0.position) }) {
-            guard let index = found.rows.lastIndex(where: { $0.promptId == refused.promptId }) else { continue }
-            (found.rows[index].wentBack, found.rows[index].lastSeq) = (true, seq)
+        for row in border {
+            let index =
+                if case .refused(let refused) = row.content {
+                    found.rows.lastIndex { $0.promptId == refused.promptId }
+                } else {
+                    found.rows.lastIndex { $0.isPrompt && $0.position == row.notSent }
+                }
+            if let index { (found.rows[index].wentBack, found.rows[index].lastSeq) = (true, row.position) }
         }
         if now.builder.newest == nil, let newest = builder.newest { whole.insert(newest) }
         let turn = found.rows.last(where: \.isPrompt)?.position ?? 0

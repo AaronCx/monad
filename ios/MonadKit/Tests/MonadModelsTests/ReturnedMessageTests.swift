@@ -887,6 +887,160 @@ extension FakeMachine {
         await screen.app.end()
     }
 
+    // MARK: Not sent for another reason
+
+    private func waitsAgain(_ screen: Screen) async throws {
+        try await eventually("connected again") { screen.app.machines[0].reach == .online && screen.app.machines[0].heldIds(in: screen.session)?.isEmpty == false }
+        try await screen.isLive()
+        try await screen.isShown([], ["go: queued"])
+    }
+
+    /// monadd was started again before the vendor had it, so the queue has it once more, and a message lets that go on.
+    @Test(arguments: [true, false]) func whatARestartKeptFromTheAgentIsQueued(isTakenBack: Bool) async throws {
+        let screen = try await open(refuses: [])
+        await screen.host.holdVendor()
+        await screen.send("go")
+        try await screen.isShown(["go"])
+        await screen.host.openDoor()
+        await screen.host.letVendorGo()
+        try await waitsAgain(screen)
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == Self.today)
+        if isTakenBack {
+            await screen.talk.takeBack(screen.talk.outbox[0].id)
+            #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && screen.talk.problem == nil && screen.talk.takenNotice == nil)
+            #expect(screen.shown == ["(go)"])
+            #expect(try await screen.queue().isEmpty)
+            #expect(await screen.prompts() == ["go"])
+        } else {
+            await screen.send("more")
+            try await screen.isShown(["go", "more"])
+            #expect(await screen.prompts() == ["go", "go", "more"])
+        }
+        await screen.app.end()
+    }
+
+    /// It is on this phone, and the phone was not there. The computer still says of it that it started.
+    @Test(arguments: [true, false]) func whatNobodyWasSureOfAndARestartKeptBackIsQueued(isRepeat: Bool) async throws {
+        let screen = try await open(refuses: [])
+        await screen.host.holdVendor()
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        try await screen.hear(false)
+        await screen.send("go")
+        #expect(screen.isUnsure)
+        await screen.host.openDoor()
+        await screen.host.letVendorGo()
+        if isRepeat { await screen.talk.sendAgain(screen.talk.outbox[0].id) }
+        try await screen.hear(true)
+        try await waitsAgain(screen)
+        #expect(screen.talk.problem == nil)
+        #expect(await screen.prompts() == ["go"])
+        await screen.app.end()
+    }
+
+    /// The same, and the turn was stopped at the computer, so it waits nowhere. It is not said to have started.
+    @Test func whatNobodyWasSureOfAndWasNeverSentIsShownWhereItWas() async throws {
+        let screen = try await open(refuses: [])
+        await screen.host.holdVendor()
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        try await screen.hear(false)
+        await screen.send("go")
+        #expect(screen.isUnsure)
+        try await screen.air.cancel(screen.session)
+        await screen.host.letVendorGo()
+        try await eventually("over") { await screen.host.log(of: screen.session).last?.kind == .turnEnded }
+        await screen.talk.sendAgain(screen.talk.outbox[0].id)
+        #expect(screen.talk.problem == nil)
+        try await screen.hear(true)
+        try await screen.isShown(["(go)"])
+        #expect(await screen.prompts() == ["go"])
+        await screen.app.end()
+    }
+
+    /// Nobody sends it any more. The conversation has its text, so nothing else has to.
+    @Test(arguments: [true, false]) func whatWasStoppedBeforeTheAgentHadItIsNotSaidToHaveArrived(isHeard: Bool) async throws {
+        let screen = try await open(refuses: [])
+        await screen.host.holdVendor()
+        if !isHeard { try await screen.hear(false) }
+        await screen.send("go")
+        try await screen.isShown(isHeard ? ["go"] : [], isHeard ? [] : ["go: sent"])
+        await screen.talk.stop()
+        await screen.host.letVendorGo()
+        try await eventually("over") { await screen.host.log(of: screen.session).last?.kind == .turnEnded }
+        if !isHeard { try await screen.hear(true) }
+        try await screen.isShown(["(go)"])
+        await screen.app.end()
+    }
+
+    /// It has not started for good, and it does not wait either.
+    @Test func whatWasNeverSentCanBeTakenBack() async throws {
+        let screen = try await open(refuses: [])
+        let talk = screen.talk
+        await screen.host.holdVendor()
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        try await screen.hear(false)
+        await screen.send("go")
+        try await screen.air.cancel(screen.session)
+        await screen.host.letVendorGo()
+        try await eventually("over") { await screen.host.log(of: screen.session).last?.kind == .turnEnded }
+        await talk.takeBack(talk.outbox[0].id)
+        #expect(talk.draft == "go" && screen.waiting.isEmpty && talk.problem == nil && talk.takenNotice == nil)
+        // It is a new one from here on: the computer would only say that the old one has started.
+        await talk.send()
+        try await screen.hear(true)
+        try await screen.isShown(["(go)", "go"])
+        #expect(await screen.prompts() == ["go", "go"])
+        await screen.app.end()
+    }
+
+    /// Sent again from the field, it is asked back first. The computer has it nowhere any more, and would only say that it has started.
+    @Test func whatWasNeverSentGoesOutAgainAsANewOne() async throws {
+        let screen = try await open(refuses: [])
+        let (host, session, talk) = (screen.host, screen.session, screen.talk)
+        await host.holdVendor()
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
+        try await screen.hear(false)
+        await screen.send("go")
+        await talk.takeBack(talk.outbox[0].id)
+        #expect(talk.takenNotice != nil)
+        try await screen.air.cancel(session)
+        await host.letVendorGo()
+        try await eventually("over") { await host.log(of: session).last?.kind == .turnEnded }
+        await screen.send("go")
+        #expect(screen.waiting == ["go: sent"] && talk.problem == nil && talk.takenNotice == nil)
+        try await screen.hear(true)
+        try await screen.isShown(["(go)", "go"])
+        #expect(await screen.prompts() == ["go", "go"])
+        await screen.app.end()
+    }
+
+    /// Its rows are on an older page, and nobody goes there. When it does not wait, its text would be nowhere without this one.
+    @Test(arguments: [true, false]) func whatWasNotSentBeforeWhatIsHereIsLookedUp(waits: Bool) async throws {
+        let screen = try await open(refuses: [])
+        await screen.host.holdVendor()
+        try await screen.hear(false)
+        await screen.send("go")
+        #expect(screen.waiting == ["go: sent"])
+        if waits { await screen.host.openDoor() } else { try await screen.air.cancel(screen.session) }
+        await screen.host.letVendorGo()
+        try await eventually("over") { [.turnEnded, .error].contains(await screen.host.log(of: screen.session).last?.kind) }
+        for number in 0..<700 {
+            await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("\(number)")]]], to: screen.session)
+        }
+        // The copy on the phone went, so it begins anew with the newest page.
+        await screen.talk.close()
+        try await screen.app.machines[0].store.forget(session: screen.session)
+        await screen.host.withhold(nil)
+        await screen.talk.open()
+        let state = waits ? "queued" : "failed(\"This message does not wait on Studio any more.\")"
+        try await eventually("back") { screen.waiting == ["go: \(state)"] && screen.shown.last == "699" }
+        if !waits {
+            await screen.talk.sendAgain(screen.talk.outbox[0].id)
+            try await eventually("sent") { screen.shown.last == "go" && screen.waiting.isEmpty }
+        }
+        await screen.app.end()
+    }
+
     // MARK: What is said
 
     private static let today = "1 message waits here. Sending can start it first."

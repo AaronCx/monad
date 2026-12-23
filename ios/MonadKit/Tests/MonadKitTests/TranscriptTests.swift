@@ -26,6 +26,12 @@ func refuses(_ seq: Int64, _ id: String?, _ refused: String = "model") -> LogEve
     return LogEvent(seq: seq, kind: .error, payload: .object(fields))
 }
 
+/// A turn ends before the vendor has the message with this number.
+func keepsBack(_ seq: Int64, _ prompt: Int64, isCancelled: Bool = false) -> LogEvent {
+    let fields: [String: JSONValue] = isCancelled ? ["stopReason": "cancelled"] : ["message": "monad stopped"]
+    return LogEvent(seq: seq, kind: isCancelled ? .turnEnded : .error, payload: .object(fields.merging(["notSent": .integer(prompt)]) { $1 }))
+}
+
 /// What an agent says that it was told.
 func claims(_ seq: Int64, _ text: String) -> LogEvent {
     update(seq, ["sessionUpdate": "user_message_chunk", "content": ["type": "text", "text": .string(text)]])
@@ -412,6 +418,20 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         let rows = build([asks(1, "go", id: "p"), refuses(2, nil)])
         #expect(rows.map(\.wentBack) == [nil, nil])
         #expect(rows[1].content == .failure(message: "Cannot set this"))
+    }
+
+    /// Whatever ended its turn, the agent never had it. One that was typed at the computer has no id.
+    @Test(arguments: [true, false], ["p", nil]) func aMessageThatWasNeverSentIsMarked(isCancelled: Bool, id: String?) {
+        let rows = build([asks(1, "one", id: "a"), says(2, "ok"), asks(3, "go", id: id), keepsBack(4, 3, isCancelled: isCancelled), asks(5, "go", id: id), says(6, "ok")])
+        #expect(rows.map(\.wentBack) == [nil, nil, true, nil, nil, nil])
+        #expect(rows[2].lastSeq == 4)
+        #expect(rows[3].content == (isCancelled ? .stopped(reason: "cancelled") : .failure(message: "monad stopped")))
+    }
+
+    /// The number is that of a message, or it says nothing here.
+    @Test func onlyAMessageIsMarkedAsNotSent() {
+        let rows = build([asks(1, "go", id: "p"), says(2, "ok"), keepsBack(3, 2), keepsBack(4, 99)])
+        #expect(rows.map(\.wentBack) == [nil, nil, nil, nil])
     }
 
     /// The copy on the phone is not made anew for this version.

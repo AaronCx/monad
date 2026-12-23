@@ -112,16 +112,21 @@ public struct TranscriptBuilder: Sendable {
         case .turnEnded:
             endTurn()
             let reason = event.payload["stopReason"]?.string ?? "end_turn"
-            if reason != "end_turn" { begin(.stopped(reason: reason), event) }
+            if reason != "end_turn" {
+                begin(.stopped(reason: reason), event)
+                keepBack(event)
+            }
         case .error:
             // monadd writes no other end of a turn that failed, and some errors are only said on the way. When a turn goes on
             // after one, its calls say so themselves, and an answer that still comes counts.
             if event.payload["reportedModeId"] == nil { endTurn() }
             if let refused = OptionRefused(payload: event.payload) {
-                sendBack(refused.promptId, event, findPrompt)
+                // Of a message that went out twice this is the newest one: a refusal comes in the turn that its message began.
+                mark(live.values.filter { $0.promptId == refused.promptId }.max { $0.position < $1.position } ?? findPrompt(refused.promptId), event)
                 begin(.refused(refused), event)
             } else {
                 begin(.failure(message: event.payload["message"]?.string ?? ""), event)
+                keepBack(event)
             }
         case .optionsChanged:
             guard let change = OptionsChanged(payload: event.payload) else { return other(event.kind.rawValue, event) }
@@ -237,9 +242,16 @@ public struct TranscriptBuilder: Sendable {
         }
     }
 
-    /// Of a message that went out twice this is the newest one: a refusal comes in the turn that its message began.
-    private mutating func sendBack(_ id: String, _ event: LogEvent, _ findPrompt: (String) -> TranscriptRow?) {
-        guard var row = live.values.filter({ $0.promptId == id }).max(by: { $0.position < $1.position }) ?? findPrompt(id) else { return }
+    /// The message is the one of the turn that ends, so it is here or on an older page.
+    private mutating func keepBack(_ event: LogEvent) {
+        guard let newest, let position = event.notSent else { return }
+        live[newest]?.notSent = position
+        if let row = live[position], row.isPrompt { mark(row, event) }
+    }
+
+    /// The agent did not get this message, as the event says.
+    private mutating func mark(_ row: TranscriptRow?, _ event: LogEvent) {
+        guard var row else { return }
         (row.wentBack, row.lastSeq) = (true, event.seq)
         live[row.position] = row
         changed.insert(row.position)
