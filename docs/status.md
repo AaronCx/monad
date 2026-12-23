@@ -209,7 +209,7 @@ sent and why ("Ollama"), 0017 the name and its address.
 
 The proof of the step in the plan is in `packages/backends/test/native/ollama-turn.test.ts`: a fake Ollama answers a chat that is too
 long with the 400 of the real one, the turn ends with its sentence and nothing was cut, and a stop while the model is loaded
-ends the wait. Trying it by hand on a real Ollama is still to be done.
+ends the wait. It was tried on a real Ollama 0.21.2 since (record 0011, "Ollama").
 
 ### What landed
 
@@ -235,8 +235,11 @@ ends the wait. Trying it by hand on a real Ollama is still to be done.
 
 ### Limits that remain
 
-- **It has been run against a fake Ollama only.** The fake one does what a real 0.21.2 did when it was asked.
-- An Ollama behind a key is not asked for its version or for what the model holds.
+- **After a stop Ollama reads the text of that turn to its end,** and the next message waits for it: 44 seconds for 20,411 tokens with the
+  smallest model.
+- Tried on 0.21.2 with two of the smallest models on this Mac. An older Ollama, one on another computer and a larger model were not.
+- An Ollama behind a key, or behind `openai-compatible`, is not asked for its version, for what the model holds or for who runs it.
+  There only the tag of a model says that another company does.
 - Where a network says at once that nobody is at an address, a server that is not named `ollama` gets its two further tries
   first, about 6 seconds, because Bun has one code for that and for a refusal.
 
@@ -285,14 +288,61 @@ monadd runs, and a paired phone sees each. No test and no monadd of a test asks 
 
 ### Limits that remain
 
-- **It has been run against fake servers only.** `ollama pull` and `ollama rm` on a real one, and the PC, are still to be tried by hand. So is
-  `monad model add` with a real key.
+- Models that were fetched, copied and removed while monadd ran were tried on a real Ollama 0.21.2 on this Mac. The PC is still to be tried by
+  hand, and so are `monad model add` with a real key, and servers of other kinds: those were fakes.
 - **Whoever has the port gets the chat** (record 0017, "What remains").
 - `monad model` was tried on a pseudo terminal of macOS. On Windows the dialog ran with answers from a script only.
 - An Ollama that somebody built from its source says version 0.0.0, and counts as too old.
 - An Ollama behind a key is a server like any other there: its models are chosen, and do not come and go.
 - The models of LM Studio, llama.cpp and other servers do not come and go by themselves.
 - The look is not repeated while a phone keeps its list open: the app has to ask again.
+
+## Any model in a chat: what three readers found
+
+Settled 2026-12-23 on `app/find-models`. Two readers went through the two sections above with fake servers, and one with a real Ollama
+0.21.2. Each finding was made to fail in a test first. None was left open. The records have the rules as they are now.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 478 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,557 pass, 17 skip, 0 fail (226 files) |
+| 106 mutations of all that was changed here, each taking one rule out | 85 caught at first. For 17 a test was added, and catches them. The other four showed code that did nothing, or kept a gateway's address from being put right, and it was taken out |
+
+### What changed
+
+- **A chat goes to an Ollama only when that says who runs the model.** When it did not answer that question, the chat went out all the same, also
+  to a company behind it. The tag `cloud` is refused under every name now, and an answer that names a company ends the turn.
+- **Nothing that a server sends is unpacked.** 405 bytes took more than a gigabyte of monadd's memory, without anybody having chosen
+  anything. An answer ends at its end, and a connection that nobody reads any more is closed.
+- **A program with some of Ollama's pages works again** under a name of the owner's. KoboldCpp is one, and was taken for an old Ollama.
+  This ran against a fake one that answers as its source does.
+- **The first list after a server was started has its models.** monadd waits half a second at most for each server that is due.
+- **A slow server is not said to have no models.** Its entry is `unknown` with the number that is open, and the questions go on in the background.
+- **A list of 60,000 names** kept monadd busy for a second at each request. The first 200 count, and no name is compared with every other one.
+- **Names that are addresses** are counted and not repeated, in every place of a name.
+- **Of two quick choices of a model** the later one holds.
+- **Failures in plain words:** a model that is not there or cannot use tools, and a server that ends in the middle of its answer.
+- **`monad model`:** the address of a list under `/v1` is written on a second add too, a key that is pasted twice is not shown, the
+  address behind a company's name is shown before its key is asked for, two commands at once both hold, and `--help` works
+  behind `add` and `remove`.
+- **`monad harness`** says `left out` where it said `not installed` of a server that runs, what to do where a server has no model for monad,
+  and which models hold little text.
+
+### What a user of monad will notice
+
+- A model named `...:cloud` or `...-cloud` in the file, under any name but a company's at its own address, gets no chat.
+- Whoever agreed to a server whose address was written without its `/v1` is asked once more after `monad model add` has corrected it.
+- `~/.monad/providers.json.lock` is there for a moment while `monad model` writes.
+
+### Limits that remain
+
+- **The older way for servers that are no Ollama** still lets Bun unpack a compressed answer as a whole. It needs a server whose model
+  somebody chose. It was so before this branch.
+- An editor that saves `providers.json` in the same moment as `monad model` knows nothing of the lock.
+- `my-pc:11434` cannot be told from the name of a model with a tag, and is shown as one when a server has it in its list.
 
 ## The end of a program that Bun does not tell
 
