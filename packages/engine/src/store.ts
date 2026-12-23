@@ -76,7 +76,6 @@ export class SessionStoreModeError extends Error {}
 /** Another monadd moved the session to another provider since this one read it (SessionStore.setProvider). */
 export class ProviderChangedError extends Error {}
 
-
 /**
  * Generation of the derived index (search_fts, session_repos, index_state),
  * kept in PRAGMA user_version. A database below it has its derived tables

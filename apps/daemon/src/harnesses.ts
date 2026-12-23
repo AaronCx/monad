@@ -87,7 +87,7 @@ export function harnessList(
  * same, as one that was started at the computer. No server is asked whether it is there. One that cannot run is left out.
  */
 export function unlisted(ids: string[], env: Record<string, string | undefined>, computer: Computer): HarnessEntry[] {
-  return harnessList({ state: "unknown" }, nativeSetup(env, ids), computer).filter(({ id, models }) => models !== undefined && ids.includes(id));
+  return harnessList({ state: "unknown" }, nativeSetup(env, ids), computer).filter(({ id }) => ids.includes(id));
 }
 
 /** The provider in the id of a model of monad's own loop. */

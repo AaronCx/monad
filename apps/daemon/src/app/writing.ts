@@ -602,9 +602,10 @@ export class AppWriting {
 
   /**
    * Another model of monad's own loop from the next message on, at any provider: `backend` is the id of one in the
-   * machine's list, or of one that the session ran on (decision record 0017). With PUT options the chat has to be on that provider or to have agreed to it;
-   * with the signed POST provider `agreement` is what a person agrees to. The engine judges both, in the step that writes
-   * the change. How a server stands is no reason to refuse: the next message says what is wrong.
+   * machine's list, or of one that the session ran on (decision record 0017). With PUT options the chat has to be on that
+   * provider or to have agreed to it; with the signed POST provider `agreement` is what a person agrees to. The engine
+   * judges both, in the step that writes the change. How a server stands is no reason to refuse: the next message says
+   * what is wrong.
    */
   setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver): Outcome<SessionOptions> {
     const found = this.changeable(id);
