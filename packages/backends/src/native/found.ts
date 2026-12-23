@@ -1,6 +1,6 @@
 import { refuseProxy } from "@aaroncx/engine";
 import { z } from "zod";
-import { isCloudName, isSilence, isTooOld, listOf, type OllamaServer, saysItIsOllama, shownBy, versionOf } from "./ollama.ts";
+import { isBroken, isCloudName, isSilence, isTooOld, listOf, type OllamaServer, saysItIsOllama, shownBy, versionOf } from "./ollama.ts";
 import { goesThroughProxy, knock, looksLikeKey, nativeProviderFetch, ollamaRoot } from "./provider.ts";
 
 /**
@@ -14,16 +14,16 @@ export interface ServerModel {
   name: string;
   /**
    * Whether monad can work with it: it takes no tools, it is for no chat at all, or another company runs it. "unshown": the
-   * server has it in its list and cannot say more. "unasked": there are too many. Not there yet: the look ended first.
+   * server has it in its list and cannot say more. Absent while the server has not said it: a later look knows.
    */
-  fits?: "yes" | "no-tools" | "no-chat" | "elsewhere" | "unshown" | "unasked";
+  fits?: "yes" | "no-tools" | "no-chat" | "elsewhere" | "unshown";
   /** The most that it holds, in tokens, where the server says so. */
   context?: number;
 }
 
 export type ServerLook =
-  /** `odd` counts the models whose names monad does not repeat. */
-  | { is: "ollama"; models: ServerModel[]; odd?: number }
+  /** `odd` counts the models whose names monad does not repeat, and `more` those that nobody looked at. */
+  | { is: "ollama"; models: ServerModel[]; odd?: number; more?: number }
   | { is: "old"; version: string }
   /** Another program answers there. */
   | { is: "other" }
@@ -36,46 +36,71 @@ export type ServerLook =
 
 /** For the whole look, so that whoever waits for it knows how long. */
 const LIMIT_MS = 2000;
+/** Of a longer list the first ones count, which are the newest of an Ollama. Nobody reads more, and each costs a question. */
 const MODEL_LIMIT = 200;
 /** So many questions about models at a time. */
 const AT_ONCE = 4;
 
 /** Ollama's own grammar for a name without the port that it allows in a host: "[host/][namespace/]model[:tag]". */
 const NAME = /^(?=.{1,200}$)(?:\w[\w.-]*\/){0,2}\w[\w.-]*(?::\w[\w.-]*)?$/;
+const OWN_NETWORK = String.raw`.*\.(?:local|lan|home|box|internal|corp|localhost|arpa|ts\.net)`;
 /** A host that is a number, a single word, or in a network of somebody's own. */
-const PRIVATE_HOST = /^(?:[\d.]+|[^.]+|.*\.(?:local|lan|home|internal|corp|localhost|arpa|ts\.net))$/i;
+const PRIVATE_HOST = new RegExp(String.raw`^(?:[\d.]+|[^.]+|${OWN_NETWORK})$`, "i");
+/** What is an address in any other place of a name too. One word with a number behind it is not: "qwen3:8" is a model. */
+const ADDRESS = new RegExp(String.raw`^(?:\d+(?:\.\d+){3}|localhost|${OWN_NETWORK})$`, "i");
 function isPlainName(name: string): boolean {
   const parts = name.split("/");
-  return NAME.test(name) && !(parts.length === 3 && PRIVATE_HOST.test(parts[0] as string)) && !looksLikeKey(name, []);
+  const [namespace = ""] = parts.slice(-2, -1);
+  return (
+    NAME.test(name) &&
+    !(parts.length === 3 && PRIVATE_HOST.test(parts[0] as string)) &&
+    !namespace.includes(".") && // Ollama allows none there.
+    !name.split(/[/:]/).some((part) => ADDRESS.test(part)) &&
+    !looksLikeKey(name, [])
+  );
 }
 
-/** Whether two names are one model to Ollama. */
-export function isSameModel(one: string, other: string): boolean {
-  const whole = (name: string) => {
-    const short = name.toLowerCase().replace(/^registry\.ollama\.ai\//, "").replace(/^library\//, "");
-    return /:[^/]*$/.test(short) ? short : `${short}:latest`;
-  };
-  return whole(one) === whole(other);
+/** The name with all that Ollama adds to a shorter one, in small letters: two that are one model to it are one text here. */
+export function wholeName(name: string): string {
+  const short = name.toLowerCase().replace(/^registry\.ollama\.ai\//, "").replace(/^library\//, "");
+  return /:[^/]*$/.test(short) ? short : `${short}:latest`;
 }
 
 const Listed = z.object({ name: z.string(), digest: z.string().catch(""), remote_host: z.string().nullish().catch(undefined) });
 
+type Listed = z.infer<typeof Listed>;
+const keyOf = ({ digest, name }: Listed) => `${digest} ${name}`;
+type Said = Pick<ServerModel, "fits" | "context">;
+
 /**
  * Makes the look at one server, which is asked again and again. It never throws. What a model can do is asked once, until its
- * digest is another one. A server that is slow this time keeps what it had.
+ * digest is another one. A server that is slow this time keeps what it had, and the questions about its models go on when the
+ * look is over, so that the next one has what it says.
  */
 export function lookAtServer(
   baseURL: string,
   { limitMs = LIMIT_MS, fetch = nativeProviderFetch }: { limitMs?: number; fetch?: OllamaServer["fetch"] } = {},
 ): (stop: AbortSignal) => Promise<ServerLook> {
   const server: OllamaServer = { baseURL: ollamaRoot(baseURL), fetch };
-  const shown = new Map<string, Pick<ServerModel, "fits" | "context">>();
+  const said = new Map<string, Said>();
+  /** The models of the last list that nobody asks about yet, and those that somebody does. */
+  let waiting: Listed[] = [];
+  const asking = new Set<string>();
+  const workers = new Set<Promise<void>>();
   let last: ServerLook | undefined;
 
-  async function askAbout(name: string, signal: AbortSignal): Promise<Pick<ServerModel, "fits" | "context">> {
-    const model = await shownBy(server, name, signal).catch(() => undefined);
+  /** Undefined where nobody answers. */
+  async function askAbout(name: string, stop: AbortSignal): Promise<Said | undefined> {
+    let model: Awaited<ReturnType<typeof shownBy>>;
+    try {
+      model = await shownBy(server, name, stop);
+    } catch (error) {
+      if (stop.aborted || isSilence(error) || isBroken(error)) {
+        return undefined;
+      }
+    }
     if (!model) {
-      return signal.aborted ? {} : { fits: "unshown" };
+      return { fits: "unshown" };
     }
     const { context, capabilities, isElsewhere } = model;
     // One that says nothing of what it can do is tried. Ollama does since 0.6.4.
@@ -84,37 +109,58 @@ export function lookAtServer(
     return { fits, ...(context === undefined ? {} : { context }) };
   }
 
-  async function modelsOf(list: unknown[], signal: AbortSignal): Promise<ServerLook> {
-    const listed = list.map((entry) => Listed.safeParse(entry).data);
-    const known = new Map(listed.flatMap((entry) => (entry && isPlainName(entry.name) ? [[entry.name, entry] as const] : [])));
-    const odd = listed.filter((entry) => !entry || !isPlainName(entry.name)).length;
-    const models = [...known.values()].map((entry, index): ServerModel & { key: string } => {
-      const { name, digest, remote_host } = entry;
-      const key = `${digest} ${name}`;
-      const fits = remote_host || isCloudName(name) ? "elsewhere" : index >= MODEL_LIMIT ? "unasked" : undefined;
-      return { name, key, ...(fits === undefined ? shown.get(key) : { fits }) };
-    });
-    const keys = new Set(models.map(({ key }) => key));
-    for (const key of shown.keys()) {
-      if (!keys.has(key)) {
-        shown.delete(key);
+  async function work(stop: AbortSignal): Promise<void> {
+    for (let next = waiting.shift(); next && !stop.aborted; next = waiting.shift()) {
+      const key = keyOf(next);
+      asking.add(key);
+      const answer = await askAbout(next.name, stop);
+      asking.delete(key);
+      if (answer) {
+        said.set(key, answer);
       }
     }
-    const waiting = models.filter(({ fits }) => fits === undefined);
-    const ask = async () => {
-      for (let model = waiting.shift(); model && !signal.aborted; model = waiting.shift()) {
-        const answer = await askAbout(model.name, signal);
-        Object.assign(model, answer);
-        if (answer.fits !== undefined && answer.fits !== "unshown") {
-          shown.set(model.key, answer);
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: AT_ONCE }, ask));
-    return { is: "ollama", models: models.map(({ key: _, ...model }) => model), ...(odd > 0 ? { odd } : {}) };
   }
 
-  async function look(signal: AbortSignal): Promise<ServerLook> {
+  async function modelsOf(list: unknown[], stop: AbortSignal, signal: AbortSignal): Promise<ServerLook> {
+    const found = new Map<string, Listed>();
+    let odd = 0;
+    let at = 0;
+    for (; at < list.length && found.size < MODEL_LIMIT; at += 1) {
+      const { data } = Listed.safeParse(list[at]);
+      if (data && isPlainName(data.name)) {
+        found.set(data.name, data);
+      } else {
+        odd += 1;
+      }
+    }
+    const more = list.length - at;
+    const models = [...found.values()];
+    const keys = new Set(models.map(keyOf));
+    for (const key of said.keys()) {
+      if (!keys.has(key)) {
+        said.delete(key);
+      }
+    }
+    const isElsewhere = ({ name, remote_host }: Listed) => Boolean(remote_host) || isCloudName(name);
+    // One that could not be shown is asked about again.
+    const isOpen = (model: Listed) => (said.get(keyOf(model))?.fits ?? "unshown") === "unshown" && !asking.has(keyOf(model));
+    waiting = models.filter((model) => !isElsewhere(model) && isOpen(model));
+    while (waiting.length > 0 && workers.size < AT_ONCE) {
+      const worker = work(stop).finally(() => workers.delete(worker));
+      workers.add(worker);
+    }
+    const { promise: late, resolve } = Promise.withResolvers<void>();
+    signal.addEventListener("abort", () => resolve(), { once: true });
+    await Promise.race([Promise.all(workers), signal.aborted ? undefined : late]);
+    return {
+      is: "ollama",
+      models: models.map((model) => ({ name: model.name, ...(isElsewhere(model) ? { fits: "elsewhere" as const } : said.get(keyOf(model))) })),
+      ...(odd > 0 ? { odd } : {}),
+      ...(more > 0 ? { more } : {}),
+    };
+  }
+
+  async function look(stop: AbortSignal, signal: AbortSignal): Promise<ServerLook> {
     try {
       refuseProxy(server.baseURL);
     } catch (error) {
@@ -134,15 +180,19 @@ export function lookAtServer(
     } catch (error) {
       return { is: signal.aborted ? "silent" : isSilence(error) ? "off" : "other" }; // Where a proxy kept it from knocking.
     }
-    const list = await listOf(server, signal).catch(() => undefined);
-    if (list) {
-      return await modelsOf(list, signal);
+    let list: unknown[] | undefined;
+    try {
+      list = await listOf(server, signal);
+    } catch (error) {
+      if (signal.aborted || isSilence(error)) {
+        return last ?? { is: "silent" };
+      }
     }
-    return signal.aborted ? (last ?? { is: "silent" }) : { is: "other" };
+    return list ? await modelsOf(list, stop, signal) : { is: "other" };
   }
 
   return async (stop) => {
-    const seen = await look(AbortSignal.any([stop, AbortSignal.timeout(limitMs)]));
+    const seen = await look(stop, AbortSignal.any([stop, AbortSignal.timeout(limitMs)]));
     last = seen.is === "ollama" ? seen : undefined;
     return seen;
   };

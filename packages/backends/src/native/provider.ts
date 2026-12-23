@@ -17,7 +17,7 @@ import {
   safeBaseUrl,
 } from "@aaroncx/protocol";
 import { elsewhere, isBroken, isCloudName, lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
-import { isSameModel, type ServerLook } from "./found.ts";
+import { type ServerLook, wholeName } from "./found.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
@@ -333,12 +333,17 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
   const named = [...new Set([...Object.keys(config.models ?? {}), ...more.map((id) => id.replace(/^native:/, ""))])];
   const configured = secretKeys(config, env);
   const servers = found ? foundServers(config, env, found) : [];
+  const inFile = new Set(named.map(oneName));
+  /** How much each holds, by a server's own word. */
+  const contexts = new Map(
+    servers.flatMap(({ place, look }) => (look?.is === "ollama" ? look.models.map(({ name, context }) => [oneName(`${place.id}/${name}`), context] as const) : [])),
+  );
   const names = [
     ...named,
     ...servers.flatMap(({ place, has }) =>
       has
         .map((model) => `${place.id}/${model}`)
-        .filter((name) => !named.some((other) => isOneModel(name, other)) && parseBackendId(`native:${name}`) && !looksLikeKey(name, configured)),
+        .filter((name) => !inFile.has(oneName(name)) && parseBackendId(`native:${name}`) && !looksLikeKey(name, configured)),
     ),
   ];
   const models: NativeSetup["models"] = [];
@@ -356,10 +361,8 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
       places.set(spec.provider, placeOf(spec.provider, config, env));
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
-        const seen = servers.find(({ place }) => place.id === spec.provider)?.look;
-        const { context } = (seen?.is === "ollama" && seen.models.find((model) => isSameModel(model.name, spec.model))) || {};
         const { contextWindow = DEFAULT_CONTEXT_WINDOW } = config.models?.[name] ?? {};
-        const holdsLittle = Math.min(contextWindow, context ?? contextWindow) < LITTLE_TEXT;
+        const holdsLittle = Math.min(contextWindow, contexts.get(oneName(name)) ?? contextWindow) < LITTLE_TEXT;
         models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}) });
       } catch (error) {
         const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
@@ -403,10 +406,10 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
   };
 }
 
-/** Whether two "<provider>/<model>" are one model of one server. */
-function isOneModel(one: string, other: string): boolean {
-  const [[provider, model], [otherProvider, otherModel]] = [one, other].map((name) => name.split(/\/(.*)/s)) as [string[], string[]];
-  return provider === otherProvider && isSameModel(model ?? "", otherModel ?? "");
+/** One text for all the names "<provider>/<model>" of one model of a server. */
+function oneName(name: string): string {
+  const [provider = "", model = ""] = name.split(/\/(.*)/s);
+  return `${provider}/${wholeName(model)}`;
 }
 
 /**

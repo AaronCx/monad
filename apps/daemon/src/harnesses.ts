@@ -3,13 +3,13 @@ import {
   addressMark,
   type Found,
   GET_A_MODEL,
-  isSameModel,
   type NativeSetup,
   nativeSetup,
   OLDEST_OLLAMA,
   type ProviderPlace,
   providerPlace,
   type ServerLook,
+  wholeName,
 } from "@aaroncx/backends/native";
 import type { Receiver } from "@aaroncx/engine";
 import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
@@ -94,7 +94,7 @@ export function harnessList(
     const place = places.get(id);
     const listed = native.models.filter((model) => providerName(model.id) === id).map(({ model }) => model);
     const isListed = listed.length > 0 || native.unready?.some((other) => other.provider === id);
-    const wrong = place && (isListed ? leftOut(place, look, listed) : withoutModel(place, look));
+    const wrong = place && (unsaid(place, look) ?? (isListed ? leftOut(place, look, listed) : withoutModel(place, look)));
     if (wrong) {
       list.push({ id: `native:${id}`, name: id, harness: loop, ...provider(id), ...wrong });
     }
@@ -214,13 +214,13 @@ export class Harnesses {
   }
 
   /**
-   * Waits for a look at the servers that answered the last time, or that were not asked yet, where one is due. A model that
-   * was fetched a minute ago is then in the list that a phone asks for now. One that was off keeps nobody waiting.
+   * Waits for a look at each server where one is due. A model that was fetched a minute ago is then in the list that a phone
+   * asks for now, and so is a server that was started a minute ago. One that is asleep keeps nobody longer than any other.
    */
   async catchUp(): Promise<void> {
     const looks: Promise<unknown>[] = [];
     this.native((server) => {
-      if (server.isDue && (server.seen === undefined || server.seen.is === "ollama")) {
+      if (server.isDue) {
         looks.push(server.fresh());
       }
       return server.seen;
@@ -365,8 +365,9 @@ function standing(place: ProviderPlace, look: ServerLook | undefined, model?: st
             detail: `what answers at ${baseURL} is no Ollama; that is ${whereIs(place)}`,
           };
     case "ollama": {
-      const found = look.models.find(({ name }) => model !== undefined && isSameModel(name, model));
-      const why = model === undefined ? undefined : found ? REASONS[found.fits ?? "yes"]?.one : "is not there";
+      const named = model === undefined ? undefined : wholeName(model);
+      const found = look.models.find(({ name }) => wholeName(name) === named);
+      const why = found ? REASONS[found.fits ?? "yes"]?.one : named === undefined || look.more ? undefined : "is not there";
       return why === undefined
         ? { state: "ready" }
         : {
@@ -386,6 +387,18 @@ const REASONS: Partial<Record<string, { one: string; more: string }>> = {
   unshown: { one: "is broken there", more: "are broken there" },
 };
 
+/** A server that has not said yet what all of its models can do. The next list knows more, so nothing is said of the others. */
+function unsaid({ id, baseURL }: ProviderPlace, look: ServerLook | undefined): HarnessLook | undefined {
+  const names = look?.is === "ollama" ? look.models.filter(({ fits }) => fits === undefined).map(({ name }) => name) : [];
+  return names.length === 0
+    ? undefined
+    : {
+        state: "unknown",
+        hint: `${id} has not said yet what ${names.length} of its models can do. Open the list again in a moment.`,
+        detail: `the Ollama at ${baseURL} has not said yet what these models can do: ${names.join(", ")}. Run this again in a moment`,
+      };
+}
+
 /** The entry of a server that has no model in the list: why that is so, and what helps. */
 function withoutModel(place: ProviderPlace, look: ServerLook | undefined): HarnessLook | undefined {
   const { id, baseURL, here } = place;
@@ -398,11 +411,12 @@ function withoutModel(place: ProviderPlace, look: ServerLook | undefined): Harne
   if (look.is !== "ollama") {
     return standing(place, look);
   }
-  const { detail } = leftOut(place, look, []) ?? {};
+  const isEmpty = look.models.length === 0 && !look.odd;
+  const { detail = `the Ollama at ${baseURL} has no model ${isEmpty ? "yet" : "for a chat"}` } = leftOut(place, look, []) ?? {};
   return {
     ...NEEDS,
     hint: `${id} has no model that monad can work with. On ${here ? "the" : "that"} computer ${GET_A_MODEL}`,
-    detail: detail ?? `the Ollama at ${baseURL} has no model yet; get one there: ollama pull qwen3:8b`,
+    detail: `${detail}. Get one there that monad can work with: ollama pull qwen3:8b`,
   };
 }
 
@@ -412,17 +426,19 @@ function leftOut(place: ProviderPlace, look: ServerLook | undefined, listed: str
     return undefined;
   }
   const { id, baseURL } = place;
-  const others = look.models.filter(({ name }) => !listed.some((model) => isSameModel(name, model)));
+  const inList = new Set(listed.map(wholeName));
+  const others = look.models.filter(({ name }) => !inList.has(wholeName(name)));
   const groups = [
     ...(["no-tools", "elsewhere", "unshown"] as const).map((why) => ({
       ...(REASONS[why] as { one: string; more: string }),
       names: others.filter(({ fits }) => fits === why).map(({ name }) => name),
     })),
-    { one: "is beyond the first 200", more: "are beyond the first 200", names: others.filter(({ fits }) => fits === "unasked").map(({ name }) => name) },
   ].map(({ names, ...reason }) => ({ ...reason, names, count: names.length }));
-  const all = [...groups, { one: "has a name that monad does not repeat", more: "have names that monad does not repeat", names: [], count: look.odd ?? 0 }].filter(
-    ({ count }) => count > 0,
-  );
+  const all = [
+    ...groups,
+    { one: "is beyond the first 200", more: "are beyond the first 200", names: [], count: look.more ?? 0 },
+    { one: "has a name that monad does not repeat", more: "have names that monad does not repeat", names: [], count: look.odd ?? 0 },
+  ].filter(({ count }) => count > 0);
   if (all.length === 0) {
     return undefined;
   }

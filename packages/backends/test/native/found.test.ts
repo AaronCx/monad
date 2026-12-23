@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { isSameModel, lookAtServer, type ServerLook } from "../../src/native/found.ts";
+import { lookAtServer, type ServerLook, wholeName } from "../../src/native/found.ts";
 import { type FakeModel, KOBOLD, startFakeOllama } from "../fixtures/fake-ollama.ts";
 
 /** A look at a server for the list of models (decision record 0017, "Servers that are found"): what it asks, and what it takes. */
@@ -87,9 +87,11 @@ test("a model that only its own page calls another company's is one all the same
 test("a name can hold what no phone may read, or no name at all: such a one is counted and not repeated", async () => {
   const odd = [
     "a b", "x\ny", "\u001b[31mred", "../up", "/home/me/model.gguf", "C:\\models\\m", "me@example", "https://192.0.2.7/m", "qwen?key=1", "",
-    "registry.example:5000/me/m:1", "192.0.2.7/me/m", "nas.local/me/m", "nas/me/m", "box.example.ts.net/me/m", "a/b/c/d", "x".repeat(300), "m\u200bx", "é", "sk-0123456789abcdef0123",
+    "registry.example:5000/me/m:1", "192.0.2.7/me/m", "nas.local/me/m", "nas/me/m", "box.example.ts.net/me/m", "fritz.box/me/m", "a/b/c/d", "x".repeat(300), "m\u200bx", "é", "sk-0123456789abcdef0123",
+    // An address in another place than Ollama has one.
+    "192.0.2.7:11434", "192.0.2.7/m", "nas.local:11434", "localhost:11434", "nas.lan/m:1", "me.example/m", "hf.co/me.example/m", "me/nas.local", "m:192.0.2.7", "hf.co/me/nas.home:1",
   ];
-  const good = ["hf.co/someone/Some-GGUF:Q4_K_M", "someone/model:latest", "Model_1.5-x", "modelscope.cn/a/b"];
+  const good = ["hf.co/someone/Some-GGUF:Q4_K_M", "someone/model:latest", "Model_1.5-x", "modelscope.cn/a/b", "llama3.2:3b-v1.2.3", "me/m.gguf:q4.0"];
   const server = other((path, request) =>
     path === "/api/version"
       ? version()
@@ -101,14 +103,23 @@ test("a name can hold what no phone may read, or no name at all: such a one is c
   expect(server.paths.filter((path) => path === "/api/show")).toHaveLength(good.length);
 });
 
-test("no more than 200 models are asked about", async () => {
-  const names = Array.from({ length: 230 }, (_, index) => `m:${index}`);
-  const server = ollama({ models: Object.fromEntries(names.map((name) => [name, { context: 40_960 }])) });
+test("no more than 200 models are taken, of whatever kind, and the rest is a number", async () => {
+  const context = 40_960;
+  const names = Array.from({ length: 230 }, (_, index) => (index % 2 === 0 ? `m:${index}` : `m:${index}-cloud`));
+  const server = ollama({ models: Object.fromEntries(names.map((name) => [name, { context }])) });
   const look = await lookAtServer(server.url, { limitMs: 10_000 })(running);
-  expect(look.is === "ollama" && look.models.map(({ name }) => name)).toEqual(names);
-  expect(Object.values(fits(look)).filter((fit) => fit === "yes")).toHaveLength(200);
-  expect(Object.values(fits(look)).slice(200)).toEqual(Array(30).fill("unasked"));
-  expect(server.requests).toHaveLength(202);
+  expect(look).toEqual({ is: "ollama", models: names.slice(0, 200).map((name, index) => (index % 2 === 0 ? { name, fits: "yes", context } : { name, fits: "elsewhere" })), more: 30 });
+  expect(server.requests).toHaveLength(102);
+});
+
+test("a list as long as one may be costs no time", async () => {
+  const names = Array.from({ length: 50_000 }, (_, index) => `m${index}`);
+  const server = other((path) => (path === "/api/version" ? version() : path === "/api/tags" ? Response.json({ models: names.map((name) => ({ name })) }) : Response.json({ details: {} })));
+  const look = lookAtServer(server.url, { limitMs: 10_000 });
+  await look(running);
+  const start = performance.now();
+  expect(await look(running)).toMatchObject({ models: { length: 200 }, more: 49_800 });
+  expect(performance.now() - start).toBeLessThan(1000);
 });
 
 test("a model that Ollama cannot show is no reason to lose the others, and is asked about again", async () => {
@@ -205,11 +216,56 @@ describe("nobody is waited for", () => {
     server.state.models = { ...server.state.models, new: { context: 32_768 } };
     expect(await look(running)).toEqual({ is: "ollama", models: [{ name: "qwen3:8b", fits: "yes", context: 40_960 }, { name: "new" }] });
     server.state.silent = [];
+    // The question that got no answer has five seconds, and only then there is another one.
+    for (let tries = 0; tries < 30 && !JSON.stringify(await look(running)).includes('"name":"new","fits"'); tries += 1) {}
     expect(fits(await look(running))).toEqual({ "qwen3:8b": "yes", new: "yes" });
+    expect(server.requests.filter(({ body }) => body.model === "new")).toHaveLength(2);
   });
 
-  test("the end of monadd ends a look", async () => {
+  test("the questions about models go on when the look is over, and none is asked twice", async () => {
+    const names = Array.from({ length: 9 }, (_, index) => `m:${index}`);
+    let atOnce = 0;
+    let most = 0;
+    const server = other(async (path) => {
+      if (path === "/api/version") return version();
+      if (path === "/api/tags") return Response.json({ models: names.map((name) => ({ name, digest: "1" })) });
+      atOnce += 1;
+      most = Math.max(most, atOnce);
+      await Bun.sleep(150);
+      atOnce -= 1;
+      return Response.json({ details: {}, capabilities: ["completion", "tools"] });
+    });
+    const look = lookAtServer(server.url, { limitMs: 100 });
+    expect(await look(running)).toEqual({ is: "ollama", models: names.map((name) => ({ name })) });
+    // Nobody looks meanwhile.
+    for (let tries = 0; tries < 200 && (atOnce > 0 || server.paths.length < 11); tries += 1) {
+      await Bun.sleep(50);
+    }
+    await Bun.sleep(50);
+    expect(await look(running)).toEqual({ is: "ollama", models: names.map((name) => ({ name, fits: "yes" })) });
+    expect([server.paths.filter((path) => path === "/api/show").length, most]).toEqual([9, 4]);
+  });
+
+  test("whoever waits longer than a question may take hears of silence, and not of another program or a broken model", async () => {
+    const [noList, noShow] = [ollama(), ollama()];
+    noList.state.silent = ["/api/tags"];
+    noShow.state.silent = ["/api/show"];
+    const [first, second] = await Promise.all([noList, noShow].map(async ({ url }) => await lookAtServer(url, { limitMs: 8000 })(running)));
+    expect([first, second]).toEqual([{ is: "silent" }, { is: "ollama", models: [{ name: "qwen3:8b" }] }]);
+  });
+
+  test("the end of monadd ends a look, and the questions that went on after one", async () => {
     const server = ollama();
+    server.state.silent = ["/api/show"];
+    const stop = new AbortController();
+    await lookAtServer(server.url, { limitMs: 50 })(stop.signal);
+    const show = server.requests.at(-1);
+    expect([show?.path, show?.aborted]).toEqual(["/api/show", false]);
+    stop.abort();
+    for (let tries = 0; !show?.aborted && tries < 200; tries += 1) {
+      await Bun.sleep(5);
+    }
+    expect(show?.aborted).toBe(true);
     server.state.silent = ["/api/version"];
     const stopping = new AbortController();
     const looking = lookAtServer(server.url)(stopping.signal);
@@ -251,9 +307,9 @@ test("where a proxy would get the questions about this computer nothing is asked
 
 test("two names of one model are one, as Ollama takes them", () => {
   for (const [one, two] of [["qwen3", "qwen3:latest"], ["Qwen3:8B", "qwen3:8b"], ["library/qwen3", "qwen3"], ["registry.ollama.ai/library/qwen3:8b", "qwen3:8b"], ["registry.ollama.ai/me/m", "me/m:latest"]] as const) {
-    expect(isSameModel(one, two)).toBe(true);
+    expect(wholeName(one)).toBe(wholeName(two));
   }
   for (const [one, two] of [["qwen3", "qwen3:8b"], ["me/qwen3", "qwen3"], ["hf.co/a/b", "a/b"]] as const) {
-    expect(isSameModel(one, two)).toBe(false);
+    expect(wholeName(one)).not.toBe(wholeName(two));
   }
 });

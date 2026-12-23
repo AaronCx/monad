@@ -552,7 +552,33 @@ describe("servers that are asked for their models", () => {
       now(15 * index);
       expect(await caughtUp()).toEqual([`ollama not_installed: ${hint}`]);
     }
-    expect(harnesses.list(BOX)[1]?.detail).toBe(`at ${ollama.url}: a cannot use tools`);
+    const get = ". Get one there that monad can work with: ollama pull qwen3:8b";
+    expect(harnesses.list(BOX)[1]?.detail).toBe(`at ${ollama.url}: a cannot use tools${get}`);
+    const place = { id: "ollama", baseURL: ollama.url, here: true, paid: false, keyed: false };
+    const detail = (models: Extract<ServerLook, { is: "ollama" }>["models"]) =>
+      harnessList({ state: "ready" }, { models: [], servers: [{ provider: "ollama", look: { is: "ollama", models } }], providers: [place] }, BOX)[1]?.detail;
+    expect(detail([])).toBe(`the Ollama at ${ollama.url} has no model yet${get}`);
+    expect(detail([{ name: "embed", fits: "no-chat" }])).toBe(`the Ollama at ${ollama.url} has no model for a chat${get}`);
+  });
+
+  test("a server that has not said yet what its models can do is one to ask again, and has no broken model and none too few", async () => {
+    ollama.state.silent = ["/api/show"];
+    const unsaid = "Open the list again in a moment.";
+    expect(said(await harnesses.look(BOX))).toEqual([`ollama unknown: ollama has not said yet what 1 of its models can do. ${unsaid}`]);
+    const place = { id: "pc", baseURL: "http://192.0.2.7:11434/v1", here: false, paid: false, keyed: false };
+    const list = (look: ServerLook, model?: string) =>
+      harnessList({ state: "ready" }, { models: model === undefined ? [] : [{ id: `native:pc/${model}`, model }], servers: [{ provider: "pc", look }], providers: [place] }, BOX);
+    expect(said(list({ is: "ollama", models: [{ name: "one" }, { name: "two" }, { name: "a", fits: "no-tools" }] }))).toEqual([`pc unknown: pc has not said yet what 2 of its models can do. ${unsaid}`]);
+    const some = list({ is: "ollama", models: [{ name: "qwen3:8b", fits: "yes" }, { name: "one" }] }, "qwen3:8b");
+    expect(said(some)).toEqual(["pc/qwen3:8b ready", `pc unknown: pc has not said yet what 1 of its models can do. ${unsaid}`]);
+    expect([some[2]?.models, some[2]?.detail]).toEqual([undefined, "the Ollama at http://192.0.2.7:11434/v1 has not said yet what these models can do: one. Run this again in a moment"]);
+  });
+
+  test("a list that is too long is cut, and a model of the file is not called gone because of it", () => {
+    const place = { id: "pc", baseURL: "http://192.0.2.7:11434/v1", here: false, paid: false, keyed: false };
+    const look: ServerLook = { is: "ollama", models: [{ name: "a", fits: "yes" }], more: 5 };
+    const list = harnessList({ state: "ready" }, { models: [{ id: "native:pc/a", model: "a" }, { id: "native:pc/mine", model: "mine" }], servers: [{ provider: "pc", look }], providers: [place] }, BOX);
+    expect(said(list)).toEqual(["pc/a ready", "pc/mine ready", "pc not_installed: monad leaves out 5 models of pc: 5 are beyond the first 200."]);
   });
 
   test("one that is too old, or that another program stands for, is no server for a chat, and only one that somebody uses is spoken of", async () => {
@@ -633,7 +659,19 @@ describe("servers that are asked for their models", () => {
     strange.stop();
   });
 
-  test("the list waits half a second at most for a server that answered the last time, and not at all for one that was off", async () => {
+  test("a server that was off is in the first list that somebody asks for after it was started", async () => {
+    ollama.stop();
+    const none = ["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"];
+    await until(none);
+    ollama = startFakeOllama({ port: Number(ollama.port) });
+    now(14);
+    expect(await caughtUp()).toEqual(none);
+    now(15);
+    expect(await caughtUp()).toEqual(["ollama/qwen3:8b ready"]);
+    expect(looks).toHaveLength(2);
+  });
+
+  test("the list waits half a second at most, whether a server answered the last time or not", async () => {
     await harnesses.catchUp();
     ollama.state.silent = ["/api/version"];
     now(15);
@@ -647,8 +685,9 @@ describe("servers that are asked for their models", () => {
     expect(said(harnesses.list(BOX))).toEqual(["ollama/qwen3:8b ready"]); // As far as anybody knows.
     await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
     now(30);
-    expect(await wait()).toBeLessThan(100);
-    expect(looks).toHaveLength(2);
+    const again = await wait();
+    expect([again > 400, again < 1500]).toEqual([true, true]);
+    expect(looks).toHaveLength(3);
   });
 
   test("whoever names a model that is not in the list gets a new look, and waits two seconds at most", async () => {
@@ -694,11 +733,11 @@ describe("servers that are asked for their models", () => {
     expect(said(await harnesses.look(BOX))).toEqual(["ollama/new ready"]);
     ollama.state.silent = ["/api/show"];
     ollama.state.models = { new: { context: 40_960 }, slow: { context: 40_960 } };
-    expect(said(await harnesses.look(BOX))).toEqual(["ollama/new ready"]);
-    // The look ended before it had them all, so the next one is due.
+    expect(said(await harnesses.look(BOX))).toEqual(["ollama/new ready", "ollama unknown: ollama has not said yet what 1 of its models can do. Open the list again in a moment."]);
+    // The look ended before it had them all, so the next one is due, and the question goes on or is asked again.
     ollama.state.silent = [];
-    expect(await caughtUp()).toEqual(["ollama/new ready", "ollama/slow ready"]);
-  });
+    await until(["ollama/new ready", "ollama/slow ready"]);
+  }, 15_000);
 
   test("the end of monadd ends a look", async () => {
     ollama.state.silent = ["/api/version"];
