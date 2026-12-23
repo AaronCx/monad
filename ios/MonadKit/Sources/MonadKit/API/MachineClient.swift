@@ -367,8 +367,13 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         let _: Empty = try await plain("POST", ["sessions", session, "close"], Empty(), ifItRan: .again)
     }
 
-    public func withdraw(prompt id: String, from session: String) async throws(MachineFailure) {
-        let _: Empty = try await plain("DELETE", ["sessions", session, "queue", id], nil as Empty?, ifItRan: .again)
+    /// Gives the queue as it is after it, when the others may have gone on already. Nil where the answer does not say it.
+    @discardableResult
+    public func withdraw(prompt id: String, from session: String) async throws(MachineFailure) -> WaitingQueue? {
+        let answer = try await ask("DELETE", target(["sessions", session, "queue", id]), nil, ifItRan: .again)
+        // The message is taken back, whatever can be read of it.
+        guard let wire = try? JSONText.read(JSONValue.self, from: answer) else { return nil }
+        return try? WaitingQueue.read(wire, session: session, signatures: false)
     }
 
     public func rename(_ session: String, to title: String?) async throws(MachineFailure) -> SessionSummary {

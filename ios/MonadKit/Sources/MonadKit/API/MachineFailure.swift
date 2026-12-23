@@ -20,6 +20,9 @@ public enum MachineFailure: Error, Hashable, Sendable {
     case keyGone
     /// monadd said no, with its code and its words.
     case refused(status: Int, code: String, message: String)
+    /// A start with the id of its first message made this session before, and this request was another one. So an earlier try arrived, and the
+    /// message is not to be sent with another id where the session has it. From a computer with details-v1.
+    case startedBefore(session: String)
     /// An answer that this version cannot read.
     case unreadable(String)
     /// The person did not confirm, or the key is gone because the enrolled fingerprints changed.
@@ -73,7 +76,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// fault on the computer, whatever its code, and the next try can be a good one.
     public var isFinal: Bool {
         switch self {
-        case .unpaired, .removed, .keyGone: true
+        case .unpaired, .removed, .keyGone, .startedBefore: true
         case .refused(let status, let code, _): status < 500 && !Self.passing.contains(code)
         case .unreachable, .notThrough, .stranger, .unreadable, .locked, .notConfirmed: false
         }
@@ -86,6 +89,8 @@ public enum MachineFailure: Error, Hashable, Sendable {
         case .unreachable, .notThrough, .stranger, .unreadable: true
         // It can have been removed while the request was under way, and what it asked for was done by then.
         case .removed: true
+        // This one did not. An earlier one with the same message did.
+        case .startedBefore: true
         // Repeated: one with the same bytes came before. And from 500 on something broke there, nobody knows how late.
         case .refused(let status, let code, _): status >= 500 || code == "request_repeated"
         case .unpaired, .locked, .keyGone, .notConfirmed: false

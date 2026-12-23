@@ -211,6 +211,11 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
     public var title: String?
     /// Nil for a plain chat, and for one that a phone cannot write to. Of a folder that is not registered it has the last name.
     public var project: ProjectName?
+    /// Where the folder of `project` is in an area now, and of a session in its own copy the one that it was made from. Nil where it is in none,
+    /// and from a computer without details-v1.
+    public var folder: FolderRef?
+    /// True for good when a phone picked its folder while nobody had registered it. Never false: nil where that is not so, or not known.
+    public var picked: Bool?
     public var backend: String
     public var model: String?
     public var effort: String?
@@ -234,6 +239,25 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
 
     /// Where that is so, only a signed message is a decision about what waits.
     public var needsSignature: Bool { signsMessages ?? (mode == .fix) }
+}
+
+extension SessionSummary {
+    /// Where its folder is says more of a session that is good without it, so in a form that this version does not know it is missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), title: try fields.decodeIfPresent(String.self, forKey: .title),
+            project: try fields.decodeIfPresent(ProjectName.self, forKey: .project), folder: try? fields.decodeIfPresent(FolderRef.self, forKey: .folder),
+            picked: try? fields.decodeIfPresent(Bool.self, forKey: .picked), backend: try fields.decode(String.self, forKey: .backend),
+            model: try fields.decodeIfPresent(String.self, forKey: .model), effort: try fields.decodeIfPresent(String.self, forKey: .effort),
+            mode: try fields.decode(Mode.self, forKey: .mode), permissions: try fields.decodeIfPresent(Permissions.self, forKey: .permissions),
+            state: try fields.decode(State.self, forKey: .state), openQuestions: try fields.decode(Int.self, forKey: .openQuestions),
+            lastLine: try fields.decodeIfPresent(String.self, forKey: .lastLine), context: try fields.decodeIfPresent(ContextUse.self, forKey: .context),
+            createdAt: try fields.decode(String.self, forKey: .createdAt), lastActiveAt: try fields.decode(String.self, forKey: .lastActiveAt),
+            pinned: try fields.decode(Bool.self, forKey: .pinned), archived: try fields.decode(Bool.self, forKey: .archived),
+            writable: try fields.decode(Bool.self, forKey: .writable), signsMessages: try fields.decodeIfPresent(Bool.self, forKey: .signsMessages),
+            lastSeq: try fields.decode(Int64.self, forKey: .lastSeq))
+    }
 }
 
 public struct SessionPage: Decodable, Hashable, Sendable {
@@ -293,10 +317,41 @@ public struct NewSession: Codable, Hashable, Sendable {
     /// In a new git worktree.
     public var ownCopy: Bool
     public var prompt: NewPrompt
+    /// Only for a computer with details-v1. When the answer to a start is lost, the very same request goes out again, with this as it was: filled
+    /// anew it would be another one, and the computer would refuse it.
+    public var shown: Shown?
+
+    /// What the person saw of it before they confirmed. Where that is not so any more the computer starts nothing and says so. What is nil here it
+    /// does not look at.
+    public struct Shown: Codable, Hashable, Sendable {
+        /// Of the entry with the start's backend, both from one answer. Claude Code has none, and a start with it that names one is refused.
+        public struct Provider: Codable, Hashable, Sendable {
+            public let ask: String
+            public let mark: String
+
+            public init(_ provider: MachineInfo.Provider) { (ask, mark) = (provider.ask, provider.mark) }
+
+            /// By their bytes, as the computer compares them.
+            public static func == (a: Self, b: Self) -> Bool { a.ask.utf8.elementsEqual(b.ask.utf8) && a.mark.utf8.elementsEqual(b.mark.utf8) }
+        }
+
+        /// Of a project both are true: the computer registers nothing but repositories. A plain chat has no folder to say anything of.
+        public struct Folder: Codable, Hashable, Sendable {
+            public var registered: Bool
+            public var repository: Bool
+
+            public init(registered: Bool, repository: Bool) { (self.registered, self.repository) = (registered, repository) }
+        }
+
+        public var provider: Provider?
+        public var folder: Folder?
+
+        public init(provider: Provider? = nil, folder: Folder? = nil) { (self.provider, self.folder) = (provider, folder) }
+    }
 
     public init(
         projectId: String?, folder: FolderRef? = nil, backend: String, model: String? = nil, effort: String? = nil,
-        mode: SessionSummary.Mode = .interactive, ownCopy: Bool = false, prompt: NewPrompt
+        mode: SessionSummary.Mode = .interactive, ownCopy: Bool = false, prompt: NewPrompt, shown: Shown? = nil
     ) {
         self.projectId = projectId
         self.folder = folder
@@ -306,6 +361,7 @@ public struct NewSession: Codable, Hashable, Sendable {
         self.mode = mode
         self.ownCopy = ownCopy
         self.prompt = prompt
+        self.shown = shown
     }
 }
 
@@ -644,18 +700,22 @@ public enum MachineEvent: Equatable, Sendable {
     case session(SessionSummary)
     case sessionGone(id: String)
     /// The queue of a session changed. `held`: it waits for a person. `count`: how many messages are in it. `ids`: theirs, without one that
-    /// this version cannot read. Nil when the computer does not say. What the messages say comes only from the session GET.
-    case queue(sessionId: String, held: Bool?, count: Int?, ids: [String]?)
+    /// this version cannot read. Nil when the computer does not say. `heldFor`: what it waits for then, and nil where that is not known. All of
+    /// it is the state of now, so what is nil here was not said and does not stay as it was. What the messages say comes only from the session GET.
+    case queue(sessionId: String, held: Bool?, count: Int?, ids: [String]?, heldFor: HeldFor? = nil)
     case question(Question)
     /// One that this version of the app cannot read.
     case unreadableQuestion(key: String)
     case questionSettled(key: String, by: String?)
+    /// A folder or an area was added, renamed or taken off the list there. Which one it does not say, and no session tells that its own changed
+    /// by it. What came to pass while nobody listened is not told.
+    case foldersChanged
     case other(name: String)
 
     public init(_ event: ServerSentEvent) throws {
         struct Hello: Decodable { var machineId: String }
         struct Gone: Decodable { var id: String }
-        struct QueueChange: Decodable { var sessionId: String; var held: Bool?; var prompts: [JSONValue]? }
+        struct QueueChange: Decodable { var sessionId: String; var held: Bool?; var prompts: [JSONValue]?; var heldFor: JSONValue? }
         struct Settled: Decodable { var key: String; var by: String? }
         func read<T: Decodable>(_: T.Type) throws -> T { try JSONText.read(T.self, from: Data(event.data.utf8)) }
         switch event.name {
@@ -664,12 +724,15 @@ public enum MachineEvent: Equatable, Sendable {
         case "session-gone": self = .sessionGone(id: try read(Gone.self).id)
         case "queue":
             let queue = try read(QueueChange.self)
-            self = .queue(sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count, ids: queue.prompts?.compactMap { $0["id"]?.string })
+            self = .queue(
+                sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count, ids: queue.prompts?.compactMap { $0["id"]?.string },
+                heldFor: queue.held == true ? HeldFor(queue.heldFor) : nil)
         case "question" where (try? read(Question.self)) == nil: self = .unreadableQuestion(key: try read(QuestionList.Named.self).key)
         case "question": self = .question(try read(Question.self))
         case "question-settled":
             let settled = try read(Settled.self)
             self = .questionSettled(key: settled.key, by: settled.by)
+        case "folders-changed": self = .foldersChanged
         default: self = .other(name: event.name)
         }
     }

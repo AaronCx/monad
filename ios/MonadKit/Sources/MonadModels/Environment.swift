@@ -108,6 +108,7 @@ public enum Words {
         case .refused(_, "too_many_changes", _):
             "This phone changed the model or effort on \(machine) too often, so this change was not made. Wait a minute and try again."
         case .refused(_, _, let message): message.isEmpty ? "\(machine) said no." : message
+        case .startedBefore: "\(machine) got this message before and made a session for it. Nothing new was started."
         case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
         case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."
         }

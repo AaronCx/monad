@@ -59,7 +59,8 @@ import Testing
         Signed(403, "not_writable", "A phone can read this session but not write to it."),
         Signed(409, "session_closed", "This session is closed."),
         Signed(409, "queue_full", "Too many messages wait for this session already."),
-        Signed(409, "prompt_id_reused", "This message id was already used for another text."),
+        Signed(409, "prompt_id_reused", "This message id was already used for something else."),
+        Signed(409, "agreement_needed", "Nobody has agreed yet that this provider gets this chat as it is set up now."),
         Signed(409, "not_queued", "This message does not wait any more."),
         Signed(400, "command_refused", "This command works only in Claude's own terminal."),
         Signed(404, "project_unavailable", "A phone cannot use that folder now."),
@@ -98,6 +99,7 @@ import Testing
     private nonisolated static let unsigned: [MachineFailure] = [
         .unreachable("Could not connect to the server."), .timedOut, .busy, .noMonadd, .lineBroke, .lineClosed, .lineTooSlow, .unpaired, .notThrough,
         .stranger(status: 0), .stranger(status: 404), .removed, .locked, .keyGone, .unreadable("not JSON"), .notConfirmed("cancelled"),
+        .startedBefore(session: "s1"),
         // This phone refused it itself, and nothing went out.
         .refused(status: 0, code: "clock_differs", message: "x"),
         .refused(status: 0, code: "invalid_request", message: "This app made a request that cannot be sent."),
@@ -139,6 +141,7 @@ import Testing
         case .refused(_, let code, let message): Self.signed.first { $0.code == code }?.words ?? message
         case .unreadable: "Studio answered in a way that this app does not understand. One of the two may need an update."
         case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with Studio again."
+        case .startedBefore: "Studio got this message before and made a session for it. Nothing new was started."
         }
     }
 
@@ -146,7 +149,7 @@ import Testing
     @Test func everyFailureHasItsSentence() {
         for failure in Self.all { #expect(Words.of(failure, Self.name) == sentence(failure), "\(failure)") }
         let own = Self.signed.compactMap(\.words)
-        #expect(own.count == 11 && Set(own + Self.unsigned.map(sentence)).count == own.count + 13)
+        #expect(own.count == 11 && Set(own + Self.unsigned.map(sentence)).count == own.count + 14)
         #expect(Words.of(.refused(status: 418, code: "new_code", message: ""), Self.name) == "Studio said no.")
     }
 

@@ -139,6 +139,7 @@ struct Courier: Sendable, KeptFromLogs {
                 // The first one ran with this approval, and its answer is lost. Whoever hears this code asks the person for another approval,
                 // and nobody pressed anything again.
                 if isRepeated, refusal.code == "nonce_refused" { throw .lineBroke }
+                if refusal.code == "prompt_id_reused", let session = refusal.sessionId { throw .startedBefore(session: session) }
                 throw refusal.message.map { .refused(status: proven.status, code: refusal.code, message: $0) }
                     ?? .wordless(proven.status, code: refusal.code)
             }

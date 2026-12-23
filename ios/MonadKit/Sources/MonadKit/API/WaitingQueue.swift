@@ -1,3 +1,21 @@
+/// What a held queue waits for, in the words of a computer with details-v1. A person's message lets it try again in each case. A word of a later
+/// computer is none of these: it is not known then, as from an older one, and all that can be said is that the messages wait.
+public enum HeldFor: String, Codable, Hashable, Sendable {
+    /// A person's message, and nothing else.
+    case message
+    /// Another model or effort sends it too, the same one named again, and the agreement to its provider.
+    case choice
+    /// It goes out by itself once the session asks again.
+    case asking
+    /// The mode of the session is being switched at the computer. Which one it goes to is not said.
+    case switching = "switch"
+
+    init?(_ wire: JSONValue?) {
+        guard let known = wire?.string.flatMap(Self.init(rawValue:)) else { return nil }
+        self = known
+    }
+}
+
 /// A session's waiting messages and whether the machine is holding them.
 public struct WaitingQueue: Equatable, Sendable {
     public struct Message: Equatable, Identifiable, Sendable {
@@ -6,9 +24,13 @@ public struct WaitingQueue: Equatable, Sendable {
         public let signatureRecorded: Bool?
         /// The phone that sent it. Nil when the computer names none.
         public let deviceId: String?
+        /// A person wrote it as the note of a denial, and that is what they signed. Never true from a computer without details-v1.
+        public let withDenial: Bool
     }
 
     public let held: Bool
+    /// Nil where it is not held, and where that is not known.
+    public let heldFor: HeldFor?
     public let prompts: [Message]
 
     static func read(_ wire: JSONValue, session: String, signatures: Bool) throws(MachineFailure) -> Self {
@@ -40,8 +62,8 @@ public struct WaitingQueue: Equatable, Sendable {
             // The person's own words, as an iPhone types them: with curly quotes and long dashes.
             let escaped = Exact.shown(String(scalars.prefix(200)))
             let preview = scalars.count > 200 ? "\(escaped) [truncated]" : escaped
-            prompts.append(Message(id: id, preview: preview, signatureRecorded: signatureRecorded, deviceId: device.string))
+            prompts.append(Message(id: id, preview: preview, signatureRecorded: signatureRecorded, deviceId: device.string, withDenial: row["withDenial"] == true))
         }
-        return Self(held: held, prompts: prompts)
+        return Self(held: held, heldFor: held ? HeldFor(wire["heldFor"]) : nil, prompts: prompts)
     }
 }

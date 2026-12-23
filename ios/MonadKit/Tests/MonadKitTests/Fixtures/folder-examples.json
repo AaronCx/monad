@@ -1,5 +1,5 @@
 {
-  "note": "What a monadd with folders-v1 answers and takes (decision record 0014, \"Folders of an area\"), for the tests of both sides: monadd's tests read and check all of it, and the app's are to.",
+  "note": "What a monadd with folders-v1 and details-v1 answers and takes (decision record 0014, \"Folders of an area\"), for the tests of both sides: monadd's tests read and check all of it, and the app's are to.",
   "projects": {
     "projects": [
       {
@@ -55,10 +55,13 @@
       "id": "01a2828f-ee81-7000-82f0-a9a7b63225da",
       "title": "Look at the build",
       "project": { "id": "77aa1c1e-5d0e-4c55-8a51-2f6f0a9b8c7d", "name": "loglens" },
+      "folder": { "areaId": "a1b2c3d4-0000-4000-8000-000000000001", "path": ["github", "loglens"] },
+      "picked": true,
       "backend": "claude-acp",
       "model": null,
       "effort": null,
       "mode": "interactive",
+      "permissions": "ask",
       "state": "running",
       "openQuestions": 0,
       "lastLine": "Look at the build",
@@ -93,7 +96,7 @@
     {
       "status": 401,
       "code": "signature_required",
-      "message": "This message must be signed: the session changes files by itself, or works in a folder that is not a repository."
+      "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
     }
   ]
 }

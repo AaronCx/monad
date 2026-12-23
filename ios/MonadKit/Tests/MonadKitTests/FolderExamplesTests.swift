@@ -67,6 +67,17 @@ import Testing
         #expect(try JSONDecoder().decode(JSONValue.self, from: try #require(counter.requests.last?.httpBody)) == example.body)
         #expect(key.reasons == ["Start a session in \u{201C}github/loglens\u{201D} on Mac mini"])
         #expect(session.project?.name == "loglens" && session.writable && session.signsMessages == false && !session.needsSignature)
+        #expect(session.folder == FolderRef(areaId: Self.area, path: ["github", "loglens"]) && session.picked == true)
+    }
+
+    /// An older computer says neither. One that says them in another form some day takes no session away with it.
+    @Test func whereASessionIsCanBeMissing() throws {
+        var fields = try #require(Self.examples().start.answer.object)
+        for (folder, picked) in [(nil, nil), (.null, .null), ("github/loglens", "yes"), (["areaId": "a"], 1)] as [(JSONValue?, JSONValue?)] {
+            (fields["folder"], fields["picked"]) = (folder, picked)
+            let session = try Self.read(SessionSummary.self, .object(fields))
+            #expect(session.folder == nil && session.picked == nil && session.project?.name == "loglens" && session.permissions == .ask && session.lastSeq == fields["lastSeq"]?.integer)
+        }
     }
 
     /// monadd before folders-v1 refuses a field that it does not know.

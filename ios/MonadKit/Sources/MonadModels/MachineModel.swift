@@ -441,7 +441,7 @@ public final class MachineModel: Identifiable {
             missed = error == .locked && unlocks != before ? nil : error
             // While its stream is open, a computer that answers with a refusal is there all the same.
             switch error {
-            case .refused, .unreadable, .notConfirmed, .notThrough, .stranger: if !isStreamOpen { lose(error) }
+            case .refused, .startedBefore, .unreadable, .notConfirmed, .notThrough, .stranger: if !isStreamOpen { lose(error) }
             case .unreachable, .unpaired, .removed, .keyGone: lose(asKnown(error))
             // That is of this phone and says nothing of the computer.
             case .locked: break
@@ -537,7 +537,7 @@ public final class MachineModel: Identifiable {
 
     private func take(_ event: MachineEvent) async {
         found()
-        if case .queue(let session, let held, let count, let ids) = event {
+        if case .queue(let session, let held, let count, let ids, _) = event {
             heldQueues[session] = held == true ? count.map { ($0, ids ?? []) } : nil
             conversations[session]?.model?.queueChanged()
             return
@@ -592,7 +592,7 @@ public final class MachineModel: Identifiable {
             }
             questions.removeAll { $0.key == key }
         // The proof of its stream says which machine it is.
-        case .hello, .queue, .other:
+        case .hello, .queue, .foldersChanged, .other:
             break
         }
     }

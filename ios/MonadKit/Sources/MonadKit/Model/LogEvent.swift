@@ -38,9 +38,22 @@ public struct LogEvent: Codable, Hashable, Sendable {
         self.payload = payload
     }
 
-    /// Of the end of a turn: the number of its message, when that never went out to the agent, whatever the reason. Whether it waits again only
-    /// the queue says.
+    /// What becomes of a message that never went out to the agent.
+    public enum Becomes: String, Codable, Hashable, Sendable {
+        /// It is in the queue again, which is held.
+        case waits
+        /// The computer sends it by itself, and the log has its prompt anew then.
+        case goesOn = "goes_on"
+        /// Nothing sends it any more.
+        case dropped
+    }
+
+    /// Of the end of a turn: the number of its message, when that never went out to the agent, whatever the reason.
     public var notSent: Int64? { [.error, .turnEnded].contains(kind) ? payload["notSent"]?.integer : nil }
+
+    /// Of that message, as it was when this was written. Nil from a computer without details-v1 and in a word of a later one: then only the queue
+    /// says whether it waits.
+    public var becomes: Becomes? { notSent == nil ? nil : payload["becomes"]?.string.flatMap(Becomes.init(rawValue:)) }
 
     /// An event of the stream. Nil only for one without a number, which has no place in the log.
     init?(_ event: ServerSentEvent) {
@@ -125,6 +138,23 @@ public struct OptionRefused: Codable, Hashable, Sendable {
         guard let refused = payload["refused"]?.string, let promptId = payload["promptId"]?.string else { return nil }
         self.init(
             refused: Option(rawValue: refused), promptId: promptId, waits: payload["waits"]?.string.map(Waits.init(rawValue:)), message: payload["message"]?.string)
+    }
+}
+
+/// What an `error` event says of the first message in the queue where no answer ended with it: nothing asks in the session and the message was not
+/// signed for that, or the session was stopped before its first one was sent. An error of any other kind is none of these, nor is one of a computer
+/// without details-v1, where only the sentence says it.
+public struct MessageHeld: Codable, Hashable, Sendable {
+    /// As it was when this was written.
+    public var heldFor: HeldFor
+    /// The one in the queue, which can be taken back with it.
+    public var promptId: String
+    /// What happened and what to do, in the computer's words.
+    public var message: String?
+
+    public init?(payload: JSONValue) {
+        guard let heldFor = HeldFor(payload["heldFor"]), let promptId = payload["promptId"]?.string else { return nil }
+        (self.heldFor, self.promptId, message) = (heldFor, promptId, payload["message"]?.string)
     }
 }
 
