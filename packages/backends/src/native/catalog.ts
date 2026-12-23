@@ -1,6 +1,6 @@
 import { parseBackendId } from "@aaroncx/protocol";
 import { z } from "zod";
-import { textOf } from "./ollama.ts";
+import { isCloudName, textOf, UNPACKED } from "./ollama.ts";
 import { isOwnAddress, looksLikeKey, nativeProviderFetch } from "./provider.ts";
 
 /**
@@ -49,8 +49,13 @@ type Listed = z.infer<typeof Listed>;
 /** OpenAI's list has everything that it runs, and does not say which of these is for a chat. */
 const NO_CHAT = /embedding|whisper|tts|dall-e|image|audio|realtime|transcribe|moderation|sora|babbage|davinci|instruct|search/;
 
-function offered(provider: string, { id, display_name, max_input_tokens, max_tokens, name, context_length, top_provider, max_model_len }: Listed): OfferedModel {
-  const label = provider === "anthropic" ? display_name : name;
+function offered(
+  provider: string,
+  keys: string[],
+  { id, display_name, max_input_tokens, max_tokens, name, context_length, top_provider, max_model_len }: Listed,
+): OfferedModel {
+  const named = provider === "anthropic" ? display_name : name;
+  const label = named === undefined || looksLikeKey(named, keys) ? undefined : named;
   // Whoever runs it now can hold less than the model could.
   const sizes = [max_input_tokens, context_length, top_provider?.context_length, max_model_len].filter((size) => size !== undefined);
   const output = provider === "anthropic" ? max_tokens : top_provider?.max_completion_tokens;
@@ -66,14 +71,19 @@ export async function askForModels(
   limitMs = LIMIT_MS,
 ): Promise<Offer> {
   const signal = AbortSignal.timeout(limitMs);
-  const headers: Record<string, string> =
-    provider === "anthropic"
+  const keys = key === undefined ? [] : [key];
+  const isCompany = isOwnAddress(provider, baseURL);
+  const { headers: asItIs, init } = isCompany ? {} as Partial<typeof UNPACKED> : UNPACKED;
+  const headers: Record<string, string> = {
+    ...asItIs,
+    ...(provider === "anthropic"
       ? { "anthropic-version": "2023-06-01", ...(key === undefined ? {} : { "x-api-key": key }) }
-      : key === undefined ? {} : { authorization: `Bearer ${key}` };
+      : key === undefined ? {} : { authorization: `Bearer ${key}` }),
+  };
   /** The answer's JSON, or why there is none. */
   async function get(url: string): Promise<{ json: unknown } | Exclude<Offer, { is: "models" }>> {
     try {
-      const response = await fetch(url, { headers, signal });
+      const response = await fetch(url, { ...init, headers, signal });
       const text = await textOf(response, response.ok ? SIZE_LIMIT : 0);
       if (response.status === 401 || response.status === 403) {
         return { is: "refused" };
@@ -84,7 +94,6 @@ export async function askForModels(
     }
   }
 
-  const isCompany = isOwnAddress(provider, baseURL);
   if (provider === "openrouter" && isCompany) {
     const known = await get(`${baseURL}/key`); // Its list is for everybody, with any key or none.
     if ("is" in known) {
@@ -110,14 +119,14 @@ export async function askForModels(
     const listed = data.data.flatMap((entry) => Listed.safeParse(entry).data ?? []);
     const fits = listed.filter(({ id, supported_parameters }) => {
       const backend = parseBackendId(`native:${provider}/${id}`);
-      const canBeNamed = backend?.kind === "native" && backend.baseURL === undefined && !looksLikeKey(id, key === undefined ? [] : [key]);
+      const canBeNamed = backend?.kind === "native" && backend.baseURL === undefined && !looksLikeKey(id, keys);
       const isForThis = provider === "openai" ? !NO_CHAT.test(id) : provider !== "openrouter" || (supported_parameters?.includes("tools") && !id.endsWith(":batch"));
-      return canBeNamed && isForThis;
+      return canBeNamed && isForThis && (isCompany || !isCloudName(id));
     });
     if (provider === "openai") {
       fits.sort((one, other) => other.created - one.created);
     }
-    return { is: "models", baseURL: base, models: [...new Map(fits.map((entry) => [entry.id, offered(provider, entry)])).values()] };
+    return { is: "models", baseURL: base, models: [...new Map(fits.map((entry) => [entry.id, offered(provider, keys, entry)])).values()] };
   }
   return last;
 }

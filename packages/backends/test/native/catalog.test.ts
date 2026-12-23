@@ -103,6 +103,30 @@ test("what is no model's name, or has the key in it, is left out", async () => {
   expect(await askForModels("studio", `${own.url}v1`, "my-house-key")).toMatchObject({ models: [{ id: "m" }] });
 });
 
+test("a list that comes packed is not unpacked, but for one of a company's own", async () => {
+  const packed = () => new Response(Bun.gzipSync(JSON.stringify({ data: [{ id: "m" }] })), { headers: { "content-encoding": "gzip" } });
+  const { url, asked } = serve(packed);
+  expect(await askForModels("studio", `${url}v1`, undefined)).toEqual({ is: "strange" });
+  expect(asked[0]?.headers.get("accept-encoding")).toBe("identity");
+  expect(await askForModels("anthropic", "https://api.anthropic.com/v1", KEY, inPlaceOf(`${url}v1`, "https://api.anthropic.com/v1"))).toMatchObject({ models: [{ id: "m" }] });
+});
+
+test("a label with the key in it is left out", async () => {
+  const { url } = serve(() => list({ id: "one", name: `for ${KEY}` }, { id: "two", name: "Two" }, { id: "three", name: "sk-0123456789abcdef0123" }));
+  const { models } = (await askForModels("studio", `${url}v1`, KEY)) as Extract<Awaited<ReturnType<typeof askForModels>>, { is: "models" }>;
+  expect(models).toEqual([{ id: "one" }, { id: "two", label: "Two" }, { id: "three" }]);
+  const own = serve(() => list({ id: "m", name: "my-house-key" }));
+  expect(await askForModels("studio", `${own.url}v1`, "my-house-key")).toMatchObject({ models: [{ id: "m" }] });
+  expect(JSON.stringify(await askForModels("studio", `${own.url}v1`, "my-house-key"))).not.toContain("my-house-key");
+});
+
+test("models with the tag of Ollama's own company are not offered, but where a company's own list has them", async () => {
+  const { url } = serve(() => list({ id: "gpt-oss:20b-cloud", supported_parameters: ["tools"] }, { id: "big:cloud", supported_parameters: ["tools"] }, { id: "qwen3:8b", supported_parameters: ["tools"] }));
+  expect(await askForModels("studio", `${url}v1`, KEY)).toMatchObject({ models: [{ id: "qwen3:8b" }] });
+  const own = (await askForModels("openrouter", "https://openrouter.ai/api/v1", KEY, inPlaceOf(`${url}v1`, "https://openrouter.ai/api/v1"))) as { models: object[] };
+  expect(own.models).toHaveLength(3);
+});
+
 test("what else can come back", async () => {
   const see = async (answer: () => Response | Promise<Response>, limitMs?: number) => await askForModels("studio", `${serve(answer).url}v1`, KEY, undefined, limitMs);
   expect(await see(() => new Response("who are you", { status: 401 }))).toEqual({ is: "refused" });
