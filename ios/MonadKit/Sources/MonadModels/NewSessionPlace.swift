@@ -259,9 +259,7 @@ extension NewSessionModel {
                     doubt = level.more || level.unreadable > 0 ? .silent : .unusable
                     return
                 }
-                known?.repositories[picked.ref] = found.repository
-                place = .folder(PickedFolder(ref: picked.ref, repository: found.repository))
-                order = order.map { $0.id == place?.id ? place! : $0 }
+                said(picked.ref, isRepository: found.repository)
                 doubt = nil
                 if found.projectId != nil {
                     // The lists do not have that yet.
@@ -273,6 +271,24 @@ extension NewSessionModel {
             case .failure: doubt = .silent
             }
         }
+    }
+
+    /// Of the chosen folder, by the computer. Nil: what it said before is not so any more.
+    private func said(_ folder: FolderRef, isRepository: Bool?) {
+        let now = Place.folder(PickedFolder(ref: folder, repository: isRepository))
+        known?.repositories[folder] = isRepository
+        place = now
+        order = order.map { $0.id == now.id ? now : $0 }
+    }
+
+    /// The computer looked at the folder itself at the start, and did not take it. No list can speak for it after that, also none that came
+    /// meanwhile, and only the person can take it again.
+    func placeRefused() {
+        doubt = .unusable
+        if let picked = place?.picked { said(picked.ref, isRepository: nil) }
+        held = nil
+        listOrder.drop()
+        Task { await readFolders() }
     }
 
     // MARK: What the computer says

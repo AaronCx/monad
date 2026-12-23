@@ -33,7 +33,7 @@ import Testing
         #expect(await new.start() == nil)
         #expect(new.problem == Words.of(.refused(status: refusal.status, code: refusal.code, message: "The computer says \(refusal.code)."), "Studio"))
         // Whatever it was, the app takes no other folder.
-        #expect(new.place == place && new.canStart == !refusal.isOfPlace)
+        #expect(new.place?.id == place.id && new.canStart == !refusal.isOfPlace)
         let name = place.project == nil ? "github/loglens" : "monad"
         #expect(new.placeNotice == (refusal.isOfPlace ? "\(name) cannot be used on Studio now. Choose again." : nil))
         if refusal.isOfPlace {
@@ -43,13 +43,46 @@ import Testing
             #expect(await new.start() == nil && !new.canStart && chosen?.note == "Cannot be used now.")
             #expect(try await stage.starts.count == 1)
             new.tap(try #require(chosen))
-            #expect(new.place == place && new.canStart && new.problem == nil && new.placeNotice == nil)
+            // Whether a picked one is still a repository has to be seen first. A registered one is known by its id.
+            #expect(new.problem == nil && new.canStart == (place.project != nil))
+            try await eventually("somebody looked") { new.canStart }
+            #expect(new.place == place && new.placeNotice == nil)
         }
         #expect(await new.start() != nil && new.problem == nil)
         let starts = try await stage.starts
         try #require(starts.count == 2)
         #expect((starts[0].prompt.id == starts[1].prompt.id) == refusal.keepsId)
         #expect(starts.allSatisfy { $0.projectId == place.project?.id && $0.folder == place.picked?.ref })
+        await stage.app.end()
+    }
+
+    /// What the phone had heard of the folder before the refusal.
+    enum Heard: CaseIterable, Sendable { case onAPage, inTheLists, inListsThatCameMeanwhile }
+
+    /// The computer looked at the folder itself, and mostly it was that its repository is gone. Whoever takes it once more, before any new list
+    /// is there, must not read the old word for it.
+    @Test(arguments: [Refusal(status: 409, code: "folder_changed"), Refusal(status: 404, code: "project_unavailable")], Heard.allCases)
+    func nothingHeardBeforeARefusalCounts(refusal: Refusal, heard: Heard) async throws {
+        let stage = try await Stage(used: heard == .onAPage ? [] : [(Stage.ref("github", "loglens"), "2026-12-20T00:00:00Z")])
+        let new = await stage.sheet()
+        new.choose(Self.loglens)
+        if heard == .inListsThatCameMeanwhile { await stage.line.after("POST challenge") { await new.load() } }
+        await stage.line.before("POST sessions") {
+            await stage.host.set(areas: [(Stage.developer, [.init("github", [.init("loglens")])])])
+            await stage.host.refuse("POST /sessions", refusal.status, refusal.code)
+            await stage.host.hold("/projects")
+        }
+        #expect(await new.start() == nil)
+        try await eventually("the lists are read again") { await stage.host.isHolding }
+        #expect(!new.canStart && new.placeNotice == "github/loglens cannot be used on Studio now. Choose again.")
+        new.tap(try #require(new.rows.first { $0.isChosen }))
+        #expect(!new.canStart && new.placeNotice == "Looking for it")
+        try await eventually("somebody looked") { new.canStart }
+        #expect(new.placeLine == "In github/loglens on Studio. The agent can read all of it." && new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll])
+        await stage.host.letGo()
+        // The sheet said it, so the conversation has nothing to add.
+        let item = try #require(await new.start())
+        #expect(item.summary.needsSignature && stage.machine.conversation(item.summary.id).folderNotice == nil)
         await stage.app.end()
     }
 
@@ -61,7 +94,7 @@ import Testing
         await stage.host.set(projects: [])
         await stage.host.set(areas: [(Stage.developer, [])])
         #expect(await new.start() == nil)
-        #expect(new.problem == "A phone cannot use that folder now." && new.place == Self.loglens && !new.canStart)
+        #expect(new.problem == "A phone cannot use that folder now." && new.place?.id == Self.loglens.id && !new.canStart)
         new.choose(.chat)
         #expect(new.problem == nil && new.canStart)
         #expect(await new.start() != nil)
