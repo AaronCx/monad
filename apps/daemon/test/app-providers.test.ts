@@ -407,7 +407,7 @@ test("a company in the place of the server that its name led to is agreed to lik
   const now = await whoGets(phone, PAID);
   expect([now.ask.split(" gets")[0], now.mark]).toEqual(["Anthropic", "company"]);
   const agreed = await agree(phone, id, PAID, now);
-  expect([agreed.status, agreed.json]).toEqual([200, { models: models("claude-x", "claude-y"), model: "claude-x" }]);
+  expect([agreed.status, runs(agreed.json)]).toEqual([200, { models: models("claude-x", "claude-y"), model: "claude-x" }]);
   const by = { by: "Phone", deviceId: phone.deviceId };
   expect(s.changes(id)).toEqual([{ backend: PAID, model: "claude-x", agreed: now.ask, ...by }]);
   expect(s.audited()).toEqual([{ sessionId: id, model: "claude-x", provider: "anthropic", agreed: true }]);
