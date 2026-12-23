@@ -2039,6 +2039,17 @@ private struct SlowKey: DeviceKey {
 }
 
 @MainActor @Suite struct UsageTests {
+    /// The computer names the registered folders. One that was picked on a phone is there all the same, so nobody says that it is gone.
+    @Test func aFolderWithoutANameIsNotCalledGone() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(projects: [], usage: ["timeZone": "Europe/Lisbon", "projects": [:], "sessions": [:], "entries": [entry("2026-12-16", "opus", "q", 100, nil)]])
+        let app = try await app(with: studio)
+        let usage = UsageModel(app)
+        await usage.load()
+        #expect(usage.projects.map(\.name) == ["A folder that is not registered"])
+        await app.end()
+    }
+
     private func entry(_ day: String, _ model: String, _ project: String?, _ input: Int64, _ cost: Double?) -> JSONValue {
         var fields: [String: JSONValue] = ["day": .string(day), "backend": "x", "model": .string(model), "sessionId": "s"]
         fields["projectId"] = project.map(JSONValue.string)

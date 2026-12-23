@@ -99,7 +99,7 @@ public final class UsageModel {
     public var projects: [Part] {
         sums { entry, usage, machine in
             guard let id = entry.projectId else { return ("", "No project") }
-            return ("\(machine) \(id)", usage.projects[id] ?? "A project that is gone")
+            return ("\(machine) \(id)", usage.projects[id] ?? "A folder that is not registered")
         }
     }
     public var machines: [Part] { sums { _, _, machine in (machine, machine) } }
