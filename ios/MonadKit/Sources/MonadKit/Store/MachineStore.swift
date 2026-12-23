@@ -115,27 +115,25 @@ public actor MachineStore {
         try onAnyDisk { try $0.query("SELECT text FROM drafts WHERE session = ?", .text(session)) { $0.text(0) }.first ?? "" }
     }
 
-    public func save(draft: String, for session: String) throws {
-        try onAnyDisk { db in
-            if draft.isEmpty {
-                try db.run("DELETE FROM drafts WHERE session = ?", .text(session))
-            } else {
-                try db.run("INSERT OR REPLACE INTO drafts (session, text) VALUES (?, ?)", .text(session), .text(draft))
-            }
-        }
-    }
-
     /// Messages that were sent and are not in the conversation yet, as whoever asks writes them.
     public func outbox(for session: String) throws -> Data? {
         try onAnyDisk { try $0.query("SELECT body FROM outbox WHERE session = ?", .text(session)) { $0.blob(0) }.first }
     }
 
-    public func save(outbox: Data?, for session: String) throws {
+    /// What is in the field and what left it, together or not at all: a text that moves from one to the other is always in one of them.
+    public func save(draft: String, outbox: Data?, for session: String) throws {
         try onAnyDisk { db in
-            if let outbox {
-                try db.run("INSERT OR REPLACE INTO outbox (session, body) VALUES (?, ?)", .text(session), .blob(outbox))
-            } else {
-                try db.run("DELETE FROM outbox WHERE session = ?", .text(session))
+            try db.transaction {
+                if draft.isEmpty {
+                    try db.run("DELETE FROM drafts WHERE session = ?", .text(session))
+                } else {
+                    try db.run("INSERT OR REPLACE INTO drafts (session, text) VALUES (?, ?)", .text(session), .text(draft))
+                }
+                if let outbox {
+                    try db.run("INSERT OR REPLACE INTO outbox (session, body) VALUES (?, ?)", .text(session), .blob(outbox))
+                } else {
+                    try db.run("DELETE FROM outbox WHERE session = ?", .text(session))
+                }
             }
         }
     }

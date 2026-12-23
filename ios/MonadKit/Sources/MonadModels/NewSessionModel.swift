@@ -84,6 +84,14 @@ public final class NewSessionModel {
         }
     }
 
+    /// The chosen one as the computer has it now. While the sheet is open it can learn the models of a backend that named none, or what else
+    /// one of them offers, as from the first session. `model` stays as it was chosen, or the same start would be another request.
+    private var chosen: ModelItem? {
+        guard let model else { return nil }
+        return models.first { $0.id == model.id } ?? (model.choice == nil ? models.first { $0.backend == model.backend } : nil)
+    }
+    public var modelUnavailable: Bool { model != nil && chosen?.isReady != true }
+
     public func load() async {
         guard let selected = machine else { return }
         let request = UUID()
@@ -101,9 +109,9 @@ public final class NewSessionModel {
     }
 
     public var canStart: Bool {
-        guard loading == nil, let machine, app.machine(machine.id) === machine, !machine.isKeyGone, let model,
-            models.contains(model), !projectUnavailable else { return false }
-        return !isBusy && model.isReady && machine.reach.isOnline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard loading == nil, let machine, app.machine(machine.id) === machine, !machine.isKeyGone, model != nil,
+            !modelUnavailable, !projectUnavailable else { return false }
+        return !isBusy && machine.reach.isOnline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (!isFix || project != nil)
     }
 

@@ -78,7 +78,7 @@ final class Demo {
             .call(title: "Read upload.ts", kind: "read"), .call(title: "Search for \"timeoutMs\"", kind: "search"),
             .call(title: "Edit upload.ts", kind: "edit", change: FileChange(path: "src/upload.ts", old: before, new: after)),
             .ask(title: command, kind: "execute", command: command, purpose: "Run the upload tests and show what changed", output: "14 pass\n 0 fail"),
-            .say("Done. All 14 tests pass, and an upload that is sent twice is now one file."),
+            .say("Done. All 14 tests pass, and an upload that is sent twice is now one file.", afterNo: "The tests did not run, so I cannot say whether the change works."),
         ]
     }
 
