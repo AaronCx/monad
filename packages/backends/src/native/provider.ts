@@ -16,7 +16,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
-import { ollamaModel } from "./ollama.ts";
+import { lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
@@ -495,6 +495,11 @@ export interface NativeModel {
     maxOutputTokens: number;
     providerOptions: NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
   };
+  /**
+   * What has to be so before a chat goes to a server of the owner's, asked before each turn. It has nothing of the chat and
+   * goes past `fetch`. Gives the settings that then hold, and throws why the server gets no chat.
+   */
+  look?: (signal: AbortSignal) => Promise<NativeModel["settings"]>;
   /** Whether the server's chat template may take no two calls at once (callsApart in history.ts). */
   oneCallEach: boolean;
   baseURL: string;
@@ -581,6 +586,10 @@ export function buildNativeModel(
   const entry = config.models?.[`${provider}/${spec.model}`] ?? {};
   const { contextWindow = usual, ...set } = entry;
   const model = models[dialect]()(spec.model);
+  // Not behind a key: such a gateway may let the chat through alone.
+  const isOpen = apiKey === undefined || isPlaceholder(apiKey);
+  const lookFirst = async (signal: AbortSignal) =>
+    ollamaSettings(entry, await lookAtOllama(spec.model, { ...common, fetch: nativeProviderFetch }, signal));
   return {
     ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
     settings: dialect === OLLAMA ? ollamaSettings(entry) : {
@@ -588,17 +597,21 @@ export function buildNativeModel(
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
       providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
     },
+    ...(dialect === OLLAMA && isOpen ? { look: lookFirst } : {}),
     oneCallEach: dialect === "local" || dialect === OLLAMA,
     baseURL,
   };
 }
 
 /**
- * What an Ollama is asked for, and what the loop goes by. The size is the file's, or the usual one. The loop is told nine
+ * What an Ollama is asked for, and what the loop goes by. The size is the file's, or the usual one, and never more than the
+ * model's `maximum`: Ollama would lower it to that without a word. The loop is told nine
  * tenths of it, because its count is an estimate and Ollama refuses a chat that is over. A quarter is the longest answer,
  * so that whole files fit beside it into a small one. The person's own number for that counts up to half of the size.
  */
-function ollamaSettings({ contextWindow: size = DEFAULT_CONTEXT_WINDOW, maxOutputTokens, providerOptions }: z.infer<typeof ModelEntry>): NativeModel["settings"] {
+function ollamaSettings(entry: z.infer<typeof ModelEntry>, maximum = Number.POSITIVE_INFINITY): NativeModel["settings"] {
+  const { contextWindow = DEFAULT_CONTEXT_WINDOW, maxOutputTokens, providerOptions } = entry;
+  const size = Math.min(contextWindow, maximum);
   return {
     contextWindow: Math.floor(size * 0.9),
     maxOutputTokens: Math.min(maxOutputTokens ?? Math.floor(size / 4), Math.floor(size / 2)),
@@ -671,6 +684,9 @@ export function providerErrorText(error: unknown, backend: string): string {
   const { statusCode: status } = Object(cause) as Partial<APICallError>;
   if (APICallError.isInstance(cause) && status === undefined) {
     return `${name} does not answer. It may be off or asleep. Try again later or choose another model.`;
+  }
+  if (cause instanceof UnfitServerError) {
+    return `${name} ${cause.message}`;
   }
   if (status === 402 || NO_MONEY.test(toldBy(cause))) {
     return `${name} says that there is no money left on this key, or that a spending limit is reached. Add money or raise the limit there, or choose another model.`;

@@ -86,6 +86,73 @@ async function textOf({ body }: Response, limit: number): Promise<string | undef
   return text + decoder.decode();
 }
 
+/** What is wrong with a server that did answer, in words that go on after its name. */
+export class UnfitServerError extends Error {}
+
+/** The first one that knows `truncate` for a chat. One before it leaves messages out without a word. */
+const OLDEST = [0, 12, 6];
+/** For each of the two questions. A computer that is asleep would otherwise be waited for as long as a slow model. */
+const LOOK_LIMIT_MS = 5000;
+const LOOK_SIZE_LIMIT = 1024 * 1024;
+const Version = z.object({ version: z.string().transform((text) => /^\d+\.\d+\.\d+/.exec(text)?.[0]).pipe(z.string()) });
+const Shown = z.object({ model_info: z.record(z.string(), z.unknown()) });
+
+const isBefore = (version: string, oldest: number[]) => {
+  const numbers = version.split(".").map(Number);
+  const at = oldest.findIndex((number, index) => number !== numbers[index]);
+  return at !== -1 && (numbers[at] as number) < (oldest[at] as number);
+};
+
+/** What a server says to a question that is no chat. Undefined where that is no JSON, or more than anybody reads. */
+async function question(server: OllamaServer, path: string, body: object | undefined, signal: AbortSignal): Promise<unknown> {
+  const limit = AbortSignal.timeout(LOOK_LIMIT_MS);
+  try {
+    const response = await ask(server, path, body, AbortSignal.any([signal, limit]));
+    return parsed((await textOf(response, LOOK_SIZE_LIMIT)) ?? "");
+  } catch (error) {
+    if (!limit.aborted || signal.aborted) {
+      throw error;
+    }
+    const message = `Ollama did not answer within ${LOOK_LIMIT_MS / 1000} s`;
+    throw new APICallError({ message, url: `${server.baseURL}${path.slice(1)}`, requestBodyValues: {}, cause: error });
+  }
+}
+
+/**
+ * Looks whether a chat may go to an Ollama, and gives the most that its model holds, or undefined where it does not say.
+ * Throws where nobody answers, where that is no Ollama, and where it is one that cuts a chat. Nothing of a chat goes out.
+ */
+export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal): Promise<number | undefined> {
+  const stranger = () =>
+    new UnfitServerError(
+      "does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.",
+    );
+  const { data } = Version.safeParse(
+    await question(server, "/api/version", undefined, signal).catch((error) => {
+      const { code, statusCode = 0 } = error as { code?: unknown; statusCode?: number };
+      // A refused key and a gateway's trouble have sentences of their own.
+      const isStranger = code === "UnexpectedRedirect" || (statusCode >= 400 && statusCode < 500 && statusCode !== 401 && statusCode !== 403);
+      throw isStranger ? stranger() : error;
+    }),
+  );
+  if (!data) {
+    throw stranger();
+  }
+  if (isBefore(data.version, OLDEST)) {
+    throw new UnfitServerError(
+      `is too old for monad: it is version ${data.version}. Update Ollama there to ${OLDEST.join(".")} or later, or choose another model.`,
+    );
+  }
+  const shown = await question(server, "/api/show", { model: modelId }, signal).catch((error) => {
+    if (signal.aborted) {
+      throw error;
+    }
+    return undefined; // The chat itself then says what is wrong, such as a model that is not there.
+  });
+  const info = Shown.safeParse(shown).data?.model_info ?? {};
+  return z.int().positive().safeParse(info[`${info["general.architecture"]}.context_length`]).data;
+}
+
 /** One message of the chat. A result of a call is a message of its own. */
 function messagesOf(message: Message): object[] {
   if (message.role === "system") {

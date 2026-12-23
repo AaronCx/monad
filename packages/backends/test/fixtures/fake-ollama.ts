@@ -39,8 +39,8 @@ export interface OllamaAsked {
 /** The size that a model is loaded with where a request names none. */
 const USUAL_CONTEXT = 4096;
 
-/** The tokens of a chat, as good as a character count can say it. */
-const tokensOf = (...sent: unknown[]) => Math.ceil(sent.map((each) => JSON.stringify(each ?? "").length).reduce((a, b) => a + b) / 4);
+/** The characters of a chat, which are as good a count of its tokens as a fake can have. */
+const charsOf = (...sent: unknown[]) => sent.map((each) => JSON.stringify(each ?? "").length).reduce((a, b) => a + b);
 
 const atLeast = (version: string, least: number[]) => {
   const has = version.split(".").map(Number);
@@ -70,7 +70,8 @@ function answer(messages: Json[]): (Json | undefined)[] {
   return [...(word === "think" ? thought : []), ...said, done("stop")];
 }
 
-export function startFakeOllama(options: { version?: string; key?: string; models?: Record<string, FakeModel> } = {}) {
+export function startFakeOllama(options: { version?: string; key?: string; models?: Record<string, FakeModel>; charsPerToken?: number } = {}) {
+  const tokensOf = (...sent: unknown[]) => Math.ceil(charsOf(...sent) / (options.charsPerToken ?? 4));
   const requests: OllamaAsked[] = [];
   /** By model, the size that it was last loaded with: what `ollama ps` shows. */
   const loaded: Record<string, number> = {};
@@ -79,6 +80,8 @@ export function startFakeOllama(options: { version?: string; key?: string; model
     models: options.models ?? { "qwen3:8b": { context: 40_960, capabilities: ["completion", "tools", "thinking"] } },
     /** Messages that were left out of a chat without a word. */
     cut: 0,
+    /** The paths that get no answer, as on a computer that is asleep behind something that takes connections for it. */
+    silent: [] as string[],
   };
   const refuse = (error: string, status = 400) => Response.json({ error }, { status });
 
@@ -163,6 +166,9 @@ export function startFakeOllama(options: { version?: string; key?: string; model
       });
       if (options.key !== undefined && asked.authorization !== `Bearer ${options.key}`) {
         return refuse("unauthorized", 401);
+      }
+      if (state.silent.includes(path)) {
+        return await new Promise<Response>(() => {});
       }
       switch (`${http.method} ${path}`) {
         case "GET /api/version":

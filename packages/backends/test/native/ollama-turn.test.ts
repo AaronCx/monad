@@ -1,0 +1,293 @@
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { cleanUpDaemons, errors, results, session, updateOf } from "./scripted.ts";
+
+/**
+ * A turn on Ollama (decision record 0011, "Ollama"): the look before it, the size of the text, and what becomes of a
+ * message where that look or the chat fails.
+ */
+
+setDefaultTimeout(60_000);
+
+const QWEN = "native:ollama/qwen3:8b";
+/** All that somebody has to write for it. */
+const ONE_LINE = { models: { "ollama/qwen3:8b": {} } };
+const SILENT = "ollama does not answer. It may be off or asleep. Try again later or choose another model.";
+const STRANGER =
+  "ollama does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.";
+
+const servers: { stop: () => unknown }[] = [];
+afterEach(async () => {
+  await cleanUpDaemons();
+  for (const server of servers.splice(0)) {
+    server.stop();
+  }
+});
+function ollama(options: Parameters<typeof startFakeOllama>[0] = {}) {
+  const server = startFakeOllama(options);
+  servers.push(server);
+  return server;
+}
+/** A program that is no Ollama, or one with a trick. */
+function other(fetch: (path: string) => Response | Promise<Response>) {
+  const paths: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 0,
+    fetch: (request) => {
+      const { pathname } = new URL(request.url);
+      paths.push(pathname);
+      return fetch(pathname);
+    },
+  });
+  servers.push({ stop: () => server.stop(true) });
+  return { port: String(server.port), url: `http://127.0.0.1:${server.port}/`, paths };
+}
+/** It waits between its pieces, because server and reader are one process here. */
+const endless = () =>
+  new ReadableStream({
+    async pull(controller) {
+      controller.enqueue(new Uint8Array(65_536).fill(32));
+      await Bun.sleep(0);
+    },
+  });
+/** A session on the Ollama at a port, with the loop's own model in place of a scripted one. */
+const on = (port: string, config: object = ONE_LINE, backend = QWEN) =>
+  session([], { backend, config, env: { MONAD_OLLAMA_PORT: port }, options: { model: undefined } });
+type Run = Awaited<ReturnType<typeof on>>;
+const failed = async (turn: Promise<unknown>) => await turn.then(() => undefined, (error: Error) => error.message);
+const said = (run: Run) =>
+  run.log().flatMap((event) => {
+    const update = event.kind === "update" ? updateOf(event) : undefined;
+    return update?.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? [update.content.text] : [];
+  }).join("");
+const LOOK = ["GET /api/version", "POST /api/show"];
+async function until(is: () => boolean) {
+  for (const start = Date.now(); !is(); await Bun.sleep(5)) {
+    if (Date.now() - start > 20_000) {
+      throw new Error("it did not come");
+    }
+  }
+}
+
+test("one line in providers.json is enough for a turn with a tool, and each turn begins with a look that has nothing of the chat", async () => {
+  const server = ollama();
+  const run = await on(server.port);
+  writeFileSync(join(run.cwd, "README.md"), "a number: 4711\n");
+  await run.prompt("read it");
+  expect(results(run.log())[0]).toContain("4711");
+  expect(said(run)).toContain("result: ");
+  expect(server.paths()).toEqual([...LOOK, "POST /api/chat", "POST /api/chat"]);
+  await run.prompt("and now?");
+  expect(server.paths().slice(4)).toEqual([...LOOK, "POST /api/chat"]);
+  expect(server.requests.slice(0, 2).map(({ body }) => body)).toEqual([{}, { model: "qwen3:8b" }]);
+  expect(server.chats().map(({ body }) => [body.truncate, body.shift, body.options])).toEqual(
+    Array(3).fill([false, false, { num_ctx: 32_768, num_predict: 8192 }]),
+  );
+  expect([server.loaded, server.state.cut]).toEqual([{ "qwen3:8b": 32_768 }, 0]);
+  expect(server.chats().at(-1)?.body.messages.filter(({ role }: { role: string }) => role === "user").map(({ content }: { content: string }) => content)).toEqual(["read it", "and now?"]);
+});
+
+test("no more is asked for than the model holds, and where nobody says how much that is the turn goes on", async () => {
+  const models = { "qwen3:8b": { context: 8192 }, big: { context: 131_072 }, middle: { context: 40_960 } };
+  const server = ollama({ models });
+  const size = async (model: string, entry: object) => {
+    const run = await on(server.port, { models: { [`ollama/${model}`]: entry } }, `native:ollama/${model}`);
+    await run.prompt("hi");
+    const { num_ctx, num_predict } = (server.chats().at(-1) as (typeof server.requests)[number]).body.options;
+    const used = run.log().map((event) => (event.kind === "update" ? updateOf(event) : undefined)).findLast((update) => update?.sessionUpdate === "usage_update");
+    return [num_ctx, num_predict, used && "size" in used && used.size];
+  };
+  expect(await size("qwen3:8b", {})).toEqual([8192, 2048, 7372]);
+  expect(await size("big", {})).toEqual([32_768, 8192, 29_491]);
+  expect(await size("big", { contextWindow: 100_000 })).toEqual([100_000, 25_000, 90_000]);
+  expect(await size("middle", { contextWindow: 100_000 })).toEqual([40_960, 10_240, 36_864]);
+  server.state.silent = ["/api/show"];
+  expect(await size("middle", {})).toEqual([32_768, 8192, 29_491]);
+});
+
+test("another model gets the size that it holds itself", async () => {
+  const server = ollama({ models: { "qwen3:8b": { context: 8192 }, big: { context: 131_072 } } });
+  const run = await on(server.port);
+  await run.prompt("one");
+  run.manager.setOptions(run.id, { backend: "native:ollama/big" });
+  await run.prompt("two");
+  run.manager.setOptions(run.id, { backend: QWEN });
+  await run.prompt("three");
+  expect(server.chats().map(({ body }) => [body.model, body.options.num_ctx])).toEqual([["qwen3:8b", 8192], ["big", 32_768], ["qwen3:8b", 8192]]);
+});
+
+test("a chat that is too long ends the turn with its sentence, and nothing is left out of it", async () => {
+  // A text with far more tokens than its characters let one guess, so that only the server knows.
+  const server = ollama({ charsPerToken: 0.5 });
+  const run = await on(server.port);
+  await run.prompt("one");
+  const before = server.chats().length;
+  expect(await failed(run.prompt(`two ${"x".repeat(16_000)}`))).toBe("This chat no longer fits this model. Choose a model with more room.");
+  expect(errors(run.log())).toEqual(["This chat no longer fits this model. Choose a model with more room."]);
+  expect([server.chats().length, server.state.cut]).toEqual([before + 1, 0]);
+});
+
+describe("a stop ends the wait", () => {
+  test.each([
+    ["while the model is loaded", "load it", []],
+    ["while it answers", "stall it", []],
+    ["while the look has no answer", "hi", ["/api/version"]],
+    ["while the look has half of its answers", "hi", ["/api/show"]],
+  ] as const)("%s", async (_when, text, silent) => {
+    const server = ollama();
+    server.state.silent = [...silent];
+    const run = await on(server.port);
+    const turn = run.prompt(text);
+    const last = () => (silent.length > 0 ? server.requests.at(-1)?.path === silent[0] : server.chats().length === 1);
+    await until(last);
+    const start = Date.now();
+    await run.manager.cancel(run.id);
+    expect(await turn).toMatchObject({ stopReason: "cancelled" });
+    expect(Date.now() - start).toBeLessThan(2000);
+    await until(() => server.requests.at(-1)?.aborted === true);
+    expect(server.chats()).toHaveLength(silent.length > 0 ? 0 : 1);
+    expect(errors(run.log())).toEqual([]);
+  });
+
+  test("and so does the end of the session", async () => {
+    const server = ollama();
+    const run = await on(server.port);
+    const turn = failed(run.prompt("load it"));
+    await until(() => server.chats().length === 1);
+    const start = Date.now();
+    await run.manager.close(run.id);
+    await turn;
+    expect(Date.now() - start).toBeLessThan(2000);
+    await until(() => server.chats()[0]?.aborted === true);
+  });
+});
+
+test("an Ollama that would cut a chat without a word gets none, and says why; after its update the message is in the chat", async () => {
+  const server = ollama({ version: "0.12.5" });
+  const run = await on(server.port);
+  const old = (version: string) => `ollama is too old for monad: it is version ${version}. Update Ollama there to 0.12.6 or later, or choose another model.`;
+  expect(await failed(run.prompt("one"))).toBe(old("0.12.5"));
+  expect(errors(run.log())).toEqual([old("0.12.5")]);
+  for (const version of ["0.9.12", "0.0.0", "0.11.99"]) {
+    server.state.version = version;
+    expect(await failed(run.prompt(version))).toBe(old(version));
+  }
+  expect(server.chats()).toEqual([]);
+  for (const version of ["0.12.6", "0.12.10-rc1", "0.13.0", "1.0.0"]) {
+    server.state.version = version;
+    await run.prompt(version);
+  }
+  expect(server.chats()).toHaveLength(4);
+  expect(server.chats()[0]?.body.messages.slice(1).map(({ content }: { content: string }) => content).join("\n")).toContain("one");
+});
+
+describe("a program in the place of Ollama gets nothing of a chat", () => {
+  const cases: [string, () => Response][] = [
+    ["a page", () => new Response("<html>hello</html>", { headers: { "content-type": "text/html" } })],
+    ["other JSON", () => Response.json({ error: "Unexpected endpoint or method. (GET /api/version)" })],
+    ["a version that is none", () => Response.json({ version: "http://192.0.2.1/x" })],
+    ["no such page", () => new Response("404", { status: 404 })],
+    ["a way to somewhere else", () => new Response(null, { status: 302, headers: { location: "/elsewhere" } })],
+    ["more than anybody reads", () => new Response(endless())],
+  ];
+  test.each(cases)("%s", async (_what, answer) => {
+    const server = other(answer);
+    const run = await on(server.port);
+    expect(await failed(run.prompt("one"))).toBe(STRANGER);
+    expect(server.paths).toEqual(["/api/version"]);
+  });
+
+  test("one that wants a key says so", async () => {
+    const server = ollama({ key: "sk-0123456789abcdef" });
+    const run = await on(server.port);
+    expect(await failed(run.prompt("one"))).toStartWith("ollama does not accept the API key, or wants one and has none (HTTP 401).");
+    expect(server.paths()).toEqual(["GET /api/version"]);
+  });
+});
+
+describe("where nobody answers", () => {
+  test("nothing listens: the turn ends at once, the message stays in the chat, and the next one goes on", async () => {
+    const gone = ollama();
+    gone.stop();
+    const run = await on(gone.port);
+    const start = Date.now();
+    expect(await failed(run.prompt("one"))).toBe(SILENT);
+    expect(Date.now() - start).toBeLessThan(4000); // Windows tries for 2 s before it says so.
+    expect(run.log().filter(({ kind }) => kind === "error").map(({ payload }) => payload)).toEqual([{ message: SILENT }]);
+    const server = ollama();
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify({ ...ONE_LINE, providers: { ollama: { baseURL: server.url } } }), { mode: 0o600 });
+    await run.prompt("two");
+    expect(server.chats()[0]?.body.messages.slice(1).map(({ content }: { content: string }) => content).join("\n")).toContain("one");
+  });
+
+  test("it is silent: the turn ends after about five seconds, and no other provider gets a request", async () => {
+    const [server, pc] = [ollama(), other(() => new Response("no", { status: 400 }))];
+    server.state.silent = ["/api/version"];
+    const run = await on(server.port, { ...ONE_LINE, providers: { pc: { baseURL: `${pc.url}v1` } } });
+    const start = Date.now();
+    expect(await failed(run.prompt("one"))).toBe(SILENT);
+    const took = Date.now() - start;
+    expect(took).toBeGreaterThan(4500);
+    expect(took).toBeLessThan(9000);
+    expect([server.paths(), pc.paths]).toEqual([["GET /api/version"], []]);
+  });
+});
+
+test("an address that is put right while the old one is looked at gets the message", async () => {
+  const right = ollama();
+  const wrong = other((path) => {
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify({ ...ONE_LINE, providers: { ollama: { baseURL: right.url } } }), { mode: 0o600 });
+    return path === "/api/version" ? Response.json({ version: "0.1.0" }) : new Response("no", { status: 400 });
+  });
+  const run = await on("1", { ...ONE_LINE, providers: { ollama: { baseURL: wrong.url } } });
+  await run.prompt("one");
+  expect([wrong.paths, right.paths()]).toEqual([["/api/version"], [...LOOK, "POST /api/chat"]]);
+  expect(errors(run.log())).toEqual([]);
+});
+
+test("one behind a key is not looked at, because a gateway may know the chat alone; a word is no key", async () => {
+  const KEY = "sk-0123456789abcdef";
+  const server = ollama({ key: KEY });
+  const run = await on("1", { ...ONE_LINE, providers: { ollama: { baseURL: server.url, apiKey: KEY } } });
+  await run.prompt("hi");
+  expect(server.paths()).toEqual(["POST /api/chat"]);
+  const open = ollama();
+  const next = await on("1", { ...ONE_LINE, providers: { ollama: { baseURL: open.url, apiKey: "ollama" } } });
+  await next.prompt("hi");
+  expect(open.paths()).toEqual([...LOOK, "POST /api/chat"]);
+});
+
+test("a proxy that would get its requests stops it before the first one, the look's as well", async () => {
+  const server = ollama();
+  const met: string[] = [];
+  const proxy = other((path) => {
+    met.push(path);
+    return new Response("no", { status: 400 });
+  });
+  const module = JSON.stringify(import.meta.resolve("../../src/native/provider.ts"));
+  // In a process of its own, since Bun reads the proxy once.
+  const code = `
+    import { buildNativeModel } from ${module};
+    try {
+      const env = { MONAD_HOME: "none", MONAD_OLLAMA_PORT: "${server.port}" };
+      const { look } = buildNativeModel({ kind: "native", provider: "ollama", model: "qwen3:8b" }, {}, env, { idBaseUrl: "any" });
+      console.log(JSON.stringify(await look(new AbortController().signal)));
+    } catch (error) {
+      console.log(error.message);
+    }`;
+  const run = async (more: Record<string, string>) => {
+    const { PATH, SystemRoot } = process.env;
+    const child = Bun.spawn([process.execPath, "-e", code], { env: { PATH, SystemRoot, HTTP_PROXY: proxy.url, ...more }, stdin: "ignore", stdout: "pipe" });
+    return (await new Response(child.stdout).text()).trim();
+  };
+  expect(await run({})).toBe(
+    `HTTP_PROXY is set, so a proxy would get the requests to ${server.url}, keys included; add 127.0.0.1 to NO_PROXY in the environment monad starts from`,
+  );
+  expect([server.paths(), met]).toEqual([[], []]);
+  expect(JSON.parse(await run({ NO_PROXY: "127.0.0.1" }))).toMatchObject({ contextWindow: 29_491 });
+  expect([server.paths(), met]).toEqual([LOOK, []]);
+});

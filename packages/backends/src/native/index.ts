@@ -167,13 +167,13 @@ export class NativeBackend implements SessionBackend {
   }
 
   /** What a turn asks for and how its failures read, by the backend id. Throws what is wrong with the id or its settings. */
-  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "thinking" | "settings" | "oneCallEach" | "errorText"> {
+  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "thinking" | "settings" | "look" | "oneCallEach" | "errorText"> {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
     }
     const { idBaseUrl, env = process.env, model: scripted } = this.options;
-    const { model, thinking, settings, oneCallEach, baseURL } = orSetupError(
+    const { model, thinking, settings, look, oneCallEach, baseURL } = orSetupError(
       () => buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request }),
       `monad cannot use ${spec.provider} as it is set up now. On the computer run: monad harness`,
       spec.baseURL === undefined ? "model" : undefined, // With an address of its own it keeps its model, so no choice helps.
@@ -183,12 +183,28 @@ export class NativeBackend implements SessionBackend {
       model: scripted ?? this.watched(model),
       thinking: scripted ? this.options.thinking : thinking,
       settings,
+      look: scripted === undefined && look ? (signal) => this.lookFirst(look(signal), signal) : undefined,
       oneCallEach,
       errorText: (error) => {
         console.error(`monad native: ${this.secrets.scrub(providerErrorDetail(error, baseURL)).slice(0, 1000)}`);
         return this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500);
       },
     };
+  }
+
+  /**
+   * The look before a turn. Where the server gets no chat, the message stays in it as one that a server did not answer, so
+   * whoever sends it is asked as before a request: it can have another provider by now, or another address.
+   */
+  private async lookFirst(looking: ReturnType<NonNullable<NativeModel["look"]>>, signal: AbortSignal): Promise<NativeModel["settings"]> {
+    try {
+      return await looking;
+    } catch (error) {
+      if (!signal.aborted) {
+        this.message?.ask(this.isOutdated());
+      }
+      throw error;
+    }
   }
 
   private config(): ProvidersConfig {
