@@ -73,6 +73,20 @@ const EffortSchema = z.string().min(1).max(100);
 /** The id of a backend in the machine's list. Any text: one that is not in it gets a refusal that says so. */
 const ListedBackendSchema = z.string().min(1).max(300);
 
+/** The sentence and the mark of a provider, from one and the same answer with the machine's list (ModelProvider), letter for letter. */
+const ReadProviderSchema = z.strictObject({ ask: z.string().min(1).max(2000), mark: z.string().min(1).max(64) });
+
+/**
+ * details-v1: what the person saw as they signed a start. Each part stands for itself, and one that is there and is not so
+ * any more refuses the start before anything is made: with agreement_needed for who gets the chat, a model of monad's own
+ * loop, and with folder_changed for what the folder was.
+ */
+export const ShownSchema = z.strictObject({
+  provider: ReadProviderSchema.optional(),
+  folder: z.strictObject({ registered: z.boolean().optional(), repository: z.boolean().optional() }).optional(),
+});
+export type Shown = z.infer<typeof ShownSchema>;
+
 /**
  * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
  * phone omits model and effort when it has none. mode is read as a string here: "review" and any mode the
@@ -89,9 +103,13 @@ export const NewSessionSchema = z
     mode: z.string().max(32),
     ownCopy: z.boolean().optional(),
     prompt: NewPromptSchema,
+    shown: ShownSchema.optional(),
   })
   .refine(({ projectId, folder }) => !folder || (typeof projectId !== "string" && folder.path.length > 0), {
     error: "name a project or a folder in an area",
+  })
+  .refine(({ projectId, folder, shown }) => shown?.folder === undefined || typeof projectId === "string" || Boolean(folder), {
+    error: "a plain chat has no folder that was shown",
   });
 export type NewSession = z.infer<typeof NewSessionSchema>;
 
@@ -110,14 +128,9 @@ export type ChangeOptions = z.infer<typeof ChangeOptionsSchema>;
 
 /**
  * POST /app/v1/sessions/:id/provider, signed: a person agrees that this provider gets the whole chat, and the chat goes on
- * there (decision record 0017). `ask` and `mark` are the provider's own from one and the same answer with the machine's
- * list (ModelProvider), letter for letter.
+ * there (decision record 0017).
  */
-export const AgreeToProviderSchema = z.strictObject({
-  backend: ListedBackendSchema,
-  ask: z.string().min(1).max(2000),
-  mark: z.string().min(1).max(64),
-});
+export const AgreeToProviderSchema = ReadProviderSchema.extend({ backend: ListedBackendSchema });
 
 /** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
 export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);

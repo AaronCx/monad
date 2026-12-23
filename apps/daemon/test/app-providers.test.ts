@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptResponse } from "@agentclientprotocol/sdk";
@@ -463,6 +463,66 @@ test("a chat can go back to a model that it ran on, also where the settings neve
   s.configure("http://192.0.2.7:11434/v1", [PC, PAID]);
   const { models: offered, own: gone } = SessionOptionsSchema.parse((await phone.send("GET", options(other))).json);
   expect([offered, gone?.map(({ id }) => id)]).toEqual([models("llama", "qwen"), [PC2]]);
+});
+
+test("a start that carries who gets the chat begins only while that is so, and without it as ever", async () => {
+  const s = await setup();
+  const phone = await pair(s.door);
+  expect((await phone.machine()).json.capabilities).toContain("details-v1");
+  const begin = async (id: string, more: object) => {
+    const body = { backend: PC, mode: "interactive", prompt: { id, text: "Look at the build" }, ...more };
+    return await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+  };
+  const chats = join(s.root, "home", "worktrees", "chat");
+  const made = () => ({
+    sessions: s.manager.list().length,
+    folders: existsSync(chats) ? readdirSync(chats).length : 0,
+    audited: s.door.devices.auditLog().filter(({ kind }) => kind === "session_started").length,
+  });
+  const [seen, other] = [await whoGets(phone, PC), await whoGets(phone, PAID)];
+  const nothing = made();
+
+  // Another address under the same name, with the same sentence; another sentence; another provider; one that has none.
+  s.configure("http://192.0.2.8:11434/v1");
+  expect((await whoGets(phone, PC)).ask).toBe(seen.ask);
+  const refused = [
+    await begin("one", { shown: { provider: seen } }),
+    await begin("one", { shown: { provider: { ...(await whoGets(phone, PC)), ask: "yes" } } }),
+    await begin("one", { shown: { provider: other } }),
+    await begin("one", { backend: "claude-acp", shown: { provider: seen } }),
+  ];
+  expect(refused.map(({ status, json }) => [status, json.error])).toEqual(refused.map(() => [409, { code: "agreement_needed", message: REFUSED }]));
+  // One that the settings do not name any more says that, as before.
+  expect(refusal(await begin("one", { backend: "native:pc/gone", shown: { provider: seen } }))).toEqual([400, "backend_unavailable"]);
+  expect([made(), s.store.writing.start(phone.deviceId as string, "one")]).toEqual([nothing, undefined]);
+
+  // The message's id is still free, and what the start stands on is what was signed.
+  const now = await whoGets(phone, PC);
+  const body = { shown: { provider: now } };
+  const begun = await begin("one", body);
+  expect([begun.status, begun.json.backend]).toEqual([200, PC]);
+  expect(s.store.agreed(begun.json.id).get("pc")).toBe(now.mark);
+  await waitFor(() => s.turns.length === 1, "the first message");
+  // Sent again after an answer that got lost, it is the same session: it is made, whatever the settings say by now.
+  s.configure("http://192.0.2.9:11434/v1");
+  expect((await begin("one", body)).json.id).toBe(begun.json.id);
+  // An app that says nothing of it starts where the settings lead now.
+  for (const [id, more] of [["two", {}], ["three", { shown: {} }]] as const) {
+    expect((await begin(id, more)).status).toBe(200);
+  }
+
+  // The settings change while the chat's folder is made, after the first look: monadd asks then whether the phone is still paired.
+  const [before, late] = [made(), await whoGets(phone, PC)];
+  const isActive = s.door.devices.isActive.bind(s.door.devices);
+  const paired = spyOn(s.door.devices, "isActive").mockImplementation((id) => {
+    if (made().folders > before.folders) {
+      s.configure("http://192.0.2.10:11434/v1");
+    }
+    return isActive(id);
+  });
+  const answer = await begin("four", { shown: { provider: late } });
+  paired.mockRestore();
+  expect([refusal(answer), made(), s.store.writing.start(phone.deviceId as string, "four")]).toEqual([[409, "agreement_needed"], before, undefined]);
 });
 
 test("a message that waits goes to the provider that holds as it is sent, and a running turn stays where it began", async () => {

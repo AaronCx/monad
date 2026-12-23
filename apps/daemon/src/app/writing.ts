@@ -337,10 +337,13 @@ export class AppWriting {
     if (refusesCommand(body.backend, [{ type: "text", text: body.prompt.text }])) {
       return no("command_refused");
     }
-    // A folder named by its place in an area can be a registered one, which counts then.
-    const place = chat ? undefined : body.folder ? projects.pick(body.folder) : projects.usableById(body.projectId as string);
+    const place = this.placeOf(body);
     if (!chat && !place) {
       return no("project_unavailable");
+    }
+    const changed = this.changedSince(body, place);
+    if (changed !== undefined) {
+      return no(changed);
     }
     const picked = place !== undefined && "kind" in place;
     // A copy and fix mode take the folder's code for the person's own, which nobody has said of a picked one.
@@ -368,10 +371,12 @@ export class AppWriting {
     } catch {
       return no("start_failed");
     }
-    // A revocation that answered while the folder was made: nothing more happens for this device.
-    if (!devices.isActive(device.id)) {
+    // A revocation that answered while the folder was made: nothing more happens for this device. And git can have taken
+    // minutes for a copy, so what was shown is looked at again, in the step that makes the session.
+    const late = devices.isActive(device.id) ? this.changedSince(body, this.placeOf(body)) : "unauthorized";
+    if (late !== undefined) {
       await folder.discard().catch(() => {});
-      return no("unauthorized");
+      return no(late);
     }
     store.writing.atomically(() => {
       manager.createRecord({
@@ -437,6 +442,31 @@ export class AppWriting {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
     }
     return refusal;
+  }
+
+  /** The folder that a start names, as it is now. One named by its place in an area can be a registered one, which counts then. */
+  private placeOf({ projectId, folder }: NewSession): ProjectRow | PickedFolder | undefined {
+    const { projects } = this.options;
+    return folder ? projects.pick(folder) : typeof projectId === "string" ? projects.usableById(projectId) : undefined;
+  }
+
+  /** What the person saw as they signed a start and what is not so now, as the code that says it; undefined where all of it holds. */
+  private changedSince({ backend, shown }: NewSession, place: ProjectRow | PickedFolder | undefined): AppErrorCode | undefined {
+    if (shown?.folder) {
+      // monadd registers no folder but a repository.
+      const now = place && ("kind" in place ? { registered: false, repository: place.kind === "repository" } : { registered: true, repository: true });
+      const { registered = now?.registered, repository = now?.repository } = shown.folder;
+      if (now === undefined || registered !== now.registered || repository !== now.repository) {
+        return "folder_changed";
+      }
+    }
+    if (shown?.provider) {
+      const now = this.backends().find(({ id }) => id === backend)?.provider;
+      if (now?.ask !== shown.provider.ask || now.mark !== shown.provider.mark) {
+        return "agreement_needed";
+      }
+    }
+    return undefined;
   }
 
   /**

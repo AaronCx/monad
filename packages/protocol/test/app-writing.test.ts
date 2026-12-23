@@ -157,6 +157,37 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
     }
   });
 
+  test("a start with what the person saw: who gets the chat, and what the folder was, each part for itself", () => {
+    const body = { backend: "native:pc/qwen", mode: "interactive", prompt: { id: "m1", text: "x" } };
+    const [projectId, provider] = ["a1b2c3d4-0000-4000-8000-000000000001", { ask: "It gets this chat.", mark: "0123456789abcdef" }];
+    const taken = [
+      { shown: {} },
+      { shown: { provider } },
+      { projectId, shown: { provider, folder: { registered: true, repository: true } } },
+      { projectId, shown: { folder: { registered: false } } },
+      { folder: { areaId: projectId, path: ["github"] }, shown: { folder: { repository: false } } },
+      { projectId, shown: { folder: {} } },
+    ];
+    for (const more of taken) {
+      expect(NewSessionSchema.parse({ ...body, ...more })).toEqual({ ...body, ...more });
+    }
+    const refused = [
+      { shown: null },
+      { shown: { provider: { ask: provider.ask } } },
+      { shown: { provider: { mark: provider.mark } } },
+      { shown: { provider: { ...provider, baseURL: "http://x" } } },
+      { projectId, shown: { folder: { registered: "yes" } } },
+      { projectId, shown: { folder: { path: ["github"] } } },
+      { projectId, shown: { mode: "interactive" } },
+      // A plain chat has no folder that anybody could have seen.
+      { shown: { folder: { registered: true } } },
+      { projectId: null, folder: null, shown: { folder: {} } },
+    ];
+    for (const more of refused) {
+      expect({ more, ok: NewSessionSchema.safeParse({ ...body, ...more }).success }).toEqual({ more, ok: false });
+    }
+  });
+
   test("what the phone sends: its encoder sorts keys and leaves a nil optional out", () => {
     const id = "6f1c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5";
     expect(NewSessionSchema.parse(JSON.parse(`{"backend":"claude-acp","mode":"interactive","ownCopy":false,"prompt":{"id":"${id}","text":"hi"}}`))).toEqual({

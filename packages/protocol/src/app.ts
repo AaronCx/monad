@@ -50,6 +50,8 @@ export const APP_CAPABILITIES = [
   // Who says yes in a session (decision record 0018): what a session and a backend can have, a signed start, change and
   // message that name it in their address, and the way back to asking.
   "modes-v1",
+  // What a start says that the person saw as they signed it (`shown`).
+  "details-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */

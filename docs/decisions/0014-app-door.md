@@ -169,7 +169,7 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
-`providers-v1` and `modes-v1`) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
+`providers-v1`, `modes-v1` and `details-v1`) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
 `modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
 about accounts, paths or sessions. The answer waits for no vendor.
@@ -520,6 +520,30 @@ still be open (`folder_changed`, `session_closed`, kept as the start's refusal);
 session's summary. A repeat whose first message never went in (monadd stopped in between) sends it only where the
 phone may write now, and answers `folder_changed` otherwise. Until 2026-12-22 both said `not_writable`, "A phone can
 read this session but not write to it", to somebody who had asked for a new one.
+
+**What the person saw** (`shown`, capability `details-v1`). A person signs a start over what the phone showed, and that
+can be old by then. So the body can say it, and the signature covers it:
+
+```
+"shown": {"provider": {"ask": "Anthropic gets this whole chat: ...", "mark": "company"},
+          "folder": {"registered": true, "repository": true}}
+```
+
+`provider` is the sentence and the mark that the model's entry in the machine's list had, both together (record 0017).
+`folder` is whether the folder was registered and whether it was a repository, each for itself. Every part can be left
+out, and what is left out is not looked at. A part that is there and is not so now refuses the start, with
+`agreement_needed` or `folder_changed` (both 409), before anything is made: no folder, no session and no row for the
+message's id, which stays free. A plain chat with a `folder` in `shown` is `invalid_request`. A model or a folder that is
+not there at all is answered as before (`backend_unavailable`, `project_unavailable`), since there is nothing to compare.
+
+monadd compares twice: before it makes the folder, and again in the very step that writes the session down, because git
+can take minutes for a copy. What was made of a folder by then is taken back. Between the second look and the writing no
+other request runs and nothing is waited for, so what remains is another program that changes a file or a folder within
+that step. After it the session is there, and the rules of every session hold: the folder is looked at again before the first
+message goes in (`folder_changed`, then kept as the start's refusal, as above), and the mark of that step stays with the
+chat. But `providers.json` can get another address while the agent starts, and then the first message goes there, because
+the file is the owner's word; only the company itself in the place of a server of the owner's does not get it (record
+0017). A repeat of a start that made its session looks at none of this again.
 
 **Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch `monad/<short
 name>-<six hex digits of the session id>`, the short name from the first line of the first message, at the folder's

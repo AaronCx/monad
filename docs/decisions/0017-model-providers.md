@@ -212,8 +212,9 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 - **A new address in the file for the provider that a chat is on.** It gets the chat with the next message, and nobody is asked:
   the file is the owner's word (record 0011, "Another model"). A chat is on a provider from the agreement on, so this holds for
   one that was agreed to and has no message yet, too. An address that is gone is no new one ("The company itself").
-- **The address between the list and a start.** A phone signs a start with the backend's id, not with the sentence and the mark.
-  When the file changes in between, the chat begins where the file leads then.
+- **The address between the list and a start** of an app that does not say what it showed: such a chat begins where the file
+  leads then. Since 2026-12-23 a start can carry the sentence and the mark (`shown`, record 0014, "What the person saw"), and
+  is refused when they are not those of that moment. While its agent then starts, the file is the owner's word as ever.
 - **A chat from before the list** has no mark until its next message. It goes where the file leads at that moment, also to the
   company, because nothing says where it was before.
 - **Taking an agreement back.** A provider that got a chat has it. An entry that is taken out of the file gets no message more;
