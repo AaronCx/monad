@@ -586,9 +586,13 @@ test("a stop while the agent still starts holds too: the first message waits for
     const backend = backends.get(id) as Backend;
     expect(await soon(waitFor(() => backend.prompts.length > 0, "nothing").catch(() => {}))).toBe("still open");
     expect((await queue(id)).map(({ text }) => text)).toEqual(["start first"]);
-    expect(manager.queue(id).held).toBe(true);
+    expect(manager.queue(id)).toMatchObject({ held: true, heldFor: "message" });
     expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([
-      { message: "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back." },
+      {
+        message: "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back.",
+        heldFor: "message",
+        promptId: "first",
+      },
     ]);
     // Its repeat finds it there, and sends nothing either.
     expect((await start(project.id, permissions, {}, "first")).json).toMatchObject({ id, state: "idle" });

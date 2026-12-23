@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { plannedCommands } from "@aaroncx/checks";
-import { type PermissionsRefusal, PermissionsRefusalSchema, publicKeyOf, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
+import { ErrorPayloadSchema, type PermissionsRefusal, PermissionsRefusalSchema, publicKeyOf, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 import { checksBinding } from "../src/checks-binding.ts";
 import { DeviceStore } from "../src/devices.ts";
@@ -725,6 +725,22 @@ describe("a message in a session in which nothing asks", () => {
       s.backend.turns[at + 1]?.end();
     }
     expect(s.errors(s.id)).toEqual([WAITS]);
+  });
+
+  test("the log names the message, and what it waits for in the queue's own word, for each that comes to the front", async () => {
+    const s = await setup();
+    const events = () => s.store.replayKinds(s.id, ["error"]).map(({ payload }) => ErrorPayloadSchema.parse(payload));
+    for (const promptId of ["one", "two"]) {
+      s.manager.submit(s.id, s.message({ promptId, withDenial: true }));
+    }
+    const said = (promptId: string) => ({ message: WAITS, heldFor: "asking" as const, promptId });
+    expect([events(), s.manager.queue(s.id).heldFor]).toEqual([[said("one")], "asking"]);
+    s.manager.withdraw(s.id, "one");
+    expect(events()).toEqual([said("one")]);
+    s.manager.submit(s.id, s.message({ promptId: "signed" }));
+    expect([events(), s.manager.queue(s.id).heldFor]).toEqual([[said("one"), said("two")], "asking"]);
+    expect(ErrorPayloadSchema.safeParse({ message: WAITS, heldFor: "option" }).success).toBe(false);
+    expect(ErrorPayloadSchema.safeParse({ message: WAITS, promptId: 1 }).success).toBe(false);
   });
 
   test("nor does its phone's revocation; asking again sends the rest, and there a person is asked", async () => {

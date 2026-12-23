@@ -53,8 +53,8 @@ export const APP_CAPABILITIES = [
   // What a start says that the person saw as they signed it (`shown`); in the event of a message that was not sent, what
   // becomes of it (`becomes`); on the machine stream, that the lists of the folders changed; in a summary, where the folder
   // is in an area and that a phone picked it there (`folder`, `picked`); in a session's options, its `backend`; in the
-  // refusal of a start whose id was used, the session that has it (`sessionId`); of a held queue, what it waits for
-  // (`heldFor`).
+  // refusal of a start whose id was used, the session that has it (`sessionId`); of a held queue, and in the two events of a
+  // message that waits, what for (`heldFor`).
   "details-v1",
 ] as const;
 

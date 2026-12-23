@@ -193,11 +193,18 @@ export const PermissionsChangedPayloadSchema = z.object({
 });
 export type PermissionsChangedPayload = z.infer<typeof PermissionsChangedPayloadSchema>;
 
-/** Payload of an error event. */
+/**
+ * Payload of an error event. `heldFor` with `promptId` (details-v1) are in the two that say of a message that it waits, though
+ * no turn ended over it: `asking`, it is at the front where nothing asks and was not signed for that; `message`, somebody
+ * stopped the session before its first message was sent. The word is the queue's as the event was written.
+ */
 export const ErrorPayloadSchema = z.looseObject({
   message: z.string(),
   notSent,
   becomes,
+  heldFor: HeldForSchema.optional(),
+  /** The id of a phone's message that the event is about, where it says so (also OptionRefusedPayloadSchema). */
+  promptId: z.string().optional(),
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 

@@ -139,9 +139,13 @@ A waiting message keeps the mode that it was signed for, in the queue and over a
 
 **One that may not go holds up the others,** because messages go in the order in which they were sent. The log says it once for each:
 `A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once
-this session asks again. Or take it back and send it again. What was sent after it waits behind it.` Neither way out needs a
-signature, and so a queue that is held goes on by neither with nothing asked. When that message is taken back, or its phone is revoked,
-those behind it wait on, for the next message that may go there: whoever holds a phone that is not locked can take a message back. While an
+this session asks again. Or take it back and send it again. What was sent after it waits behind it.` For an app that event, and the one
+of a first message that somebody stopped, have two fields since `details-v1`: `"promptId"`, the message's id, and `"heldFor"`, what it
+waits for, in the queue's own word (record 0014): `"asking"` in this one, `"message"` in the other. No other event has `"heldFor"`.
+
+Neither way out needs a signature, and so a queue that is held goes on by neither with nothing asked. When that message is taken back,
+or its phone is revoked, those behind it wait on, for the next message that may go there: whoever holds a phone that is not locked can
+take a message back. While an
 answer runs nothing is held yet: a message that is taken back then is gone, and the next one goes as that answer ends, by its own
 signature. As the session asks again, the queue goes on by itself, and a person is asked about all that these messages do. Three ends are different: a close sends nothing, a switch to
 fix mode or to a review neither, and after a new start of monadd every queue waits for a person (record 0014), so that their next

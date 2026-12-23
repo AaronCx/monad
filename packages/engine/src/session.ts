@@ -1515,7 +1515,8 @@ export class SessionManager {
       writing.enqueue(id, prompt);
       if (stopped) {
         this.holdQueue(id);
-        this.appendAndPublish(id, "error", { message: STOPPED_FIRST });
+        const payload: ErrorPayload = { message: STOPPED_FIRST, heldFor: "message", promptId: prompt.promptId };
+        this.appendAndPublish(id, "error", payload);
       } else if (decides) {
         this.releaseHold(id, false);
         session.actedAfterCancel = session.cancelled === true;
@@ -2373,7 +2374,8 @@ export class SessionManager {
         this.holdQueue(id);
         if (session.heldFor === "asking" && session.told !== head.promptId) {
           session.told = head.promptId;
-          this.appendAndPublish(id, "error", { message: WAITS_UNTIL_ASKED });
+          const payload: ErrorPayload = { message: WAITS_UNTIL_ASKED, heldFor: "asking", promptId: head.promptId };
+          this.appendAndPublish(id, "error", payload);
         }
         return false;
       }
