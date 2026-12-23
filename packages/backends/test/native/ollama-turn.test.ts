@@ -228,6 +228,7 @@ describe("where nobody says who runs the model, no chat goes out", () => {
     ["it does not know the model", () => Response.json({ error: "model 'mine' not found" }, { status: 404 }), "does not have this model. Fetch it there, or choose another model."],
     ["it is in trouble", () => Response.json({ error: "no such file" }, { status: 500 }), unsaid],
     ["it may not say it", () => Response.json({ error: "remote model details are unavailable" }, { status: 403 }), unsaid],
+    ["it wants a key for it", () => Response.json({ error: "unauthorized" }, { status: 401 }), "does not accept the API key, or wants one and has none (HTTP 401). Check it on the computer that monad runs on."],
     ["it answers with a page", () => new Response("<html>"), unsaid],
     ["it answers with something else", () => Response.json({ hello: "there" }), unsaid],
     ["it leads elsewhere", () => Response.redirect("http://192.0.2.1/"), unsaid],
@@ -390,6 +391,14 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     const server = plain({ "/api/version": () => new Response("no", { status: 503 }), "/": () => new Response("Ollama is running") });
     expect(await failed((await pc(server.url)).prompt("hi"))).toBe("Service Unavailable");
     expect(server.paths).toEqual(["/api/version", "/"]);
+  });
+
+  test("one that is silent to any of the questions gets no chat and no further question", async () => {
+    const asleep = plain({ "/api/version": () => new Promise(() => {}) });
+    const old = plain({ "/api/version": () => Response.json({ version: "0.11.4" }), "/": () => new Promise(() => {}) });
+    const ended = await Promise.all([asleep, old].map(async ({ url }) => await failed((await pc(url)).prompt("hi"))));
+    expect(ended).toEqual(Array(2).fill("pc does not answer. It may be off or asleep. Try again later or choose another model."));
+    expect([asleep.paths, old.paths]).toEqual([["/api/version"], ["/api/version", "/"]]);
   });
 
   test("each turn asks anew, because another program can be there by then", async () => {

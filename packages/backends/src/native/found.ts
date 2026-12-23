@@ -110,7 +110,7 @@ export function lookAtServer(
   }
 
   async function work(stop: AbortSignal): Promise<void> {
-    for (let next = waiting.shift(); next && !stop.aborted; next = waiting.shift()) {
+    for (let next = waiting.shift(); next; next = waiting.shift()) {
       const key = keyOf(next);
       asking.add(key);
       const answer = await askAbout(next.name, stop);

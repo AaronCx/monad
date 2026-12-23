@@ -537,7 +537,8 @@ describe("servers that are asked for their models", () => {
     const [, , entry] = harnesses.list(BOX);
     expect([entry?.models, entry?.detail]).toEqual([undefined, `at ${ollama.url}: a, b cannot use tools; c:cloud runs at another company; 1 has a name that monad does not repeat`]);
     // One that the file names has an entry of its own, with the reason.
-    write({ models: { "ollama/a": {}, "ollama/b": {}, "ollama/c:cloud": {}, "ollama/embed": {} } });
+    ollama.state.models = { ...ollama.state.models, "d:latest": talks };
+    write({ models: { "ollama/a": {}, "ollama/b": {}, "ollama/c:cloud": {}, "ollama/embed": {}, "ollama/d": {} } });
     now(15);
     const why = (what: string) => `not_installed: This model of ollama ${what}, so monad cannot work with it.`;
     expect(await caughtUp()).toEqual([
@@ -545,6 +546,7 @@ describe("servers that are asked for their models", () => {
       `ollama/b ${why("cannot use tools")}`,
       `ollama/c:cloud ${why("runs at another company")}`,
       `ollama/embed ${why("is not for a chat")}`,
+      `ollama/d ${why("cannot use tools")}`,
       "ollama/qwen3:8b ready",
       "ollama not_installed: monad leaves out 1 model of ollama: 1 has a name that monad does not repeat.",
     ]);

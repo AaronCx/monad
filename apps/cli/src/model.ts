@@ -287,7 +287,7 @@ class Adding {
     }
     const paid = key !== undefined && !known ? isYes(await this.ask("Do you pay for what is used there? (y/N) ")) : undefined;
     // One that was off when its address was written down has it as it was typed, and its models can be under /v1.
-    this.write(known || offer.baseURL === this.place?.baseURL ? undefined : { baseURL: offer.baseURL }, { key, paid }, chosen);
+    this.write(offer.baseURL === this.place?.baseURL ? undefined : { baseURL: offer.baseURL }, { key, paid }, chosen);
     this.report(who, offer.baseURL, chosen);
     return 0;
   }

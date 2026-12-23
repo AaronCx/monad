@@ -170,7 +170,8 @@ is shown by `monad harness`. They need no monadd: that reads the file for each r
   (`GET /v1/models`, and at OpenRouter `GET /api/v1/key` first, because its list is for everybody), and shows the models. The person
   narrows them by a part of the name and chooses by number. At OpenRouter those without tools and the `:batch` variants are not shown,
   and at OpenAI those whose name says that they are for something else than a chat, because its list does not say it.
-  An address that the file has for such a name stays, and gets the key and the question. It is shown before the key is asked for.
+  An address that the file has for such a name stays, and gets the key and the question. It is shown before the key is asked for, and gets
+  a missing `/v1` where the list is under that.
 - **A server of the owner's:** `monad model add pc --url http://my-pc:11434`. Of an Ollama only the address is written. Of any other one
   the models are chosen from its list, under `/v1` where the address has no path, and a key is asked for where it wants one or
   where it is reached over `https`; then also whether it is paid by use. One that does not answer can be written down all the same.

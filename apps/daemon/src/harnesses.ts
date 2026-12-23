@@ -430,8 +430,7 @@ function withoutModel(place: ProviderPlace, look: ServerLook | undefined): Harne
   if (look.is !== "ollama") {
     return standing(place, look);
   }
-  const isEmpty = look.models.length === 0 && !look.odd;
-  const { detail = `the Ollama at ${baseURL} has no model ${isEmpty ? "yet" : "for a chat"}` } = leftOut(place, look, []) ?? {};
+  const { detail = `the Ollama at ${baseURL} has no model ${look.models.length === 0 ? "yet" : "for a chat"}` } = leftOut(place, look, []) ?? {};
   return {
     ...NEEDS,
     hint: `${id} has no model that monad can work with. On ${here ? "the" : "that"} computer ${GET_A_MODEL}`,

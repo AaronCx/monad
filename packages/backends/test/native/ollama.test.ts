@@ -329,6 +329,8 @@ describe("the model for POST /api/chat", () => {
     });
     const calls = await model(server.url).doGenerate({ prompt: says("read it"), tools: [READ] });
     expect(calls.content.at(-1)).toEqual({ type: "tool-call", toolCallId: "call_0", toolName: "read_file", input: '{"path":"README.md"}' });
+    server.state.models = { "qwen3:8b": { context: 40_960, remote: "https://ollama.com:443" } };
+    expect((await failure(model(server.url).doGenerate({ prompt: says("hi") })))?.message).toStartWith("runs this model at another company");
     const strange = other(() => new Response("<html>"), () => Response.json({ error: "no" }));
     for (const _ of [1, 2]) {
       // With its status, as the SDK has it for an answer that it cannot read.

@@ -793,7 +793,7 @@ describe("what does not start", () => {
 describe("what only a company's own address gets", () => {
   const keys = { ANTHROPIC_API_KEY: SECRET, OPENAI_API_KEY: SECRET };
   const EPHEMERAL = { type: "ephemeral" };
-  const configured = (provider: "anthropic" | "openai", baseURL?: string, providerOptions?: object) =>
+  const configured = (provider: string, baseURL?: string, providerOptions?: object) =>
     write({
       providers: { [provider]: { baseURL } },
       models: { [`${provider}/m`]: { providerOptions } },
@@ -878,6 +878,15 @@ describe("what only a company's own address gets", () => {
       diverted.mockRestore();
       fake.stop();
     }
+  });
+
+  test("a look before the turn is for a server that is not known: at a company's own address there is none, nor for one call elsewhere", () => {
+    configured("openai-compatible", "http://192.0.2.7:8080/v1");
+    const looksAt = (name: string, oneCall = false) =>
+      buildNativeModel(spec(name), loadProvidersConfig(env), { ...env, ...keys }, { idBaseUrl: "loopback-or-configured", oneCall }).look !== undefined;
+    // The tag is Ollama's, and says nothing of a model that the company itself names so.
+    expect([looksAt("openai/m:cloud"), looksAt("anthropic/m:cloud")]).toEqual([false, false]);
+    expect([looksAt("openai-compatible/m"), looksAt("openai-compatible/m", true), looksAt("openai-compatible/m:cloud", true)]).toEqual([true, false, true]);
   });
 
   test("the options that are left out are those of the interface that is used", () => {

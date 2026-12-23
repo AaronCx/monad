@@ -540,6 +540,24 @@ describe("a request that names a model which the list does not have waits for a 
         expect([...s.store.agreed(id).keys()]).toEqual(backend === PAID ? ["anthropic"] : ["pc"]);
       }
     }
+    // The answer says what holds, also where the first model never came.
+    for (const change of [{ backend: NEW }, { model: "new" }]) {
+      goes();
+      const id = await s.session();
+      const waited = await s.during(put(phone, id, change), async () => await put(phone, id, { backend: PC2 }));
+      expect([waited.status, waited.json.model]).toEqual([200, "llama"]);
+    }
+    // Both wait for the same look.
+    goes();
+    const both = await s.session();
+    let later: Promise<Answer> | undefined;
+    const waits = s.asked.length;
+    await s.during(put(phone, both, { model: "new" }), async () => {
+      later = put(phone, both, { backend: "native:pc/newer" });
+      await waitFor(() => s.asked.length === waits + 2, "the second look");
+      s.configure("http://192.0.2.7:11434/v1", [PC, PAID, NEW, "native:pc/newer"]);
+    });
+    expect([(await later)?.json.model, s.store.get(both)?.backend]).toEqual(["newer", "native:pc/newer"]);
     // One that was refused is no choice.
     goes();
     const id = await s.session();

@@ -181,6 +181,10 @@ describe("a company with a key", () => {
     expect(before).toBe(`providers.json has another address for anthropic: ${url}v1. The key goes there.\n`);
     expect(after).toContain("Asking the server that providers.json names anthropic.");
     expect(JSON.parse(read() as string)).toEqual({ providers: { anthropic: { baseURL: `${url}v1`, apiKey: KEY } }, models: { "anthropic/claude-x": {} } });
+    // A chat at the address without /v1 would find nothing.
+    write({ providers: { openai: { baseURL: url } } });
+    expect((await monad(["add", "openai"], [KEY, "1"])).code).toBe(0);
+    expect(JSON.parse(read() as string).providers).toEqual({ openai: { baseURL: `${url}v1`, apiKey: KEY } });
     // The same rule as for a chat: a key does not go through a network in the clear.
     write({ providers: { openai: { baseURL: "http://192.0.2.7/v1" } } });
     expect((await monad(["add", "openai"])).error).toContain("wants a key, and over http others could read it");
@@ -464,6 +468,12 @@ describe("remove", () => {
     expect(said).toStartWith("If pc is an Ollama, the model stays in monad's list as long as it is there, and only its settings go. To take the model away: ollama rm b, on the computer that it is on.\nTake the model pc/b out");
     write({ models: { "ollama/a": { contextWindow: 9000 } } });
     expect((await monad(["remove", "ollama/a"], [""])).said).toStartWith("The model stays in monad's list as long as ollama has it, and only its settings go.");
+    // These are asked for no models, so what the file says is all that there is.
+    const baseURL = "http://127.0.0.1:1/v1";
+    write({ providers: { keyed: { baseURL, apiKey: KEY }, "openai-compatible": { baseURL } }, models: { "keyed/m": {}, "openai-compatible/m": {} } });
+    for (const name of ["keyed", "openai-compatible"]) {
+      expect((await monad(["remove", `${name}/m`], [""])).said).toStartWith(`Take the model ${name}/m out`);
+    }
   });
 });
 
@@ -491,9 +501,10 @@ describe("with a running monadd", () => {
 
 /** The command itself in a terminal of its own. bun has none for Windows. */
 describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
-  function inTerminal(...args: string[]) {
+  const inTerminal = (...args: string[]) => run(CLI_MAIN, ...args);
+  function run(...args: string[]) {
     let screen = "";
-    const proc = Bun.spawn([process.execPath, CLI_MAIN, ...args], {
+    const proc = Bun.spawn([process.execPath, ...args], {
       env: { PATH: process.env.PATH, HOME: home, TERM: "xterm", ...env },
       terminal: {
         cols: 100,
@@ -574,6 +585,13 @@ describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
     expect(stopped.screen()).toContain("Nothing was changed.");
     expect(stopped.screen()).not.toContain(KEY.slice(0, 12));
     expect(read()).toBe(before);
+  });
+
+  test("after the wait the terminal is as it was before", async () => {
+    const module = JSON.stringify(new URL("../src/terminal.ts", import.meta.url).href);
+    const { proc, screen } = run("-e", `import { processTerminal } from ${module}; await processTerminal().quietly(Bun.sleep(1)); console.log("raw: " + process.stdin.isRaw);`);
+    expect(await proc.exited).toBe(0);
+    expect(screen()).toContain("raw: false");
   });
 
   test("Ctrl-C at the key ends the command with 130, and the file is as it was", async () => {

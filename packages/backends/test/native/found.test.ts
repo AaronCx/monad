@@ -53,8 +53,15 @@ test("an Ollama is asked for its version and its lists, and each model once, unt
   server.state.models = { ...rest, "tiny:latest": { context: 16_384 }, new: { context: 32_768 } };
   expect(await look(running)).toEqual({ is: "ollama", models: [{ name: "tiny:latest", fits: "yes", context: 16_384 }, { name: "new", fits: "yes", context: 32_768 }] });
   expect(server.requests.slice(8).map(({ body }) => body.model).sort()).toEqual(["new", "tiny:latest"]);
-  server.state.models = {};
+  const { requests, state } = server;
+  const models2 = state.models;
+  state.models = {};
   expect(await look(running)).toEqual({ is: "ollama", models: [] });
+  // What went is forgotten: a server that always has other names would fill the memory.
+  const before = requests.length;
+  state.models = models2;
+  await look(running);
+  expect(requests.slice(before).map(({ body }) => body.model).sort()).toEqual(["new", "tiny:latest", undefined, undefined]);
   expect(server.chats()).toEqual([]);
 });
 
@@ -141,6 +148,8 @@ test("an Ollama that is too old says so, and is asked for no list; another progr
   const server = ollama({ version: "0.11.4" });
   expect(await see(server.url)).toEqual({ is: "old", version: "0.11.4" });
   expect(server.paths()).toEqual(["GET /api/version", "GET /"]);
+  server.state.silent = ["/"];
+  expect(await lookAtServer(server.url, { limitMs: 100 })(running)).toEqual({ is: "silent" });
   const kobold = other((path) => KOBOLD[path]?.() ?? new Response("no", { status: 404 }));
   expect(await see(kobold.url)).toEqual({ is: "other" });
   expect(kobold.paths).toEqual(["/api/version", "/"]);
@@ -212,9 +221,14 @@ describe("nobody is waited for", () => {
     expect(await look(running)).toEqual(seen);
     server.state.silent = ["/api/version"];
     expect(await look(running)).toEqual({ is: "silent" });
+    // Between the two it could have been another one.
+    server.state.silent = ["/api/tags"];
+    expect(await look(running)).toEqual({ is: "silent" });
     server.state.silent = ["/api/show"];
     server.state.models = { ...server.state.models, new: { context: 32_768 } };
     expect(await look(running)).toEqual({ is: "ollama", models: [{ name: "qwen3:8b", fits: "yes", context: 40_960 }, { name: "new" }] });
+    await look(running);
+    expect(server.requests.filter(({ body }) => body.model === "new")).toHaveLength(1);
     server.state.silent = [];
     // The question that got no answer has five seconds, and only then there is another one.
     for (let tries = 0; tries < 30 && !JSON.stringify(await look(running)).includes('"name":"new","fits"'); tries += 1) {}
@@ -252,6 +266,15 @@ describe("nobody is waited for", () => {
     noShow.state.silent = ["/api/show"];
     const [first, second] = await Promise.all([noList, noShow].map(async ({ url }) => await lookAtServer(url, { limitMs: 8000 })(running)));
     expect([first, second]).toEqual([{ is: "silent" }, { is: "ollama", models: [{ name: "qwen3:8b" }] }]);
+  });
+
+  test("a server that goes in the middle of an answer has no broken model", async () => {
+    const server = ollama();
+    server.state.show = () => {
+      setTimeout(server.stop, 30);
+      return new Response(new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode('{"details":')) }));
+    };
+    expect(await see(server.url)).toEqual({ is: "ollama", models: [{ name: "qwen3:8b" }] });
   });
 
   test("the end of monadd ends a look, and the questions that went on after one", async () => {
