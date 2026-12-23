@@ -3,8 +3,8 @@ import Foundation
 
 /// What the stand-in for the computer can run sessions on, and what one of them can change to. The rules are monadd's: `offerRefusal`,
 /// `modelsOf` and `setOptions` in apps/daemon/src/app/writing.ts, `applyOptions` of the client for Claude Code, and `noteOffer` of the
-/// engine. Not as there: a harness stands as the list says and nobody looks again, no model is known but those that the list or the session
-/// names, and a copy of a folder teaches as much as the folder.
+/// engine. Not as there: a harness stands as the list says and nobody looks again unless a test says what is found, no model is known but those
+/// that the list or the session names, and a copy of a folder teaches as much as the folder.
 struct FakeHarnesses: Sendable {
     /// What a session runs on. Nil is the vendor's own.
     struct Choice: Equatable, Sendable {
@@ -129,6 +129,13 @@ struct FakeHarnesses: Sendable {
 
     /// Another list, of which no vendor told anything yet.
     mutating func set(_ backends: [JSONValue]) { (self.backends, catalog) = (backends, [:]) }
+
+    /// What the look finds that begins with the next answer to a phone.
+    var found: [JSONValue]?
+    mutating func look() {
+        if let found { set(found) }
+        found = nil
+    }
 
     mutating func set(models: [JSONValue]?, of session: String) { (own[session], catalog[session]) = (models, nil) }
 

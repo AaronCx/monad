@@ -486,6 +486,9 @@ public actor FakeMachine: Transport {
     /// All that a new session can run on, each as the computer says it. What Claude Code told before is forgotten.
     public func set(backends: [JSONValue]) { harnesses.set(backends) }
 
+    /// The next answer still has what was seen last, and with it a look begins that finds these.
+    public func look(finds backends: [JSONValue]) { harnesses.found = backends }
+
     /// An older computer has neither "harness-v1" nor "options-v1".
     public func set(harnessCapabilities: [String]) { harnesses.capabilities = harnessCapabilities }
 
@@ -765,6 +768,7 @@ public actor FakeMachine: Transport {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
             let capabilities = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
+            defer { harnesses.look() }
             return (
                 200,
                 [

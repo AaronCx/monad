@@ -79,6 +79,15 @@ import Testing
         #expect(info.backends?.allSatisfy { $0.harness == nil && $0.hint == nil && $0.version == nil && $0.models?.isEmpty == false } == true)
     }
 
+    /// No phone waits for a look at a harness. It gets what was seen last, and what the look found meanwhile is in the answer after that.
+    @Test func whatALookFindsIsInTheNextAnswer() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        await studio.look(finds: [["id": "claude-acp", "name": "Claude", "state": "not_signed_in"]])
+        #expect(try await client.machine().backends?.map(\.state) == [.ready, .ready])
+        for _ in 0..<2 { #expect(try await client.machine().backends?.map(\.state) == [.notSignedIn]) }
+    }
+
     // MARK: A start
 
     private func new(_ backend: String, _ model: String? = nil, _ effort: String? = nil, folder: String? = nil, id: String = "p") -> NewSession {
