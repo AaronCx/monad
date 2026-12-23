@@ -181,6 +181,7 @@ extension NewSessionModel {
         self.place = place.picked?.repository == nil ? known?.renewed(place) ?? place : place
         lookup?.cancel()
         doubt = nil
+        placeChosen()
         // Fix mode and a copy are of a registered folder. What was set for one says nothing about another kind.
         if place.project == nil { (isFix, inItsOwnCopy) = (false, true) }
         if place != .chat {

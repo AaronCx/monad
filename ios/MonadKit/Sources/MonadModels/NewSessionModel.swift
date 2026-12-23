@@ -90,6 +90,8 @@ public final class NewSessionModel {
     public var isFix = false
     public var inItsOwnCopy = true
     public private(set) var problem: String?
+    /// The problem is the chosen folder, and goes with it.
+    @ObservationIgnored private var isOfPlace = false
     public private(set) var isBusy = false
 
     /// What stood there when the person began to choose. It stands there until that is over, so that no row moves away from under a finger.
@@ -292,6 +294,11 @@ public final class NewSessionModel {
         chooseFirst()
     }
 
+    /// What was wrong with the last place is not said of the next one.
+    func placeChosen() {
+        if isOfPlace { (problem, isOfPlace) = (unsure.isEmpty ? nil : Self.earlier, false) }
+    }
+
     /// What came when it was not the moment for it.
     private func takeHeld() { if let held { take(held) } }
 
@@ -305,7 +312,7 @@ public final class NewSessionModel {
     public func start() async -> SessionItem? {
         // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
         guard canStart, let machine, let model, let named else { return nil }
-        (isBusy, isOpen, problem) = (true, false, nil)
+        (isBusy, isOpen, problem, isOfPlace) = (true, false, nil, false)
         defer {
             isBusy = false
             takeHeld()
@@ -325,6 +332,7 @@ public final class NewSessionModel {
         switch await machine.start(new, reason: FolderWords.reason(named), onSending: { self.isSent = $0 }) {
         case .success(let summary):
             unsure.remove(new.prompt.id)
+            if named.place.picked?.repository == true, summary.needsSignature { machine.openedUnasked.insert(summary.id) }
             return machine.item(summary)
         case .failure(let failure):
             let isRecorded = if case .refused(_, let code, _) = failure {
@@ -334,6 +342,11 @@ public final class NewSessionModel {
             // What stands on the sheet was not so any more.
             if case .refused(_, let code, _) = failure, ["model_unavailable", "effort_unavailable", "backend_unavailable", "start_failed"].contains(code) {
                 isDue = true
+            }
+            // It looked at the folder itself, so no list can speak for it after that, and only the person can take it again.
+            if case .refused(_, let code, _) = failure, ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
+                (doubt, isOfPlace) = (.refused, true)
+                Task { await readFolders() }
             }
             if isRecorded {
                 // The computer records these refusals against this id. A deliberate new Start can try again.
