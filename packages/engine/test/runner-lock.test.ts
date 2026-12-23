@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, unlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RunnerLock } from "../src/runner-lock.ts";
@@ -38,6 +38,17 @@ test("two stores with the same pid have independent lifetimes and cleanup", () =
   expect(first.state(newer, 4242)).toBe("released");
   first.remove(newer);
   expect(readdirSync(join(root, "session-runners"))).toEqual([]);
+});
+
+test("one that was closed takes no lock again, which nobody would close", () => {
+  first.close();
+  expect(first.acquire(4242)).toBeNull();
+  expect(existsSync(join(root, "session-runners"))).toBe(false);
+  second.acquire(4242);
+  const files = readdirSync(join(root, "session-runners"));
+  second.close();
+  expect(second.acquire(4242)).toBeNull();
+  expect(readdirSync(join(root, "session-runners"))).toEqual(files);
 });
 
 test("release requires the matching pid and the complete set of distinct files", () => {

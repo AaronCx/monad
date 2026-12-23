@@ -227,6 +227,11 @@ rebuild from the log equals what the loop built, in this backend and in the next
 reviewed, a reviewer's fuzz run also rebuilt every prefix of 450 generated logs, every place monadd
 could die, into well-formed requests).
 
+- A prompt that was never let out is left out, for good: the event that ends its turn names it
+  (`notSent`, decision record 0014, "The queue"). It may be of a phone that was revoked. So the model
+  knows as much as a vendor's agent would, and after a start that failed the message is sent again, not
+  "try again". A prompt whose request failed, or found no server, stays, so "try again" does there. So
+  does one of a turn that a crash ended.
 - Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
   as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
 - Reasoning text is never sent back to any provider, live or rebuilt.
@@ -265,8 +270,10 @@ session's private scratch directory.
 - Environment in monadd and in `monad exec` without the sandbox: `HOME`, `PATH`, `USER`, `LOGNAME`,
   `SHELL`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE` (on Windows also the system variables the
   vendor gets), with every relative `PATH` entry and every entry inside the session directory
-  removed, plus `PAGER=cat`, `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0` and `TERM=dumb`. In the sandbox:
-  the whole environment less the three key variables and any variable that holds a configured key.
+  removed, plus `PAGER=cat`, `GIT_PAGER=cat`, `GIT_EDITOR=true`, `GIT_TERMINAL_PROMPT=0` and `TERM=dumb`,
+  because nobody types there: git takes a text as it is and opens no editor, also none that a repository's
+  `core.editor` names (MEASURED before: a plain `git commit --amend` ran it). In the sandbox: the whole
+  environment less the three key variables and any variable that holds a configured key, and the same five.
 - The title is the whole command, newlines included, as the vendor titles Bash.
 
 `read_file`: numbered lines, 2,000 by default from `start_line`; a line is cut at 2,000 characters;
@@ -410,7 +417,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   characters per streamed part. Every delta is a row in the log and a server need not honor
   `maxOutputTokens`. A step over it fails the turn, and none of its calls run.
 - Retries: the SDK retries a failed request twice (408, 409, 429, 5xx, and a connection that fails
-  before any answer; a 410 or 400 is final). A stream that fails after it started is not retried. Each
+  before any answer; a 410 or 400 is final), also when such an error is the first thing in an answer with
+  status 200. A stream that fails after the model has begun to answer is not retried. Each request of a
+  turn's first step asks whether the message may go out (decision record 0014, "The queue"). Each
   model call has a connection of its own (`keepalive: false` in `nativeProviderFetch`): on one kept
   open from an earlier call, the fetch of Bun 1.3.10 sends the POST again by itself when it drops,
   also after the answer began, and the loop glued both answers together. Bun 1.3.14 no longer does

@@ -129,7 +129,8 @@
  * "fake-agent:drop-effort" offers no effort any more, for any model: the
  * option is gone, as the adapter leaves it out for a model that has none.
  * "fake-agent:hold-next-config" reports the next option change in this
- * session but holds the response until session/cancel.
+ * session but holds the response until session/cancel, or until a file named
+ * "config" is in the session's folder.
  *
  *   --auth-status=<state>  advertise `auth.status` and answer auth/status with
  *                  that state. Like claude-agent-acp 0.117.1 it names the
@@ -930,7 +931,10 @@ const app = agent({ name: "fake-agent" })
       // Be ready for the cancel before telling the client that the change is in progress.
       const cancelled = new Promise<void>((resolve) => cancelWaiters.set(sessionId, resolve));
       await notifyUpdate(ctx.client, sessionId, { sessionUpdate: "config_option_update", configOptions: response.configOptions });
+      const file = join(cwdBySession.get(sessionId) ?? "", "config");
+      const look = setInterval(() => existsSync(file) && cancelWaiters.get(sessionId)?.(), 20);
       await cancelled;
+      clearInterval(look);
     }
     return response as { configOptions: [] };
   })

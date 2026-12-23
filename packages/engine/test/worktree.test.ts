@@ -11,8 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { hasChanges } from "../src/projects.ts";
 import {
   bunCommand,
+  createOwnCopy,
   createWorktree,
   ensureFixBranch,
   fetchPullRequestHead,
@@ -20,6 +23,7 @@ import {
   gcWorktrees,
   installWorktreeDeps,
   MONAD_BUN_BIN_ENV,
+  readFileAtRef,
   removeWorktree,
   repoKey,
   resolveBaseSha,
@@ -193,6 +197,35 @@ describe("PR head and base resolution", () => {
       );
     }
   });
+});
+
+// Such a clone misses the old content of files, and git fetches it when a command needs it.
+test("a clone made with --filter=blob:none: a copy and its state need no fetch, and a review still fetches", async () => {
+  git(originDir, "config", "uploadpack.allowFilter", "true");
+  git(originDir, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const repoRoot = join(scratch, "partial");
+  // By its URL: for a path git copies the whole repository and ignores the filter.
+  execFileSync("git", ["clone", "-q", "--filter=blob:none", pathToFileURL(originDir).href, repoRoot]);
+  expect(await hasChanges(repoRoot)).toBe(false);
+  const copy = await createOwnCopy({ repoRoot, sessionId: "sess-partial-copy", title: "partial", env });
+  expect(readFileSync(join(copy.path, "readme.md"), "utf8")).toContain("base");
+  expect(await hasChanges(copy.path)).toBe(false);
+
+  const { headSha } = await fetchPullRequestHead({ repoRoot, number: 7 });
+  const feature = git(originDir, "rev-parse", `${headSha}:feature.txt`);
+  expect(git(repoRoot, "rev-list", "--objects", "--missing=print", headSha)).toContain(`?${feature}`);
+  const review = await createWorktree({ repoRoot, sha: headSha, sessionId: "sess-partial-review", trust: "untrusted", env });
+  expect(readFileSync(join(review.path, "feature.txt"), "utf8")).toContain("pr change");
+});
+
+test("a switch to fix in such a clone reads the package.json of its base, also where git has to fetch that", async () => {
+  git(originDir, "config", "uploadpack.allowFilter", "true");
+  git(originDir, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const repoRoot = join(scratch, "partial-fix");
+  execFileSync("git", ["clone", "-q", "--no-checkout", "--filter=blob:none", pathToFileURL(originDir).href, repoRoot]);
+  const manifest = git(originDir, "rev-parse", `${baseSha}:package.json`);
+  expect(git(repoRoot, "rev-list", "--objects", "--missing=print", baseSha)).toContain(`?${manifest}`);
+  expect(await readFileAtRef(repoRoot, baseSha, "package.json", AbortSignal.timeout(60_000))).toContain("wt-fixture");
 });
 
 describe("bunCommand", () => {

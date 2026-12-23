@@ -145,7 +145,7 @@ describe("a call of Claude's, as the pinned adapter asks about it", () => {
     try {
       await backend.newSession();
       const calls = CLAUDE_CALLS.map(([name, input]) => claudeAsks(name, input));
-      await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: `fake-agent:ask ${JSON.stringify(calls)}` }] });
+      await backend.prompt({ sessionId: "s", prompt: [{ type: "text", text: `fake-agent:ask ${JSON.stringify(calls)}` }] }, () => {});
     } finally {
       await backend.close();
     }

@@ -7,6 +7,7 @@ import {
   daemonPidPath,
   deriveMountToken,
   ensureAuthToken,
+  isPicked,
   MixedSessionError,
   MixedSessions,
   monadStateDir,
@@ -199,9 +200,11 @@ try {
 const bound: { port?: number } = {};
 // A backend gets a per-session mount token, never the daemon token
 // (decision record 0009). Deriving it here keeps the daemon token out of
-// the backend package entirely.
+// the backend package entirely. A session in a folder that a phone picked has no
+// checks tool: checks run the folder's own commands, and nobody said whose they are
+// (decision record 0014, "Folders of an area").
 const checksMcp = (sessionId: string) =>
-  bound.port === undefined
+  bound.port === undefined || isPicked(store.writing.origin(sessionId)?.kind)
     ? undefined
     : { port: bound.port, mountToken: deriveMountToken(token, sessionId) };
 const scratchRoot = join(stateDir, "scratch");
@@ -213,7 +216,12 @@ const manager = new SessionManager({
   createBackend: createBackendFactory({
     // MONAD_BACKEND_CMD (read per backend start) overrides the vendor command
     // for tests; CLAUDE_AGENT_LOGS makes the adapter log under $MONAD_HOME.
-    claude: createClaudeBackend({ logDir, checksMcp, startedByPhone: (id) => store.writing.startedByPhone(id) }),
+    claude: createClaudeBackend({
+      logDir,
+      checksMcp,
+      startedByPhone: (id) => store.writing.startedByPhone(id),
+      copiedFrom: (id) => store.writing.copiedFrom(id),
+    }),
     native: createNativeBackend({
       scratchRoot,
       shellEnv: "minimal",
@@ -419,14 +427,6 @@ async function shutdown(reason: string): Promise<void> {
   shuttingDown = true;
   console.log(`monadd: ${reason} received, shutting down`);
   try {
-    // Cancel in-flight turns (this also resolves held permission requests
-    // with a cancelled outcome, by nobody: monadd stops, and no person
-    // decided about them) before closing backends.
-    for (const record of manager.list()) {
-      if (record.status === "running" || record.status === "waiting_for_permission") {
-        await manager.cancel(record.id, null).catch(() => {});
-      }
-    }
     await Promise.all([manager.shutdown().catch(() => {}), harnesses.close()]);
     await mixed?.sessions.shutdown();
     await door.close().catch(() => {});

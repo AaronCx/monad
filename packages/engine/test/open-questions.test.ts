@@ -80,7 +80,8 @@ async function setup(vendor: Partial<SessionBackend> = {}) {
     createBackend: (_record, given) => {
       hooks = given;
       return {
-        prompt: ({ prompt }) => {
+        prompt: ({ prompt }, beforeSend) => {
+          beforeSend();
           prompts.push(prompt[0]?.type === "text" ? prompt[0].text : "");
           return new Promise((resolve) => turns.push((stopReason) => resolve({ stopReason })));
         },
@@ -403,6 +404,13 @@ describe("a question that nobody waits for any more", () => {
     expect([manager.questions(), manager.get(id)?.status, store.writing.runner(id), seen]).toEqual([[], "idle", undefined, ["idle"]]);
     // Nothing ran, so a monadd that starts after a crash finds no turn that did not finish.
     expect(manager.recoverStates()).toBe(0);
+  });
+
+  test("asked between turns: the end of monadd leaves no turn that did not finish", async () => {
+    const { manager, id, question } = await setup();
+    const answer = question(ask("one"));
+    await manager.shutdown();
+    expect([await answer, manager.get(id)?.status, manager.recoverStates()]).toEqual([CANCELLED, "idle", 0]);
   });
 
   test("asked in a turn: the session is not idle before the turn whose agent monad stopped has ended", async () => {

@@ -23,7 +23,7 @@ import { SessionIdSchema, TimestampSchema } from "./session.ts";
  * - worktree_ready: review playbook step 1 (WorktreeReadyPayload)
  * - checks: review playbook step 2, the full CheckRunResults
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
- * - turn_ended: { stopReason }
+ * - turn_ended: { stopReason, notSent? }
  * - error: { message, ...context }
  * - options_changed: what runs from the next prompt on, and who chose it (OptionsChangedPayload)
  * - mixed_cancelled: null, invalidates pending mixed previews across daemons
@@ -113,9 +113,17 @@ export const PermissionResolutionMetaSchema = z.object({
 });
 export type PermissionResolutionMeta = z.infer<typeof PermissionResolutionMetaSchema>;
 
+/**
+ * In the event that ends a turn (turn_ended or error): the seq of its prompt, when monad never let that out to an agent or
+ * a model, whatever the reason. It stands in the log, and is in nothing that is sent later. A message that waits again
+ * gets a prompt of its own as it goes out. One that was let out is not named, also when no server took its request.
+ */
+const notSent = z.number().int().positive().optional();
+
 /** Payload of a turn_ended event. */
 export const TurnEndedPayloadSchema = z.object({
   stopReason: z.string(),
+  notSent,
 });
 export type TurnEndedPayload = z.infer<typeof TurnEndedPayloadSchema>;
 
@@ -137,20 +145,23 @@ export type OptionsChangedPayload = z.infer<typeof OptionsChangedPayloadSchema>;
 /** Payload of an error event. */
 export const ErrorPayloadSchema = z.looseObject({
   message: z.string(),
+  notSent,
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 
 /**
  * Payload of the error event for a phone's message that the vendor did not get, because it refused the session's model
- * or effort (decision record 0014, "Model and effort"). The message is at the front of the queue again.
+ * or effort (decision record 0014, "Model and effort"). The message is at the front of the queue again, unless its phone
+ * was revoked meanwhile.
  */
 export const OptionRefusedPayloadSchema = ErrorPayloadSchema.extend({
   refused: z.enum(["model", "effort"]),
   /** The message's id. */
   promptId: z.string(),
   /**
-   * What sends it, as it was at that moment: another choice alone, or a signed message too. Absent when another choice
-   * was made already. An app reads the session's mode, and whether its queue is held, beside it.
+   * What sends it, as it was at that moment: another choice alone, or a message too, signed where messages are signed. One
+   * that waits there without a signature is taken back and sent again. Absent when another choice was made already, and
+   * when nothing waits. An app reads the summary's signsMessages, and whether the queue is held, beside it.
    */
   waits: z.enum(["choice", "message"]).optional(),
 });

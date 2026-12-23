@@ -29,7 +29,11 @@ export const PROVIDER_KEY_VARIABLES: Record<NativeProvider, string> = {
   "openai-compatible": "MONAD_OPENAI_COMPATIBLE_API_KEY",
 };
 const MINIMAL_ENV = "HOME PATH USER LOGNAME SHELL TMPDIR TZ LANG LC_ALL LC_CTYPE".split(" ");
-const FIXED_ENV = { PAGER: "cat", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", TERM: "dumb" };
+/**
+ * Nobody types here. GIT_EDITOR, as Claude Code has it, takes a text as it is, and a repository's config can name a
+ * program for that (`core.editor`).
+ */
+const FIXED_ENV = { PAGER: "cat", GIT_PAGER: "cat", GIT_EDITOR: "true", GIT_TERMINAL_PROMPT: "0", TERM: "dumb" };
 
 /**
  * What shell commands see. "minimal" is a list of names, as for the vendor's child, and a PATH with no

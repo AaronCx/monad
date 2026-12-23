@@ -1,14 +1,14 @@
 # monad status
 
-Updated 2026-12-22: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
+Updated 2026-12-23: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
-every open question and answer it. Phone and computer now prove themselves to each other: the computer's side has
-landed, the phone's side is in this source tree and in review. No real iPhone has been paired yet. monadd says which
-programs can do the work and how each stands, which the app does not show yet, and lets a phone change the model or
-effort of a session. In an interactive and a fix session Claude Code asks monad before every command, change of a file
-and foreign tool. The phone's general screens, the one for questions among them, are in this source tree, and were used
-on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what landed, the
-numbers, open blockers, and every reading of a brief that had to be chosen.
+every open question and answer it. Phone and computer now prove themselves to each other. No real iPhone has been
+paired yet. monadd says which programs can do the work and how each stands, which the app does not show yet, and lets
+a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
+named; the app has no picker for it yet. In an interactive and a fix session Claude Code asks monad before every
+command, change of a file and foreign tool. The phone's general screens, the one for questions among them, are in this
+source tree, and were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work
+stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
 
 # The phone app
@@ -23,14 +23,354 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 3a, reading | `app/sessions` | merged (PR #53): see below |
 | 3b, writing | `app/writing` | merged (PR #55): see below |
 | 6a, the app's engine | `app/kit` | merged (PR #50) |
-| 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below |
+| 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below. The UI tests wait for the demo since PR #73 |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a real phone and a computer have not answered a question together yet |
-| Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so is the computer's side (PR #71). The phone's side is in review. Both: see below. No real phone has been paired yet |
+| Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). Both: see below. No real phone has been paired yet |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
-| The choice of the harness, and another model in a session | `app/harness-options` | both are built on the computer's side (PR #75): see below. The app's side is not in the source tree |
+| The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
+| A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
+| Folders for the phone's sessions | `app/folders` | built on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## Folders of an area: the computer's side
+
+Built 2026-12-22 on `app/folders`, after the two steps in the section below. `monad project add <folder> --area` names an
+area, a phone gets the names of the folders in it, one level at a time, and starts a session in any of them with a
+fingerprint. Decision record 0014, "Folders of an area", has the rules.
+
+### Gates
+
+Measured on the development Mac, one test file at a time, beside other work.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 449 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.10 | 3,516 pass, 17 skip, 0 fail (190 files) |
+| the 16 test files that changed on this branch, on Bun 1.3.14 | 407 pass, 2 skip, 0 fail |
+| 40 mutations of the guards (a link followed, the folders on the way not looked at, a pick that is trusted, a pick that opens fix mode, the checks tool, the last look before the first message, and so on) | 39 caught. The other one took out a check that a second one made too, and it is gone |
+
+`e2e` is left out because it runs on a real login. After the full run only one line of a test changed, and that file ran
+again. These are the numbers from before the join below: monadd's tests do not run on 1.3.10 any more.
+
+Two readers who had not written it went over the branch. What they found is settled in the commits from `bddbb09` on: a
+repository whose config is a pipe held a start up for good, a `git log` that somebody allowed ran the program that a
+stranger's config names for signatures, a picked repository stayed open when another folder took its place, and smaller
+things.
+
+### What landed
+
+- The table `areas`, two kinds of origin for a session in a picked folder, and one id that a folder keeps when it is picked
+  first and registered later (`packages/engine/src/writing-tables.ts`, `projects.ts`).
+- `POST /app/v1/folders`; `folder` in a start; `areas`, `recent` and each project's place in `GET /app/v1/projects`;
+  `signsMessages` in a summary; the codes `folder_changed` and `not_registered`; the capability `folders-v1`.
+- A session in a picked folder: untrusted, interactive only, in the folder itself, without the project's `CLAUDE.md` and
+  without monad's checks tool. In a folder that is no repository every message is signed.
+- `monad project add --area`, the kind of each in `monad project list`, and one `remove` for both.
+- `packages/protocol/src/folder-examples.json`: whole answers for the tests of both sides. No test of the app reads them
+  yet.
+
+### What a user of monad will notice
+
+- Nothing until an area is named, but for the longer answer of `monad project add` and the column KIND in the list.
+- A phone's start whose folder is gone or taken off the list meanwhile says that the folder changed. Before, it said
+  that the phone could only read the session.
+
+### Limits that remain
+
+- The app has no picker, and no phone has used any of this. The tests' own phone signs and seals as the app is to.
+- An agent reads every file of a picked folder without a question, `.env` too, unless a rule denies it. Only the rules in
+  the settings of that very folder and the user's own count, not those of a folder above or below it, and only in Claude
+  Code: monad's own loop knows none. The app is to say both.
+- A yes to git in a picked folder can still run a program that a git config there names: in a repository below it, in a
+  submodule, for a remote, or for a command, as an alias does (record 0009, "Residuals that remain").
+- Windows has no areas. Folders in iCloud, on external and network disks, and the question that macOS may ask when an area
+  is named were not tried; another disk and another user were made up in the tests.
+- No model of a vendor was asked: the tests ran the fake agent, and a fake model server for monad's own loop. Nothing of
+  this has run on Linux or on Windows yet.
+- An older monadd on the same database shows no area and no picked folder, and lets no phone write there. That was tried
+  once with the code of `8540444` and has no test.
+
+### Together with "The choice of the harness" and Bun 1.3.14
+
+`app/harness-options` at `f1310b1`, with `main` up to PR #76 in it, was merged into `app/folders` on 2026-12-22. What the
+join decided:
+
+- **A git before a session that is not trusted has a time limit and heeds a close.** Each has ten seconds and is then
+  killed, `git --version` too, which had no limit on either side. A close or a shutdown ends the start at once and kills
+  the git that reads the config, which could have outlived monadd otherwise. A git that was ended is no answer: the session
+  does not start without the settings that it was asked for. No answer about the version is kept, so the next start asks
+  again.
+- **One rule for the list of models: only a session of a trusted folder names a model for others.** Another one taught
+  the efforts of models that are on the list, and one in a picked folder not even that. Since the next join only a
+  session's own copy teaches them. Before, a picked folder's offer counted while there was no list, and now it makes none.
+- **A message whose model is refused waits for a signed one wherever messages are signed,** so also in a picked folder that
+  is no repository: `waits` is `"message"` there. One function decides it for the event, its sentence and the choice. An app
+  reads `signsMessages` beside it, not the mode.
+- **The folder is looked at again whenever the agent was started for a phone's message,** not only at the start of the
+  session. After the idle end an agent could start in another folder that somebody had put there meanwhile, and the message
+  went to it. Now that agent is ended, and the message waits at the front of the held queue with an error that says so.
+- A start in a picked folder that somebody closes answers `session_closed`, its repeat too. The agent, the model and the
+  effort are refused in the order of any other start, before the folder is looked at.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 454 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.14 | 3,647 pass, 17 skip, 0 fail (193 files) |
+| `make test` in `ios/` | 455 tests pass, 231 and 224 in its two parts |
+| 29 mutations of what the join added or brought together | all caught in the end. Two were not at first: a plain end in place of the last kill, and a queue that seems free while the message is put back. The tests were made harder and catch them |
+
+Limits of it:
+
+- A `git --version` that hangs is asked for every session, so a close does not end it. At the end of monadd it can stay for
+  as long as it hangs.
+- When the first folder is back in its place by the time that monadd looks again, the message goes to the agent that
+  started in the other one (record 0014, "What this does not protect against").
+- Not run: Linux, Windows, the app. The pinned Claude Code in a picked folder beside a close was run by one of the readers
+  below, by hand and with a fake model; no test does it.
+
+### What two more readers found after the join
+
+Two readers who had not written it went over the branch at `0e2c417`. Each finding was made to happen again before it was
+touched, and all are settled, in the commits from `5bf475f` on:
+
+- **A git that makes a copy could wait for good** on a pipe that lies where it looks for a file. Now each has a limit, ten
+  seconds or, for the files themselves, ten minutes, and the end of monadd ends it too. A limit on `git worktree add` alone
+  was tried and was not enough: the git that it starts for the files went on. A config that git cannot read stops the copy
+  after one wait, not two.
+- **An error said that a message waits when a cancel or a close had dropped it,** and named the folder when somebody had
+  changed the mode. Now it says that it waits only where it does, and names each reason that there can be.
+- **A revoked phone's message that was taken back held the queue of another phone.** What the other one sent goes on now.
+- **`Read(./.env)` in a registered folder did not keep a fix session in a copy from the `.env` of the folder itself.**
+  Claude Code takes the path from the copy. Such a rule is now sent for both places.
+- **The records said less than what a yes to git can run.** They have measured examples now, and say that there is no full
+  list. One of them is closed: git opens no editor in the shell of monad's own loop.
+- `monad project remove` said two things that were not so of a folder in an area; an area taken off the list could still be
+  seen by a request that shared a reading; the architecture named fix mode alone for signed messages.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 454 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e` | 3,657 pass, 17 skip, 0 fail (193 files). Only documents changed after it |
+| 24 mutations, each new rule taken out by itself | 21 caught at first. One took out a check that changed nothing, and it is gone. For the other two, a reset that goes into submodules and the `ask` rules in a copy, there was no test, and now there is one that catches each |
+
+Limits of it:
+
+- A repository that makes git wait while it writes the files of a copy holds that start for ten minutes. The phone gets
+  no answer before, and there is no session yet that somebody could close.
+- A git that has to fetch, for the review of a pull request, has no limit: a slow network and a large repository can need
+  long.
+- A list of the registered folders that is being read is shared too, as before this branch. A folder that is taken off the
+  list meanwhile can be in that one answer. A start there is refused.
+
+### Joined again: one opening of a session, and a refusal behind its body
+
+`app/harness-options` at `3c02d79` and `fix/refusal-keeps-connection` at `572e2cb`, with `main` up to PR #77 in both, were
+merged into `app/folders` on 2026-12-22. What the join decided:
+
+- **What waits in a turn for this branch's reasons belongs to one opening of a session too** ("What the fourth reader
+  found", below): the second look at the folder, the end of an agent that stands in another one, a message that goes back
+  to the queue, and the queue that goes on after a revoked phone's message. A message of a closed session is not judged in
+  the one that is opened after it, and does not come back there. The close waits for such an agent to end, so `closed`
+  is still the last word.
+- **One mechanism ends a git.** The switch to fix had a wait of its own, which ended after ten seconds or at a close and
+  left that git running. It is now a git like the others of this branch: killed at both. The wait ends then also where no
+  kill ends a git, and it may still fetch a `package.json` that a clone made with `--filter` misses.
+- **Only a session's own copy of a registered folder teaches the efforts of a model,** the stricter of the two rules.
+- A refusal of a known phone's request goes out behind its body and leaves the connection, also for a level of an area, a
+  start in a picked folder and another model. The rule is in one place, before the route is looked at.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 455 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e` | 3,705 pass, 17 skip, 1 fail (194 files): a test of the checks that waits for `tsc` took longer than its 5 seconds beside other work. It passed in the run before, and its file five times in a row after. Only documents changed since |
+| the random rounds, now with a gate that holds messages and takes them back, and with steps that come in the middle of another | 500 in the test, and 6,000 others once |
+| 24 mutations of the places where a rule of one side meets a new place of the other | 22 caught. The other two took out checks that are gone. Only the end of monadd reached them, and there they dropped a message. It waits for the next monadd since "What the last reader found" (below) |
+
+Limits of it:
+
+- Not run: `make test` in `ios/` (nothing in `ios/` changed), Linux, Windows, the app, two real monadds.
+- A `git --version` that no kill ends holds the start of a session that is not trusted until its close, as before.
+- The second look asked for the folder and the device, not for a signature. That is settled in the next part.
+
+### What the reader of that join found
+
+A reader who had not built it went over the join. Nothing in it lets a revoked phone's message run, loses one or sends one
+twice. Five smaller findings, three of them older than the join. All were seen again before they were touched, and are
+settled in the commits from `78b1a27c` on:
+
+- **A message that a phone sent without a signature could go out in fix mode,** when somebody at the computer switched the
+  session while its agent ended or started again: in a registered folder, in a copy of one and in a chat. The signature is
+  now asked for again right before the agent gets the message. A switch that waits for that very agent, or for git, counts
+  as done, because it would end in the middle of the turn.
+- **The error of a message that waits promised what did not happen.** In fix mode no later message sends one that has no
+  signature, and where a phone may not write another model alone sends nothing. The error now says what does.
+- **A revoked phone's message could go back into the queue,** when its agent refused the model or stood in a changed folder.
+  It never ran, but other phones could read it there, and the log said that it would be sent. The gate is asked once more
+  before a message goes back. At a message's turn it is asked before the signature, so that such a message holds nobody up.
+- **This file said that nothing could reach two checks that the join took out.** The end of monadd did, and lost a message
+  there. The engine kept it from then on, but not yet in the order in which monadd really ends: see the next part.
+- A switch of the mode, or a review, that a close ended said that the agent had not started yet, although it had.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 455 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e` | 3,726 pass, 17 skip, 0 fail (194 files). Only documents changed since |
+| the random rounds, now also with messages without a signature, phones that are revoked and agents that die | 500 in the test, and 20,500 others once |
+| the engine from before, and 19 mutations of these rules | all caught in the end; for three, tests were added first |
+
+As it was, and on purpose: a switch to fix mode that somebody asks for once the agent has the message changes the turn that
+runs. Not run: what the limits above name.
+
+### What the last reader found
+
+Another reader went over those commits, and saw no message that an agent got twice and none of a revoked phone back in the
+queue. Four findings, all seen again before they were touched, and settled in the commits from `06ee6845` on (record 0014,
+"The queue"):
+
+- **"Right before the agent gets the message" was not right before.** The check was in the engine, and the ACP client then
+  waited for the agent to take the model. In that time the computer could switch the session to fix mode, or revoke the
+  phone, and the message still went out. The backend asks now, in the step that sends: the ACP client, and monad's own loop
+  in the call of its first request. One function judges a message, wherever it is asked.
+- **The end of the real monadd dropped a message that no agent had yet,** although the record said that it waits. It cancels
+  the running turns first, and that counted as a person's cancel. The manager makes those cancels itself now, so the tests
+  run the order that monadd has. Such a message waits for the next monadd, and one of the tests ends a real monadd.
+- **A switch to fix mode that failed left the queue held, and the log said that the session had been switched.** The queue
+  goes on by itself then, and the event says that the switch is under way and what happens if it fails.
+- **A signed message to a picked folder could still run in fix mode** when the switch waited for the same agent. The folder
+  is judged with the switch counted as done too.
+
+The same kind of gap, a wait between a check and its use, was looked for elsewhere. The answers of a phone to questions,
+its cancels and closes, and mixed sessions have none. The policy had two: an edit that waited for git, and a run of the
+checks that monad still looked at, were granted by the mode from before a switch. Both read it again now.
+
+A review of these corrections in a fresh context found four more things, settled the same way. All are about monad's own
+loop but the third:
+
+- **A message that was kept back still reached the model with the next one.** The loop makes each conversation from the
+  log, where the message stands before it is sent. One that waited and was sent later stood there twice. The event that
+  ends a turn names a prompt that was not sent (`notSent`), and the loop leaves it out. The test that every backend runs
+  had only looked for an answer. It looks at what was said now.
+- **The same held for a message whose loop could not even start,** so the event names every prompt that was never let
+  out, whatever the reason. After such a start "try again" is therefore not enough: the message has to be sent again, as with
+  any other agent. One whose request failed or found no server had been judged, and stays in the conversation.
+- **A signed message waited for a switch from review to fix that had worked.** It goes out in fix mode, as before.
+- **The end of monadd dropped a message whose first request had failed,** while the loop waited to ask again.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 455 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, in three parts at once | 213 of 213 files, 4,041 pass, 0 fail, 17 skipped |
+| the random rounds, now also with an agent that takes a model before a message, and a look that none goes out twice | 500 in the test, and 6,000 others once |
+| the engine from before, with the new tests | each finding red |
+| 43 mutations, each new rule taken out by itself | all caught in the end: where one was not, a test was added, and three rules that changed nothing are gone |
+
+Limits of it:
+
+- A start of an agent that does not end within its limit as monadd stops is as a crash: that message does not wait. The next
+  monadd says that its turn was interrupted (it did not before the next part).
+- monad's own loop asks again before it repeats a first request that failed (each kind of failure, since the next part). The
+  later requests of a turn are not asked about: they are the turn that runs.
+- After a crash nobody knows whether the message of the turn was let out. Its prompt stays in what monad's own loop sends
+  later.
+- Not run: the pinned Claude Code on a real login, Linux, Windows, the app, two real monadds.
+
+### What a reader of the sending found
+
+An independent reader then went over those nine commits. The one judgement of a message holds for the agents that speak
+ACP. Three findings, each seen red in a test first, settled in the commits from `ed9b50cb` on (record 0014, "The
+queue"):
+
+- **monad's own loop sent a message again without asking** when the failure came inside an answer with status 200, as
+  from a provider that is overloaded. The message of a phone that was revoked in that wait went out a second time, and
+  one without a signature ran a turn in fix mode. Every request of a turn's first step asks now, whatever failed before
+  it. The end of monadd in that wait lost the message, and gives it back now: what a stream brings is watched for an
+  error that comes before any answer.
+- **A start that outlasted the end of monadd lost its message without a word,** although the record promised one. The
+  end of monadd set the session idle while its turn still waited. It leaves that to the turn, so the next monadd finds
+  the session running and says that it was interrupted.
+- **A mode that the agent refused lost a message on its way,** because monad stops such an agent, which could still be
+  taking a model for the message. It goes back to the queue and out to the next agent. The stand-in for an agent in the
+  engine's tests had hidden this: it did not fail a waiting message when it was closed, as the real client does.
+
+A review of these corrections in a fresh context found one more thing: the last one took any switch that ran for the
+cause. An agent that monad stopped because it left its mode, while a switch waited for git, had its message tried again
+and again until git answered. Only the agent that the switch itself stopped counts now.
+
+| Command, on Bun 1.3.14 | Result |
+|---|---|
+| `bun run lint` | ok, 455 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, in three parts at once | 213 of 213 files, 4,065 pass, 0 fail, 17 skipped |
+| the random rounds | 500 in the test, and 6,000 others once |
+| the code from before, with the new tests | each finding red |
+| 21 mutations, each new rule taken out by itself | all caught in the end: where one was not, a test was added, and one condition that changed nothing is gone |
+
+The limits above still hold, and two more:
+
+- An agent that dies while a switch asks it for the mode counts as one that refused it. Its message has one more try.
+- When a person cancels a message whose agent still starts, and monadd ends before that start does, the log does not say
+  how that turn ended, and monad's own loop gives the message to the model with the next one. It was so before.
+
+Not run beside what is named there: a real monadd that is killed while it ends.
+
+## The project's instructions in the phone's sessions
+
+Built 2026-12-22 on `app/folders`, from `8540444`. A phone is to start a session in any folder that the person picks,
+inside areas named on the computer. These are the two steps that came before that. Decision records 0007, 0009 and 0014
+have the rules.
+
+### Gates
+
+Measured on the development Mac, one test file at a time, beside other work.
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 447 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages/*` and `apps/*` but `e2e`, on Bun 1.3.10 | 3,473 pass, 17 skip, 0 fail (189 files) |
+| the 8 test files that changed, on Bun 1.3.14 | 213 pass, 2 skip, 0 fail |
+| `make test` in `ios/` | 455 tests pass, 231 and 224 in its two parts |
+| 9 mutations of the guards (a copy without the folder's own rules, rules only where trusted, a folder off the list forgotten, a protocol that an alias can name, and so on) | all caught |
+
+`e2e` is left out because it runs on a real login.
+
+### What landed
+
+- monad's own git fetches no missing object where nothing has to be fetched: in the look at the registered folders, for a
+  session's own copy, and in `monad gc`. Measured before: in a clone made with `--filter` that misses an object each of
+  them ran the program that the repository's `.git/config` names for its remote. An unpacked archive can bring both.
+- The project's `CLAUDE.md` and rules reach the model in fix sessions, in the phone's sessions in a registered folder and
+  in monadd's copies of one. Not in a review, a session of a pull request, or any other folder.
+- The project's deny and ask rules hold in every session with Claude Code that a phone started, those of the registered
+  folder's two settings files in its copies too, committed or not, and there also for the files of the folder itself. The
+  user's own MCP servers stay out of them, as before.
+- The code `project_rules_unreadable` for a phone, and the app's list of the refusals that stay with a message id has it.
+
+### What a user of monad will notice
+
+- A session from the phone follows the project's `CLAUDE.md`, and so does one in the user's own folder in fix mode.
+- One whose project has a settings file that is not valid JSON is refused with a sentence that says so. A session in a
+  copy started before this, without the rules in that file.
+
+### Limits that remain
+
+- The text of a registered folder counts as the person's own. Whoever registers a stranger's repository gives the model
+  that stranger's instructions, also in a fix session, which reads every file of the user's account without a question.
+- A copy has what is committed, so a `CLAUDE.md` that is not committed is missing there.
+- A rule with a relative path in the user's own `~/.claude/settings.json`, `Read(**/.env)` say, holds in a copy for the
+  copy. It does not keep a fix session there from the `.env` of the registered folder. A path with `//` or `~/` does.
+- Git before 2.45 does not know the variable that the agent of an untrusted session gets, so a git command that somebody
+  allowed there can still fetch a missing object with the repository's program. monad's checks can on every git.
+- No model of a vendor was asked: the pinned Claude Code ran against a fake server on this computer. Nothing of this has
+  run on Linux or on Windows yet, and the app's line was tested by its engine's tests only.
 
 ## The choice of the harness: the computer's side
 
@@ -121,7 +461,8 @@ rules, and record 0011 what it means for monad's own loop.
   conversation there from the next change of its model or restart of monadd on. Nothing warns of it (record 0011).
 - The efforts of a model are known only after it ran here once, so a phone cannot offer them before.
 - After a refused model, a restart of monadd or a cancel, choosing another one does not send the message that waits: a new
-  message does, as for every held queue. In fix mode that is always so.
+  message does, as for every held queue. In fix mode, and in a picked folder that is no repository, that is always so, and
+  the message is a signed one.
 - A prompt from the command line whose model is refused fails there, and is typed again. It does not wait.
 - There is no command at the computer that changes the model. The app's screen for it has not talked to this monadd.
 - The app does not know the event `options_changed` yet, and shows a line for an event that it does not know.
@@ -256,8 +597,8 @@ Left as they were:
 - After the phone closed a session, a window at the computer that still shows it can write to it and so open it again, but
   hears nothing of what follows until it attaches anew. When the vendor's cancel itself fails, a session that was asked
   something between two turns stays "waiting". Both are older than these fixes, and the second is read, not tried.
-- A git that hangs stays until it ends by itself, and each start of a session that is not trusted waits for the same
-  answer until its own close.
+- A git that hangs stayed until it ended by itself. Since the join with `app/folders` it has ten seconds ("Folders of an
+  area", above).
 - The mark that a session is over is in one monadd. That another monadd closed it, this one sees by the store's record, as
   before.
 - Not checked: Windows, two real monadds, the app.
@@ -318,7 +659,8 @@ What a user of monad will notice:
 - An interactive session in the user's own folder on the computer has the project's `CLAUDE.md` and rules, but not a
   rule with `paths:`, not the `CLAUDE.md` of another folder, and none of them where a link leads them out of the folder.
   It has none of the project's skills, agents, commands, `.mcp.json` servers or settings but the deny and ask rules. Of
-  the user's own MCP servers it has those of the scope `user`, not one that was added for this folder.
+  the user's own MCP servers it has those of the scope `user`, not one that was added for this folder. (Fix sessions and
+  the phone's have the `CLAUDE.md` and rules too by now: see "The project's instructions in the phone's sessions".)
 - `/loop` is refused in every session. Ctrl-C at a question stops the turn and not only the question.
 - The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
   guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
@@ -326,7 +668,8 @@ What a user of monad will notice:
 - The user's Claude Code plugins are off in these sessions, because one can start a language server, a program that
   nothing asks about and that can run code of the repository.
 - A session started from the phone in a registered folder loads the user's settings only, as one in a copy did already:
-  no `CLAUDE.md`, skills or `.mcp.json` of the project's, and no MCP server of the user's.
+  no skills or `.mcp.json` of the project's, and no MCP server of the user's. It had no `CLAUDE.md` either, which has
+  changed since.
 - `monad attach <id> --mode fix` on a review opens the vendor session again, so it is refused while a turn runs.
 - The card of Claude's Monitor tool shows its command as a command. A card names the folder a command starts in, whatever
   an earlier `cd` did, and says so when it may be a git worktree of that folder.
@@ -3515,8 +3858,10 @@ None.
 
 ## Human steps
 
-- Decide whether review and fix sessions should get the project's `CLAUDE.md` or the user's own
-  MCP servers back. Keeping a pull request's hooks and servers out currently costs both.
+- Decide whether the review and the fix session of a pull request should get the project's `CLAUDE.md`,
+  and whether any review or fix session should get the user's own MCP servers back. Keeping a pull
+  request's hooks and servers out currently costs both. Fix sessions in the user's own folders have the
+  `CLAUDE.md` since 2026-12-22.
 - Zed: open the agent panel with `monad` configured as an agent server and send one prompt.
 - **Acceptance on the physical Windows PC.** The brief keeps this human: CI runs the daemon on
   Windows with a fake agent only. Prerequisites: Git for Windows 2.38 or later (with Git Bash;

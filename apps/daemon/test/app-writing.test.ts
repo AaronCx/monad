@@ -41,7 +41,8 @@ class Backend implements SessionBackend {
   turns: Array<{ params: PromptRequest; end: (stopReason?: PromptResponse["stopReason"]) => void }> = [];
   cancels = 0;
   constructor(readonly hooks: BackendHooks) {}
-  prompt(params: PromptRequest): Promise<PromptResponse> {
+  prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    beforeSend();
     return new Promise((resolve) => this.turns.push({ params, end: (stopReason = "end_turn") => resolve({ stopReason }) }));
   }
   async cancel(): Promise<void> {
@@ -207,7 +208,7 @@ describe("starting a session", () => {
     const project = s.door.projects.add(folder);
 
     const listed = ProjectListSchema.parse((await phone.send("GET", "/app/v1/projects")).json);
-    expect(listed.projects).toEqual([{ id: project.id, name: "app", branch: "main", hasChanges: false, lastSessionAt: null }]);
+    expect(listed.projects).toEqual([{ id: project.id, name: "app", branch: "main", hasChanges: false, lastSessionAt: null, folder: null }]);
     expect(JSON.stringify(listed)).not.toContain(s.root);
 
     const direct = await start(phone, newSession({ id: "p-direct", text: "Look at the build" }, { projectId: project.id }));
@@ -443,7 +444,7 @@ describe("a message", () => {
     expect([prompt.status, prompt.json.error.code]).toEqual([403, "not_writable"]);
     expect((await phone.send("POST", `/app/v1/sessions/${record.id}/close`, { body: {} })).json.error.code).toBe("not_writable");
     expect((await phone.send("DELETE", `/app/v1/sessions/${record.id}/queue/x`)).json.error.code).toBe("not_writable");
-    s.manager.submit(record.id, { promptId: "cli", text: "work" });
+    const turn = s.manager.prompt(record.id, { sessionId: record.id, prompt: [{ type: "text", text: "work" }] }).catch(() => {});
     await waitFor(() => s.backends.get(record.id)?.turns.length === 1, "the turn");
     expect((await phone.send("POST", `/app/v1/sessions/${record.id}/cancel`, { body: {} })).json.error.code).toBe("not_writable");
     expect([s.backends.get(record.id)?.cancels, s.store.get(record.id)?.status]).toEqual([0, "running"]);
@@ -464,6 +465,7 @@ describe("a message", () => {
     expect(s.backends.get(record.id)?.cancels).toBe(1);
     expect(promptsOf(s.store, record.id)).toHaveLength(1);
     expect(JSON.stringify(s.door.devices.auditLog())).toContain("session_cancelled");
+    await turn;
   });
 
   test("cancel reaches a turn here also after another monadd closed its session, and a closed one without a turn stays as it is", async () => {
@@ -600,6 +602,56 @@ describe("a waiting message, judged again as it starts", () => {
     expect(QueueSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json)).toMatchObject({ held: true, prompts: [{ id: "u1" }] });
   });
 
+  /** Where a phone writes without a signature. In a picked folder it never writes in fix mode (app-folders.test.ts). */
+  const KINDS: Array<[string, Record<string, unknown>]> = [["a registered folder", {}], ["its own copy", { ownCopy: true }], ["a chat", { projectId: null }]];
+
+  /** An idle session whose agent is gone, as after the idle end: the next message waits for another one, until `go`. */
+  async function asleep(s: Setup, phone: TestPhone, extra: Record<string, unknown>) {
+    const { id, backend, ...rest } = await busySession(s, phone, extra);
+    backend.turns[0]?.end();
+    await waitFor(() => s.store.get(id)?.status === "idle", "idle");
+    Object.assign(backend, { ended: true });
+    const { promise, resolve: go } = Promise.withResolvers<void>();
+    s.gate.wait = promise;
+    return { id, go, last: () => s.store.replay(id).at(-1), agent: () => s.backends.get(id) as Backend, ...rest };
+  }
+
+  test.each(KINDS)("nor does one that is with an agent that starts, in %s: it waits, and is sent as the log says", async (_where, extra) => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const { id, target, go, last, agent } = await asleep(s, phone, extra);
+    expect((await phone.send("POST", target, { body: { id: "u1", text: "unsigned text" } })).json.state).toBe("started");
+    const switched = s.manager.setMode(id, "fix");
+    go();
+    expect((await switched).mode).toBe("fix");
+    await waitFor(() => s.store.get(id)?.status === "idle", "the end of its turn");
+    const queue = `/app/v1/sessions/${id}/queue`;
+    expect((await phone.send("GET", `${queue}?signatures=true`)).json).toMatchObject({ held: true, prompts: [{ id: "u1", signatureRecorded: false }] });
+    expect([agent().turns, last()]).toMatchObject([[], { kind: "error", payload: { message: expect.stringContaining("take it back and send it again") } }]);
+    expect((await phone.send("DELETE", `${queue}/u1`)).status).toBe(200);
+    expect((await signed(phone, "POST", target, { id: "u2", text: "signed text" })).json).toEqual({ id: "u2", state: "started" });
+    await waitFor(() => agent().turns.length === 1, "the message");
+    expect(agent().turns[0]?.params.prompt).toEqual([{ type: "text", text: "signed text" }]);
+  });
+
+  test.each(KINDS)("one of a phone that is revoked while its agent starts goes back to no queue, in %s", async (_where, extra) => {
+    const s = setup();
+    const [phone, tablet] = [await pairedPhone(s), await pairedPhone(s, "Tablet")];
+    const { id, target, go, last, agent } = await asleep(s, phone, extra);
+    s.store.setOptions(id, { backend: "claude-acp", model: "refused-by-vendor" });
+    expect((await phone.send("POST", target, { body: { id: "stolen", text: "stolen text" } })).json.state).toBe("started");
+    s.door.revoke(phone.deviceId as string, "computer");
+    go();
+    await waitFor(() => s.store.get(id)?.status === "idle", "the end of its turn");
+    expect((await tablet.send("GET", `/app/v1/sessions/${id}/queue`)).json).toEqual({ sessionId: id, held: false, prompts: [] });
+    expect(last()).toMatchObject({ kind: "error", payload: { message: "the vendor does not offer it" } });
+    // Nor does another model send it.
+    s.manager.setOptions(id, { backend: "claude-acp" });
+    expect((await tablet.send("POST", target, { body: { id: "own", text: "own text" } })).json.state).toBe("started");
+    await waitFor(() => agent().turns.length === 1, "the other phone's message");
+    expect(agent().turns[0]?.params.prompt).toEqual([{ type: "text", text: "own text" }]);
+  });
+
   test("a queue read can show which send has a signature on record without changing a held queue", async () => {
     const s = setup();
     const phone = await pairedPhone(s);
@@ -697,7 +749,7 @@ describe("a waiting message, judged again as it starts", () => {
     s.store.writing.recordStart({ deviceId: phone.deviceId as string, promptId: "crashed", bodySha256: sha256Hex(JSON.stringify(body)), sessionId: record.id });
     s.door.projects.remove(project.id);
     const again = await start(phone, body);
-    expect([again.status, again.json.error?.code]).toEqual([403, "not_writable"]);
+    expect([again.status, again.json.error?.code]).toEqual([409, "folder_changed"]);
     expect(promptsOf(s.store, record.id)).toEqual([]);
   });
 
@@ -766,6 +818,7 @@ describe("authentication of every new route", () => {
     s.store.writing.setCatalog("claude-acp", { models: [{ id: "opus", name: "Opus" }] });
     const routes: Array<[string, string, unknown]> = [
       ["GET", "/app/v1/projects", undefined],
+      ["POST", "/app/v1/folders", { areaId: crypto.randomUUID(), path: [] }],
       ["POST", "/app/v1/sessions", newSession({ id: "second", text: "two" }, { projectId: project.id })],
       ["POST", `/app/v1/sessions/${id}/prompt`, { id: "m", text: "x" }],
       ["GET", `/app/v1/sessions/${id}/queue`, undefined],

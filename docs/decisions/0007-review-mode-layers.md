@@ -156,7 +156,7 @@ These add to the Decision above; they are RULEs unless marked otherwise.
      in this session" (s12-no-bypass.jsonl:9, :12); probe S13d: the plan approval offered no
      bypass option. READ createSession: allowBypass reads this option and gates the SDK flag,
      the start mode and the list.
-   - `settingSources: ["user"]`, and `strictMcpConfig: true` unless vendorMayLoadProjectInstructions.
+   - `settingSources: ["user"]`, and `strictMcpConfig: true` unless vendorMayStartUserServers.
      Decision 0009. Until 2026-12-22 a trusted interactive session without a pull request had neither.
    - Since 2026-12-22, in every mode but review: `settings.permissions.ask`,
      `settings.sandbox.autoAllowBashIfSandboxed: false` and `settings.disableAllHooks: true`; in every
@@ -443,19 +443,38 @@ project's own settings, as `claude` does in that folder. MEASURED, with no quest
 RULE vendorSessionMeta: no session loads the project's settings any more (`settingSources: ["user"]`
 always). Two things of the project's still count:
 
-- Its instructions, where vendorMayLoadProjectInstructions: interactive, trusted, no pull request, and
-  not started from a phone. The session's folder is passed a second time, as
+- Its instructions, where vendorMayLoadProjectInstructions: a session in a trusted folder, or in
+  monadd's own copy of a registered one, interactive or fix, started on the computer or from a phone.
+  Not in a review, not in a session of a pull request, and in no other folder: the vendor hands the text
+  over as instructions that the model must follow, so it counts only where it is the person's own. A copy
+  is untrusted for all that runs in it, but its text is the registered folder's (since 2026-12-22;
+  until then fix mode, a phone's sessions and copies had none). The session's folder is passed a second time, as
   `additionalDirectories: ["."]` with CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD. MEASURED, by what the
   model was sent: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules` and what these import from inside the
   folder. Not the `CLAUDE.md` of a folder below, and not a rule with `paths:`, also once the model
   reads a file that they are about; `claude` itself gives it both. An import from outside the folder
-  reaches the model where the user has allowed those of this folder in Claude Code. The user's own MCP
-  servers stay there too, those of the scope `user`.
+  reaches the model where the user has allowed those of this folder in Claude Code. MEASURED: that yes
+  counts in a copy of the folder too, because a copy is a git worktree of it.
 - The deny and ask rules of its `.claude/settings.json` and `.claude/settings.local.json`, in every
-  trusted session without a pull request but a review, a phone's too. monad reads them (`refusingRules`) and sends
-  them in `managedSettings.permissions`, since they would be lost with the rest of the file. A file that
-  cannot be read stops the session, and the message names it and nothing in it. Not a pull request's
-  rules, which could keep a file from its reviewer.
+  trusted session and every one that a phone started, but a review and one of a pull request. They only
+  refuse, so they need no trust. monad reads them (`refusingRules`) and sends them in
+  `managedSettings.permissions`, since they would be lost with the rest of the file. Git carries only
+  what is committed into a copy, and many people leave `.claude` out of it, so for a copy monad reads
+  the registered folder's two files as well. The vendor takes a path like `./.env` or `**/.env` from the
+  session's folder, so in a copy it says nothing of the registered folder's own `.env`, which is not
+  committed and lies there only. MEASURED: the vendor then asks before it reads that one, and in a fix
+  session monad's policy says yes to every read by itself. So each such rule is sent twice, as it is and
+  with the registered folder in front (`inBoth`), and the vendor then refuses the same files in both. A
+  rule of the user's own settings is not. MEASURED: with such a path it holds in the copy alone, and one
+  with `//` or `~/` wherever it says. Only the settings of the session's own folder count, not those of
+  one above or below it: a session in `app/web` does not have the rules of `app`. They are Claude's rules. monad's own loop reads no settings file, and has none of them. A file that cannot be
+  read stops the session, and the message names it and nothing in it; a phone gets
+  `project_rules_unreadable`, without the path. Not a pull request's rules, which could keep a file from
+  its reviewer.
+
+The user's own MCP servers, those of the scope `user`, are a question of their own
+(vendorMayStartUserServers): only in an interactive session in a trusted folder that was started on the
+computer. A server is a program or a connection that starts with no question.
 
 The adapter itself also reads that file, in every session and whatever `settingSources` says. MEASURED:
 `availableModels` there decides which models the session is offered, so monad keeps a list for each
@@ -466,8 +485,13 @@ What it costs:
 
 - The project's skills, agents, commands and MCP servers, and whatever else its settings files say, are
   missing, also for the owner of the project at the computer. So are `CLAUDE.local.md`, the `CLAUDE.md`
-  of folders above and below, and the rules with `paths:`. Fix mode has none of the project's
-  instructions. There is no switch.
+  of folders above and below, and the rules with `paths:`. An `AGENTS.md` counts only where `CLAUDE.md`
+  imports it. There is no switch.
+- monad sets no limit on how long a `CLAUDE.md` is.
+- In fix mode the agent changes files of its copy with no question, `CLAUDE.md` and `.claude/settings.json`
+  among them. What it writes into the first counts from the next compaction or start on, and a rule that it
+  takes out of the second is gone from the next start on, unless the registered folder's own file has it
+  too.
 - An MCP server that the user added for this one folder is missing too. That is what `claude mcp add` does
   without a scope, and it writes the server into the user's `~/.claude.json` under the folder's name.
   MEASURED: only those of the scope `user` start. `claude mcp add --scope user` adds one for monad.
@@ -528,7 +552,9 @@ RULE: in an interactive session, and in a fix session that is not untrusted (`ch
 command lines. It offers "allow once" and "no". A call that starts nothing (`secrets`, `file_patterns`,
 `agent_patterns`, a disabled check) runs with no question. In fix mode one does too when the fix policy
 would let the agent's own shell run each of its commands: they are on the frozen allowlist, the session
-is trusted, and it has edited no manifest and no lockfile (decision 0009).
+is trusted, and it has edited no manifest and no lockfile (decision 0009). The mode and these are read
+once monad has put the commands together, which takes a while, and the mode is read again once git has
+prepared the fix branch for an edit: whoever switches the mode meanwhile has said what counts.
 
 What a package script stands for is shown below its line in one form alone, the one that monad surely
 understands: `<runner> run <name>`, where
@@ -709,7 +735,8 @@ What it costs:
 Not only commands do it. MEASURED: an `@` with a path, anywhere in a message, put that file or the list
 of that folder before the model with no question, wherever on the computer it was, in every mode. The
 message can hold a stranger's words: the title and the text of a pull request are in the first prompt of
-its review, and a phone's message to an interactive session needs no signature. So
+its review, and a phone's message to an interactive session needs no signature, but for one in a
+picked folder that is no repository (decision record 0014). So
 CLAUDE_CODE_DISABLE_FILE_MENTIONS goes with every session. The words stay in the message, and the model
 can read the file with its tool, as it could any other. What it costs: a file in the session's folder that
 a person names with `@` is not attached either. No form of an `@` for a resource of an MCP server was

@@ -225,7 +225,7 @@ test("a review that is closed while it waits for its report asks for none after 
   const review = runReviewPlaybook(manager, { repoRoot, pr: upstreamPr(strangerSha), trust: "trusted", env }).catch((caught: unknown) => caught);
   const id = await planned.promise;
   await manager.close(id);
-  expect(await review).toMatchObject({ code: "session_closed" });
+  expect(await review).toMatchObject({ code: "session_closed", message: "the session was closed meanwhile" }); // Its vendor had started.
   expect(said).toHaveLength(1);
   expect(store.replay(id).filter(({ kind }) => kind === "prompt" || kind === "error")).toHaveLength(1);
   await manager.shutdown();
