@@ -96,4 +96,27 @@ import Testing
         #expect(info.supportsHarnesses && info.supportsSessionOptions)
         #expect(try !Self.read(backends: [], capabilities: ["harness-v2", "options-v2"]).supportsHarnesses)
     }
+
+    /// What is new here and comes in another form one day counts as missing. The rest of its entry is read, as from an older computer.
+    @Test(arguments: [
+        ("harness", ["id": "claude-code"]), ("harness", "claude-code"), ("harness", ["id": 7, "name": "Claude Code"]), ("hint", ["text": "Wait."]), ("version", 2), ("version", .null),
+    ] as [(String, JSONValue)])
+    func aFieldInAnotherFormIsMissing(field: String, value: JSONValue) throws {
+        var entry: [String: JSONValue] = [
+            "id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"], "hint": "H", "version": "1",
+            "models": [["id": "opus", "name": "Opus"]],
+        ]
+        entry[field] = value
+        let one = try #require(Self.read(backends: [.object(entry)]).backends?.first)
+        #expect(one.id == "claude-acp" && one.state == .ready && one.models == [ModelChoice(id: "opus", name: "Opus")])
+        #expect([one.harness == nil, one.hint == nil, one.version == nil] == [field == "harness", field == "hint", field == "version"])
+    }
+
+    /// The computer is there, and so is all that can be read of it.
+    @Test func anEntryThatCannotBeReadTakesNoOtherAway() throws {
+        let qwen: JSONValue = ["id": "native:openai-compatible/qwen", "name": "qwen", "state": "ready", "models": [["id": "qwen", "name": "qwen"]]]
+        let info = try Self.read(backends: [["id": "claude-acp", "name": "Claude"], ["id": "codex-acp", "name": "Codex", "state": ["since": 7]], 7, .null, qwen])
+        #expect(info.name == "Studio" && info.backends?.map(\.id) == ["native:openai-compatible/qwen"])
+        #expect(try Self.read(backends: [7]).backends == [])
+    }
 }

@@ -60,6 +60,30 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public func backend(_ id: String) -> String { backends?.first { $0.id == id }?.name ?? id }
 }
 
+extension MachineInfo {
+    /// An entry that this version cannot read takes no other away, and not the whole computer.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
+            platform: try fields.decode(String.self, forKey: .platform), version: try fields.decode(String.self, forKey: .version),
+            capabilities: try fields.decode([String].self, forKey: .capabilities),
+            backends: try fields.decodeIfPresent(Lenient<Backend>.self, forKey: .backends)?.items)
+    }
+}
+
+extension MachineInfo.Backend {
+    /// What harness-v1 brought says more of an entry that is good without it, so in a form that this version does not know it is missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
+            state: try fields.decode(State.self, forKey: .state), harness: try? fields.decodeIfPresent(MachineInfo.Harness.self, forKey: .harness),
+            hint: try? fields.decodeIfPresent(String.self, forKey: .hint), version: try? fields.decodeIfPresent(String.self, forKey: .version),
+            models: try fields.decodeIfPresent([ModelChoice].self, forKey: .models))
+    }
+}
+
 public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String
