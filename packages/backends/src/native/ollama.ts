@@ -52,25 +52,54 @@ const urlOf = ({ baseURL }: OllamaServer, path: string) => `${baseURL.replace(/\
 /** What Bun and the system say when a connection could not be made, or broke before an answer. */
 const NO_ANSWER = new Set(["ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE"]);
 
+/** Whether a connection could not be made, or broke. */
+export const isBroken = (error: unknown) => NO_ANSWER.has(String((Object(error) as { code?: unknown }).code));
+
+/** Bun unpacks a packed answer as a whole, and a few bytes can become more than there is memory. So one is read as it comes. */
+export const UNPACKED = { headers: { "accept-encoding": "identity" }, init: { decompress: false } as RequestInit };
+
+/** The same body. Bun keeps a connection open whose body somebody leaves before its end, and the server writes on. */
+function closing(body: ReadableStream<Uint8Array>, stop: AbortController): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream({
+    async pull(out) {
+      const { done, value } = await reader.read();
+      if (done) {
+        out.close();
+      } else {
+        out.enqueue(value);
+      }
+    },
+    cancel: () => stop.abort(),
+  });
+}
+
 /** An answer with a status of success. A failure is the SDK's own kind, which its second try and monad's sentences know. */
-async function ask(server: OllamaServer, path: string, body: object | undefined, signal?: AbortSignal): Promise<Response> {
+async function ask(server: OllamaServer, path: string, body: object | undefined, signal?: AbortSignal): Promise<Pick<Response, "body">> {
   const { apiKey, fetch } = server;
   const url = urlOf(server, path);
-  const headers = { ...(body && { "content-type": "application/json" }), ...(apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` }) };
+  const headers = {
+    ...UNPACKED.headers,
+    ...(body && { "content-type": "application/json" }),
+    ...(apiKey === undefined ? {} : { authorization: `Bearer ${apiKey}` }),
+  };
+  const stop = new AbortController();
+  const stops = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
   let response: Response;
   try {
-    response = await fetch(url, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body), signal });
+    response = await fetch(url, { ...UNPACKED.init, method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body), signal: stops });
   } catch (error) {
-    if (!NO_ANSWER.has(String((error as { code?: unknown }).code))) {
+    if (!isBroken(error)) {
       throw error;
     }
     const message = `Cannot connect to Ollama: ${(error as Error).message}`;
     throw new APICallError({ message, url, requestBodyValues: {}, cause: error, isRetryable: true });
   }
+  const answer = { body: response.body && closing(response.body, stop) };
   if (response.ok) {
-    return response;
+    return answer;
   }
-  const responseBody = (await textOf(response, ERROR_LIMIT)) ?? "";
+  const responseBody = (await textOf(answer, ERROR_LIMIT)) ?? "";
   const message = Failure.safeParse(parsed(responseBody)).data?.error ?? (response.statusText || "no words");
   const { status: statusCode } = response;
   const responseHeaders = Object.fromEntries(response.headers);
@@ -78,7 +107,7 @@ async function ask(server: OllamaServer, path: string, body: object | undefined,
 }
 
 /** A body as text, or undefined when it has more bytes than `limit`: any program can sit on a port. */
-export async function textOf({ body }: Response, limit: number): Promise<string | undefined> {
+export async function textOf({ body }: Pick<Response, "body">, limit: number): Promise<string | undefined> {
   const decoder = new TextDecoder();
   let [text, size] = ["", 0];
   for await (const bytes of body ?? []) {
@@ -306,6 +335,7 @@ function readLines(): TransformStream<Uint8Array, StreamPart> {
   let last: Partial<Answer> = {};
   let failed = false;
   type Out = TransformStreamDefaultController<StreamPart>;
+  const isOver = () => failed || last.done === true;
   const idOf = { text: "text", reasoning: "thought" };
   const close = (out: Out) => {
     if (open) {
@@ -325,7 +355,7 @@ function readLines(): TransformStream<Uint8Array, StreamPart> {
     out.enqueue({ type: `${type}-delta`, id: idOf[type], delta });
   };
   const read = (out: Out, line: string) => {
-    if (failed || line.trim() === "") {
+    if (isOver() || line.trim() === "") {
       return;
     }
     const content = parsed(line);
@@ -350,6 +380,11 @@ function readLines(): TransformStream<Uint8Array, StreamPart> {
     }
     last = data;
   };
+  const finish = (out: Out) => {
+    close(out);
+    const { finishReason, usage } = finishOf(last, calls);
+    out.enqueue({ type: "finish", finishReason: failed ? { unified: "error", raw: undefined } : finishReason, usage });
+  };
   return new TransformStream({
     start: (out) => out.enqueue({ type: "stream-start", warnings: [] }),
     transform(bytes, out) {
@@ -358,16 +393,17 @@ function readLines(): TransformStream<Uint8Array, StreamPart> {
       for (const line of lines) {
         read(out, line);
       }
-      if (rest.length > LINE_LIMIT) {
+      if (isOver()) {
+        finish(out);
+        out.terminate(); // Whatever else the server does with the connection.
+      } else if (rest.length > LINE_LIMIT) {
         rest = "";
         out.error(notOllama());
       }
     },
     flush(out) {
       read(out, rest + decoder.decode());
-      close(out);
-      const { finishReason, usage } = finishOf(last, calls);
-      out.enqueue({ type: "finish", finishReason: failed ? { unified: "error", raw: undefined } : finishReason, usage });
+      finish(out);
     },
   });
 }
@@ -415,7 +451,7 @@ export function ollamaModel(modelId: string, server: OllamaServer): Model {
       }
       if (!data) {
         const { message } = notOllama();
-        throw new APICallError({ message, url: response.url, requestBodyValues: {}, statusCode: response.status });
+        throw new APICallError({ message, url: urlOf(server, "/api/chat"), requestBodyValues: {}, statusCode: 200 });
       }
       const { thinking, content } = data.message;
       const calls = callsOf(data);

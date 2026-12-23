@@ -214,6 +214,57 @@ describe("the model for POST /api/chat", () => {
     expect(sent).toBeLessThan(20);
   });
 
+  test("an answer is over with its last line or an error, and its connection closes then and wherever somebody leaves it", async () => {
+    const last = line({ message: { content: "" }, done: true, done_reason: "stop" });
+    const over = '{"error":"out of memory"}\n';
+    const chat = async (at: string) => await partsOf(model(at).doStream({ prompt: says("hi") }));
+    const whole = async (at: string) => await model(at).doGenerate({ prompt: says("hi") });
+    const cases: [string, (at: string) => Promise<unknown>, number?][] = [
+      [last, chat],
+      [over, chat],
+      ["<html>\n", chat],
+      [`${line({ message: { content: "so" }, remote_host: "https://ollama.com:443" })}`, chat],
+      ["x".repeat(9 * 1024 * 1024), chat],
+      ["x".repeat(9 * 1024 * 1024), whole],
+      ["x".repeat(100 * 1024), whole, 500],
+    ];
+    for (const [text, asks, status = 200] of cases) {
+      let isLeft = false;
+      // It has more to say, and never says that it is done.
+      const body = new ReadableStream({
+        start: (out) => out.enqueue(new TextEncoder().encode(`${text}${text === last || text === over ? line({ message: { content: "and on" } }) : ""}`)),
+        cancel: () => {
+          isLeft = true;
+        },
+      });
+      const parts = await asks(other(() => new Response(body, { status })).url).catch(String);
+      expect(JSON.stringify(parts)).not.toContain("and on");
+      for (let tries = 0; !isLeft && tries < 200; tries += 1) {
+        await Bun.sleep(10);
+      }
+      expect([text.slice(0, 40), isLeft]).toEqual([text.slice(0, 40), true]);
+    }
+  });
+
+  test("an answer comes as it is: one that was packed small, and is a thousand times as long, is not unpacked", async () => {
+    const asked: (string | null)[] = [];
+    const packed = Bun.gzipSync(line({ message: { content: "so" }, done: true }).repeat(1000));
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: ({ headers }) => {
+        asked.push(headers.get("accept-encoding"));
+        return new Response(packed, { headers: { "content-encoding": "gzip" } });
+      },
+    });
+    servers.push({ stop: () => server.stop(true) });
+    const at = `http://127.0.0.1:${server.port}/`;
+    const strange = new Error("the server sent something that is no answer of Ollama's");
+    expect((await partsOf(model(at).doStream({ prompt: says("hi") })))[1]).toEqual({ type: "error", error: strange });
+    expect((await failure(model(at).doGenerate({ prompt: says("hi") })))?.message).toBe(strange.message);
+    expect(asked).toEqual(["identity", "identity"]);
+  });
+
   test("a refusal has the server's words and its status, and says whether to ask again", async () => {
     const at = other(
       () => Response.json({ error: "the input length exceeds the context length" }, { status: 400 }),
