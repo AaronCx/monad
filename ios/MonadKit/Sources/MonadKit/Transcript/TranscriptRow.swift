@@ -8,6 +8,8 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     /// When it began, as monadd wrote it.
     public var ts: String
     public var content: Content
+    /// Of a message that the agent did not get, because the model or the effort was refused. Once it goes out, the log has it again.
+    public var wentBack: Bool?
 
     public var id: Int64 { position }
 
@@ -25,6 +27,8 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         case failure(message: String)
         /// Another model or effort, from the next message on.
         case options(OptionsChanged)
+        /// A message did not reach the agent, and `wentBack` is on its row.
+        case refused(OptionRefused)
         /// Something in the log that this version has no picture for, or that it could not read.
         case other(kind: String)
     }
@@ -38,6 +42,11 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
 
     public var isPrompt: Bool {
         if case .prompt = content { true } else { false }
+    }
+
+    /// What the phone called it. One that was written at the computer can have none.
+    public var promptId: String? {
+        if case .prompt(_, let id) = content { id } else { nil }
     }
 
     var isPlan: Bool {

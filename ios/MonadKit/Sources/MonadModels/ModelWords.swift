@@ -24,4 +24,21 @@ public enum ModelWords {
         guard let effort = change.effort, effort != "default" else { return ", effort \(ownEffort)" }
         return ", effort \(Exact.shown(effort).capitalized)"
     }
+
+    // MARK: A message whose model or effort was refused
+
+    /// At its text, where that is not said to wait.
+    public static let didNotArrive = "The agent did not get this."
+
+    /// For the conversation, where it stays. What it waits for now is said where one writes.
+    static func refused(_ option: OptionRefused.Option) -> String { "The agent did not get a message: \(notAccepted(option))" }
+
+    private static func notAccepted(_ option: OptionRefused.Option) -> String {
+        switch option {
+        case .model: "the model was not accepted."
+        case .effort: "the effort was not accepted."
+        // From a newer computer.
+        default: "something chosen for it was not accepted."
+        }
+    }
 }

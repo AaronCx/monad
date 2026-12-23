@@ -186,6 +186,8 @@ public actor MachineStore {
         for event in events {
             now.builder.apply(event) { id in
                 Self.newest(id, in: known) ?? (isAnew ? nil : try? self.storedRow(id, of: session, except: gone, isFirst: false))
+            } findPrompt: { id in
+                try? self.prompt(id, of: session, unsaved: known, gone: gone, isAnew: isAnew)
             }
         }
         guard restarts == before else { throw Missing() }
@@ -268,6 +270,11 @@ public actor MachineStore {
             found.rows[last].lastSeq = rest.lastSeq
             found.gone.insert(rest.position)
             whole.insert(found.rows[last].position)
+        }
+        // What became of a message can be on the page after it.
+        for case (.refused(let refused), let seq) in border.map({ ($0.content, $0.position) }) {
+            guard let index = found.rows.lastIndex(where: { $0.promptId == refused.promptId }) else { continue }
+            (found.rows[index].wentBack, found.rows[index].lastSeq) = (true, seq)
         }
         if now.builder.newest == nil, let newest = builder.newest { whole.insert(newest) }
         let turn = found.rows.last(where: \.isPrompt)?.position ?? 0
@@ -519,6 +526,21 @@ public actor MachineStore {
             for row in stored where found[row.position] == nil && !gone.contains(row.position) { found[row.position] = row }
         }
         return found.values.sorted { $0.position < $1.position }
+    }
+
+    /// The newest message with this id. It is looked for among the messages, because a call of the agent can have any id.
+    public func prompt(_ id: String, of session: String) throws -> TranscriptRow? {
+        try prompt(id, of: session, unsaved: open[session]?.unsaved ?? [:], gone: open[session]?.gone ?? [], isAnew: open[session]?.isAnew ?? false)
+    }
+
+    private func prompt(_ id: String, of session: String, unsaved: [Int64: TranscriptRow], gone: Set<Int64>, isAnew: Bool) throws -> TranscriptRow? {
+        let known = unsaved.values.filter { $0.promptId == id }.max { $0.position < $1.position }
+        if isAnew || dropped.contains(session) { return known }
+        let stored = try read(session, "SELECT body FROM rows WHERE session = ? AND is_prompt = 1 ORDER BY position DESC")
+            .first { $0.promptId == id && !gone.contains($0.position) }
+        // The same row can be on disk in an older version.
+        if let known, known.position >= stored?.position ?? 0 { return known }
+        return stored
     }
 
     private static func newest(_ id: String, in rows: [Int64: TranscriptRow]) -> TranscriptRow? {

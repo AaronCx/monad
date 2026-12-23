@@ -118,6 +118,42 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(call.title == "late")
     }
 
+    /// The refusal comes in the turn that the message began, and by then the message can be on disk alone, or in memory alone.
+    @Test(arguments: [true, false]) func aRefusalFindsItsMessage(isOnDisk: Bool) async throws {
+        let file = temporaryFile()
+        let events = [asks(1, "go", id: "p"), says(2, "x"), LogEvent(seq: 3, kind: .turnEnded), refuses(4, "p"), asks(5, "go", id: "p")]
+        var store: MachineStore? = try MachineStore(file: file)
+        await store?.begin("s", with: EventPage(events: [events[0]], isFirst: true))
+        if !isOnDisk { try await store?.fill() }
+        try await store?.apply(Array(events[1...2]), to: "s")
+        if isOnDisk {
+            try await store?.save(session: "s")
+            store = nil
+            store = try MachineStore(file: file)
+        }
+        let changed = try await store?.apply([events[3]], to: "s")
+        #expect(changed?.map(\.position) == [1, 4])
+        #expect(changed?.first?.wentBack == true)
+        try await store?.apply([events[4]], to: "s")
+        #expect(try await store?.rows(of: "s") == build(events))
+        #expect(try await store?.prompt("p", of: "s")?.position == 5)
+        #expect(try await store?.prompt("q", of: "s") == nil)
+    }
+
+    /// The message is on the older page, and what became of it on the newer one, also with the second time that it went out.
+    @Test(arguments: [2, 3, 4]) func aRefusalFindsItsMessageOnAnOlderPage(cut: Int) async throws {
+        let events = [
+            asks(1, "one", id: "a"), asks(2, "go", id: "p"), LogEvent(seq: 3, kind: .checks), says(4, "x"), refuses(5, "p"), asks(6, "go", id: "p"), says(7, "ok"),
+        ]
+        for end in [5, 6, 7] {
+            let store = try MachineStore()
+            await store.begin("s", with: EventPage(events: Array(events[cut..<end]), isFirst: false, startsInTurn: true))
+            let older = try await store.prepend(EventPage(events: Array(events[..<cut]), isFirst: true), to: "s")
+            #expect(older.rows.map(\.wentBack) == build(Array(events[..<5])).prefix(older.rows.count).map(\.wentBack))
+            #expect(try await store.rows(of: "s") == build(Array(events[..<end])))
+        }
+    }
+
     @Test func theListIsTheNewestFirstAndKeepsItsConversations() async throws {
         let store = try MachineStore()
         await store.begin("b", with: EventPage(events: [asks(1, "go")], isFirst: true))

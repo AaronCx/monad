@@ -20,7 +20,8 @@ import Testing
         change("claude-acp", "sonnet", "low"), change("claude-acp", "sonnet"), change("claude-acp", nil, "high"), change("claude-acp", "gone"),
         change("native:openai-compatible/qwen", "qwen"), ModelWords.changed,
     ]
-    private static let all = changes
+    private static let refusals = ["model", "effort", "speed"].map { ModelWords.refused(.init(rawValue: $0)) }
+    private static let all = changes + refusals + [ModelWords.didNotArrive]
 
     @Test func noWordIsOnlyForPeopleWhoReadTheContract() {
         for text in Self.all {
@@ -54,5 +55,14 @@ import Testing
     /// The name of a model comes from a computer, and can have anything in it.
     @Test func aNameCannotAddWordsOfTheApp() {
         #expect(!Self.change("claude-acp", "a\u{202E}b").contains("\u{202E}"))
+    }
+
+    /// It stands there for good, so it does not say that the message waits. What this version does not know is not called a model.
+    @Test func aRefusalSaysWhatWasNotAccepted() {
+        #expect(
+            Self.refusals == [
+                "The agent did not get a message: the model was not accepted.", "The agent did not get a message: the effort was not accepted.",
+                "The agent did not get a message: something chosen for it was not accepted.",
+            ])
     }
 }

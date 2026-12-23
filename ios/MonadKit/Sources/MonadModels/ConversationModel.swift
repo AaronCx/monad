@@ -149,6 +149,8 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var asks: [String: Task<Answer, Never>] = [:]
     /// Where the newest row began that ever came. What is before it does not come with the news any more.
     @ObservationIgnored private var newest: Int64 = 0
+    /// Where the newest message with an id began, of all that came. The log has one twice when its model or effort was refused.
+    @ObservationIgnored private var messages: [String: Int64] = [:]
     /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
     @ObservationIgnored private var turn: Int64?
     /// The taps on Stop that have not failed, each with the last message in the log then, or the newest row when nobody could say which one it is.
@@ -365,6 +367,7 @@ public final class ConversationModel: Identifiable {
             let items = await renderer.render(Array(rows.suffix(window.limit)))
             window = TranscriptWindow(newest: rows)
             rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            note(rows)
             show()
             turn = rows.last(where: \.isPrompt)?.position
             arrived(rows)
@@ -379,6 +382,7 @@ public final class ConversationModel: Identifiable {
             window.update(rows)
             if window.rows.count == window.limit, window.rows.first?.position != first { isAtStart = false }
             for item in items { rendered[item.id] = item }
+            note(rows)
             show()
             turn = rows.last(where: \.isPrompt)?.position ?? turn
             arrived(rows)
@@ -409,8 +413,22 @@ public final class ConversationModel: Identifiable {
     private func show() {
         let now = window.rows.compactMap { rendered[$0.position] }
         rendered = Dictionary(uniqueKeysWithValues: now.map { ($0.id, $0) })
-        items = now
+        items = now.filter { !isElsewhere($0.row) }
         isAtEnd = window.isAtEnd
+    }
+
+    /// A message that went back and out again stands where it is now, and not a second time where the agent did not get it.
+    private func isElsewhere(_ row: TranscriptRow) -> Bool {
+        guard row.wentBack == true, let id = row.promptId else { return false }
+        return messages[id] ?? 0 > row.position
+    }
+
+    /// Whether this message among `items` did not reach the agent. Its text would be nowhere without it.
+    public func didNotArrive(_ row: Int64) -> Bool { items.contains { $0.id == row && $0.row.wentBack == true } }
+
+    /// Before `show`, which goes by it.
+    private func note(_ rows: [TranscriptRow]) {
+        for row in rows { if let id = row.promptId { messages[id] = max(messages[id] ?? 0, row.position) } }
     }
 
     /// Rows before the first one. The screen asks when one gets near it. Rows at the end go for them when there are many, so
@@ -438,6 +456,7 @@ public final class ConversationModel: Identifiable {
             if rows.isEmpty || (machine.reach == .unpaired && rows.count < limit) { isAtStart = true }
             window.extend(withOlder: rows, insteadOf: gone)
             for item in items { rendered[item.id] = item }
+            note(rows)
             // Whoever went back to the end meanwhile stays there. The page counts all the same: it can have the beginning of a step
             // whose end is here, and the store says that only once.
             if Task.isCancelled, wasAtEnd { await jumpToEnd() }

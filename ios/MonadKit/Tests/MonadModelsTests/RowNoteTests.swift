@@ -1,6 +1,6 @@
-import MonadKit
 import Testing
 
+@testable import MonadKit
 @testable import MonadModels
 
 @MainActor @Suite struct RowNoteTests {
@@ -85,5 +85,12 @@ import Testing
     /// Kept by an earlier version of the app, which knew only that there was something, or written by a later monadd.
     @Test func aChangeOfWhichNothingIsKnownIsNamed() {
         #expect(RowNote(.other(kind: "options_changed")) == RowNote(words: "The model or effort was changed."))
+    }
+
+    /// The vendor's own text can have any words in it, and what is to do stands where the message waits.
+    @Test func aRefusedMessageIsNoErrorOfTheAgent() {
+        #expect(
+            RowNote(.refused(OptionRefused(refused: .effort, promptId: "p", waits: .choice)))
+                == RowNote(words: "The agent did not get a message: the effort was not accepted."))
     }
 }

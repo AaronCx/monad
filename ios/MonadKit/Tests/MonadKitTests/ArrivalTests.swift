@@ -4,7 +4,8 @@ import Testing
 @testable import MonadKit
 
 /// A made-up session, with everything that can make two ways of reading it differ: work that ends turns later, plans and
-/// turns that a page cuts, turns that just stop, another model in the middle of a reply.
+/// turns that a page cuts, turns that just stop, another model in the middle of a reply, a message that goes out twice
+/// because the first time its model was refused.
 private struct Story {
     var events: [LogEvent] = []
     /// Where a page can begin: at a prompt, or within a turn between two messages.
@@ -16,9 +17,13 @@ private struct Story {
         dice = Dice(state: seed)
         add(.sessionCreated, .null)
         var calls: [String] = []
+        // The message that waits again.
+        var back: String?
         for turn in 0..<Int.random(in: 2...7, using: &dice) {
             cuts.append(events.count)
-            add(.prompt, ["prompt": [["type": "text", "text": .string("ask \(turn)")]]])
+            let message = back ?? "p\(turn)"
+            back = nil
+            add(.prompt, ["prompt": [["type": "text", "text": .string("ask \(message)")]], "_meta": ["monad.sh/promptId": .string(message)]])
             for step in 0..<Int.random(in: 0...9, using: &dice) {
                 if chance(3) { cuts.append(events.count) }
                 // Some vendors count their calls from the start in each turn.
@@ -57,6 +62,10 @@ private struct Story {
                 }
             }
             switch Int.random(in: 0...4, using: &dice) {
+            case 0 where chance(2):
+                add(.error, ["message": "failed", "refused": "model", "promptId": .string(message)])
+                // It goes out next, or somebody takes it back.
+                if !chance(3) { back = message }
             case 0: add(.error, ["message": "failed"])
             case 1: break
             case 2: add(.turnEnded, ["stopReason": "cancelled"])
