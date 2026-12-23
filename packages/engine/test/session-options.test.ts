@@ -636,7 +636,7 @@ describe("another provider (decision record 0017)", () => {
     const all = { pc: "pc-1", anthropic: "anthropic-1", openrouter: "openrouter-1" };
     expect(JSON.parse(column(path, id) ?? "")).toEqual(all);
     // A move that was judged by a provider that the chat has left meanwhile is not written.
-    expect(() => one.store.setProvider(id, OTHER, { backend: PC }, [["pc", "pc-9"]])).toThrow(`is not on ${OTHER} any more`);
+    expect(() => one.store.setOptions(id, OTHER, { backend: PC }, [["pc", "pc-9"]])).toThrow(`is not on ${OTHER} any more`);
     expect([one.store.get(id)?.backend, JSON.parse(column(path, id) ?? "")]).toEqual([PAID, all]);
   });
 
@@ -823,6 +823,29 @@ describe("another provider (decision record 0017)", () => {
       expect(await old.turn("p1")).toBe(`say p1: ${PAID}`);
       expect(column(old.path, old.id)).toBe(JSON.stringify({ anthropic: COMPANY }));
     });
+  });
+
+  test("two monadds: another model there is judged anew where the other one moved the chat meanwhile", async () => {
+    const path = newDb();
+    const { at, receiverOf } = world();
+    let meanwhile: (() => void) | undefined;
+    const one = open(path, {
+      pid: 1001,
+      receiverOf: (backend) => {
+        meanwhile?.();
+        return receiverOf(backend);
+      },
+    });
+    const { id } = await one.manager.create({ cwd: "/tmp/repo", backend: PC });
+    const other = open(path, { pid: 1002, receiverOf });
+    meanwhile = () => {
+      meanwhile = undefined;
+      other.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
+      at.pc = "2"; // And the name leads to a server that nobody agreed to.
+    };
+    expect(() => one.manager.setOptions(id, { backend: "native:pc/llama" })).toThrow(agreementNeeded);
+    expect(one.store.get(id)?.backend).toBe(PAID);
+    expect(eventsOf(one, id, "options_changed").map(({ payload }) => (payload as { backend: string }).backend)).toEqual([PAID]);
   });
 
   describe("a provider that cannot be used as it is set up now", () => {

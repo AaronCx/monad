@@ -56,7 +56,7 @@ import {
   type PermissionPolicyHooks,
   type SettledQuestion,
 } from "./policy.ts";
-import { LOG_READ_BATCH, type LoggedEvent, ProviderChangedError, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
+import { BackendChangedError, LOG_READ_BATCH, type LoggedEvent, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
 import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
@@ -1785,12 +1785,10 @@ export class SessionManager {
     };
     try {
       if (!same || move) {
-        this.appendAndPublish(id, "options_changed", payload, () =>
-          move ? this.store.setProvider(id, record.backend, options, move.agreed) : this.store.setOptions(id, options),
-        );
+        this.appendAndPublish(id, "options_changed", payload, () => this.store.setOptions(id, record.backend, options, move?.agreed));
       }
     } catch (error) {
-      if (error instanceof ProviderChangedError) {
+      if (error instanceof BackendChangedError) {
         return this.setOptions(id, options, by, agreement); // By another monadd, since this one judged: so once more.
       }
       throw error;
