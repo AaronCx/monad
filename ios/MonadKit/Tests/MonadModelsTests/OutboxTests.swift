@@ -670,6 +670,46 @@ extension MachineStore {
         await screen.end()
     }
 
+    /// Somebody else stopped the turn. Nobody who tapped here before that knew that the queue would wait for a person, and whoever taps after
+    /// it is told so.
+    @Test func whatWaitsHereDoesNotOutliveTheStopOfSomebodyElse() async throws {
+        let screen = try await open()
+        let sending = try await sendBehindATurn(in: screen)
+        let key = SoftwareKey()
+        let other = try #require(MachineClient(await screen.host.device(named: "Tablet", key: key), key: key, transport: screen.host))
+        try await other.cancel(screen.session)
+        try await eventually("the news of it") { screen.talk.heldNotice != nil }
+        await screen.line.letGo(arrives: false)
+        for one in sending { await one.value }
+        #expect(try sent("two", in: screen).state == Self.notSent)
+        try await staysAt(2, screen)
+        #expect(try await queue(of: screen) == ["held", "one"])
+        await screen.talk.sendAgain(try sent("two", in: screen).id)
+        try await eventually("all of them") { await screen.prompts() == ["wait", "one", "two"] }
+        await screen.end()
+    }
+
+    /// Whoever stopped it here knows that what is on the computer waits for them, also while the news of it are still on their way.
+    @Test func whatIsSentAfterAStopGoesOut() async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        await screen.line.hang(.answer)
+        let one = try await tap("one", in: screen)
+        try await eventually("it waits there") { await screen.line.isHanging }
+        await screen.host.withhold("queue")
+        await screen.talk.stop()
+        let two = try await tap("two", in: screen)
+        await screen.host.withhold(nil)
+        await screen.host.hangUp()
+        try await eventually("the news of it") { screen.talk.heldNotice != nil }
+        await screen.line.letGo(arrives: false)
+        await one.value
+        await two.value
+        try await eventually("all of them") { await screen.prompts() == ["wait", "one", "two"] }
+        await screen.end()
+    }
+
     // MARK: After the app ended, or after a long time
 
     /// It never went out, so it is not in doubt. It does not go out by itself either: nobody knows how old it is by then.

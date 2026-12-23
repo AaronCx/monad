@@ -44,9 +44,11 @@ public final class ConversationModel: Identifiable {
         /// Changes when the computer would not take the old one again.
         var message: String
         let since: Date
+        /// At the tap the person had stopped the turn here, or could read that the queue there waits for them.
+        let knowsHold: Bool
         var turn: CheckedContinuation<Void, Never>?
 
-        init(message: String, since: Date) { (self.message, self.since) = (message, since) }
+        init(message: String, since: Date, knowsHold: Bool) { (self.message, self.since, self.knowsHold) = (message, since, knowsHold) }
     }
 
     /// What the computer says when it is asked to give a message back.
@@ -137,6 +139,8 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var newest: Int64 = 0
     /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
     @ObservationIgnored private var turn: Int64?
+    /// The one that was stopped here. The news that the queue behind it is on hold can take a while.
+    @ObservationIgnored private var stopped: Int64?
     /// Messages that the computer is asked to give back.
     public private(set) var withdrawing: Set<String> = []
     @ObservationIgnored private var isEnded = false
@@ -495,7 +499,8 @@ public final class ConversationModel: Identifiable {
     }
 
     private func queueUp(_ id: String) -> Place {
-        let place = Place(message: id, since: machine.now)
+        let knowsHold = machine.heldMessages(in: session) > 0 || stopped != nil && stopped == turn
+        let place = Place(message: id, since: machine.now, knowsHold: knowsHold)
         line.append(place)
         return place
     }
@@ -720,8 +725,10 @@ public final class ConversationModel: Identifiable {
         // The app can end at any moment. Whoever starts it then must not find this text in the field, as if it had never gone out.
         await writing?.value
         let isTooOld = machine.now.timeIntervalSince(place.since) > Self.longestWait
-        guard !isEnded, !isTooOld else {
-            let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : notThere
+        // Since the tap the turn failed, or somebody else stopped it. This message would start again what waits for a person there now.
+        let startsOthers = !place.knowsHold && machine.heldMessages(in: session) > 0
+        guard !isEnded, !isTooOld, !startsOthers else {
+            let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : startsOthers ? notSent : notThere
             return set(wasUnsure ? .unsure(Self.unsure) : .failed(why), of: one.id)
         }
         do {
@@ -809,7 +816,7 @@ public final class ConversationModel: Identifiable {
     }
 
     private func stopTurn() async {
-        problem = nil
+        (problem, stopped) = (nil, turn)
         let (turn, sent) = (turn, outbox.filter { $0.state == .sent }.map(\.id))
         do {
             let now = try await machine.client.cancel(session, turn: turn)
