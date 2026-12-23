@@ -427,7 +427,7 @@ own company (their tag is `cloud`) get no chat: you agreed to your server, and n
 Ollama has no way to show who it is. If another program takes its port while it is not running, that program gets the next message
 of a chat that is on Ollama there. Before you choose one of its models it is only asked for its lists.
 
-A server that is off, or asleep on another computer, ends the turn after a few seconds with a sentence that says so. The
+A server that is off, asleep on another computer, or too busy to answer ends the turn after a few seconds with a sentence that says so. The
 message stays in the chat, and no other model gets it by itself.
 
 ### Changing the model in the middle of a chat

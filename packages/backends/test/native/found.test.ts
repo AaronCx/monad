@@ -213,6 +213,25 @@ describe("nobody is waited for", () => {
     expect(took).toBeLessThan(4000);
   });
 
+  test("one that says nothing just now is the other program that it was, for whoever looks, until an Ollama answers there", async () => {
+    let answer: (path: string) => Response | Promise<Response> = () => new Response("no", { status: 404 });
+    const server = other((path) => answer(path));
+    const silent = () => new Promise<Response>(() => {});
+    const quick = async (url: string) => await lookAtServer(url, { limitMs: 200 })(running);
+    expect(await quick(server.url)).toEqual({ is: "other" });
+    answer = silent;
+    expect(await quick(`${server.url}v1`)).toEqual({ is: "other" });
+    answer = (path) => (path === "/api/version" ? version() : Response.json({ models: [] }));
+    expect(await quick(server.url)).toEqual({ is: "ollama", models: [] });
+    answer = silent;
+    expect(await quick(server.url)).toEqual({ is: "silent" });
+    // A failure of a moment says nothing of what is there.
+    answer = () => new Response("no", { status: 503 });
+    expect(await quick(server.url)).toEqual({ is: "other" });
+    answer = silent;
+    expect(await quick(server.url)).toEqual({ is: "silent" });
+  });
+
   test("one that was seen and is slow keeps what it had, and a new model that it does not show in time comes later", async () => {
     const server = ollama();
     const look = lookAtServer(server.url, { limitMs: 300 });
@@ -326,6 +345,9 @@ test("where a proxy would get the questions about this computer nothing is asked
   // One elsewhere can be there for the proxy alone.
   expect(await run({}, code.replace(server.url, "http://pc.invalid:11434/"))).toEqual([{ is: "ollama", models: [] }, { is: "off" }]);
   expect(met).toEqual(["http://pc.invalid:11434/api/version", "http://pc.invalid:11434/api/tags"]);
+  // And when nothing comes, the proxy took the connection, and nobody knows whether the server would.
+  const silent = other(() => new Promise(() => {}));
+  expect(await run({ HTTP_PROXY: silent.url }, code.replace(server.url, "http://pc.invalid:11434/"))).toEqual([{ is: "off" }, { is: "off" }]);
 });
 
 test("two names of one model are one, as Ollama takes them", () => {

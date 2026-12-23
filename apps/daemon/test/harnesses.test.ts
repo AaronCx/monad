@@ -695,7 +695,9 @@ describe("servers that are asked for their models", () => {
     const place = { id: "pc", baseURL: "http://192.0.2.7:11434/v1", here: false, paid: false, keyed: false };
     const list = (look: ServerLook | undefined, models = [{ id: "native:pc/m", model: "m" }]) => harnessList({ state: "ready" }, { models, servers: [{ provider: "pc", look }], providers: [place] }, BOX);
     expect(said(list({ is: "off" }))).toEqual(["pc/m unreachable: pc does not answer. It may be off or asleep."]);
-    expect(said(list({ is: "silent" }, []))).toEqual(["pc unreachable: pc does not answer. It may be off or asleep."]);
+    const silent = list({ is: "silent" }, []);
+    expect(said(silent)).toEqual(["pc unreachable: pc takes the connection but does not answer. It may be busy with another chat."]);
+    expect(silent[1]?.detail).toBe("there is no answer in time at http://192.0.2.7:11434/v1, the base URL of pc in providers.json");
     expect(list({ is: "off" })[1]?.detail).toBe("nothing listens at http://192.0.2.7:11434/v1, the base URL of pc in providers.json");
     expect(said(list({ is: "ollama", models: [] }, []))).toEqual(["pc not_installed: pc has no model that monad can work with. On that computer run: ollama pull qwen3:8b"]);
     expect([said(list(undefined)), said(list(undefined, []))]).toEqual([["pc/m unknown"], []]);

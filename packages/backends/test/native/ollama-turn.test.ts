@@ -15,6 +15,8 @@ const QWEN = "native:ollama/qwen3:8b";
 /** All that somebody has to write for it. */
 const ONE_LINE = { models: { "ollama/qwen3:8b": {} } };
 const SILENT = "ollama does not answer. It may be off or asleep. Try again later or choose another model.";
+/** Of one that takes the connection: it is there, and monad knows no more than that. */
+const BUSY = "takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.";
 const STRANGER =
   "ollama does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.";
 
@@ -243,11 +245,11 @@ describe("where nobody says who runs the model, no chat goes out", () => {
     expect(server.paths().filter((path) => path.includes("chat"))).toEqual([]);
   });
 
-  test("it says nothing in time, or is gone by then", async () => {
+  test("it says nothing in time", async () => {
     const server = ollama({ models: { mine: { context: 40_960, remote } } });
     server.state.silent = ["/api/show"];
     const run = await on(server.port, { models: { "ollama/mine": {} } }, "native:ollama/mine");
-    expect(await failed(run.prompt("one"))).toBe(SILENT);
+    expect(await failed(run.prompt("one"))).toBe(`ollama ${BUSY}`);
     expect(server.chats()).toEqual([]);
   });
 
@@ -394,11 +396,55 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
   });
 
   test("one that is silent to any of the questions gets no chat and no further question", async () => {
-    const asleep = plain({ "/api/version": () => new Promise(() => {}) });
+    const busy = plain({ "/api/version": () => new Promise(() => {}) });
     const old = plain({ "/api/version": () => Response.json({ version: "0.11.4" }), "/": () => new Promise(() => {}) });
-    const ended = await Promise.all([asleep, old].map(async ({ url }) => await failed((await pc(url)).prompt("hi"))));
-    expect(ended).toEqual(Array(2).fill("pc does not answer. It may be off or asleep. Try again later or choose another model."));
-    expect([asleep.paths, old.paths]).toEqual([["/api/version"], ["/api/version", "/"]]);
+    const ended = await Promise.all([busy, old].map(async ({ url }) => await failed((await pc(url)).prompt("hi"))));
+    expect(ended).toEqual(Array(2).fill(`pc ${BUSY}`));
+    expect([busy.paths, old.paths]).toEqual([["/api/version"], ["/api/version", "/"]]);
+  });
+
+  test("one that does one thing at a time answers a second chat after the first one, though it says nothing to the question before it", async () => {
+    // As mlx_lm.server was up to its version 0.28.3.
+    const [first, chat] = [Promise.withResolvers<void>(), "/v1/chat/completions"];
+    let before: Promise<unknown> = Promise.resolve();
+    const answers = plain();
+    const server = other((path) => {
+      const answer = before.then(async () => {
+        const isFirst = path === chat && server.paths.filter((asked) => asked === chat).length === 1;
+        await (isFirst ? first.promise : undefined);
+        return await fetch(new URL(path, answers.url), { method: path === chat ? "POST" : "GET" });
+      });
+      before = answer;
+      return answer;
+    });
+    const [one, two] = [await pc(`${server.url}v1`), await pc(`${server.url}v1`)];
+    const turns = [one.prompt("one")];
+    await until(() => server.paths.length === 2);
+    turns.push(two.prompt("two"));
+    await until(() => server.paths.length === 4);
+    first.resolve();
+    await Promise.all(turns);
+    expect([said(one), said(two), server.paths]).toEqual(["plain", "plain", ["/api/version", chat, "/api/version", chat]]);
+  });
+
+  test("a silent one gets no chat in the way of all others where the last that answered there was an Ollama, or did not say what it is", async () => {
+    let pages: Record<string, () => Response | Promise<Response>> = {};
+    const silent = { "/api/version": () => new Promise<Response>(() => {}) };
+    const server = plain(new Proxy({}, { get: (_none, path: string) => pages[path] }));
+    const run = await pc(`${server.url}v1`);
+    await run.prompt("one");
+    // Started in its place, and too old for a chat.
+    pages = { "/api/version": () => Response.json({ version: "0.11.4" }), "/": () => new Response("Ollama is running") };
+    expect(await failed(run.prompt("two"))).toStartWith("pc is too old for monad");
+    pages = silent;
+    expect(await failed(run.prompt("three"))).toBe(`pc ${BUSY}`);
+    expect(server.paths.filter((path) => path.startsWith("/v1"))).toEqual(["/v1/chat/completions"]);
+    // Under Ollama's own name nothing else is ever taken for one.
+    const stranger = other((path) => (stranger.paths.length === 1 ? new Response("no", { status: 404 }) : new Promise(() => void path)));
+    const named = await on(stranger.port);
+    expect(await failed(named.prompt("one"))).toBe(STRANGER);
+    expect(await failed(named.prompt("two"))).toBe(`ollama ${BUSY}`);
+    expect(stranger.paths).toEqual(["/api/version", "/api/version"]);
   });
 
   test("each turn asks anew, because another program can be there by then", async () => {
@@ -421,7 +467,7 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     expect(await failed(run.prompt("two"))).toStartWith("pc runs this model at another company");
     run.manager.setOptions(run.id, { backend: PC });
     server.state.silent = ["/api/show"];
-    expect(await failed(run.prompt("three"))).toBe("pc does not answer. It may be off or asleep. Try again later or choose another model.");
+    expect(await failed(run.prompt("three"))).toBe(`pc ${BUSY}`);
     expect([server.chats(), server.paths().filter((path) => path.includes("completions"))]).toEqual([[], []]);
   });
 });
@@ -446,7 +492,7 @@ describe("where nobody answers", () => {
     server.state.silent = ["/api/version"];
     const run = await on(server.port, { ...ONE_LINE, providers: { pc: { baseURL: `${pc.url}v1` } } });
     const start = Date.now();
-    expect(await failed(run.prompt("one"))).toBe(SILENT);
+    expect(await failed(run.prompt("one"))).toBe(`ollama ${BUSY}`);
     const took = Date.now() - start;
     expect(took).toBeGreaterThan(4500);
     expect(took).toBeLessThan(9000);

@@ -58,7 +58,7 @@ version is its version.
 | `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet, or an Ollama has not said yet what all of its models can do | yes; not an entry without `models` |
 | `not_signed_in` | It says so | never | no |
 | `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named or found, or in a way that is none, or by what looks like a key; `providers.json` cannot be used; the server is an Ollama that is too old, or has the model not or not for monad | no |
-| `unreachable` | It does not start, or ends before it answers | Nobody answers at the server's address, or under the name `ollama` another program does | no |
+| `unreachable` | It does not start, or ends before it answers | Nobody answers at the server's address, or it takes the connection and says nothing, or under the name `ollama` another program answers | no |
 
 **Each model that `providers.json` names and that can run is in the list,** by its name. A session's own start judges
 that, so the reason why one cannot is the same: a missing key or address, a subscription's token, a key that would go out in

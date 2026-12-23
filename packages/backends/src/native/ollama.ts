@@ -17,6 +17,8 @@ export interface OllamaServer {
   baseURL: string;
   apiKey?: string;
   fetch: typeof fetch;
+  /** No proxy takes the connection for it. So one that is taken says that the server is there. */
+  isDirect?: boolean;
 }
 
 /** One call can be a whole file, and comes in one line. */
@@ -122,6 +124,12 @@ export async function textOf({ body }: Pick<Response, "body">, limit: number): P
 
 /** What is wrong with a server that did answer, in words that go on after its name. */
 export class UnfitServerError extends Error {}
+/** It is there, and that is all that monad knows. */
+export class BusyServerError extends UnfitServerError {
+  constructor() {
+    super("takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.");
+  }
+}
 /** Such a chat would go to another provider than the person agreed to. */
 export const elsewhere = () => new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
 
@@ -160,13 +168,30 @@ async function question(server: OllamaServer, path: string, body: object | undef
     if (!limit.aborted || signal.aborted) {
       throw error;
     }
+    if (server.isDirect) {
+      throw new BusyServerError();
+    }
     const message = `Ollama did not answer within ${LOOK_LIMIT_MS / 1000} s`;
     throw new APICallError({ message, url: urlOf(server, path), requestBodyValues: {}, cause: error });
   }
 }
 
 /** Whether nobody answered. Any other failure is an answer, or somebody's own stop. */
-export const isSilence = (error: unknown) => APICallError.isInstance(error) && error.statusCode === undefined;
+export const isSilence = (error: unknown) => (APICallError.isInstance(error) && error.statusCode === undefined) || error instanceof BusyServerError;
+
+/**
+ * The addresses where the last who said what it is was another program than an Ollama. One that does one thing at a time says
+ * nothing while it has a chat. It is taken for what it was then, and the next chat waits for its turn there.
+ */
+const others = new Set<string>();
+export const wasOther = ({ baseURL }: OllamaServer) => others.has(baseURL);
+export function isNow({ baseURL }: OllamaServer, what: "ollama" | "other"): void {
+  if (what === "other") {
+    others.add(baseURL);
+  } else {
+    others.delete(baseURL);
+  }
+}
 
 /** The version of an Ollama, or undefined where another program answers. Throws where nobody does, or not to this key. */
 export async function versionOf(server: OllamaServer, signal: AbortSignal): Promise<string | undefined> {
@@ -236,6 +261,9 @@ export async function shownBy(server: OllamaServer, modelId: string, signal: Abo
  */
 export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, isNamedSo: boolean) {
   const version = await versionOf(server, signal).catch(async (error) => {
+    if (!isNamedSo && error instanceof BusyServerError && wasOther(server)) {
+      return undefined;
+    }
     if (signal.aborted || isNamedSo || isSilence(error) || (await saysItIsOllama(server, signal))) {
       throw error;
     }
@@ -256,12 +284,14 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
   // One that can show the model is as good as an Ollama. Any other has to say that it is one.
   if (!shown && (version === undefined || !(await saysItIsOllama(server, signal)))) {
     if (!isNamedSo) {
+      isNow(server, "other");
       return undefined;
     }
     throw new UnfitServerError(
       "does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.",
     );
   }
+  isNow(server, "ollama");
   if (isOld) {
     throw new UnfitServerError(
       `is too old for monad: it is version ${version}. Update Ollama there to ${OLDEST_OLLAMA} or later, or choose another model.`,

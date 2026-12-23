@@ -126,4 +126,23 @@ describe("no connection is tried", () => {
     expect(await run({ HTTP_PROXY })).toBe("192.0.2.8");
     expect(await run({ HTTP_PROXY, https_proxy })).toBe("");
   });
+
+  test("and when nothing comes there, the server is not said to have taken the connection: the proxy did", async () => {
+    const quiet = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: () => new Promise<Response>(() => {}) });
+    const module = JSON.stringify(import.meta.resolve("../../src/native/provider.ts"));
+    const code = `
+      import { buildNativeModel, providerErrorText } from ${module};
+      for (const baseURL of ["http://192.0.2.7:8080/v1", "http://127.0.0.1:${quiet.port}/v1"]) {
+        const config = { providers: { pc: { baseURL } } };
+        await buildNativeModel({ kind: "native", provider: "pc", model: "m" }, config, { MONAD_HOME: "none" }, { idBaseUrl: "any" })
+          .look(new AbortController().signal)
+          .catch((error) => console.log(providerErrorText(error, "native:pc/m")));
+      }`;
+    const { PATH, SystemRoot } = process.env;
+    const env = { PATH, SystemRoot, HTTP_PROXY: `http://127.0.0.1:${quiet.port}`, NO_PROXY: "127.0.0.1" };
+    const child = Bun.spawn([process.execPath, "-e", code], { env, stdin: "ignore", stdout: "pipe" });
+    const words = (await new Response(child.stdout).text()).trim().split("\n");
+    quiet.stop(true);
+    expect(words).toEqual([SILENT, "pc takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model."]);
+  });
 });

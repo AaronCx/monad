@@ -375,11 +375,16 @@ function standing(place: ProviderPlace, look: ServerLook | undefined, model?: st
     case undefined:
       return { state: "unknown" };
     case "off":
-    case "silent":
       return {
         state: "unreachable",
         hint: here ? `The server ${id} on the computer does not answer. Start it there.` : `${id} does not answer. It may be off or asleep.`,
-        detail: `${look.is === "off" ? "nothing listens" : "there is no answer in time"} at ${baseURL}, ${whereIs(place)}`,
+        detail: `nothing listens at ${baseURL}, ${whereIs(place)}`,
+      };
+    case "silent":
+      return {
+        state: "unreachable",
+        hint: `${id} takes the connection but does not answer. It may be busy with another chat.`,
+        detail: `there is no answer in time at ${baseURL}, ${whereIs(place)}`,
       };
     case "old":
       return {

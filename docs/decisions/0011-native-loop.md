@@ -255,10 +255,16 @@ a variable of Ollama's first.
 turn: it is an Ollama when it names a version and can show the model, or when its first page says `Ollama is running`. Others have
 some of Ollama's pages for programs that know nothing else. KoboldCpp always names version 0.7.0, which is not its own, and calls
 itself something else on its first page (read in its source, 2026-12-23), so it is no old Ollama. Any other server gets the
-OpenAI-compatible form as before, after these questions. Its trouble is still for the request to say, but for silence: `pc does not
-answer. It may be off or asleep. ...` There the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
+OpenAI-compatible form as before, after these questions. Its trouble is still for the request to say, but for silence (the table below).
+There the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
 `reasoning_effort`, does nothing at an Ollama; `think` says it. `openai-compatible` is never asked: it keeps to the form that it is
 called after, and an Ollama behind it has the size that it was started with.
+
+**One that does one thing at a time** says nothing to these questions while it has a chat. `mlx_lm.server` was so up to its version 0.28.3 (read in
+its source). So monadd remembers, as long as it runs, at which addresses another program was the last that said what it is. If one of these takes
+the connection and lets the 5 seconds of the first question pass, the chat goes there all the same and waits for its turn. An
+Ollama that came into its place and is silent as well would get that chat in the other form; its first answer ends that. Under the name
+`ollama` nothing is ever taken for another program.
 
 **The address** of `ollama` is `http://127.0.0.1:11434/`, unless the file has another one under `ollama`; that may end in the `/v1` of the other
 interface. In the file an address without a path needs no slash at its end, whatever the provider (`http://my-pc:11434`).
@@ -294,7 +300,8 @@ seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is foll
 
 | What the look finds | How the turn ends |
 |---|---|
-| Nobody answers one of the questions | `ollama does not answer. It may be off or asleep. Try again later or choose another model.` |
+| Nobody takes a connection, or one breaks | `ollama does not answer. It may be off or asleep. Try again later or choose another model.` |
+| It takes the connection, and one of the questions gets no answer in its time | `ollama takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.` Where a proxy gets the requests, the sentence above: that took the connection |
 | Another program, under the name `ollama` | `ollama does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.` |
 | An old one | `ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose another model.` |
 | The model is not there (404) | `ollama does not have this model. Fetch it there, or choose another model.` |

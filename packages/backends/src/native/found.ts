@@ -1,7 +1,7 @@
 import { refuseProxy } from "@aaroncx/engine";
 import { z } from "zod";
-import { isBroken, isCloudName, isSilence, isTooOld, listOf, type OllamaServer, saysItIsOllama, shownBy, versionOf } from "./ollama.ts";
-import { goesThroughProxy, knock, looksLikeKey, nativeProviderFetch, ollamaRoot } from "./provider.ts";
+import { BusyServerError, isBroken, isCloudName, isNow, isSilence, isTooOld, listOf, type OllamaServer, saysItIsOllama, shownBy, versionOf, wasOther } from "./ollama.ts";
+import { goesThroughProxy, isDirect, knock, looksLikeKey, nativeProviderFetch, ollamaRoot } from "./provider.ts";
 
 /**
  * What a server of the owner's has, seen by asking it (decision record 0017, "Servers that are found"). It is asked for its
@@ -81,7 +81,7 @@ export function lookAtServer(
   baseURL: string,
   { limitMs = LIMIT_MS, fetch = nativeProviderFetch }: { limitMs?: number; fetch?: OllamaServer["fetch"] } = {},
 ): (stop: AbortSignal) => Promise<ServerLook> {
-  const server: OllamaServer = { baseURL: ollamaRoot(baseURL), fetch };
+  const server: OllamaServer = { baseURL: ollamaRoot(baseURL), fetch, isDirect: isDirect(baseURL) };
   const said = new Map<string, Said>();
   /** The models of the last list that nobody asks about yet, and those that somebody does. */
   let waiting: Listed[] = [];
@@ -169,16 +169,25 @@ export function lookAtServer(
     if (!goesThroughProxy(server.baseURL) && (await knock(server.baseURL, signal)) !== "open") {
       return { is: "off" };
     }
+    let version: string | undefined;
     try {
-      const version = await versionOf(server, signal);
-      if (version === undefined) {
-        return { is: "other" };
-      }
-      if (isTooOld(version)) {
-        return (await saysItIsOllama(server, signal)) ? { is: "old", version } : { is: "other" };
+      version = await versionOf(server, signal);
+      if (version !== undefined && isTooOld(version) && !(await saysItIsOllama(server, signal))) {
+        version = undefined; // Another program with some of its pages.
       }
     } catch (error) {
-      return { is: signal.aborted ? "silent" : isSilence(error) ? "off" : "other" }; // Where a proxy kept it from knocking.
+      if (!signal.aborted && !isSilence(error)) {
+        return { is: "other" };
+      }
+      const isTaken = server.isDirect && (signal.aborted || error instanceof BusyServerError);
+      return { is: !isTaken ? "off" : wasOther(server) ? "other" : "silent" };
+    }
+    isNow(server, version === undefined ? "other" : "ollama");
+    if (version === undefined) {
+      return { is: "other" };
+    }
+    if (isTooOld(version)) {
+      return { is: "old", version };
     }
     let list: unknown[] | undefined;
     try {

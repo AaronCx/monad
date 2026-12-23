@@ -145,7 +145,10 @@ ago, and monadd too.
 What the request asks for is judged after that: the chat can be closed by then, the folder taken off the list, the phone removed
 and the address another one.
 
-**A server that is off, asleep, too old, or another program.** An entry that the file names stays, with the reason. Without the file,
+**A server that is off, asleep, busy, too old, or another program.** An entry that the file names stays, with the reason. One that takes
+the connection and says nothing in time is not called off: `mlx takes the connection but does not answer. It may be busy with another
+chat.` It keeps its models as they were if the last that answered there was another program than an Ollama (record 0011, "One that does one
+thing at a time"). Without the file,
 the models that chats run on stay as long as such a chat is not closed, and where a chat only agreed to the server, its name does
 (`SessionStore.providersInUse`). Nobody is told of an Ollama that is off and that no chat has to do with. A model that was
 removed is gone from the list with the next look, so 15 seconds later at most; a chat that ran on it has it in its own options.

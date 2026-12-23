@@ -526,6 +526,9 @@ export function goesThroughProxy(baseURL: string): boolean {
   return Boolean(baseURL.startsWith("https:") ? https_proxy || HTTPS_PROXY : http_proxy || HTTP_PROXY);
 }
 
+/** Whether whoever takes a connection to it is the server itself. A proxy gets no request for this computer (refuseProxy). */
+export const isDirect = (baseURL: string) => isHereUrl(baseURL) || !goesThroughProxy(baseURL);
+
 /**
  * Ends the wait for a computer that is asleep, which neither takes a connection nor refuses one. Any other trouble is for
  * the request to say. Behind a proxy the way past it can be shut, and there the proxy says what it cannot reach.
@@ -781,7 +784,8 @@ export function buildNativeModel(
     if (dialect !== OLLAMA && !isUnknown) {
       return settings;
     }
-    const seen = await lookAtOllama(spec.model, { ...common, baseURL: ollamaRoot(baseURL), fetch }, signal, dialect === OLLAMA);
+    const server = { ...common, baseURL: ollamaRoot(baseURL), fetch, isDirect: isDirect(baseURL) };
+    const seen = await lookAtOllama(spec.model, server, signal, dialect === OLLAMA);
     if (!options.oneCall && seen?.capabilities?.includes("tools") === false) {
       throw new UnfitServerError("says that this model cannot use tools, so monad cannot work with it. Choose another model.");
     }
