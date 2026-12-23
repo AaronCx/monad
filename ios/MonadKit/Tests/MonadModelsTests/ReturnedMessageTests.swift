@@ -4,6 +4,12 @@ import Testing
 @testable import MonadKit
 @testable import MonadModels
 
+/// What a view shows.
+@MainActor private final class Drawn {
+    var count = 0
+    var notice: String? { didSet { count += 1 } }
+}
+
 extension FakeMachine {
     fileprivate func refusals(in session: String) -> Int { log(of: session).count { $0.kind == .error } }
 
@@ -819,8 +825,14 @@ extension FakeMachine {
         try await says(screen, nil)
         try await eventually("asked for") { await gate.isWaitedFor }
         #expect(screen.talk.heldNotice == nil && screen.talk.waitsFor == nil)
+        // A view is drawn anew only when it hears that something changed, and here the answer is all that comes.
+        let (talk, drawn) = (screen.talk, Drawn())
+        let view = Task { for await now in Observations({ talk.heldNotice }) { drawn.notice = now } }
+        try await eventually("drawn") { drawn.count == 1 }
         await gate.open()
         try await says(screen, Self.today)
+        try await eventually("drawn anew") { drawn.notice == Self.today }
+        view.cancel()
         // And so it is after the next connection.
         await screen.talk.close()
         await screen.talk.open()

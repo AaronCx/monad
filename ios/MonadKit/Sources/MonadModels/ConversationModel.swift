@@ -190,8 +190,10 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var returned: [String: Returned] = [:]
     /// Of each message the newest refusal that came. They are kept apart, because the window can be elsewhere.
     private var refusals: [String: Refusal] = [:]
-    /// Where the log has the newest change of the model or effort, and the newest one after which the computer said how its queue is.
-    private var (lastChoice, heardAfter): (Int64, Int64) = (0, 0)
+    /// Where the log has the newest change of the model or effort. Two in one declaration would not be observed.
+    private var lastChoice: Int64 = 0
+    /// The newest of these after which the computer said how its queue is.
+    private var heardAfter: Int64 = 0
     /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
     @ObservationIgnored private var turn: Int64?
     /// The taps on Stop that have not failed, each with the last message in the log then, or the newest row when nobody could say which one it is.
