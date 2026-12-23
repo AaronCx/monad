@@ -230,9 +230,12 @@ export class NativeBackend implements SessionBackend {
             let begun = false;
             const watch = new TransformStream<StreamPart, StreamPart>({
               transform: (part, controller) => {
-                begun ||= !NO_ANSWER.includes(part.type);
                 if (part.type === "error" && !begun) {
                   failed();
+                }
+                begun ||= !NO_ANSWER.includes(part.type);
+                if (begun && message) {
+                  message.out = true; // Also behind an error, such as a line that the SDK could not read.
                 }
                 controller.enqueue(part);
               },
