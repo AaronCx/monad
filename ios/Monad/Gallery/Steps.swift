@@ -19,6 +19,7 @@ enum PairingStep: String, CaseIterable {
     case late = "28-pair-late"
     case notSaved = "29-pair-not-saved"
     case done = "30-pair-done"
+    case otherKeys = "38-pair-other-keys"
 
     /// Where it starts. A code takes three entries, and the longest sentence of all is that they were used up when the app starts: it was
     /// ended each time before the person had confirmed.
@@ -57,6 +58,10 @@ enum PairingStep: String, CaseIterable {
             await demo.adopt(demo.studio)
             pairing.take(await demo.studio.openPairing())
             return try await wait { if case .replace = pairing.state { true } else { false } }
+        case .otherKeys:
+            await demo.adopt(demo.studio)
+            pairing.take(await FakeMachine(name: "Studio", address: "studio-2", id: demo.studio.id).openPairing())
+            return try await wait { if case .replace(_, _, hasOtherKeys: true) = pairing.state { true } else { false } }
         case .connecting: await shed.hold("/pair")
         case .unreachable: await shed.set(isReachable: false)
         default: break
