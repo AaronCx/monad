@@ -44,7 +44,8 @@ R3. Decision record 0014 has the design of the door and the keys.
 Built 2026-12-23 on `app/modes`, from `129e8fb4` of `app/any-model-switch`, in two halves: the engine and the computer's
 commands, then the phone's requests. A person may choose, on a phone that the computer allows it, that one session asks nothing.
 For a session where nobody chose that, one thing is different: a stop while its agent still starts holds (below). Three readers went
-over it, a fourth over what had been changed for them, and what they found is fixed or stands in record 0018. That has the rules and
+over it, a fourth over what had been changed for them, a fifth over this together with the switch of models, and what they found is
+fixed or stands in record 0018. That has the rules and
 every sentence.
 
 ### Gates
@@ -53,7 +54,7 @@ every sentence.
 |---|---|
 | `bun run lint` | ok, 475 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,481 pass, 17 skip, 0 fail (225 files), with the switch of models as it is now and everything up to #81 in it |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,478 pass, 17 skip, 0 fail (225 files), with the switch of models as it is now and everything up to #82 in it |
 | the pinned Claude Code against a fake model, in a session in which nothing asks | its 3 commands that only look and 9 calls that act each asked monad, and got `policy:skip`. What it did by itself after the answer went to a person |
 | a real monadd | a program with the daemon token paired itself and got nothing by it; a monadd that was killed left a session that asks |
 | a real monadd, with monad's own loop on a fake model and the phone of the tests | a session that was started for it wrote its first file with nobody asked. A phone that was paired later could neither start, change nor write to one, but had it ask again in the middle of the answer: the next command waited for a person, and two requests that were signed before were refused |
