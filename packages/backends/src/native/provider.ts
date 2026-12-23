@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -367,6 +368,26 @@ function baseUrlOf(provider: string, config: ProvidersConfig): string | undefine
   return entryOf(provider, config)?.baseURL ?? (isCompany(provider) ? COMPANIES[provider].baseURL : undefined);
 }
 
+/**
+ * What stands behind the name of a provider at this moment. Undefined where it has no address, or the file cannot be used.
+ * Read in one go, so that all of it is of one file.
+ */
+export function providerPlace(id: string, env: Env): ProviderPlace | undefined {
+  try {
+    return placeOf(id, loadProvidersConfig(env), env);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Stands for the server behind a base URL without saying where it is (decision record 0017): the same one with or without
+ * a slash at its end, and another one with another protocol, host, port or path.
+ */
+export const addressMark = (baseURL: string): string => createHash("sha256").update(withoutSlash(baseURL)).digest("hex").slice(0, 16);
+
+const withoutSlash = (baseURL: string) => baseURL.replace(/\/$/, "");
+
 function placeOf(id: string, config: ProvidersConfig, env: Env): ProviderPlace | undefined {
   const baseURL = baseUrlOf(id, config);
   if (baseURL === undefined) {
@@ -381,7 +402,7 @@ function placeOf(id: string, config: ProvidersConfig, env: Env): ProviderPlace |
 
 /** Whether requests go to the company itself. A gateway behind its name may know nothing of what is new there. */
 const isOwnAddress = (provider: string, baseURL: string | undefined) =>
-  isCompany(provider) && baseURL?.replace(/\/$/, "") === COMPANIES[provider].baseURL;
+  isCompany(provider) && baseURL !== undefined && withoutSlash(baseURL) === COMPANIES[provider].baseURL;
 
 /** A provider's configured keys, the one to use first: the environment wins over the file. */
 function keysOf(provider: string, config: ProvidersConfig, env: Env): string[] {

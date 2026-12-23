@@ -142,6 +142,34 @@ test("an address that providers.json has only since then gets the whole conversa
   }
 });
 
+test("a choice looks the settings up again, also when it comes back to the model that the session had", async () => {
+  const other = startFakeOpenAI();
+  try {
+    const run = await session([], real({ config: providers(fake.url) }));
+    await run.prompt("one");
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(other.url, NEW_KEY)), { mode: 0o600 });
+    const before = fake.requests.length;
+    run.manager.setOptions(run.id, { backend: LLAMA });
+    run.manager.setOptions(run.id, { backend: QWEN });
+    await run.prompt("two");
+    expect(fake.requests).toHaveLength(before);
+    expect(other.requests).toMatchObject([{ model: "qwen", authorization: `Bearer ${NEW_KEY}` }]);
+    // Once: what is written after it counts from the next choice on.
+    writeFileSync(join(run.home, "providers.json"), "{");
+    await run.prompt("three");
+    expect(other.requests).toHaveLength(2);
+    // A choice that cannot be looked up ends the message with the reason, and goes nowhere else.
+    run.manager.setOptions(run.id, { backend: QWEN });
+    await expect(run.prompt("four")).rejects.toThrow("providers.json is not valid JSON");
+    expect([fake.requests.length, other.requests.length]).toEqual([before, 2]);
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(fake.url)), { mode: 0o600 });
+    await run.prompt("five");
+    expect([fake.requests.length, other.requests.length]).toEqual([before + 1, 2]);
+  } finally {
+    other.stop();
+  }
+});
+
 test("what was shortened to fit a small model is whole for the next one", async () => {
   const small = { contextWindow: 7000, maxOutputTokens: 1000 };
   const models = { "openai-compatible/qwen": small, "openai-compatible/llama": {} };

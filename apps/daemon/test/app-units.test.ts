@@ -181,10 +181,13 @@ describe("the numbers of questions", () => {
 test("a device may do something only so often within a minute, whatever the others do", () => {
   const time = clock();
   const limiter = new DeviceLimiter(2, 60_000, time.now);
+  expect([limiter.has("a"), limiter.has("a"), limiter.has("a")]).toEqual([true, true, true]); // Asking counts nothing.
   expect([limiter.take("a"), limiter.take("a"), limiter.take("a"), limiter.take("b")]).toEqual([true, true, false, true]);
+  expect([limiter.has("a"), limiter.has("b")]).toEqual([false, true]);
   time.advance(59_999);
-  expect(limiter.take("a")).toBe(false);
+  expect([limiter.has("a"), limiter.take("a")]).toEqual([false, false]);
   time.advance(1);
+  expect(limiter.has("a")).toBe(true);
   expect(limiter.take("a")).toBe(true);
 });
 

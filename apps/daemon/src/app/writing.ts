@@ -536,18 +536,13 @@ export class AppWriting {
    * own model has lost, when that model is named again. No vendor is asked: one that refuses the choice says so as the
    * next message starts, which then waits for another choice.
    */
-  setOptions(device: DeviceRecord, id: SessionId, change: ChangeOptions): Outcome<SessionOptions> {
-    const { manager, projects, devices } = this.options;
-    const record = manager.get(id);
-    if (!record) {
-      return no("not_found");
+  setOptions(device: DeviceRecord, id: SessionId, change: Exclude<ChangeOptions, { backend: string }>): Outcome<SessionOptions> {
+    const { manager, devices } = this.options;
+    const found = this.changeable(id);
+    if (!found.ok) {
+      return found;
     }
-    if (record.status === "closed" || manager.isClosing(id)) {
-      return no("session_closed");
-    }
-    if (!projects.writable(record).writable) {
-      return no("not_writable");
-    }
+    const record = found.value;
     const spec = parseBackendId(record.backend);
     const now = this.optionsOf(record);
     const model = change.model ?? now.model;
@@ -576,6 +571,62 @@ export class AppWriting {
       detail: { sessionId: id, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) },
     });
     manager.setOptions(id, next, { kind: "device", deviceId: device.id, name: device.name });
+    return this.sessionOptions(id);
+  }
+
+  /** The session, where a phone may choose what it runs on. */
+  private changeable(id: SessionId): Outcome<SessionRecord> {
+    const { manager, projects } = this.options;
+    const record = manager.get(id);
+    if (!record) {
+      return no("not_found");
+    }
+    if (record.status === "closed" || manager.isClosing(id)) {
+      return no("session_closed");
+    }
+    return projects.writable(record).writable ? ok(record) : no("not_writable");
+  }
+
+  /**
+   * Another model of monad's own loop from the next message on, at any provider: `backend` is the id of one in the
+   * machine's list (decision record 0017). With PUT options the chat has to be on that provider or to have agreed to it;
+   * with the signed POST provider `ask` is the sentence that a person agrees to. The engine judges both, in the step that
+   * writes the change. How a server stands is no reason to refuse: the next message says what is wrong.
+   */
+  setBackend(device: DeviceRecord, id: SessionId, { backend, ask }: { backend: string; ask?: string }): Outcome<SessionOptions> {
+    const found = this.changeable(id);
+    if (!found.ok) {
+      return found;
+    }
+    const [now, next] = [parseBackendId(found.value.backend), parseBackendId(backend)];
+    const offered = this.options.harnesses().some((entry) => entry.id === backend && entry.models !== undefined);
+    if (now?.kind !== "native" || now.baseURL !== undefined || next?.kind !== "native" || !offered) {
+      return no("model_unavailable");
+    }
+    if (ask === undefined && backend === found.value.backend) {
+      return ok(this.optionsOf(found.value));
+    }
+    if (!this.changes.has(device.id)) {
+      return no("too_many_changes");
+    }
+    try {
+      const done = this.options.manager.setOptions(id, { backend }, { kind: "device", deviceId: device.id, name: device.name }, ask);
+      if (done !== "same") {
+        this.changes.take(device.id);
+        this.options.devices.audit("options_changed", {
+          deviceId: device.id,
+          detail: { sessionId: id, model: next.model, provider: next.provider, agreed: done === "agreed" },
+        });
+      }
+    } catch (error) {
+      if (error instanceof SessionWriteError) {
+        return no(error.code);
+      }
+      if (error instanceof SessionOptionError) {
+        return no("model_unavailable"); // The settings changed since the list was read.
+      }
+      throw error;
+    }
     return this.sessionOptions(id);
   }
 

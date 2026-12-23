@@ -28,7 +28,16 @@ import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
 
 export type { TurnStats } from "./loop.ts";
 export { createMixedResolver } from "./mixed.ts";
-export { idBaseUrlRefusal, isListening, type NativeSetup, nativeSetup, type ProviderPlace, providersNotes } from "./provider.ts";
+export {
+  addressMark,
+  idBaseUrlRefusal,
+  isListening,
+  type NativeSetup,
+  nativeSetup,
+  type ProviderPlace,
+  providerPlace,
+  providersNotes,
+} from "./provider.ts";
 export { type ChecksCaller, httpChecksCaller } from "./tools/checks.ts";
 export { reapNativeLeftovers } from "./tools/shell.ts";
 
@@ -174,9 +183,11 @@ export class NativeBackend implements SessionBackend {
   /**
    * The next turn runs on the model that the id names now. It gets the whole conversation from the log, so what was
    * shortened to fit another model is whole again; the background commands of the session run on. Throws as start does.
+   * A choice counts also where it came back to the model that is here: its provider can have another address by now, and a
+   * person agreed to that one (decision record 0017). Without a choice the session goes on with the server that it has.
    */
-  useOptions({ backend }: RunOptions): void {
-    if (backend !== this.backend) {
+  useOptions({ backend }: RunOptions, chosen: boolean): void {
+    if (chosen || backend !== this.backend) {
       const runsOn = this.modelOf(backend, loadProvidersConfig(this.options.env ?? process.env));
       this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
       this.backend = backend;

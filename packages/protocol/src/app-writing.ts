@@ -70,6 +70,8 @@ export type NewPrompt = z.infer<typeof NewPromptSchema>;
 
 const ModelIdSchema = z.string().min(1).max(200);
 const EffortSchema = z.string().min(1).max(100);
+/** The id of a backend in the machine's list. Any text: one that is not in it gets a refusal that says so. */
+const ListedBackendSchema = z.string().min(1).max(300);
 
 /**
  * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
@@ -81,7 +83,7 @@ export const NewSessionSchema = z
   .strictObject({
     projectId: z.string().max(64).nullable().optional(),
     folder: FolderRefSchema.nullable().optional(),
-    backend: z.string().min(1).max(300),
+    backend: ListedBackendSchema,
     model: ModelIdSchema.nullable().optional(),
     effort: EffortSchema.nullable().optional(),
     mode: z.string().max(32),
@@ -95,12 +97,23 @@ export type NewSession = z.infer<typeof NewSessionSchema>;
 
 /**
  * PUT /app/v1/sessions/:id/options: the model, the effort or both, for the messages from the next one on. What is not
- * named stays, and null is refused, so nobody takes it for "the vendor's own". The harness has no field here.
+ * named stays, and null is refused, so nobody takes it for "the vendor's own". Or, since providers-v1, `backend` alone:
+ * the id of a model of monad's own loop in the machine's list, at a provider that the chat is on or agreed to.
  */
-export const ChangeOptionsSchema = z
-  .strictObject({ model: ModelIdSchema.optional(), effort: EffortSchema.optional() })
-  .refine(({ model, effort }) => model !== undefined || effort !== undefined, { error: "name a model or an effort" });
+export const ChangeOptionsSchema = z.union([
+  z
+    .strictObject({ model: ModelIdSchema.optional(), effort: EffortSchema.optional() })
+    .refine(({ model, effort }) => model !== undefined || effort !== undefined, { error: "name a model or an effort" }),
+  z.strictObject({ backend: ListedBackendSchema }),
+]);
 export type ChangeOptions = z.infer<typeof ChangeOptionsSchema>;
+
+/**
+ * POST /app/v1/sessions/:id/provider, signed: a person agrees that this provider gets the whole chat, and the chat goes on
+ * there (decision record 0017). `ask` is the provider's own from the machine's list (ModelProvider), letter for letter.
+ */
+export const AgreeToProviderSchema = z.strictObject({ backend: ListedBackendSchema, ask: z.string().min(1).max(2000) });
+export type AgreeToProvider = z.infer<typeof AgreeToProviderSchema>;
 
 /** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
 export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);

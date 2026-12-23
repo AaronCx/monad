@@ -132,10 +132,15 @@ export type TurnEndedPayload = z.infer<typeof TurnEndedPayloadSchema>;
  * with. An absent model or effort is the vendor's own.
  */
 export const OptionsChangedPayloadSchema = z.object({
-  /** A native session's id names its model, so it changes with it. Never the harness, the provider or the address. */
+  /** A native session's id names its model and its provider, so it changes with them. Never the harness. */
   backend: BackendIdSchema,
   model: z.string().optional(),
   effort: z.string().optional(),
+  /**
+   * Only where this change was a person's agreement that the provider gets the whole chat: the sentence that was agreed to,
+   * word for word (decision record 0017).
+   */
+  agreed: z.string().optional(),
   /** Who chose it: "human" at the computer, or the device (deviceLabel). */
   by: z.string(),
   deviceId: z.string().optional(),

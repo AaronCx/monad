@@ -1,5 +1,6 @@
 import { type HarnessLook, HARNESSES } from "@aaroncx/backends";
-import type { NativeSetup, ProviderPlace } from "@aaroncx/backends/native";
+import { addressMark, type NativeSetup, type ProviderPlace, providerPlace } from "@aaroncx/backends/native";
+import type { Receiver } from "@aaroncx/engine";
 import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
 
 /**
@@ -25,6 +26,17 @@ function providerOf({ id, company, here, paid, keyed }: ProviderPlace, machine: 
     : "No price is known for it.";
   const ask = `${who} ${gets}: your messages, the answers, and what the tools read and wrote, files included. ${price}`;
   return { id, name: company ?? id, here, paid, ask };
+}
+
+/**
+ * Who gets a chat on this model of monad's own loop now, for the engine (SessionManagerOptions.receiverOf), in the words of
+ * the list. Undefined for anything else, and where the settings give its provider no address. An id with an address of its
+ * own is nobody's to choose (decision record 0011).
+ */
+export function receiverOf(backend: string, env: Record<string, string | undefined>, machine: string): Receiver | undefined {
+  const spec = parseBackendId(backend);
+  const place = spec?.kind === "native" && spec.baseURL === undefined ? providerPlace(spec.provider, env) : undefined;
+  return place && { mark: addressMark(place.baseURL), ask: providerOf(place, machine).ask };
 }
 
 /**

@@ -37,7 +37,7 @@ import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createControlHandler } from "./control.ts";
-import { Harnesses } from "./harnesses.ts";
+import { Harnesses, receiverOf } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
@@ -210,7 +210,7 @@ const checksMcp = (sessionId: string) =>
 const scratchRoot = join(stateDir, "scratch");
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
-const manager = new SessionManager({
+const manager: SessionManager = new SessionManager({
   store,
   ...(Number.isFinite(idleEndEnv) && idleEndEnv > 0 ? { idleEndMs: idleEndEnv } : {}),
   createBackend: createBackendFactory({
@@ -233,6 +233,7 @@ const manager = new SessionManager({
       },
     }),
   }),
+  receiverOf: (backend) => receiverOf(backend, process.env, door.machineName()),
 });
 
 const startedAt = new Date();

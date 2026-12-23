@@ -515,6 +515,8 @@ export class SessionStore {
       ["model", "TEXT"],
       ["effort", "TEXT"],
       ["queue_held", "INTEGER"],
+      // The providers that a chat may go to without another question, each with the mark of its address (agreed).
+      ["agreed", "TEXT"],
       // The process id of the monadd that set the session running or waiting for a question; null otherwise. A
       // monadd beside it never calls such a session stopped while that process runs (SessionManager.recoverStates).
       ["runner_pid", "INTEGER"],
@@ -1322,6 +1324,37 @@ export class SessionStore {
     this.db
       .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id")
       .run({ id, backend, model: model ?? null, effort: effort ?? null });
+  }
+
+  /**
+   * The providers of monad's own loop that a session agreed to, each with the mark of where it led then (decision record
+   * 0017). None where the row is from before, or holds anything else. Never in a SessionRecord, which is logged and served.
+   */
+  agreed(id: SessionId): Map<string, string> {
+    const row = this.db.query<{ agreed: string | null }, { id: string }>("SELECT agreed FROM sessions WHERE id = $id").get({ id });
+    let list: unknown;
+    try {
+      list = JSON.parse(row?.agreed ?? "null");
+    } catch {
+      return new Map();
+    }
+    const entries = typeof list === "object" && list !== null && !Array.isArray(list) ? Object.entries(list) : [];
+    return new Map(entries.filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  }
+
+  /**
+   * Another provider, in one step with the ones that count as agreed from now on, which are added to the others. Called as
+   * setOptions is. Only for a session that is still on `was`: another monadd can have moved it since it was judged.
+   */
+  setProvider(id: SessionId, was: string, { backend, model, effort }: RunOptions, agreed: Array<[string, string]>): void {
+    const moved = this.db
+      .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id AND backend = $was")
+      .run({ id, was, backend, model: model ?? null, effort: effort ?? null });
+    if (moved.changes === 0) {
+      throw new Error(`session ${id} is not on ${was} any more`);
+    }
+    const list = JSON.stringify(Object.fromEntries([...this.agreed(id), ...agreed]));
+    this.db.query("UPDATE sessions SET agreed = $list WHERE id = $id").run({ id, list });
   }
 
   /**

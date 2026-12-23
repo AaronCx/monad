@@ -1,14 +1,27 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
-import { MachineResponseSchema, type ModelProvider, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
+import { readAppConfig, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import {
+  type DaemonInfo,
+  type EventRecord,
+  MachineResponseSchema,
+  type ModelProvider,
+  type OpenPairingResponse,
+  parseProofPairingLink,
+  type ProofPairingLink,
+  SessionOptionsSchema,
+} from "@aaroncx/protocol";
+import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { startClaude, startGateway, startNemo, startOpenAI, type StrictServer } from "../../../packages/backends/test/fixtures/strict-servers.ts";
+import { receiverOf } from "../src/harnesses.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, type TestDaemon, waitFor } from "./helpers.ts";
+import { bootDaemon, control, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * The providers of monad's own loop from a phone against a real monadd (decision record 0017): src/main.ts under bun
@@ -76,10 +89,12 @@ async function pairedPhone({ port, token }: TestDaemon): Promise<TestPhone> {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  // The first pairing makes app.json with the machine id; what `monad device expose` would do adds the address.
-  await post("pairing");
-  const config = readAppConfig(join(home, "app.json"));
-  writeAppConfig({ machineId: config?.machineId as string, address: "https://monad-test.example.ts.net:7443", name: "Mac mini" }, join(home, "app.json"));
+  if (!existsSync(join(home, "app.json"))) {
+    // The first pairing makes app.json with the machine id; what `monad device expose` would do adds the address.
+    await post("pairing");
+    const config = readAppConfig(join(home, "app.json"));
+    writeAppConfig({ machineId: config?.machineId as string, address: "https://monad-test.example.ts.net:7443", name: "Mac mini" }, join(home, "app.json"));
+  }
   const opened = (await (await post("pairing")).json()) as OpenPairingResponse;
   const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, name: "Phone", login: "phone-owner@example.com" });
   expect((await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink)).status).toBe(200);
@@ -95,7 +110,7 @@ async function providerOf(phone: TestPhone, backend: string): Promise<ModelProvi
   return backends?.find(({ id }) => id === backend)?.provider as ModelProvider;
 }
 const idle = (phone: TestPhone, id: string) =>
-  waitFor(async () => (await phone.send("GET", `/app/v1/sessions/${id}`)).json?.state === "idle", "the end of the turn", 60_000);
+  waitFor(async () => ["idle", "error"].includes((await phone.send("GET", `/app/v1/sessions/${id}`)).json?.state), "the end of the turn", 20_000);
 let starts = 0;
 /** A plain chat, which has no project, after its first answer. */
 async function chat(phone: TestPhone, backend: string, text: string): Promise<string> {
@@ -107,8 +122,8 @@ async function chat(phone: TestPhone, backend: string, text: string): Promise<st
   return json.id;
 }
 /** What of a provider's a phone may never see and is in this text all the same: a key, an address, its port. */
-const shown = (text: string) => {
-  const ports = Object.values(servers).map(({ url }) => `:${new URL(url).port}`);
+const shown = (text: string, more: string[] = []) => {
+  const ports = [...Object.values(servers).map(({ url }) => url), ...more].map((url) => `:${new URL(url).port}`);
   return [...Object.values(KEYS), ...ports, "127.0.0.1", "api.anthropic.com", "api.openai.com", "openrouter.ai"].filter((secret) => text.includes(secret));
 };
 
@@ -126,7 +141,7 @@ test("four providers with three keys: each server sees its own alone, and the li
   expect(all.map(keysIn)).toEqual([[], [KEYS.anthropic], [KEYS.openai], [KEYS.openrouter]]);
 
   const { text } = await phone.machine();
-  expect([shown(text), ...answers.map(shown)]).toEqual([[], [], [], [], []]);
+  expect([shown(text), ...answers.map((answer) => shown(answer))]).toEqual([[], [], [], [], []]);
   expect([text.includes(root), text.includes("providers.json")]).toEqual([false, false]);
   expect(await Promise.all(Object.values(MODELS).map((backend) => providerOf(phone, backend)))).toMatchObject([
     { id: "pc", name: "pc", here: true, paid: false },
@@ -145,4 +160,316 @@ test("four providers with three keys: each server sees its own alone, and the li
     expect(ask).toStartWith(`The server that is set up on Mac mini under the name ${name} gets this whole chat: `);
   }
   expect(readFileSync(join(home, "providers.json"), "utf8")).toContain(KEYS.anthropic);
+});
+
+const providerPath = (id: string) => `/app/v1/sessions/${id}/provider`;
+const refusal = ({ status, json }: { status: number; json: any }) => [status, json?.error?.code];
+const move = (phone: TestPhone, id: string, backend: string) => phone.send("PUT", `/app/v1/sessions/${id}/options`, { body: { backend } });
+/** What the sheet of the phone does: the sentence of the machine's list, and a person's signature over it. */
+async function agree(phone: TestPhone, id: string, backend: string) {
+  const { ask } = await providerOf(phone, backend);
+  return await phone.send("POST", providerPath(id), { body: { backend, ask }, nonce: await phone.challenge() });
+}
+const say = async (phone: TestPhone, id: string, promptId: string, text: string) =>
+  await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: promptId, text }, nonce: await phone.challenge() });
+async function turn(phone: TestPhone, id: string, promptId: string, text: string): Promise<void> {
+  expect((await say(phone, id, promptId, text)).json).toEqual({ id: promptId, state: "started" });
+  await idle(phone, id);
+}
+const eventsOf = async (phone: TestPhone, id: string): Promise<EventRecord[]> => (await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`)).json.events;
+const changesIn = (events: EventRecord[]) => events.filter(({ kind }) => kind === "options_changed").map(({ payload }) => payload as { backend: string; agreed?: string });
+
+async function stop(): Promise<void> {
+  await control(daemon as TestDaemon, "/v1/shutdown", "POST");
+  await daemon?.proc.exited;
+}
+/** monadd starts again; the same phone at its new port. */
+async function again(phone: TestPhone): Promise<TestPhone> {
+  await boot();
+  const appPort = () => (JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo).appPort;
+  await waitFor(() => appPort() !== undefined, "the app listener");
+  return phone.at(`http://127.0.0.1:${appPort()}`);
+}
+
+/** A repository with a README, registered at the computer: its id for a start. */
+async function project({ port, token }: TestDaemon): Promise<string> {
+  const folder = join(root, "app");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "README.md"), "the readme\n");
+  for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first"]]) {
+    execFileSync("git", ["-C", folder, ...args]);
+  }
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const added = await fetch(`http://127.0.0.1:${port}/v1/projects`, { method: "POST", headers, body: JSON.stringify({ path: folder }) });
+  return ((await added.json()) as { project: { id: string } }).project.id;
+}
+async function start(phone: TestPhone, projectId: string, backend: string, mode: "interactive" | "fix", text: string): Promise<string> {
+  const body = { projectId, backend, mode, ownCopy: mode === "fix", prompt: { id: "start", text } };
+  const { status, json } = await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+  expect([status, json]).toEqual([200, expect.objectContaining({ mode, writable: true })]);
+  await idle(phone, json.id);
+  return json.id;
+}
+
+/** A server that holds back every request to the one behind it while it is shut. */
+function gate(url: string) {
+  let opened = Promise.withResolvers<void>();
+  opened.resolve();
+  let waits = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 0,
+    async fetch(request) {
+      const body = await request.text();
+      waits += 1;
+      await opened.promise;
+      waits -= 1;
+      return await fetch(new URL(new URL(request.url).pathname, url), { method: "POST", headers: request.headers, body });
+    },
+  });
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    shut: () => {
+      opened = Promise.withResolvers<void>();
+    },
+    open: () => opened.resolve(),
+    waiting: () => waits,
+    stop: () => server.stop(true),
+  };
+}
+
+test("without an agreement no paid server gets a request, whatever is sent and however long it waits", async () => {
+  const pc = gate(servers.nemo.url);
+  try {
+    configure(pc.url);
+    const first = await boot();
+    const [phone, lost] = [await pairedPhone(first), await pairedPhone(first)];
+    const id = await chat(phone, MODELS.nemo, "read it");
+    const { ask } = await providerOf(phone, MODELS.claude);
+    const before = await eventsOf(phone, id);
+    const attempts = async (from: TestPhone) => {
+      const body = { backend: MODELS.claude, ask };
+      const used = await from.challenge();
+      const answers = [
+        await from.send("POST", providerPath(id), { body: { ...body, ask: ask.replace("whole", "Whole") }, nonce: used }),
+        await from.send("POST", providerPath(id), { body, nonce: used }),
+        await from.send("POST", providerPath(id), { body }),
+        await move(from, id, MODELS.claude),
+        await from.send("PUT", `/app/v1/sessions/${id}/options`, { body: { model: "claude-x" } }),
+      ];
+      return answers.map(refusal);
+    };
+    const refused = [[409, "agreement_needed"], [401, "nonce_refused"], [401, "signature_invalid"], [409, "agreement_needed"], [400, "model_unavailable"]];
+    expect(await attempts(phone)).toEqual(refused);
+    expect(await eventsOf(phone, id)).toEqual(before);
+
+    // While a turn runs and a message waits behind it.
+    pc.shut();
+    await say(phone, id, "runs", "read it");
+    await waitFor(() => pc.waiting() === 1, "the turn");
+    expect((await say(phone, id, "waits", "read it")).json.state).toBe("queued");
+    expect(await attempts(phone)).toEqual(refused);
+    pc.open();
+    await waitFor(async () => (await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json.prompts.length === 0, "the queue");
+    await idle(phone, id);
+    expect(servers.nemo.requests).toHaveLength(6);
+
+    // A phone that was removed, with a number that it had before.
+    const nonce = await lost.challenge();
+    const revoke = `http://127.0.0.1:${first.port}/v1/app/devices/${lost.deviceId}`;
+    expect((await fetch(revoke, { method: "DELETE", headers: { authorization: `Bearer ${first.token}` } })).status).toBe(200);
+    expect(refusal(await lost.send("POST", providerPath(id), { body: { backend: MODELS.claude, ask }, nonce }))).toEqual([401, "device_revoked"]);
+
+    // At the computer, by the engine itself, on the same database and the same settings.
+    await stop();
+    const store = new SessionStore({ dbPath: join(home, "monad.db") });
+    const env = { MONAD_HOME: home };
+    const manager = new SessionManager({ store, env, receiverOf: (backend) => receiverOf(backend, env, "Mac mini"), createBackend: () => Promise.reject(new Error("no turn here")) });
+    expect(() => manager.setOptions(id, { backend: MODELS.claude })).toThrow(expect.objectContaining({ code: "agreement_needed" }));
+    expect([store.get(id)?.backend, [...store.agreed(id)]]).toEqual([MODELS.nemo, []]);
+    await manager.shutdown();
+    store.close();
+
+    // After a restart, on a database from before there was a place for an agreement.
+    const db = new Database(join(home, "monad.db"));
+    db.run("ALTER TABLE sessions DROP COLUMN agreed");
+    db.close();
+    const next = await again(phone);
+    expect(await attempts(next)).toEqual(refused);
+    await turn(next, id, "after", "read it");
+    expect(servers.nemo.requests).toHaveLength(8);
+    expect(changesIn(await eventsOf(next, id))).toEqual([]);
+    expect([servers.claude, servers.openai, servers.openrouter].map(({ requests }) => requests.length)).toEqual([0, 0, 0]);
+  } finally {
+    pc.stop();
+  }
+});
+
+for (const mode of ["interactive", "fix"] as const) {
+  test(`one chat through four providers and back, with a tool call in every turn, and one signature for each: ${mode}`, async () => {
+    const pc = gate(servers.nemo.url);
+    try {
+      configure(pc.url);
+      const first = await boot();
+      let phone = await pairedPhone(first);
+      const id = await start(phone, await project(first), MODELS.nemo, mode, "read it, one");
+      let signatures = 0;
+      /** As the app does it: a tap, and the sheet only when monadd says that nobody agreed yet. */
+      const choose = async (backend: string) => {
+        const { status, json } = await move(phone, id, backend);
+        if (status === 409) {
+          expect(json.error.code).toBe("agreement_needed");
+          signatures += 1;
+          expect((await agree(phone, id, backend)).status).toBe(200);
+        } else {
+          expect(status).toBe(200);
+        }
+        const options = SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+        expect(options.model).toBe(backend.split("/").slice(1).join("/"));
+      };
+      await choose(MODELS.claude);
+      await turn(phone, id, "two", "read it, two");
+      await choose(MODELS.nemo);
+      // Two messages wait while this turn runs. Each goes where the chat is as it is sent.
+      pc.shut();
+      await say(phone, id, "three", "read it, three");
+      await waitFor(() => pc.waiting() === 1, "the turn");
+      expect((await say(phone, id, "four", "read it, four")).json.state).toBe("queued");
+      await choose(MODELS.claude);
+      pc.open();
+      await waitFor(async () => (await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json.prompts.length === 0, "the queue");
+      await idle(phone, id);
+      expect([servers.nemo.requests.length, servers.claude.requests.length]).toEqual([4, 4]);
+      await choose(MODELS.openai);
+      await turn(phone, id, "five", "read it, five");
+
+      await stop();
+      phone = await again(phone);
+      await choose(MODELS.claude);
+      await turn(phone, id, "six", "read it, six");
+      await choose(MODELS.openrouter);
+      await turn(phone, id, "seven", "read it, seven");
+      await choose(MODELS.openai);
+      await choose(MODELS.nemo);
+      await turn(phone, id, "eight", "read it, eight");
+
+      // No server refused a request, and each turn made one for its call and one for its answer.
+      const all = Object.values(servers);
+      expect(all.map(({ refusals, requests }) => [refusals, requests.length])).toEqual([[[], 6], [[], 6], [[], 2], [[], 2]]);
+      expect(signatures).toBe(3);
+      const events = await eventsOf(phone, id);
+      expect(changesIn(events).filter(({ agreed }) => agreed !== undefined).map(({ backend }) => backend)).toEqual([MODELS.claude, MODELS.openai, MODELS.openrouter]);
+      expect(events.filter(({ kind }) => kind === "error")).toEqual([]);
+      // The last one has every message and every result.
+      const { messages } = servers.nemo.requests.at(-1)?.body as { messages: Array<{ role: string; content: string }> };
+      const words = ["one", "two", "three", "four", "five", "six", "seven", "eight"].map((word) => `read it, ${word}`);
+      expect(messages.filter(({ role }) => role === "user").map(({ content }) => content)).toEqual(words);
+      expect(messages.filter(({ role }) => role === "tool").map(({ content }) => content)).toEqual(words.map(() => "1\tthe readme\n"));
+      expect((await phone.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ mode, state: "idle", backend: MODELS.nemo });
+      expect(shown(JSON.stringify(events), [pc.url])).toEqual([]);
+    } finally {
+      pc.stop();
+    }
+  });
+}
+
+test("a name that leads to another server now: it gets nothing unasked, and after the agreement the old one gets nothing more", async () => {
+  const [old, moved] = [startFakeOpenAI(), startFakeOpenAI()];
+  try {
+    const at = (baseURL: string) => configure(undefined, { pc: { baseURL } });
+    at(old.url);
+    const phone = await pairedPhone(await boot());
+    const id = await chat(phone, MODELS.nemo, "one");
+    expect((await agree(phone, id, MODELS.claude)).status).toBe(200);
+    // No message goes to Claude in between, so the loop still has the model from before.
+    at(moved.url);
+    expect(refusal(await move(phone, id, MODELS.nemo))).toEqual([409, "agreement_needed"]);
+    expect((await agree(phone, id, MODELS.nemo)).status).toBe(200);
+    await turn(phone, id, "two", "two");
+    expect([old.requests.length, moved.requests.length, servers.claude.requests.length]).toEqual([1, 1, 0]);
+    expect(moved.requests[0]?.messages.flatMap(({ role, content }) => (role === "user" ? [content] : []))).toEqual(["one", "two"]);
+    expect(changesIn(await eventsOf(phone, id)).map(({ backend, agreed }) => [backend, agreed !== undefined])).toEqual([[MODELS.claude, true], [MODELS.nemo, true]]);
+  } finally {
+    old.stop();
+    moved.stop();
+  }
+});
+
+test("a server that is off: the message is kept, and the next provider gets it with the one after it", async () => {
+  const gone = startFakeOpenAI();
+  configure(undefined, { pc: { baseURL: gone.url } });
+  const phone = await pairedPhone(await boot());
+  const id = await chat(phone, MODELS.nemo, "one");
+  gone.stop();
+  await turn(phone, id, "two", "is somebody there?");
+  const failed = (await eventsOf(phone, id)).at(-1);
+  expect(failed).toMatchObject({ kind: "error", payload: { message: "pc does not answer. It may be off or asleep. Try again later or choose another model." } });
+  expect((await agree(phone, id, MODELS.claude)).status).toBe(200);
+  await turn(phone, id, "three", "read it");
+  expect([servers.claude.refusals, servers.claude.requests.length]).toEqual([[], 2]);
+  const { messages } = servers.claude.requests[0]?.body as { messages: Array<{ role: string; content: Array<{ text: string }> }> };
+  expect(messages.map(({ role, content }) => [role, content.map(({ text }) => text).join("\n")])).toEqual([
+    ["user", "one"],
+    ["assistant", "echo: one"],
+    ["user", expect.stringMatching(/^is somebody there\?\s+read it$/)],
+  ]);
+  const seen = [await phone.machine(), await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`), await phone.send("GET", `/app/v1/sessions/${id}`)];
+  expect(seen.map(({ text }) => shown(text, [gone.url]))).toEqual([[], [], []]);
+});
+
+test("in fix mode another provider changes no answer of the policy, and its agreement lets no held queue go on", async () => {
+  const [one, two] = [startFakeOpenAI(), startFakeOpenAI()];
+  const pc = gate(new URL(one.url).origin);
+  try {
+    configure(undefined, { pc: { baseURL: `${pc.url}/v1` }, openai: { apiKey: KEYS.openai, baseURL: two.url } });
+    const first = await boot();
+    const phone = await pairedPhone(first);
+    const id = await start(phone, await project(first), MODELS.nemo, "fix", "one");
+    const stateOf = async () => (await phone.send("GET", `/app/v1/sessions/${id}`)).json.state;
+    const cancel = async () => {
+      expect((await phone.send("POST", `/app/v1/sessions/${id}/cancel`, { body: {} })).status).toBe(200);
+      await idle(phone, id);
+    };
+    /** What the policy says of each of these: it answers by itself, or it asks a person, whom nobody is here. */
+    const judged = async (round: string) => {
+      const said: Array<[string, unknown]> = [];
+      for (const [at, text] of ["read it", "perm it", "shell git status --short", "shell cat /etc/hosts", "shell git push"].entries()) {
+        const before = (await eventsOf(phone, id)).at(-1)?.seq ?? 0;
+        await say(phone, id, `${round}-${at}`, text);
+        await waitFor(async () => (await stateOf()) !== "running", "what the policy says");
+        const asks = (await stateOf()) === "waiting_for_permission";
+        const resolved = (await eventsOf(phone, id)).filter(({ seq, kind }) => seq > before && kind === "permission_resolved");
+        said.push([text, asks ? "asks" : resolved.map(({ payload }) => (payload as { outcome: object }).outcome)]);
+        if (asks) {
+          await cancel();
+        }
+      }
+      return said;
+    };
+    const before = await judged("a");
+    const allowed = [{ outcome: "selected", optionId: "allow-once" }];
+    expect(before.map(([, says]) => says)).toEqual([allowed, allowed, "asks", "asks", "asks"]);
+
+    pc.shut();
+    await say(phone, id, "runs", "two");
+    await waitFor(() => pc.waiting() === 1, "the turn");
+    await say(phone, id, "waits", "three");
+    await cancel();
+    pc.open();
+    const queue = async () => (await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json;
+    expect(await queue()).toMatchObject({ held: true, prompts: [{ id: "waits" }] });
+    expect((await agree(phone, id, MODELS.openai)).status).toBe(200);
+    await Bun.sleep(300);
+    expect([await queue(), two.requests.length]).toEqual([expect.objectContaining({ held: true, prompts: [expect.objectContaining({ id: "waits" })] }), 0]);
+    expect((await say(phone, id, "sends", "four")).json.state).toBe("queued");
+    await waitFor(() => two.requests.length === 2, "both messages");
+    await idle(phone, id);
+
+    expect(await judged("b")).toEqual(before);
+  } finally {
+    pc.stop();
+    one.stop();
+    two.stop();
+  }
 });

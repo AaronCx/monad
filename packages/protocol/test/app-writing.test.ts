@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   BackendStateSchema,
+  AgreeToProviderSchema,
   ChangeOptionsSchema,
   EventRecordSchema,
   FolderLevelSchema,
@@ -180,6 +181,17 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
     for (const body of [...refused, ...more]) {
       expect({ body, ok: ChangeOptionsSchema.safeParse(body).success }).toEqual({ body, ok: false });
     }
+    // Or another backend, alone. Any text may stand there: what is not in the machine's list is refused as that.
+    for (const backend of ["native:pc/qwen", "native:openrouter/z-ai/glm-5", "native"]) {
+      expect(ChangeOptionsSchema.parse({ backend })).toEqual({ backend });
+      expect(AgreeToProviderSchema.parse({ backend, ask: "It gets this chat." })).toEqual({ backend, ask: "It gets this chat." });
+    }
+    for (const body of [{ backend: "" }, { backend: null }, { backend: "x".repeat(301) }, { backend: "native:pc/x", effort: "low" }, { backend: "native:pc/x", ask: "yes" }]) {
+      expect({ body, ok: ChangeOptionsSchema.safeParse(body).success }).toEqual({ body, ok: false });
+    }
+    for (const body of [{ ask: "yes" }, { backend: "native:pc/x" }, { backend: "native:pc/x", ask: "" }, { backend: "native:pc/x", ask: "yes", model: "x" }]) {
+      expect({ body, ok: AgreeToProviderSchema.safeParse(body).success }).toEqual({ body, ok: false });
+    }
     const models = [{ id: "opus", name: "Opus", efforts: ["low", "high"] }];
     // An absent model or effort is the vendor's own, and a model that it offers no more is still told.
     for (const answer of [{ models }, { models, model: "opus", effort: "high" }, { models, model: "gone" }, { models: [] }]) {
@@ -192,6 +204,8 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
     const payload = { backend: "claude-acp", model: "opus", effort: "high", by: "Phone", deviceId: "d1" };
     expect(OptionsChangedPayloadSchema.parse(payload)).toEqual(payload);
     expect(OptionsChangedPayloadSchema.safeParse({ model: "opus" }).success).toBe(false);
+    const agreed = { backend: "native:pc/qwen", model: "qwen", agreed: "The server pc, on another computer, gets this whole chat.", by: "Phone", deviceId: "d1" };
+    expect(OptionsChangedPayloadSchema.parse(agreed)).toEqual(agreed);
     const event = { sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", seq: 7, ts: "2026-12-22T10:00:00.000Z", kind: "options_changed", payload };
     expect(EventRecordSchema.parse(event)).toEqual(event as never);
   });
