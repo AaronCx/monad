@@ -85,6 +85,17 @@ export async function bootDaemon(
   return { home, proc, port, token: readFileSync(join(home, "token"), "utf8").trim() };
 }
 
+/**
+ * Has monadd end by itself, which waits for its vendors, on every system. The vendors of one that is killed still write
+ * into HOME as its folder is removed, and so make it again.
+ */
+export async function endDaemon({ port, token, proc }: TestDaemon): Promise<void> {
+  if (proc.exitCode === null) {
+    await fetch(`http://127.0.0.1:${port}/v1/shutdown`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => proc.kill("SIGKILL"));
+  }
+  await proc.exited;
+}
+
 /** One request to the control API, and its JSON answer. */
 export async function control<T>(daemon: DaemonAddress, path: string, method = "GET"): Promise<T> {
   const headers = { Authorization: `Bearer ${daemon.token}` };
@@ -96,6 +107,8 @@ export interface TestClient {
   connection: ClientConnection;
   updates: SessionNotification[];
   errors: Array<Record<string, unknown>>;
+  /** What monadd said of who says yes in a session. */
+  permissions: Array<Record<string, unknown>>;
   permissionAnswer?: RequestPermissionResponse | Promise<RequestPermissionResponse>;
   /** Never answer: the request stays open until the connection dies. */
   holdPermissions?: boolean;
@@ -113,10 +126,11 @@ export function connectClient(
 ): TestClient {
   const updates: SessionNotification[] = [];
   const errors: Array<Record<string, unknown>> = [];
+  const permissions: Array<Record<string, unknown>> = [];
   const permissionRequests: RequestPermissionRequest[] = [];
   const settled: Array<Record<string, unknown>> = [];
   const withdrawn: string[] = [];
-  const holder: TestClient = { updates, errors, permissionRequests, settled, withdrawn, permissionAnswer } as TestClient;
+  const holder: TestClient = { updates, errors, permissions, permissionRequests, settled, withdrawn, permissionAnswer } as TestClient;
   const stream = createHttpStream(`http://127.0.0.1:${port}/acp`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -126,6 +140,9 @@ export function connectClient(
     })
     .onNotification("_monad.sh/error", (params: unknown) => params as Record<string, unknown>, (ctx) => {
       errors.push(ctx.params);
+    })
+    .onNotification("_monad.sh/permissions_changed", (params: unknown) => params as Record<string, unknown>, (ctx) => {
+      permissions.push(ctx.params);
     })
     .onNotification("_monad.sh/question_settled", (params: unknown) => params as Record<string, unknown>, (ctx) => {
       settled.push(ctx.params);

@@ -158,7 +158,8 @@ that loop that has `models`, and the sentence and the mark are what a person sig
 
 All of these are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
 takes the first entry it can use. The phone sends nothing new. Whole answers are in
-`packages/protocol/src/machine-examples.json`, which monadd's tests build. The app's
+`packages/protocol/src/machine-examples.json`, which monadd's tests build, with two answers of a session's options that have
+`own` (record 0014). The app's
 tests are to read them too, with the app's own pull request for this list; until then nothing there does.
 
 `GET /v1/harness`, on the master listener, answers `{"backends":[...]}` after a new look: the same entries with `detail`.

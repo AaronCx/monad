@@ -1,5 +1,5 @@
 {
-  "note": "Answers of GET /app/v1/machine from a monadd with harness-v1 (decision record 0016), for the tests of both sides: monadd's test builds each list of backends from the states it is named after, and the app's are to read the whole answer. Model lists are short on purpose.",
+  "note": "Answers of GET /app/v1/machine from a monadd with harness-v1 and providers-v1 (decision records 0016 and 0017), for the tests of both sides: monadd's test builds each list of backends from the states it is named after, and the app's are to read the whole answer. Model lists are short on purpose, and so is the list of capabilities. `options` are answers of GET /app/v1/sessions/:id/options, `backend` since details-v1.",
   "examples": [
     {
       "name": "Claude is ready, and monad's own loop has no model",
@@ -8,7 +8,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -38,7 +38,7 @@
         "name": "Build box",
         "platform": "linux",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -89,7 +89,7 @@
         "name": "Build box",
         "platform": "win32",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -115,7 +115,7 @@
         "name": "Build box",
         "platform": "linux",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -171,7 +171,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -206,7 +206,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -239,7 +239,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -607,6 +607,88 @@
               "ask": "The server ollama, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
               "mark": "6f6c6c616d610000"
             }
+          }
+        ]
+      }
+    }
+  ],
+  "options": [
+    {
+      "name": "a session that was begun at the computer, on a model that providers.json does not name",
+      "answer": {
+        "backend": "native:pc/unnamed",
+        "models": [{ "id": "unnamed", "name": "unnamed" }, { "id": "qwen3:8b", "name": "qwen3:8b" }],
+        "model": "unnamed",
+        "own": [
+          {
+            "id": "native:pc/unnamed",
+            "name": "unnamed",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "pc",
+              "name": "pc",
+              "here": false,
+              "paid": false,
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "7c353269a6fdfb25"
+            },
+            "models": [{ "id": "unnamed", "name": "unnamed" }]
+          }
+        ],
+        "permissions": [
+          { "id": "ask", "offered": true },
+          {
+            "id": "auto",
+            "offered": false,
+            "reason": "not_available",
+            "message": "The mode in which the agent decides by itself is not available yet."
+          },
+          {
+            "id": "skip",
+            "offered": false,
+            "reason": "allow_on_computer",
+            "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the same session once it went to another provider, with the way back to that model",
+      "answer": {
+        "backend": "native:anthropic/claude-x",
+        "models": [{ "id": "claude-x", "name": "claude-x" }],
+        "model": "claude-x",
+        "own": [
+          {
+            "id": "native:pc/unnamed",
+            "name": "unnamed",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "pc",
+              "name": "pc",
+              "here": false,
+              "paid": false,
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "7c353269a6fdfb25"
+            },
+            "models": [{ "id": "unnamed", "name": "unnamed" }]
+          }
+        ],
+        "permissions": [
+          { "id": "ask", "offered": true },
+          {
+            "id": "auto",
+            "offered": false,
+            "reason": "not_available",
+            "message": "The mode in which the agent decides by itself is not available yet."
+          },
+          {
+            "id": "skip",
+            "offered": false,
+            "reason": "allow_on_computer",
+            "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
           }
         ]
       }

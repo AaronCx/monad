@@ -8,7 +8,8 @@ asking a model anything. They run in three places, all from the same functions:
 - the `monad-checks` MCP server injected into every session, so the agent can call `run_checks`
   itself (decision record 0006). In an interactive session and in fix mode, a call that would start a
   command of the repository (`build`, `test`, `lint`, `typecheck`, or the audit of `dependencies`) is a
-  question to a person first. It shows the exact commands and their folder, and a yes is for one run.
+  question to a person first. It shows the exact commands and their folder, and a yes is for one run. In a session in which
+  nothing asks (decision record 0018) monad gives that yes, for one run too.
   What a script stands for is shown under `bun run <name>`, `npm run <name>` and `yarn run <name>` alone,
   with a plain name and no `.npmrc`, `bunfig.toml`, `.yarnrc.yml` or file like them, and no shim of a
   version manager, that can put something else in its place. Under every other command with a runner in

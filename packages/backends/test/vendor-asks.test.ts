@@ -1291,6 +1291,92 @@ describe("monad's own checks", () => {
   }
 });
 
+describe("a session in which nothing asks (decision record 0018)", () => {
+  /** One behind monad's own policy, that a phone chose it for, with nobody there to ask unless `person` is. */
+  async function free(calls: ToolCall[], person?: SessionClient) {
+    const api = fakeModelApi(calls);
+    const store = new SessionStore({ dbPath: ":memory:" });
+    const manager = new SessionManager({
+      store,
+      createBackend: createClaudeBackend({
+        command: [process.execPath, resolveClaudeAgentBin()],
+        env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor },
+        stderr: "ignore",
+      }),
+      env: { MONAD_HOME: join(place.root, "monad-home") },
+    });
+    manager.judgePermissions(() => ({ registered: true, allowed: true }));
+    const { id } = await manager.create({ cwd: place.cwd, trust: "trusted" });
+    if (person) {
+      manager.attach(id, person);
+    }
+    expect(manager.setPermissions(id, "skip", { deviceId: "phone", name: "Phone" })).toBe("changed");
+    const until = async (done: () => boolean) => {
+      while (!done()) {
+        await Bun.sleep(20);
+      }
+    };
+    return {
+      api,
+      until,
+      send: async (text: string) => {
+        manager.submit(id, { promptId: crypto.randomUUID(), text, deviceId: "phone", signed: true, permissions: "skip" });
+        await until(() => !manager.inTurn(id));
+      },
+      by: () => store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by?: string }).by),
+      messages: () => store.replayKinds(id, ["prompt"]).length,
+      close: async () => {
+        await closeVendor(place, () => manager.shutdown());
+        store.close();
+        api.stop();
+      },
+    };
+  }
+
+  vendorTest("the vendor still asks about each call, and monad says yes to every one of them", async () => {
+    allowAll();
+    const acts = acting();
+    const calls = [...LOOKING, ...acts];
+    const session = await free([...reads(), ...calls]);
+    try {
+      await session.send("go");
+      expect(session.by()).toEqual(calls.map(() => "policy:skip"));
+      expect(session.api.results).toHaveLength(calls.length + 2);
+      // A schedule stays with the vendor here: it goes into the project only where that one's settings count.
+      const made = acts.filter(({ name }) => name !== "CronCreate").map(({ makes }) => makes);
+      expect(place.made()).toEqual(expect.arrayContaining(made));
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("what Claude does by itself, once a command ends that it left in the background, is a person's to allow", async () => {
+    const people: Array<string | null | undefined> = [];
+    const person: SessionClient = {
+      onEvent() {},
+      requestPermission: async ({ toolCall, options }) => {
+        people.push(toolCall.title);
+        return { outcome: { outcome: "selected", optionId: options.find(({ kind }) => kind === "reject_once")?.optionId as string } };
+      },
+    };
+    const go = join(place.marks, "go");
+    const waits: ToolCall = { name: "Bash", input: { command: `while [ ! -e '${go}' ]; do sleep 0.1; done`, description: "d", run_in_background: true } };
+    const calls = [waits];
+    const session = await free(calls, person);
+    try {
+      await session.send("go");
+      expect(session.by()).toEqual(["policy:skip"]);
+      calls.push(bash("touch by-itself.txt"));
+      place.put("marks/go", "");
+      await session.until(() => session.by().length === 2 && session.api.results.length === 2);
+      expect([session.by(), people, session.messages()]).toEqual([["policy:skip", "human"], ["touch by-itself.txt"], 1]);
+      expect(place.made()).toEqual([]);
+    } finally {
+      await session.close();
+    }
+  });
+});
+
 /**
  * Every tool of the pinned vendor's, and why it asks monad or why it need not. A tool that is not here is a new one:
  * find out what it does without a question before it gets a line.

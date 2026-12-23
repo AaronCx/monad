@@ -53,8 +53,11 @@ async function add(projects: Projects, req: IncomingMessage, res: ServerResponse
   }
 }
 
-/** Returns true when the request was a /v1/projects request and was answered; false hands it on. */
-export function createProjectControlRoute(projects: Projects) {
+/**
+ * Returns true when the request was a /v1/projects request and was answered; false hands it on. `removed` hears that a
+ * folder or an area left its list.
+ */
+export function createProjectControlRoute(projects: Projects, removed: () => void) {
   return (req: IncomingMessage, res: ServerResponse): boolean => {
     const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
     if (pathname !== "/v1/projects" && !pathname.startsWith("/v1/projects/")) {
@@ -71,9 +74,10 @@ export function createProjectControlRoute(projects: Projects) {
       } else if (pathname === "/v1/projects" && method === "POST") {
         await add(projects, req, res);
       } else if (one && method === "DELETE") {
-        const removed = projects.remove(one[1] as string);
-        if (removed) {
-          send(res, 200, { removed: true, project: recordOf(removed, false) });
+        const project = projects.remove(one[1] as string);
+        if (project) {
+          removed();
+          send(res, 200, { removed: true, project: recordOf(project, false) });
         } else {
           refuse(res, 404, "unknown_project", "no registered folder or area has this id");
         }

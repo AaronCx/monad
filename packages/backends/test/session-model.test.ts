@@ -224,6 +224,7 @@ describe("Claude's model and effort", () => {
       promptId: "while-it-runs",
       waits: "choice",
       notSent: store.lastEventOfKind(id, "prompt")?.seq,
+      becomes: "waits",
     });
     // Another folder may have it still, so the list for starts keeps it.
     expect(listed("claude-acp")).toEqual(["default", "opus", "sonnet", "haiku"]);
@@ -283,7 +284,7 @@ describe("Claude's model and effort", () => {
       if (kind === "error") failed.resolve(payload);
     });
     manager.submit(id, { promptId: "p1", text: "one" });
-    expect(await failed.promise).toEqual({ message: "ACP connection closed", notSent: store.lastEventOfKind(id, "prompt")?.seq });
+    expect(await failed.promise).toEqual({ message: "ACP connection closed", notSent: store.lastEventOfKind(id, "prompt")?.seq, becomes: "dropped" });
     expect(manager.queue(id)).toEqual({ held: false, prompts: [] });
   }, 60_000);
 

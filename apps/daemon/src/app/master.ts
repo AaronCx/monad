@@ -1,5 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ConfirmPairingRequestSchema, type ConfirmPairingResponse, type DeviceSummary, type ListDevicesResponse } from "@aaroncx/protocol";
+import {
+  type AppPermissions,
+  ConfirmPairingRequestSchema,
+  type ConfirmPairingResponse,
+  type DeviceSummary,
+  type ForbidSkipResponse,
+  type ListDevicesResponse,
+} from "@aaroncx/protocol";
 import type { AppDoor, ControlAnswer } from "./door.ts";
 import { BodyError, readBody } from "./http.ts";
 import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
@@ -9,6 +16,9 @@ import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
  * Host check: what `monad device pair`, `list` and `revoke` call. None of them exists on the app listener,
  * which has its own table (apps/daemon/src/app/routes.ts), so a phone can neither open a pairing nor confirm
  * one nor see or remove another device.
+ *
+ * And what `monad permissions` calls: which phones may choose that nothing asks, and that none may (decision record 0018).
+ * That a phone may is no route, on purpose. Every program of the person can read the daemon token, and pair itself with it.
  */
 
 function send(res: ServerResponse, { status, body }: ControlAnswer): void {
@@ -109,6 +119,17 @@ async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, p
       return;
     }
     send(res, { status: 200, body: { removed: true, device: summary(revoked) } });
+    return;
+  }
+  if (pathname === "/v1/app/permissions" && method === "GET") {
+    const body: AppPermissions = { phones: door.devices.maySkipNow().map(summary), sessions: door.notAsking(), database: door.database };
+    send(res, { status: 200, body });
+    return;
+  }
+  if (pathname === "/v1/app/permissions/skip" && method === "DELETE") {
+    const { phones, sessions } = door.forbidSkip();
+    const body: ForbidSkipResponse = { phones: phones.map(summary), sessions };
+    send(res, { status: 200, body });
     return;
   }
   refuse(res, 404, "not_found", "not found");

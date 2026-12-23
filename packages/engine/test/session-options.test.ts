@@ -725,7 +725,7 @@ describe("another provider (decision record 0017)", () => {
       manager.submit(id, message("p1"));
       await until(() => errorsOf(monad, id).length === 1, "the refusal");
       const notSent = eventsOf(monad, id, "prompt").at(-1)?.seq as number;
-      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said, notSent, refused: "model", promptId: "p1", waits: "choice" });
+      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said, notSent, becomes: "waits", refused: "model", promptId: "p1", waits: "choice" });
       expect([seen.turns.length, waiting(monad, id)]).toEqual([0, { held: true, prompts: ["p1"] }]);
       // Neither its own model again nor another one there is an agreement, nor is what was read about the server before.
       const before = state(monad, path, id);
@@ -790,7 +790,7 @@ describe("another provider (decision record 0017)", () => {
       expect((failed as Error).message).toBe(
         "nobody agreed that this chat goes to anthropic itself, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session",
       );
-      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said.split(". The message")[0] as string, notSent: eventsOf(monad, id, "prompt").at(-1)?.seq as number });
+      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said.split(". The message")[0] as string, notSent: eventsOf(monad, id, "prompt").at(-1)?.seq as number, becomes: "dropped" });
       expect([seen.turns.length, waiting(monad, id)]).toEqual([0, { held: false, prompts: [] }]);
       // The way that the sentence names, at the server that is there again: nobody is asked.
       at.anthropic = "1";
@@ -945,7 +945,7 @@ describe("another provider (decision record 0017)", () => {
       await until(() => errorsOf(monad, id).length === 2, "the second refusal");
       expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1", "p2"] });
       const said = "monad cannot use anthropic. The message waits: choose another model, and it is sent.";
-      expect(eventsOf(monad, id, "error")[1]?.payload).toEqual({ message: said, notSent: promptOf("p1") as number, refused: "model", promptId: "p1", waits: "choice" });
+      expect(eventsOf(monad, id, "error")[1]?.payload).toEqual({ message: said, notSent: promptOf("p1") as number, becomes: "waits", refused: "model", promptId: "p1", waits: "choice" });
       expect(JSON.stringify(monad.store.replay(id))).not.toContain(file);
       vendor.refuses = undefined;
       manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER));
@@ -974,7 +974,7 @@ describe("another provider (decision record 0017)", () => {
       manager.submit(id, message("p1"));
       await until(() => errorsOf(monad, id).length === 1, "the refusal");
       const said = "monad cannot read its settings. The message was not sent. It waits: send a message, and both are sent.";
-      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said, notSent: promptOf("p1") as number });
+      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said, notSent: promptOf("p1") as number, becomes: "waits" });
       manager.setOptions(id, { backend: OTHER }, phone, receiverOf(OTHER));
       await Bun.sleep(20);
       expect([waiting(monad, id), seen.turns.length]).toEqual([{ held: true, prompts: ["p1"] }, 0]);
@@ -988,7 +988,7 @@ describe("another provider (decision record 0017)", () => {
       const { monad, id, manager } = await chat(refuses(), true);
       const failed = await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "say it" }] }).catch((error: Error) => error);
       expect((failed as Error).message).toBe(refuses().message);
-      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: refuses().shown, notSent: eventsOf(monad, id, "prompt").at(-1)?.seq as number });
+      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: refuses().shown, notSent: eventsOf(monad, id, "prompt").at(-1)?.seq as number, becomes: "dropped" });
       expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
     });
   });
@@ -1276,13 +1276,13 @@ describe("a model that the vendor refuses as a message starts", () => {
     await until(() => seen.turns.length === 1, "the message");
     seen.turns[0]?.end();
     await idle(monad, id);
-    const payload = { message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1", notSent: firstPrompt(monad, id) };
+    const payload = { message: 'the vendor does not offer model "gone"', refused: "model", promptId: "p1", notSent: firstPrompt(monad, id), becomes: "goes_on" };
     expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([payload]);
     expect(modelsOf(monad)).toEqual(["say p1: sonnet"]);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
   });
 
-  // The event says nothing of it, because no choice sends such a message: the queue does, and record 0014.
+  // `waits` says nothing of it, because no choice sends such a message. `becomes` does.
   test.each(["hold", "withdraw"] as const)("a model chosen meanwhile sends no message of a phone that may not write there any more: %s", async (verdict) => {
     const dbPath = newDb();
     const first = open(dbPath);
@@ -1305,6 +1305,7 @@ describe("a model that the vendor refuses as a message starts", () => {
       refused: "model",
       promptId: "p1",
       notSent: firstPrompt(monad, id),
+      becomes: verdict === "hold" ? "waits" : "dropped",
     });
     const left = verdict === "hold" ? { held: true, prompts: ["p1"] } : { held: false, prompts: [] };
     expect(waiting(monad, id)).toEqual(left);
@@ -1433,8 +1434,8 @@ describe("a model that the vendor refuses as a message starts", () => {
     const refusal = { message: 'the vendor does not offer model "gone"', refused: "model" };
     const [p1, p2] = eventsOf(monad, id, "prompt").map(({ seq }) => seq);
     expect(eventsOf(monad, id, "error").map(({ payload }) => payload)).toEqual([
-      { ...refusal, promptId: "p1", notSent: p1 },
-      { message: `${refusal.message}. The message waits: choose another model, and it is sent.`, refused: "model", promptId: "p2", waits: "choice", notSent: p2 },
+      { ...refusal, promptId: "p1", notSent: p1, becomes: "dropped" },
+      { message: `${refusal.message}. The message waits: choose another model, and it is sent.`, refused: "model", promptId: "p2", waits: "choice", notSent: p2, becomes: "waits" },
     ]);
     expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p2"] });
   });
@@ -1535,6 +1536,7 @@ describe("a model that the vendor refuses as a message starts", () => {
     await until(() => errorsOf(one, id).length === 1, "the refusal");
     // It would hold the queue of a session that somebody else runs, and come after what was said since.
     expect(errorsOf(one, id)).toEqual(['the vendor does not offer model "gone"']);
+    expect(eventsOf(one, id, "error")[0]?.payload).toMatchObject({ notSent: firstPrompt(one, id), becomes: "dropped" });
     expect(waiting(other, id)).toEqual({ held: false, prompts: [] });
     expect(other.store.get(id)?.status).toBe("running");
     other.seen.turns[0]?.end();
@@ -1548,7 +1550,7 @@ describe("a model that the vendor refuses as a message starts", () => {
     await expect(manager.prompt(id, prompt)).rejects.toThrow('the vendor does not offer model "gone"');
     // No message of an app waits, so the event names none.
     expect(eventsOf(monad, id, "error").map((event) => event.payload)).toEqual([
-      { message: 'the vendor does not offer model "gone"', notSent: firstPrompt(monad, id) },
+      { message: 'the vendor does not offer model "gone"', notSent: firstPrompt(monad, id), becomes: "dropped" },
     ]);
     expect(waiting(monad, id)).toEqual({ held: false, prompts: [] });
   });
@@ -1685,6 +1687,7 @@ describe("another model beside what else happens to the vendor", () => {
       promptId: "p1",
       waits: "message",
       notSent: firstPrompt(monad, id),
+      becomes: "waits",
     });
     // A choice alone sends nothing any more.
     manager.setOptions(id, claude("sonnet"), phone);

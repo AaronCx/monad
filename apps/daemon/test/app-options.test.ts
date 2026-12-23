@@ -139,12 +139,24 @@ async function pair(door: AppDoor, name = "Phone"): Promise<TestPhone> {
 }
 
 const target = (id: string) => `/app/v1/sessions/${id}/options`;
+/**
+ * What can be run, without who can say yes in the session: that is app-permissions.test.ts's. The backend that every answer
+ * names is the one of the summary.
+ */
+const runs = async (phone: TestPhone, id: string, json: unknown) => {
+  const { permissions: _permissions, backend, ...rest } = SessionOptionsSchema.parse(json);
+  expect(backend).toBe((await phone.send("GET", `/app/v1/sessions/${id}`)).json.backend);
+  return rest;
+};
 const read = async (phone: TestPhone, id: string) => {
   const { status, json } = await phone.send("GET", target(id));
   expect(status).toBe(200);
-  return SessionOptionsSchema.parse(json);
+  return await runs(phone, id, json);
 };
-const put = (phone: TestPhone, id: string, body: unknown) => phone.send("PUT", target(id), { body });
+const put = async (phone: TestPhone, id: string, body: unknown) => {
+  const answer = await phone.send("PUT", target(id), { body });
+  return answer.status === 200 ? { ...answer, json: await runs(phone, id, answer.json) } : answer;
+};
 const refusal = ({ status, json }: { status: number; json: any }) => [status, json?.error?.code];
 const say = (phone: TestPhone, id: string, promptId: string) =>
   phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: promptId, text: `say ${promptId}` } });

@@ -1,23 +1,21 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AcpHarness, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
 import { lookAtServer, type NativeSetup, nativeSetup, type ProviderPlace, type ServerLook } from "@aaroncx/backends/native";
 import { COMPANY_MARK, OLLAMA_MARK, SessionManager, SessionStore } from "@aaroncx/engine";
-import { type MachineResponse, MachineResponseSchema, type ModelProvider } from "@aaroncx/protocol";
+import { type MachineResponse, MachineResponseSchema, type ModelProvider, type SessionOptions, SessionOptionsSchema } from "@aaroncx/protocol";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
-import { Harnesses, type HarnessesOptions, harnessList, receiverOf } from "../src/harnesses.ts";
+import { Harnesses, type HarnessesOptions, harnessList, receiverOf, unlisted } from "../src/harnesses.ts";
 
 /** The list of harnesses (decision record 0016) without a monadd: what is in it, and that nobody waits for it. */
 
-const EXAMPLES = (
-  JSON.parse(readFileSync(new URL("../../../packages/protocol/src/machine-examples.json", import.meta.url), "utf8")) as {
-    examples: Array<{ name: string; answer: MachineResponse }>;
-  }
-).examples;
+const { examples: EXAMPLES, options: OPTIONS } = JSON.parse(
+  readFileSync(new URL("../../../packages/protocol/src/machine-examples.json", import.meta.url), "utf8"),
+) as { examples: Array<{ name: string; answer: MachineResponse }>; options: Array<{ name: string; answer: SessionOptions }> };
 
 const QWEN = { id: "native:openai-compatible/qwen", model: "qwen" };
 const GPT = { id: "native:openai/gpt-x", model: "gpt-x" };
@@ -211,6 +209,55 @@ describe("what a phone gets", () => {
       ]);
     } finally {
       await door.close();
+      store.close();
+    }
+  });
+
+  test("the shared examples of a session's options are what monadd answers, with a model that the settings do not name", async () => {
+    const [home, app] = [join(dir, "home"), join(dir, "app")];
+    for (const folder of [home, join(app, ".git")]) {
+      mkdirSync(folder, { recursive: true });
+    }
+    const settings = {
+      providers: { anthropic: { apiKey: "sk-test-0123456789-one" }, pc: { baseURL: "http://192.0.2.7:11434/v1" } },
+      models: { "anthropic/claude-x": {}, "pc/qwen3:8b": {} },
+    };
+    writeFileSync(join(home, "providers.json"), JSON.stringify(settings), { mode: 0o600 });
+    const env = { MONAD_HOME: home };
+    const dbPath = join(home, "monad.db");
+    const store = new SessionStore({ dbPath });
+    const backend = { prompt: () => Promise.reject(new Error("no turn")), cancel: async () => {}, close: async () => {} };
+    const manager = new SessionManager({ store, env, idleEndMs: 0, receiverOf: (id) => receiverOf(id, env, BOX), createBackend: async () => backend });
+    const door = new AppDoor({
+      manager,
+      store,
+      env,
+      harnesses: () => harnessList({ state: "unknown" }, nativeSetup(env), BOX),
+      unlisted: (ids) => unlisted(ids, env, BOX),
+      dbPath,
+      configPath: join(home, "app.json"),
+      port: 0,
+      testMode: false,
+      version: "0.0.0-test",
+      log: () => {},
+    });
+    try {
+      door.projects.add(app);
+      // Begun at the computer, where any model of a server can be named.
+      const { id } = await manager.create({ cwd: app, backend: "native:pc/unnamed" });
+      const answer = () => {
+        const options = door.writing.sessionOptions(id, { id: "a phone" } as Parameters<typeof door.writing.sessionOptions>[1]);
+        return SessionOptionsSchema.parse(JSON.parse(JSON.stringify(options.ok && options.value)));
+      };
+      const [before, after] = OPTIONS;
+      expect(OPTIONS).toHaveLength(2);
+      expect<unknown>({ ...before, answer: answer() }).toEqual(before);
+      const to = "native:anthropic/claude-x";
+      manager.setOptions(id, { backend: to }, { kind: "device", deviceId: "a phone", name: "Phone" }, receiverOf(to, env, BOX));
+      expect<unknown>({ ...after, answer: answer() }).toEqual(after);
+    } finally {
+      await door.close();
+      await manager.shutdown();
       store.close();
     }
   });

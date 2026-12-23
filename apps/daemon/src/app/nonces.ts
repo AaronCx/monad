@@ -23,19 +23,22 @@ export interface KeptReply {
  * device has only a few for each question: a phone that lists again and again gets new ones for old ones.
  */
 export class NonceBook {
-  private readonly open = new Map<string, { subject: string; question?: string; expiresAt: number }>();
+  private readonly open = new Map<string, { subject: string; question?: string; expiresAt: number; dropped: number }>();
   /** What the requests whose number was spent were answered, by that number. */
   private readonly replies = new Map<string, { subject: string; request: string; reply: KeptReply; expiresAt: number }>();
   private readonly ttlMs: number;
   private readonly questionTtlMs: number;
   private readonly perSubject: number;
   private readonly now: () => number;
+  private readonly dropped: () => number;
 
-  constructor(options: { ttlMs?: number; questionTtlMs?: number; perSubject?: number; now?: () => number } = {}) {
+  /** `dropped` is how often another monadd on the same database took back every open number too (DeviceStore.numbersDropped). */
+  constructor(options: { ttlMs?: number; questionTtlMs?: number; perSubject?: number; now?: () => number; dropped?: () => number } = {}) {
     this.ttlMs = options.ttlMs ?? NONCE_TTL_MS;
     this.questionTtlMs = options.questionTtlMs ?? QUESTION_NONCE_TTL_MS;
     this.perSubject = options.perSubject ?? NONCES_PER_SUBJECT;
     this.now = options.now ?? Date.now;
+    this.dropped = options.dropped ?? (() => 0);
   }
 
   get lifetimeMs(): number {
@@ -53,7 +56,7 @@ export class NonceBook {
     }
     const nonce = randomBytes(32).toString("base64url");
     const ttlMs = question === undefined ? this.ttlMs : this.questionTtlMs;
-    this.open.set(nonce, { subject, ...(question === undefined ? {} : { question }), expiresAt: this.now() + ttlMs });
+    this.open.set(nonce, { subject, ...(question === undefined ? {} : { question }), expiresAt: this.now() + ttlMs, dropped: this.dropped() });
     return nonce;
   }
 
@@ -64,7 +67,13 @@ export class NonceBook {
   spend(nonce: string, subject: string, question?: string): boolean {
     const entry = this.open.get(nonce);
     this.open.delete(nonce);
-    return entry !== undefined && entry.subject === subject && entry.question === question && entry.expiresAt > this.now();
+    return (
+      entry !== undefined &&
+      entry.subject === subject &&
+      entry.question === question &&
+      entry.expiresAt > this.now() &&
+      entry.dropped === this.dropped()
+    );
   }
 
   /**
@@ -95,6 +104,14 @@ export class NonceBook {
         }
       }
     }
+  }
+
+  /**
+   * Drops every number that is open, of every subject, those of the questions too: what somebody signed over one and that is
+   * still on its way does nothing any more. The answers of before are kept.
+   */
+  dropOpen(): void {
+    this.open.clear();
   }
 
   size(subject?: string): number {

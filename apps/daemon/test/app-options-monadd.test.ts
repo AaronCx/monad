@@ -54,8 +54,8 @@ const vendorLog = () => join(root, "vendor.jsonl");
 function vendorCalls(): Array<{ pid: number; method: string; text?: string; model?: string; effort?: string }> {
   return existsSync(vendorLog())
     ? readFileSync(vendorLog(), "utf8")
-        .trim()
         .split("\n")
+        .slice(0, -1) // What has no line break yet is still being written.
         .map((line) => JSON.parse(line))
     : [];
 }
@@ -125,7 +125,7 @@ async function options(phone: TestPhone, id: string, change?: { model?: string; 
   const target = `/app/v1/sessions/${id}/options`;
   const { status, json } = await (change ? phone.send("PUT", target, { body: change }) : phone.send("GET", target));
   expect(status).toBe(200);
-  const { models, ...chosen } = SessionOptionsSchema.parse(json);
+  const { models, permissions: _permissions, backend: _backend, ...chosen } = SessionOptionsSchema.parse(json);
   return { models: models.map((model) => model.id), ...chosen };
 }
 
@@ -196,6 +196,7 @@ test("a model that has no effort any more: the message waits, and naming the mod
     promptId: "third",
     waits: "choice",
     notSent: events.findLast((event: { kind: string }) => event.kind === "prompt").seq,
+    becomes: "waits",
   });
   // No effort is offered any more, so none can be chosen that would be refused again.
   expect(await effortsOf("opus")).toEqual([]);

@@ -21,6 +21,30 @@ export const SessionModeSchema = z.enum(["interactive", "review", "fix"]);
 export type SessionMode = z.infer<typeof SessionModeSchema>;
 
 /**
+ * Who says yes to what an agent wants to do (decision record 0018), beside the mode and never mixed with it. `ask`: a
+ * person, as the mode's policy has it. `skip`: monad itself, to everything, but only while it answers a message that was
+ * signed for that. `auto`: the agent decides by itself what is safe, which nothing can choose yet.
+ */
+export const PermissionsSchema = z.enum(["ask", "auto", "skip"]);
+export type Permissions = z.infer<typeof PermissionsSchema>;
+
+/** Why a session goes on asking although somebody wanted it to stop that (decision record 0018). */
+export const PermissionsRefusalSchema = z.enum([
+  "not_available",
+  "review",
+  "fix",
+  "pull_request",
+  "chat",
+  "mixed",
+  "own_copy",
+  "picked_folder",
+  "not_trusted",
+  "not_registered",
+  "allow_on_computer",
+]);
+export type PermissionsRefusal = z.infer<typeof PermissionsRefusalSchema>;
+
+/**
  * PR metadata pinned to a review session, resolved once via gh pr view when
  * the review starts. baseSha is the computed merge base, not the branch tip.
  */
@@ -80,6 +104,11 @@ export const SessionRecordSchema = z.object({
   agentSessionId: z.string().optional(),
   mode: SessionModeSchema,
   status: SessionStatusSchema,
+  /**
+   * Decision record 0018. Absent means ask, and so does anything the enum does not know: a row that cannot be read never
+   * makes a session freer.
+   */
+  permissions: PermissionsSchema.optional().catch(undefined),
   /**
    * Decision record 0009. Absent (an M2 row read back, or any value the enum
    * does not know) means untrusted, so a pre-trust session never gains the

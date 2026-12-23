@@ -8,7 +8,8 @@ a phone change the model or effort of a session. A phone may start a session in 
 named; the app has no picker for it yet. A chat on monad's own loop can go on at any model of the list, a local or a paid
 one, once a person agreed that this provider gets it; what an Ollama has is in that list by itself, and `monad model` sets up the
 rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
-of a file and foreign tool. The phone's general screens, the one for questions among them, are in this source tree, and
+of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
+nothing; the app has no screen for that yet. The phone's general screens, the one for questions among them, are in this source tree, and
 were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what
 landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
@@ -29,13 +30,156 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a real phone and a computer have not answered a question together yet |
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). A request that came too early never counts later, and what the phone's side settled is in record 0014 (PR #80). Both: see below. No real phone has been paired yet |
+| The phone on a bad line, and folded | `feat/phone-day` | in review: see below |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
-| Any model in a chat | `app/any-model`, `app/any-model-switch`, `app/find-models` | built on the computer's side and not merged: what the loop sends (steps 1 to 3 of the plan), providers with names (4), the agreement and the switch (5), Ollama through its own interface (8), found by itself (9), and `monad model` (7). See below. The app's side is not there |
+| Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. The app's side is not there |
+| Models that are found by themselves | `app/find-models` | built on the computer's side and not merged, the next one after PR #86, whose branch is in it: Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
+| Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
+| What the app could not close by itself | `app/phone-gaps` | built on the computer's side and not merged, PR #86 (`details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## What the app could not close by itself: the computer's side
+
+Built 2026-12-23 on `app/phone-gaps`, from `20602abb`. The app's side built its screens for the switch of models and for folders
+against the computer's code, and wrote down what it cannot close from there. Four of these are done here, all behind one
+capability, `details-v1`, each a new field or event beside what was there. An app that does not know them goes on as before,
+and so does a new app with an older monadd. Decision record 0014 has the requests. Two readers went over it, and what they
+found is fixed or stands in that record.
+
+A second list came from the app's design of sessions in which nothing asks. Its first point was closed on `app/modes`
+already (taking a message back starts nothing there), two stay as they are, and the other five are done here behind the same
+capability, which no app has seen yet. A reader went over that list too, and what was found is fixed.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 477 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,546 pass, 17 skip, 0 fail (226 files), with both lists in it |
+| 28 mutations, each taking one rule out (each look, each part that is compared, who tells of a new folder, the older list, each word for a message that was not sent, each field) | 26 caught at first. For one a test got one more case, and catches it. One showed a check that nothing needed, and it is gone |
+| 12 more in what was changed for the readers (the held queue, the repeated start, the readings that are shared) | all caught |
+| 29 more for the second list (whose session is named, each word of a held queue and each of its news, the two events, the mark of a denial's words, what archiving does and leaves alone) | 28 caught at first. For one a test got a better case, and catches it |
+| 8 more in what was changed for the reader of that list (the news as a switch changes the mode, a switch to a review, a column that cannot be added) | all caught |
+
+### What landed
+
+- **A start carries what was shown** (`shown`): the sentence and the mark of the model's provider, and whether the folder was
+  registered and a repository. What is not so any more refuses the start before anything is made, with `agreement_needed` or
+  `folder_changed`, and the message's id stays free. monadd looks before it makes the folder and once more in the step that
+  makes the session, and again when a start is repeated whose first message never went in.
+- **An event with `notSent` says what becomes of the message** (`becomes`): `waits`, `goes_on` or `dropped`, for every way that
+  leads there, written in the step that decides it. `waits` of a refused model means what it did.
+- **News of the folders** (`folders-changed` on the machine stream, with nothing in it) when a folder or an area is added, named
+  anew or taken off, also from `monad project` in a terminal. A list that is asked for after it is read anew, and never twice at
+  a time, however many folders are added in a row.
+- **Small fields.** `folder` in a summary is the place of the session's folder in an area, and `picked` says that a phone picked it
+  there. A session's options name their `backend`. `machine-examples.json` has the capabilities of now and two answers of
+  the options with `own`.
+- **A used start id names its session** (`sessionId` beside `prompt_id_reused`), for the phone that used it, so that one that lost
+  the answer finds it.
+- **A held queue says what it waits for** (`heldFor`), in the news and in each answer: a person's `message`, another `choice` of
+  the model, the session to ask again (`asking`), or the end of a `switch` of its mode. A change of that alone is news too.
+- **Two events name their message** (`promptId`) and what it waits for (`heldFor`): one that nobody signed for a session in which
+  nothing asks, and the first one of a session that was stopped before it was sent.
+- **The words of a denial** are marked while they wait (`withDenial`).
+- **Archiving a session in which nothing asks** has it ask again first, with its event.
+
+### What a user of monad will notice
+
+- A session in which nothing asks asks again when a phone archives it, also with the app as it is. For the rest the app has to
+  use it first.
+- The first start of this version adds a column to the database. Where another program writes into that for seconds at that very
+  moment, monadd ends, and `monadd.log` has `database is locked`. The next start adds it. An older version went on without such a
+  column, and whatever reads it failed until the next start.
+
+### Limits that remain
+
+- What a held queue waits for is known only to the monadd that kept the message back. After a restart, and at a second monadd on
+  the same database, every held queue says `message`, and there nothing else sends it. What that second one changes, the mode
+  or who says yes, can change the word at the first one, with no news of it.
+- The words of a denial that waited since before this version look like any other message.
+- `/ask-again` voids the open numbers of every phone also where the session asks already, and `permissionsUntil` is absent both
+  while an answer runs and where another monadd serves the session. Both are as they were.
+- Between the second look and the first message the agent starts, which can take a while. A folder that changes then is refused
+  as before (`folder_changed`), but the session is there, closed. An address that changes in `providers.json` then gets the
+  message, as the owner's word (record 0017).
+- After a lost answer an app has to send the very body again that it sent first, with its `shown`. With what the lists say by
+  then the same id is refused (`prompt_id_reused`), and a new id would run the message twice.
+- `folders-changed` tells what this monadd wrote. What a second monadd on the same database writes, what is made or deleted on the
+  disk, and what happened while the phone was away it learns when it loads the lists.
+- What the app's list has beside these is not built: how much a model can take, a field that says a provider is a company,
+  events for a message that was taken back or went along to another provider, and the folder of a closed session.
+
+## Sessions in which nothing asks: the computer's side
+
+Built 2026-12-23 on `app/modes`, from `129e8fb4` of `app/any-model-switch`, in two halves: the engine and the computer's
+commands, then the phone's requests. A person may choose, on a phone that the computer allows it, that one session asks nothing.
+For a session where nobody chose that, one thing is different: a stop while its agent still starts holds (below). Three readers went
+over it, a fourth over what had been changed for them, a fifth over this together with the switch of models, a sixth over
+what came of that, and what they found is fixed or stands in record 0018. That has the rules and
+every sentence.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 475 files |
+| `bun run typecheck -- --force` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,480 pass, 17 skip, 0 fail (225 files), with everything up to #84 in it |
+| the pinned Claude Code against a fake model, in a session in which nothing asks | its 3 commands that only look and 9 calls that act each asked monad, and got `policy:skip`. What it did by itself after the answer went to a person |
+| a real monadd | a program with the daemon token paired itself and got nothing by it; a monadd that was killed left a session that asks |
+| a real monadd, with monad's own loop on a fake model and the phone of the tests | a session that was started for it wrote its first file with nobody asked. A phone that was paired later could neither start, change nor write to one, but had it ask again in the middle of the answer: the next command waited for a person, and two requests that were signed before were refused |
+| the monadd of `129e8fb4`, asked with the new addresses | 400 for the start and the message, 404 for the two new routes, and no session was made |
+| 43 mutations, each taking one rule out (the answer that runs, Stop, what was signed, the phone, the folder, the hour, the monadd that is gone, the one-time numbers, the typed word, and so on) | all caught. At first 10 were not: for 6 a test was added, and 4 showed that two conditions said the same thing, and one of each two is gone |
+| 14 more in the phone's requests (the signature for the word, the used id, the numbers that are taken back, when a start chooses, what the lists say, the audit and its limit) | all caught |
+| 51 more for what the readers found (whose yes a run of the checks had, a stop at the start, what a denial with words lets go, a locked database, what waits and what sends it, and so on) | 43 caught at first. For 7 a test was added or made sharper, and catches them. One showed a condition that nothing needed, and it is gone |
+| the engine of `129e8fb4` on a database in which a session had chosen it | a window cannot open that session there. Its log can be read, a message starts, and the question goes to a person. Back on this one it asks, with the reason `restart` |
+
+### What landed
+
+- `sessions.permissions` with the phone and the monadd that go with it, the event `permissions_changed`, `policy:skip`, and
+  the mode that a waiting message was signed for (`prompt_queue.permissions`).
+- `packages/engine/src/permissions.ts`: which session can be one, with a reason and a sentence for each that cannot.
+  `SessionManager.setPermissions`, `askAgain`, `recheckPermissions`, `permissionsOf`.
+- The list of phones that may (`app_may_skip`), by their approval key, and `monad permissions` with `allow skip`, which asks
+  which of the paired phones, `forbid skip` and `ask <session>`; `monad ls` shows `skip`.
+- A `monad` window and an editor hear when who says yes in their session changes (`_monad.sh/permissions_changed`).
+- `GET /v1/app/permissions`, `DELETE /v1/app/permissions/skip`, `POST /v1/sessions/<id>/permissions`, and four kinds in the audit.
+- For the phone, capability `modes-v1`: `?permissions=skip` in the signed address of a start and of a message, `POST
+  /app/v1/sessions/:id/asking?permissions=skip`, also signed, and `/ask-again`, which is not. `permissions`, `permissionsBy` and
+  `permissionsUntil` in a session's summary, with the word in `mode` too. What this phone can choose, with the reason why not, in
+  the machine's answer and in a session's options. The code `permissions_refused` with its `reason`.
+- `packages/protocol/src/modes-examples.json`: fourteen requests with what is signed and the answer, for the tests of both sides.
+
+### What a user of monad will notice
+
+- The new command. No session stops asking until a person types `ALLOW` there and then signs for it with a client of their
+  own, because the app cannot do it yet. The app shows "Nothing asks" at such a session and cannot write to it.
+- Three sentences on the phone are other ones: of a message that has to be signed, of a message id that was used before, and of an
+  approval whose one-time number does not count any more.
+- A session that a phone starts and that somebody stops while its agent still starts, which can take a minute, keeps its first
+  message waiting, in every session. Before, that stop was lost and the message went out.
+
+### Limits that remain
+
+- The app has none of it: no start and no switch that is signed for it, no "Ask again", no signed message there. Until it has,
+  such a session can be made to ask again from the computer. No iPhone has done any of this; the tests' phone has.
+- Every paired phone can take back all open one-time numbers with `/ask-again`, as often as it wants. The others sign once more.
+- What a phone can do without a signature elsewhere it can do in such a session too, also one that may not choose it: stop an
+  answer, close, take a waiting message back, choose another model.
+- A program that runs as the user can write into monad's database, or type the word in a terminal of its own. And one that paired
+  itself before `allow skip` stands in the list there under any name it likes: the person has to know their phones (record 0018,
+  "Which phones").
+- `monad attach` of an older monad on the same database cannot open a session whose log has a `permissions_changed` event. A phone
+  still can there, and is asked.
+- While another process locks the database, "ask again" is answered with an error after some seconds. Nothing says yes in that
+  session from then on all the same.
+- Claude Code on Windows was not measured, as in all tests with the real program.
 
 ## Any model in a chat: what the loop sends
 
@@ -125,7 +269,7 @@ goes there and back. Decision record 0017 has the rules, 0014 the requests ("Ano
 |---|---|
 | `bun run lint` | ok, 465 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,361 pass, 17 skip, 0 fail (219 files), with everything up to #81 in it |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,362 pass, 17 skip, 0 fail (219 files), with everything up to #82 in it |
 | 46 mutations of the mark, the check, both routes, the message on its way and the errors, each taking one rule out | 40 caught at first; for four a test was added, and catches them. The other two change nothing that can be seen: each has a second check behind it |
 | 59 mutations of what the two readers led to (below) | 51 caught at first. For five a test was added, and catches them. Two were caught by tests beside the ones that had been run first. One took out a check that a second one makes too, and it is gone |
 | 26 mutations of what the third reader led to (below) | 24 caught at first. For two a test was added, and catches them |
@@ -139,6 +283,9 @@ loop's own estimate, and smaller things.
 A third reader looked at the result on the same day and found what that had brought in, settled from `d0e235b` on: when
 `providers.json` was lost, a chat on a server of the owner's under a company's name went to the company; a proxy got a chat that
 was said to stay on the computer; the pause after a 503 used an entry that was gone; and two smaller things.
+
+A fourth reader tried once more to get a chat to a provider that nobody had agreed to, and could not. What it led to: an agreement
+for the provider that the chat is on already is kept, and two sentences of the records say more exactly when a message goes out.
 
 ### What landed
 
@@ -182,6 +329,7 @@ was said to stay on the computer; the pause after a 503 used an entry that was g
   company's own address while the environment has its key. A turn that it is answering goes on until it ends or is stopped.
 - A chat from before the list of agreements has no mark until its next message, which goes where the file leads then.
 - A phone's start is signed with the backend's id alone: when the file changes between the list and the start, the file decides.
+  Since `details-v1` ("What the app could not close by itself", above) a start can carry the sentence and the mark too.
 - A chat at the computer that waits for an agreement needs a phone, the old address in the file, or a new session.
 - A server that is named by the computer's own name, or by its address in a network, counts as one on another computer.
 - When the file `token` in monad's state directory is deleted, each chat asks once more for each provider, but for the one that
@@ -1053,9 +1201,43 @@ After the few more points, in the same way: lint and typecheck pass, all 118 tes
 command line, with three of the daemon's that run checks, pass on bun 1.3.10, and the 6 that these points changed on
 1.3.14. Neither the live acceptance nor anything on Windows was run.
 
+## The phone on a bad line, and folded (2026-12-23)
+
+On `feat/phone-day`; in review. What was wrong in the app before the proof on both sides, and what folding a simulated
+iPhone Duo with a question open brought up.
+
+| Command | Result |
+|---|---|
+| `make test` | 906 pass, 0 fail: 509 of the engine (`MonadKit`), 397 of what the screens know and do (`MonadModels`) |
+| `xcodebuild build-for-testing`, `make release` | compiles, no warnings; ok |
+| the UI tests and the pictures, workflow "Look" on GitHub | the result is in the pull request |
+
+- Messages of one conversation go out in the order in which they were sent. Before, "no, do not" could run before what it
+  was meant to stop, when the line was bad. The words that go with a no are the exception: they never wait behind a message.
+- Stop also keeps back what still waits on the phone. Sent later, it would start again what was stopped. So does a stop at
+  the computer or by another phone, once the phone knows that the messages there are on hold.
+- A text moves from the field to the messages that wait in one write, so an app that ends at that moment neither loses it
+  nor shows it twice.
+- Start in a new session no longer stays grey when the computer learned something new about the chosen model meanwhile.
+- A question that was stopped is not called answered, and a message that was not sent keeps no reason that is over.
+- A stream that breaks right after its beginning waits longer each time. Until the next try the computer is "Connecting",
+  and an open question stays on the screen.
+- When the phone is folded shut, iOS takes an alert away as if somebody had tapped "Cancel". The note to a no, the pasted
+  link of a pairing and the new name of a session come back now, with what was typed.
+- On an unfolded phone that is held upright the list of sessions lies over the conversation. It goes away when a session is
+  chosen, and stays away while somebody types.
+
+Limits that remain:
+
+- A message behind one whose answer was lost waits for up to 50 seconds. It says so, and can be taken back.
+- A message that waited for longer than five minutes does not go out by itself.
+- A request that is out when Stop is tapped cannot be called back. When it reaches the computer after the stop, it lets the
+  messages there go on. The same is so when somebody else stopped the turn and this phone has not heard of it yet.
+- Folding was tried on a simulator with a helper that is not in the repository. No test in CI folds the phone.
+
 ## Proof on both sides: the phone's side
 
-Built 2026-12-22 on `feat/phone-proof`, on top of the computer's side; in review. The app signs every request, seals what
+Built 2026-12-22 on `feat/phone-proof`, on top of the computer's side; merged as PR #78. The app signs every request, seals what
 it says, and takes only answers that the computer proves to be its own. It pairs by the new way, and the old one is gone.
 Decision record 0014, section "Proof on both sides", is the contract; `ios/README.md` says what a person sees and what
 the phone keeps.
@@ -1133,10 +1315,6 @@ Measured on the development Mac, beside other work.
 - When the only paired phone is revoked, monadd closes its door. That phone hears that it was removed only when it asks
   something at that moment, as it can with the app open. Otherwise it reads that the computer cannot be reached, or that
   monadd does not answer there, and hears of the removal when the door opens for the next pairing.
-- In the app before this change, and still there: two messages that are sent within a moment can arrive in the other order
-  when the line is bad; Start in a new session can stay grey, without a reason, when the computer learned something new
-  about the chosen model meanwhile; and an app that ends within a third of a second after Send can show the text again.
-  A fix for these is on its way, on its own.
 - Nothing in CI runs the app's code against a real monadd. Each side is tested with the shared examples and with a stand-in
   for the other.
 

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { BackendIdSchema } from "./backend.ts";
-import { SessionIdSchema, TimestampSchema } from "./session.ts";
+import { PermissionsSchema, SessionIdSchema, TimestampSchema } from "./session.ts";
 
 /**
  * Every kind of event the daemon appends to a session's log.
@@ -23,9 +23,10 @@ import { SessionIdSchema, TimestampSchema } from "./session.ts";
  * - worktree_ready: review playbook step 1 (WorktreeReadyPayload)
  * - checks: review playbook step 2, the full CheckRunResults
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
- * - turn_ended: { stopReason, notSent? }
- * - error: { message, ...context }
+ * - turn_ended: { stopReason, notSent?, becomes? }
+ * - error: { message, notSent?, becomes?, ...context }
  * - options_changed: what runs from the next prompt on, and who chose it (OptionsChangedPayload)
+ * - permissions_changed: who says yes from here on, who chose it, and why (PermissionsChangedPayload)
  * - mixed_cancelled: null, invalidates pending mixed previews across daemons
  * - closed: null
  */
@@ -40,6 +41,7 @@ export const EventKindSchema = z.enum([
   "review_report",
   "turn_ended",
   "options_changed",
+  "permissions_changed",
   "mixed_cancelled",
   "error",
   "closed",
@@ -66,7 +68,9 @@ export type EventRecord = z.infer<typeof EventRecordSchema>;
  * policy:fix; anything a human at the computer answered (including forwarded
  * fix-mode executes) is stamped human, and so is a cancel there.
  * policy:sandbox is the allow-everything policy
- * of `monad exec` in a disposable container, never of a daemon session. A
+ * of `monad exec` in a disposable container, never of a daemon session.
+ * policy:skip is monad's own yes in a session where a person chose that nothing
+ * asks (decision record 0018). A
  * policy never picks allow_always or reject_always; only a human can, at the
  * computer. "agent" is a question that nobody answered: the agent took it back,
  * or its process ended, also as monadd stopped, or the command line that was asked
@@ -78,12 +82,13 @@ export const PermissionResolvedBySchema = z.enum([
   "policy:review",
   "policy:fix",
   "policy:sandbox",
+  "policy:skip",
   "agent",
 ]);
 export type PermissionResolvedBy = z.infer<typeof PermissionResolvedBySchema>;
 
 /** What `by` says for anyone but a device, and "this" and "computer" of AnswerReceipt. */
-const RESERVED_BY = new Set(["human", "computer", "this", "agent"]);
+const RESERVED_BY = new Set(["human", "computer", "this", "agent", "monad"]);
 
 /**
  * How a paired device is named where a question says who answered it: by its name, which the phone chose. A name
@@ -120,10 +125,30 @@ export type PermissionResolutionMeta = z.infer<typeof PermissionResolutionMetaSc
  */
 const notSent = z.number().int().positive().optional();
 
+/**
+ * Beside every notSent since details-v1: what becomes of that message, as it was decided in the step that wrote the event.
+ * `waits`: it is in the queue again, for a person or for what the event says. `goes_on`: monad sends it now, without anybody.
+ * `dropped`: it is out for good, and nothing sends it.
+ */
+export const UnsentSchema = z.enum(["waits", "goes_on", "dropped"]);
+export type Unsent = z.infer<typeof UnsentSchema>;
+const becomes = UnsentSchema.optional();
+
+/**
+ * details-v1: what a held queue waits for, in the words of OptionRefusedPayload.waits and two more. `message`: a person's
+ * message, after a stop, a failure or a restart, and for whatever is not one of the others. `choice`: another choice of the
+ * model or effort alone. `asking`: that the session asks again, since nothing asks there and the first message was not signed
+ * for that. `switch`: the end of the switch of its mode that runs, if that fails. Where it is not `message`, the queue goes on
+ * by itself then; a message lets it try at any time, signed where messages are signed.
+ */
+export const HeldForSchema = z.enum(["message", "choice", "asking", "switch"]);
+export type HeldFor = z.infer<typeof HeldForSchema>;
+
 /** Payload of a turn_ended event. */
 export const TurnEndedPayloadSchema = z.object({
   stopReason: z.string(),
   notSent,
+  becomes,
 });
 export type TurnEndedPayload = z.infer<typeof TurnEndedPayloadSchema>;
 
@@ -147,10 +172,39 @@ export const OptionsChangedPayloadSchema = z.object({
 });
 export type OptionsChangedPayload = z.infer<typeof OptionsChangedPayloadSchema>;
 
-/** Payload of an error event. */
+/**
+ * Why a session changed who says yes (decision record 0018). `person`: somebody chose it, on a phone or at the computer.
+ * The others only ever go back to ask: `hour`, an hour without a message; `restart`, its monadd is gone; `computer`, the
+ * computer does not allow it any more; `mode`, a switch to review or fix; `closed`, its session was closed.
+ */
+export const PermissionsReasonSchema = z.enum(["person", "hour", "restart", "computer", "mode", "closed"]);
+export type PermissionsReason = z.infer<typeof PermissionsReasonSchema>;
+
+/** Payload of a permissions_changed event. */
+export const PermissionsChangedPayloadSchema = z.object({
+  from: PermissionsSchema,
+  to: PermissionsSchema,
+  /** "human" at the computer, the device (deviceLabel), or "monad" where it ended by itself. */
+  by: z.string(),
+  deviceId: z.string().optional(),
+  reason: PermissionsReasonSchema,
+  /** For a person who reads the log: what is so from here on. */
+  message: z.string(),
+});
+export type PermissionsChangedPayload = z.infer<typeof PermissionsChangedPayloadSchema>;
+
+/**
+ * Payload of an error event. `heldFor` with `promptId` (details-v1) are in the two that say of a message that it waits, though
+ * no turn ended over it: `asking`, it is at the front where nothing asks and was not signed for that; `message`, somebody
+ * stopped the session before its first message was sent. The word is the queue's as the event was written.
+ */
 export const ErrorPayloadSchema = z.looseObject({
   message: z.string(),
   notSent,
+  becomes,
+  heldFor: HeldForSchema.optional(),
+  /** The id of a phone's message that the event is about, where it says so (also OptionRefusedPayloadSchema). */
+  promptId: z.string().optional(),
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 
@@ -166,7 +220,7 @@ export const OptionRefusedPayloadSchema = ErrorPayloadSchema.extend({
   /**
    * What sends it, as it was at that moment: another choice alone, or a message too, signed where messages are signed. One
    * that waits there without a signature is taken back and sent again. Absent when another choice was made already, and
-   * when nothing waits. An app reads the summary's signsMessages, and whether the queue is held, beside it.
+   * when nothing waits: `becomes` says which. An app reads the summary's signsMessages, and whether the queue is held, beside it.
    */
   waits: z.enum(["choice", "message"]).optional(),
 });

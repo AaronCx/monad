@@ -1,4 +1,6 @@
 import {
+  type DeviceStore,
+  isPicked,
   oneLine,
   type Projects,
   readEventPage,
@@ -59,6 +61,7 @@ export class AppSessions {
     readonly manager: SessionManager,
     readonly store: SessionStore,
     readonly projects: Projects,
+    private readonly devices: DeviceStore,
   ) {}
 
   /** Whether a message to a session must be signed (SessionManager.signsMessages), for the dispatcher. */
@@ -74,6 +77,7 @@ export class AppSessions {
     // a list looks at the folders once for all its summaries.
     const record = this.store.get(listing.id);
     const { writable, project } = record ? this.projects.writable(record, look) : { writable: false, project: undefined };
+    const folder = project && this.projects.place(project.path, look);
     const openQuestions = this.manager.openQuestions(listing.id);
     const { summary } = listing;
     let state: SessionState;
@@ -86,14 +90,21 @@ export class AppSessions {
     } else {
       state = summary.outcome === "failed" ? "error" : "idle";
     }
+    const { permissions } = listing;
     return {
       id: listing.id,
       title: listing.title ?? null,
       project: project ? { id: project.id, name: project.name } : null,
+      ...(folder === undefined ? {} : { folder }),
+      ...(isPicked(this.store.writing.origin(listing.id)?.kind) ? { picked: true } : {}),
       backend: listing.backend,
       model: record?.model ?? (backend?.kind === "native" ? backend.model : null),
       effort: record?.effort ?? null,
-      mode: listing.mode,
+      // Where not a person says yes, `mode` has that word too: an app of before knows no `permissions`, and takes
+      // "interactive" for a session that asks.
+      mode: permissions === "ask" ? listing.mode : permissions,
+      permissions,
+      ...(permissions === "ask" ? {} : this.chosen(listing.id)),
       state,
       openQuestions,
       lastLine: summary.lastLine ?? null,
@@ -105,6 +116,16 @@ export class AppSessions {
       writable,
       signsMessages: record !== undefined && this.manager.signsMessages(record),
       lastSeq: summary.seq,
+    };
+  }
+
+  /** Who chose that a session does not ask, and when that ends by itself. */
+  private chosen(id: SessionId): Pick<SessionSummary, "permissionsBy" | "permissionsUntil"> {
+    const { deviceId, until } = this.manager.permissionsOf(id);
+    const device = deviceId === undefined ? undefined : this.devices.get(deviceId);
+    return {
+      ...(device === undefined ? {} : { permissionsBy: { deviceId: device.id, name: device.name } }),
+      ...(until === undefined ? {} : { permissionsUntil: until }),
     };
   }
 
@@ -188,14 +209,21 @@ export class AppSessions {
    * PATCH /app/v1/sessions/:id: the title (null for the derived one), pinned, archived; none of them is activity.
    * Undefined for a session that does not exist, "invalid" for a title that shows nothing as one line. A refused
    * request changes nothing.
+   *
+   * No session in which nothing asks goes out of sight (decision record 0018): one that is archived asks again first
+   * (`askAgain`, as the phone's own request for it), and where that fails nothing is changed. Only such a one, because it
+   * takes back the open numbers of every phone.
    */
-  update(id: SessionId, change: AppUpdateSessionRequest): SessionSummary | "invalid" | undefined {
+  update(id: SessionId, change: AppUpdateSessionRequest, askAgain: () => void): SessionSummary | "invalid" | undefined {
     if (this.store.listing(id) === undefined) {
       return undefined;
     }
     const title = typeof change.title === "string" ? oneLine(wellFormedText(change.title)) : change.title;
     if (title === "") {
       return "invalid";
+    }
+    if (change.archived === true && this.manager.permissionsOf(id).permissions !== "ask") {
+      askAgain();
     }
     if (title !== undefined) {
       this.manager.setTitle(id, title);

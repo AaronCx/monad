@@ -11,6 +11,8 @@ import {
   type DaemonInfo,
   FOLDER_LEVEL_MAX,
   FolderLevelSchema,
+  FoldersChangedSchema,
+  MACHINE_STREAM_FOLDERS_CHANGED,
   type OpenPairingResponse,
   type ProjectList,
   ProjectListSchema,
@@ -184,6 +186,86 @@ test("until the computer names an area, a phone sees no folder and picks none", 
   expect(manager.list()).toEqual([]);
 });
 
+/** All that a refused start may not leave behind. */
+function made({ root, manager, door }: Awaited<ReturnType<typeof setup>>) {
+  const worktrees = join(root, "monad-home", "worktrees");
+  const kept = existsSync(worktrees) ? readdirSync(worktrees).flatMap((repo) => readdirSync(join(worktrees, repo)).map((copy) => join(repo, copy))) : [];
+  return { sessions: manager.list().length, kept, audited: door.devices.auditLog().filter(({ kind }) => kind === "session_started").length };
+}
+
+test("a start that carries what its folder was begins only while that is so: a registered one", async () => {
+  const s = await setup();
+  const { id: projectId } = s.projects.add(s.app);
+  const shown = { folder: { registered: true, repository: true } };
+  const before = made(s);
+  for (const folder of [{ registered: false }, { repository: false }, { registered: false, repository: true }]) {
+    expect({ folder, refused: refusal(await s.start({ projectId, shown: { folder } }, "one")) }).toEqual({ folder, refused: [409, "folder_changed"] });
+  }
+  expect([made(s), s.store.writing.start(s.phone.deviceId as string, "one")]).toEqual([before, undefined]);
+  for (const [id, folder] of [["one", shown.folder], ["two", { registered: true }], ["three", {}]] as const) {
+    expect((await s.start({ projectId, shown: { folder } }, id)).status).toBe(200);
+  }
+  // It is taken off the list while git makes the copy, after the first look: monadd asks then whether the phone is still paired.
+  const running = made(s);
+  const isActive = s.door.devices.isActive.bind(s.door.devices);
+  const paired = spyOn(s.door.devices, "isActive").mockImplementation((id) => {
+    if (made(s).kept.length === 1) {
+      expect(s.projects.remove(projectId)?.id).toBe(projectId);
+    }
+    return isActive(id);
+  });
+  const copy = { projectId, ownCopy: true, mode: "fix", shown };
+  const late = await s.start(copy, "late");
+  paired.mockRestore();
+  expect([refusal(late), made(s), s.store.writing.start(s.phone.deviceId as string, "late")]).toEqual([[409, "folder_changed"], running, undefined]);
+  expect(execFileSync("git", ["branch", "--list", "monad/*"], { cwd: s.app, encoding: "utf8" })).toBe("");
+  // What is not there at all says so, as before.
+  expect(refusal(await s.start(copy, "late"))).toEqual([404, "project_unavailable"]);
+});
+
+test("a connected phone hears that a folder was registered or taken off the list, and not which", async () => {
+  const s = await setup();
+  const stream = await s.phone.openStream();
+  const news = () => stream.events.filter(({ name }) => name === MACHINE_STREAM_FOLDERS_CHANGED).map(({ data }) => FoldersChangedSchema.parse(JSON.parse(data)));
+  const { id } = s.projects.add(s.app, "The app");
+  await waitFor(() => news().length === 1, "the news of the folder");
+  expect((await s.list()).projects.map(({ name }) => name)).toEqual(["The app"]);
+  s.projects.remove(id);
+  await waitFor(() => news().length === 2, "the news that it is gone");
+  expect((await s.list()).projects).toEqual([]);
+  // What changes nothing is no news.
+  expect(() => s.projects.add(join(s.root, "nowhere"))).toThrow("cannot be registered");
+  expect(s.projects.remove(id)).toBeUndefined();
+  s.projects.add(s.app);
+  await waitFor(() => news().length > 2, "the news of the folder that is back");
+  expect(news()).toEqual([{}, {}, {}]);
+  expect(stream.text()).not.toContain("The app");
+  expect(stream.text()).not.toContain(s.root);
+  stream.close();
+});
+
+test("a list that is asked for after a folder was added has it, also while an older list is still being read", async () => {
+  const s = await setup();
+  s.projects.add(s.app);
+  const before = s.door.writing.projectList(); // git reads that folder now.
+  s.projects.add(join(s.work, "github", "monad"));
+  const after = s.door.writing.projectList();
+  expect([(await before).projects.length, (await after).projects.length]).toEqual([1, 2]);
+});
+
+test("folders that are added one after the other while a list is read have it read once more, not once for each", async () => {
+  const s = await setup();
+  const looked = spyOn(s.projects, "look");
+  const lists = [s.door.writing.projectList()];
+  for (const name of ["one", "two", "three", "four", "five"]) {
+    s.projects.add(repository(join(s.root, name)));
+    lists.push(s.door.writing.projectList()); // As a phone does that hears of it.
+  }
+  expect((await Promise.all(lists)).map(({ projects }) => projects.length)).toEqual([0, 5, 5, 5, 5, 5]);
+  expect(looked).toHaveBeenCalledTimes(2);
+  looked.mockRestore();
+});
+
 describe.skipIf(process.platform === "win32")("the folders of an area", () => {
   test("one level by name, and a start in a folder that nobody registered: untrusted, and no answer says a path", async () => {
     const s = await setup();
@@ -222,6 +304,44 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
       expect(said).not.toContain(s.root);
       expect(said).not.toContain("work");
     }
+  });
+
+  test("a summary says where its folder is in an area, and that a phone picked it there", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const [app, monad] = [{ areaId, path: ["github", "app"] }, { areaId, path: ["github", "monad"] }];
+    const { id: projectId } = s.projects.add(join(s.work, "github", "monad"));
+    const outside = s.projects.add(repository(join(s.root, "outside")));
+    const itself = s.projects.add(repository(s.work));
+    const says = async (id: string) => {
+      const { status, text, json } = await s.phone.send("GET", `/app/v1/sessions/${id}`);
+      expect([status, text.includes(s.root)]).toEqual([200, false]);
+      const { project, folder, picked } = SessionSummarySchema.parse(json);
+      return { name: project?.name, ...(folder === undefined ? {} : { folder }), ...(picked === undefined ? {} : { picked }) };
+    };
+    const ids = async (more: object) => (await s.started(more)).id;
+    const picked = await ids({ folder: app });
+    expect(await says(picked)).toEqual({ name: "app", folder: app, picked: true });
+    // A registered folder in an area: by its id, by its place, its own copy, and a session from the computer.
+    for (const id of [await ids({ projectId }), await ids({ folder: monad }), await ids({ projectId, ownCopy: true }), (await s.manager.create({ cwd: join(s.work, "github", "monad") })).id]) {
+      expect(await says(id)).toEqual({ name: "monad", folder: monad });
+    }
+    // One outside every area, one that is the area itself, and a plain chat.
+    expect(await says(await ids({ projectId: outside.id }))).toEqual({ name: "outside" });
+    expect(await says(await ids({ projectId: itself.id }))).toEqual({ name: "work" });
+    const chat = await ids({});
+    expect(await says(chat)).toEqual({ name: undefined });
+
+    // Registered since, the session keeps the careful form that it began in.
+    s.projects.add(s.app, "The app");
+    expect(await says(picked)).toEqual({ name: "The app", folder: app, picked: true });
+    const listed = (await s.phone.send("GET", "/app/v1/sessions")).json.sessions as SessionSummary[];
+    expect(listed.filter((summary) => summary.picked).map(({ id, folder }) => [id, folder])).toEqual([[picked, app]]);
+    // Without the area, and once it is closed, nobody says where it is. That it was picked stays so.
+    s.projects.remove(areaId);
+    expect(await says(picked)).toEqual({ name: "The app", picked: true });
+    await s.manager.close(picked);
+    expect(await says(picked)).toEqual({ name: undefined, picked: true });
   });
 
   test("a request for a level, a start or another model that is refused before its body leaves the connection to the next one", async () => {
@@ -320,6 +440,47 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
       ["refused-by-vendor", "closed"],
       ["refused-by-vendor", "closed"],
     ]);
+  });
+
+  test("a start that carries what its folder was begins only while that is so: a picked one", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const [app, notes] = [{ areaId, path: ["github", "app"] }, { areaId, path: ["notes"] }];
+    const [asRepository, asFolder] = [true, false].map((repository) => ({ folder: { registered: false, repository } }));
+    const before = made(s);
+    const refused = async (more: object) => refusal(await s.start(more, "one"));
+    // A plain folder whose messages would now go unsigned, and a repository that is one no more.
+    expect(await refused({ folder: app, shown: asFolder })).toEqual([409, "folder_changed"]);
+    expect(await refused({ folder: notes, shown: asRepository })).toEqual([409, "folder_changed"]);
+    // One that was registered is less now, and one that is registered since is trusted.
+    expect(await refused({ folder: app, shown: { folder: { registered: true } } })).toEqual([409, "folder_changed"]);
+    expect(await refused({ folder: app, ownCopy: true, shown: { folder: { registered: true } } })).toEqual([409, "folder_changed"]);
+    const { id: projectId } = s.projects.add(s.app);
+    expect(await refused({ folder: app, shown: asRepository })).toEqual([409, "folder_changed"]);
+    expect([made(s), s.store.writing.start(s.phone.deviceId as string, "one")]).toEqual([before, undefined]);
+    // As it was shown it starts, with the id that was refused.
+    expect((await s.start({ folder: app, shown: { folder: { registered: true, repository: true } } }, "one")).json).toMatchObject({ project: { id: projectId } });
+    s.projects.remove(projectId);
+    expect((await s.started({ folder: app, shown: asRepository })).signsMessages).toBe(false);
+    expect((await s.started({ folder: notes, shown: asFolder })).signsMessages).toBe(true);
+    // A folder that is gone was neither: there is nothing to start in.
+    rmSync(join(s.work, "notes"), { recursive: true });
+    expect(refusal(await s.start({ folder: notes, shown: asFolder }))).toEqual([404, "project_unavailable"]);
+  });
+
+  test("a picked folder that goes while its session is made is another one than was shown", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const before = made(s);
+    const pick = s.projects.pick.bind(s.projects);
+    const looked = spyOn(s.projects, "pick").mockImplementationOnce((ref) => {
+      const place = pick(ref);
+      rmSync(join(s.work, "notes"), { recursive: true });
+      return place;
+    });
+    const late = await s.start({ folder: { areaId, path: ["notes"] }, shown: { folder: { registered: false, repository: false } } }, "late");
+    looked.mockRestore();
+    expect([refusal(late), made(s), s.store.writing.start(s.phone.deviceId as string, "late")]).toEqual([[409, "folder_changed"], before, undefined]);
   });
 
   test("what is not shown can neither be looked into nor started in, by whatever name", async () => {
@@ -593,6 +754,26 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     expect([(await again()).json.id, promptsOf(s.store, sessionId)]).toEqual([sessionId, 1]);
   });
 
+  test("a repeated start whose first message never went in needs its folder to be what was shown", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const more = { folder: { areaId, path: ["github", "app"] }, shown: { folder: { registered: false, repository: true } } };
+    // monadd is stopped once it had written down the session, and before the message.
+    const submit = spyOn(s.manager, "submit").mockImplementationOnce(() => {
+      throw new Error("stopped");
+    });
+    expect((await s.start(more, "cut")).status).toBe(500);
+    submit.mockRestore();
+    const sessionId = s.store.writing.start(s.phone.deviceId as string, "cut")?.sessionId as string;
+    const { id: projectId } = s.projects.add(s.app);
+    expect([(await s.summary(sessionId)).writable, refusal(await s.start(more, "cut")), promptsOf(s.store, sessionId)]).toEqual([true, [409, "folder_changed"], 0]);
+    s.projects.remove(projectId);
+    expect([(await s.start(more, "cut")).json.id, promptsOf(s.store, sessionId)]).toEqual([sessionId, 1]);
+    // Once it went in, the repeat gives the session, whatever the folder is by now.
+    s.projects.add(s.app);
+    expect((await s.start(more, "cut")).json.id).toBe(sessionId);
+  });
+
   test("a level that is asked for many times at once is read once, and anew the next time", async () => {
     const looks: string[] = [];
     const s = await setup({
@@ -633,6 +814,17 @@ describe.skipIf(process.platform === "win32")("the folders of an area", () => {
     const before = s.door.writing.folders(github);
     const gone = { ok: false, code: "project_unavailable" };
     expect([await before, await after]).toMatchObject([gone, gone]);
+  });
+
+  test("a level that is asked for after a folder in it was registered says so, also while it is still being read", async () => {
+    const s = await setup();
+    const { id: areaId } = await s.projects.addArea(s.work);
+    const github = { areaId, path: ["github"] };
+    const before = s.door.writing.folders(github);
+    const { id } = s.projects.add(s.app);
+    const after = s.door.writing.folders(github);
+    const idOf = (answer: Awaited<typeof after>) => (answer.ok ? answer.value.folders.find(({ name }) => name === "app")?.projectId : answer.code);
+    expect([idOf(await before), idOf(await after)]).toEqual([null, id]);
   });
 
   test("a level with more folders than a phone gets says so", async () => {
@@ -700,7 +892,7 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
       for (const pid of gitsBelow(root)) {
         process.kill(pid, "SIGKILL");
       }
-      const pids = existsSync(vendorLog) ? readFileSync(vendorLog, "utf8").trim().split("\n").map((line) => JSON.parse(line).pid as number) : [];
+      const pids = existsSync(vendorLog) ? readFileSync(vendorLog, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line).pid as number) : [];
       for (const pid of new Set(pids)) {
         try {
           process.kill(pid, "SIGKILL");
@@ -740,6 +932,9 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     const s = await monadd();
     const { areaId } = s.places.picked.folder;
     const area = { id: areaId, name: "work", path: s.work, addedAt: expect.any(String), usable: true };
+    const stream = await s.phone.openStream();
+    cleanups.push(() => stream.close());
+    const news = () => stream.events.filter(({ name }) => name === MACHINE_STREAM_FOLDERS_CHANGED).map(({ data }) => data);
     expect(await s.master("POST", "/v1/projects", { path: s.work, area: true })).toEqual({ status: 201, json: { project: area } });
     const { json } = await s.master("GET", "/v1/projects");
     expect([json.projects.map(({ path }: { path: string }) => path), json.areas]).toEqual([[s.registered], [area]]);
@@ -758,6 +953,9 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     const removed = await s.master("DELETE", `/v1/projects/${areaId}`);
     expect(removed).toEqual({ status: 200, json: { removed: true, project: { ...area, usable: false } } });
     expect((await s.master("DELETE", `/v1/projects/${areaId}`)).json.code).toBe("unknown_project");
+    // The command line has monadd write its lists, so a phone hears of it. Naming the area again was one, taking it off another.
+    await waitFor(() => news().length === 2, "the news of the area");
+    expect(news()).toEqual(["{}", "{}"]);
     expect([(await s.summary(id)).writable, (await s.list()).areas]).toEqual([false, []]);
   });
 

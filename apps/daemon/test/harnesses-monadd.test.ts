@@ -44,8 +44,8 @@ const vendorLog = () => join(root, "vendor.jsonl");
 function asked(): Array<{ pid: number; method: string; cwd?: string }> {
   return existsSync(vendorLog())
     ? readFileSync(vendorLog(), "utf8")
-        .trim()
         .split("\n")
+        .slice(0, -1) // What has no line break yet is still being written.
         .map((line) => JSON.parse(line))
     : [];
 }
@@ -103,6 +103,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
   };
   await waitFor(async () => (await machine()).backends?.every(({ state }) => state !== "unknown") ?? false, "both looks");
   expect((await machine()).capabilities).toContain("harness-v1");
+  // Who can say yes there, which only this phone is told (decision record 0018): that is app-permissions.test.ts's.
+  const permissions = expect.any(Array);
   expect((await machine()).backends).toEqual([
     {
       id: "claude-acp",
@@ -110,6 +112,7 @@ test("a phone learns what is wrong, and only the computer learns where", async (
       state: "not_signed_in",
       harness: { id: "claude-code", name: "Claude Code" },
       hint: "Claude Code is not signed in. On the computer run: monad harness",
+      permissions,
     },
     {
       id: "native:openai-compatible/qwen",
@@ -127,6 +130,7 @@ test("a phone learns what is wrong, and only the computer learns where", async (
         mark: expect.stringMatching(/^[0-9a-f]{16}$/),
       },
       models: [{ id: "qwen", name: "qwen" }],
+      permissions,
     },
   ]);
   // It was asked in monad's own folder, and for no session.
@@ -135,7 +139,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
   const looks = asked().length;
 
   const here = ListHarnessesResponseSchema.parse(await control(running, "/v1/harness"));
-  expect(here.backends.map(({ detail: _, ...entry }) => entry)).toEqual((await machine()).backends as typeof here.backends);
+  const told = (await machine()).backends?.map(({ permissions: _, ...entry }) => entry);
+  expect(here.backends.map(({ detail: _, ...entry }) => entry)).toEqual(told as typeof here.backends);
   expect(here.backends[1]?.detail).toBe(`nothing listens at ${baseURL}, the base URL in providers.json`);
   expect(asked().length).toBeGreaterThan(looks);
   const { status } = await phone.send("GET", "/v1/harness");
@@ -157,7 +162,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
     expect(said).not.toContain("account.example");
   }
   expect(log).not.toContain(baseURL);
-  for (const secret of [baseURL, "127.0.0.1", root, JSON.stringify(root).slice(1, -1), "detail"]) {
+  // The last one is the field that only the computer gets, not the word: a capability is named details-v1.
+  for (const secret of [baseURL, "127.0.0.1", root, JSON.stringify(root).slice(1, -1), '"detail":']) {
     expect(text).not.toContain(secret);
   }
 });

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
+  APP_CAPABILITIES,
   BackendStateSchema,
   AgreeToProviderSchema,
   ChangeOptionsSchema,
@@ -27,15 +28,39 @@ test("only the opt-in queue shape carries a signature record for each waiting me
   const item = { id: "m1", queuedAt: "t" };
   const prompt = { ...item, text: "waiting", deviceId: null };
   const plain = { ...base, prompts: [prompt] };
-  const detail = { ...base, prompts: [{ ...prompt, signatureRecorded: false }] };
+  const detail = { ...base, prompts: [{ ...prompt, signatureRecorded: false, permissions: "ask" as const }] };
   expect(QueueSchema.parse(plain)).toEqual(plain);
   expect(QueueSchema.safeParse(detail).success).toBe(false);
   expect(QueueWithSignaturesSchema.parse(detail)).toEqual(detail);
   expect(QueueWithSignaturesSchema.safeParse(plain).success).toBe(false);
-  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: "false" }] }).success).toBe(false);
+  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: "false", permissions: "ask" }] }).success).toBe(false);
+  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: true }] }).success).toBe(false);
+  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: true, permissions: "all" }] }).success).toBe(false);
   expect(QueueWithSignaturesSchema.safeParse({ ...detail, reason: "unsigned" }).success).toBe(false);
   expect(QueueNewsSchema.safeParse(plain).success).toBe(false);
   expect(QueueNewsSchema.safeParse({ ...base, prompts: [{ ...item, signatureRecorded: false }] }).success).toBe(false);
+});
+
+test("both queue shapes say of the words of a denial that they are that, and never that a message is not (details-v1)", () => {
+  const base = { sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: true };
+  const prompt = { id: "m1", text: "use the trash", queuedAt: "t", deviceId: null };
+  const signature = { signatureRecorded: true, permissions: "ask" as const };
+  for (const [shape, more] of [[QueueSchema, {}], [QueueWithSignaturesSchema, signature]] as const) {
+    const words = { ...base, prompts: [{ ...prompt, ...more, withDenial: true }] };
+    expect<unknown>(shape.parse(words)).toEqual(words);
+    expect(shape.safeParse({ ...base, prompts: [{ ...prompt, ...more, withDenial: false }] }).success).toBe(false);
+  }
+});
+
+test("a held queue says in one of four words what it waits for, and an older monadd in none (details-v1)", () => {
+  const base = { sessionId: "01a2828f-ee81-7000-82f0-a9a7b63225da", held: true };
+  for (const shape of [QueueSchema, QueueWithSignaturesSchema, QueueNewsSchema]) {
+    expect(shape.safeParse({ ...base, prompts: [] }).success).toBe(true);
+    for (const heldFor of ["message", "choice", "asking", "switch"] as const) {
+      expect(shape.parse({ ...base, heldFor, prompts: [] })).toEqual({ ...base, heldFor, prompts: [] });
+    }
+    expect(shape.safeParse({ ...base, heldFor: "option", prompts: [] }).success).toBe(false);
+  }
 });
 
 /**
@@ -103,12 +128,15 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
   });
 
   test("the examples of harness-v1, which the app's own tests are to read too", () => {
-    const { examples } = JSON.parse(readFileSync(new URL("../src/machine-examples.json", import.meta.url), "utf8")) as {
+    const { examples, options } = JSON.parse(readFileSync(new URL("../src/machine-examples.json", import.meta.url), "utf8")) as {
       examples: Array<{ name: string; answer: unknown }>;
+      options: Array<{ name: string; answer: unknown }>;
     };
     const states = new Set<string>();
     for (const { name, answer } of examples) {
       const { backends = [], ...machine } = MachineResponseSchema.parse(answer);
+      expect(machine.capabilities.filter((name) => (APP_CAPABILITIES as readonly string[]).includes(name))).toEqual(machine.capabilities);
+      expect(machine.capabilities).toContain("providers-v1");
       expect<unknown>({ name, answer: { ...machine, backends } }).toEqual({ name, answer });
       expect(backends[0]?.id).toBe("claude-acp");
       for (const backend of backends) {
@@ -117,6 +145,15 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
       }
     }
     expect([...states].sort()).toEqual([...BackendStateSchema.options].sort());
+    // What a session can run on, with the models of its own that the machine's list does not have.
+    for (const { name, answer } of options) {
+      const parsed = SessionOptionsSchema.parse(answer);
+      expect<unknown>({ name, answer: parsed }).toEqual({ name, answer });
+      for (const backend of parsed.own ?? []) {
+        expectSwiftReads("Backend", backend);
+      }
+    }
+    expect(options.some(({ answer }) => SessionOptionsSchema.parse(answer).own)).toBe(true);
   });
 
   test("the examples of folders-v1, which the app's own tests are to read too", () => {
@@ -152,6 +189,37 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
     ];
     for (const ref of wrong) {
       expect({ ref, look: FolderRefSchema.safeParse(ref).success, start: isTaken({ folder: ref }) }).toEqual({ ref, look: false, start: false });
+    }
+  });
+
+  test("a start with what the person saw: who gets the chat, and what the folder was, each part for itself", () => {
+    const body = { backend: "native:pc/qwen", mode: "interactive", prompt: { id: "m1", text: "x" } };
+    const [projectId, provider] = ["a1b2c3d4-0000-4000-8000-000000000001", { ask: "It gets this chat.", mark: "0123456789abcdef" }];
+    const taken = [
+      { shown: {} },
+      { shown: { provider } },
+      { projectId, shown: { provider, folder: { registered: true, repository: true } } },
+      { projectId, shown: { folder: { registered: false } } },
+      { folder: { areaId: projectId, path: ["github"] }, shown: { folder: { repository: false } } },
+      { projectId, shown: { folder: {} } },
+    ];
+    for (const more of taken) {
+      expect(NewSessionSchema.parse({ ...body, ...more })).toEqual({ ...body, ...more });
+    }
+    const refused = [
+      { shown: null },
+      { shown: { provider: { ask: provider.ask } } },
+      { shown: { provider: { mark: provider.mark } } },
+      { shown: { provider: { ...provider, baseURL: "http://x" } } },
+      { projectId, shown: { folder: { registered: "yes" } } },
+      { projectId, shown: { folder: { path: ["github"] } } },
+      { projectId, shown: { mode: "interactive" } },
+      // A plain chat has no folder that anybody could have seen.
+      { shown: { folder: { registered: true } } },
+      { projectId: null, folder: null, shown: { folder: {} } },
+    ];
+    for (const more of refused) {
+      expect({ more, ok: NewSessionSchema.safeParse({ ...body, ...more }).success }).toEqual({ more, ok: false });
     }
   });
 
@@ -200,6 +268,8 @@ describe("the shapes of milestone 3b, as the phone reads and sends them", () => 
       expectSwiftReads("SessionOptions", SessionOptionsSchema.parse(answer));
     }
     expect(SessionOptionsSchema.safeParse({ models, model: null }).success).toBe(false);
+    // details-v1: the session's backend, as its summary has it. An older monadd leaves it out.
+    expect(SessionOptionsSchema.parse({ backend: "native:pc/qwen", models }).backend).toBe("native:pc/qwen");
   });
 
   test("the event of a change names what runs next, and who chose it", () => {

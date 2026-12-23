@@ -49,19 +49,23 @@ private struct NoteAlert: ViewModifier {
     @Binding var item: QuestionItem?
     var deny: (QuestionItem, String?) -> Void
     @State private var note = ""
+    @State private var isShown = false
 
     func body(content: Content) -> some View {
-        content.alert("Deny, and say why", isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }), presenting: item) { item in
+        content.alert("Deny, and say why", isPresented: $isShown, presenting: item) { item in
             TextField("What should it do instead?", text: $note)
             Button("Deny", role: .destructive) {
                 deny(item, note.isEmpty ? nil : note)
-                note = ""
+                end()
             }
-            Button("Cancel", role: .cancel) { note = "" }
+            Button("Cancel", role: .cancel, action: end)
         } message: { _ in
             Text("The session gets your words as the next message.")
         }
+        .comesBack($isShown, while: item != nil)
     }
+
+    private func end() { (note, item) = ("", nil) }
 }
 
 /// What an agent wrote, in a place where the app speaks: in quotes, so that nobody takes one for the other.

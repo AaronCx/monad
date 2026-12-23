@@ -94,6 +94,50 @@ private actor Replies: Transport {
         await app.end()
     }
 
+    /// The first session taught the computer something about the chosen model, and its reply was lost. The same start goes out again, and
+    /// gives that session.
+    @Test(arguments: ["its models", "the efforts of this one"]) func whatTheComputerLearnedChangesNoStart(what: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let knowsModels = what != "its models"
+        await studio.set(models: knowsModels ? [["id": "haiku", "name": "Haiku 5.5"]] : [], of: "claude-acp")
+        let app = try await pairedApp([studio])
+        let new = NewSessionModel(app)
+        await new.load()
+        let chosen = try #require(new.model)
+        #expect(chosen.backend == "claude-acp" && chosen.choice?.id == (knowsModels ? "haiku" : nil))
+        new.text = "Try this"
+        #expect(await new.start() == nil && new.problem != nil)
+        await studio.set(models: [["id": "default", "name": "Default"], ["id": "haiku", "name": "Haiku 5.5", "efforts": ["medium", "high"]]], of: "claude-acp")
+        await app.machines[0].refresh()
+        #expect(!new.models.contains(chosen))
+        #expect(new.canStart && !new.modelUnavailable)
+        let session = try #require(await new.start())
+        let attempts = try await studio.starts
+        try #require(attempts.count == 2)
+        #expect(attempts[0].body == attempts[1].body)
+        #expect(try await app.machines[0].client.sessions().sessions.map(\.id) == [session.summary.id])
+        await app.end()
+    }
+
+    /// A computer that does not have the model any more, or cannot run anything on it now. Start is grey then, and the person reads why.
+    @Test(arguments: [("gone", "ready"), ("opus", "not_signed_in")]) func aModelThatIsNotThereIsSaid(id: String, state: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let app = try await pairedApp([studio], losesFirst: false)
+        let new = NewSessionModel(app)
+        #expect(!new.modelUnavailable)
+        await new.load()
+        new.text = "Try this"
+        #expect(new.model?.choice?.id == "opus" && new.canStart && !new.modelUnavailable)
+        await studio.set(models: [["id": .string(id), "name": "Another"]], state: state, of: "claude-acp")
+        await app.machines[0].refresh()
+        #expect(new.modelUnavailable && !new.canStart)
+        #expect(await new.start() == nil)
+        #expect(try await studio.starts.isEmpty)
+        new.model = new.models.first { $0.isReady }
+        #expect(new.canStart && !new.modelUnavailable)
+        await app.end()
+    }
+
     @Test(arguments: Edit.allCases) func anEditedStartGetsANewPromptID(_ edit: Edit) async throws {
         let studio = FakeMachine(name: "Studio")
         let anchor = Project(id: "anchor", name: "Anchor", lastSessionAt: "2026-12-10")

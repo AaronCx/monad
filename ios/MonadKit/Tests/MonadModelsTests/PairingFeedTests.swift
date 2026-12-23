@@ -969,9 +969,10 @@ actor Between: Transport {
         let started = ContinuousClock.now
         for _ in 0..<10 { await machine.refresh() }
         try await Task.sleep(for: .milliseconds(400))
-        let most = 13 + Int((ContinuousClock.now - started) / .milliseconds(40))
+        // On a busy Mac hardly one has its turn in that time. How many there may be goes by the time that it took.
+        try await eventually("more tries by itself") { await between.count("GET /machine") > 12 }
         let count = await between.count("GET /machine")
-        #expect(count > 12 && count <= most)
+        #expect(count <= 13 + Int((ContinuousClock.now - started) / .milliseconds(40)))
         // The computer says by its stream that it is there, and an answer that fails again takes nothing from that.
         #expect(machine.reach == .online)
 

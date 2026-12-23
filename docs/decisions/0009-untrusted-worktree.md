@@ -1336,7 +1336,8 @@ named. Labels as in the section above; MEASURED names a test in the repository.
   ("fix: a native shell command always reaches a human, allowlisted or not") and
   packages/backends/test/native/policy.test.ts. Unlike a vendor session there is no exception for
   commands the agent considers read-only: the native loop asks about every one, so the claim under
-  "Prompt injection is not solved" holds for it without the R1 caveat.
+  "Prompt injection is not solved" holds for it without the R1 caveat. Since record 0018 (2026-12-23) a person can choose
+  on a phone that nothing asks in one trusted interactive session, on either backend; every other one is as it was.
 - **git runs with pinned settings.** In a session whose trust is not `trusted`, the native shell's
   environment gets the same `GIT_CONFIG_COUNT` settings as an untrusted vendor (no hook, fsmonitor,
   filter, diff or merge driver, no planted bare repository), and on a git older than 2.38, the first

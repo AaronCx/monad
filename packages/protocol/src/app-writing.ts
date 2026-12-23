@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { NativeProviderSchema } from "./backend.ts";
-import { SessionIdSchema } from "./session.ts";
+import { HeldForSchema } from "./events.ts";
+import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema } from "./session.ts";
 
 /**
  * What a paired phone writes (decision record 0014, milestone 3b): the folders it may start in, a new
@@ -28,6 +29,13 @@ export const RECENT_FOLDERS_MAX = 10;
 
 /** The machine stream's event when the queue of a session changed (QueueNewsSchema). */
 export const MACHINE_STREAM_QUEUE = "queue";
+/**
+ * details-v1: the machine stream's event when a folder or an area was added, named anew or taken off its list on the
+ * computer. It does not say which, and a phone loads the lists again.
+ */
+export const MACHINE_STREAM_FOLDERS_CHANGED = "folders-changed";
+export const FoldersChangedSchema = z.strictObject({});
+export type FoldersChanged = z.infer<typeof FoldersChangedSchema>;
 
 // ---------------------------------------------------------------- ids
 
@@ -73,6 +81,19 @@ const EffortSchema = z.string().min(1).max(100);
 /** The id of a backend in the machine's list. Any text: one that is not in it gets a refusal that says so. */
 const ListedBackendSchema = z.string().min(1).max(300);
 
+/** The sentence and the mark of a provider, from one and the same answer with the machine's list (ModelProvider), letter for letter. */
+const ReadProviderSchema = z.strictObject({ ask: z.string().min(1).max(2000), mark: z.string().min(1).max(64) });
+
+/**
+ * details-v1: what the person saw as they signed a start. Each part stands for itself, and one that is there and is not so
+ * any more refuses the start before anything is made: with agreement_needed for who gets the chat, a model of monad's own
+ * loop, and with folder_changed for what the folder was.
+ */
+const ShownSchema = z.strictObject({
+  provider: ReadProviderSchema.optional(),
+  folder: z.strictObject({ registered: z.boolean().optional(), repository: z.boolean().optional() }).optional(),
+});
+
 /**
  * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
  * phone omits model and effort when it has none. mode is read as a string here: "review" and any mode the
@@ -89,9 +110,13 @@ export const NewSessionSchema = z
     mode: z.string().max(32),
     ownCopy: z.boolean().optional(),
     prompt: NewPromptSchema,
+    shown: ShownSchema.optional(),
   })
   .refine(({ projectId, folder }) => !folder || (typeof projectId !== "string" && folder.path.length > 0), {
     error: "name a project or a folder in an area",
+  })
+  .refine(({ projectId, folder, shown }) => shown?.folder === undefined || typeof projectId === "string" || Boolean(folder), {
+    error: "a plain chat has no folder that was shown",
   });
 export type NewSession = z.infer<typeof NewSessionSchema>;
 
@@ -110,14 +135,9 @@ export type ChangeOptions = z.infer<typeof ChangeOptionsSchema>;
 
 /**
  * POST /app/v1/sessions/:id/provider, signed: a person agrees that this provider gets the whole chat, and the chat goes on
- * there (decision record 0017). `ask` and `mark` are the provider's own from one and the same answer with the machine's
- * list (ModelProvider), letter for letter.
+ * there (decision record 0017).
  */
-export const AgreeToProviderSchema = z.strictObject({
-  backend: ListedBackendSchema,
-  ask: z.string().min(1).max(2000),
-  mark: z.string().min(1).max(64),
-});
+export const AgreeToProviderSchema = ReadProviderSchema.extend({ backend: ListedBackendSchema });
 
 /** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
 export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);
@@ -136,6 +156,32 @@ export const EmptyBodySchema = z.strictObject({});
 export const CancelTurnSchema = z.strictObject({ promptSeq: z.int().positive().optional() });
 export type CancelTurn = z.infer<typeof CancelTurnSchema>;
 
+// ---------------------------------------------------------------- who says yes (modes-v1, decision record 0018)
+
+/**
+ * The query of a start and of a message. It stands in the address, and so in the text that is signed: a monadd that does
+ * not know it refuses the request, and never takes it for one that asks. Absent is ask.
+ */
+export const PermissionsQuerySchema = z.strictObject({ permissions: PermissionsSchema.optional() });
+export type PermissionsQuery = z.infer<typeof PermissionsQuerySchema>;
+
+/** The query of POST /app/v1/sessions/:id/asking, signed: a session stops asking. For the way back there is /ask-again. */
+export const StopAskingQuerySchema = z.strictObject({ permissions: PermissionsSchema.exclude(["ask"]) });
+export type StopAskingQuery = z.infer<typeof StopAskingQuerySchema>;
+
+/**
+ * One of the three that a session can have, and whether this phone can choose it. `reason` and `message`, a finished
+ * sentence for the person, say why not. Of a backend it is said of a session in a registered folder itself; what else is
+ * in the way, a chat or a copy for one, a start says.
+ */
+export const PermissionsOfferSchema = z.strictObject({
+  id: PermissionsSchema,
+  offered: z.boolean(),
+  reason: PermissionsRefusalSchema.optional(),
+  message: z.string().optional(),
+});
+export type PermissionsOffer = z.infer<typeof PermissionsOfferSchema>;
+
 // ---------------------------------------------------------------- the queue
 
 export const QueuedPromptSchema = z.strictObject({
@@ -144,6 +190,11 @@ export const QueuedPromptSchema = z.strictObject({
   queuedAt: z.string(),
   /** The device that sent it; null for one that the computer queued. */
   deviceId: z.string().nullable(),
+  /**
+   * details-v1: it is what a person wrote as they denied a question. Its signature covered that question and never who says
+   * yes, so where nothing asks it waits until the session asks again. Absent on every other message.
+   */
+  withDenial: z.literal(true).optional(),
 });
 export type QueuedPrompt = z.infer<typeof QueuedPromptSchema>;
 
@@ -151,27 +202,33 @@ export type QueuedPrompt = z.infer<typeof QueuedPromptSchema>;
 export const QueueQuerySchema = z.strictObject({ signatures: z.literal("true").optional() });
 export type QueueQuery = z.infer<typeof QueueQuerySchema>;
 
-/** Plain GET .../queue and DELETE .../queue/:promptId. A held queue will not advance on its own. */
+/** details-v1: what a held queue waits for. There exactly when `held` is true; an older monadd leaves it out. */
+const heldFor = HeldForSchema.optional();
+
+/** Plain GET .../queue and DELETE .../queue/:promptId. A held queue goes on only as `heldFor` says. */
 export const QueueSchema = z.strictObject({
   sessionId: SessionIdSchema,
   held: z.boolean(),
+  heldFor,
   prompts: z.array(QueuedPromptSchema),
 });
 export type Queue = z.infer<typeof QueueSchema>;
 
 /**
  * GET .../queue?signatures=true. The stored flag concerns only this send. Older rows without a record
- * also read as false. Neither value explains a hold or grants permission.
+ * also read as false. Neither value explains a hold (`heldFor`) or grants permission. `permissions` (modes-v1) is who was to say yes in
+ * the session by that signature: in one that asks less than that by now, the message waits for another.
  */
 export const QueueWithSignaturesSchema = QueueSchema.extend({
-  prompts: z.array(QueuedPromptSchema.extend({ signatureRecorded: z.boolean() })),
+  prompts: z.array(QueuedPromptSchema.extend({ signatureRecorded: z.boolean(), permissions: PermissionsSchema })),
 });
 export type QueueWithSignatures = z.infer<typeof QueueWithSignaturesSchema>;
 
-/** The machine stream's "queue": that the queue of a session changed. The texts are in GET .../queue. */
+/** The machine stream's "queue": that the queue of a session, or what it waits for, changed. The texts are in GET .../queue. */
 export const QueueNewsSchema = z.strictObject({
   sessionId: SessionIdSchema,
   held: z.boolean(),
+  heldFor,
   prompts: z.array(z.strictObject({ id: PromptIdSchema, queuedAt: z.string() })),
 });
 export type QueueNews = z.infer<typeof QueueNewsSchema>;
@@ -279,6 +336,8 @@ export const MachineBackendSchema = z.strictObject({
   provider: ModelProviderSchema.optional(),
   /** Absent where they are not known without starting one, and where no model can run. */
   models: z.array(ModelChoiceSchema).optional(),
+  /** modes-v1: who can say yes in a session with it. Absent from an older monadd, where every session asks. */
+  permissions: z.array(PermissionsOfferSchema).optional(),
 });
 export type MachineBackend = z.infer<typeof MachineBackendSchema>;
 
@@ -288,6 +347,8 @@ export type MachineBackend = z.infer<typeof MachineBackendSchema>;
  * list, when the vendor offers it no more.
  */
 export const SessionOptionsSchema = z.strictObject({
+  /** details-v1: what it runs on from its next message on, as `backend` in its summary. Always there since then. */
+  backend: z.string().optional(),
   models: z.array(ModelChoiceSchema),
   model: z.string().optional(),
   effort: z.string().optional(),
@@ -296,6 +357,8 @@ export const SessionOptionsSchema = z.strictObject({
    * because the computer's settings do not name them. They are chosen like those of the list. Absent where there is none.
    */
   own: z.array(MachineBackendSchema).optional(),
+  /** modes-v1: who can say yes in this session, by the choice of this phone. Absent once it is closed. */
+  permissions: z.array(PermissionsOfferSchema).optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
 

@@ -3,6 +3,7 @@ import {
   type AnswerReceipt,
   AnswerSchema,
   APP_CAPABILITIES,
+  type AppErrorCode,
   AppSearchRequestSchema,
   AppUpdateSessionRequestSchema,
   CancelTurnSchema,
@@ -19,6 +20,8 @@ import {
   type MachineResponse,
   NewPromptSchema,
   NewSessionSchema,
+  type PermissionsQuery,
+  PermissionsQuerySchema,
   ProofPairTokenRequestSchema,
   PromptIdSchema,
   QuestionKeySchema,
@@ -28,6 +31,8 @@ import {
   type SessionsQuery,
   SessionsQuerySchema,
   sha256Hex,
+  type StopAskingQuery,
+  StopAskingQuerySchema,
   WRITE_BODY_LIMIT_BYTES,
 } from "@aaroncx/protocol";
 import { errorBody } from "./http.ts";
@@ -47,8 +52,8 @@ import { type AppWriting, no, type Outcome } from "./writing.ts";
  * - "device+signature": that, and a signature by the approval key: a start (milestone 3b), and later answers
  *   (decision record 0014, D4).
  * - "device+signature-in-fix": a device, and a signature by the approval key when the route's
- *   `signatureWhen` says so for the request: a message to a session that is in fix mode at that moment, or in a picked
- *   folder that is no repository (D4).
+ *   `signatureWhen` says so for the request: a message to a session that is in fix mode at that moment, in a picked
+ *   folder that is no repository (D4), or where not a person says yes (0018).
  *   Without the signature's headers it is refused with its own code, "signature_required", so the phone can
  *   sign and send it again.
  * - "device+signature-on-question": a device, and a signature by the approval key whose number came with the
@@ -81,12 +86,19 @@ export interface AppServices {
   sessions: AppSessions;
   writing: AppWriting;
   questions: AppQuestions;
+  /** Ends what is over in the sessions in which nothing asks (SessionManager.recheckPermissions). */
+  recheckPermissions(): number;
+  /** Has a session ask a person again, and takes back every open number first (AppDoor.askAgain). */
+  askAgain(device: DeviceRecord, sessionId: string): void;
   /** How many streams of a kind a device holds now. */
   streamCount(deviceId: string, kind: StreamKind): number;
   openMachineStream(reply: Reply, device: DeviceRecord, machineId: string): void;
   openLogStream(reply: Reply, device: DeviceRecord, sessionId: string, after: number): void;
   removeSelf(device: DeviceRecord, reply: Reply): void;
 }
+
+/** What the dispatcher knows of a request before it checks a signature. */
+export type AskedRoute = Pick<RouteContext, "params" | "query" | "services">;
 
 export interface RouteContext {
   /** Every answer goes through it: a handler does not get the response itself. */
@@ -138,7 +150,12 @@ export interface AppRoute {
    * For "device+signature-in-fix": whether this request must be signed, asked by the dispatcher once the body has
    * arrived, right before the handler, which then runs in the same step.
    */
-  signatureWhen?: (params: Record<string, string>, services: AppServices) => boolean;
+  signatureWhen?: (asked: AskedRoute) => boolean;
+  /**
+   * For a route whose signature the dispatcher checks: hears that it was missing or would not do, and why, for the audit. The
+   * request goes no further.
+   */
+  signatureRefused?: (asked: AskedRoute & { device: DeviceRecord }, why: AppErrorCode) => void;
   /**
    * For "device+signature-on-question": the key of the question this request answers, asked in the same step as the
    * signature's check and the handler; undefined when no such question waits, or was settled lately: 410.
@@ -146,6 +163,8 @@ export interface AppRoute {
   questionOf?: (params: Record<string, string>, services: AppServices) => string | undefined;
   /** A body larger than the listener's 64 KiB that this route takes (a message's text). */
   bodyLimitBytes?: number;
+  /** Runs also when monad cannot write down that it saw the device: a locked database must not be in the way of this one. */
+  evenUnwritten?: boolean;
   /** May be async: the dispatcher awaits it, so a failure later is still answered 500 and logged without its text. */
   handle(ctx: RouteContext): void | Promise<void>;
 }
@@ -255,10 +274,19 @@ function device(ctx: RouteContext): DeviceRecord {
 function answer<T>(ctx: RouteContext, outcome: Outcome<T>): void {
   if (outcome.ok) {
     ctx.reply.json(200, outcome.value);
+  } else if (outcome.reason !== undefined || outcome.sessionId !== undefined) {
+    const { ok: _ok, code, ...more } = outcome;
+    const { status, body } = errorBody(code, more);
+    ctx.reply.json(status, body);
   } else {
     ctx.reply.refuse(outcome.code);
   }
 }
+
+/** For the audit: a signature for something else than asking, or to a session that does not ask, was missing or would not do. */
+const signatureRefused: AppRoute["signatureRefused"] = ({ device, params, query, services }, why) => {
+  services.writing.signatureRefused(device, why, (query as PermissionsQuery).permissions, params.id);
+};
 
 function param(ctx: RouteContext, name: string): string {
   const value = ctx.params[name];
@@ -309,7 +337,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/machine",
     auth: "device",
     async handle(ctx) {
-      const backends = await ctx.services.writing.backendsNow();
+      const backends = await ctx.services.writing.backendsFor(device(ctx));
       const body: MachineResponse = {
         id: ctx.machineId,
         name: ctx.services.machineName(),
@@ -379,7 +407,8 @@ export const APP_ROUTES: readonly AppRoute[] = [
       if (!body) {
         return;
       }
-      const summary = ctx.services.sessions.update(param(ctx, "id"), body);
+      const id = param(ctx, "id");
+      const summary = ctx.services.sessions.update(id, body, () => ctx.services.askAgain(device(ctx), id));
       if (summary === "invalid") {
         ctx.reply.refuse("invalid_request");
       } else if (summary === undefined) {
@@ -454,29 +483,69 @@ export const APP_ROUTES: readonly AppRoute[] = [
   {
     method: "POST",
     path: "/app/v1/sessions",
+    query: PermissionsQuerySchema,
     auth: "device+signature",
+    signatureRefused,
     bodyLimitBytes: WRITE_BODY_LIMIT_BYTES,
     async handle(ctx) {
       const body = parseBody(ctx, NewSessionSchema);
       if (!body) {
         return;
       }
-      answer(ctx, await ctx.services.writing.start(device(ctx), body, sha256Hex(ctx.body)));
+      answer(ctx, await ctx.services.writing.start(device(ctx), body, sha256Hex(ctx.body), (ctx.query as PermissionsQuery).permissions));
     },
   },
   {
     method: "POST",
     path: "/app/v1/sessions/:id/prompt",
     params: { id: "session-id" },
+    query: PermissionsQuerySchema,
     auth: "device+signature-in-fix",
-    signatureWhen: (params, services) => params.id !== undefined && services.sessions.signsMessages(params.id),
+    // One that names something else than asking always is: that word is never taken from an address that nobody signed.
+    signatureWhen: ({ params, query, services }) =>
+      ((query as PermissionsQuery).permissions ?? "ask") !== "ask" || (params.id !== undefined && services.sessions.signsMessages(params.id)),
+    signatureRefused,
     bodyLimitBytes: WRITE_BODY_LIMIT_BYTES,
     handle(ctx) {
       const body = parseBody(ctx, NewPromptSchema);
       if (!body) {
         return;
       }
-      answer(ctx, ctx.services.writing.prompt(device(ctx), param(ctx, "id"), body, ctx.signed));
+      answer(ctx, ctx.services.writing.prompt(device(ctx), param(ctx, "id"), body, ctx.signed, (ctx.query as PermissionsQuery).permissions));
+    },
+  },
+  // Who says yes in a session (decision record 0018).
+  {
+    method: "POST",
+    path: "/app/v1/sessions/:id/asking",
+    params: { id: "session-id" },
+    query: StopAskingQuerySchema,
+    auth: "device+signature",
+    signatureRefused,
+    handle(ctx) {
+      if (parseBody(ctx, EmptyBodySchema)) {
+        answer(ctx, ctx.services.writing.stopAsking(device(ctx), param(ctx, "id"), (ctx.query as StopAskingQuery).permissions));
+      }
+    },
+  },
+  {
+    // Not signed, never counted, and also where the phone may not write: nothing may be in the way of this one.
+    method: "POST",
+    path: "/app/v1/sessions/:id/ask-again",
+    params: { id: "session-id" },
+    auth: "device",
+    evenUnwritten: true,
+    handle(ctx) {
+      if (!parseBody(ctx, EmptyBodySchema)) {
+        return;
+      }
+      const id = param(ctx, "id");
+      if (ctx.services.sessions.summary(id) === undefined) {
+        ctx.reply.refuse("not_found");
+        return;
+      }
+      ctx.services.askAgain(device(ctx), id);
+      ctx.reply.json(200, ctx.services.sessions.summary(id));
     },
   },
   {
@@ -504,7 +573,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     params: { id: "session-id" },
     auth: "device",
     handle(ctx) {
-      answer(ctx, ctx.services.writing.sessionOptions(param(ctx, "id")));
+      answer(ctx, ctx.services.writing.sessionOptions(param(ctx, "id"), device(ctx)));
     },
   },
   {

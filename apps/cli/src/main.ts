@@ -28,6 +28,7 @@ import { cmdDevice } from "./device.ts";
 import { cmdGc } from "./gc.ts";
 import { cmdHarness } from "./harness.ts";
 import { cmdMixed } from "./mixed.ts";
+import { cmdPermissions } from "./permissions.ts";
 import { cmdProject } from "./project.ts";
 import { exitPrinted, Renderer } from "./render.ts";
 import { cmdReview, enterFixLoop } from "./review.ts";
@@ -74,6 +75,13 @@ function usage(): string {
     "                                   --area pick any folder in this one",
     "  project list                     the registered folders and the areas",
     "  project remove <name or id>      phones can no longer write there",
+    "  permissions                      the phones that may choose that nothing asks",
+    "                                   in a session, and the sessions where that",
+    "                                   is so",
+    "  permissions allow skip           let paired phones choose it (asks which ones,",
+    "                                   and for a typed word)",
+    "  permissions forbid skip          take that back, in every session at once",
+    "  permissions ask <id>             one session asks again",
     "  mixed                           route explicit text and view mixed transcripts",
     "                                   see monad mixed --help",
     "  acp-stdio                        stdio<->daemon ACP bridge for editors",
@@ -268,8 +276,10 @@ async function cmdLs(): Promise<void> {
   }
   for (const s of sessions) {
     const pr = s.pr ? `#${s.pr.number}` : "-";
+    // An interactive session in which nothing asks is not listed as one that asks.
+    const mode = s.permissions && s.permissions !== "ask" ? s.permissions : s.mode;
     console.log(
-      `${s.id}  ${s.status.padEnd(22)}  ${s.mode.padEnd(11)}  ${pr.padEnd(6)}  ${s.cwd}  ${s.updatedAt}`,
+      `${s.id}  ${s.status.padEnd(22)}  ${mode.padEnd(11)}  ${pr.padEnd(6)}  ${s.cwd}  ${s.updatedAt}`,
     );
   }
 }
@@ -406,6 +416,9 @@ try {
       break;
     case "project":
       process.exit(await cmdProject(rest));
+      break;
+    case "permissions":
+      process.exit(await cmdPermissions(rest, resolveSession));
       break;
     case "mixed":
       if (await cmdMixed(rest) === 130) process.exitCode = 130;

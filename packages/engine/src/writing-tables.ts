@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import type { SessionId } from "@aaroncx/protocol";
+import { type Permissions, PermissionsSchema, type SessionId } from "@aaroncx/protocol";
+import { addColumn } from "./columns.ts";
 
 /**
  * What the phone's writing keeps in monad's database (decision record 0014, milestone 3b), on the session store's
@@ -20,7 +21,9 @@ import type { SessionId } from "@aaroncx/protocol";
  *   any folder, and by a session's id what its own backend said last, which the settings of its folder can change.
  *
  * And four columns of `sessions`: `model`, `effort`, `queue_held` and `runner_pid`. A monad that predates them reads
- * past them. A waiting message keeps whether its device signed it (`prompt_queue.signed`).
+ * past them. A waiting message keeps whether its device signed it (`prompt_queue.signed`), and who was to say yes in
+ * the session by that signature (`prompt_queue.permissions`, decision record 0018), and that it is the words of a denial
+ * (`prompt_queue.with_denial`), which only a phone that shows the queue reads.
  */
 
 export interface ProjectRow {
@@ -71,14 +74,22 @@ export interface QueueEntry {
   queuedAt: string;
   /** Whether the device signed it: one that was not never starts where messages are signed (SessionManager.signsMessages). */
   signed: boolean;
+  /** Who says yes in the session that its signature was for. Absent is ask, and so is a word that this monad does not know. */
+  permissions?: Permissions;
+  /** It is what a person wrote as they denied a question (SubmittedPrompt.withDenial). Absent otherwise. */
+  withDenial?: true;
 }
+
+/** A message as it goes into the queue. */
+type Waiting = Pick<QueueEntry, "promptId" | "text" | "deviceId" | "permissions"> & { signed?: boolean; withDenial?: boolean };
 
 export interface StartRow {
   deviceId: string;
   promptId: string;
+  /** What was asked for: the hash of the start's body, and where it named who says yes in the session, of that word and this hash. */
   bodySha256: string;
   sessionId: SessionId;
-  /** An app error code when the start failed. */
+  /** An app error code when the start failed, and behind a space its reason, where it has one. */
   failed?: string;
   at: string;
 }
@@ -110,6 +121,17 @@ export function promptIdOf(payload: unknown): { promptId: string; deviceId?: str
     return undefined;
   }
   return { promptId, ...(typeof deviceId === "string" ? { deviceId } : {}) };
+}
+
+function columnsOf({ promptId, text, deviceId, signed, permissions, withDenial }: Waiting) {
+  return {
+    promptId,
+    text,
+    deviceId: deviceId ?? null,
+    signed: signed === true ? 1 : 0,
+    permissions: permissions === undefined || permissions === "ask" ? null : permissions,
+    withDenial: withDenial === true ? 1 : 0,
+  };
 }
 
 export class WritingTables {
@@ -153,7 +175,9 @@ export class WritingTables {
         text TEXT NOT NULL,
         device_id TEXT,
         queued_at TEXT NOT NULL,
-        signed INTEGER NOT NULL DEFAULT 0
+        signed INTEGER NOT NULL DEFAULT 0,
+        permissions TEXT,
+        with_denial INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_prompt_queue_session ON prompt_queue(session_id, position);
       CREATE TABLE IF NOT EXISTS app_starts (
@@ -171,11 +195,10 @@ export class WritingTables {
         seen_at TEXT NOT NULL
       );
     `);
-    try {
-      // A queue made before a message kept whether it was signed: its messages count as not signed.
-      db.exec("ALTER TABLE prompt_queue ADD COLUMN signed INTEGER NOT NULL DEFAULT 0");
-    } catch {
-      // Column already present.
+    // A queue made before a message kept whether it was signed, or for what, or that it came with a denial: its messages
+    // count as not signed, or for ask, or as any other.
+    for (const column of ["signed INTEGER NOT NULL DEFAULT 0", "permissions TEXT", "with_denial INTEGER NOT NULL DEFAULT 0"]) {
+      addColumn(db, "prompt_queue", column);
     }
   }
 
@@ -366,8 +389,11 @@ export class WritingTables {
 
   queue(sessionId: SessionId): QueueEntry[] {
     return this.db
-      .query<{ prompt_id: string; text: string; device_id: string | null; queued_at: string; signed: number }, { sessionId: string }>(
-        "SELECT prompt_id, text, device_id, queued_at, signed FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
+      .query<
+        { prompt_id: string; text: string; device_id: string | null; queued_at: string; signed: number; permissions: string | null; with_denial: number },
+        { sessionId: string }
+      >(
+        "SELECT prompt_id, text, device_id, queued_at, signed, permissions, with_denial FROM prompt_queue WHERE session_id = $sessionId ORDER BY position ASC",
       )
       .all({ sessionId })
       .map((row) => ({
@@ -376,6 +402,8 @@ export class WritingTables {
         ...(row.device_id === null ? {} : { deviceId: row.device_id }),
         queuedAt: row.queued_at,
         signed: row.signed === 1,
+        ...(row.permissions === null ? {} : { permissions: PermissionsSchema.catch("ask").parse(row.permissions) }),
+        ...(row.with_denial === 1 ? { withDenial: true as const } : {}),
       }));
   }
 
@@ -396,7 +424,7 @@ export class WritingTables {
   }
 
   /** Puts a message at the end of a session's queue, with its id, in one step. */
-  enqueue(sessionId: SessionId, entry: { promptId: string; text: string; deviceId?: string; signed?: boolean }): void {
+  enqueue(sessionId: SessionId, entry: Waiting): void {
     const now = new Date().toISOString();
     this.atomically(() => {
       this.db
@@ -407,10 +435,10 @@ export class WritingTables {
         .run({ sessionId, promptId: entry.promptId, hash: textSha256(entry.text), deviceId: entry.deviceId ?? null, now });
       this.db
         .query(
-          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at, signed)
-           VALUES ($sessionId, $promptId, $text, $deviceId, $now, $signed)`,
+          `INSERT INTO prompt_queue (session_id, prompt_id, text, device_id, queued_at, signed, permissions, with_denial)
+           VALUES ($sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions, $withDenial)`,
         )
-        .run({ sessionId, promptId: entry.promptId, text: entry.text, deviceId: entry.deviceId ?? null, now, signed: entry.signed === true ? 1 : 0 });
+        .run({ sessionId, now, ...columnsOf(entry) });
     });
   }
 
@@ -418,20 +446,13 @@ export class WritingTables {
    * Puts a message that started back at the front of its session's queue: its vendor never got it. The caller appends
    * the reason in the same transaction.
    */
-  requeue(sessionId: SessionId, entry: { promptId: string; text: string; deviceId?: string; signed?: boolean }): void {
+  requeue(sessionId: SessionId, entry: Waiting): void {
     this.db
       .query(
-        `INSERT INTO prompt_queue (position, session_id, prompt_id, text, device_id, queued_at, signed)
-         VALUES ((SELECT COALESCE(MIN(position), 1) - 1 FROM prompt_queue), $sessionId, $promptId, $text, $deviceId, $now, $signed)`,
+        `INSERT INTO prompt_queue (position, session_id, prompt_id, text, device_id, queued_at, signed, permissions, with_denial)
+         VALUES ((SELECT COALESCE(MIN(position), 1) - 1 FROM prompt_queue), $sessionId, $promptId, $text, $deviceId, $now, $signed, $permissions, $withDenial)`,
       )
-      .run({
-        sessionId,
-        promptId: entry.promptId,
-        text: entry.text,
-        deviceId: entry.deviceId ?? null,
-        now: new Date().toISOString(),
-        signed: entry.signed === true ? 1 : 0,
-      });
+      .run({ sessionId, now: new Date().toISOString(), ...columnsOf(entry) });
     this.db
       .query("UPDATE app_prompts SET state = 'queued' WHERE session_id = $sessionId AND prompt_id = $promptId")
       .run({ sessionId, promptId: entry.promptId });
