@@ -2399,7 +2399,8 @@ solve" there.
   monadds, a database from before), `apps/daemon/test/app-providers.test.ts` (both routes: signatures, sentences, bodies,
   every refusal, the limit, two phones, the mark of an address, what a phone gets), `app-providers-monadd.test.ts` (a real
   monadd with four strict fake servers: nothing goes out without an agreement, one chat through all of them and back, in
-  both modes, across a restart, a message that a busy server did not take, and a provider that cannot be used any more). A message on its way: the first and the last
+  both modes, across a restart, a message that a busy server did not take, a provider that cannot be used any more, and a monadd
+  that was killed in a turn). A message on its way: the first and the last
   of these, and `packages/backends/test/native/model-change.test.ts` (over HTTP, before the first request, between two, and in
   a later step of the turn).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with

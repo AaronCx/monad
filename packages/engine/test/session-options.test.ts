@@ -462,6 +462,20 @@ describe("another provider (decision record 0017)", () => {
     expect(JSON.parse(column(path, id) ?? "").pc).toBe("pc-3");
   });
 
+  test.each(["{", "7", '["claude-1"]', '{"anthropic":1}', '{"anthropic":null}'])("a list that is none agrees to nothing: %s", async (list) => {
+    const path = newDb();
+    const { receiverOf, ask } = world();
+    const { manager, store } = open(path, { receiverOf });
+    const { id } = await manager.create({ cwd: "/tmp/repo", backend: PC });
+    const db = new Database(path);
+    db.run("UPDATE sessions SET agreed = ? WHERE id = ?", [list, id]);
+    db.close();
+    expect([...store.agreed(id)]).toEqual([]);
+    expect(() => manager.setOptions(id, { backend: PAID })).toThrow(agreementNeeded);
+    expect(manager.setOptions(id, { backend: PAID }, phone, ask(PAID))).toBe("agreed");
+    expect(manager.setOptions(id, { backend: PC })).toBe("changed");
+  });
+
   test("a chat of a vendor's program, one at an address of its own, and a monadd that knows no provider: none can go", async () => {
     const path = newDb();
     const { receiverOf, ask } = world();
@@ -691,6 +705,27 @@ describe("another provider (decision record 0017)", () => {
         expect({ what, queue: waiting(monad, id) }).toEqual({ what, queue: what === "fix" ? { held: true, prompts: ["p1"] } : { held: false, prompts: [] } });
         expect(monad.store.replay(id).some(({ payload }) => (payload as { notSent?: number } | null)?.notSent === firstPrompt(monad, id))).toBe(true);
       }
+    });
+
+    test("waits for another choice where the next one refuses its model before anything is sent, and is asked once", async () => {
+      const { receiverOf, ask } = world();
+      const monad = open(newDb(), { receiverOf });
+      const { manager, seen, vendor } = monad;
+      const { id } = await manager.create({ cwd: "/tmp/repo", backend: PC });
+      const gate = Promise.withResolvers<void>();
+      vendor.failures.push(gate.promise);
+      send(monad, id, "phone");
+      await until(() => seen.failed.length === 1, "the request that failed");
+      manager.setOptions(id, { backend: PAID }, phone, ask(PAID));
+      let asked = 0;
+      vendor.offers = () => {
+        asked += 1;
+        return asked > 5; // Not for ever, should it be asked again and again.
+      };
+      gate.resolve();
+      await until(() => errorsOf(monad, id).length === 1, "the refusal");
+      expect([asked, seen.turns.length, waiting(monad, id)]).toEqual([1, 0, { held: true, prompts: ["p1"] }]);
+      expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", promptId: "p1", waits: "choice" });
     });
 
     test("ends with the reason where the next provider cannot be used, and nobody gets it", async () => {

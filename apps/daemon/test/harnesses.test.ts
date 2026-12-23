@@ -8,7 +8,7 @@ import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { type MachineResponse, MachineResponseSchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
-import { Harnesses, harnessList } from "../src/harnesses.ts";
+import { Harnesses, harnessList, receiverOf } from "../src/harnesses.ts";
 
 /** The list of harnesses (decision record 0016) without a monadd: what is in it, and that nobody waits for it. */
 
@@ -214,6 +214,29 @@ describe("who gets a chat, in the words that a person agrees to", () => {
     // The entry says that it is paid, and has no key.
     expect(said({ id: "pc", paid: true })?.ask).toBe(`The server pc, on another computer, ${rest} You pay by use. ${again}`);
   });
+});
+
+test("whom the engine is told of: the sentence of the list with a mark, and nobody where an id leads nowhere now", async () => {
+  const home = mkdtempSync(join(tmpdir(), "monad-receiver-"));
+  try {
+    const env = { MONAD_HOME: home };
+    const write = (text: string) => writeFileSync(join(home, "providers.json"), text, { mode: 0o600 });
+    const at = (backend: string) => receiverOf(backend, env, "Mac mini");
+    // A company has an address without a file; whether there is a key is for the list to say.
+    expect(at("native:anthropic/m")?.ask).toStartWith("Anthropic gets this whole chat: ");
+    write(JSON.stringify({ providers: { pc: { baseURL: "http://192.0.2.7:11434/v1", apiKey: "sk-test-0123456789" } } }));
+    const { mark, ask } = at("native:pc/m") ?? {};
+    expect(mark).toMatch(/^[0-9a-f]{16}$/);
+    expect(ask).toStartWith("The server pc, on another computer, gets this whole chat: ");
+    // Another model and another key are the same server.
+    write(JSON.stringify({ providers: { pc: { baseURL: "http://192.0.2.7:11434/v1/", apiKey: "sk-test-9876543210" } } }));
+    expect(at("native:pc/other")?.mark).toBe(mark as string);
+    expect(["native:nowhere/m", "native:pc", "claude-acp", "native:openai-compatible/m@http://127.0.0.1:9/v1"].map(at)).toEqual([undefined, undefined, undefined, undefined]);
+    write("{");
+    expect([at("native:pc/m"), at("native:anthropic/m")]).toEqual([undefined, undefined]);
+  } finally {
+    await removeDir(home);
+  }
 });
 
 describe("what was seen is kept", () => {

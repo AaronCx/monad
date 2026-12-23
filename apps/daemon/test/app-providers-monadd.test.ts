@@ -374,6 +374,37 @@ for (const mode of ["interactive", "fix"] as const) {
   });
 }
 
+test("a monadd that was killed in a turn: the chat goes to a new provider, and what waited still waits for a person", async () => {
+  const pc = gate(servers.nemo.url);
+  try {
+    configure(pc.url);
+    let phone = await pairedPhone(await boot());
+    const id = await chat(phone, MODELS.nemo, "read it");
+    pc.shut();
+    await say(phone, id, "runs", "read it, one");
+    await waitFor(() => pc.waiting() === 1, "the turn");
+    expect((await say(phone, id, "waits", "read it, two")).json.state).toBe("queued");
+    daemon?.proc.kill("SIGKILL");
+    await daemon?.proc.exited;
+    phone = await again(phone);
+    const queue = async () => (await phone.send("GET", `/app/v1/sessions/${id}/queue`)).json;
+    expect(refusal(await move(phone, id, MODELS.claude))).toEqual([409, "agreement_needed"]);
+    expect((await agree(phone, id, MODELS.claude)).status).toBe(200);
+    expect(await queue()).toMatchObject({ held: true, prompts: [{ id: "waits" }] });
+    expect(servers.claude.requests).toHaveLength(0);
+    expect((await say(phone, id, "three", "read it, three")).json.state).toBe("queued");
+    await waitFor(async () => (await queue()).prompts.length === 0, "the queue");
+    await idle(phone, id);
+    expect([servers.claude.refusals, servers.claude.requests.length]).toEqual([[], 4]);
+    const { messages } = servers.claude.requests.at(-1)?.body as { messages: Array<{ role: string; content: Array<{ type: string; text: string }> }> };
+    const said = messages.filter(({ role }) => role === "user").flatMap(({ content }) => content.flatMap(({ type, text }) => (type === "text" ? [text] : []))).join("\n");
+    expect(["read it, one", "read it, two", "read it, three"].map((words) => said.split(words).length - 1)).toEqual([1, 1, 1]);
+  } finally {
+    pc.open();
+    pc.stop();
+  }
+});
+
 test("a message that a busy server did not take goes to the provider that a person chose meanwhile, and once", async () => {
   let refused = 0;
   const busy = Bun.serve({
