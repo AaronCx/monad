@@ -122,6 +122,8 @@ export interface Setup {
   config?: unknown;
   env?: Record<string, string>;
   options?: Partial<NativeBackendOptions>;
+  /** As `monad exec` has it: a manager that nobody tells who gets a chat. */
+  alone?: boolean;
   /** Reused to start a second daemon on the same log and directories. */
   store?: SessionStore;
   root?: string;
@@ -173,7 +175,7 @@ export function daemon(scripts: Script[], setup: Setup = {}) {
   const manager = new SessionManager({
     store,
     env,
-    receiverOf,
+    receiverOf: setup.alone ? undefined : receiverOf,
     createBackend: async (record, hooks) => {
       const backend = await factory(record, hooks);
       backends.push(backend);

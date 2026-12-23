@@ -95,7 +95,7 @@ export class NativeBackend implements SessionBackend {
    * The message of the turn that runs: whether it may go out (SessionBackend.prompt), and whether a model can have it, as
    * a request with it is under way or one was answered. A request that failed leaves it with nobody.
    */
-  private message: { ask: () => void; out: boolean } | undefined;
+  private message: { ask: (outdated: boolean) => void; out: boolean } | undefined;
   /** The id whose model `agent` has, and what providers.json said then. */
   private backend: string;
   private configured: ProvidersConfig;
@@ -221,6 +221,15 @@ export class NativeBackend implements SessionBackend {
     this.configured = config;
   }
 
+  /** Whether providers.json says something else than useOptions read, or cannot be read: that says what is wrong with it. */
+  private isOutdated(): boolean {
+    try {
+      return !isDeepStrictEqual(this.config(), this.configured);
+    } catch {
+      return true;
+    }
+  }
+
   /** Characters of the instructions and tool definitions, for an estimate where no usage is reported. */
   get scaffoldChars(): number {
     return this.agent.scaffoldChars;
@@ -229,11 +238,11 @@ export class NativeBackend implements SessionBackend {
   /**
    * Every request to a model. Those of a turn's first step take the message out, so each of them asks here, behind all that
    * the loop and the SDK wait for before it: the first one, and every one that the SDK sends again, whatever failed before,
-   * which can be much later.
+   * which can be much later. It would go to the address and with the key that providers.json had as the turn began.
    */
   private readonly request = (async (url: string, init?: RequestInit) => {
     if (this.message && this.turn?.inFirstStep) {
-      this.message.ask();
+      this.message.ask(this.isOutdated());
       this.message.out = true;
     }
     return await nativeProviderFetch(url, init);
@@ -282,7 +291,7 @@ export class NativeBackend implements SessionBackend {
   }
 
   /** The prompt itself is already in the log. Rejects when the model or monad fails, or `ask` kept it back. */
-  async prompt(_params: PromptRequest, ask: () => void): Promise<PromptResponse> {
+  async prompt(_params: PromptRequest, ask: (outdated?: boolean) => void): Promise<PromptResponse> {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
     }

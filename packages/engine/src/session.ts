@@ -289,9 +289,10 @@ export interface SessionBackend {
    * Runs one turn. `beforeSend` decides whether the message may still go out, and throws when it may not. Every backend
    * calls it in the very step in which the message leaves for the vendor or the model, behind all that it waits for first
    * and for each try, and when it throws it sends nothing and fails the turn. A check before this call is too old: setting
-   * a model, for one, can take any time.
+   * a model, for one, can take any time. `outdated` says that the settings are not the ones that useOptions read: the
+   * message is then not sent, and the backend hears again what to run on and is asked for the turn once more.
    */
-  prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse>;
+  prompt(params: PromptRequest, beforeSend: (outdated?: boolean) => void): Promise<PromptResponse>;
   cancel(): Promise<void>;
   close(): Promise<void>;
   /**
@@ -1585,10 +1586,10 @@ export class SessionManager {
     const message = options?.message;
     let kept: KeptBack | undefined;
     let mark: string | undefined; // Where the settings said that the provider is as the backend heard what to run on.
-    let moved = false; // It is another provider or another address since then, so the message goes there.
+    let moved = false; // It is another provider, address or key since then, so the message goes there, or with that.
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
-    const beforeSend = () => {
+    const beforeSend = (outdated = false) => {
       // Another monadd can have closed the session too.
       const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
       kept = over ? { why: "over" } : message && this.keepsBack(session, message);
@@ -1597,10 +1598,10 @@ export class SessionManager {
         throw new NotSentError(kept);
       }
       const provider = providerName(runsOn.backend);
-      moved = providerName(this.mustGet(id).backend) !== provider || this.receiverOf?.(runsOn.backend)?.mark !== mark;
+      moved = outdated || providerName(this.mustGet(id).backend) !== provider || this.receiverOf?.(runsOn.backend)?.mark !== mark;
       if (moved) {
         session.sent = false;
-        throw new Error("the chat went to another provider or address before the message was sent");
+        throw new Error("the provider or its settings changed before the message was sent");
       }
       if (provider !== undefined && mark !== undefined && this.store.agreed(id).get(provider) !== mark) {
         this.store.agree(id, [[provider, mark]]); // It has the chat from here on.
@@ -1615,7 +1616,7 @@ export class SessionManager {
       }
       given = backend;
       let response: PromptResponse | undefined;
-      // Once, and again for each provider or address that the chat goes to before one begins to answer.
+      // Once, and again each time that the provider or its settings change before one begins to answer.
       while (!response) {
         mark = this.receiverOf?.(runsOn.backend)?.mark; // First: what changes in between is seen as the message leaves.
         backend.useOptions?.(runsOn);
