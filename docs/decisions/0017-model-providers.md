@@ -110,6 +110,10 @@ not in the session's record, which clients and phones read.
 
 When a chat leaves a provider, that one is written into the list with its mark of that moment, so the way back is open.
 
+**A message goes where the chat is as it is sent,** also one that waited, and one whose request failed and is sent again. A
+provider that the chat has left gets no new message, and no second try of the last one. A turn that a model has begun to
+answer ends with that model, and its later requests go there: record 0014, "Another provider in a session".
+
 **Where it is judged.** In `SessionManager.setOptions`, in the same step that writes the event, the backend id and the list.
 monadd gives the engine `receiverOf`: the mark and the sentence of where an id leads at this moment, or nothing when it leads
 nowhere. A manager without it, as `monad exec` has, changes no chat's provider. So the phone's door is only the one that asks

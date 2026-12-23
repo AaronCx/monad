@@ -480,7 +480,8 @@ where the vendor or a person changed them, through ACP's `session/set_config_opt
 the start. `SessionManager.setOptions` changes them for the next prompt, a waiting message's included, with one
 `options_changed` event. It is also where a chat of monad's own loop goes to another provider: only to one that is in the
 session's list (`sessions.agreed`, each name with a mark of its address), or with the sentence that a person agreed to, which
-has to be what monadd says of that provider now (`receiverOf`), and all of it is written in one step. A phone's message that finds its model refused goes back to the front of the queue, which waits
+has to be what monadd says of that provider now (`receiverOf`), and all of it is written in one step. A message that no
+provider has begun to answer goes along: the question that a backend asks as it sends (`beforeSend`) sees the change. A phone's message that finds its model refused goes back to the front of the queue, which waits
 for another choice. A vendor process without a turn for 30
 minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message, and so is one that ended by itself. At start, monadd makes the
 sessions a stopped monadd left running idle, with one error event each, never one another live monadd runs. A session's own copy of a folder is a git

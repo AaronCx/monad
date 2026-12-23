@@ -13,7 +13,6 @@ import {
 import type {
   ActiveBackend,
   BackendId,
-  BackendSpec,
   ErrorPayload,
   EventKind,
   EventRecord,
@@ -411,6 +410,12 @@ const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 const CLOSED_MEANWHILE = "the session was closed before its vendor process had started";
 /** How long git may take to give the package.json of a session's base (freezeExecAllowlist). */
 const GIT_WAIT_MS = 10_000;
+
+/** What a turn runs on, and the number in the log of the last time that somebody chose it. */
+interface Choice {
+  runsOn: RunOptions;
+  chosenAt: number | undefined;
+}
 
 interface TurnOptions {
   beforeTurnEnded?: (stopReason: string) => void;
@@ -1510,8 +1515,7 @@ export class SessionManager {
     params: PromptRequest,
     options?: TurnOptions,
   ): Promise<PromptResponse> {
-    let runsOn: RunOptions;
-    let choice: number | undefined;
+    let choice: Choice;
     try {
       // A new turn: the vendor may leave the mode and be set back again.
       session.vendorModeRestores = undefined;
@@ -1522,9 +1526,9 @@ export class SessionManager {
       session.heldFor = undefined;
       clearTimeout(session.idleTimer);
       session.promptSeq = append(() => this.store.setStatus(id, "running", this.pid)).seq;
-      // Read in the step that put the prompt in the log: a change from now on is for the next one.
-      runsOn = runOptions(this.mustGet(id));
-      choice = this.store.lastEventOfKind(id, "options_changed")?.seq;
+      // Read in the step that put the prompt in the log: a change from now on is for the next one. Only another provider
+      // is for this one too, as long as none has begun to answer it (runTurn).
+      choice = this.choiceOf(id);
       this.changed({ sessionId: id, kind: "status" });
     } catch (error) {
       try {
@@ -1537,15 +1541,19 @@ export class SessionManager {
       }
       throw error;
     }
-    return this.runTurn(id, session, params, runsOn, choice, options);
+    return this.runTurn(id, session, params, choice, options);
+  }
+
+  /** What a session runs on now. */
+  private choiceOf(id: SessionId): Choice {
+    return { runsOn: runOptions(this.mustGet(id)), chosenAt: this.store.lastEventOfKind(id, "options_changed")?.seq };
   }
 
   private async runTurn(
     id: SessionId,
     session: LiveSession,
     params: PromptRequest,
-    runsOn: RunOptions,
-    choice: number | undefined,
+    { runsOn, chosenAt }: Choice,
     options?: TurnOptions,
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
@@ -1553,16 +1561,22 @@ export class SessionManager {
     let given: SessionBackend | undefined; // The vendor that was given the message, to send it.
     const message = options?.message;
     let kept: KeptBack | undefined;
+    let moved = false; // The chat has gone to another provider since `runsOn` was read, so the message goes there.
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
     const beforeSend = () => {
       // Another monadd can have closed the session too.
       const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
       kept = over ? { why: "over" } : message && this.keepsBack(session, message);
-      session.sent = !kept;
       if (kept) {
+        session.sent = false;
         throw new NotSentError(kept);
       }
+      moved = providerName(this.mustGet(id).backend) !== providerName(runsOn.backend);
+      if (moved) {
+        throw new Error("the chat went to another provider before the message was sent");
+      }
+      session.sent = true;
     };
     try {
       let backend = await this.ensureBackend(session, runsOn);
@@ -1571,22 +1585,30 @@ export class SessionManager {
         backend = await this.ensureBackend(session, runsOn);
       }
       given = backend;
-      backend.useOptions?.(runsOn, choice !== session.toldChoice);
-      session.toldChoice = choice;
-      let response: PromptResponse;
-      try {
-        response = await backend.prompt(forVendor(params), beforeSend);
-      } catch (error) {
-        if (!kept) {
-          throw error;
-        }
-        if (kept.why !== "over") {
-          if (kept.why === "notWritable" && !kept.switching && backend !== before) {
-            await this.dropBackend(session); // The next message needs one that starts in the folder as it is then.
+      let response: PromptResponse | undefined;
+      // Once, and again for each provider that the chat goes to before one begins to answer.
+      while (!response) {
+        backend.useOptions?.(runsOn, chosenAt !== session.toldChoice);
+        session.toldChoice = chosenAt;
+        moved = false;
+        try {
+          response = await backend.prompt(forVendor(params), beforeSend);
+        } catch (error) {
+          if (moved) {
+            ({ runsOn, chosenAt } = this.choiceOf(id));
+            continue;
           }
-          throw new NotSentError(kept); // Whatever the backend made of it.
+          if (!kept) {
+            throw error;
+          }
+          if (kept.why !== "over") {
+            if (kept.why === "notWritable" && !kept.switching && backend !== before) {
+              await this.dropBackend(session); // The next message needs one that starts in the folder as it is then.
+            }
+            throw new NotSentError(kept); // Whatever the backend made of it.
+          }
+          response = { stopReason: "cancelled" };
         }
-        response = { stopReason: "cancelled" };
       }
       if (isOver(session)) {
         return response; // The close said how this turn ended.
@@ -1752,7 +1774,7 @@ export class SessionManager {
    */
   private moveTo(record: SessionRecord, backend: string, sentence?: string): { agreed: Array<[string, string]>; isNew: boolean } | undefined {
     const [was, is] = [parseBackendId(record.backend), parseBackendId(backend)];
-    const [from, to] = [providerName(was), providerName(is)];
+    const [from, to] = [providerName(record.backend), providerName(backend)];
     const moves = this.receiverOf !== undefined && from !== undefined && to !== undefined && from !== to;
     if (is === undefined || (!moves && !isDeepStrictEqual({ ...was, model: "" }, { ...is, model: "" }))) {
       throw new Error(`session ${record.id} stays on its harness and provider: ${record.backend} cannot become ${backend}`);
@@ -2755,7 +2777,8 @@ function isOver({ over }: LiveSession): boolean {
 }
 
 /** The provider of an id of monad's own loop whose address is the settings' to say. */
-function providerName(spec: BackendSpec | undefined): string | undefined {
+function providerName(backend: string): string | undefined {
+  const spec = parseBackendId(backend);
   return spec?.kind === "native" && spec.baseURL === undefined ? spec.provider : undefined;
 }
 

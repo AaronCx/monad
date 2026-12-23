@@ -7,7 +7,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
-import type { EventRecord, SessionMode } from "@aaroncx/protocol";
+import { type EventRecord, parseBackendId, type SessionMode } from "@aaroncx/protocol";
 import { MockLanguageModelV4 } from "ai/test";
 import {
   createNativeBackend,
@@ -15,6 +15,7 @@ import {
   type NativeBackendOptions,
   type TurnStats,
 } from "../../src/native/index.ts";
+import { addressMark, providerPlace } from "../../src/native/provider.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
 
 type Stream = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"];
@@ -167,6 +168,11 @@ export function daemon(scripts: Script[], setup: Setup = {}) {
   const manager = new SessionManager({
     store,
     env,
+    receiverOf: (backend) => {
+      const spec = parseBackendId(backend);
+      const place = spec?.kind === "native" ? providerPlace(spec.provider, env) : undefined;
+      return place && { mark: addressMark(place.baseURL), ask: `${place.id} gets it` }; // monadd has whole sentences.
+    },
     createBackend: async (record, hooks) => {
       const backend = await factory(record, hooks);
       backends.push(backend);

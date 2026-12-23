@@ -1,8 +1,8 @@
-import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeOpenAI } from "../fixtures/fake-openai.ts";
-import { cleanUpDaemons, daemon, errors, results, session, type Setup, updateOf } from "./scripted.ts";
+import { cleanUpDaemons, daemon, errors, results, session, type Setup, shape, updateOf } from "./scripted.ts";
 
 /**
  * Another model of the same provider for a session of monad's own loop (decision records 0011 and 0014). The loop
@@ -168,6 +168,89 @@ test("a choice looks the settings up again, also when it comes back to the model
   } finally {
     other.stop();
   }
+});
+
+describe("a chat that goes to another provider while its message is on the way", () => {
+  /** "busy" answers as `answers` says, one request after the other, and "pc" is the fake server. */
+  async function between(answers: Array<() => Promise<Response>>) {
+    const asked: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      async fetch(request) {
+        asked.push(((await request.json()) as { messages: Array<{ role: string }> }).messages.at(-1)?.role ?? "");
+        return (await answers.shift()?.()) ?? new Response("no more", { status: 500 });
+      },
+    });
+    const config = { providers: { busy: { baseURL: `http://127.0.0.1:${server.port}/v1` }, pc: { baseURL: fake.url } } };
+    const run = await session([], real({ backend: "native:busy/big", config }));
+    return { ...run, asked, stop: () => server.stop(true) };
+  }
+  const overloaded = (ms: number) => new Response("overloaded", { status: 503, headers: { "retry-after-ms": `${ms}` } });
+  const until = async (ready: () => boolean) => {
+    while (!ready()) {
+      await Bun.sleep(2);
+    }
+  };
+
+  test.each(["while the server has the request", "in the wait before the next one"])("it goes there: %s", async (when) => {
+    const gate = Promise.withResolvers<void>();
+    const run = await between([
+      async () => {
+        await gate.promise;
+        return overloaded(300);
+      },
+    ]);
+    try {
+      const before = fake.requests.length;
+      const sent = run.prompt("hello");
+      await until(() => run.asked.length === 1);
+      if (when.startsWith("in the wait")) {
+        gate.resolve();
+        await Bun.sleep(100);
+      }
+      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, "pc gets it");
+      gate.resolve();
+      expect((await sent).stopReason).toBe("end_turn");
+      expect(run.asked).toEqual(["user"]);
+      expect(fake.requests).toHaveLength(before + 1);
+      expect([lastRequest().model, texts().slice(1)]).toEqual(["qwen", ["user: hello"]]);
+      expect(shape(run.log())).toEqual(["session_created", "prompt", "options_changed", "agent_message_chunk", "agent_message_chunk", "usage_update", "turn_ended"]);
+    } finally {
+      run.stop();
+    }
+  });
+
+  test("a turn that a model began to answer ends there, also where one of its requests has to be sent again", async () => {
+    const gate = Promise.withResolvers<void>();
+    const events = (...choices: object[]) =>
+      new Response(`${choices.map((choice) => `data: ${JSON.stringify({ id: "c", choices: [{ index: 0, ...choice }] })}\n\n`).join("")}data: [DONE]\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    const call = { index: 0, id: "one", type: "function", function: { name: "read_file", arguments: '{"path":"README.md"}' } };
+    const run = await between([
+      async () => events({ delta: { tool_calls: [call] } }, { delta: {}, finish_reason: "tool_calls" }),
+      async () => {
+        await gate.promise;
+        return overloaded(10);
+      },
+      async () => events({ delta: { content: "done" } }, { delta: {}, finish_reason: "stop" }),
+    ]);
+    try {
+      const before = fake.requests.length;
+      const sent = run.prompt("read it");
+      await until(() => run.asked.length === 2);
+      run.manager.setOptions(run.id, { backend: "native:pc/qwen" }, { kind: "computer" }, "pc gets it");
+      gate.resolve();
+      expect((await sent).stopReason).toBe("end_turn");
+      expect([run.asked, fake.requests.length]).toEqual([["user", "tool", "tool"], before]);
+      await run.prompt("and now?");
+      expect([run.asked.length, texts().slice(-2)]).toEqual([3, ["assistant: done", "user: and now?"]]);
+    } finally {
+      run.stop();
+    }
+  });
 });
 
 test("what was shortened to fit a small model is whole for the next one", async () => {

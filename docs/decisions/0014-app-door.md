@@ -724,7 +724,7 @@ the file anew, so one that the owner has changed there since holds from then on 
   not known yet, or the loop's, and an empty list is a model that has none. A session whose own model has lost its effort
   has it back at the vendor's own once that model is named again: there may be no other model to name.
 - *When it holds.* From the next message on. A turn keeps the model with which it began, also when the vendor of that turn
-  is still starting. **A message that waits runs with what holds when it starts,** not with what held when it was sent:
+  is still starting. (Another provider is another matter: below.) **A message that waits runs with what holds when it starts,** not with what held when it was sent:
   who changes the model while messages wait means them too, and a queue where each message has a model of its own would be
   something else to show and to explain. No vendor is asked by the request and none is started, so it works the same while
   the vendor sleeps, after a restart of monadd, and in a session whose turn another monadd runs.
@@ -802,8 +802,16 @@ POST /app/v1/sessions/<id>/provider
   more. 401 `signature_invalid` and `nonce_refused` as for a start. 404 `not_found`, 409 `session_closed`, 403
   `not_writable` and 429 `too_many_changes` as above; a refusal does not count for the ten. How the server stands is no
   reason to refuse: the next message says what is wrong.
-- *When it holds* is as for a model, above: from the next message on, for one that waits too, and a queue that is held stays
-  held. The agreement is no signature for a message: where messages are signed, one that waits needs its own.
+- *When it holds.* From the next message on, for one that waits too, and a queue that is held stays held. The agreement is
+  no signature for a message: where messages are signed, one that waits needs its own.
+- *A message on its way* goes to the provider that the chat has in the step in which it is sent ("The step in which it
+  leaves", above): each request of a turn's first step asks, and one for a provider that the chat has left is not made.
+  The message goes to the next one in the same turn. So a chat that somebody takes away from a server that is overloaded
+  gets its answer from the other one, and the first gets nothing more. The log has the prompt, the change and the answer,
+  and no event of its own for that. A request that is out stays out, and a turn that a model has begun to answer ends with
+  that model. The wait before the next request, a minute at most, is not made shorter. If the next provider cannot be used,
+  the turn fails and says why, and the one before does not get the message again. What keeps a message back comes first: a
+  cancel, a close, a phone that was revoked, a folder, a signature.
 - *What is kept.* `agreed` in the event has the sentence, only where this change was the agreement. `GET .../options` does
   not say what a chat agreed to: an app tries the `PUT`, and asks when it is told to.
 
@@ -2388,8 +2396,10 @@ solve" there.
 - `providers-v1`: `packages/engine/test/session-options.test.ts` (what is asked and written, what is never written, two
   monadds, a database from before), `apps/daemon/test/app-providers.test.ts` (both routes: signatures, sentences, bodies,
   every refusal, the limit, two phones, the mark of an address, what a phone gets), `app-providers-monadd.test.ts` (a real
-  monadd with four strict fake servers: nothing goes out without an agreement, and one chat through all of them and back, in
-  both modes, across a restart).
+  monadd with four strict fake servers: nothing goes out without an agreement, one chat through all of them and back, in
+  both modes, across a restart, and a message that a busy server did not take). A message on its way: the first and the last
+  of these, and `packages/backends/test/native/model-change.test.ts` (over HTTP, before the first request, between two, and in
+  a later step of the turn).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with
   a terminal and two phones, who is told, a vendor that takes a question back, ends or is stopped, a cancel, a close, the
   words of a denial, a log of e618a9e and back), `packages/backends/test/withdrawn-questions.test.ts` (the same with the

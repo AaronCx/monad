@@ -374,6 +374,39 @@ for (const mode of ["interactive", "fix"] as const) {
   });
 }
 
+test("a message that a busy server did not take goes to the provider that a person chose meanwhile, and once", async () => {
+  let refused = 0;
+  const busy = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => {
+      refused += 1;
+      return new Response("overloaded", { status: 503, headers: { "retry-after": "2" } });
+    },
+  });
+  try {
+    configure(`http://127.0.0.1:${busy.port}`);
+    const first = await boot();
+    const phone = await pairedPhone(first);
+    const projectId = await project(first);
+    const body = { projectId, backend: MODELS.nemo, mode: "fix", ownCopy: true, prompt: { id: "start", text: "read it" } };
+    const { status, json } = await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
+    expect(status).toBe(200);
+    await waitFor(() => refused === 1, "the request that the server refuses");
+    expect((await say(phone, json.id, "behind", "read it too")).json.state).toBe("queued");
+    expect((await agree(phone, json.id, MODELS.claude)).status).toBe(200);
+    await waitFor(async () => (await phone.send("GET", `/app/v1/sessions/${json.id}/queue`)).json.prompts.length === 0, "the queue");
+    await idle(phone, json.id);
+    expect([refused, servers.claude.refusals, servers.claude.requests.length]).toEqual([1, [], 4]);
+    const events = await eventsOf(phone, json.id);
+    const told = events.map(({ kind }) => kind).filter((kind) => ["prompt", "options_changed", "turn_ended", "error"].includes(kind));
+    expect(told).toEqual(["prompt", "options_changed", "turn_ended", "prompt", "turn_ended"]);
+    expect(shown(JSON.stringify(events), [`http://127.0.0.1:${busy.port}`])).toEqual([]);
+  } finally {
+    busy.stop(true);
+  }
+});
+
 test("a name that leads to another server now: it gets nothing unasked, and after the agreement the old one gets nothing more", async () => {
   const [old, moved] = [startFakeOpenAI(), startFakeOpenAI()];
   try {

@@ -50,7 +50,7 @@ function open(
 ) {
   const store = new SessionStore({ dbPath, index: false });
   closers.push(() => store.close());
-  const seen = { starts: [] as SessionRecord[], turns: [] as Turn[], modes: [] as SessionMode[], closed: 0 };
+  const seen = { starts: [] as SessionRecord[], failed: [] as Array<string | undefined>, turns: [] as Turn[], modes: [] as SessionMode[], closed: 0 };
   const vendor = {
     offers: (_model: string | undefined): boolean => true,
     /** A start waits for it. */
@@ -63,6 +63,8 @@ function open(
     cancelling: undefined as Promise<void> | undefined,
     /** Whether it can be told what to run on. */
     hears: true,
+    /** Each is a request that fails, and what its next try waits for. */
+    failures: [] as Array<Promise<void>>,
     /** Whether the vendor that runs now has to be opened again. */
     reopens: false,
     /** Ends the vendor that runs now, as a crash does. */
@@ -113,6 +115,11 @@ function open(
         prompt: async (params: PromptRequest, beforeSend) => {
           check(on?.model);
           beforeSend();
+          for (let again = vendor.failures.shift(); again; again = vendor.failures.shift()) {
+            seen.failed.push(on?.backend);
+            await again;
+            beforeSend();
+          }
           const { promise, resolve } = Promise.withResolvers<PromptResponse>();
           const [block] = params.prompt;
           const text = block?.type === "text" ? block.text : undefined;
@@ -580,6 +587,133 @@ describe("another provider (decision record 0017)", () => {
     other.manager.setOptions(id, { backend: PC });
     other.manager.setOptions(id, { backend: PAID });
     expect(await turn("p3")).toBe(true);
+  });
+
+  // Between its start and its sending a message can wait long: for a backend that starts, and for the next try of a request.
+  describe("a message on its way as the chat goes to another provider", () => {
+    const send = ({ manager }: Open, id: string, kind: "phone" | "computer") => {
+      if (kind === "phone") {
+        manager.submit(id, message("p1"));
+      } else {
+        manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "say p1" }] }).catch(() => {});
+      }
+    };
+    const ran = ({ seen }: Open) => seen.turns.map(({ text, on }) => `${text}: ${on?.backend}`);
+
+    test.each(["phone", "computer"] as const)("goes there, and no request more to the one that it left: from the %s", async (kind) => {
+      const { receiverOf, ask } = world();
+      const monad = open(newDb(), { receiverOf });
+      const { manager, seen, vendor } = monad;
+      const { id } = await manager.create({ cwd: "/tmp/repo", backend: PAID });
+      const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      vendor.failures.push(first.promise, second.promise);
+      send(monad, id, kind);
+      await until(() => seen.failed.length === 1, "the request that failed");
+      manager.setOptions(id, { backend: OTHER }, phone, ask(OTHER));
+      first.resolve();
+      await until(() => seen.failed.length === 2, "the request to the next one");
+      // It can fail there too, and a chat can go on more than once.
+      manager.setOptions(id, { backend: PAID });
+      second.resolve();
+      await until(() => seen.turns.length === 1, "the turn");
+      expect(seen.failed).toEqual([PAID, OTHER]);
+      expect(seen.turns[0]).toMatchObject({ on: { backend: PAID }, chosen: true });
+      seen.turns[0]?.end();
+      await idle(monad, id);
+      // One message, one turn, and nothing that an app would have to explain.
+      expect([ran(monad), errorsOf(monad, id), waiting(monad, id)]).toEqual([[`say p1: ${PAID}`], [], { held: false, prompts: [] }]);
+      expect(monad.store.replay(id).map(({ kind }) => kind)).toEqual(["session_created", "prompt", "options_changed", "options_changed", "turn_ended"]);
+      expect(monad.store.replay(id).at(-1)?.payload).toEqual({ stopReason: "end_turn" });
+    });
+
+    test("goes there too while its backend still starts, and what waits behind it as well", async () => {
+      const path = newDb();
+      const { receiverOf, ask } = world();
+      const first = open(path, { receiverOf });
+      const { id } = await first.manager.create({ cwd: "/tmp/repo", backend: PC });
+      first.store.close();
+      const monad = open(path, { receiverOf });
+      const { manager, seen, vendor } = monad;
+      const gate = Promise.withResolvers<void>();
+      vendor.starting = gate.promise;
+      manager.submit(id, message("p1"));
+      await until(() => seen.starts.length === 1, "the start");
+      manager.submit(id, message("p2"));
+      manager.setOptions(id, { backend: PAID }, phone, ask(PAID));
+      gate.resolve();
+      await until(() => seen.turns.length === 1, "the first turn");
+      seen.turns[0]?.end();
+      await until(() => seen.turns.length === 2, "the second turn");
+      seen.turns[1]?.end();
+      await idle(monad, id);
+      expect(ran(monad)).toEqual([`say p1: ${PAID}`, `say p2: ${PAID}`]);
+      expect([seen.starts.length, errorsOf(monad, id)]).toEqual([1, []]);
+    });
+
+    test("stays where the turn began when only the model is another one, and once a request of it is answered", async () => {
+      const { receiverOf, ask } = world();
+      const monad = open(newDb(), { receiverOf });
+      const { manager, seen, vendor } = monad;
+      const { id } = await manager.create({ cwd: "/tmp/repo", backend: PC });
+      const gate = Promise.withResolvers<void>();
+      vendor.failures.push(gate.promise);
+      send(monad, id, "phone");
+      await until(() => seen.failed.length === 1, "the request that failed");
+      manager.setOptions(id, { backend: "native:pc/llama" });
+      gate.resolve();
+      await until(() => seen.turns.length === 1, "the turn");
+      manager.setOptions(id, { backend: PAID }, phone, ask(PAID));
+      await Bun.sleep(20);
+      seen.turns[0]?.end();
+      await idle(monad, id);
+      expect(ran(monad)).toEqual([`say p1: ${PC}`]);
+    });
+
+    test("is kept back as any other: cancelled, closed, or without the signature that it needs by then", async () => {
+      for (const what of ["cancel", "close", "fix"] as const) {
+        const { receiverOf, ask } = world();
+        const monad = open(newDb(), { receiverOf });
+        const { manager, seen, vendor } = monad;
+        const { id } = await manager.create({ cwd: "/tmp/repo", backend: PC, trust: "trusted" });
+        const gate = Promise.withResolvers<void>();
+        vendor.failures.push(gate.promise);
+        send(monad, id, "phone");
+        await until(() => seen.failed.length === 1, "the request that failed");
+        manager.setOptions(id, { backend: PAID }, phone, ask(PAID));
+        const done = what === "cancel" ? manager.cancel(id) : what === "close" ? manager.close(id) : manager.setMode(id, "fix");
+        if (what === "fix") {
+          await done;
+        }
+        gate.resolve();
+        await done;
+        await until(() => !manager.inTurn(id), "the end of the turn");
+        expect({ what, turns: seen.turns.length, failed: seen.failed }).toEqual({ what, turns: 0, failed: [PC] });
+        expect({ what, queue: waiting(monad, id) }).toEqual({ what, queue: what === "fix" ? { held: true, prompts: ["p1"] } : { held: false, prompts: [] } });
+        expect(monad.store.replay(id).some(({ payload }) => (payload as { notSent?: number } | null)?.notSent === firstPrompt(monad, id))).toBe(true);
+      }
+    });
+
+    test("ends with the reason where the next provider cannot be used, and nobody gets it", async () => {
+      const { receiverOf, ask } = world();
+      const monad = open(newDb(), { receiverOf });
+      const { manager, seen, vendor } = monad;
+      const { id } = await manager.create({ cwd: "/tmp/repo", backend: PC });
+      const gate = Promise.withResolvers<void>();
+      vendor.failures.push(gate.promise);
+      send(monad, id, "phone");
+      await until(() => seen.failed.length === 1, "the request that failed");
+      manager.setOptions(id, { backend: PAID }, phone, ask(PAID));
+      vendor.hears = false;
+      gate.resolve();
+      await until(() => errorsOf(monad, id).length === 1, "the failure");
+      // It was let out to the first one, so it stays in the conversation, as any message whose request failed.
+      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: "the settings cannot be read" });
+      expect([seen.turns.length, seen.failed]).toEqual([0, [PC]]);
+      vendor.hears = true;
+      manager.submit(id, message("p2"));
+      await until(() => seen.turns.length === 1, "the next message");
+      expect(seen.turns[0]).toMatchObject({ text: "say p2", on: { backend: PAID }, chosen: true });
+    });
   });
 });
 
