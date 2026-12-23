@@ -28,6 +28,8 @@ private actor HangingLine: Transport {
         waiting = []
         all.forEach { $0.resume(returning: arrives) }
     }
+    /// Only the first one goes on. Whatever comes after it hangs too.
+    func letOneGo() { if !waiting.isEmpty { waiting.removeFirst().resume(returning: true) } }
     /// What the phone takes for lost comes to the computer all the same.
     func bringTheLost() async throws {
         for request in lost { _ = try await host.send(request) }
@@ -422,6 +424,24 @@ extension MachineStore {
         await screen.talk.takeBack(two.id)
         #expect(screen.talk.draft == "two" && screen.talk.outbox.allSatisfy { $0.id != two.id })
         #expect(await screen.prompts() == ["one"])
+        await screen.end()
+    }
+
+    /// From its turn on it can be on the computer, and is no message any more that only the phone has. Given back at once, it would run beside
+    /// what the person makes of it.
+    @Test func aMessageWhoseTurnHasComeIsNotTakenBackAtOnce() async throws {
+        let screen = try await open()
+        let sending = try await send("one", thatHangsBefore: "two", in: screen)
+        await screen.line.letOneGo()
+        try await eventually("the next one went out") { await screen.line.count == 2 }
+        try await eventually("it hangs") { await screen.line.isHanging }
+        let two = try sent("two", in: screen)
+        #expect(two.state == .sending)
+        await screen.talk.takeBack(two.id)
+        #expect(screen.talk.draft.isEmpty && screen.talk.outbox.last == two)
+        await screen.line.letGo()
+        for one in sending { await one.value }
+        #expect(await screen.prompts() == ["one", "two"])
         await screen.end()
     }
 
