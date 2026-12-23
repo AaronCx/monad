@@ -288,6 +288,6 @@ struct SessionRow: View {
     }
 
     private var facts: String {
-        [item.summary.project?.name, item.machine, item.model].compactMap(\.self).joined(separator: " \u{00B7} ")
+        [item.summary.project?.name, item.machine, item.model.map(Exact.shown)].compactMap(\.self).joined(separator: " \u{00B7} ")
     }
 }
