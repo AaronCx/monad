@@ -614,6 +614,39 @@ describe("another provider (decision record 0017)", () => {
     expect([one.store.get(id)?.backend, JSON.parse(column(path, id) ?? "")]).toEqual([PAID, all]);
   });
 
+  test("two monadds: one moves the chat as the other judges it, which judges it anew", async () => {
+    const path = newDb();
+    const { receiverOf } = world();
+    let meanwhile: (() => void) | undefined;
+    const one = open(path, {
+      pid: 1001,
+      receiverOf: (backend) => {
+        const receiver = receiverOf(backend);
+        meanwhile?.();
+        return receiver;
+      },
+    });
+    const { id } = await one.manager.create({ cwd: "/tmp/repo", backend: PC });
+    const other = open(path, { pid: 1002, receiverOf });
+    const moves = (backend: string) => {
+      meanwhile = () => {
+        meanwhile = undefined;
+        other.manager.setOptions(id, { backend }, phone, receiverOf(backend)?.ask);
+      };
+    };
+    moves(OTHER);
+    expect(one.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toBe("agreed");
+    expect(eventsOf(one, id, "options_changed").map(({ payload }) => (payload as { backend: string }).backend)).toEqual([OTHER, PAID]);
+    expect(JSON.parse(column(path, id) ?? "")).toEqual({ pc: "pc-1", anthropic: "anthropic-1", openrouter: "openrouter-1" });
+    // It is there already by then.
+    one.manager.setOptions(id, { backend: PC });
+    moves(PAID);
+    expect(one.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID)?.ask)).toBe("same");
+    // And without an agreement the refusal is the usual one.
+    const { id: next } = await one.manager.create({ cwd: "/tmp/repo", backend: PC });
+    expect(() => one.manager.setOptions(next, { backend: PAID })).toThrow(agreementNeeded);
+  });
+
   describe("a provider that cannot be used as it is set up now", () => {
     const file = "/somewhere/providers.json";
     const NO_KEY = () => new BackendSetupError(`anthropic has no key in ${file}`, "monad cannot use anthropic", "model");

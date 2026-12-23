@@ -56,7 +56,7 @@ import {
   type PermissionPolicyHooks,
   type SettledQuestion,
 } from "./policy.ts";
-import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
+import { LOG_READ_BATCH, type LoggedEvent, ProviderChangedError, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
 import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
@@ -1772,10 +1772,17 @@ export class SessionManager {
       ...(move?.isNew ? { agreed: sentence } : {}),
       ...(by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
     };
-    if (!same) {
-      this.appendAndPublish(id, "options_changed", payload, () =>
-        move ? this.store.setProvider(id, record.backend, options, move.agreed) : this.store.setOptions(id, options),
-      );
+    try {
+      if (!same) {
+        this.appendAndPublish(id, "options_changed", payload, () =>
+          move ? this.store.setProvider(id, record.backend, options, move.agreed) : this.store.setOptions(id, options),
+        );
+      }
+    } catch (error) {
+      if (error instanceof ProviderChangedError) {
+        return this.setOptions(id, options, by, sentence); // By another monadd, since this one judged: so once more.
+      }
+      throw error;
     }
     const session = this.live.get(id);
     if (session?.switching) {

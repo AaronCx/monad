@@ -73,6 +73,9 @@ export interface SessionStoreOptions {
 
 export class SessionStoreModeError extends Error {}
 
+/** Another monadd moved the session to another provider since this one read it (SessionStore.setProvider). */
+export class ProviderChangedError extends Error {}
+
 
 /**
  * Generation of the derived index (search_fts, session_repos, index_state),
@@ -1345,14 +1348,15 @@ export class SessionStore {
 
   /**
    * Another provider, in one step with the ones that count as agreed from now on, which are added to the others. Called as
-   * setOptions is. Only for a session that is still on `was`: another monadd can have moved it since it was judged.
+   * setOptions is. Only for a session that is still on `was`: another monadd can have moved it since it was judged
+   * (ProviderChangedError).
    */
   setProvider(id: SessionId, was: string, { backend, model, effort }: RunOptions, agreed: Array<[string, string]>): void {
     const moved = this.db
       .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id AND backend = $was")
       .run({ id, was, backend, model: model ?? null, effort: effort ?? null });
     if (moved.changes === 0) {
-      throw new Error(`session ${id} is not on ${was} any more`);
+      throw new ProviderChangedError(`session ${id} is not on ${was} any more`);
     }
     this.agree(id, agreed);
   }
