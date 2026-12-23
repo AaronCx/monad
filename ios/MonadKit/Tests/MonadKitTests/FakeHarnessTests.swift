@@ -131,6 +131,20 @@ import Testing
         }
     }
 
+    /// Without a model the list says nothing against an effort, so the vendor does, and a session was made for that.
+    @Test func anEffortWithoutAModelHasToBeOneOfSomeModel() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        await #expect(throws: Self.noEffort) { try await client.start(new("claude-acp", nil, "max")) }
+        let made = try await client.sessions().sessions
+        #expect(made.map(\.state) == [.closed])
+        #expect(await studio.log(of: made[0].id)[1].payload == ["message": "the vendor does not offer effort \"max\" (offered: medium, high)"])
+        #expect(try await client.start(new("claude-acp", nil, "high", id: "q")).effort == "high")
+        // Where no effort is known, there is nothing to say against any.
+        await studio.set(backends: [["id": "claude-acp", "name": "Claude", "state": "unknown"]])
+        #expect(try await client.start(new("claude-acp", nil, "max", id: "r")).effort == "max")
+    }
+
     // MARK: The options of a session
 
     private static let closed = refused(409, "session_closed", "This session is closed.")

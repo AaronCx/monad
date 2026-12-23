@@ -238,7 +238,10 @@ struct FakeHarnesses: Sendable {
         let isLoop = Self.loop(choice.backend) != nil, everywhere = Self.models(entry(choice.backend)?["models"]) ?? [], own = ownList(of: session)
         let models = isLoop ? models(of: session, on: choice.backend) : own.map { Self.fill($0, from: everywhere) } ?? everywhere
         let offered = models.filter { !refusedModels.contains($0.id) }
-        var efforts = offered.first { $0.id == choice.model }?.efforts?.filter { !refusedEfforts.contains($0) }
+        var efforts = offered.first { $0.id == choice.model }?.efforts
+        // Nobody knows which model it runs when none was chosen, so there any effort will do that one of them has.
+        if choice.model == nil { efforts = offered.compactMap(\.efforts).reduce(nil) { all, more in (all ?? []) + more.filter { all?.contains($0) != true } } }
+        efforts?.removeAll { refusedEfforts.contains($0) }
         let effort = choice.effort.flatMap { refusedEfforts.contains($0) || efforts?.contains($0) == false ? $0 : nil }
         if effort != nil { efforts = efforts ?? [] }
         if !isLoop, !models.isEmpty {
