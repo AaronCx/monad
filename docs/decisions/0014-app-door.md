@@ -184,8 +184,8 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
 | `GET /v1/app/devices` | The devices paired now |
 | `DELETE /v1/app/devices/:id` | Revokes one |
-| `GET /v1/app/permissions` | The phones that may choose that nothing asks in a session, and the sessions where that is so (record 0018). That a phone may is no route |
-| `DELETE /v1/app/permissions/skip` | Takes it from every phone, and every session asks again |
+| `GET /v1/app/permissions` | The phones that may choose that nothing asks in a session, the sessions where that is so, and the path of monadd's database (record 0018). That a phone may is no route |
+| `DELETE /v1/app/permissions/skip` | Takes it from every phone, and the sessions in which nothing asks ask again |
 | `POST /v1/sessions/:id/permissions` | `{"permissions":"ask"}`: one session asks again. 403 `phone_only` or `not_available` for any other word |
 | `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b), and beside them the areas |
 | `POST /v1/projects` | `{"path", "name"?, "area"?}`: registers a folder (milestone 3b), or with `"area":true` names an area; 400 `folder_refused` with the reason |
@@ -214,7 +214,7 @@ it, on the computer (`pairing.ts`).
 
 `packages/engine/src/devices.ts`, `DeviceStore`: its own `bun:sqlite` handle on monad's database file (WAL,
 `busy_timeout`, `synchronous = FULL`, so that a phone that was revoked stays so after a power cut), with its own tables
-`app_devices` and `app_audit`, so the session store's file is not touched.
+`app_devices` and `app_audit`, and of record 0018 `app_may_skip` and `app_numbers`, so the session store's file is not touched.
 
 - **A device row:** id (a UUID v7), name, key kind, the two public keys (`public_key` is the approval key, `request_key`
   the other), the fingerprint of the machine's keys that the phone knows (`machine_keys`), the id of the pairing that
@@ -273,8 +273,9 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
 - A nonce comes from `POST /app/v1/challenge` or from an answer that names one. It is bound to its device (or
   pairing), lives 60 seconds and works once: presenting it spends it, also when the signature is wrong and
   whoever presents it. At most 8 are open per device; a new one pushes out the oldest. One that came with a question
-  is bound to that question too, and lives longer (section "Questions").
-- A signature that does not hold is 401 `signature_invalid`. One that holds over a nonce that is spent, too old or from
+  is bound to that question too, and lives longer (section "Questions"). When somebody has a session ask again, every open
+  one of every device is void, also at another monadd on the same database (record 0018).
+- A signature that does not hold is 401 `signature_invalid`. One that holds over a nonce that is spent, void, too old or from
   another opening of the door is 401 `nonce_refused`, on every route: the phone gets a new nonce and asks the person
   again.
 - `signedRequestRefusal` (`apps/daemon/src/app/signature.ts`) is called by the dispatcher for a route declared
@@ -1118,7 +1119,7 @@ follows.
 | a person at the computer, by an answer, a cancel or a close | `human` | `computer` |
 | a paired device, by an answer, a cancel or a close | its name, with `deviceId` | its name; `this` in a receipt to itself |
 | nobody: the agent took it back, or its process ended, also when monad stopped it or was itself stopped | `agent`, with `message` | `null` |
-| a policy of monad's | `policy:interactive`, `policy:review`, `policy:fix` | never asked |
+| a policy of monad's | `policy:interactive`, `policy:review`, `policy:fix`, and `policy:skip` where nothing asks (record 0018) | never asked |
 
 The contract has `computer` in the log as well. The log keeps `human`, which it has said since the first version and
 which the tests of held questions pin; the phone reads both as the computer. A device whose name is one of these words,

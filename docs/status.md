@@ -42,8 +42,9 @@ R3. Decision record 0014 has the design of the door and the keys.
 ## Sessions in which nothing asks: the computer's side
 
 Built 2026-12-23 on `app/modes`, from `129e8fb4` of `app/any-model-switch`, in two halves: the engine and the computer's
-commands, then the phone's requests. A person may choose, on a phone that the computer allows it, that one session asks nothing;
-every other session asks as before. Decision record 0018 has the rules and every sentence.
+commands, then the phone's requests. A person may choose, on a phone that the computer allows it, that one session asks nothing.
+For a session where nobody chose that, one thing is different: a stop while its agent still starts holds (below). Three readers went
+over it, and what they found is fixed. Decision record 0018 has the rules and every sentence.
 
 ### Gates
 
@@ -51,13 +52,15 @@ every other session asks as before. Decision record 0018 has the rules and every
 |---|---|
 | `bun run lint` | ok, 475 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,413 pass, 17 skip, 0 fail (225 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,441 pass, 17 skip, 0 fail (225 files) |
 | the pinned Claude Code against a fake model, in a session in which nothing asks | its 3 commands that only look and 9 calls that act each asked monad, and got `policy:skip`. What it did by itself after the answer went to a person |
 | a real monadd | a program with the daemon token paired itself and got nothing by it; a monadd that was killed left a session that asks |
 | a real monadd, with monad's own loop on a fake model and the phone of the tests | a session that was started for it wrote its first file with nobody asked. A phone that was paired later could neither start, change nor write to one, but had it ask again in the middle of the answer: the next command waited for a person, and two requests that were signed before were refused |
 | the monadd of `129e8fb4`, asked with the new addresses | 400 for the start and the message, 404 for the two new routes, and no session was made |
 | 43 mutations, each taking one rule out (the answer that runs, Stop, what was signed, the phone, the folder, the hour, the monadd that is gone, the one-time numbers, the typed word, and so on) | all caught. At first 10 were not: for 6 a test was added, and 4 showed that two conditions said the same thing, and one of each two is gone |
 | 14 more in the phone's requests (the signature for the word, the used id, the numbers that are taken back, when a start chooses, what the lists say, the audit and its limit) | all caught |
+| 51 more for what the readers found (whose yes a run of the checks had, a stop at the start, what a denial with words lets go, a locked database, what waits and what sends it, and so on) | 43 caught at first. For 7 a test was added or made sharper, and catches them. One showed a condition that nothing needed, and it is gone |
+| the engine of `129e8fb4` on a database in which a session had chosen it | a window cannot open that session there. Its log can be read, a message starts, and the question goes to a person. Back on this one it asks, with the reason `restart` |
 
 ### What landed
 
@@ -65,8 +68,9 @@ every other session asks as before. Decision record 0018 has the rules and every
   the mode that a waiting message was signed for (`prompt_queue.permissions`).
 - `packages/engine/src/permissions.ts`: which session can be one, with a reason and a sentence for each that cannot.
   `SessionManager.setPermissions`, `askAgain`, `recheckPermissions`, `permissionsOf`.
-- The list of phones that may (`app_may_skip`), by their approval key, and `monad permissions` with `allow skip`, `forbid skip` and
-  `ask <session>`; `monad ls` shows `skip`.
+- The list of phones that may (`app_may_skip`), by their approval key, and `monad permissions` with `allow skip`, which asks
+  which of the paired phones, `forbid skip` and `ask <session>`; `monad ls` shows `skip`.
+- A `monad` window and an editor hear when who says yes in their session changes (`_monad.sh/permissions_changed`).
 - `GET /v1/app/permissions`, `DELETE /v1/app/permissions/skip`, `POST /v1/sessions/<id>/permissions`, and four kinds in the audit.
 - For the phone, capability `modes-v1`: `?permissions=skip` in the signed address of a start and of a message, `POST
   /app/v1/sessions/:id/asking?permissions=skip`, also signed, and `/ask-again`, which is not. `permissions`, `permissionsBy` and
@@ -78,7 +82,10 @@ every other session asks as before. Decision record 0018 has the rules and every
 
 - The new command. No session stops asking until a person types `ALLOW` there and then signs for it with a client of their
   own, because the app cannot do it yet. The app shows "Nothing asks" at such a session and cannot write to it.
-- Two sentences on the phone are other ones: of a message that has to be signed, and of a message id that was used before.
+- Three sentences on the phone are other ones: of a message that has to be signed, of a message id that was used before, and of an
+  approval whose one-time number does not count any more.
+- A session that a phone starts and that somebody stops while its agent still starts, which can take a minute, keeps its first
+  message waiting, in every session. Before, that stop was lost and the message went out.
 
 ### Limits that remain
 
@@ -87,9 +94,13 @@ every other session asks as before. Decision record 0018 has the rules and every
 - Every paired phone can take back all open one-time numbers with `/ask-again`, as often as it wants. The others sign once more.
 - What a phone can do without a signature elsewhere it can do in such a session too, also one that may not choose it: stop an
   answer, close, take a waiting message back, choose another model.
-- A program that runs as the user can write into monad's database, or type the word in a terminal of its own (record 0018,
+- A program that runs as the user can write into monad's database, or type the word in a terminal of its own. And one that paired
+  itself before `allow skip` stands in the list there under any name it likes: the person has to know their phones (record 0018,
   "Which phones").
-- An older monad on the same database cannot open a session whose log has a `permissions_changed` event.
+- `monad attach` of an older monad on the same database cannot open a session whose log has a `permissions_changed` event. A phone
+  still can there, and is asked.
+- While another process locks the database, "ask again" is answered with an error after some seconds. Nothing says yes in that
+  session from then on all the same.
 - Claude Code on Windows was not measured, as in all tests with the real program.
 
 ## Any model in a chat: what the loop sends

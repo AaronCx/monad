@@ -525,21 +525,24 @@ sessions follow, a program that it left running. monad takes nothing back.
 So it takes two steps, one at the computer and one on the phone:
 
 ```
-monad permissions allow skip          # says what it means, and lets the phones that are paired now; you type ALLOW
+monad permissions allow skip          # asks which of your paired phones, says what it means, and you type ALLOW
 monad permissions                     # which phones may, and the sessions in which nothing asks now
 monad permissions ask <session>       # this one asks again
-monad permissions forbid skip         # no phone may any more, and every session asks again at once
+monad permissions forbid skip         # no phone may any more, and the sessions in which nothing asks ask again at once
 ```
 
 - **Only a phone can choose it**, with Face ID or Touch ID: as a session starts, or between two answers. From then on
   every message there needs that too. A phone that you pair later may not until you type `allow skip`
-  again. The computer can only take it back, and `monad run` cannot send a message to such a session.
+  again. Allow only a phone that you know: a program on your computer can pair itself and call itself a
+  phone. The computer can only take it back, and `monad attach` shows such a session and what changes
+  there, but cannot send it a message.
 - **Only in your own project**, a folder that you registered with `monad project add`, and in the folder
   itself. Reviews, fix mode, plain chats, mixed sessions, a session's own copy and folders picked in an area
   cannot have it, and monad says why.
-- **It ends by itself** an hour after the last answer, when monad starts anew, and when the session is closed or switched
-  to a review or to fix mode. Every paired phone can end it at any moment, also in the middle of an answer
-  and with no fingerprint. When you stop an answer, monad says yes to nothing more of it.
+- **It ends by itself** when no message went out for an hour after the last answer, when monad starts
+  anew, and when the session is closed or switched to a review or to fix mode. Every paired phone can end it
+  at any moment, also in the middle of an answer and with no fingerprint. When you stop an answer, monad
+  says yes to nothing more of it.
 - What `permissions.deny` of your Claude Code settings refuses stays refused in a session with Claude. It is
   no wall: the agent can reach the same thing another way. monad's own loop does not read those rules.
 
@@ -585,7 +588,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
   making monad DO anything is the policy layer plus the trust boundary above: an untrusted PR
   cannot supply a command, a prompt, or an install. One limit on the policy layer: in a review,
   shell commands the vendor agent classifies as read-only run without monad being asked at all
-  (decision record 0009). A native session asks about every command.
+  (decision record 0009). A native session asks about every command, unless a person chose that
+  [nothing asks](#a-session-in-which-nothing-asks) there.
 - Review quality is the agent's. monad scopes the diff, runs the deterministic checks, shapes
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is
   only structured when the agent ends its message with the contracted json block. Parse failures

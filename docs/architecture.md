@@ -316,7 +316,8 @@ message runs that a phone signed for that, that nobody stopped, and whose phone 
 monad extensions on top of ACP, all under the `monad.sh` prefix: the `_meta` keys
 `monad.sh/replayCount` (session/load response) and `monad.sh/status` (session/list entries),
 plus the `_monad.sh/error` notification carrying appended error events (for example a failed
-vendor context restore) to live clients. Unknown notifications are dropped by SDK-based
+vendor context restore) to live clients, and `_monad.sh/permissions_changed` with each change of who
+says yes in the session (decision record 0018). Unknown notifications are dropped by SDK-based
 clients, so non-monad editors are unaffected.
 
 Two more `_meta` keys on `session/new` (decision record 0011):
@@ -541,7 +542,8 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
 
 - `monad permissions`, `allow skip`, `forbid skip` and `ask <session>` (`apps/cli/src/permissions.ts`, decision record 0018):
   the phones that may choose that nothing asks in a session, and the sessions where that is so. `allow skip` needs a
-  terminal and a typed word, and writes into monad's database itself, because the daemon token is not to be enough for it.
+  terminal, the numbers of the phones where several are paired, and a typed word. It writes into monadd's database itself, whose path
+  monadd says, because the daemon token is not to be enough for it.
 
 ## The native loop in monadd
 
