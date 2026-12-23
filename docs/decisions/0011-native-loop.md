@@ -538,13 +538,13 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   turn: it is what a request and its answer have more than their text has at the number so far. It cannot be more than
   the model has written since it last got none of it back. What is above that is text denser than the turn began with,
   and the number goes up: tool outputs of that kind were taken for thinking before, and when "the thinking" was dropped
-  near the budget, the next request was refused. The input budget is the window less `maxOutputTokens`. Above 90% of it, the oldest tool outputs become one line each, down to 60%, never the
-  last two. Still over: the most of the model's own text per step and of each call argument that requests hold
-  is halved, from 64,000 characters down to 500. Still over: the last two outputs become a line too, if the
-  person has written since they came; those of the running turn never do. A chat with two large outputs ended
-  at once on a small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP,
-  `context_exhausted` in exec). Messages are never dropped, prompts are never cut, and the log keeps
-  everything.
+  near the budget, the next request was refused. The input budget is the window less `maxOutputTokens`. Above 90% of it,
+  the oldest tool outputs become one line each, down to 60%, never the last two. Still over: the most of the model's own
+  text per step and of each call argument that requests hold is halved, from 64,000 characters down to 500. Still over:
+  the last two outputs become a line too, if the person has written since they came; those of the running turn never do.
+  A chat with two large outputs ended at once on a small model before, also at "hello". Still over: the turn ends
+  (`max_tokens` in ACP, `context_exhausted` in exec), under the condition that follows. Messages are never dropped,
+  prompts are never cut, and the log keeps everything.
 - A turn ends for its size without a request only after its first one and by this model's own count, or when it is too
   long at 0.25. A wrong number would never be corrected otherwise, and the chat would be over. The count in the log, for
   the first request after a restart or on another model, can have thinking in it, and is taken for one token a character
@@ -552,9 +552,10 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   text since: after 16,000 Chinese characters a log in English looked nearly twice as long as it was. Both shorten and
   end nothing, and what they shortened is whole again at the next message once the model has counted, which costs the
   server one prompt-cache miss.
-- So a chat that really is too long is sent at every message, and the server's refusal says so. Ollama refuses nothing: it
-  leaves out the oldest messages itself until the rest fits (`chatPrompt` in
-  [its source](https://github.com/ollama/ollama/blob/main/server/prompt.go)), and the model answers without them.
+- So a chat that really is too long is sent at every message, and the server's refusal says so. Ollama does not refuse it
+  but leaves out the oldest messages until the rest fits (`chatPrompt` in
+  [its source](https://github.com/ollama/ollama/blob/main/server/prompt.go)), and the model answers without them. monad
+  does not notice that and says nothing.
 - When a server refuses a request as too long and the turn fails with that, nobody knows how far it was over. A character
   is then taken for at least two budgets divided by the characters of that request: the next message finds half of the
   chat at the most, if that much can go, and it stays so. With one budget a chat in dense text was refused up to five
