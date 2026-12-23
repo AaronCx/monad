@@ -73,13 +73,14 @@ test.each([
   const claude = counting({ window: 200_000, thinks });
   const settings = models(200_000, 32_000);
   const run = await session([], { config: settings, options: { model: keepThinking(claude.model) } });
-  readme(run, 60);
+  readme(run, 600);
   expect(await run.prompt(`read ${steps}`)).toMatchObject({ stopReason: "end_turn" });
   expect(Math.max(...claude.inputs)).toBeWithin(100_000, 168_000); // It had its thinking as long as there was room.
   expect(await run.prompt("go on")).toMatchObject({ stopReason: "end_turn" });
   const prompt = await goOn(run, keepThinking(claude.model), settings);
   expect(await prompt("hello?")).toBe("end_turn");
   expect(errors(run.log())).toEqual([]);
+  expect(JSON.stringify(claude.model.doStreamCalls.map((sent) => sent.prompt))).not.toContain("[output elided");
 });
 
 test("a long message after a turn with much thinking is sent", async () => {
@@ -101,6 +102,16 @@ test.each([25_000, 60_000])("a short chat with a thought of %i tokens moves to a
   expect(await prompt("hello")).toBe("end_turn");
   expect(JSON.stringify(local.model.doStreamCalls[0]?.prompt)).not.toContain("[output elided");
   expect(await prompt("hello again")).toBe("end_turn");
+});
+
+test("a count from the log ends no turn, even when nothing is left to shorten", async () => {
+  const claude = counting({ window: 200_000, thinks: 60_000 });
+  const run = await session([], { config: models(200_000, 64_000), options: { model: keepThinking(claude.model) } });
+  await run.prompt("a word ".repeat(4000));
+  const local = counting({ window: 32_768 });
+  const prompt = await goOn(run, local.model, models(32_768, 8192));
+  expect(await prompt("hello")).toBe("end_turn");
+  expect(local.inputs).toEqual([expect.any(Number)]);
 });
 
 test("a small model that thinks answers after a restart", async () => {
