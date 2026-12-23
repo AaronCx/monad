@@ -22,6 +22,7 @@ import {
   providersNotes,
   secretKeys,
 } from "../../src/native/provider.ts";
+import { NOT_LOADED, RUNNER_GONE } from "../fixtures/fake-ollama.ts";
 import { divert, startOpenAI } from "../fixtures/strict-servers.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
 import { cleanUpDaemons, daemon, errors, results, session, shape } from "./scripted.ts";
@@ -912,6 +913,7 @@ describe("what a failed turn says", () => {
   const TOO_LONG = "This chat no longer fits this model. Choose a model with more room.";
   const NO_ROOM =
     "This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer.";
+  const NOT_RUN = "openai could not run this model. It may need more memory than there is. Try again later or choose another model.";
   const inTheLog = (status: number) => `A request to openai failed (HTTP ${status}). monad's log on the computer has the words.`;
   const claude = (type: string, message: string, more = {}) => ({ type: "error", error: { type, message, ...more }, request_id: "req_1" });
   const gpt = (code: string | null, message: string, type = "invalid_request_error") => ({ error: { message, type, param: null, code } });
@@ -969,9 +971,18 @@ describe("what a failed turn says", () => {
     ["LM Studio, length, until 2025", 400, { error: "<LM Studio error> Trying to keep the first 15857 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough. Try to load the model with a larger context length, or provide a shorter input. Error Data: n/a, Additional Data: n/a" }, TOO_LONG],
     ["LM Studio, length", 400, { error: "The number of tokens to keep from the initial prompt is greater than the context length (n_keep: 8485 >= n_ctx: 8192). Try to load the model with a larger context length, or provide a shorter input." }, TOO_LONG],
     ["LM Studio, in the middle of the answer", 400, { error: "Reached context length of 4096 tokens with model (arch: qwen3vlmoe) that does not currently support mid-generation context overflow. Try reloading with a larger context length or shortening the prompt/chat." }, TOO_LONG],
+    // From the source of 0.21.2 (llm/server.go). The first two were seen on a real one.
+    ["Ollama, no more try to load", 500, { error: { message: NOT_LOADED } }, NOT_RUN],
+    ["Ollama, a model that stopped", 500, { error: { message: RUNNER_GONE } }, NOT_RUN],
+    ["the same on Windows", 500, { error: { message: "an error was encountered while running the model: read tcp 127.0.0.1:52312->127.0.0.1:52311: wsarecv: An existing connection was forcibly closed by the remote host." } }, NOT_RUN],
+    ["Ollama, a model that is too large", 500, { error: { message: "model requires more system memory (5.6 GiB) than is available (3.1 GiB)" } }, NOT_RUN],
+    ["Ollama, a model that stopped, in other words", 500, { error: { message: "model runner has unexpectedly stopped, this may be due to resource limitations or an internal error, check ollama server logs for details" } }, NOT_RUN],
+    ["Ollama, a model that never came", 500, { error: { message: "llama runner process has terminated: exit status 2" } }, NOT_RUN],
+    ["Ollama, a model that takes too long", 500, { error: { message: "timed out waiting for llama runner to start - progress 0.42 - " } }, NOT_RUN],
     // A server may quote what it was sent.
     ["the person's words about money", 400, { error: { message: "Invalid request", input: [{ content: "why my credit balance is negative, and what a spend_limit is" }] } }, "Invalid request"],
     ["the same in the message", 400, gpt(null, "Cannot parse: why is my credit balance negative"), "Cannot parse: why is my credit balance negative"],
+    ["the model's words about itself", 500, gpt(null, "error parsing tool call: raw='model failed to load', err=invalid character 'm'"), "error parsing tool call: raw='model failed to load', err=invalid character 'm'"],
     ["the person's words about length", 400, { error: { message: "Invalid request", input: [{ content: "it says prompt is too long" }] } }, "Invalid request"],
     ["a file about codes", 400, { error: { message: "Invalid request", input: '{"code": "insufficient_quota", "type": "context_length_exceeded"}' } }, "Invalid request"],
     ["the same in the message", 400, gpt(null, 'Cannot parse: {"code": "insufficient_quota", "type": "context_length_exceeded"}'), 'Cannot parse: {"code": "insufficient_quota", "type": "context_length_exceeded"}'],

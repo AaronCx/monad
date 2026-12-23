@@ -130,6 +130,7 @@ export class BusyServerError extends UnfitServerError {
     super("takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.");
   }
 }
+const missing = () => new UnfitServerError("does not have this model. Fetch it there, or choose another model.");
 /** Such a chat would go to another provider than the person agreed to. */
 export const elsewhere = () => new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
 
@@ -301,13 +302,12 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
   }
   if (!shown) {
     const { statusCode } = Object(trouble) as Partial<APICallError>;
+    if (statusCode === 404) {
+      throw missing();
+    }
     throw statusCode === 401
       ? trouble // That has a sentence of its own.
-      : new UnfitServerError(
-          statusCode === 404
-            ? "does not have this model. Fetch it there, or choose another model."
-            : "does not say who runs this model, so it gets no chat. Try again later, or choose another model.",
-        );
+      : new UnfitServerError("does not say who runs this model, so it gets no chat. Try again later, or choose another model.");
   }
   if (shown.isElsewhere) {
     throw elsewhere();
@@ -464,7 +464,10 @@ export function ollamaModel(modelId: string, server: OllamaServer): Model {
       keep_alive,
       options: { ...options, num_predict: maxOutputTokens },
     };
-    return ask(server, "/api/chat", body, abortSignal);
+    return ask(server, "/api/chat", body, abortSignal).catch((error) => {
+      // It was there as the turn began.
+      throw (error as Partial<APICallError>).statusCode === 404 ? missing() : error;
+    });
   };
   return {
     specificationVersion: "v4",

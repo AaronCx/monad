@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { KOBOLD, startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { KOBOLD, NOT_LOADED, RUNNER_GONE, startFakeOllama } from "../fixtures/fake-ollama.ts";
 import { cleanUpDaemons, errors, results, session, updateOf } from "./scripted.ts";
 
 /**
@@ -291,6 +291,33 @@ test("a connection that breaks in the middle of an answer ends the turn in plain
     }
   } finally {
     broken.stop(true);
+  }
+});
+
+test("what Ollama says of a model that it cannot run, or has no more, is monad's own sentence, and its words are in the log", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const server = ollama();
+    const run = await on(server.port);
+    const heavy = "ollama could not run this model. It may need more memory than there is. Try again later or choose another model.";
+    expect(await failed(run.prompt("crash please"))).toBe(heavy);
+    // It is asked again before the turn ends, because the next try can work.
+    server.state.chat = () => Response.json({ error: NOT_LOADED }, { status: 500, headers: { "retry-after-ms": "1" } });
+    expect(await failed(run.prompt("one"))).toBe(heavy);
+    expect(server.chats()).toHaveLength(4);
+    // Removed after the look, while a tool of the turn ran.
+    let chats = 0;
+    server.state.chat = () => {
+      chats += 1;
+      return chats === 1 ? undefined : Response.json({ error: "model 'qwen3:8b' not found" }, { status: 404 });
+    };
+    const next = await on(server.port);
+    expect(await failed(next.prompt("read it"))).toBe("ollama does not have this model. Fetch it there, or choose another model.");
+    expect([results(next.log()).length, chats]).toEqual([1, 2]);
+    const logged = log.mock.calls.map(([line]) => String(line)).join("\n");
+    expect([RUNNER_GONE, NOT_LOADED].filter((words) => !logged.includes(words))).toEqual([]);
+  } finally {
+    log.mockRestore();
   }
 });
 

@@ -852,6 +852,11 @@ const TOO_LONG = new RegExp(
 );
 /** Where such words name the room for the answer too: a short chat gets them when that room is as large as the window. */
 const WITH_ANSWER = /(in|for) the (completion|output)|max_(completion_|output_)?tokens/i;
+/** How Ollama begins to say that the program that runs a model ended, or was never there: mostly the memory is too small for it. */
+const NOT_RUN = new RegExp(
+  `${WORDS}(?:model failed to load|model requires more system memory|model runner has|(?:timed out waiting for )?llama runner|an error was encountered while running the model)`,
+  "im",
+);
 
 const ADDRESS = /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi;
 /** Words that name a place without a scheme: numbers of an address, a host, a port, a path. It may take others for one. */
@@ -918,6 +923,9 @@ export function providerErrorText(error: unknown, backend: string): string {
     return WITH_ANSWER.test(toldBy(cause))
       ? "This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer."
       : "This chat no longer fits this model. Choose a model with more room.";
+  }
+  if (NOT_RUN.test(toldBy(cause))) {
+    return `${name} could not run this model. It may need more memory than there is. Try again later or choose another model.`;
   }
   const words = wordsOf(cause).replace(ADDRESS, "[address]");
   // A model can be named like a host or a path, and the phone has its name. Ollama puts its public library before it.

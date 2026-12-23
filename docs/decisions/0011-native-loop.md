@@ -307,6 +307,7 @@ seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is foll
 |---|---|
 | Nobody takes a connection, or one breaks | `ollama does not answer. It may be off or asleep. Try again later or choose another model.` |
 | It takes the connection, and one of the questions gets no answer in its time | `ollama takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.` Where a proxy gets the requests, the sentence above: that took the connection |
+| A gateway before it cannot reach it (502 and above) | In the gateway's words, such as `Bad Gateway` |
 | Another program, under the name `ollama` | `ollama does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.` |
 | An old one | `ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose another model.` |
 | The model is not there (404) | `ollama does not have this model. Fetch it there, or choose another model.` |
@@ -315,6 +316,12 @@ seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is foll
 | It cannot use tools | `ollama says that this model cannot use tools, so monad cannot work with it. Choose another model.` A mixed turn needs none, and goes on |
 
 In all of these the message stays in the chat, no other provider is asked, and monad changes no model by itself.
+
+**What goes wrong with the chat itself.** A model that was removed since the look has the sentence of the table. Where the program that runs
+the model ends, or never comes, a turn says `ollama could not run this model. It may need more memory than there is. Try again later or choose
+another model.` Ollama's own words name no server and nothing to do; they are in monadd's log. A real 0.21.2 said two of them, and the others are in its
+source (`NOT_RUN` in `provider.ts`); they count at every address, since an Ollama can be behind any. A failure with status 500 is tried
+twice more first. Whatever else a server says of a failure reaches the phone in its own words, as from every provider.
 
 **A model that Ollama passes on to another company** gets no chat, because the agreement of record 0017 is for the server ollama, and
 that company has other prices. Three things say so of one:

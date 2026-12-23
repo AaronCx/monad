@@ -16,7 +16,7 @@ import {
   providerPlace,
   secretKeys,
 } from "../../src/native/provider.ts";
-import { type FakeModel, startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { type FakeModel, RUNNER_GONE, startFakeOllama } from "../fixtures/fake-ollama.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
 
 /** Ollama through its own interface (decision record 0011, "Ollama"), against fake servers on ports of their own. */
@@ -178,9 +178,9 @@ describe("the model for POST /api/chat", () => {
     ["that stops without its last line", "", [{ type: "finish", finishReason: { unified: "interrupted", raw: undefined }, usage: usage(undefined, undefined, {}) }]],
     [
       "with an error in the middle",
-      line({ error: "model runner has unexpectedly stopped" }),
+      line({ error: RUNNER_GONE }),
       [
-        { type: "error", error: { message: "model runner has unexpectedly stopped" } },
+        { type: "error", error: { message: RUNNER_GONE } },
         { type: "finish", finishReason: { unified: "error", raw: undefined }, usage: usage(undefined, undefined, {}) },
       ],
     ],

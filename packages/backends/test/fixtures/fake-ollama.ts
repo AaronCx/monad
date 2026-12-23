@@ -19,7 +19,7 @@
  *   "stall ..."    one word, then nothing
  *   "length ..."   one word, then done_reason length
  *   "drop ..."     one word, and the answer ends without its last line
- *   "crash ..."    one word, then an error as the next line
+ *   "crash ..."    one word, then the error of a program that is gone as the next line
  *   anything else  "echo: <the message>" in two deltas
  */
 type Json = Record<string, any>;
@@ -43,6 +43,11 @@ export interface OllamaAsked {
 
 /** The size that a model is loaded with where a request names none. */
 const USUAL_CONTEXT = 4096;
+
+/** What 0.21.2 says when the program that runs a model is gone in the middle of an answer, as for want of memory (seen on a real one). */
+export const RUNNER_GONE = "an error was encountered while running the model: unexpected EOF";
+/** What it says with status 500 when that program ends each time that it loads the model (seen on a real one). */
+export const NOT_LOADED = "model failed to load, this may be due to resource limitations or an internal error, check ollama server logs for details";
 
 /** The characters of a chat, which are as good a count of its tokens as a fake can have. */
 const charsOf = (...sent: unknown[]) => sent.map((each) => JSON.stringify(each ?? "").length).reduce((a, b) => a + b);
@@ -77,7 +82,7 @@ function answer(messages: Json[]): (Json | undefined)[] {
   if (word === "stall") return [...say("one"), undefined];
   if (word === "length") return [...say("one"), done("length")];
   if (word === "drop") return say("one");
-  if (word === "crash") return [...say("one"), { error: "model runner has unexpectedly stopped" }];
+  if (word === "crash") return [...say("one"), { error: RUNNER_GONE }];
   if ((word === "read" || word === "both") && results.length === 0) {
     const call = (index: number) => ({ id: `call_${index}`, function: { index, name: "read_file", arguments: { path: "README.md" } } });
     const calls = word === "both" ? [call(0), call(1)] : [call(0)];
@@ -107,6 +112,8 @@ export function startFakeOllama(
     silent: [] as string[],
     /** Makes another answer to /api/show from the right one, which has no body for a model that is not there. */
     show: undefined as ((shown?: Json) => Response) | undefined,
+    /** Another answer to a chat, where it gives one. */
+    chat: undefined as (() => Response | undefined) | undefined,
   };
   let free: Promise<unknown> = Promise.resolve();
   const refuse = (error: string, status = 400) => Response.json({ error }, { status });
@@ -231,7 +238,7 @@ export function startFakeOllama(
           return new Response("Ollama is running");
         case "POST /api/chat":
           await free;
-          return await chat(asked);
+          return state.chat?.() ?? (await chat(asked));
         default:
           return new Response("404 page not found", { status: 404 });
       }
