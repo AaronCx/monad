@@ -1,11 +1,11 @@
 import { createHmac } from "node:crypto";
-import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { checkOwnFile, COMPANY_MARK, monadStateDir, OLLAMA_MARK, refuseProxy } from "@aaroncx/engine";
+import { checkOwnFile, COMPANY_MARK, monadStateDir, OLLAMA_MARK, refuseProxy, replaceOwnFile } from "@aaroncx/engine";
 import {
   type BackendSpec,
   isHereUrl,
@@ -134,38 +134,65 @@ export type ProvidersConfig = z.infer<typeof ProvidersFileSchema>;
 const SETTINGS = [ProvidersFileSchema, ProviderEntry, ModelEntry, LoopEntry].flatMap(({ shape }) => Object.keys(shape));
 const QUOTABLE = new Set<PropertyKey>([...NATIVE_PROVIDERS, OLLAMA, ...SETTINGS]);
 
-const providersPath = (env: Env) => join(monadStateDir(env), "providers.json");
+export const providersPath = (env: Env) => join(monadStateDir(env), "providers.json");
 
 /**
  * providers.json, or nothing when there is none. It decides where requests and keys go, so one that another
  * user could have written is refused, and so is one with a key that another user can read. What is judged is
  * the open file. No error quotes the content.
  */
-export function loadProvidersConfig(env: Env, fstat: typeof fstatSync = fstatSync): ProvidersConfig {
+export const loadProvidersConfig = (env: Env, fstat?: typeof fstatSync): ProvidersConfig => readProviders(env, fstat).config;
+
+function readProviders(env: Env, fstat: typeof fstatSync = fstatSync): { config: ProvidersConfig; text: string } {
   const path = providersPath(env);
   if (!existsSync(path)) {
-    return {};
+    return { config: {}, text: "{}\n" };
   }
   const fd = openSync(path, "r");
   try {
     const mode = checkOwnFile(fd, path, "monad native", fstat);
     const posix = process.platform !== "win32"; // win32 has no mode bits: the user profile is the boundary.
-    const { data, error } = ProvidersFileSchema.safeParse(parseJson(readFileSync(fd, "utf8"), path));
-    if (error) {
-      const quotable = (name: PropertyKey) =>
-        QUOTABLE.has(name) || isOwnField(name) || (typeof name === "string" && Object.hasOwn(OLLAMA_SIZES, optionName(name)));
-      const where = (at: PropertyKey[]) => at.map((name) => (quotable(name) ? name : "<name>")).join(".");
-      const why = (issue: (typeof error.issues)[number]) => (issue.code === "custom" && issue.params?.why) || issue.code;
-      const issues = error.issues.map((issue) => `${where(issue.path) || "the top level"} (${why(issue)})`);
-      throw new Error(`${path} has settings monad does not understand: ${issues.join(", ")}`);
-    }
-    if (posix && (mode & 0o077) !== 0 && Object.values(data.providers ?? {}).some((entry) => entry?.apiKey)) {
+    const text = readFileSync(fd, "utf8");
+    const config = parseProviders(text, path);
+    if (posix && (mode & 0o077) !== 0 && Object.values(config.providers ?? {}).some((entry) => entry?.apiKey)) {
       throw new Error(`${path} holds API keys and is readable by other users; run chmod 600 ${path}`);
     }
-    return data;
+    return { config, text };
   } finally {
     closeSync(fd);
   }
+}
+
+function parseProviders(text: string, path: string): ProvidersConfig {
+  const { data, error } = ProvidersFileSchema.safeParse(parseJson(text, path));
+  if (error) {
+    const quotable = (name: PropertyKey) =>
+      QUOTABLE.has(name) || isOwnField(name) || (typeof name === "string" && Object.hasOwn(OLLAMA_SIZES, optionName(name)));
+    const where = (at: PropertyKey[]) => at.map((name) => (quotable(name) ? name : "<name>")).join(".");
+    const why = (issue: (typeof error.issues)[number]) => (issue.code === "custom" && issue.params?.why) || issue.code;
+    const issues = error.issues.map((issue) => `${where(issue.path) || "the top level"} (${why(issue)})`);
+    throw new Error(`${path} has settings monad does not understand: ${issues.join(", ")}`);
+  }
+  return data;
+}
+
+/**
+ * Puts another text in the place of providers.json, in one step and for this user alone. `change` gets the text and the
+ * settings of this very moment, since somebody can have an editor open, and is to leave alone what it does not mean
+ * (json-edit.ts). Throws, and the old file stays, where that is one that monad does not read, or the new text would be.
+ */
+export function changeProviders(env: Env, change: (text: string, config: ProvidersConfig) => string): void {
+  const path = providersPath(env);
+  mkdirSync(monadStateDir(env), { recursive: true, mode: 0o700 });
+  // Somebody can keep the file elsewhere, with a link here. The link stays.
+  const isLink = lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink();
+  if (isLink && !existsSync(path)) {
+    throw new Error(`${path} is a link to a file that is not there`);
+  }
+  const { text, config } = readProviders(env);
+  const changed = change(text, config);
+  parseProviders(changed, path);
+  replaceOwnFile(isLink ? realpathSync(path) : path, changed);
 }
 
 function parseJson(text: string, path: string): unknown {
@@ -529,7 +556,7 @@ function placeOf(id: string, config: ProvidersConfig, env: Env): ProviderPlace |
 }
 
 /** Whether requests go to the company itself. A gateway behind its name may know nothing of what is new there. */
-const isOwnAddress = (provider: string, baseURL: string | undefined) =>
+export const isOwnAddress = (provider: string, baseURL: string | undefined) =>
   isCompany(provider) && baseURL !== undefined && withoutSlash(baseURL) === COMPANIES[provider].baseURL;
 
 /** A provider's configured keys, the one to use first: the environment wins over the file. */
@@ -613,6 +640,23 @@ const OWN_OPTIONS: Record<Company, (model: string) => Record<string, unknown>> =
   openrouter: (model) => (model.startsWith("anthropic/") ? { cache_control: CACHE } : {}),
 };
 
+/** Throws where monad never sends this key, or no key at all. */
+export function refuseKey(provider: string, apiKey: string, baseURL: string): void {
+  if (/^sk-ant-oat|^eyJ[\w-]*\.[\w-]*\.[\w-]*$/.test(apiKey)) {
+    throw new Error(
+      "this looks like a Claude or ChatGPT subscription token; the native loop takes API keys only. Subscriptions are reached through the vendor's own agent (monad run without --backend).",
+    );
+  }
+  if (isOpenToRead(baseURL)) {
+    throw new Error(
+      `refusing to send the native:${provider} API key over plain http to ${baseURL}; use https or a loopback address`,
+    );
+  }
+}
+
+/** Whether what goes there leaves this computer with nothing that hides it. */
+export const isOpenToRead = (baseURL: string) => baseURL.startsWith("http:") && !isLoopbackUrl(baseURL);
+
 /**
  * The model an id names. A key goes only to the base URL it is configured for, and never in the clear. `oneCall` is for
  * a mixed turn, which has no tools and nothing before or after it: it asks as a gateway is asked.
@@ -652,15 +696,8 @@ export function buildNativeModel(
       `native:${provider} needs an API key: set ${PROVIDER_KEY_VARIABLES[provider]} in the environment monadd was started from, or add providers.${provider}.apiKey to ${path} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
     );
   }
-  if (apiKey !== undefined && /^sk-ant-oat|^eyJ[\w-]*\.[\w-]*\.[\w-]*$/.test(apiKey)) {
-    throw new Error(
-      "this looks like a Claude or ChatGPT subscription token; the native loop takes API keys only. Subscriptions are reached through the vendor's own agent (monad run without --backend).",
-    );
-  }
-  if (apiKey !== undefined && baseURL.startsWith("http:") && !isLoopbackUrl(baseURL)) {
-    throw new Error(
-      `refusing to send the native:${provider} API key over plain http to ${baseURL}; use https or a loopback address`,
-    );
+  if (apiKey !== undefined) {
+    refuseKey(provider, apiKey, baseURL);
   }
   // Both are always passed, so the SDK reads neither from the environment.
   const common = { apiKey, baseURL, fetch: options.fetch ?? nativeProviderFetch };

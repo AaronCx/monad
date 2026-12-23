@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type QueueVerdict, refuseProxy, type SessionManager } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
+import { setMember } from "../../src/native/json-edit.ts";
 import {
   buildNativeModel,
+  changeProviders,
   configuredKeys,
   idBaseUrlRefusal,
   isListening,
@@ -462,6 +464,55 @@ describe("providers.json", () => {
     write(keyless);
     const foreign = ((fd: number) => ({ ...fstatSync(fd), uid: (process.getuid?.() ?? 0) + 1 })) as typeof fstatSync;
     expect(thrown(() => loadProvidersConfig(env, foreign))).toBe(`${file()} is owned by another user`);
+  });
+});
+
+describe("a change of providers.json", () => {
+  const add = (text: string) => setMember(text, ["models", "anthropic/claude-x"], {});
+  const PLAIN = '{ "providers": {"anthropic": {"apiKey": "sk-test"}},\n\n  "models": {} }';
+  const mode = () => statSync(file()).mode & 0o777;
+
+  test("replaces the file in one step, for this user alone, and leaves nothing beside it", () => {
+    write(PLAIN);
+    changeProviders(env, add);
+    expect(readFileSync(file(), "utf8")).toBe(PLAIN.replace('"models": {}', '"models": {\n    "anthropic/claude-x": {}\n  }'));
+    // It had no key, so others could read it. Now it could have one.
+    write({ models: {} }, 0o644);
+    changeProviders(env, add);
+    expect(loadProvidersConfig(env)).toEqual({ models: { "anthropic/claude-x": {} } });
+    if (!WINDOWS) expect(mode()).toBe(0o600);
+    expect(readdirSync(home)).toEqual(["providers.json"]);
+  });
+
+  test("makes the file, and monad's folder, where there is none", () => {
+    env = { MONAD_HOME: join(home, "new", "folder") };
+    changeProviders(env, add);
+    expect(loadProvidersConfig(env)).toEqual({ models: { "anthropic/claude-x": {} } });
+  });
+
+  test("leaves a file alone that monad does not read, and one that it would not read afterwards", () => {
+    for (const [text, why] of [["{", "is not valid JSON"], ['{"provider":{}}', "has settings monad does not understand"]] as const) {
+      write(text);
+      expect(thrown(() => changeProviders(env, add))).toContain(why);
+      expect(readFileSync(file(), "utf8")).toBe(text);
+    }
+    write(PLAIN);
+    expect(thrown(() => changeProviders(env, (text) => setMember(text, ["models", "ollama/m"], { providerOptions: { num_ctx: 1 } })))).toContain("use the model's contextWindow");
+    expect(readFileSync(file(), "utf8")).toBe(PLAIN);
+  });
+
+  test.skipIf(WINDOWS)("follows a link and keeps it, and refuses one that leads nowhere or to a file for others", () => {
+    const real = join(home, "elsewhere.json");
+    writeFileSync(real, PLAIN, { mode: 0o600 });
+    symlinkSync(real, file());
+    changeProviders(env, add);
+    expect(lstatSync(file()).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, "utf8")).models).toEqual({ "anthropic/claude-x": {} });
+    chmodSync(real, 0o666);
+    expect(thrown(() => changeProviders(env, add))).toContain("writable by other users");
+    rmSync(real);
+    expect(thrown(() => changeProviders(env, add))).toContain("is a link to a file that is not there");
+    expect(lstatSync(file()).isSymbolicLink()).toBe(true);
   });
 });
 
