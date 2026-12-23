@@ -1,6 +1,6 @@
 /// <reference path="./text-modules.d.ts" />
 import { join } from "node:path";
-import type { PromptResponse, StopReason } from "@agentclientprotocol/sdk";
+import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { type BackendHooks, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
 import { tool } from "ai";
@@ -11,7 +11,14 @@ import { SAID_LIMIT } from "./history.ts";
 import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
 import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
-import { buildNativeModel, loadProvidersConfig, type NativeModel, type ProvidersConfig, providerErrorText } from "./provider.ts";
+import {
+  buildNativeModel,
+  loadProvidersConfig,
+  type NativeModel,
+  nativeProviderFetch,
+  type ProvidersConfig,
+  providerErrorText,
+} from "./provider.ts";
 import type { ChecksCaller } from "./tools/checks.ts";
 import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
@@ -41,7 +48,7 @@ export interface NativeBackendOptions {
   /** After every model step, and when the turn ends. */
   onStats?: (stats: TurnStats) => void;
   env?: Record<string, string | undefined>;
-  /** For tests: used instead of the model the id names. */
+  /** For tests: used instead of the model the id names. It makes no request, so nothing asks `beforeSend` for it. */
   model?: NativeModel["model"];
 }
 
@@ -64,6 +71,8 @@ export class NativeBackend implements SessionBackend {
   private turn: Turn | undefined;
   private running: Promise<unknown> = Promise.resolve();
   private closing: Promise<void> | undefined;
+  /** Decides whether the message of the turn may go out (SessionBackend.prompt), until a model has it. */
+  private beforeSend: (() => void) | undefined;
   /** The id whose model `agent` has. */
   private backend: string;
 
@@ -136,7 +145,8 @@ export class NativeBackend implements SessionBackend {
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
     }
-    const { model, settings, secrets } = buildNativeModel(spec, config, this.options.env ?? process.env, this.options);
+    const { idBaseUrl, env = process.env } = this.options;
+    const { model, settings, secrets } = buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request });
     this.secrets.add(secrets);
     return {
       model: this.options.model ?? model,
@@ -162,11 +172,25 @@ export class NativeBackend implements SessionBackend {
     return this.agent.scaffoldChars;
   }
 
-  /** The prompt itself is already in the log. Rejects only when the model or monad fails. */
-  async prompt(): Promise<PromptResponse> {
+  /**
+   * Every request to a model. The first one of a turn takes the message out, so it asks here, behind all that the loop and
+   * the SDK wait for before it, and so does the SDK's repeat of one that failed, which can come much later.
+   */
+  private readonly request = (async (url: string, init?: RequestInit) => {
+    this.beforeSend?.();
+    const response = await nativeProviderFetch(url, init);
+    if (response.ok) {
+      this.beforeSend = undefined;
+    }
+    return response;
+  }) as typeof fetch;
+
+  /** The prompt itself is already in the log. Rejects when the model or monad fails, or `beforeSend` kept it back. */
+  async prompt(_params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
     }
+    this.beforeSend = beforeSend;
     try {
       this.turn = new Turn(this.agent);
       const run = this.turn.run(this.hooks.replayLog());
@@ -189,6 +213,7 @@ export class NativeBackend implements SessionBackend {
       throw new Error(this.agent.errorText(error));
     } finally {
       this.turn = undefined;
+      this.beforeSend = undefined;
     }
   }
 

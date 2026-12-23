@@ -7,7 +7,7 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { type BackendFactory, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { type BackendFactory, type QueueVerdict, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { BackendId, EventRecord } from "@aaroncx/protocol";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
@@ -117,6 +117,30 @@ export function describeBackendContract(name: string, makeFactory: (dir: string)
       const resolved = events.filter(({ kind }) => kind === "permission_resolved");
       const toolCallId = active.requests[0]?.toolCall.toolCallId;
       expect(resolved.map(({ payload }) => payload)).toMatchObject([{ outcome, by: "human", toolCallId }]);
+    });
+
+    // What a phone's message was judged by as its turn began can be old by the time that the backend sends it. So each asks
+    // again as it does (SessionBackend.prompt), and only this says that it does.
+    test.each(["hold", "withdraw"] as const)("a message that may not go out as it is sent reaches nobody, and the next one is answered: %s", async (verdict) => {
+      const { manager, id } = await open();
+      let now: QueueVerdict = verdict;
+      manager.gateQueue(() => now);
+      const submit = async (promptId: string) => {
+        manager.submit(id, { promptId, text: "hello", deviceId: "device-1" });
+        while (manager.inTurn(id)) {
+          await Bun.sleep(5);
+        }
+        const events = store.replay(id);
+        const answers = updatesIn(events).filter(({ update }) => update.sessionUpdate === "agent_message_chunk");
+        const ends = events.filter(({ kind }) => kind === "turn_ended" || kind === "error");
+        return [answers.length > 0, ends.map(({ kind, payload }) => (kind === "error" ? kind : (payload as { stopReason: string }).stopReason))];
+      };
+      const end = verdict === "hold" ? "error" : "cancelled";
+      expect(await submit("p1")).toEqual([false, [end]]);
+      expect(manager.queue(id)).toMatchObject(verdict === "hold" ? { held: true, prompts: [{ promptId: "p1" }] } : { held: false, prompts: [] });
+      now = "start";
+      const went = verdict === "hold" ? ["end_turn", "end_turn"] : ["end_turn"];
+      expect(await submit("p2")).toEqual([true, [end, ...went]]);
     });
 
     test("starting the backend again for a session it knows appends nothing of its own", async () => {

@@ -46,7 +46,8 @@ class Backend implements SessionBackend {
   turns: Array<(stopReason: PromptResponse["stopReason"]) => void> = [];
   cancels = 0;
   constructor(readonly hooks: BackendHooks) {}
-  prompt(_params: PromptRequest): Promise<PromptResponse> {
+  prompt(_params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    beforeSend();
     return new Promise((resolve) => this.turns.push((stopReason) => resolve({ stopReason })));
   }
   async cancel(): Promise<void> {

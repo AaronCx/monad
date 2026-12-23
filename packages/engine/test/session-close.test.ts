@@ -75,7 +75,8 @@ function open(dir: string, options: { idleEndMs?: number; pid?: number; shutdown
         return ended;
       },
       needsReopenFor: () => vendor.reopens,
-      prompt: async ({ sessionId }): Promise<PromptResponse> => {
+      prompt: async ({ sessionId }, beforeSend): Promise<PromptResponse> => {
+        beforeSend();
         seen.messages += 1;
         if (closed) {
           throw new Error("ACP connection closed");

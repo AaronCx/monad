@@ -47,7 +47,8 @@ class Backend implements SessionBackend {
   /** What its process waits for before it exits. */
   exits: Promise<void> = Promise.resolve();
   constructor(readonly hooks: BackendHooks) {}
-  prompt({ prompt }: PromptRequest): Promise<PromptResponse> {
+  prompt({ prompt }: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    beforeSend();
     this.prompts.push(prompt[0]?.type === "text" ? prompt[0].text : "");
     return new Promise((resolve) => this.turns.push((stopReason) => resolve({ stopReason })));
   }

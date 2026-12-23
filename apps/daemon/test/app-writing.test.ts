@@ -41,7 +41,8 @@ class Backend implements SessionBackend {
   turns: Array<{ params: PromptRequest; end: (stopReason?: PromptResponse["stopReason"]) => void }> = [];
   cancels = 0;
   constructor(readonly hooks: BackendHooks) {}
-  prompt(params: PromptRequest): Promise<PromptResponse> {
+  prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    beforeSend();
     return new Promise((resolve) => this.turns.push({ params, end: (stopReason = "end_turn") => resolve({ stopReason }) }));
   }
   async cancel(): Promise<void> {
@@ -443,7 +444,7 @@ describe("a message", () => {
     expect([prompt.status, prompt.json.error.code]).toEqual([403, "not_writable"]);
     expect((await phone.send("POST", `/app/v1/sessions/${record.id}/close`, { body: {} })).json.error.code).toBe("not_writable");
     expect((await phone.send("DELETE", `/app/v1/sessions/${record.id}/queue/x`)).json.error.code).toBe("not_writable");
-    s.manager.submit(record.id, { promptId: "cli", text: "work" });
+    const turn = s.manager.prompt(record.id, { sessionId: record.id, prompt: [{ type: "text", text: "work" }] }).catch(() => {});
     await waitFor(() => s.backends.get(record.id)?.turns.length === 1, "the turn");
     expect((await phone.send("POST", `/app/v1/sessions/${record.id}/cancel`, { body: {} })).json.error.code).toBe("not_writable");
     expect([s.backends.get(record.id)?.cancels, s.store.get(record.id)?.status]).toEqual([0, "running"]);
@@ -464,6 +465,7 @@ describe("a message", () => {
     expect(s.backends.get(record.id)?.cancels).toBe(1);
     expect(promptsOf(s.store, record.id)).toHaveLength(1);
     expect(JSON.stringify(s.door.devices.auditLog())).toContain("session_cancelled");
+    await turn;
   });
 
   test("cancel reaches a turn here also after another monadd closed its session, and a closed one without a turn stays as it is", async () => {

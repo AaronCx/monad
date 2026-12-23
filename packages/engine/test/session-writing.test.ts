@@ -59,8 +59,20 @@ class Backend implements SessionBackend {
   /** When set, a switch of mode opens the vendor session again (SessionBackend.needsReopenFor). */
   needsReopenFor?: (mode: SessionMode) => boolean;
   constructor(readonly hooks: BackendHooks) {}
-  prompt(params: PromptRequest): Promise<PromptResponse> {
-    return new Promise((resolve, reject) =>
+  /** When set, a prompt waits for it before it sends its message, as for a model that the vendor is to take. */
+  setting?: Promise<void>;
+  /** When set, a prompt that may not send its message says so only after it. */
+  refusing?: Promise<void>;
+  setSessionMode?: (mode: string) => Promise<undefined>;
+  async prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    await this.setting;
+    try {
+      beforeSend();
+    } catch (error) {
+      await this.refusing;
+      throw error;
+    }
+    return await new Promise((resolve, reject) =>
       this.turns.push({ params, end: (stopReason = "end_turn") => resolve({ stopReason }), fail: reject }),
     );
   }
@@ -90,6 +102,10 @@ function open(
     reopen?: boolean;
     /** How long every start after the first takes. */
     laterStartMs?: number;
+    /** Whether an abort ends such a start, as it does each of monad's own. */
+    heedsAbort?: boolean;
+    /** Sets up each backend as it is made. */
+    made?: (backend: Backend) => void;
   } = {},
 ) {
   const store = new SessionStore({ dbPath, index: false });
@@ -102,17 +118,22 @@ function open(
     idleEndMs: options.idleEndMs ?? 0,
     ...(options.pid === undefined ? {} : { pid: options.pid }),
     ...(options.processAlive === undefined ? {} : { processAlive: options.processAlive }),
-    createBackend: (_record, hooks) => {
+    createBackend: (_record, hooks, signal) => {
       starts += 1;
       const make = () => {
         const backend = new Backend(hooks);
         if (options.reopen) {
           backend.needsReopenFor = () => true;
         }
+        options.made?.(backend);
         backends.push(backend);
         return backend;
       };
-      return starts > 1 && options.laterStartMs !== undefined ? Bun.sleep(options.laterStartMs).then(make) : make();
+      const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      aborted.catch(() => {});
+      return starts > 1 && options.laterStartMs !== undefined
+        ? Promise.race([Bun.sleep(options.laterStartMs), ...(options.heedsAbort ? [aborted] : [])]).then(make)
+        : make();
     },
   });
   const changes: SessionChange[] = [];
@@ -392,6 +413,12 @@ describe("the queue", () => {
   });
 });
 
+const NOT_SENT =
+  "When the message was about to be sent, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
+
+const NOT_SIGNED =
+  "Somebody at the computer switched this session to fix mode before the message was sent. There a message needs a signature, and this one has none. So it was not sent.";
+
 describe("a waiting message, judged again as it starts", () => {
   test("one that was not signed never starts in fix mode: the queue holds at its turn", async () => {
     const { manager, backends } = open(join(newDir(), "monad.db"));
@@ -505,7 +532,7 @@ describe("a waiting message, judged again as it starts", () => {
 
   test("the daemon's gate holds the queue, or takes the message back, and a person lets it go on", async () => {
     const { manager, backends } = open(join(newDir(), "monad.db"));
-    let verdict: QueueVerdict = "hold";
+    let verdict: QueueVerdict = "start";
     const judged: string[] = [];
     manager.gateQueue((_record, entry) => {
       judged.push(entry.promptId);
@@ -517,9 +544,10 @@ describe("a waiting message, judged again as it starts", () => {
     }
     const backend = backends[0] as Backend;
     await until(() => backend.turns.length === 1, "the turn");
+    verdict = "hold";
     backend.turns[0]?.end();
     await until(() => manager.queue(record.id).held, "the hold");
-    expect(judged).toEqual(["revoked", "kept"]);
+    expect(judged).toEqual(["running", "revoked", "kept"]); // The first one as it went out.
     expect(manager.submit(record.id, message("revoked"))).toEqual({ state: "withdrawn" });
     expect(backend.turns).toHaveLength(1);
     verdict = "start";
@@ -527,12 +555,6 @@ describe("a waiting message, judged again as it starts", () => {
     await until(() => backend.turns.length === 2, "the kept message");
     expect(backend.turns[1]?.params.prompt).toEqual([{ type: "text", text: "say kept" }]);
   });
-
-  const NOT_SENT =
-    "When the agent had started, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
-
-  const NOT_SIGNED =
-    "Somebody at the computer switched this session to fix mode before the message was sent. There a message needs a signature, and this one has none. So it was not sent.";
 
   // The vendor's process stands in the folder as it was when it started, so the look before that start is too old.
   test.each(["starts", "is opened again"])("a message whose folder changes while the vendor %s for it waits, and the next goes to a new process", async (how) => {
@@ -562,7 +584,7 @@ describe("a waiting message, judged again as it starts", () => {
     manager.submit(id, message("p2"));
     verdict = "hold";
     await until(() => store.get(id)?.status === "idle", "the end of the turn");
-    expect(judged).toEqual(["p1 interactive", "p1 interactive"]); // Once the vendor had started, and as the message goes back.
+    expect(judged).toEqual(["p1 interactive", "p1 interactive"]); // As it was to go out, once the vendor had started, and as the message goes back.
     expect(backends.map(({ closed, turns }) => [closed, turns.length])).toEqual([[true, 0], [true, 0]]);
     expect(store.replay(id).at(-1)).toMatchObject({
       kind: "error",
@@ -580,6 +602,21 @@ describe("a waiting message, judged again as it starts", () => {
       backends[2]?.turns[turn]?.end();
     }
     expect(backends).toHaveLength(3);
+  });
+
+  test("a message whose folder changes while its running vendor takes a model waits too, and that vendor stays", async () => {
+    const { manager, backends } = open(join(newDir(), "monad.db"));
+    let verdict: QueueVerdict = "start";
+    manager.gateQueue(() => verdict);
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    const { promise: setting, resolve: set } = Promise.withResolvers<void>();
+    const backend = Object.assign(backends[0] as Backend, { setting });
+    manager.submit(id, message("p1"));
+    await Bun.sleep(5);
+    verdict = "hold";
+    set();
+    await until(() => !manager.inTurn(id), "the end of the turn");
+    expect([backend.turns, backend.closed, manager.queue(id)]).toMatchObject([[], false, { held: true, prompts: [{ promptId: "p1" }] }]);
   });
 
   // The look before the start is too old for the signature too: it was not needed when the phone sent the message.

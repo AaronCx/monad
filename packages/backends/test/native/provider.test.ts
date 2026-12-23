@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -712,6 +712,50 @@ describe("over HTTP, against a local server", () => {
     expect(run.bodies).toHaveLength(3);
     expect(run.bodies[2]).toEqual(run.bodies[0] as never);
     expect(shape(run.log()).slice(2)).toEqual(["agent_message_chunk", "usage_update", "turn_ended"]);
+  });
+
+  test("whether the message may go out is asked in the very step that sends it, and not again for what follows", async () => {
+    const run = await over([sse(`${toolCall('{"path":"a.txt"}')}${done("tool_calls")}`), sse(`${chunk({ content: "hi" })}${done()}`)]);
+    const params = { sessionId: run.id, prompt: [{ type: "text" as const, text: "read it" }] };
+    run.manager.appendEvent(run.id, "prompt", params);
+    const order: string[] = [];
+    let step = "another step";
+    const send = globalThis.fetch;
+    const sends = spyOn(globalThis, "fetch").mockImplementation(((...args: Parameters<typeof fetch>) => {
+      order.push(`sent in ${step}`);
+      return send(...args);
+    }) as typeof fetch);
+    try {
+      await run.backends[0]?.prompt(params, () => {
+        order.push("asked");
+        step = "the same step";
+        queueMicrotask(() => {
+          step = "another step";
+        });
+      });
+    } finally {
+      sends.mockRestore();
+    }
+    expect(order).toEqual(["asked", "sent in the same step", "sent in another step"]);
+  });
+
+  test("a request that the server failed is not sent again for a phone that was revoked meanwhile", async () => {
+    let verdict: "start" | "withdraw" = "start";
+    const run = await over([
+      () => {
+        verdict = "withdraw";
+        return new Response("overloaded", { status: 503, headers: { "retry-after-ms": "10" } });
+      },
+      sse(`${chunk({ content: "hi" })}${done()}`),
+    ]);
+    run.manager.gateQueue(() => verdict);
+    run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
+    while (run.manager.inTurn(run.id)) {
+      await Bun.sleep(5);
+    }
+    expect(run.bodies).toHaveLength(1);
+    expect(run.log().at(-1)).toMatchObject({ kind: "turn_ended", payload: { stopReason: "cancelled" } });
+    expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
   });
 
   test("cancel reaches the server", async () => {

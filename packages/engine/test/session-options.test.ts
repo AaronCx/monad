@@ -97,8 +97,9 @@ function open(dbPath: string, options: { idleEndMs?: number; pid?: number; shutd
         useOptions: (next) => {
           on = next;
         },
-        prompt: async (params: PromptRequest) => {
+        prompt: async (params: PromptRequest, beforeSend) => {
           check(on?.model);
+          beforeSend();
           const { promise, resolve } = Promise.withResolvers<PromptResponse>();
           const [block] = params.prompt;
           const text = block?.type === "text" ? block.text : undefined;

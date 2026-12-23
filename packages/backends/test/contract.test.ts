@@ -1,9 +1,9 @@
+import { afterAll } from "bun:test";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClaudeBackend } from "../src/index.ts";
 import { createNativeBackend } from "../src/native/index.ts";
 import { describeBackendContract } from "./contract.ts";
-import { BACKEND, call, finish, type Request, say, scriptedModel } from "./native/scripted.ts";
 
 const FAKE_AGENT = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
 describeBackendContract(
@@ -12,14 +12,25 @@ describeBackendContract(
   "claude-acp",
 );
 
-/** What the fake agent does: an echo, or for "perm" one call that needs an answer. */
-const step = ({ prompt }: Request) => {
-  const last = prompt.at(-1);
-  const said = last?.role === "user" ? JSON.stringify(last.content) : "";
-  return said.includes("perm")
-    ? [...call("write_file", { path: "a.txt", content: "x" }), finish("tool-calls")]
-    : [...say("echo: ", "hello"), finish()];
-};
+/** A model server that does what the fake agent does: an echo, or for "perm" one call that needs an answer. */
+const server = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  async fetch(request) {
+    const { messages } = (await request.json()) as { messages: Array<{ role: string; content: unknown }> };
+    const last = messages.at(-1);
+    const asks = last?.role === "user" && JSON.stringify(last.content).includes("perm");
+    const input = JSON.stringify({ path: "a.txt", content: "x" });
+    const delta = asks ? { tool_calls: [{ index: 0, id: "c", function: { name: "write_file", arguments: input } }] } : { content: "echo: hello" };
+    const parts = [
+      { delta, finish_reason: null },
+      { delta: {}, finish_reason: asks ? "tool_calls" : "stop" },
+    ];
+    const lines = parts.map((part) => `data: ${JSON.stringify({ choices: [{ index: 0, ...part }] })}\n\n`);
+    return new Response(`${lines.join("")}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  },
+});
+afterAll(() => server.stop(true));
 describeBackendContract(
   "monad's own loop",
   (dir) =>
@@ -29,7 +40,6 @@ describeBackendContract(
       backgroundOnClose: "kill",
       idBaseUrl: "loopback-or-configured",
       env: { PATH: process.env.PATH, MONAD_HOME: join(dir, "home") },
-      model: scriptedModel(Array(4).fill(step)),
     }),
-  BACKEND,
+  `native:openai-compatible/test@http://127.0.0.1:${server.port}/v1`,
 );

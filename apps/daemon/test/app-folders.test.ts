@@ -100,7 +100,8 @@ async function setup(host: FolderHost = {}) {
         get ended() {
           return agent <= (gate.died ?? 0);
         },
-        prompt: async (params) => {
+        prompt: async (params, beforeSend) => {
+          beforeSend();
           got.push([agent, (params.prompt[0] as { text: string }).text]);
           return gate.answers ? { stopReason: "end_turn" } : await new Promise(() => {});
         },

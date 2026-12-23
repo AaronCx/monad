@@ -380,7 +380,7 @@ describe("AcpClientBackend with a vendor that goes away", () => {
       await backend.newSession();
       const failure = (error: Error) => error.message;
       const hung = backend
-        .prompt(textPrompt("monad-session", "fake-agent:stop-reading"))
+        .prompt(textPrompt("monad-session", "fake-agent:stop-reading"), () => {})
         .catch(failure);
       const calls = join(cwd, "fake-agent-modes.jsonl");
       for (let i = 0; i < 200 && !existsSync(calls); i += 1) {
@@ -388,7 +388,7 @@ describe("AcpClientBackend with a vendor that goes away", () => {
       }
       expect(existsSync(calls)).toBe(true);
 
-      const unread = backend.prompt(textPrompt("monad-session", "x".repeat(4_000_000))).catch(failure);
+      const unread = backend.prompt(textPrompt("monad-session", "x".repeat(4_000_000)), () => {}).catch(failure);
       await new Promise((resolve) => setTimeout(resolve, 50));
       // A cancel does not wait behind the stuck write: the daemon's graceful
       // shutdown cancels every running turn before it stops any vendor.
