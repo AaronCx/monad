@@ -108,6 +108,19 @@ import Testing
             words(3) == "3 messages wait here. The model was not accepted. Choose another one, then send a message. If they were signed, that can start them first.")
     }
 
+    @Test func whatIsSaidAtAStart() {
+        #expect(
+            [ModelWords.harness, ModelWords.model, ModelWords.effort, ModelWords.defaultEffort, ModelWords.asking("Studio")]
+                == ["Harness", "Model", "Effort", "Default", "Asking Studio"])
+        #expect(
+            Self.atAStart == [
+                "Studio cannot say whether this works. You can start all the same.", "Its own model. Others are listed once it ran here.",
+                "Its own model.", "Not available on Studio.", "Nothing on Studio can start a session now.",
+                "Opus 5.5 is not offered on Studio now. Choose another one.", "Opus 5.5 cannot start on Studio now. Choose another one.",
+                "Opus 5.5 does not have this effort now. Choose another one or Default.",
+            ])
+    }
+
     @Test func whatIsSaidWhereTheModelOfASessionIsChosen() {
         #expect(
             Self.inASession == [

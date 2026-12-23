@@ -182,20 +182,4 @@ enum Entry {
         #expect(all.map(\.name) == ["Opus", "Sonnet", "qwen", "monad"] && all.map(\.isReady) == [true, true, false, false])
         #expect(ModelItem.all(in: nil).isEmpty)
     }
-
-    // MARK: Words
-
-    @Test func theWords() {
-        let all = [
-            ModelWords.harness, ModelWords.model, ModelWords.effort, ModelWords.defaultEffort, ModelWords.asking("Mac mini"), ModelWords.unchecked("Mac mini"),
-            ModelWords.ownModel, ModelWords.ownModelOfSeveral, ModelWords.notAvailable("Mac mini"), ModelWords.noneWorks("Mac mini"),
-            ModelWords.gone("Opus 5.5", "Mac mini"), ModelWords.off("Opus 5.5", "Mac mini"), ModelWords.effortGone("Opus 5.5"),
-        ]
-        #expect(all == [
-            "Harness", "Model", "Effort", "Default", "Asking Mac mini", "Mac mini cannot say whether this works. You can start all the same.",
-            "Its own model. Others are listed once it ran here.", "Its own model.", "Not available on Mac mini.", "Nothing on Mac mini can start a session now.",
-            "Opus 5.5 is not offered on Mac mini now. Choose another one.", "Opus 5.5 cannot start on Mac mini now. Choose another one.",
-            "Opus 5.5 does not have this effort now. Choose another one or Default.",
-        ])
-    }
 }
