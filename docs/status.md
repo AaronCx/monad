@@ -34,11 +34,11 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. The app's side is not there |
-| Models that are found by themselves | `app/find-models` | built on the computer's side and not merged, the next one after PR #86, whose branch is in it: Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
+| Models that are found by themselves | `app/find-models` | built on the computer's side and not merged, the next pull request: Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
-| What the app could not close by itself | `app/phone-gaps` | built on the computer's side and not merged, PR #86 (`details-v1`), two lists of the app's: see below. The app uses none of it yet |
+| What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -496,7 +496,7 @@ on. The records have the rules as they are now. A last look at all of it found f
 ## Any model in a chat: joined with the app's two lists, and a last look
 
 Built 2026-12-23 on `app/find-models`. `app/phone-gaps` (PR #86) was merged into this branch, and what three readers
-found after that was settled. This is the state that goes into the next pull request, after PR #86.
+found after that was settled. This is the state that goes into the next pull request.
 
 ### Gates
 
