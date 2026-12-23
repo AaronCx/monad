@@ -319,6 +319,18 @@ actor Line {
         await stream.stop()
     }
 
+    /// What one connection achieved says nothing of those after it, on which nobody answers.
+    @Test func aLongLifeCountsOnlyOnce() async throws {
+        let (stream, seen) = await stream()
+        try await opens(1)
+        try await say(.event(Data("event: hello\ndata: {}\n\n".utf8)))
+        try await pass(.seconds(31))
+        await line.begin(with: .sent)
+        for _ in 0..<7 { try await breaks(seen) }
+        #expect(await waits(seen) == [0.5, 1, 2, 4, 8, 16, 30].map { Duration.seconds($0) })
+        await stream.stop()
+    }
+
     /// It stopped in the middle, and nobody knows whether it was slow.
     @Test func aPieceThatStopsIsSilentAndNotSlow() async throws {
         let (stream, seen) = await stream(after: "6")
