@@ -180,16 +180,11 @@ class Adding {
     return this.heard(await this.options.terminal.quietly(askForModels(this.name, baseURL, key, this.options.fetch)));
   }
 
-  /** What there is at an address. The questions about models that are still open end with this. */
+  /** What there is at an address. */
   private async look(baseURL: string): Promise<ServerLook> {
     this.say(`Asking ${this.name}.`);
-    const stop = new AbortController();
-    const looking = this.options.look?.(baseURL) ?? lookAtServer(baseURL, { limitMs: LOOK_LIMIT_MS })(stop.signal);
-    try {
-      return this.heard(await this.options.terminal.quietly(looking));
-    } finally {
-      stop.abort();
-    }
+    const look = this.options.look ?? ((at) => lookAtServer(at, { limitMs: LOOK_LIMIT_MS })(new AbortController().signal));
+    return this.heard(await this.options.terminal.quietly(look(baseURL)));
   }
 
   private async server(baseURL: string): Promise<number> {

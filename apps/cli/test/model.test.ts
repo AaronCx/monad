@@ -305,6 +305,13 @@ describe("a server of the owner's", () => {
     expect(await seeing({ name: "one" }, { name: "two" })).toBe("Asking pc.\npc has not said yet what 2 of its models can do. They come into monad's list as soon as it has.\n");
     expect(await seeing({ name: "one", fits: "yes" }, { name: "two" })).toContain("  one\nTry one: monad run --backend native:pc/one\npc has not said yet what 1 of its models can do.");
     expect(await seeing({ name: "one", fits: "no-tools" })).toBe("Asking pc.\npc has no model yet that monad can work with. On this computer run: ollama pull qwen3:8b\n");
+    // Ctrl-C ends the wait, and nothing is written.
+    const before = read();
+    const terminal = new FakeTerminal();
+    const waiting = runModel(["add", "other", "--url", pc.url], { terminal, env, look: async () => await new Promise<never>(() => {}) });
+    await waitFor(() => terminal.output === "Asking other.\n", "the question to the server");
+    terminal.pressCtrlC();
+    expect([await waiting, read()]).toEqual([130, before]);
   });
 
   test("any other server: its list, the address where that is, and no key unless it wants one", async () => {
@@ -501,6 +508,8 @@ describe("with a running monadd", () => {
 
 /** The command itself in a terminal of its own. bun has none for Windows. */
 describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
+  /** The same on macOS and Linux. */
+  const ECHO = 8;
   const inTerminal = (...args: string[]) => run(CLI_MAIN, ...args);
   function run(...args: string[]) {
     let screen = "";
@@ -520,24 +529,27 @@ describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
         await proc.exited;
       }
     });
-    const reads = async (text: string) => await waitFor(() => screen.includes(text), `the screen to have "${text}"`);
-    return { proc, reads, screen: () => screen, press: (keys: string) => proc.terminal?.write(keys) };
+    // A busy computer takes its time to start a program.
+    const reads = async (text: string, times = 1) => await waitFor(() => screen.split(text).length > times, `the screen to have "${text}"`, 45_000);
+    /** Reads a question, and waits until the command takes the keys: before that the terminal itself shows what is pressed. */
+    const isAsked = async (question: string, times?: number) => {
+      await reads(question, times);
+      await waitFor(() => proc.terminal !== undefined && (proc.terminal.localFlags & ECHO) === 0, "a terminal that shows nothing itself");
+    };
+    return { proc, isAsked, screen: () => screen, press: (keys: string) => proc.terminal?.write(keys) };
   }
 
   test("a pasted key is on no screen, a wrong character is taken back, and the next question shows what is typed", async () => {
     const { url, asked } = serve();
     write({ providers: { anthropic: { baseURL: `${url}v1` } } });
     const run = inTerminal("model", "add", "anthropic");
-    await run.reads("paste it: ");
-    await Bun.sleep(300);
+    await run.isAsked("paste it: ");
     run.press(`${KEY}x\u007f`);
     await Bun.sleep(100);
     run.press("\r");
-    await run.reads("part of a name");
-    await Bun.sleep(300);
+    await run.isAsked("part of a name");
     run.press("two\r");
-    await run.reads("two\r\n");
-    await Bun.sleep(300);
+    await run.isAsked("part of a name", 2);
     run.press("1\r");
     expect(await run.proc.exited).toBe(0);
     expect(asked).toEqual([{ path: "GET /v1/models", key: KEY }]);
@@ -562,8 +574,7 @@ describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
     const before = read();
     const started = async (count: number) => {
       const run = inTerminal("model", "add", "anthropic");
-      await run.reads("paste it: ");
-      await Bun.sleep(300);
+      await run.isAsked("paste it: ");
       run.press(`${KEY}\r`);
       await waitFor(() => waiting.length === count, "the question to the server");
       run.press(`${KEY}\r`);
@@ -572,8 +583,7 @@ describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
     };
     const run = await started(1);
     waiting[0]?.();
-    await run.reads("part of a name: ");
-    await Bun.sleep(300);
+    await run.isAsked("part of a name: ");
     run.press("\r");
     expect(await run.proc.exited).toBe(1);
     expect(run.screen()).toContain("No model was chosen.");
@@ -596,8 +606,7 @@ describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
 
   test("Ctrl-C at the key ends the command with 130, and the file is as it was", async () => {
     const run = inTerminal("model", "add", "openai");
-    await run.reads("paste it: ");
-    await Bun.sleep(300);
+    await run.isAsked("paste it: ");
     run.press("sk-test-half");
     await Bun.sleep(100);
     run.press("\u0003");
