@@ -5,8 +5,9 @@ landed, and so have mixed sessions. Questions from anywhere is done on the compu
 every open question and answer it. Phone and computer now prove themselves to each other. No real iPhone has been
 paired yet. monadd says which programs can do the work and how each stands, which the app does not show yet, and lets
 a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
-named; the app has no picker for it yet. In an interactive and a fix session Claude Code asks monad before every
-command, change of a file and foreign tool. The phone's general screens, the one for questions among them, are in this
+named; the app has no picker for it yet. monad's own loop now asks each provider as its documentation wants it, so
+that a chat can go on at another one; nothing offers that yet, and no real paid model was tried. In an interactive
+and a fix session Claude Code asks monad before every command, change of a file and foreign tool. The phone's general screens, the one for questions among them, are in this
 source tree, and were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work
 stands: what landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
@@ -29,10 +30,86 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). A request that came too early never counts later, and what the phone's side settled is in record 0014 (PR #80). Both: see below. No real phone has been paired yet |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
+| Any model in a chat | `app/any-model` | the first three steps are built and reviewed, all of them in monad's own loop: see below. Changing the provider of a session, agreeing to it, OpenRouter and the app's side are not |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## Any model in a chat: what the loop sends
+
+Built 2026-12-22 on `app/any-model`, from `3c02d79` of `app/harness-options`, with `main` up to `882066b` (PR #75) in it.
+A chat on monad's own loop is to go on at any model: one on this computer, a paid one, and back. These three steps make
+what the loop sends good for each of them. A session still cannot change its provider: the engine refuses it, and only
+the tests write another one into its record. Decision record 0011 has what is sent and why, with the pages that say so.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 458 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, with `main` in it | 4,024 pass, 17 skip, 0 fail (215 files) |
+| a one-shot `monad exec` on a fake local server, the bodies of its requests before the first step and after each one | the same bytes but for the ids of the calls |
+| the same after the last fixes: 480 random one-shot runs of the loop, many near the budget, with refusals and with errors in the middle of an answer, against `5f9310e` | the same bytes in every run but for the ids. In 240 more with half an emoji in the answers, that character is the only other difference |
+| the repository's CI on Windows and Linux, with `app/folders` and `fix/lost-ends` in it, before a pull request | passes on both |
+| 300 random chats of 16 messages that move between six sizes of model, with restarts and with text of two densities, before the last fixes and after them | all of the last four messages failed in 20 chats before and in 6 after. Those 6 are too long for their model with everything shortened |
+| 54 mutations, each taking one rule out (the ids, one message of the person, the line, the keys, the second shortening, each address and option, each sentence, each reason to drop the thinking, and so on) | 50 caught at first. For three a test was added, and catches them. The last one showed a filter that did nothing, and it is gone |
+| 27 more for the fixes of the review (the count of tokens, calls one by one, half an emoji, words that name a place, and so on) | 25 caught at first; for the other two a test was added, and catches them |
+| 48 more for the fixes of the last two readings (the forms of a refusal, what is thinking, what is whole again, and so on) | 41 caught at first; for six a test was added, and catches them; the last one showed half of a pattern that did nothing, and it is gone |
+
+### What landed
+
+- **A history that every provider takes.** Calls have ids of nine letters and digits, messages of the person are never two
+  in a row, a turn that ended without an answer has a line in its place, and a key that monad learned after somebody typed it
+  is taken out. A server with Mistral's chat template refused every turn with a call before. Calls that a model made at once
+  stand one by one for an `openai-compatible` server, where Llama's templates refuse two, and half an emoji is gone.
+- **A wrong count of tokens ends no chat.** The size of a request is an estimate. Thinking that goes back is counted beside
+  it, and is never taken for more than the server says that the model thought. The first request of a turn is sent unless
+  it is too long at the least size, so the server corrects a wrong number. What such a number had shortened is whole again
+  after that, and a request that is refused as too long makes the next one shorter, by half where that much can go.
+- **A refusal as too long is recognized** in the words or codes of Anthropic, OpenAI, OpenRouter and what stands behind it,
+  llama.cpp, vLLM and LM Studio.
+- A chat whose last two outputs do not fit a smaller model is shortened further, where it ended at once before.
+- **OpenAI and Anthropic as their pages want it today,** at their own addresses only: the Responses interface with
+  `store: false`, and the mark for prompt caching. Gateways and mixed turns are asked as before.
+- **The thinking of the running turn goes back** to Anthropic and OpenAI, whole and in its order, from memory
+  (`packages/backends/src/native/thinking.ts`). It is dropped when the conversation before it changed.
+- Errors of a model call have a sentence for no answer, no money, a refused key, a request that is not allowed and a chat
+  that does not fit. In any other error an address is taken out, and words that still name a host, a port or a path are
+  left out whole. monadd's own log has the words, and the server's address.
+
+### What a user of monad will notice
+
+- A session of the loop on `openai` with no `baseURL` is asked over another interface. `providerOptions` that only the older
+  one knows (`logitBias`) are left out there, and monadd says so in its log when it starts.
+- monad asks OpenAI to store no answer of such a session for later requests, unless `providerOptions` has a `store` of its own.
+- An error on the phone no longer says which address did not answer. monadd's log on the computer does, and names the
+  server at every failure of a model call.
+- A key that is put into `providers.json` is known to an open session from its next message on.
+
+### Limits that remain
+
+- **No real paid model was tried, and no vendor's account.** The fake servers refuse what the public pages of Mistral,
+  Anthropic, OpenAI, Google and OpenRouter say is refused; a real one can have a rule that its pages do not name.
+- Google's mark on calls and OpenRouter's form of thinking are known to the wrapper and tested around the SDK's model, but no
+  provider uses them yet. A Gemini model behind `openai-compatible` still refuses the second step of a turn, as before.
+- When a result is shortened in the middle of a turn, all marks are dropped. Claude and OpenAI allow that, Gemini would refuse
+  the next step. That is to be settled before a Gemini model is offered.
+- The prompt cache at Anthropic can be changed in `providerOptions` and not turned off. After a turn of more
+  than five to eight steps with thinking it finds nothing, and the next message pays for the whole chat once.
+- DeepSeek's own API behind `openai-compatible` refuses the step after a call unless its thinking is switched off in
+  `providerOptions` (record 0011 has the words).
+- A Llama 3 model that makes two calls at once is refused at the next step of that turn, as before. The message after it
+  is taken.
+- After a restart or a change of the model, a text far denser than usual can be refused as too long before the chat is
+  shortened enough, as a rule once. Before, it was refused every time.
+- A chat that is too long for its model for good is sent at every message, and refused. Ollama does not refuse it but leaves
+  out the oldest messages, and monad does not notice.
+- How Groq, xAI, Google, Mistral and others say that a chat is too long is not known to monad. There, also behind OpenRouter
+  without its code for it, the chat is not shortened.
+- An error names no host and no path by the form of its words. A computer's bare name in an unusual sentence can get
+  through, and a harmless word like `a.b.c` hides the sentence. monadd's log has it.
 
 ## The end of a program that Bun does not tell
 
@@ -3834,7 +3911,7 @@ These are outside the brief's list. Each goes to the unit named, with a regressi
     supported)."** The environment wins over the file. On POSIX the file is refused when another
     user owns it or can write it, or can read it while it holds a key; on Windows a file outside the
     user profile gets a warning. `openai` uses the Chat Completions API, the same wire as
-    `openai-compatible`.
+    `openai-compatible`; since 2026-12-22 its own address gets the Responses API (record 0011).
 34. **"A per-call timeout, a hard output cap ... and a handle to read its output later."** 120 s by
     default, 900 s at most; 16,000 bytes, keeping the first and last 8,000; the handle is the pid and
     a log file, read with `read_file` and stopped with `kill`, so no extra tool. Whatever a foreground

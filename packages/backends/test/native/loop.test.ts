@@ -5,15 +5,18 @@ import type { RequestPermissionRequest, RequestPermissionResponse } from "@agent
 import type { EventRecord } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { TURN_ENDED } from "../../src/native/acp.ts";
+import { callsApart, requestId } from "../../src/native/history.ts";
 import type { TurnStats } from "../../src/native/index.ts";
 import { alive, SECRET, until } from "./helpers.ts";
 import {
   ALLOW,
+  BACKEND,
   call,
   cleanUpDaemons,
   client,
   errors,
   finish,
+  type Part,
   type Request,
   restart,
   results,
@@ -112,7 +115,7 @@ describe("a turn", () => {
       toolCallId: string;
     };
     expect(announced.toolCallId).toMatch(/^call_[0-9a-f]{32}$/);
-    const { toolCallId } = announced;
+    const toolCallId = requestId(announced.toolCallId); // The log keeps the long one.
     expect(sent(run.model.doStreamCalls[1])).toMatchObject([
       { role: "user", content: [{ type: "text", text: "what does a.txt say?" }] },
       {
@@ -428,6 +431,7 @@ describe("cancel", () => {
       { role: "user" },
       { role: "assistant", content: [{ text: "partial" }, { toolName: "write_file" }] },
       { role: "tool", content: [{ output: { type: "error-text", value: TURN_ENDED } }] },
+      { role: "assistant", content: [{ text: "(The turn ended here.)" }] },
       { role: "user", content: [{ text: "more" }] },
     ]);
   });
@@ -541,6 +545,15 @@ describe("a model that fails", () => {
     ]);
   });
 
+  test("where the turn goes on after an error that names a place, the log does not say that the turn failed", async () => {
+    const error = new Error("dial tcp 10.0.0.1:11434: connection reset");
+    const run = await session([[...write("a.txt"), { type: "error", error }, finish("error")], [...say("ok"), finish()]]);
+    expect((await run.prompt("go")).stopReason).toBe("end_turn");
+    expect(errors(run.log())).toEqual([
+      "the model's answer failed after a whole call; the turn goes on: A request to openai-compatible failed. monad's log on the computer has the words.",
+    ]);
+  });
+
   test("an error right after a call's name: nothing runs, also when the tool needs no arguments", async () => {
     let ran = 0;
     const checks = () => async () => {
@@ -577,7 +590,8 @@ describe("a model that fails", () => {
     expect(await run.prompt("go").catch(String)).toBe(`Error: ${"x".repeat(490)}[redacted]`);
   });
 
-  test("rejected credentials say only that", async () => {
+  test("a key that is refused: a sentence in the session, and the address in monadd's log alone", async () => {
+    const log = spyOn(console, "error").mockImplementation(() => {});
     const run = await session([
       () => {
         throw new APICallError({
@@ -588,10 +602,31 @@ describe("a model that fails", () => {
         });
       },
     ]);
-    const failure = "the provider rejected the credentials for native:openai-compatible (HTTP 401)";
+    const failure =
+      "openai-compatible does not accept the API key, or wants one and has none (HTTP 401). Check it on the computer that monad runs on.";
     expect(run.prompt("go")).rejects.toThrow(failure);
     await until(() => run.manager.get(run.id)?.status === "idle", "the turn is over");
     expect(errors(run.log())).toEqual([failure]);
+    const logged = log.mock.calls.flat();
+    log.mockRestore();
+    expect(logged).toEqual(["monad native: the API key was refused (HTTP 401, http://127.0.0.1:9/v1)"]);
+  });
+
+  test("a warning of the SDK is in monadd's log without the part of the request that it quotes", async () => {
+    const part = JSON.stringify({ type: "reasoning", text: "", providerOptions: { openai: { reasoningEncryptedContent: "sealed" } } });
+    const warnings = [
+      // As @ai-sdk/openai has it for an empty part of what the model thought.
+      { type: "other", message: `Cannot append empty reasoning part to existing reasoning sequence. Skipping reasoning part: ${part}.` },
+      { type: "unsupported", feature: "topP" },
+    ];
+    const run = await session([[{ type: "stream-start", warnings } as Part, ...say("ok"), finish()]]);
+    const log = spyOn(console, "error").mockImplementation(() => {});
+    await run.prompt("go");
+    const logged = log.mock.calls.flat();
+    log.mockRestore();
+    expect(logged).toEqual([
+      'monad native: warning: [{"type":"other","message":"Cannot append empty reasoning part to existing reasoning sequence. Skipping reasoning part: "},{"type":"unsupported","feature":"topP"}]',
+    ]);
   });
 
   test("silence is an error: before the first output, and in the middle", async () => {
@@ -599,7 +634,11 @@ describe("a model that fails", () => {
       [["hang"], [...say("so"), "hang"], [...write("a.txt"), "hang"], [...say("ok"), finish()]],
       limits({ firstChunkMs: 600, chunkMs: 400 }),
     );
+    const log = spyOn(console, "error").mockImplementation(() => {});
     expect(await run.prompt("one").catch(String)).toBe("Error: the model server sent nothing for 0.6 s");
+    const logged = log.mock.calls.flat();
+    log.mockRestore();
+    expect(logged).toEqual(["monad native: the model server sent nothing for 0.6 s (http://127.0.0.1:9/v1)"]);
     expect(await run.prompt("two").catch(String)).toBe("Error: the model server sent nothing for 0.4 s");
     // After a finished call there is something to go on with.
     expect(await run.prompt("three")).toMatchObject({ stopReason: "end_turn" });
@@ -753,6 +792,23 @@ describe("the context window", () => {
     expect(results(run.log()).every((text) => text.length > 3000)).toBe(true);
   });
 
+  test("the last two outputs go too when a new message would find no room, and only then", async () => {
+    const answer = (input?: number) => [...say("ok"), finish("stop", { input, output: 1 })];
+    // Two outputs of about 850 tokens each beside about 1,100 for the instructions and the tools.
+    const run = await session([read(), read(), answer(), answer(), answer(), answer()], config(4500, 1000));
+    writeFileSync(join(run.cwd, "big.txt"), content);
+    await run.prompt("go");
+    const requests = run.model.doStreamCalls;
+    await run.prompt("a".repeat(1000)); // Over 90%, and it still fits.
+    expect(outputs(requests[3])).toEqual(["whole", "whole"]);
+    expect((await run.prompt("b".repeat(4000))).stopReason).toBe("end_turn");
+    expect(outputs(requests[4])).toEqual(["elided", "elided"]);
+    expect(JSON.stringify(requests[4]?.prompt)).toContain("b".repeat(4000));
+    await run.prompt("more");
+    expect(outputs(requests[5])).toEqual(["elided", "elided"]);
+    expect(errors(run.log())).toEqual([]);
+  });
+
   test("an output is elided once: later rounds leave its line as it is", async () => {
     // A first line this long makes the line that replaces the output longer than 100 characters too.
     const wide = `${"w".repeat(150)}\n${content}`;
@@ -872,15 +928,20 @@ describe("the conversation across turns and restarts", () => {
     [...say("All done."), finish()],
   ];
 
-  test("a rebuild from the log equals what the loop built, in this backend and in the next", async () => {
-    const run = await session([...steps(), [...say("second"), finish()]]);
+  test.each<[string, (messages: Request["prompt"]) => unknown]>([
+    ["native:anthropic/test", (messages) => messages],
+    [BACKEND, (messages) => callsApart(messages as never)], // The server may take no two calls at once in an earlier turn.
+  ])("a rebuild from the log equals what the loop built, in this backend and in the next: %s", async (backend, rebuiltOf) => {
+    const config = { providers: { anthropic: { apiKey: SECRET } } };
+    const run = await session([...steps(), [...say("second"), finish()]], { backend, config });
     await run.prompt("first prompt");
     const last = sent(run.model.doStreamCalls[4]);
     expect(last.map(({ role }) => role)).toEqual(["user", ...Array(4).fill(["assistant", "tool"]).flat()]);
     await run.prompt("second prompt");
     const live = sent(run.model.doStreamCalls[5]);
-    expect(live.slice(0, last.length)).toEqual(last);
-    expect(live.slice(last.length)).toMatchObject([
+    const before = rebuiltOf(last) as typeof last;
+    expect(live.slice(0, before.length)).toEqual(before);
+    expect(live.slice(before.length)).toMatchObject([
       { role: "assistant", content: [{ type: "text", text: "All done." }] },
       { role: "user", content: [{ type: "text", text: "second prompt" }] },
     ]);
@@ -923,6 +984,7 @@ describe("the conversation across turns and restarts", () => {
       { role: "user" },
       { role: "assistant" },
       { role: "tool", content: [{ output: { type: "error-text", value: "The call did not complete." } }] },
+      { role: "assistant", content: [{ text: "(The turn ended here.)" }] },
       { role: "user", content: [{ text: "go on" }] },
     ]);
     expect(errors(run.log())).toEqual(["1 stored events could not be read; the model does not see them"]);

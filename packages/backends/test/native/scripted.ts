@@ -44,7 +44,7 @@ export function call(toolName: string, args: unknown, id = crypto.randomUUID() a
   ];
 }
 type Reason = Extract<Part, { type: "finish" }>["finishReason"]["unified"];
-type Tokens = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+type Tokens = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number };
 export const finish = (unified: Reason = "stop", tokens: Tokens = { input: 100, output: 10 }): Part => ({
   type: "finish",
   finishReason: { unified, raw: unified },
@@ -55,7 +55,7 @@ export const finish = (unified: Reason = "stop", tokens: Tokens = { input: 100, 
       cacheRead: tokens.cacheRead,
       cacheWrite: tokens.cacheWrite,
     },
-    outputTokens: { total: tokens.output, text: undefined, reasoning: undefined },
+    outputTokens: { total: tokens.output, text: undefined, reasoning: tokens.reasoning },
   },
 });
 

@@ -4,9 +4,9 @@ import { type FinishReason, InvalidToolInputError, type LanguageModelUsage, type
 import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart, type ToolSet } from "ai";
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
-import { cutSaid, type HistoryCall, historyName, messagesFromLog, stepMessages } from "./history.ts";
+import { callsApart, cutSaid, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages } from "./history.ts";
 import type { Secrets } from "./output.ts";
-import type { NativeModel } from "./provider.ts";
+import { isTooLong, type NativeModel } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
 
 /** In one step. Every delta is a row in the log, and a server need not honor maxOutputTokens. */
@@ -47,7 +47,7 @@ const NO_TOKENS = {
 export type TurnStats = typeof NO_TOKENS & { steps: number; stop: "running" | Ending | "error" };
 
 /** What one backend keeps for all its turns. */
-export interface Agent extends Pick<NativeModel, "model" | "settings"> {
+export interface Agent extends Pick<NativeModel, "model" | "thinking" | "settings" | "oneCallEach"> {
   instructions: string;
   tools: NativeTool<any>[];
   toolSet: ToolSet;
@@ -56,18 +56,24 @@ export interface Agent extends Pick<NativeModel, "model" | "settings"> {
   limits: Limits;
   outlet: AcpOutlet;
   secrets: Secrets;
+  /** Those of them that are no placeholder: what a request does not hold, whoever said it. */
+  keys: Secrets;
   context(toolCallId: string): ToolContext;
   onError: BackendHooks["onError"];
   /** What a provider's error may say in the log. */
   errorText(error: unknown): string;
   onStats(stats: TurnStats): void;
-  /** Every call this backend has made, and those whose output it has elided. */
+  /** Every call this backend has made, by monad's id, and those whose output it has elided, by requestId. */
   ownCalls: Set<string>;
   elided: Set<string>;
   /** The most that requests now hold of what the model wrote in one step: SAID_LIMIT or lower. */
   saidLimit: number;
   /** As last measured; undefined until then. */
   tokensPerChar?: number;
+  /** Whether that is from this model's own count of a request without thinking. No other may end a turn. */
+  isCounted?: boolean;
+  /** Whether what is elided or cut may be so for a number that is not that. After the next count it is whole again. */
+  isGuessed?: boolean;
 }
 
 interface Call {
@@ -101,6 +107,10 @@ export class Turn {
   private readonly stats: TurnStats = { steps: 0, ...NO_TOKENS, stop: "running" };
   private stopped: { ending: Ending; message?: string } | undefined;
   private messages: ModelMessage[] = [];
+  /** Tokens of the next request that are in none of these: what the model gets back of its thinking in this turn. */
+  private thought = 0;
+  /** The most that can be: what the model has thought, or written, since it last got none of its thinking back. */
+  private mostThought = 0;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -157,34 +167,50 @@ export class Turn {
   }
 
   private load(log: EventRecord[]): void {
-    const { ownCalls, elided, saidLimit, tokensPerChar, onError } = this.agent;
-    const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit);
-    this.messages = messages;
+    const { agent } = this;
+    if (agent.isGuessed && agent.isCounted) {
+      Object.assign(agent, { elided: new Set(), saidLimit: SAID_LIMIT, isGuessed: false });
+    }
+    const { ownCalls, elided, saidLimit, tokensPerChar, keys, oneCallEach, onError } = agent;
+    const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit, keys);
+    this.messages = oneCallEach ? callsApart(messages) : messages;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
-    // Once this backend has its own count it keeps that: the log does not say what was cut from the messages.
+    // Once this backend has its own count it keeps that: the log does not say what was cut from the messages, nor how
+    // much of its count was thinking.
     if (measured !== undefined && tokensPerChar === undefined) {
-      this.measure(measured.tokens, messages.slice(0, measured.messages));
+      // For the thinking in it, it is taken for a token a character at the most: text has hardly more.
+      this.learn(Math.min(1, measured.tokens / this.charsIn(messages.slice(0, measured.messages))), false);
+      agent.isGuessed = true;
     }
     if (unreadable > 0) {
       onError({ message: `${unreadable} stored events could not be read; the model does not see them` });
     }
   }
 
-  /** Learns how many tokens a character is from what the provider counted. */
-  private measure(tokens: number, messages: ModelMessage[]): void {
-    this.agent.tokensPerChar = Math.max(TOKENS_PER_CHAR, tokens / (this.agent.scaffoldChars + charsOf(messages)));
+  private learn(tokensPerChar: number, isCounted: boolean): void {
+    Object.assign(this.agent, { tokensPerChar: Math.max(TOKENS_PER_CHAR, tokensPerChar), isCounted });
+  }
+
+  /** The most tokens of a request. */
+  private get budget(): number {
+    const { contextWindow, maxOutputTokens } = this.agent.settings;
+    return contextWindow - maxOutputTokens;
+  }
+
+  /** Characters of a request with these messages. */
+  private charsIn(messages: ModelMessage[]): number {
+    return this.agent.scaffoldChars + charsOf(messages);
   }
 
   /** Why no further step may start, if so. A limit is also named in the log. */
   private ending(): Ending | undefined {
-    const { limits, settings, onError } = this.agent;
+    const { limits, onError } = this.agent;
     const { steps } = this.stats;
     if (steps >= limits.maxSteps) {
       this.abort("max_steps", `the turn stopped after ${steps} model steps (the step limit)`);
     }
-    const budget = settings.contextWindow - settings.maxOutputTokens;
-    const tokens = this.stopped ? 0 : this.shrink(budget);
-    if (tokens > budget) {
+    const tokens = this.stopped ? 0 : this.shrink(this.budget);
+    if (tokens > this.budget) {
       this.abort("context", `the conversation no longer fits in the model's context window (${tokens} tokens)`);
     }
     if (this.stopped?.message !== undefined) {
@@ -194,36 +220,60 @@ export class Turn {
   }
 
   /**
-   * The size of the next request in tokens, an estimate. Near the budget the oldest tool outputs are first
-   * cut to a line each, well below it, because every such change makes the server read the prompt anew. If that
-   * is not enough, so is what the model wrote, or one answer that ran away would end the session.
+   * The size of the next request in tokens, an estimate. Near the budget the model's thinking of this turn goes
+   * first, since any change of the messages ends it too. Then the oldest tool outputs are cut to a line each, well
+   * below it, because every such change makes the server read the prompt anew. If that is not enough, so is what the
+   * model wrote, or one answer that ran away would end the session. The last two outputs go only when the turn would
+   * end without that, and only if the person has written since they came. A count that is not this model's own can be
+   * far too high, so it shortens, and what is returned is the least size there can be. Its own count of an earlier turn
+   * can be too, where the person sent another kind of text since, and so can one that had thinking in it. Only a request
+   * that is sent corrects them.
    */
   private shrink(budget: number): number {
     const { agent } = this;
-    const { scaffoldChars, elided, tokensPerChar = TOKENS_PER_CHAR } = agent;
-    const size = () => Math.ceil(tokensPerChar * (scaffoldChars + charsOf(this.messages)));
-    const old = size() > 0.9 * budget ? resultsIn(toolMessages(this.messages).slice(0, -2)) : [];
-    for (const result of old.filter(({ toolCallId }) => !elided.has(toolCallId))) {
-      if (size() <= 0.6 * budget) {
-        break;
+    const { elided, tokensPerChar = TOKENS_PER_CHAR } = agent;
+    const size = (perChar = tokensPerChar) => Math.ceil(perChar * this.charsIn(this.messages)) + this.thought;
+    const shorten = (old: ToolModelMessage[]) => {
+      for (const result of resultsIn(old).filter(({ toolCallId }) => !elided.has(toolCallId))) {
+        if (size() <= 0.6 * budget) {
+          break;
+        }
+        elide(result);
+        elided.add(result.toolCallId);
       }
-      elide(result);
-      elided.add(result.toolCallId);
+    };
+    if (this.thought > 0 && size() > 0.9 * budget) {
+      agent.thinking?.drop();
+      this.thought = 0;
+    }
+    if (size() > 0.9 * budget) {
+      agent.isGuessed ||= agent.thinking?.sent;
+      shorten(toolMessages(this.messages).slice(0, -2));
     }
     while (size() > budget && agent.saidLimit > LEAST_SAID) {
       agent.saidLimit /= 2;
       this.messages = this.messages.map((message) => cutSaid(message, agent.saidLimit));
     }
-    return size();
+    if (size() > budget) {
+      shorten(toolMessages(this.messages.slice(0, this.messages.findLastIndex(({ role }) => role === "user"))));
+    }
+    if (agent.isCounted && this.stats.steps === 0 && size() > budget) {
+      Object.assign(agent, { isCounted: false, isGuessed: true });
+    }
+    return size(agent.isCounted ? tokensPerChar : TOKENS_PER_CHAR);
   }
 
   /** One model call and the tool calls it asks for. Returns how the turn ends, if it does. */
   private async step(): Promise<Ending | undefined> {
     const { agent, messages, signal } = this;
+    const { thinking } = agent;
     this.stats.steps += 1;
+    const chars = this.charsIn(messages);
     const { text, calls, usage, finishReason, failure } = await this.stream();
     if (usage?.inputTokens !== undefined) {
-      this.measure(usage.inputTokens, messages);
+      if (!thinking?.sent) {
+        this.learn(usage.inputTokens / chars, true);
+      }
       this.count(usage, usage.inputTokens);
     }
     agent.onStats({ ...this.stats }); // Now: the calls can run for minutes.
@@ -233,11 +283,21 @@ export class Turn {
       const name = historyName(NATIVE_TOOLS.get(toolName)?.acpName ?? toolName);
       finished.push({ id, name, input, result });
     }
-    messages.push(...stepMessages(text, finished, agent.saidLimit));
+    const step = stepMessages(text, finished, agent.saidLimit);
+    if (thinking && usage?.inputTokens !== undefined) {
+      this.weigh(usage, thinking.sent, this.charsIn([...messages, ...step.slice(0, 1)]));
+    }
+    messages.push(...step);
     if (failure !== undefined && !signal.aborted) {
       // After a whole call there is something to go on with: local servers end streams without a finish reason.
       // Arguments that are not JSON, which come as a string, were cut off by the failure.
       if (!calls.some(({ made }) => typeof made?.input === "object")) {
+        if (isTooLong(failure) && !thinking?.sent) {
+          // It was over the budget then, whatever the estimate said, and nobody knows by how much. So the next message
+          // finds half of it at the most, if that much can go.
+          this.learn(Math.max(agent.tokensPerChar ?? 0, (2 * this.budget) / chars), false);
+          agent.isGuessed = false;
+        }
         throw failure;
       }
       const why = agent.errorText(failure);
@@ -248,6 +308,22 @@ export class Turn {
     }
     const endings: Partial<Record<FinishReason, Ending>> = { length: "max_tokens", "content-filter": "refusal" };
     return endings[finishReason ?? "stop"] ?? "end_turn";
+  }
+
+  /**
+   * Tells what the model thought from the text, in the tokens of a request and its answer: they have both, and `chars`
+   * are of the text alone. It has thought no more than the server says, or than it has written where that says nothing.
+   * So the rest is text, also where that is denser than what the turn began with. And it has thought no less than
+   * nothing, so the text is not denser than all of it over its length.
+   */
+  private weigh(usage: LanguageModelUsage, wasSent: boolean, chars: number): void {
+    const { agent } = this;
+    const { inputTokens = 0, outputTokens = 0, outputTokenDetails } = usage;
+    const all = inputTokens + outputTokens;
+    this.mostThought = (wasSent ? this.mostThought : 0) + (outputTokenDetails.reasoningTokens ?? outputTokens);
+    const perChar = Math.min(all / chars, Math.max((all - this.mostThought) / chars, agent.tokensPerChar ?? 0));
+    agent.tokensPerChar = Math.max(TOKENS_PER_CHAR, perChar);
+    this.thought = Math.max(0, all - Math.ceil(agent.tokensPerChar * chars));
   }
 
   private count(usage: LanguageModelUsage, inputTokens: number): void {
@@ -320,7 +396,7 @@ export class Turn {
         maxRetries: 2,
         maxOutputTokens: settings.maxOutputTokens,
         providerOptions: settings.providerOptions,
-        onWarning: ({ warnings }) => console.error(`monad native: warning: ${JSON.stringify(warnings)}`),
+        onWarning: ({ warnings }) => console.error(`monad native: warning: ${JSON.stringify(warnings, unquoted)}`),
         onError: () => {}, // It is also a part of the stream.
       });
       for await (const part of stream) {
@@ -372,6 +448,9 @@ export class Turn {
     return { ...step, text: text.text, calls };
   }
 }
+
+/** For JSON.stringify: a warning of the SDK can quote a whole part of the request, sealed thinking included. */
+const unquoted = (_: string, value: unknown) => (typeof value === "string" ? value.split("{", 1)[0] : value);
 
 /** Cuts an old tool output to one line, unless that would not make it shorter. */
 function elide(result: TextResult): void {

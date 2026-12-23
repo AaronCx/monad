@@ -26,8 +26,10 @@ somebody who sits far from the computer, and how does that person learn that one
   leave a person on the road guessing.
 - **Nobody waits for a vendor.** The state is asked for in the background and kept.
 - **What is wrong is said twice.** The phone gets a `hint`, the computer's own person also a `detail`, with the paths,
-  addresses and commands that this list never gives a phone. The error of a turn that failed is another matter: it is in
-  the session's log, which the phone reads, and can name both (record 0011, "Another model").
+  addresses and commands that this list never gives a phone. The errors of a session are another matter: they are in
+  its log, which the phone reads. Since 2026-12-22 that of a model call that failed leaves out words that look like either,
+  and monadd's own log has them (record 0011, "Errors"); that of a session that cannot start can still name both (record 0011,
+  "Another model").
 
 ## What a row needs before it may be offered
 

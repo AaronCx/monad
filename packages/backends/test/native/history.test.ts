@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { ContentBlock, SessionUpdate } from "@agentclientprotocol/sdk";
 import type { EventRecord } from "@aaroncx/protocol";
 import type { ModelMessage } from "ai";
-import { cutSaid, messagesFromLog } from "../../src/native/history.ts";
+import { callsApart, cutSaid, messagesFromLog, requestId, SAID_LIMIT } from "../../src/native/history.ts";
+import { Secrets } from "../../src/native/output.ts";
+import { SECRET } from "./helpers.ts";
 
 const event = (kind: EventRecord["kind"], payload: unknown): EventRecord => ({
   seq: 1,
@@ -35,15 +37,29 @@ const ended = (toolCallId: string, said: string, status = "completed", rest = {}
 const rebuild = (...events: EventRecord[]) => messagesFromLog(events, new Set()).messages;
 const user = (content: string) => ({ role: "user" as const, content });
 const asked = (...calls: [id: string, name: string, input: object][]) =>
-  calls.map(([toolCallId, toolName, input]) => ({ type: "tool-call", toolCallId, toolName, input }));
+  calls.map(([id, toolName, input]) => ({ type: "tool-call", toolCallId: requestId(id), toolName, input }));
 const answered = (...outputs: [id: string, name: string, value: string, type?: string][]) => ({
   role: "tool",
-  content: outputs.map(([toolCallId, toolName, value, type = "text"]) => ({
+  content: outputs.map(([id, toolName, value, type = "text"]) => ({
     type: "tool-result",
-    toolCallId,
+    toolCallId: requestId(id),
     toolName,
     output: { type, value },
   })),
+});
+/** What stands where a turn ended after a call without an answer. */
+const unanswered = { role: "assistant", content: [{ type: "text", text: "(The turn ended here.)" }] };
+
+describe("requestId", () => {
+  test("nine letters and digits, always the same for a call", () => {
+    expect(requestId("call_0123456789abcdef0123456789abcdef")).toBe("ik19u4bjd");
+  });
+
+  test("none comes twice in 100,000 calls", () => {
+    const ids = Array.from({ length: 100_000 }, (_, at) => requestId(`call_${at.toString(16).padStart(32, "0")}`));
+    expect(new Set(ids).size).toBe(100_000);
+    expect(ids.every((id) => /^[a-z0-9]{9}$/.test(id))).toBe(true);
+  });
 });
 
 describe("cutSaid", () => {
@@ -75,6 +91,29 @@ describe("cutSaid", () => {
       expect(cutSaid(other, 10)).toEqual(other);
     }
   });
+});
+
+test("callsApart: each call in a message of its own with its result behind it, the words before the first", () => {
+  const rounds = [
+    ...[prompt("go"), text("Both."), started("c1", "read_file"), started("c2"), started("c3"), refined("c1", { path: "a" })],
+    ...[ended("c1", "one"), ended("c2", "two", "failed"), ended("c3", "three"), started("c4"), started("c5"), ended("c4", "four"), ended("c5", "five")],
+    ...[text("Now one.", "m2"), started("c6"), ended("c6", "six"), text("Done.", "m3")],
+  ];
+  const messages = rebuild(...rounds);
+  expect(callsApart(messages)).toEqual([
+    user("go"),
+    { role: "assistant", content: [{ type: "text", text: "Both." }, ...asked(["c1", "read_file", { path: "a" }])] },
+    answered(["c1", "read_file", "one"]),
+    { role: "assistant", content: asked(["c2", "shell", {}]) },
+    answered(["c2", "shell", "two", "error-text"]),
+    { role: "assistant", content: asked(["c3", "shell", {}]) },
+    answered(["c3", "shell", "three"]),
+    { role: "assistant", content: asked(["c4", "shell", {}]) },
+    answered(["c4", "shell", "four"]),
+    { role: "assistant", content: asked(["c5", "shell", {}]) },
+    answered(["c5", "shell", "five"]),
+    ...messages.slice(-3),
+  ] as never);
 });
 
 describe("messagesFromLog", () => {
@@ -153,6 +192,7 @@ describe("messagesFromLog", () => {
       user("go"),
       { role: "assistant", content: asked(["c1", "shell", { command: "ls" }]) },
       answered(["c1", "shell", "The call did not complete.", "error-text"]),
+      unanswered,
       user("again"),
     ] as never);
   });
@@ -161,7 +201,16 @@ describe("messagesFromLog", () => {
     expect(rebuild(text("\n\n"), started("c1"), ended("c1", "x"), text("  ", "m2"), prompt("go"))).toEqual([
       { role: "assistant", content: asked(["c1", "shell", {}]) },
       answered(["c1", "shell", "x"]),
+      unanswered,
       user("go"),
+    ] as never);
+  });
+
+  test("messages with no answer between them are one", () => {
+    expect(rebuild(prompt("one"), prompt("two"), text(" ", "m1"), prompt("three"), text("ok", "m2"), prompt("four"))).toEqual([
+      user("one\n\ntwo\n\nthree"),
+      { role: "assistant", content: [{ type: "text", text: "ok" }] },
+      user("four"),
     ] as never);
   });
 
@@ -172,10 +221,11 @@ describe("messagesFromLog", () => {
       { type: "resource_link", uri: "file:///c.ts", name: "c.ts" },
       { type: "image", data: "AAAA", mimeType: "image/png" },
     ];
-    expect(rebuild(prompt("look:", ...blocks), prompt(" "))).toEqual([
+    expect(rebuild(prompt("look:", ...blocks), text("ok"), prompt(" "))).toEqual([
       user("look:\nfile:///a.ts\nlet a;\n[resource omitted]\n[resource link: file:///c.ts]\n[image omitted]"),
+      { role: "assistant", content: [{ type: "text", text: "ok" }] },
       user("(empty message)"),
-    ]);
+    ] as never);
   });
 
   test("what another backend left in the background is said to be gone", () => {
@@ -195,7 +245,7 @@ describe("messagesFromLog", () => {
     ];
     const { measured, messages } = messagesFromLog(events, new Set());
     expect(measured).toEqual({ tokens: 70, messages: 4 });
-    expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "tool", "assistant", "tool", "user"]);
+    expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "tool", "assistant", "tool", "assistant", "user"]);
     expect(messagesFromLog([prompt("go"), text("a")], new Set()).measured).toBeUndefined();
   });
 
@@ -217,6 +267,20 @@ describe("messagesFromLog", () => {
       new Set(),
     );
     expect(unreadable).toBe(4);
-    expect(messages.map(({ role }) => role)).toEqual(["user", "user", "assistant"]);
+    expect(messages).toEqual([user("go\n\n(empty message)"), { role: "assistant", content: [{ type: "text", text: "ok" }] }] as never);
+  });
+
+  test("a key known now is taken out of all of it, also where a text is cut or came in pieces", () => {
+    const long = "x".repeat(SAID_LIMIT - 10);
+    const events = [
+      ...[prompt(`it is ${SECRET}`), text(long), text(SECRET.slice(0, 8)), text(SECRET.slice(8)), started("c1")],
+      ...[refined("c1", { command: `echo ${SECRET}` }), ended("c1", `${SECRET}\n`)],
+    ];
+    const { messages } = messagesFromLog(events, new Set(), SAID_LIMIT, new Secrets([SECRET]));
+    expect(messages).toEqual([
+      user("it is [redacted]"),
+      { role: "assistant", content: [{ type: "text", text: `${long}[redacted]` }, ...asked(["c1", "shell", { command: "echo [redacted]" }])] },
+      answered(["c1", "shell", "[redacted]\n"]),
+    ] as never);
   });
 });

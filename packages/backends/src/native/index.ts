@@ -13,11 +13,14 @@ import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
 import {
   buildNativeModel,
+  configuredKeys,
   loadProvidersConfig,
   type NativeModel,
   nativeProviderFetch,
   type ProvidersConfig,
+  providerErrorDetail,
   providerErrorText,
+  secretKeys,
 } from "./provider.ts";
 import type { ChecksCaller } from "./tools/checks.ts";
 import { offeredTools } from "./tools/index.ts";
@@ -54,6 +57,8 @@ export interface NativeBackendOptions {
   env?: Record<string, string | undefined>;
   /** For tests: used instead of the model the id names. It makes no request, so `beforeSend` is asked as the turn begins. */
   model?: NativeModel["model"];
+  /** For tests: what keepThinking knows of that one. */
+  thinking?: NativeModel["thinking"];
 }
 
 /** How a turn's ending is called in ACP, where the name differs. */
@@ -70,6 +75,7 @@ const STOP_REASONS: Partial<Record<TurnStats["stop"], StopReason>> = {
 export class NativeBackend implements SessionBackend {
   private agent: Agent;
   private readonly secrets: Secrets;
+  private readonly keys: Secrets;
   private readonly procs: ProcessTable;
   private readonly shellEnv: Record<string, string | undefined>;
   private turn: Turn | undefined;
@@ -109,6 +115,7 @@ export class NativeBackend implements SessionBackend {
     const { id, cwd, backend } = record;
     const config = loadProvidersConfig(env);
     this.secrets = new Secrets();
+    this.keys = new Secrets();
     const runsOn = this.modelOf(backend, config);
     this.backend = backend;
     const scratchDir = join(scratchRoot, id);
@@ -137,6 +144,7 @@ export class NativeBackend implements SessionBackend {
       limits: { ...LIMITS, ...config.loop, ...options.limits },
       outlet: new AcpOutlet(id, hooks, this.secrets),
       secrets: this.secrets,
+      keys: this.keys,
       context: (toolCallId) => ({ ...context, toolCallId }),
       onError: hooks.onError,
       onStats: options.onStats ?? (() => {}),
@@ -147,19 +155,30 @@ export class NativeBackend implements SessionBackend {
   }
 
   /** What a turn asks for and how its failures read, by the backend id. Throws what is wrong with the id or its settings. */
-  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "settings" | "errorText"> {
+  private modelOf(backend: string, config: ProvidersConfig): Pick<Agent, "model" | "thinking" | "settings" | "oneCallEach" | "errorText"> {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       throw new Error(`"${backend}" is not a native backend id`);
     }
-    const { idBaseUrl, env = process.env } = this.options;
-    const { model, settings, secrets } = buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request });
-    this.secrets.add(secrets);
+    const { idBaseUrl, env = process.env, model: scripted } = this.options;
+    const { model, thinking, settings, oneCallEach, baseURL } = buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request });
+    this.learnKeys(config);
     return {
-      model: this.options.model ?? this.watched(model),
+      model: scripted ?? this.watched(model),
+      thinking: scripted ? this.options.thinking : thinking,
       settings,
-      errorText: (error) => this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500),
+      oneCallEach,
+      errorText: (error) => {
+        console.error(`monad native: ${this.secrets.scrub(providerErrorDetail(error, baseURL)).slice(0, 1000)}`);
+        return this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500);
+      },
     };
+  }
+
+  private learnKeys(config: ProvidersConfig): void {
+    const { env = process.env } = this.options;
+    this.secrets.add(configuredKeys(config, env));
+    this.keys.add(secretKeys(config, env));
   }
 
   /**
@@ -238,6 +257,11 @@ export class NativeBackend implements SessionBackend {
   async prompt(_params: PromptRequest, ask: () => void): Promise<PromptResponse> {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
+    }
+    try {
+      this.learnKeys(loadProvidersConfig(this.options.env ?? process.env)); // One may be new since the last turn.
+    } catch (error) {
+      console.error(`monad native: ${(error as Error).message}; keys that are new in it are not known`);
     }
     try {
       if (this.options.model) {

@@ -36,7 +36,8 @@ run it without a daemon and without a human?
 It is:
 
 - a loop for API-key providers and self-hosted servers: `openai-compatible` (llama.cpp
-  `llama-server`, Ollama, LM Studio, vLLM), `anthropic` and `openai` (Chat Completions);
+  `llama-server`, Ollama, LM Studio, vLLM), `anthropic` and `openai` (which interface: "The paid
+  providers", below);
 - four tools of its own (`shell`, `read_file`, `edit_file`, `write_file`) plus the three
   `monad-checks` tools in sessions monadd serves;
 - a short system prompt, `packages/backends/src/native/prompt.md`, compiled into the binary;
@@ -87,8 +88,9 @@ id has a base URL keeps its model, because `providers.json` says nothing about t
 session started, the session goes on with the old one until its model changes or monadd starts again. From then on the
 new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
 the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
-name no address. It can read one: the list of harnesses (record 0016) has none, but the error of a turn that failed says
-which address did not answer, or where `providers.json` is, and that error is in the session's log. No key is in it.
+name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the error of a model call that failed
+is kept free of them too ("Errors", below). The error of a session that cannot start still can: it says where `providers.json` is,
+or to which plain http address no key goes, and it is in the session's log. No key is in it.
 Who does not want an old conversation at a new server closes the session first.
 
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
@@ -148,9 +150,76 @@ is refused there when the file is read, for every provider: `model`, `messages`,
 and `-`, so `toolChoice` too). Over the body they would send other text, or ask another model, than the
 session shows. A mixed turn sends the same options (record 0015).
 
+### The paid providers
+
+Since 2026-12-22 the loop asks the two companies as their documentation of today wants it, and only at their own
+address: the default, or the same one written in `providers.json`. A gateway behind an `anthropic` or `openai` `baseURL`
+may know nothing of it and is asked as before.
+
+- **OpenAI: the Responses interface, with `store: false`.** Its
+  [guide to reasoning](https://developers.openai.com/api/docs/guides/reasoning) says to use it for function calling, and
+  that Chat Completions "does not support function calling with GPT-6 Astra or GPT-6.1 Sol". Every request of the loop
+  has the whole chat, so nothing has to stay at OpenAI for the next one, which is what `store` would do for at least 30 days.
+- **Anthropic: `cacheControl: { type: "ephemeral" }`,** one mark at the top of the request ([automatic
+  caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#automatic-caching)). Without it Claude
+  reads, and charges, the whole chat in full at every step. The mark holds for five minutes from the last use. After a
+  long turn it finds nothing, even within those: what was thought in the turn is not sent again, so all that was kept
+  since the turn's first call is of no use, and Claude looks [at most 20 positions
+  back](https://platform.claude.com/docs/en/build-with-claude/prompt-caching) for something older. A step has two or
+  three of them (words, calls, results). So after a turn in which the model thought and that had more than five steps,
+  or more than eight without words between the calls, the next message reads the whole chat anew, once, at 1.25 times
+  the price of input in place of a tenth of it or less. A second mark, on the message that began the last turn, would
+  prevent it. It is not there: what is sent changes only where a provider refuses it or its page forbids it.
+
+What the owner sets in `providerOptions` wins over both, `{ "store": true }` for one. Any `store` of the owner's counts:
+with `null` nothing is said about it, and then OpenAI stores. Two options are left out at OpenAI, and monadd's log says so
+when it starts: `conversation` and `previousResponseId` would put a conversation that is kept there before the chat, which
+every request has whole. The older interface never had them. A mixed turn (record 0015) is one
+call without tools or a history and is asked as before, through one parameter of `buildNativeModel` (`oneCall`): it reads
+the counts of the older interface, and there is nothing for a cache.
+
+A model that thinks counts its thinking as output, so 8,192 tokens can be too few for it: give a paid model a
+`maxOutputTokens` of its own, as the README's example does. All of this is built from documentation and tested against
+fake servers that refuse what it says is refused. No real paid model has been tried.
+
+### What a model thought
+
+A model that thinks before it calls a tool should get its thinking back with the result. Anthropic
+[calls that required](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks#send-thinking-blocks-back)
+within a turn, OpenAI [asks for it](https://developers.openai.com/api/docs/guides/reasoning), and Google's Gemini 3
+[refuses the next step](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures) without the mark
+on its calls. Since 2026-12-22 `thinking.ts` does it, one wrapper around the model at Anthropic's and OpenAI's own
+address. It also knows the forms of Google and of OpenRouter (`reasoning_details`), for when there is a provider that
+uses them; an `openai-compatible` one gets nothing new, so a local model is asked as before.
+
+- **Within the running turn only.** The next request has each step of the turn as the provider gave it: thinking,
+  redacted thinking and signatures in their order, and the calls under the provider's own ids, for the call and its
+  result alike. The words and the calls are compared with what the loop has, and the inputs are the loop's. A new
+  message of the person ends it. Leaving out what was thought in earlier turns is allowed.
+- **All or nothing.** Current Claude models answer 400 when anything before a thought changed since, or when one before
+  it was left out
+  ([prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). So when the
+  loop shortened a result or cut a text in the middle of a turn, or changed the words of a step because a key was in
+  them, or a step failed, all of it is dropped, and what the next step thinks is kept again. Neither Anthropic's pages
+  nor OpenAI's name an error for sending none of it; the model loses the thread of its own thinking.
+- **In memory alone.** The log has the thinking as text, as before, and no signature and nothing sealed. After a restart
+  there is none. Another provider or another model never gets any of it, and the loop's own messages do not have it.
+- **It takes room, and it goes first.** In the running turn it counts as input at its full length, also where its text is
+  empty ([context and caching](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/context-and-caching)),
+  and no message of the loop has it. So the loop counts it apart from them (Limits, below). Near the budget all of it is
+  dropped before any tool output is shortened, since a shortened output would end it too.
+
+Two limits. DeepSeek's own API, an `openai-compatible` one, wants the thinking of all turns back as `reasoning_content`
+in every request with tools, and answers 400 without it
+([thinking mode](https://api-docs.deepseek.com/guides/thinking_mode)). It thinks unless told not to, so there the step after a call
+fails until its model has `"providerOptions": { "thinking": { "type": "disabled" } }`. And at Google a mark that is
+missing in the running turn is an error, so after the thinking was dropped in the middle of a turn a Gemini model would
+end that turn; its page has a word to send in place of a mark, which is not used.
+
 The `openai` and `anthropic` providers take only the options that their SDK knows, by its names
 (`inferenceGeo`, `serviceTier`), and leave out any other without an error: a wire name such as
-`inference_geo`, or an option for a gateway behind that provider's `baseURL`. An ordinary session runs all
+`inference_geo`, or an option for a gateway behind that provider's `baseURL`. The two interfaces of OpenAI know different ones
+(`reasoningSummary` only Responses, `logitBias` only the older one). An ordinary session runs all
 the same, so check a privacy setting there. monadd says so in its log when it starts, a mixed destination
 with such an option is not offered, and a gateway that needs options of its own belongs under
 `openai-compatible`. A `providers.json` that monad refuses is in that log too, since a
@@ -184,7 +253,8 @@ phone's list of models only goes empty.
   `session_info_update` or `plan`, because there are no vendor commands or modes; no `_meta` on any
   update or option (the vendor's `_meta.claudeCode`, and `_meta.quota` on prompt results).
 - Tool call ids are monad's: `call_` and 32 hex digits, not the vendor's `toolu_`. Providers repeat
-  their own ids, and the policy joins on the id for the whole session.
+  their own ids, and the policy joins on the id for the whole session. A request has a shorter form of
+  it ("A history that every provider takes", below).
 - An interactive native session asks about every read, and the policy answers a read whose every
   location is surely inside the session directory itself (`by: "policy:interactive"`). A vendor
   asks about no read in its working directory, so asking a human would tell the two apart. A read
@@ -225,7 +295,8 @@ through the engine hook `BackendHooks.replayLog`), and within the turn it builds
 functions, so the live messages equal a rebuild (packages/backends/test/native/loop.test.ts, "a
 rebuild from the log equals what the loop built, in this backend and in the next"; at the commit it
 reviewed, a reviewer's fuzz run also rebuilt every prefix of 450 generated logs, every place monadd
-could die, into well-formed requests).
+could die, into well-formed requests). For an `openai-compatible` server, calls made at once are then taken apart ("A
+history that every provider takes", below).
 
 - A prompt that was never let out is left out, for good: the event that ends its turn names it
   (`notSent`, decision record 0014, "The queue"). It may be of a phone that was revoked. So the model
@@ -234,7 +305,8 @@ could die, into well-formed requests).
   does one of a turn that a crash ended.
 - Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
   as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
-- Reasoning text is never sent back to any provider, live or rebuilt.
+- Reasoning text is in no message that the loop builds, live or rebuilt. Within a turn a wrapper around the model gives
+  it back to Anthropic and OpenAI ("What a model thought", above).
 - A tool name that is not in the table becomes `unknown_tool` in the messages, because providers
   refuse a history with a malformed name and the log would replay it into every later request.
 - A call with no final update gets `The call did not complete.`: a turn cancelled mid-call, a daemon
@@ -247,6 +319,49 @@ could die, into well-formed requests).
 
 Attach is unchanged: `session/load` replays the log and starts no backend. The next prompt after a
 daemon restart starts one from the stored record, and the model sees every earlier turn.
+
+### A history that every provider takes
+
+Added on 2026-12-22, for a chat that goes on at another provider than the one it began with. Five things in a request
+are other than in the log (and half an emoji, which a cut can leave in anybody's words, is a replacement character in
+every request: as an escape in JSON, strict servers refuse the whole request for it):
+
+- A call has an id of nine letters and digits, made from monad's own by a hash (`requestId`). The log, the policy and
+  every client keep the long one, and the same call has the same short one in the running turn, in the next and after
+  a restart. Only Anthropic and OpenAI get their own ids within a turn ("What a model thought", above).
+- Messages of the person with no answer between them, as after a turn that failed, are one message with an empty line
+  between them.
+- Between a tool result and the person's next message, where a turn was stopped, came to a limit or died with monadd,
+  stands `(The turn ended here.)` as the model's answer.
+- An `openai-compatible` server gets the calls that a model made at once in an earlier turn one by one, each with its
+  result behind it (`callsApart`). The chat templates of Llama 3.1 to 3.3, vLLM's own for them among these, end a request
+  with "This model only supports single tool-calls at once!". So a chat in which Claude had once made two calls failed
+  there at every message. Anthropic and OpenAI get them together: Anthropic's page on
+  [parallel calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use) says that results
+  apart teach Claude not to make any. In the running turn they stay together for every server, because a one-shot run
+  must send what it sent before. A Llama model that itself makes two calls at once still fails there at the next step,
+  and the message after that is taken.
+- The keys that `providers.json` and the environment have at the start of the turn are taken out of all of it once more,
+  before anything is cut, the person's own messages included. One that somebody typed before it was set up is in the
+  log as it was typed, and the next provider would have got it. A key that is set up while a session is open is known
+  from its next turn on, in what its tools print too. The address and the model stay ("Another model", above). When the
+  file cannot be read then, monadd's log says so and the session goes on with the keys that it knew. One thing stays: a
+  long output was cut before it went into the log, and a key that nobody knew then and that the cut went through has left
+  a part of itself there, which no later look finds. A placeholder of a server on this computer ("ollama") is left in what
+  was said, as in a mixed turn (record 0015).
+
+This is no tuning, which rule 1 of the brief leaves to the benchmark: each repairs a request that fails today or that
+should never be sent. [Mistral Nemo's published chat template](https://huggingface.co/mistralai/Mistral-Nemo-Instruct-2407/blob/main/tokenizer_config.json)
+ends a request with an error when a call's id has not nine characters, and when messages of the person and answers do
+not take turns, calls and results left out. So no turn with a call ran on a server with that template, and no message
+after a failed or stopped turn did. The documentation of Anthropic and OpenAI allows all of it. The instructions, the
+tools and the flow of the loop are what they were, and a one-shot `monad exec` on a local model sends the same bytes as
+before but for the ids (`other-provider.test.ts` has them written down).
+
+The same goes for the last step of the shortening (Limits, below): it runs only where the turn ended before.
+
+`packages/backends/test/fixtures/strict-servers.ts` has fake servers that refuse what these pages say is refused. They
+are made from documentation. No real paid model has been tried.
 
 ## Tools and their limits
 
@@ -427,17 +542,60 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   call (arguments that parse as JSON) had arrived; the failure is then logged. A call with no
   argument text at all counts as cut off and does not run. An answer the provider marks `interrupted`
   is an error.
-- Context: the next request's size is estimated from the provider's last count (tokens per character,
-  never below 0.25). The input budget is the window less `maxOutputTokens`. Above 90% of it, the
-  oldest tool outputs become one line each, down to 60%, never the last two. Still over: the most of
-  the model's own text per step and of each call argument that requests hold is halved, from 64,000
-  characters down to 500. Still over: the turn ends (`max_tokens` in ACP, `context_exhausted` in
-  exec). Messages are never dropped, prompts are never cut, and the log keeps everything.
-- Errors: a provider's message is scrubbed and cut to 500 characters; a 401 or 403 says only that the
-  provider rejected the credentials; a server that never answered is named by its URL.
+- Context: the next request's size is estimated from the provider's last count (tokens per character, never
+  below 0.25). What a model got back of its thinking in the running turn is counted beside it, and is gone with the
+  turn: it is what a request and its answer have more than their text has at the number so far. It cannot be more than
+  the server says that the model thought since it last got none of it back
+  ([`thinking_tokens`](https://platform.claude.com/docs/en/api/messages/create) at Anthropic, `reasoning_tokens` at
+  OpenAI), or than the model wrote, where that is not said. What is above that is text denser than the turn began with,
+  and the number goes up: tool outputs of that kind were taken for thinking before, and when "the thinking" was dropped
+  near the budget, the next request was refused. What is shortened by a count with thinking in it is whole again at the
+  next message. The input budget is the window less `maxOutputTokens`. Above 90% of it, the oldest tool outputs become
+  one line each, down to 60%, never the last two. Still over: the most of the model's own text per step and of each call
+  argument that requests hold is halved, from 64,000 characters down to 500. Still over: the last two outputs become a
+  line too, if the person has written since they came; those of the running turn never do. A chat with two large outputs
+  ended at once on a small model before, also at "hello". Still over: the turn ends (`max_tokens` in ACP,
+  `context_exhausted` in exec), under the condition that follows. Messages are never dropped, prompts are never cut, and
+  the log keeps everything.
+- A turn ends for its size without a request only after its first one and by this model's own count, or when it is too
+  long at 0.25. A wrong number would never be corrected otherwise, and the chat would be over. The count in the log, for
+  the first request after a restart or on another model, can have thinking in it, and is taken for one token a character
+  at the most. This model's own count of an earlier turn can be too high too, where the person has sent another kind of
+  text since: after 16,000 Chinese characters a log in English looked nearly twice as long as it was. Both shorten and
+  end nothing. What the log's count shortened is whole again at the next message, once the model has counted, and so is
+  what its own count shortened where the turn would have ended for it. That costs the server one prompt-cache miss.
+  Anything else that its own count shortened stays so.
+- So a chat that really is too long is sent at every message, and the server's refusal says so. Ollama does not refuse it
+  but leaves out the oldest messages until the rest fits (`chatPrompt` in
+  [its source](https://github.com/ollama/ollama/blob/main/server/prompt.go)), and the model answers without them. monad
+  does not notice that and says nothing.
+- When a server refuses a request as too long and the turn fails with that, nobody knows how far it was over. A character
+  is then taken for at least two budgets divided by the characters of that request: the next message finds half of the
+  chat at the most, if that much can go, and it stays so. With one budget a chat in dense text was refused up to five
+  times, once for each halving. That can be more than one token a character, since the server's window can be smaller than
+  `contextWindow` says: the chat then goes on after one refusal each time that it is full. A text far denser than 0.25
+  can still take a second turn. After a whole call the turn goes on as it always did and nothing is learned, so that a
+  one-shot run sends the same bytes.
+- Errors: a provider's message is scrubbed and cut to 500 characters. Five failures have a sentence of monad's
+  instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the
+  providers' pages have for it under other statuses), a key that is refused (401), a request that the key may not make
+  (403), and a chat that is longer than the model takes. A phone reads them, so none has the provider's words, which
+  can quote a part of the key. Where the words about length name the room for the answer too, the sentence does as well:
+  vLLM refuses even "hi" when `maxOutputTokens` is its whole window. A code counts only in the field for one, and words
+  about money only where a message begins, because a server may quote what it was sent. Words for length count anywhere
+  in a message: one that quotes a text about it shortens the chat for nothing. OpenRouter puts what the provider
+  behind it answered into one string, `metadata.raw`: that one is read like an answer, and a code in any other string is
+  a quote. LM Studio's source is not public, so its words for length are those that its public bug tracker shows.
+- An address in any other error is written as `[address]`. Words that still name a place (numbers of an address, a host, a
+  port, a path, as in `dial tcp 100.64.0.1:11434`, `my-pc port 11434` or `open /home/...`) are left out whole, and a
+  sentence points to monadd's log. It says that a request failed, not that the turn did, which goes on after a whole
+  call. What is a place goes by its form: a computer's bare name in a sentence that says nothing else about it is not
+  recognized, and `a.b.c` is taken for a host. monadd's own log has every failure with the server's address, and with the
+  words but for a 401.
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
-  7 of its characters can show when something interrupts it or the answer ends there. Keys under 8
+  7 of its characters can show when something interrupts it or the answer ends there. What was logged before a
+  key was set up keeps it in the log, and requests leave it out ("A history that every provider takes"). Keys under 8
   characters and encoded copies are not caught, and background logs on disk hold raw output. What
   keeps keys out of a tool's reach is upstream: no key in the shell's environment, and the file tools
   refuse the state directory.
@@ -468,8 +626,9 @@ calibration request, and the checks tools in `monad exec`.
   security change.
 - Returning the policy's reason to the model, a native backend for `monad review`, and fix-mode
   auto-allow of native allowlisted commands are later changes, each with a verify pass.
-- After a restart, a tokenizer denser than 0.25 tokens per character can make the first request
-  larger than estimated, and a server that refuses it can leave the session stuck.
+- After a restart or a change of the model, a tokenizer denser than 0.25 tokens per character can make the first request
+  larger than estimated. A server that refuses it costs the person that turn (Limits). Trying again at once with less
+  would change the flow of the loop, which waits for a benchmark result.
 - A non-sandbox `monad exec` killed with SIGKILL on a host leaves its process groups running; nothing
   reaps them. Scratch directories accumulate, in `$MONAD_HOME/scratch` and in the temp directory.
 - On Windows nothing is reaped after a crash, and what a finished call left running is not killed
@@ -481,13 +640,20 @@ calibration request, and the checks tools in `monad exec`.
   `providers.json`. Paid runs need a dedicated key with a provider-side limit, rotated after the run;
   local runs need no key.
 - A key that begins with another configured key is only partly redacted. A `providers.json` saved
-  with a byte order mark is refused as invalid JSON. SDK warnings go to stderr at every step.
+  with a byte order mark is refused as invalid JSON. SDK warnings go to stderr at every step, up to the first `{` of
+  each text: one can quote a part of the request, with thinking that OpenAI sealed.
+- Where a server does not say how much of an answer was thinking, a model that writes long files in a text denser than
+  the turn began with can still have the next step refused near the budget. Anthropic and OpenAI, the only ones that get
+  any thinking back, document that they say it.
+- How Groq, xAI, Google, Mistral and others say that a chat is too long has not been looked up. Where they say it in words
+  of their own, also behind OpenRouter without its code for it, the chat is not shortened and is refused at every message.
+  monadd's log then has OpenRouter's "Provider returned error" and not what `raw` says.
 - No request has gone to a real Anthropic or OpenAI endpoint, or to Ollama; the 600 s silence limit
-  rests on reading Ollama's source.
+  rests on reading Ollama's source. A real provider can have a rule that its pages do not name.
 
 ## Revisit when
 
 Unit 5's scoreboard runs (scaffold size, malformed tool calls, the silence limit against real
 servers), a Unit 6 experiment changes the prompt, the tools, reasoning (an experiment that turns
-thinking on must carry reasoning with its provider signatures through `history.ts`) or project
+thinking on for a local model must carry it, as `thinking.ts` does within a turn for two providers) or project
 instructions (gated on `vendorMayLoadProjectInstructions`, with a verify pass), or a new provider is added.

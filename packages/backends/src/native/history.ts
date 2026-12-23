@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import type { EventRecord } from "@aaroncx/protocol";
-import type { ModelMessage } from "ai";
+import type { AssistantModelMessage, ModelMessage, ToolModelMessage } from "ai";
 import { z } from "zod";
+import { Secrets } from "./output.ts";
 import { NATIVE_TOOLS_BY_ACP_NAME, type ToolResult } from "./tools/index.ts";
 
 export interface HistoryCall {
@@ -10,6 +12,13 @@ export interface HistoryCall {
   input: unknown;
   result?: ToolResult;
 }
+
+/**
+ * The id a call has in the messages: nine letters and digits, made from monad's own. The chat template of Mistral's
+ * models refuses any other, no provider refuses these, and a call has the same one again after a restart.
+ */
+export const requestId = (id: string): string =>
+  BigInt(`0x${createHash("sha256").update(id).digest("hex")}`).toString(36).slice(-9);
 
 /**
  * The name a call has in the messages, from the one it was logged under. One that is not in the tool table
@@ -52,22 +61,50 @@ export function cutSaid(message: ModelMessage, limit: number): ModelMessage {
   return { ...message, content };
 }
 
+/**
+ * The same with a replacement character for every half of a surrogate pair, in names too. A model or a phone that cuts
+ * an emoji in two leaves one, JSON writes it as an escape, and strict servers refuse the whole request for it.
+ */
+const wellFormed = <T>(value: T): T =>
+  JSON.parse(JSON.stringify(value).replace(/\\(?:ud[89a-f]..|.)/g, (code) => (code.length > 2 ? "\\ufffd" : code)));
+
 /** One model step as messages. The loop and the rebuild both use this, so the two cannot differ. */
 export function stepMessages(text: string, calls: HistoryCall[], limit: number): ModelMessage[] {
   const asked = calls.map(({ id, name, input }) => {
     const isObject = typeof input === "object" && input !== null && !Array.isArray(input);
-    return { type: "tool-call", toolCallId: id, toolName: name, input: isObject ? input : {} };
+    return { type: "tool-call", toolCallId: requestId(id), toolName: name, input: isObject ? input : {} };
   });
   const results = calls.map(({ id, name, result }) => {
     const { ok, text: value } = result ?? { ok: false, text: "The call did not complete." };
     const output = { type: ok ? "text" : "error-text", value };
-    return { type: "tool-result", toolCallId: id, toolName: name, output };
+    return { type: "tool-result", toolCallId: requestId(id), toolName: name, output };
   });
   // Anthropic refuses a text block of whitespace only, which models like to send before a call.
   const said = text.trim() === "" ? [] : [{ type: "text", text }];
   const messages = [{ role: "assistant", content: [...said, ...asked] }, { role: "tool", content: results }];
   const filled = messages.filter(({ content }) => content.length > 0) as ModelMessage[];
-  return filled.map((message) => cutSaid(message, limit));
+  return wellFormed(filled).map((message) => cutSaid(message, limit));
+}
+
+/**
+ * The same conversation with every call in a message of its own and its result right behind it, for a server whose chat
+ * template takes no two calls at once, as those of Llama 3 do.
+ */
+export function callsApart(messages: ModelMessage[]): ModelMessage[] {
+  const apart: ModelMessage[] = [];
+  for (const message of messages) {
+    if (message.role !== "tool" || message.content.length === 1) {
+      apart.push(message);
+      continue;
+    }
+    const asked = (apart.pop() as AssistantModelMessage).content as Exclude<AssistantModelMessage["content"], string>;
+    const words = asked.length - message.content.length;
+    message.content.forEach((result, at) => {
+      const call: AssistantModelMessage = { role: "assistant", content: asked.slice(at === 0 ? 0 : words + at, words + at + 1) };
+      apart.push(call, { role: "tool", content: [result] } satisfies ToolModelMessage);
+    });
+  }
+  return apart;
 }
 
 const type = <T extends string>(value: T) => ({ type: z.literal(value) });
@@ -83,7 +120,7 @@ const Block = z.union([
 const Prompt = z.object({ prompt: z.array(Block) });
 
 const update = <T extends string>(value: T) => ({ sessionUpdate: z.literal(value) });
-/** Every update AcpOutlet sends. Thoughts are read and dropped: no provider gets them back. */
+/** Every update AcpOutlet sends. Thoughts are read and dropped: no provider gets them back from the log (thinking.ts). */
 const Update = z.discriminatedUnion("sessionUpdate", [
   z.object({ ...update("agent_message_chunk"), messageId: z.string(), content: Text }),
   z.object(update("agent_thought_chunk")),
@@ -97,6 +134,9 @@ const Update = z.discriminatedUnion("sessionUpdate", [
   }),
   z.object({ ...update("usage_update"), used: z.number() }),
 ]);
+
+/** What stands for the answer that a turn did not come to. Mistral's template wants one between a result and a message. */
+const UNANSWERED = "(The turn ended here.)";
 
 const RESTARTED =
   "\n[the session's backend restarted after this call: this process was stopped, and its pid may now belong to another process]";
@@ -112,9 +152,16 @@ export interface History {
 /**
  * The conversation, rebuilt from a session's prompt and update events, which are its only store. `ownCalls`
  * are the calls the running backend made: what any other left in the background is gone, and the model is
- * told so. `limit` is for what the model wrote, as in SAID_LIMIT.
+ * told so. `limit` is for what the model wrote, as in SAID_LIMIT. `keys` are those known now: one that somebody said
+ * before monad had it is still in the log. They are taken out before anything is cut here. Where a tool's output was cut
+ * before it was logged, a part of such a key can be left.
  */
-export function messagesFromLog(events: EventRecord[], ownCalls: ReadonlySet<string>, limit = SAID_LIMIT): History {
+export function messagesFromLog(
+  events: EventRecord[],
+  ownCalls: ReadonlySet<string>,
+  limit = SAID_LIMIT,
+  keys = new Secrets(),
+): History {
   const messages: ModelMessage[] = [];
   const history: History = { messages, unreadable: 0 };
   type Step = { text: string; calls: Map<string, HistoryCall>; messageId?: string; tokens?: number };
@@ -123,7 +170,8 @@ export function messagesFromLog(events: EventRecord[], ownCalls: ReadonlySet<str
     if (step.tokens !== undefined) {
       history.measured = { tokens: step.tokens, messages: messages.length + 1 };
     }
-    messages.push(...stepMessages(step.text, [...step.calls.values()], limit));
+    const calls = keys.scrubDeep([...step.calls.values()]) as HistoryCall[];
+    messages.push(...stepMessages(keys.scrub(step.text), calls, limit));
     step = { text: "", calls: new Map() };
   };
 
@@ -132,7 +180,16 @@ export function messagesFromLog(events: EventRecord[], ownCalls: ReadonlySet<str
       flush();
       const text = Prompt.safeParse(payload).data?.prompt.join("\n");
       history.unreadable += text === undefined ? 1 : 0;
-      messages.push({ role: "user", content: text?.trim() ? text : "(empty message)" });
+      const said = text?.trim() ? wellFormed(keys.scrub(text)) : "(empty message)";
+      const last = messages.at(-1);
+      if (last?.role === "user") {
+        last.content = `${last.content}\n\n${said}`; // The turn between them failed. Mistral's template refuses two.
+        continue;
+      }
+      if (last?.role === "tool") {
+        messages.push({ role: "assistant", content: [{ type: "text", text: UNANSWERED }] });
+      }
+      messages.push({ role: "user", content: said });
       continue;
     }
     const event = Update.safeParse((payload as { update?: unknown } | null)?.update).data;
