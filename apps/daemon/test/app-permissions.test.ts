@@ -651,6 +651,44 @@ test("a message goes only with a signature for what the session is", async () =>
   expect(refusal(claims)).toEqual([401, "signature_invalid"]);
 });
 
+test("a denial with words lets nothing go there that somebody stopped, from the phone that may as from one that may not", async () => {
+  for (const [who, during] of [["another", true], ["another", false], ["the same", true], ["the same", false]] as const) {
+    const { door, id, raise, say, backend, phone, manager, store } = await setupAllowed();
+    const one = who === "another" ? await pair(door, "Later") : phone;
+    const asked = backend.ask("rm -rf build"); // By itself, between two answers: so a person is asked.
+    await raise(id);
+    await say(id, "skip", true, "first");
+    await say(id, "skip", true, "delete the old builds");
+    await manager.cancel(id);
+    // That settles what is open. What the vendor asks from now on, a person is asked as well.
+    expect(await asked).toEqual({ outcome: { outcome: "cancelled" } });
+    const late = backend.ask("rm -rf build");
+    const end = async () => {
+      backend.turns[0]?.();
+      await waitFor(() => !manager.inTurn(id), "the end of the answer");
+    };
+    if (!during) {
+      await end();
+    }
+    const [question] = await questions(one);
+    const card = question as Question;
+    const no = (JSON.parse(card.card) as QuestionCard).choices.find(({ kind }) => kind === "reject_once")?.id;
+    const answer = await one.send("POST", `/app/v1/sessions/${id}/permissions/${card.key}`, {
+      body: { cardSha256: sha256Hex(card.card), choiceId: no, note: "use the trash" },
+      nonce: card.nonce,
+    });
+    expect(answer.json).toEqual({ accepted: true, by: "this" });
+    expect(await late).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+    if (during) {
+      await end();
+    }
+    await Bun.sleep(20);
+    expect([who, during, backend.prompts, manager.queue(id).held]).toEqual([who, during, ["first"], true]);
+    expect(manager.queue(id).prompts.map(({ text }) => text)).toEqual(["delete the old builds", "use the trash"]);
+    expect(store.replayKinds(id, ["permission_resolved"]).map(({ payload }) => (payload as { by: string }).by)).not.toContain("policy:skip");
+  }
+});
+
 test("every paired phone can have a session ask again, unsigned, in the middle of an answer, as often as it wants", async () => {
   const { door, id, raise, say, backend, phone, reasons, store, manager } = await setupAllowed();
   const later = await pair(door, "Later");

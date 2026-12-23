@@ -188,10 +188,19 @@ function whyNotSent({ why, switching }: KeptBack): string {
     case "notSigned":
       return `Somebody at the computer ${switching ? "is switching this session to fix mode" : "switched this session to fix mode before the message was sent"}. There a message needs a signature, and this one has none. So it was not sent.`;
     case "notSignedForThis":
-      return "Nothing asks in this session now, and this message was not signed for that by a phone that the computer allows it. So it was not sent.";
+      return "As the message was about to be sent, nothing asked in this session, and it was not signed for that by a phone that the computer allows it. So it was not sent.";
     case "switchFailed":
       return "The message was not sent while the mode of this session was being switched.";
   }
+}
+
+/** What the log says once of a message that waits in front of the others because nothing asks in the session (LiveSession.told). */
+const WAITS_UNTIL_ASKED =
+  "A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once this session asks again. Or take it back and send it again. What was sent after it waits behind it.";
+
+/** What the queue behind a message that is kept back waits for besides a person's message (LiveSession.heldFor). */
+function waitsFor(kept: KeptBack | undefined): "switch" | "asking" | undefined {
+  return kept?.switching ? "switch" : kept?.why === "notSignedForThis" ? "asking" : undefined;
 }
 
 /**
@@ -537,9 +546,12 @@ interface LiveSession {
   wordsWithDenials?: string[];
   /**
    * What lets the held queue go on besides a person's message: another choice, after the vendor refused the session's model
-   * or effort, or the end of a switch to fix mode that fails.
+   * or effort, the end of a switch to fix mode that fails, or that a person is asked again, where nothing asks and the
+   * first message was not signed for that. There it also goes on once that message is taken back.
    */
-  heldFor?: "option" | "switch";
+  heldFor?: "option" | "switch" | "asking";
+  /** The message of which the log said last that it waits until the session asks again. */
+  told?: string;
   /**
    * The runs of monad-checks that were allowed where checksNeedLeave. Each of their commands may start once, and none
    * after the turn that asked (finishTurn).
@@ -554,7 +566,10 @@ interface LiveSession {
   switching?: { to: SessionMode; from?: SessionMode; chose: boolean; undo?: () => void; stopped?: SessionBackend };
   /** The phone's message whose answer runs, and nothing at any other time: by it monad may say yes there (answersItself). */
   message?: SubmittedPrompt;
-  /** When it asks again without another message, where nothing asks and no answer runs; and the timer for that. */
+  /**
+   * When it asks again, where nothing asks and no message goes out until then; and the timer for that. While an answer runs
+   * it is the time from before, which counts again when the message of that did not go out.
+   */
   freeUntil?: number;
   freeTimer?: ReturnType<typeof setTimeout>;
 }
@@ -1428,7 +1443,8 @@ export class SessionManager {
    * that waits for one goes on: behind it, starting with its oldest message.
    *
    * Where nothing asks (decision record 0018), only a message that was signed for that is taken, from a phone that may
-   * choose it. Words that come with a denial are taken there too, but wait until the session asks (keepsBack).
+   * choose it. Words that come with a denial are taken there too, but wait until the session asks (keepsBack), and decide
+   * nothing about what waits before them.
    */
   submit(id: SessionId, submitted: SubmittedPrompt): SubmitResult {
     const prompt = { ...submitted, permissions: signedFor(submitted) };
@@ -1459,9 +1475,10 @@ export class SessionManager {
       }
     }
     const session = this.ensureLive(id);
-    const decides = this.decides(record, prompt.signed);
+    const mayGo = now === "ask" || prompt.permissions === now;
+    const decides = mayGo && this.decides(record, prompt.signed);
     const waiting = writing.queueLength(id);
-    if (session.promptLock.held || waiting > 0) {
+    if (session.promptLock.held || waiting > 0 || !mayGo) {
       if (waiting >= QUEUE_MAX) {
         throw new SessionWriteError("queue_full", `${QUEUE_MAX} messages wait for session ${id} already`);
       }
@@ -1521,6 +1538,10 @@ export class SessionManager {
     }
     this.unholdEmpty(id);
     this.changed({ sessionId: id, kind: "queue" });
+    if (session?.heldFor === "asking") {
+      this.goOn(session); // Without a signature too: it held the others up, and each of those is judged by its own.
+      return;
+    }
     if (decides && !session?.promptLock.held && this.store.writing.queueLength(id) > 0 && record.status !== "closed") {
       // After a restart the session is not live yet: the rest goes on all the same.
       this.startNext(id, session ?? this.ensureLive(id));
@@ -1529,13 +1550,18 @@ export class SessionManager {
 
   /**
    * Takes back every waiting message of a device, at once (decision record 0014): its device was revoked, so none
-   * of them runs. A hold stays as it was. Returns how many sessions' queues changed.
+   * of them runs. A hold stays as it was, but for one that waited for such a message alone (heldFor "asking"). Returns how
+   * many sessions' queues changed.
    */
   withdrawDevice(deviceId: string): number {
     const sessions = this.store.writing.withdrawDevice(deviceId);
     for (const id of sessions) {
       this.unholdEmpty(id);
       this.changed({ sessionId: id, kind: "queue" });
+      const session = this.live.get(id);
+      if (session?.heldFor === "asking") {
+        this.goOn(session);
+      }
     }
     return sessions.length;
   }
@@ -1589,7 +1615,7 @@ export class SessionManager {
     if (row === undefined) {
       return { permissions: "ask" };
     }
-    const until = this.store.ownsRun(row, this.pid) ? this.live.get(id)?.freeUntil : undefined;
+    const until = this.store.ownsRun(row, this.pid) ? this.freeUntil(id) : undefined;
     return {
       permissions: row.permissions,
       ...(row.deviceId === null ? {} : { deviceId: row.deviceId }),
@@ -1687,8 +1713,14 @@ export class SessionManager {
     if (this.whyItAsks(this.mustGet(id), row.permissions, row.deviceId ?? undefined) !== undefined) {
       return end("computer");
     }
-    const until = ours ? this.live.get(id)?.freeUntil : undefined;
+    const until = ours ? this.freeUntil(id) : undefined;
     return until !== undefined && until <= Date.now() ? end("hour") : row.permissions;
+  }
+
+  /** When a session in which nothing asks asks again, undefined while an answer runs: that is never cut. */
+  private freeUntil(id: SessionId): number | undefined {
+    const session = this.live.get(id);
+    return session?.promptLock.inTurn ? undefined : session?.freeUntil;
   }
 
   /** whyItAsks for a session that is there, and a phone. */
@@ -1724,7 +1756,10 @@ export class SessionManager {
     return row !== undefined && this.store.ownsRun(row, this.pid) && this.whyItAsks(this.mustGet(id), now, message.deviceId) === undefined;
   }
 
-  /** A session asks again, with the event that says why. `by` is the person who wanted it, absent where it ended by itself. */
+  /**
+   * A session asks again, with the event that says why, and a queue that waited for that goes on. `by` is the person who
+   * wanted it, absent where it ended by itself.
+   */
   private endPermissions(id: SessionId, reason: PermissionsReason, by?: Answerer): boolean {
     const row = this.store.permissionsRow(id);
     if (row === undefined) {
@@ -1752,11 +1787,16 @@ export class SessionManager {
     if (session) {
       clearTimeout(session.freeTimer);
       session.freeUntil = undefined;
+      if (session.heldFor === "asking" && reason === "mode") {
+        session.heldFor = "switch"; // As that ends it is decided whether the queue goes on (setMode).
+      } else if (session.heldFor === "asking") {
+        this.goOn(session);
+      }
     }
     return true;
   }
 
-  /** The time without a message begins now: a phone chose that nothing asks, or an answer there has ended. */
+  /** The time without a message begins now: a phone chose that nothing asks, or the answer to one that went out has ended. */
   private countFree(session: LiveSession): void {
     session.freeUntil = Date.now() + this.permissionsEndMs;
     this.scheduleFreeEnd(session);
@@ -1856,7 +1896,6 @@ export class SessionManager {
       session.wordsWithDenials = undefined;
       session.heldFor = undefined;
       session.message = options?.message;
-      session.freeUntil = undefined; // An answer that runs is never cut.
       clearTimeout(session.freeTimer);
       clearTimeout(session.idleTimer);
       session.promptSeq = append(() => this.store.setStatus(id, "running", this.pid)).seq;
@@ -1999,19 +2038,21 @@ export class SessionManager {
       this.appendAndPublish(id, "error", { message: why, ...notSentOf(session), ...refused });
       return true;
     }
-    // A switch that ran as the message was kept back can have ended since, or have failed and stopped the vendor.
-    const kept = error instanceof NotSentError ? (error.kept.switching ? now : error.kept) : undefined;
+    // A switch that ran as the message was kept back can have ended since, or have failed and stopped the vendor. And the
+    // session can ask again since.
+    const kept = error instanceof NotSentError ? (error.kept.switching || error.kept.why === "notSignedForThis" ? now : error.kept) : undefined;
     const record = this.forMessage(session);
     const choiceSends = refused !== undefined && this.decides(record, false);
     const goesOn = error instanceof NotSentError ? kept === undefined : choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
     const writable = now?.why !== "notWritable" && kept?.why !== "notWritable";
+    const whatSends = (refused?: SessionOptionError["option"]) => this.whatSends(record, message, writable, now?.why === "notSignedForThis", refused);
     let said = why;
     if (kept) {
-      said = `${whyNotSent(kept)} ${this.whatSends(record, message, writable)}${kept.switching ? " If the switch fails, monad sends it." : ""}`;
+      said = `${whyNotSent(kept)} ${whatSends()}${kept.switching ? " If the switch fails, monad sends it." : ""}`;
     } else if (error instanceof NotSentError) {
-      said = `${whyNotSent({ why: "switchFailed" })} It is sent now.`;
+      said = `${whyNotSent(error.kept.switching ? { why: "switchFailed" } : error.kept)} It is sent now.`;
     } else if (!goesOn) {
-      said = `${why}. ${refused ? "" : "The message was not sent. "}${this.whatSends(record, message, writable, option)}`;
+      said = `${why}. ${refused ? "" : "The message was not sent. "}${whatSends(option)}`;
     }
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: said,
@@ -2025,16 +2066,18 @@ export class SessionManager {
         this.store.writing.setHeld(id, true);
       }
     });
-    session.heldFor = goesOn ? undefined : refused ? "option" : kept?.switching ? "switch" : undefined;
+    session.heldFor = goesOn ? undefined : refused ? "option" : waitsFor(kept);
+    session.told = session.heldFor === "asking" ? message.promptId : session.told;
     this.changed({ sessionId: id, kind: "queue" });
     return goesOn;
   }
 
   /**
    * What a person does to send a message that waits again, for the event that says that it waits. One without a
-   * signature never goes out where messages are signed, whatever comes behind it: there it has to be sent anew.
+   * signature never goes out where messages are signed, whatever comes behind it: there it has to be sent anew. `unasked`:
+   * nothing asks in the session, and the message may not go out there.
    */
-  private whatSends(record: SessionRecord, message: SubmittedPrompt, writable: boolean, refused?: SessionOptionError["option"]): string {
+  private whatSends(record: SessionRecord, message: SubmittedPrompt, writable: boolean, unasked: boolean, refused?: SessionOptionError["option"]): string {
     // A model that has no effort leaves none to choose. There any model helps, the same one named again too.
     const other = refused === "effort" ? "another effort or a model" : "another model";
     const waits = refused ? `The message waits: choose ${other}` : "It waits";
@@ -2042,8 +2085,10 @@ export class SessionManager {
       const unsigned = message.signed ? "" : " In fix mode take it back instead and send it again: it has no signature.";
       return `${waits}${refused ? ". Once" : ": once"} a phone may write here again, send a message, and both are sent.${unsigned}`;
     }
-    const { permissions = "ask" } = record;
-    if (!this.decides(record, message.signed) || (permissions !== "ask" && signedFor(message) !== permissions)) {
+    if (unasked) {
+      return refused ? `${waits}, then take it back and send it again.` : `${waits} until this session asks again. Or take it back and send it again.`;
+    }
+    if (!this.decides(record, message.signed)) {
       return `${waits}${refused ? ", then" : ":"} take it back and send it again.`;
     }
     if (!refused) {
@@ -2180,7 +2225,7 @@ export class SessionManager {
       }
       const row = this.store.permissionsRow(id);
       if (row && this.store.ownsRun(row, this.pid)) {
-        this.countFree(session);
+        session.sent ? this.countFree(session) : this.scheduleFreeEnd(session);
       }
       const writing = this.store.writing;
       if (writing.queueLength(id) > 0) {
@@ -2227,8 +2272,12 @@ export class SessionManager {
         break;
       }
       if (kept.why !== "over") {
-        session.heldFor = kept.switching ? "switch" : undefined;
+        session.heldFor = waitsFor(kept);
         this.holdQueue(id);
+        if (session.heldFor === "asking" && session.told !== head.promptId) {
+          session.told = head.promptId;
+          this.appendAndPublish(id, "error", { message: WAITS_UNTIL_ASKED });
+        }
         return false;
       }
       if (this.store.writing.withdraw(id, head.promptId)) {
@@ -2288,6 +2337,10 @@ export class SessionManager {
 
   /** A person sent or took back something: a held queue goes on. `tell` says so to the observers at once. */
   private releaseHold(id: SessionId, tell = true): void {
+    const session = this.live.get(id);
+    if (session?.heldFor === "asking") {
+      session.heldFor = undefined; // It goes on now, not once the session asks: that can end in the step that looks.
+    }
     if (this.store.writing.held(id)) {
       this.store.writing.setHeld(id, false);
       if (tell) {

@@ -46,10 +46,17 @@ class Backend implements SessionBackend {
   };
   /** What a message waits for in it before it leaves, as for a vendor that starts. */
   beforeIt: () => Promise<unknown> | undefined = () => undefined;
+  /** What happens between a message that monad kept back there and its return to monad. */
+  onKept: () => unknown = () => undefined;
   constructor(readonly hooks: BackendHooks) {}
   async prompt({ prompt }: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
     await this.beforeIt();
-    beforeSend();
+    try {
+      beforeSend();
+    } catch (error) {
+      this.onKept();
+      throw error;
+    }
     const text = prompt[0]?.type === "text" ? prompt[0].text : "";
     return await new Promise((resolve) => this.turns.push({ text, end: (stopReason = "end_turn") => resolve({ stopReason }) }));
   }
@@ -566,6 +573,205 @@ describe("a message in a session in which nothing asks", () => {
     s.backend.turns[2]?.end();
   });
 
+  test("words with a denial release nothing there that Stop held, and nothing starts by them", async () => {
+    for (const late of [false, true]) {
+      const s = await setup();
+      const running = await s.turn();
+      s.manager.submit(s.id, s.message({ promptId: "queued" }));
+      await s.manager.cancel(s.id);
+      const deny = () => s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+      if (!late) {
+        expect(deny()).toEqual({ state: "queued" }); // While the answer that was stopped still ends.
+      }
+      running.end("cancelled");
+      await idle(s);
+      if (late) {
+        expect(deny()).toEqual({ state: "queued" });
+      }
+      expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "queued" }, { promptId: "note" }] });
+      expect(s.backend.turns).toHaveLength(1);
+      // Whoever may write there decides, and then what was sent before goes first.
+      s.manager.submit(s.id, s.message({ promptId: "go on" }));
+      await until(() => s.backend.turns.length === 2, "the one that was held");
+      expect(s.backend.turns[1]?.text).toBe("say 2");
+      s.backend.turns[1]?.end();
+    }
+  });
+
+  test("in a session that asks, words with a denial release what Stop held, as ever", async () => {
+    const s = await setup({}, false);
+    const running = await s.turn({ permissions: "ask" });
+    s.manager.submit(s.id, s.message({ promptId: "queued", permissions: undefined }));
+    await s.manager.cancel(s.id);
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+    running.end("cancelled");
+    for (const text of ["say 2", "say 3"]) {
+      await until(() => s.backend.turns.at(-1)?.text === text, text);
+      s.backend.turns.at(-1)?.end();
+    }
+    await idle(s);
+  });
+
+  const WAITS =
+    "A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once this session asks again. Or take it back and send it again. What was sent after it waits behind it.";
+
+  test("one that waits in front of a signed one says so once, and taking it back lets the signed one go", async () => {
+    const s = await setup();
+    const running = await s.turn();
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true, permissions: undefined }));
+    expect(s.errors(s.id)).toEqual([]);
+    running.end();
+    await idle(s);
+    expect(s.errors(s.id)).toEqual([WAITS]);
+    for (const promptId of ["signed", "signed too"]) {
+      expect(s.manager.submit(s.id, s.message({ promptId }))).toEqual({ state: "queued" });
+    }
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "note" }, { promptId: "signed" }, { promptId: "signed too" }] });
+    expect(s.errors(s.id)).toEqual([WAITS]);
+    // Nobody signs that a message is taken back, and what goes then was signed for this.
+    s.manager.withdraw(s.id, "note");
+    await until(() => s.backend.turns.length === 2, "the signed one");
+    expect(s.backend.turns[1]?.text).toBe("say 3");
+    expect(await s.backend.ask("touch x")).toEqual(YES as never);
+    s.backend.turns[1]?.end();
+    await until(() => s.backend.turns.length === 3, "the one behind it");
+    s.backend.turns[2]?.end();
+  });
+
+  test("so does its phone's revocation", async () => {
+    const s = await setup();
+    const other = s.pair("Other");
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true, deviceId: other.id }));
+    s.manager.submit(s.id, s.message({ promptId: "signed" }));
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "note" }, { promptId: "signed" }] });
+    s.devices.revoke(other.id, "computer");
+    expect(s.manager.withdrawDevice(other.id)).toBe(1);
+    await until(() => s.backend.turns.length === 1, "the signed one");
+    expect(await s.backend.ask("touch x")).toEqual(YES as never);
+    s.backend.turns[0]?.end();
+  });
+
+  test("but one that a person stopped the session over stays, whoever takes back another", async () => {
+    const s = await setup();
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+    s.manager.submit(s.id, s.message({ promptId: "signed" }));
+    await s.manager.cancel(s.id);
+    s.manager.withdraw(s.id, "note");
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "signed" }] });
+    s.manager.askAgain(s.id);
+    expect(s.manager.queue(s.id).held).toBe(true);
+    expect(s.backend.turns).toEqual([]);
+  });
+
+  test("the queue goes on by itself once the session asks again, whatever ended it", async () => {
+    for (const [why, end] of [
+      ["a person", (s) => void s.manager.askAgain(s.id)],
+      ["the computer", (s) => {
+        s.devices.forbidSkip();
+        s.manager.recheckPermissions();
+      }],
+      ["the hour", async (s) => await until(() => s.changes(s.id).length === 2, "the hour")],
+      ["a switch to fix mode that fails", async (s) => {
+        s.backend.setSessionMode = async () => {
+          throw new Error("the vendor refuses");
+        };
+        await s.manager.setMode(s.id, "fix").catch(() => {});
+      }],
+    ] as Array<[string, (s: Awaited<ReturnType<typeof setup>>) => unknown]>) {
+      const s = await setup({ permissionsEndMs: why === "the hour" ? 60 : undefined });
+      s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+      s.manager.submit(s.id, s.message({ promptId: "signed" }));
+      expect([why, s.manager.queue(s.id).held, s.backend.turns.length]).toEqual([why, true, 0]);
+      await end(s);
+      const backend = () => s.backends.get(s.id) as Backend;
+      await until(() => backend().turns.length > 0, `the words, after ${why}`);
+      expect([why, backend().turns[0]?.text, await soon(backend().ask("touch x"))]).toEqual([why, "say 1", NONE]);
+      backend().turns[0]?.end();
+      await until(() => backend().turns.length === 2, `the signed one, after ${why}`);
+      expect(await soon(backend().ask("touch y"))).toBe(NONE);
+      backend().turns[1]?.end();
+      await idle(s);
+      expect(s.manager.queue(s.id)).toEqual({ held: false, prompts: [] });
+    }
+  });
+
+  test("each goes once also when it ends in the very step that looks at the queue", async () => {
+    for (let looks = 0; looks < 6; looks += 1) {
+      const s = await setup();
+      s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+      let left = looks; // Another process takes the right away between two looks.
+      s.manager.judgePermissions(() => ({ registered: true, allowed: left-- > 0 }));
+      const signed = s.message({ promptId: "signed" });
+      try {
+        s.manager.submit(s.id, signed);
+      } catch (error) {
+        expect(error).toBeInstanceOf(PermissionsRefusedError); // Its phone may not any more: the next look has the session ask.
+        s.manager.submit(s.id, signed);
+      }
+      while (left >= 0) {
+        s.manager.recheckPermissions();
+      }
+      for (const count of [1, 2]) {
+        await until(() => s.backend.turns.length === count, `message ${count} after ${looks} looks`);
+        s.backend.turns[count - 1]?.end();
+        await until(() => !s.manager.inTurn(s.id) || s.manager.queue(s.id).prompts.length === 0, "the end of the turn");
+      }
+      await idle(s);
+      expect([looks, s.backend.turns.map(({ text }) => text), s.errors(s.id).filter((said) => !said.startsWith("A message waits"))]).toEqual([looks, ["say 1", "say 2"], []]);
+    }
+  });
+
+  test("a switch to fix mode or to a review sends nothing that waited", async () => {
+    for (const mode of ["fix", "review"] as const) {
+      const s = await setup();
+      s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+      await s.manager.setMode(s.id, mode);
+      await Bun.sleep(10);
+      expect([mode, s.manager.queue(s.id).held, s.backend.turns.length]).toEqual([mode, true, 0]);
+    }
+  });
+
+  test("one whose phone loses it as the agent starts says what sends it, and goes once the session asks", async () => {
+    const s = await setup();
+    const other = s.pair("Other");
+    s.devices.allowSkip([other.id]);
+    const leaving = Promise.withResolvers<void>();
+    s.backend.beforeIt = () => leaving.promise;
+    s.manager.submit(s.id, s.message({ promptId: "theirs", deviceId: other.id }));
+    s.devices.forbidSkip();
+    s.devices.allowSkip([s.phone.id]);
+    leaving.resolve();
+    await idle(s);
+    s.manager.submit(s.id, s.message({ promptId: "ours" })); // It waits behind that one, of which the log has said it all.
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "theirs" }, { promptId: "ours" }] });
+    expect(s.errors(s.id)).toEqual([
+      "As the message was about to be sent, nothing asked in this session, and it was not signed for that by a phone that the computer allows it. So it was not sent. It waits until this session asks again. Or take it back and send it again.",
+    ]);
+    s.manager.askAgain(s.id);
+    for (const count of [1, 2]) {
+      await until(() => s.backend.turns.length === count, "both messages");
+      s.backend.turns[count - 1]?.end();
+    }
+  });
+
+  test("and at once where the session asks again before the message is back in the queue", async () => {
+    const s = await setup();
+    s.backend.beforeIt = () => {
+      s.manager.judgePermissions((_record, deviceId) => ({ registered: true, allowed: deviceId === s.phone.id }));
+      return undefined;
+    };
+    const other = s.pair("Other");
+    s.devices.allowSkip([other.id]);
+    s.backend.onKept = () => s.manager.askAgain(s.id);
+    s.manager.submit(s.id, s.message({ deviceId: other.id }));
+    await until(() => s.backend.turns.length === 1, "the message");
+    expect(s.errors(s.id)).toEqual([
+      "As the message was about to be sent, nothing asked in this session, and it was not signed for that by a phone that the computer allows it. So it was not sent. It is sent now.",
+    ]);
+    expect(await soon(s.backend.ask("touch x"))).toBe(NONE);
+    s.backend.turns[0]?.end();
+  });
+
   test("words with a denial wait also in the answer in which the session is freer", async () => {
     const s = await setup();
     const running = await s.turn();
@@ -668,8 +874,43 @@ describe("it ends", () => {
     expect(until1 - Date.now()).toBeWithin(50, 151);
     await until(() => s.changes(s.id).length === 2, "its end");
     expect(Date.now()).toBeGreaterThanOrEqual(until1 - 1);
-    expect(s.changes(s.id)[1]).toEqual({ from: "skip", to: "ask", by: "monad", reason: "hour", message: "One hour without a message. This session asks again." });
+    expect(s.changes(s.id)[1]).toEqual({ from: "skip", to: "ask", by: "monad", reason: "hour", message: "No message went out for an hour. This session asks again." });
     expect(s.manager.get(s.id)?.permissions).toBeUndefined();
+  });
+
+  test("a message that did not go out does not count, nor do the words of a denial", async () => {
+    const s = await setup({ permissionsEndMs: 3_600_000 });
+    const ends = s.manager.permissionsOf(s.id).until;
+    expect(ends).toBeString();
+    await Bun.sleep(5);
+    s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
+    await idle(s);
+    expect(s.manager.permissionsOf(s.id).until).toBe(ends);
+    s.manager.withdraw(s.id, "note");
+    // A phone may not write there any more as the message is about to go out.
+    const leaving = Promise.withResolvers<void>();
+    s.backend.beforeIt = () => leaving.promise;
+    s.manager.gateQueue(() => "hold");
+    s.manager.submit(s.id, s.message({ promptId: "kept back" }));
+    expect(s.manager.permissionsOf(s.id)).toEqual({ permissions: "skip", deviceId: s.phone.id }); // An answer runs, as far as anybody knows.
+    leaving.resolve();
+    await idle(s);
+    expect(s.manager.permissionsOf(s.id).until).toBe(ends);
+    s.manager.gateQueue(() => "start");
+    s.backend.beforeIt = () => undefined;
+    s.manager.withdraw(s.id, "kept back");
+    (await s.turn()).end();
+    await idle(s);
+    expect(Date.parse(s.manager.permissionsOf(s.id).until as string)).toBeGreaterThan(Date.parse(ends as string));
+  });
+
+  test("and the time goes on by itself after it", async () => {
+    const s = await setup({ permissionsEndMs: 300 });
+    s.manager.gateQueue(() => "hold");
+    s.manager.submit(s.id, s.message());
+    await idle(s);
+    expect([s.backend.turns, s.changes(s.id).length]).toEqual([[], 1]);
+    await until(() => s.changes(s.id).length === 2, "the end of the hour, with nobody looking");
   });
 
   test("also where the hour passed while the computer slept and no timer ran", async () => {

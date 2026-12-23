@@ -106,7 +106,7 @@ const GOES_ON = "What it has already started goes on.";
 /** What the log says as a session asks again. */
 export const ASKS_AGAIN: Record<PermissionsReason, string> = {
   person: `From now on this session asks. ${GOES_ON}`,
-  hour: "One hour without a message. This session asks again.",
+  hour: "No message went out for an hour. This session asks again.",
   restart: "monad was restarted. This session asks again.",
   computer: `The computer does not allow it any more. This session asks again. ${GOES_ON}`,
   mode: `The mode of this session is being switched. It asks again. ${GOES_ON}`,

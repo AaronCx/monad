@@ -347,7 +347,7 @@
       "to": "ask",
       "by": "monad",
       "reason": "hour",
-      "message": "One hour without a message. This session asks again."
+      "message": "No message went out for an hour. This session asks again."
     },
     {
       "from": "skip",
