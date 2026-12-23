@@ -338,6 +338,10 @@ export const APP_ROUTES: readonly AppRoute[] = [
     auth: "device",
     async handle(ctx) {
       const backends = await ctx.services.writing.backendsFor(device(ctx));
+      if (!ctx.services.devices.stillActive(device(ctx))) {
+        ctx.reply.refuse("device_revoked"); // By another monadd while this waited.
+        return;
+      }
       const body: MachineResponse = {
         id: ctx.machineId,
         name: ctx.services.machineName(),

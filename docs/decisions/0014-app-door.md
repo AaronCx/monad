@@ -173,7 +173,8 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
 `modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
 about accounts, paths or sessions. The answer waits for no vendor, and half a second at most for model servers
-(record 0017, "Servers that are found"). What the phone may choose is read after that wait.
+(record 0017, "Servers that are found"). What the phone may choose is read after that wait, and a phone
+that was removed by then hears `device_revoked`, also where another monadd on the same state directory removed it.
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
 
@@ -802,8 +803,8 @@ provider in `providers.json` is not in the id: the loop reads the file before ev
 there holds from the next message on (record 0011, "Another model").
 
 - *What is offered.* For Claude, what it said last in this session (`backend_catalog`): when it started, and since then
-  whenever it told of a change. For monad's own loop, those that `providers.json` names now for the same provider entry,
-  its own model, and any other that it ran on there. Another provider would get the whole conversation, which nobody
+  whenever it told of a change. For monad's own loop, those that the machine's list has now for the same provider, whether
+  `providers.json` names them or their server does (record 0017, "Servers that are found"), its own model, and any other that it ran on there. Another provider would get the whole conversation, which nobody
   agreed to when the session started: that is asked first (below), and an app that knows only `options-v1` is never
   offered one. A native session whose id names an address of its own keeps its model for the same reason. For a chat on
   the loop another `model` is the same as the `backend` with it at the chat's provider, so it can be answered with
@@ -877,7 +878,7 @@ With `details-v1` every answer of `GET` and `PUT .../options` and of the agreeme
 summary has: the model's name alone does not say at which provider it runs.
 
 The answer of `GET` and `PUT .../options` can have `own`: entries like those of the machine's list, for models of monad's own loop
-that this session runs or ran on and that the list does not have, because `providers.json` does not name them. A session that was
+that this session runs or ran on and that the list does not have, because neither `providers.json` nor their server names them. A session that was
 started at the computer can be on one. An app offers them beside the list, in this session alone, and chooses them like any
 other. One whose provider cannot run now is left out. `state` is `unknown` for one on this computer: nobody asks its server.
 

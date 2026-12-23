@@ -367,6 +367,9 @@ export class AppWriting {
       return no("invalid_request");
     }
     await this.lookFor(body.backend, []);
+    if (!devices.isActive(device.id)) {
+      return no("device_revoked"); // By another monadd while this waited: nobody hears of that here.
+    }
     const refused = this.offerRefusal(body, chat);
     if (refused) {
       return no(refused);
@@ -742,7 +745,7 @@ export class AppWriting {
   async setOptions(device: DeviceRecord, id: SessionId, change: Exclude<ChangeOptions, { backend: string }>): Promise<Outcome<SessionOptions>> {
     const { manager, devices } = this.options;
     const choice = ++this.arrived;
-    const before = this.changeable(id);
+    const before = this.changeable(device, id);
     if (!before.ok) {
       return before;
     }
@@ -750,7 +753,7 @@ export class AppWriting {
     if (was?.kind === "native" && change.model !== undefined && change.model !== was.model) {
       await this.lookFor(`native:${was.provider}/${change.model}`, this.ownModels(before.value));
     }
-    const found = this.changeable(id);
+    const found = this.changeable(device, id);
     if (!found.ok) {
       return found;
     }
@@ -758,7 +761,7 @@ export class AppWriting {
     const spec = parseBackendId(record.backend);
     const now = this.optionsOf(record);
     if (this.isUndone(id, choice)) {
-      return ok(now);
+      return this.sessionOptions(id, device);
     }
     const model = change.model ?? now.model;
     const chosen = now.models.find((choice) => choice.id === model);
@@ -797,9 +800,12 @@ export class AppWriting {
     return (this.chosen.get(id) ?? 0) > choice;
   }
 
-  /** The session, where a phone may choose what it runs on. */
-  private changeable(id: SessionId): Outcome<SessionRecord> {
-    const { manager, projects } = this.options;
+  /** The session, where a phone may choose what it runs on, and while it is paired: asked before a wait and after it. */
+  private changeable(device: DeviceRecord, id: SessionId): Outcome<SessionRecord> {
+    const { manager, projects, devices } = this.options;
+    if (!devices.isActive(device.id)) {
+      return no("device_revoked");
+    }
     const record = manager.get(id);
     if (!record) {
       return no("not_found");
@@ -818,17 +824,14 @@ export class AppWriting {
    * what is wrong. A choice that a later one overtook changes nothing, and the answer says what holds.
    */
   async setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver, choice = ++this.arrived): Promise<Outcome<SessionOptions>> {
-    const before = this.changeable(id);
+    const before = this.changeable(device, id);
     if (!before.ok) {
       return before;
     }
     await this.lookFor(backend, this.ownModels(before.value));
-    const found = this.changeable(id);
+    const found = this.changeable(device, id);
     if (!found.ok) {
       return found;
-    }
-    if (!this.options.devices.isActive(device.id)) {
-      return no("unauthorized");
     }
     if (this.isUndone(id, choice)) {
       return this.sessionOptions(id, device);
