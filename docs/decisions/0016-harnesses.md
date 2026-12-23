@@ -28,8 +28,8 @@ somebody who sits far from the computer, and how does that person learn that one
 - **What is wrong is said twice.** The phone gets a `hint`, the computer's own person also a `detail`, with the paths,
   addresses and commands that this list never gives a phone. The errors of a session are another matter: they are in
   its log, which the phone reads. Since 2026-12-22 that of a model call that failed leaves out words that look like either,
-  and monadd's own log has them (record 0011, "Errors"); that of a session that cannot start can still name both (record 0011,
-  "Another model").
+  and that of a session of monad's own loop that cannot run has a sentence in place of them. monadd's own log has the words
+  (record 0011, "Errors").
 
 ## What a row needs before it may be offered
 

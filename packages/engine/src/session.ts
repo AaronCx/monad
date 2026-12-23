@@ -115,6 +115,20 @@ export class ProjectRulesError extends Error {
   }
 }
 
+/**
+ * A backend that cannot run as it is set up on this computer now: thrown as it starts, or as it hears what to run on. The
+ * message is for the person there, and can name files and addresses. `shown` is what the session's log says, which phones read.
+ */
+export class BackendSetupError extends Error {
+  constructor(
+    message: string,
+    readonly shown: string,
+  ) {
+    super(message);
+    this.name = "BackendSetupError";
+  }
+}
+
 /** Why a message is kept back (SessionManager.keepsBack): what is so now, or once a switch to fix mode that runs has ended. */
 interface KeptBack {
   /**
@@ -185,6 +199,15 @@ export type QueueVerdict = "start" | "hold" | "withdraw";
 /** What became of a message: it started a turn, waits in the queue, or was taken back before (a repeat of it). */
 export interface SubmitResult {
   state: "started" | "queued" | "withdrawn";
+}
+
+/** What a session's log says of why it did not run. Of its setup the words are in monadd's own log alone. */
+function loggedMessage(id: SessionId, error: unknown): string {
+  if (!(error instanceof BackendSetupError)) {
+    return errorMessage(error);
+  }
+  console.error(`monadd: session ${id} does not run: ${error.message}`);
+  return error.shown;
 }
 
 function errorMessage(error: unknown): string {
@@ -939,7 +962,7 @@ export class SessionManager {
       await this.ensureBackend(session);
     } catch (error) {
       if (!isOver(session)) {
-        this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
+        this.appendAndPublish(record.id, "error", { message: loggedMessage(record.id, error) });
       }
       throw error;
     }
@@ -1638,10 +1661,7 @@ export class SessionManager {
       if (notSent && message && !session.cancelled && !this.takenOver(id)) {
         ended = this.putBack(session, message, notSent, runsOn) ? "ok" : "failed";
       } else {
-        this.appendAndPublish(id, "error", {
-          message: error instanceof Error ? error.message : String(error),
-          ...notSentOf(session),
-        });
+        this.appendAndPublish(id, "error", { message: loggedMessage(id, error), ...notSentOf(session) });
       }
       this.turnOver(id);
       throw error;

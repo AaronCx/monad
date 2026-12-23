@@ -648,13 +648,20 @@ describe("what does not start", () => {
     },
   );
 
-  test("a session on such an id fails to start, with the reason in its log", async () => {
+  test("a session on such an id fails to start: the reason is for the computer, and its log, which phones read, says where to look", async () => {
     const { manager, store } = await session([], {}, undefined);
-    const create = manager.create({ cwd: home, backend: "native:openai/gpt-x" });
-    expect(create).rejects.toThrow("native:openai needs an API key");
-    await create.catch(() => {});
-    const failed = manager.list().find(({ backend }) => backend === "native:openai/gpt-x");
-    expect(errors(store.replay(failed?.id as string))[0]).toContain("native:openai needs an API key");
+    const said = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failure = await manager.create({ cwd: home, backend: "native:openai/gpt-x" }).then(String, String);
+      expect(failure).toContain("native:openai needs an API key: set OPENAI_API_KEY");
+      const failed = manager.list().find(({ backend }) => backend === "native:openai/gpt-x");
+      expect(errors(store.replay(failed?.id as string))).toEqual([
+        "monad cannot use openai as it is set up now. Choose another model, or run on the computer: monad harness",
+      ]);
+      expect(said.mock.calls.flat().join("\n")).toContain("native:openai needs an API key: set OPENAI_API_KEY");
+    } finally {
+      said.mockRestore();
+    }
   });
 
   test("a model given as a string never reaches the SDK's gateway", async () => {

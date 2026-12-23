@@ -161,6 +161,7 @@ test("a choice looks the settings up again, also when it comes back to the model
     // A choice that cannot be looked up ends the message with the reason, and goes nowhere else.
     run.manager.setOptions(run.id, { backend: QWEN });
     await expect(run.prompt("four")).rejects.toThrow("providers.json is not valid JSON");
+    expect(errors(run.log())).toEqual(["monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness"]);
     expect([fake.requests.length, other.requests.length]).toEqual([before, 2]);
     writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(fake.url)), { mode: 0o600 });
     await run.prompt("five");

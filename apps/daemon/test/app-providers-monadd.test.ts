@@ -429,6 +429,49 @@ test("a name that leads to another server now: it gets nothing unasked, and afte
   }
 });
 
+test("a provider that cannot be used any more: the phone is told without a key, an address or a path, and the chat goes on elsewhere", async () => {
+  configure(servers.nemo.url);
+  let phone = await pairedPhone(await boot());
+  const id = await chat(phone, MODELS.nemo, "read it");
+  expect((await agree(phone, id, MODELS.claude)).status).toBe(200);
+  const file = join(home, "providers.json");
+  const without = (name: string) => {
+    const { providers, models } = JSON.parse(readFileSync(file, "utf8")) as { providers: Record<string, object>; models: object };
+    writeFileSync(file, JSON.stringify({ providers: { ...providers, [name]: {} }, models }));
+  };
+  const said = async () => (await eventsOf(phone, id)).filter(({ kind }) => kind === "error").map(({ payload }) => (payload as { message: string }).message);
+  const unusable = (name: string) => `monad cannot use ${name} as it is set up now. Choose another model, or run on the computer: monad harness`;
+  const unreadable = "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness";
+
+  // The first message there, after the key was taken out: the loop that runs hears of it.
+  without("anthropic");
+  await turn(phone, id, "one", "read it, one");
+  expect(await said()).toEqual([unusable("anthropic")]);
+  // The same as monadd starts again, for a key that would go out in the clear, and for a file that is none.
+  await stop();
+  configure(servers.nemo.url, { anthropic: { apiKey: KEYS.anthropic, baseURL: "http://192.0.2.7:8443/v1" } });
+  phone = await again(phone);
+  await turn(phone, id, "two", "read it, two");
+  writeFileSync(file, `{"providers": "${KEYS.anthropic}`);
+  await turn(phone, id, "three", "read it, three");
+  expect((await said()).slice(1)).toEqual([unusable("anthropic"), unreadable]);
+  const answers = [
+    (await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`)).text,
+    (await phone.send("GET", `/app/v1/sessions/${id}`)).text,
+    (await phone.send("GET", "/app/v1/sessions")).text,
+  ];
+  // The log has the session's own folder, as ever. Of the settings there is nothing in it but the name of the file.
+  const hidden = ["192.0.2.7", "8443", JSON.stringify(file).slice(1, -1), "API_KEY", "apiKey"];
+  expect(answers.map((text) => [...shown(text), ...hidden.filter((secret) => text.includes(secret))])).toEqual([[], [], []]);
+  expect(servers.claude.requests).toHaveLength(0);
+
+  configure(servers.nemo.url);
+  expect((await move(phone, id, MODELS.nemo)).status).toBe(200);
+  await turn(phone, id, "four", "read it, four");
+  expect(servers.nemo.refusals).toEqual([]);
+  expect((await said()).length).toBe(3);
+});
+
 test("a server that is off: the message is kept, and the next provider gets it with the one after it", async () => {
   const gone = startFakeOpenAI();
   configure(undefined, { pc: { baseURL: gone.url } });

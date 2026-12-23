@@ -91,9 +91,7 @@ session started, the session goes on with the old one until its model changes or
 new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
 the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
 name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the error of a model call that failed
-is kept free of them too ("Errors", below). The error of a session that cannot start still can: it says where `providers.json` is,
-or to which plain http address no key goes, and it is in the session's log. No key is in it.
-Who does not want an old conversation at a new server closes the session first.
+is kept free of them too, and that of a session that cannot run ("Errors", below). Who does not want an old conversation at a new server closes the session first.
 
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
 strict (`BackendIdSchema`); reading one back is lenient (`StoredBackendIdSchema`), so a row naming a
@@ -122,7 +120,7 @@ cannot read a store that holds a native row: its schema had the literal `claude-
 `providers.json` decides where keys go, so it is judged on the open file (POSIX): owned by another
 user, refused; writable by group or others, refused; readable by them while it holds a key, refused.
 On Windows there are no mode bits; a file outside the user profile gets a warning. monad never writes
-the file, reads it at every backend start, refuses a setting it does not know (a misspelling is an
+the file, reads it at every backend start and every choice of a model, refuses a setting it does not know (a misspelling is an
 error, not a default), and quotes no value in an error. Its shape:
 
 ```json
@@ -594,6 +592,11 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   call. What is a place goes by its form: a computer's bare name in a sentence that says nothing else about it is not
   recognized, and `a.b.c` is taken for a host. monadd's own log has every failure with the server's address, and with the
   words but for a 401.
+- A session that cannot run as its provider is set up now, or because `providers.json` cannot be read, has one of two
+  sentences in its log, which phones read: `monad cannot use <name> as it is set up now. Choose another model, or run on the
+  computer: monad harness` and `monad cannot read its providers.json, so none of its own models can run. On the computer run:
+  monad harness`. The reason can name the path of the file, or an address to which no key goes in the clear. It is in
+  monadd's own log, `monad harness` says it, and whoever asked at the computer gets it as the answer (`BackendSetupError`).
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
   7 of its characters can show when something interrupts it or the answer ends there. What was logged before a

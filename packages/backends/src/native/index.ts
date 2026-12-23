@@ -1,7 +1,7 @@
 /// <reference path="./text-modules.d.ts" />
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { type BackendHooks, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
+import { type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
@@ -120,7 +120,7 @@ export class NativeBackend implements SessionBackend {
   ) {
     const { env = process.env, scratchRoot } = options;
     const { id, cwd, backend } = record;
-    const config = loadProvidersConfig(env);
+    const config = this.config();
     this.secrets = new Secrets();
     this.keys = new Secrets();
     const runsOn = this.modelOf(backend, config);
@@ -168,7 +168,10 @@ export class NativeBackend implements SessionBackend {
       throw new Error(`"${backend}" is not a native backend id`);
     }
     const { idBaseUrl, env = process.env } = this.options;
-    const { model, settings, oneCallEach, baseURL } = buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request });
+    const { model, settings, oneCallEach, baseURL } = orSetupError(
+      () => buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request }),
+      `monad cannot use ${spec.provider} as it is set up now. Choose another model, or run on the computer: monad harness`,
+    );
     this.learnKeys(config);
     return {
       model: this.options.model ?? this.watched(model),
@@ -179,6 +182,13 @@ export class NativeBackend implements SessionBackend {
         return this.secrets.scrub(providerErrorText(error, backend)).slice(0, 500);
       },
     };
+  }
+
+  private config(): ProvidersConfig {
+    return orSetupError(
+      () => loadProvidersConfig(this.options.env ?? process.env),
+      "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness",
+    );
   }
 
   private learnKeys(config: ProvidersConfig): void {
@@ -195,7 +205,7 @@ export class NativeBackend implements SessionBackend {
    */
   useOptions({ backend }: RunOptions, chosen: boolean): void {
     if (chosen || backend !== this.backend) {
-      const runsOn = this.modelOf(backend, loadProvidersConfig(this.options.env ?? process.env));
+      const runsOn = this.modelOf(backend, this.config());
       this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
       this.backend = backend;
     }
@@ -326,6 +336,15 @@ export class NativeBackend implements SessionBackend {
   /** For a process that is about to exit and cannot wait. */
   killProcessesSync(options: { background: boolean }): void {
     this.procs.killSync(options);
+  }
+}
+
+/** What `read` gives. What it throws names files and addresses, so the session's log says `shown` in its place. */
+function orSetupError<Value>(read: () => Value, shown: string): Value {
+  try {
+    return read();
+  } catch (error) {
+    throw new BackendSetupError((error as Error).message, shown);
   }
 }
 

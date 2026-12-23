@@ -814,6 +814,8 @@ POST /app/v1/sessions/<id>/provider
   cancel, a close, a phone that was revoked, a folder, a signature.
 - *What is kept.* `agreed` in the event has the sentence, only where this change was the agreement. `GET .../options` does
   not say what a chat agreed to: an app tries the `PUT`, and asks when it is told to.
+- *Nothing of the settings.* No answer and no event has a key, an address or the path of `providers.json` in it, also where
+  a provider cannot be used any more: the turn then fails with a sentence of monad's own (record 0011, "Errors").
 
 **The idle end.** A vendor process whose session had no turn for 30 minutes (`MONAD_IDLE_END_MS` for tests) is
 ended: never during a turn, with a question held or asked, or with a queue that goes on by itself, and never a
@@ -2397,7 +2399,7 @@ solve" there.
   monadds, a database from before), `apps/daemon/test/app-providers.test.ts` (both routes: signatures, sentences, bodies,
   every refusal, the limit, two phones, the mark of an address, what a phone gets), `app-providers-monadd.test.ts` (a real
   monadd with four strict fake servers: nothing goes out without an agreement, one chat through all of them and back, in
-  both modes, across a restart, and a message that a busy server did not take). A message on its way: the first and the last
+  both modes, across a restart, a message that a busy server did not take, and a provider that cannot be used any more). A message on its way: the first and the last
   of these, and `packages/backends/test/native/model-change.test.ts` (over HTTP, before the first request, between two, and in
   a later step of the turn).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with
