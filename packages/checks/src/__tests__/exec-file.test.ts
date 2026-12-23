@@ -152,6 +152,5 @@ test("no source file waits for a program through node:child_process", () => {
     // spawnSync has no event to lose.
     'packages/backends/src/native/tools/shell.ts: import { spawnSync } from "node:child_process";',
     'packages/backends/src/process-tree.ts: import { spawnSync } from "node:child_process";',
-    'packages/checks/src/exec-file.ts: import { execFile as nodeExecFile } from "node:child_process";',
   ]);
 });

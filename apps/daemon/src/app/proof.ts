@@ -12,6 +12,7 @@ import {
   PROOF_HEADER,
   ProofSchema,
   proofFits,
+  NEW_PAIRING_REQUEST,
   RequestNumbers,
   type RequestProofFields,
   RequestProofFieldsSchema,
@@ -104,14 +105,19 @@ export class OpenDoor {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** Remembers a request whose proof fits, so that it runs once, or says why it does not run. */
-  take({ deviceId, time, number }: RequestProofFields): ReturnType<RequestNumbers["take"]> {
+  /**
+   * Remembers a request whose proof fits, so that it runs once, or says why it does not run. Before their time two are
+   * not remembered. A GET only reads, and a phone whose clock is wrong sends many. The first request of a pairing makes
+   * no device, and comes with any keys: whoever saw the code could use up the numbers of the phone that pairs.
+   */
+  take({ method, target, deviceId, time, number }: RequestProofFields): ReturnType<RequestNumbers["take"]> {
     let numbers = this.numbers.get(deviceId);
     if (!numbers) {
       numbers = new RequestNumbers();
       this.numbers.set(deviceId, numbers);
     }
-    return numbers.take(time, number, this.now());
+    const harmless = method === "GET" || `${method} ${target}` === NEW_PAIRING_REQUEST;
+    return numbers.take(time, number, this.now(), harmless);
   }
 
   /** A place among the sender's connections that monadd reads on from: gives how to leave it, or undefined for no place. */

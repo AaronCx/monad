@@ -275,8 +275,9 @@ export const ModelProviderSchema = z.strictObject({
   paid: z.boolean(),
   ask: z.string(),
   /**
-   * Stands for the server's address, which `ask` does not say: another one as soon as that changes. Never shown. It goes
-   * back as it is with an agreement, so that this is about the server of which the person read.
+   * Stands for the server's address, which `ask` does not say: another one as soon as that changes, and the word "company"
+   * at a company's own. Never shown. It goes back as it is with an agreement, so that this is about the server of which
+   * the person read.
    */
   mark: z.string(),
 });

@@ -327,12 +327,19 @@ describe("another provider (decision record 0017)", () => {
   const PC = "native:pc/qwen";
   const PAID = "native:anthropic/claude-x";
   const OTHER = "native:openrouter/z-ai/glm";
-  /** Where each provider leads, as providers.json would say it: a test moves one, or takes it away. What is said stays the same. */
+  const COMPANY = "company";
+  /**
+   * Where each provider leads, as providers.json would say it: a test moves one, or takes it away. What is said stays the
+   * same, but for COMPANY, which is the company's own address.
+   */
   const world = () => {
     const at: Record<string, string | undefined> = { pc: "1", anthropic: "1", openrouter: "1" };
     const receiverOf = (backend: string): Receiver | undefined => {
       const name = /^native:([^/]+)/.exec(backend)?.[1] ?? "";
       const where = at[name];
+      if (where === COMPANY) {
+        return { mark: COMPANY, ask: `${name} itself gets this chat.` };
+      }
       return where === undefined ? undefined : { mark: `${name}-${where}`, ask: `${name} gets this chat.` };
     };
     return { at, receiverOf };
@@ -629,7 +636,7 @@ describe("another provider (decision record 0017)", () => {
     const all = { pc: "pc-1", anthropic: "anthropic-1", openrouter: "openrouter-1" };
     expect(JSON.parse(column(path, id) ?? "")).toEqual(all);
     // A move that was judged by a provider that the chat has left meanwhile is not written.
-    expect(() => one.store.setProvider(id, OTHER, { backend: PC }, [["pc", "pc-9"]])).toThrow(`is not on ${OTHER} any more`);
+    expect(() => one.store.setOptions(id, OTHER, { backend: PC }, [["pc", "pc-9"]])).toThrow(`is not on ${OTHER} any more`);
     expect([one.store.get(id)?.backend, JSON.parse(column(path, id) ?? "")]).toEqual([PAID, all]);
   });
 
@@ -664,6 +671,198 @@ describe("another provider (decision record 0017)", () => {
     // And without an agreement the refusal is the usual one.
     const { id: next } = await one.manager.create({ cwd: "/tmp/repo", backend: PC });
     expect(() => one.manager.setOptions(next, { backend: PAID })).toThrow(agreementNeeded);
+  });
+
+  test("an agreement for the provider that the chat is on is kept, when its name leads elsewhere than before", async () => {
+    const path = newDb();
+    const { at, receiverOf } = world();
+    const monad = open(path, { receiverOf });
+    const { manager } = monad;
+    const { id } = await monad.manager.create({ cwd: "/tmp/repo", backend: PC });
+    at.pc = "2";
+    // The file is the owner's word, so the way there needs none. A person who read about the new one has agreed to it all the same.
+    expect(manager.setOptions(id, { backend: PC }, phone, receiverOf(PC))).toBe("agreed");
+    expect(JSON.parse(column(path, id) ?? "")).toEqual({ pc: "pc-2" });
+    expect(manager.setOptions(id, { backend: PC }, phone, receiverOf(PC))).toBe("same");
+    expect(eventsOf(monad, id, "options_changed")).toHaveLength(1);
+    // So the way back is open, though no message went there before the chat left.
+    manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
+    expect(manager.setOptions(id, { backend: PC })).toBe("changed");
+  });
+
+  // The settings of that name are gone, or its address is: that is nobody's word on who gets the chat now.
+  describe("the company itself where a server of the owner's had the chat", () => {
+    const said =
+      "Nobody has agreed yet that anthropic gets this chat as it is set up now. To agree, choose its model again. The message waits: choose another model, and it is sent.";
+    /** A chat on a company's name that led to a server of the owner's, and what it is on after `more`. */
+    const chat = async (options: { sent?: boolean; mode?: SessionMode; from?: string } = {}) => {
+      const path = newDb();
+      const { at, receiverOf } = world();
+      at.anthropic = "from" in options ? options.from : "1";
+      const monad = open(path, { receiverOf });
+      const { id } = await monad.manager.create({ cwd: "/tmp/repo", backend: PAID, mode: options.mode });
+      const turn = async (promptId: string) => {
+        monad.manager.submit(id, message(promptId, true));
+        await until(() => monad.seen.turns.length === 1, "the turn");
+        const [ran] = monad.seen.turns.splice(0);
+        ran?.end();
+        await idle(monad, id);
+        return `${ran?.text}: ${ran?.on?.backend}`;
+      };
+      if (options.sent) {
+        await turn("p0");
+      }
+      return { ...monad, monad, path, id, at, receiverOf, turn };
+    };
+
+    test.each([
+      ["after a message", { sent: true }],
+      ["before the first one", {}],
+    ] as const)("gets nothing until a person agrees to it: %s", async (_when, options) => {
+      const { monad, path, id, at, receiverOf, manager, seen, turn } = await chat(options);
+      const old = receiverOf(PAID);
+      at.anthropic = COMPANY;
+      manager.submit(id, message("p1"));
+      await until(() => errorsOf(monad, id).length === 1, "the refusal");
+      const notSent = eventsOf(monad, id, "prompt").at(-1)?.seq as number;
+      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said, notSent, refused: "model", promptId: "p1", waits: "choice" });
+      expect([seen.turns.length, waiting(monad, id)]).toEqual([0, { held: true, prompts: ["p1"] }]);
+      // Neither its own model again nor another one there is an agreement, nor is what was read about the server before.
+      const before = state(monad, path, id);
+      expect(JSON.parse(before.agreed ?? "")).toEqual({ anthropic: "anthropic-1" });
+      for (const backend of [PAID, "native:anthropic/another"]) {
+        for (const agreement of [undefined, old]) {
+          expect(() => manager.setOptions(id, { backend }, phone, agreement)).toThrow(agreementNeeded);
+        }
+      }
+      await Bun.sleep(20);
+      expect([state(monad, path, id), waiting(monad, id), seen.turns.length]).toEqual([before, { held: true, prompts: ["p1"] }, 0]);
+
+      expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("agreed");
+      expect(eventsOf(monad, id, "options_changed").map(({ payload }) => payload)).toEqual([
+        { backend: PAID, model: "claude-x", agreed: "anthropic itself gets this chat.", by: "Phone", deviceId: "device-1" },
+      ]);
+      expect(JSON.parse(column(path, id) ?? "")).toEqual({ anthropic: COMPANY });
+      await until(() => seen.turns.length === 1, "the message that waited");
+      expect(seen.turns[0]).toMatchObject({ text: "say p1", on: { backend: PAID } });
+      seen.turns.pop()?.end();
+      await idle(monad, id);
+      // From then on it is a provider like any other: there and back without a question.
+      expect(await turn("p2")).toBe(`say p2: ${PAID}`);
+      manager.setOptions(id, { backend: PC }, phone, receiverOf(PC));
+      expect(manager.setOptions(id, { backend: PAID })).toBe("changed");
+      expect(await turn("p3")).toBe(`say p3: ${PAID}`);
+    });
+
+    test("nor when monadd starts again, nor by another way back to the name; another provider gets the message", async () => {
+      const first = await chat({ sent: true });
+      const { path, id, at, receiverOf } = first;
+      await first.manager.shutdown();
+      first.store.close();
+      at.anthropic = COMPANY;
+      const monad = open(path, { receiverOf });
+      const { manager, seen } = monad;
+      manager.submit(id, message("p1"));
+      await until(() => errorsOf(monad, id).length === 1, "the refusal");
+      manager.setOptions(id, { backend: PC }, phone, receiverOf(PC));
+      await until(() => seen.turns.length === 1, "the message that waited");
+      expect(seen.turns[0]).toMatchObject({ text: "say p1", on: { backend: PC } });
+      expect(() => manager.setOptions(id, { backend: PAID })).toThrow(agreementNeeded);
+    });
+
+    test("nor with the next try of a request that its server did not take", async () => {
+      const { monad, id, at, manager, seen, vendor } = await chat();
+      const gate = Promise.withResolvers<void>();
+      vendor.failures.push(gate.promise);
+      manager.submit(id, message("p1"));
+      await until(() => seen.failed.length === 1, "the request that failed");
+      at.anthropic = COMPANY;
+      gate.resolve();
+      await until(() => errorsOf(monad, id).length === 1, "the refusal");
+      expect([errorsOf(monad, id), seen.failed, seen.turns.length]).toEqual([[said], [PAID], 0]);
+      expect(waiting(monad, id)).toEqual({ held: true, prompts: ["p1"] });
+    });
+
+    test("a prompt from the computer gets the reason, and does not wait", async () => {
+      const { monad, id, at, receiverOf, manager, seen } = await chat({ sent: true });
+      at.anthropic = COMPANY;
+      const failed = await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "say it" }] }).catch((error: Error) => error);
+      expect((failed as Error).message).toBe(
+        "nobody agreed that this chat goes to anthropic itself, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session",
+      );
+      expect(eventsOf(monad, id, "error")[0]?.payload).toEqual({ message: said.split(". The message")[0] as string, notSent: eventsOf(monad, id, "prompt").at(-1)?.seq as number });
+      expect([seen.turns.length, waiting(monad, id)]).toEqual([0, { held: false, prompts: [] }]);
+      // The way that the sentence names, at the server that is there again: nobody is asked.
+      at.anthropic = "1";
+      expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("same");
+    });
+
+    test("where messages are signed the agreement sends none: a signed one does", async () => {
+      const { monad, id, at, receiverOf, manager, seen } = await chat({ sent: true, mode: "fix" });
+      at.anthropic = COMPANY;
+      manager.submit(id, message("p1", true));
+      await until(() => errorsOf(monad, id).length === 1, "the refusal");
+      expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({ refused: "model", waits: "message" });
+      expect(manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID))).toBe("agreed");
+      await Bun.sleep(20);
+      expect([seen.turns.length, waiting(monad, id)]).toEqual([0, { held: true, prompts: ["p1"] }]);
+      manager.submit(id, message("p2", true));
+      await until(() => seen.turns.length === 1, "the message that waited");
+      expect(seen.turns[0]).toMatchObject({ text: "say p1", on: { backend: PAID } });
+    });
+
+    test("a chat that was started there is never asked, and an address in the settings gets it as they say", async () => {
+      const { monad, path, id, at, manager, turn } = await chat({ from: COMPANY });
+      expect(column(path, id)).toBe(JSON.stringify({ anthropic: COMPANY }));
+      expect(await turn("p1")).toBe(`say p1: ${PAID}`);
+      expect(manager.setOptions(id, { backend: "native:anthropic/another" })).toBe("changed");
+      expect(manager.setOptions(id, { backend: PAID })).toBe("changed");
+      // The file names a server of the owner's now: that is the owner's word, and the chat is that server's from then on.
+      at.anthropic = "2";
+      expect(await turn("p2")).toBe(`say p2: ${PAID}`);
+      expect([column(path, id), errorsOf(monad, id)]).toEqual([JSON.stringify({ anthropic: "anthropic-2" }), []]);
+      at.anthropic = COMPANY;
+      expect(() => manager.setOptions(id, { backend: PAID })).toThrow(agreementNeeded);
+    });
+
+    test("one that was started while nobody could say where the name leads is asked, and one from before there was a list is not", async () => {
+      const unread = await chat({ from: undefined });
+      unread.at.anthropic = COMPANY;
+      expect(() => unread.manager.setOptions(unread.id, { backend: PAID })).toThrow(agreementNeeded);
+      unread.at.anthropic = "1"; // An address in the settings is their word here too.
+      expect(await unread.turn("p1")).toBe(`say p1: ${PAID}`);
+
+      const old = await chat({ from: COMPANY });
+      const db = new Database(old.path);
+      db.run("UPDATE sessions SET agreed = NULL");
+      db.close();
+      expect(old.manager.setOptions(old.id, { backend: PAID })).toBe("same");
+      expect(await old.turn("p1")).toBe(`say p1: ${PAID}`);
+      expect(column(old.path, old.id)).toBe(JSON.stringify({ anthropic: COMPANY }));
+    });
+  });
+
+  test("two monadds: another model there is judged anew where the other one moved the chat meanwhile", async () => {
+    const path = newDb();
+    const { at, receiverOf } = world();
+    let meanwhile: (() => void) | undefined;
+    const one = open(path, {
+      pid: 1001,
+      receiverOf: (backend) => {
+        meanwhile?.();
+        return receiverOf(backend);
+      },
+    });
+    const { id } = await one.manager.create({ cwd: "/tmp/repo", backend: PC });
+    const other = open(path, { pid: 1002, receiverOf });
+    meanwhile = () => {
+      meanwhile = undefined;
+      other.manager.setOptions(id, { backend: PAID }, phone, receiverOf(PAID));
+      at.pc = "2"; // And the name leads to a server that nobody agreed to.
+    };
+    expect(() => one.manager.setOptions(id, { backend: "native:pc/llama" })).toThrow(agreementNeeded);
+    expect(one.store.get(id)?.backend).toBe(PAID);
+    expect(eventsOf(one, id, "options_changed").map(({ payload }) => (payload as { backend: string }).backend)).toEqual([PAID]);
   });
 
   describe("a provider that cannot be used as it is set up now", () => {

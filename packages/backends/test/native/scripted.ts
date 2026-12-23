@@ -167,8 +167,8 @@ export function daemon(scripts: Script[], setup: Setup = {}) {
   });
   const receiverOf = (backend: string): Receiver | undefined => {
     const spec = parseBackendId(backend);
-    const place = spec?.kind === "native" ? providerPlace(spec.provider, env) : undefined;
-    return place && { mark: addressMark(place.baseURL, "a secret"), ask: `${place.id} gets it` }; // monadd has whole sentences.
+    const place = spec?.kind === "native" && spec.baseURL === undefined ? providerPlace(spec.provider, env) : undefined;
+    return place && { mark: addressMark(place, "a secret"), ask: `${place.id} gets it` }; // monadd has whole sentences.
   };
   const manager = new SessionManager({
     store,

@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, te
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeOpenAI } from "../fixtures/fake-openai.ts";
+import { divert } from "../fixtures/strict-servers.ts";
 import { cleanUpDaemons, daemon, errors, results, session, type Setup, shape, updateOf } from "./scripted.ts";
 
 /**
@@ -163,6 +164,34 @@ test("a server whose entry was taken out gets nothing more, nor does any while t
   expect(fake.requests).toHaveLength(before + 1);
 });
 
+test("a session whose id has an address that the file names no more: no choice is offered, because none would help", async () => {
+  const [at, elsewhere] = ["https://models.example/v1", "https://other.example/v1"];
+  const run = await session([], real({ backend: `${QWEN}@${at}`, config: providers(at) }));
+  writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(elsewhere)), { mode: 0o600 });
+  run.manager.submit(run.id, { promptId: "p1", text: "hello", deviceId: "device-1" });
+  while (run.manager.inTurn(run.id)) {
+    await Bun.sleep(2);
+  }
+  const { seq } = run.store.lastEventOfKind(run.id, "prompt") as { seq: number };
+  const message =
+    "monad cannot use openai-compatible as it is set up now. On the computer run: monad harness. The message was not sent. It waits: send a message, and both are sent.";
+  expect(run.log().at(-1)?.payload).toEqual({ message, notSent: seq });
+  expect(run.manager.queue(run.id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }] });
+  // What the sentence says holds once the file names the address again.
+  writeFileSync(join(run.home, "providers.json"), JSON.stringify(providers(at)), { mode: 0o600 });
+  const diverted = divert({ "https://models.example": { url: new URL(fake.url).origin } });
+  try {
+    run.manager.submit(run.id, { promptId: "p2", text: "and now?", deviceId: "device-1" });
+    while (run.manager.inTurn(run.id)) {
+      await Bun.sleep(2);
+    }
+  } finally {
+    diverted.mockRestore();
+  }
+  expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
+  expect(texts().slice(1)).toEqual(["user: hello", "assistant: echo: hello", "user: and now?"]);
+});
+
 test("a key that was put right helps the chat whose request was refused for it, without another choice", async () => {
   const gate = Bun.serve({
     hostname: "127.0.0.1",
@@ -185,22 +214,33 @@ test("a key that was put right helps the chat whose request was refused for it, 
   }
 });
 
-describe("a chat that goes to another provider while its message is on the way", () => {
-  /** "busy" answers as `answers` says, one request after the other, and "pc" is the fake server. */
-  async function between(answers: Array<() => Promise<Response>>) {
+describe("while its message is on the way", () => {
+  /**
+   * "busy" answers as `answers` says, one request after the other, and "pc" is the fake server. `change` writes another
+   * entry for "busy", or none. With `company` it stands under the name of OpenRouter: at the company's own address, or as a
+   * gateway at one of the owner's. With `inId` the session's id has the address.
+   */
+  async function between(answers: Array<() => Promise<Response>>, company?: { gateway: boolean; env: Record<string, string> }, inId = false) {
     const asked: string[] = [];
+    const keys: Array<string | null> = [];
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       idleTimeout: 0,
       async fetch(request) {
         asked.push(((await request.json()) as { messages: Array<{ role: string }> }).messages.at(-1)?.role ?? "");
+        keys.push(request.headers.get("authorization"));
         return (await answers.shift()?.()) ?? new Response("no more", { status: 500 });
       },
     });
-    const config = { providers: { busy: { baseURL: `http://127.0.0.1:${server.port}/v1` }, pc: { baseURL: fake.url } } };
-    const run = await session([], real({ backend: "native:busy/big", config }));
-    return { ...run, asked, stop: () => server.stop(true) };
+    const baseURL = `http://127.0.0.1:${server.port}/v1`;
+    const name = company ? "openrouter" : "busy";
+    const config = (busy?: object) => ({ providers: { ...(busy && { [name]: busy }), pc: { baseURL: fake.url } } });
+    const entry = { apiKey: OLD_KEY, ...(company?.gateway !== false && { baseURL }) };
+    const backend = inId ? `native:openai-compatible/big@${baseURL}` : `native:${name}/big`;
+    const run = await session([], real({ backend, config: config(entry), env: company?.env }));
+    const change = (busy?: object) => writeFileSync(join(run.home, "providers.json"), JSON.stringify(config(busy)), { mode: 0o600 });
+    return { ...run, asked, keys, baseURL, change, stop: () => server.stop(true) };
   }
   const overloaded = (ms: number) => new Response("overloaded", { status: 503, headers: { "retry-after-ms": `${ms}` } });
   const until = async (ready: () => boolean) => {
@@ -209,7 +249,92 @@ describe("a chat that goes to another provider while its message is on the way",
     }
   };
 
-  test.each(["while the server has the request", "in the wait before the next one"])("it goes there: %s", async (when) => {
+  const done = async () =>
+    new Response(`data: ${JSON.stringify({ id: "c", choices: [{ index: 0, delta: { content: "done" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, {
+      headers: { "content-type": "text/event-stream" },
+    });
+
+  test("the key is put right in the wait before the next request: that one has it already", async () => {
+    const run = await between([async () => overloaded(300), done]);
+    try {
+      const sent = run.prompt("hello");
+      await until(() => run.asked.length === 1);
+      run.change({ baseURL: run.baseURL, apiKey: NEW_KEY });
+      expect((await sent).stopReason).toBe("end_turn");
+      expect(run.keys).toEqual([`Bearer ${OLD_KEY}`, `Bearer ${NEW_KEY}`]);
+      // One message, and nothing that anybody would have to explain.
+      expect(shape(run.log())).toEqual(["session_created", "prompt", "agent_message_chunk", "turn_ended"]);
+    } finally {
+      run.stop();
+    }
+  });
+
+  test.each([
+    ["its entry is taken out", "monad cannot use busy as it is set up now. On the computer run: monad harness", undefined],
+    ["the file is broken", "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness", "{"],
+  ] as const)("%s in that wait: no request follows, and the message waits", async (_what, said, broken) => {
+    const run = await between([async () => overloaded(300), done, done]);
+    try {
+      run.manager.submit(run.id, { promptId: "p1", text: "hello", deviceId: "device-1" });
+      await until(() => run.asked.length === 1);
+      if (broken) {
+        writeFileSync(join(run.home, "providers.json"), broken);
+      } else {
+        run.change();
+      }
+      await until(() => !run.manager.inTurn(run.id));
+      expect([run.asked.length, run.manager.queue(run.id)]).toMatchObject([1, { held: true, prompts: [{ promptId: "p1" }] }]);
+      expect(errors(run.log())).toEqual([expect.stringMatching(new RegExp(`^${said}\\. The message `))]);
+      // Put right, and with it the message goes: once.
+      run.change({ baseURL: run.baseURL, apiKey: NEW_KEY });
+      run.manager.submit(run.id, { promptId: "p2", text: "and now?", deviceId: "device-1" });
+      await until(() => run.manager.queue(run.id).prompts.length === 0 && !run.manager.inTurn(run.id));
+      expect(run.keys.slice(1)).toEqual([`Bearer ${NEW_KEY}`, `Bearer ${NEW_KEY}`]);
+    } finally {
+      run.stop();
+    }
+  });
+
+  test("the file is broken in that wait, and the session's id has the address: no request follows there either", async () => {
+    const run = await between([async () => overloaded(300), done], undefined, true);
+    try {
+      const failed = run.prompt("hello").catch((error: Error) => error.message);
+      await until(() => run.asked.length === 1);
+      writeFileSync(join(run.home, "providers.json"), "{");
+      expect(await failed).toContain("providers.json is not valid JSON");
+      expect(run.asked).toHaveLength(1);
+    } finally {
+      run.stop();
+    }
+  });
+
+  test.each([
+    ["at the company, whose key is in the file alone", false, {}, "monad cannot use openrouter as it is set up now", 1],
+    ["at the company, whose key is in the environment", false, { OPENROUTER_API_KEY: NEW_KEY }, undefined, 2],
+    ["at a gateway, and nothing has a key for the company", true, {}, "monad cannot use openrouter as it is set up now", 1],
+    ["at a gateway, and the company has a key in the environment", true, { OPENROUTER_API_KEY: NEW_KEY }, "Nobody has agreed yet that openrouter gets this chat as it is set up now", 1],
+  ] as const)("the entry of a company's name is taken out in that wait: %s", async (_where, gateway, env, said, requests) => {
+    const run = await between([async () => overloaded(300), done], { gateway, env });
+    const asked: string[] = [];
+    const diverted = divert({ "https://openrouter.ai": { get url() {
+      asked.push("the company");
+      return new URL(run.baseURL).origin;
+    } } });
+    try {
+      run.manager.submit(run.id, { promptId: "p1", text: "hello", deviceId: "device-1" });
+      await until(() => run.asked.length === 1);
+      run.change();
+      await until(() => !run.manager.inTurn(run.id));
+      expect([run.asked.length, asked.length]).toEqual([requests, gateway ? 0 : requests]);
+      expect(errors(run.log())).toEqual(said ? [expect.stringMatching(new RegExp(`^${said}\\. .* The message waits: choose another model, and it is sent\\.$`))] : []);
+      expect(run.manager.queue(run.id)).toMatchObject(said ? { held: true, prompts: [{ promptId: "p1" }] } : { held: false, prompts: [] });
+    } finally {
+      diverted.mockRestore();
+      run.stop();
+    }
+  });
+
+  test.each(["while the server has the request", "in the wait before the next one"])("the chat goes to another provider, and the message with it: %s", async (when) => {
     const gate = Promise.withResolvers<void>();
     const run = await between([
       async () => {

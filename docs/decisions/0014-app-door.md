@@ -4,8 +4,8 @@ Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Re
 day (milestone 3b, "Writing"), on 2026-12-21 the questions it answers (milestone 4, "Questions") and the opt-in
 routes of mixed sessions ("Mixed sessions"), and on 2026-12-22 how both sides prove themselves ("Proof on both sides")
 and the folders that a phone picks by itself ("Folders of an area")
-Status: accepted. monadd's side is built, all of it. The app's side of "Proof on both sides" is not yet: the app in
-`ios/` still speaks what was before it, a token and a link of version 1, and cannot pair with this monadd
+Status: accepted. Both sides are built, but for the app's picker of folders. No real phone has been paired with this
+monadd yet
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
 0013, the first phone app's, named `tailscale serve` as the route and left the scoped token open. This answers it.
 Milestone 3a fills the door with what a paired phone reads: the section "Reading" below. Milestone 3b adds what it
@@ -261,8 +261,7 @@ The format lives in `packages/protocol/src/app.ts`, with verify-only test vector
 `packages/protocol/src/app-vectors.json` for the phone's own tests (the key that made them was thrown away;
 ECDSA signatures are randomized, so a client checks that it builds the same text and hash and that the
 signatures verify). The file also names the two headers and the signature's encoding, and holds a query
-percent-encoded as it goes on the wire, with the same signature refused over another encoding of it. Its lists "digits"
-and "tokens" are of the pairing before "Proof on both sides"; only the app's code still reads them, and they go with it.
+percent-encoded as it goes on the wire, with the same signature refused over another encoding of it.
 
 - Headers `Monad-Nonce` and `Monad-Signature`, each exactly once.
 - The signed text, UTF-8, lines joined with `\n`, no final newline: `monad-app-v1`, the method, the path with
@@ -722,12 +721,13 @@ provider in `providers.json` is not in the id: the loop reads the file before ev
 there holds from the next message on (record 0011, "Another model").
 
 - *What is offered.* For Claude, what it said last in this session (`backend_catalog`): when it started, and since then
-  whenever it told of a change. For monad's own loop, those that `providers.json` names now for the same provider entry, its
-  own model, and any other that it ran on there. Another provider would get the whole conversation, which nobody agreed to
-  when the session started: that is asked first (below), and an app that knows only `options-v1` is never offered one. A native
-  session whose id names an address of its own keeps its model for the same reason. Anything else is
-  `model_unavailable`, also the model that a session has already, once it is not offered any more. The answer still
-  names it as `model`, and `models` does not have it.
+  whenever it told of a change. For monad's own loop, those that `providers.json` names now for the same provider entry,
+  its own model, and any other that it ran on there. Another provider would get the whole conversation, which nobody
+  agreed to when the session started: that is asked first (below), and an app that knows only `options-v1` is never
+  offered one. A native session whose id names an address of its own keeps its model for the same reason. For a chat on
+  the loop another `model` is the same as the `backend` with it at the chat's provider, so it can be answered with
+  `agreement_needed` too (below). Anything else is `model_unavailable`, also the model that a session has already, once it
+  is not offered any more. The answer still names it as `model`, and `models` does not have it.
 - *The effort.* An effort that the model is not known to have is `effort_unavailable`. When only the model changes, the
   effort stays where the new model has it too and otherwise goes back to the vendor's own, which the answer shows. The
   vendor tells the efforts of a model only once that model ran here, so the first change to a model can lose the effort,
@@ -800,12 +800,13 @@ other. One whose provider cannot run now is left out. `state` is `unknown` for o
 `GET .../options` answers, and that has the models of the new provider alone.
 
 When nobody agreed yet, or the name leads to another server than it did then, the answer is 409 `agreement_needed`, and
-nothing was changed. The app then loads the machine's list, shows `provider.ask` of that entry as it is, and sends the
-person's yes:
+nothing was changed. For the provider that the chat is on that is so in one case: its name led to a server of the owner's,
+and leads to the company itself now (record 0017, "The company itself"). The app then loads the machine's list, shows
+`provider.ask` of that entry as it is, and sends the person's yes:
 
 ```
 POST /app/v1/sessions/<id>/provider
-{"backend":"native:anthropic/claude-opus-5-6","ask":"Anthropic gets this whole chat: your messages, ...","mark":"3f9c1a07e2b84d56"}
+{"backend":"native:anthropic/claude-opus-5-6","ask":"Anthropic gets this whole chat: your messages, ...","mark":"company"}
 ```
 
 - *Signed, in every mode,* with a number from `POST /app/v1/challenge` like a start: it hands the whole chat to somebody
@@ -827,20 +828,29 @@ POST /app/v1/sessions/<id>/provider
   leaves", above): each request of a turn's first step asks, and one for a provider that the chat has left is not made.
   The message goes to the next one in the same turn. So a chat that somebody takes away from a server that is overloaded
   gets its answer from the other one, and the first gets nothing more. The log has the prompt, the change and the answer,
-  and no event of its own for that. The same holds when the provider stays and its address in `providers.json` is another one by
-  then. A request that is out stays out, and a turn that a model has begun to answer ends with that model. The wait before the
-  next request, a minute at most, is not made shorter. What keeps a message back comes first: a cancel, a close, a phone that
-  was revoked, a folder, a signature.
-- *A provider that cannot be used as it is set up now:* its entry is gone, its key is missing or would go out in the clear. A phone's
-  message then waits like one whose model was refused ("A model that the vendor refuses", above): the same event, with
-  `"refused":"model"`, `"promptId"`, `"notSent"` and `"waits"`, and another model sends it. So does the same one, named again once it is
-  put right. While `providers.json` cannot be read as a whole no choice helps: the message waits too, the event has `"notSent"` and
-  none of the other three, and the next message sends both. A prompt from the computer does not wait: it gets the reason.
+  and no event of its own for that. The same holds when the provider stays and `providers.json` has another address or key
+  for it by then, or its entry no more. A request that is out stays out, and a turn that a model has begun to answer ends
+  with that model. The wait before the next request, a minute at most, is not made shorter. What keeps a message back
+  comes first: a cancel, a close, a phone that was revoked, a folder, a signature.
+- *A provider that cannot be used as it is set up now:* its entry is gone, its key is missing or would go out in the
+  clear. A phone's message then waits like one whose model was refused ("A model that the vendor refuses", above): the
+  same event, with `"refused":"model"`, `"promptId"`, `"notSent"` and `"waits"`, and another model sends it. So does the
+  same one, named again once it is put right. While `providers.json` cannot be read as a whole no choice helps, and none
+  does for a session whose id has an address of its own, which keeps its model: the message waits too, the event has
+  `"notSent"` and none of the other three, and the next message sends both. A prompt from the computer does not wait: it
+  gets the reason.
+- *A company that nobody agreed to,* where the chat was on a server of the owner's under its name: the message waits in the same way,
+  with the same fields. The event says that nobody has agreed yet, and to choose the model again. The `PUT` with it then gets
+  `agreement_needed`, and the agreement sends the message. After a restart or a cancel a message is needed too, as above. It
+  is an `options_changed` with `agreed` and the same `backend`.
 - *What is kept.* `agreed` in the event has the sentence, only where this change was the agreement. `GET .../options` does
   not say what a chat agreed to: an app tries the `PUT`, and asks when it is told to.
 - *Nothing of the settings.* No answer and no event has a key, an address or the path of `providers.json` in it, also where
   a provider cannot be used any more: the event then has a sentence of monad's own (record 0011, "Errors"). `mark` is keyed with
-  monadd's own token, so nobody finds the address by trying.
+  monadd's own token, so nobody finds the address by trying, and at a company's own address, which is public, it is the word
+  `company`. One address does reach a phone, and not out of the settings: a session that was started at the computer on
+  `native:openai-compatible/<model>@<address>` has it in its id, which is the `backend` of its summary and of `session_created`. It is
+  not cut off there. The id without it is that of another server, the one in `providers.json`, and an app compares ids.
 
 **The idle end.** A vendor process whose session had no turn for 30 minutes (`MONAD_IDLE_END_MS` for tests) is
 ended: never during a turn, with a question held or asked, or with a queue that goes on by itself, and never a
@@ -1234,8 +1244,8 @@ public keys and nothing else about a phone's secrets. A key that signs never sea
 request: each kind of text has a first line of its own. The phone's public keys are no secret: whoever sees a signature
 and what was signed can compute the key that made it.
 
-**Open:** whether the request key can be used only while the phone is unlocked, or from its first unlock after a start
-on. This changes no bytes, and monadd cannot see it.
+**The request key can be used only while the phone is unlocked,** and leaves neither the phone nor its backup. So nothing
+is asked in the background of a locked phone. monadd cannot see which rule a phone's key has.
 
 ### Encodings
 
@@ -1382,11 +1392,21 @@ a route or a session that does not exist included, so an older monadd without a 
 6. A device that was revoked: 401 `device_revoked`. A pairing that ended without a device: 410 `pairing_expired` or
    `pairing_failed`.
 7. A time more than 60,000 ms away from monadd's own clock, either way: 401 `clock_differs`. Exactly 60,000 is taken.
+   Such a request never runs later, whichever clock was wrong: monadd remembers the number of one before its time with
+   that time, so its bytes get `request_repeated` once the time fits, and takes nothing any more that is as old as one
+   after its time. Two are left out, and can run once their time fits. A GET does nothing that a person asked for, and a
+   phone whose clock is wrong sends many. `POST /app/v1/pair` makes no device, and whoever saw the code could use up the
+   numbers of the pairing with it, with keys of his own.
 8. A number that this device, or this pairing, sent before at this door: 409 `request_repeated`. monadd forgets a number
-   when its time is more than 60,000 ms ago, so exactly 60,000 still counts, and remembers at most 4,096 for a device.
+   when its time and the moment when it ran are more than 60,000 ms ago, so exactly 60,000 still counts, and remembers at
+   most 4,096 for a device. While it knows the number of a request that ran it says so, also when the time does not fit
+   any more: `clock_differs` would tell the phone that it did not run.
    One more is 429 `too_many_requests`: a number is never forgotten early, or its request could run twice. monadd also
    keeps the latest time of all that it forgot, and refuses that time and every one before it with `clock_differs`, so
-   that nothing runs again when its own clock goes back. (`RequestNumbers` in `app-proof.ts` does 7 and 8.)
+   that nothing runs again when its own clock goes back. The numbers of 7 count among the 4,096. When one of them finds
+   no place, everything up to its time is refused. So a phone can be refused until two minutes after the latest time that it
+   ever gave, or until monadd starts again: when it sent 4,096 requests other than a GET while its clock was ahead, or
+   when monadd's own clock was past that time once and went back. (`RequestNumbers` in `app-proof.ts` does 7 and 8.)
 9. Another Tailscale login than at the pairing: 403 `login_refused`. Whoever passes a request on writes that header, so
    this comes after the number is counted. Otherwise he could get a signed refusal for the phone's request with another
    login, and then let the same request run.
@@ -1575,14 +1595,17 @@ there, and then from the last event that opened. While a later piece has begun t
 large one takes longer than that on a slow line, and one piece may take 5 minutes at most. The largest needs 1.2 Mbit/s
 for that. On a slower line it would come again with every new stream and never arrive, so after a piece that ran into
 the 5 minutes the phone first reads that log in pages, from the end back to the last number that it has, and then opens
-the stream after the newest event of these. A page has no such limit. That a stream ends says nothing.
+the stream after the newest event of these. A page has no such limit. It reads pages too when the connection broke twice
+inside the same event, and when a stream sent more than any event can be before a new one had opened. That a stream ends
+says nothing.
 
-**The refusals of the proof**, all signed, each about this request, which had not run when monadd answered; only
-`device_revoked` can come after it did. The sentences are in `PROOF_ERRORS`. The phone goes by the code, not by the
-status. monadd remembers no number for `clock_differs` and `too_many_requests`, so somebody who kept the request can
-still send it in while its time fits (measured with `RequestNumbers`: 70 seconds too early was refused, and taken 15
-seconds later). After these two the phone therefore signs again only what is safe to repeat, as after
-`request_repeated`.
+**The refusals of the proof**, all signed, each about this request, which had not run when monadd answered. Three can
+come after it did: `device_revoked`, `request_repeated`, and `clock_differs` more than a minute after monadd took it, by
+monadd's own clock, when the same bytes come once more. The sentences are in `PROOF_ERRORS`. The phone goes by the code,
+not by the status. After `clock_differs` a request that changes something never runs, but for `POST /app/v1/pair` (7
+above). monadd remembers no number for `too_many_requests`, so somebody who kept that request can still send it in while
+its time fits, for two minutes at most unless monadd's clock goes back. After these two the phone signs again only what
+is safe to repeat, as after `request_repeated`: an earlier try of the same may have run.
 
 | Code | Status | The phone |
 |---|---|---|
@@ -1671,7 +1694,11 @@ and it refuses such a link: at least the newest 100, and none of them goes becau
 was thrown away could otherwise be read again, with three new entries and five new minutes.
 
 **Another code** can be read at every step, and takes the place of the item with its keys. It never touches the record of
-a computer that is paired already. What is no link that the app takes changes nothing. Where the item is missing or not whole, the app throws away what is left and needs a new code.
+a computer that is paired already. What is no link that the app takes changes nothing. When the link has the machine id
+of a computer that the phone knows, the phone compares both keys. With the same ones it says that this computer is
+paired already. With others it does not say so, because anybody who can change a link can write a known id into it: it
+names the host of the link, says that the link may have been changed, and asks. After a yes it is another computer, and
+nothing that was kept of the old one, no row, no draft and no message that was not sent, goes over to it. Where the item is missing or not whole, the app throws away what is left and needs a new code.
 
 Once the phone has `random` it never asks `pair` for it again: monadd would give it the same one, but whoever changed the
 link has seen `reveal` by then and gives it one that he looked for, with which his six digits fit (tried: 20 of 20 times,
@@ -1950,8 +1977,10 @@ seal and sign an answer, and 21 ms for an answer of 32 MiB.
 - **Who passes things on can still see and withhold.** Somebody with a kept connection, or at an address between the
   two, sees the method, the path with the ids of sessions, messages and questions, the device's id, the times, the
   status, and how long everything is. He can lose a request or an answer, and cut a stream or hold all of it back. He
-  can hold a request back for as long as its time fits, which is a minute when the clocks agree and two at most, and one
-  with a body for 30 seconds more, by sending that slowly; then it runs after the phone gave up on it. He cannot read,
+  can hold a request back for as long as its time fits, and one with a body for 30 seconds more, by sending that slowly;
+  then it runs after the phone gave up on it. Its time fits for a minute when the clocks agree. With a phone whose clock
+  is ahead it is a minute more than the clock is ahead: two minutes at most while the computer still takes its requests,
+  and longer when the clock was moved since the last one, and nobody has told the phone yet. He cannot read,
   change or add anything, use a request twice, or leave one event out of a stream that goes on.
 - **Who kept a request can make monadd work.** Its headers fit for as long as monadd knows the phone's keys, also those
   of a phone that was revoked. So monadd reads up to 2 MiB of a body that it refuses, for 30 seconds at most, and throws
@@ -2074,7 +2103,7 @@ line:
 - `pair` with the id of a pairing whose device exists gets a signed `pairing_used` until its five minutes are over or the
   next one is opened, and then the unsigned 403.
 
-The app has to hold these, and no test does yet, because its side is not built:
+The app has to hold these. Its own tests in `ios/` are the place for them, and docs/status.md says which were tried how:
 
 - A `clock_differs` more than 30 seconds after the signature is not told as a wrong clock. An event that takes two
   minutes to come does not end a stream, and one that is still coming after 5 minutes does. A log with an event of 30
@@ -2424,12 +2453,13 @@ solve" there.
   a model that loses its efforts, and a folder with fewer models than the others).
 - `modes-v1`: record 0018, "Tests".
 - `providers-v1`: `packages/engine/test/session-options.test.ts` (what is asked and written, what is never written, two
-  monadds, a database from before, a provider that cannot be used), `apps/daemon/test/app-providers.test.ts` (both routes:
+  monadds, a database from before, a provider that cannot be used, the company in the place of a server of the owner's),
+  `apps/daemon/test/app-providers.test.ts` (both routes:
   signatures, sentences, marks, bodies, every refusal, the limit, two phones, an address that changes, a model that the
   settings do not name, what a phone gets), `app-providers-monadd.test.ts` (a real
   monadd with four strict fake servers: nothing goes out without an agreement, one chat through all of them and back, in
-  both modes, across a restart, a message that a busy server did not take, a provider that cannot be used any more, and a monadd
-  that was killed in a turn). A message on its way: the first and the last
+  both modes, across a restart, a message that a busy server did not take, a provider that cannot be used any more, a file that is
+  lost while the environment has the company's key, and a monadd that was killed in a turn). A message on its way: the first and the last
   of these, and `packages/backends/test/native/model-change.test.ts` (over HTTP, before the first request, between two, and in
   a later step of the turn).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with

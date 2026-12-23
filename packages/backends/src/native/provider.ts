@@ -1,14 +1,14 @@
 import { createHmac } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
-import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
+import { checkOwnFile, COMPANY_MARK, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
   type BackendSpec,
+  isHereUrl,
   isLoopbackUrl,
   NATIVE_PROVIDERS,
   type NativeProvider,
@@ -205,7 +205,7 @@ export interface ProviderPlace {
   company?: string;
   /** Where its requests go. For this computer alone, never for a phone. */
   baseURL: string;
-  /** Whether that is on this computer. */
+  /** Whether that is on this computer (isHereUrl). */
   here: boolean;
   /** Whether each request costs money: one with a real key, or a company at its own address, unless the entry says otherwise. */
   paid: boolean;
@@ -384,12 +384,15 @@ export function providerPlace(id: string, env: Env): ProviderPlace | undefined {
 }
 
 /**
- * Stands for the server behind a base URL without saying where it is (decision record 0017): the same one with or without
- * a slash at its end, and another one with another protocol, host, port or path. There are few addresses in a home, so
- * whoever sees a plain hash could try them all: `secret` is this monadd's own.
+ * Stands for the server of a provider without saying where it is (decision record 0017): the same one with or without a
+ * slash at its end, and another one with another protocol, host, port or path. There are few addresses in a home, so
+ * whoever sees a plain hash could try them all: `secret` is this monadd's own. A company's own address is public. Its mark
+ * is a word, which tells it from every address of the settings and stays the same with another secret.
  */
-export const addressMark = (baseURL: string, secret: string): string =>
-  createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16);
+export const addressMark = ({ company, baseURL }: Pick<ProviderPlace, "company" | "baseURL">, secret: string): string =>
+  company === undefined
+    ? createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16)
+    : COMPANY_MARK;
 
 const withoutSlash = (baseURL: string) => baseURL.replace(/\/$/, "");
 
@@ -402,17 +405,7 @@ function placeOf(id: string, config: ProvidersConfig, env: Env): ProviderPlace |
   const [key] = keysOf(id, config, env);
   const keyed = key !== undefined && !isPlaceholder(key);
   const paid = entryOf(id, config)?.paid ?? (keyed || company !== undefined);
-  return { id, ...(company === undefined ? {} : { company }), baseURL, here: isHere(baseURL), paid, keyed };
-}
-
-/**
- * Whether a server is on this computer: at a loopback address, at one that stands for all of its own, or at any of those.
- * A name other than localhost is taken for another computer, because nobody was asked whose it is.
- */
-function isHere(baseURL: string): boolean {
-  const host = new URL(baseURL).hostname.replace(/^\[|\]$/g, "");
-  const own = Object.values(networkInterfaces()).flatMap((all = []) => all.map(({ address }) => address));
-  return isLoopbackUrl(baseURL) || ["0.0.0.0", "::", ...own].includes(host);
+  return { id, ...(company === undefined ? {} : { company }), baseURL, here: isHereUrl(baseURL), paid, keyed };
 }
 
 /** Whether requests go to the company itself. A gateway behind its name may know nothing of what is new there. */

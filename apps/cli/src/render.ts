@@ -1,5 +1,5 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import { type MonadErrorNotification, type PermissionsNotification, parseBackendId } from "@aaroncx/protocol";
+import { cleanDisplayName, type MonadErrorNotification, type PermissionsNotification, parseBackendId } from "@aaroncx/protocol";
 import { allowsColor } from "./terminal.ts";
 
 /**
@@ -37,6 +37,21 @@ const codeOf = (char: string): string => `\\u{${char.codePointAt(0)?.toString(16
  */
 export function displayText(text: string): string {
   return text.replace(/(?![\n\t ]|\r\n)[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, codeOf);
+}
+
+/** Folds a name as a person would compare it: cleaned like the phone's own, then without case. */
+export function nameKey(name: string): string | undefined {
+  return cleanDisplayName(name, 1000)?.toLowerCase();
+}
+
+/** A time of a phone on the list, by this computer's clock. */
+export function localTime(iso: string | undefined): string {
+  if (iso === undefined) {
+    return "never";
+  }
+  const date = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 /** displayText for what an agent writes to be read: characters that show nothing, and blanks of other widths, belong to many languages and emoji. */

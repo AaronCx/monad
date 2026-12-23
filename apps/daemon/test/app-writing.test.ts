@@ -638,7 +638,7 @@ describe("a waiting message, judged again as it starts", () => {
     const s = setup();
     const [phone, tablet] = [await pairedPhone(s), await pairedPhone(s, "Tablet")];
     const { id, target, go, last, agent } = await asleep(s, phone, extra);
-    s.store.setOptions(id, { backend: "claude-acp", model: "refused-by-vendor" });
+    s.store.setOptions(id, "claude-acp", { backend: "claude-acp", model: "refused-by-vendor" });
     expect((await phone.send("POST", target, { body: { id: "stolen", text: "stolen text" } })).json.state).toBe("started");
     s.door.revoke(phone.deviceId as string, "computer");
     go();

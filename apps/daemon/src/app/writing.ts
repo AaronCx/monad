@@ -657,7 +657,7 @@ export class AppWriting {
    * never another harness or provider. An effort that the new model is not known to have goes back to the vendor's
    * own, so that a change of the model alone never brings the next message to a refusal. So does one that the session's
    * own model has lost, when that model is named again. No vendor is asked: one that refuses the choice says so as the
-   * next message starts, which then waits for another choice.
+   * next message starts, which then waits for another choice. Another model of monad's own loop is a backend (setBackend).
    */
   setOptions(device: DeviceRecord, id: SessionId, change: Exclude<ChangeOptions, { backend: string }>): Outcome<SessionOptions> {
     const { manager, devices } = this.options;
@@ -684,11 +684,13 @@ export class AppWriting {
     if (model === now.model && effort === now.effort) {
       return this.sessionOptions(id, device);
     }
+    if (spec.kind === "native") {
+      return this.setBackend(device, id, `native:${spec.provider}/${model}`);
+    }
     if (!this.changes.take(device.id)) {
       return no("too_many_changes");
     }
-    const next: RunOptions =
-      spec.kind === "native" ? { backend: `native:${spec.provider}/${model}` } : { backend: record.backend, model, effort };
+    const next: RunOptions = { backend: record.backend, model, effort };
     devices.audit("options_changed", {
       deviceId: device.id,
       detail: { sessionId: id, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) },

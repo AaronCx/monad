@@ -11,8 +11,8 @@ import {
 } from "@aaroncx/protocol";
 import { call, daemonPairingControl } from "./app-control.ts";
 import { type DaemonHandle, ensureDaemon, fetchSessions } from "./daemon.ts";
-import { aligned, deviceTable, localTime } from "./device.ts";
-import { displayText } from "./render.ts";
+import { aligned, deviceTable } from "./device.ts";
+import { displayText, localTime } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
 
 /**

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { networkInterfaces } from "node:os";
 import {
   BACKEND_META_KEY,
   BackendIdSchema,
   type BackendSpec,
+  isHereUrl,
   isLoopbackUrl,
   ListSessionsResponseSchema,
   parseBackendId,
@@ -113,6 +115,18 @@ describe("base URLs", () => {
       expect(isLoopbackUrl(`http://${host}:8080/v1`)).toBe(false);
     }
     expect(isLoopbackUrl("http://u@localhost/")).toBe(false);
+  });
+
+  test("isHereUrl: loopback and what stands for every address of the computer, and no other of its addresses", () => {
+    for (const host of ["localhost", "127.0.0.1", "127.0.0.2", "[::1]", "0.0.0.0", "[::]"]) {
+      expect({ host, here: isHereUrl(`http://${host}:8080/v1`) }).toEqual({ host, here: true });
+    }
+    const own = Object.values(networkInterfaces()).flatMap((all = []) => all.filter(({ internal }) => !internal));
+    const addresses = own.map(({ address, family }) => (family === "IPv6" ? `[${address}]` : address));
+    for (const host of [...addresses, "192.0.2.7", "[2001:db8::7]", "[::2]", "0.0.0.1", "0.0.0.0.example", "pc.local"]) {
+      expect({ host, here: isHereUrl(`http://${host}:8080/v1`) }).toEqual({ host, here: false });
+    }
+    expect(isHereUrl("http://u@0.0.0.0/")).toBe(false);
   });
 });
 

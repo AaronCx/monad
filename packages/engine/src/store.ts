@@ -84,8 +84,8 @@ export interface SessionStoreOptions {
 
 export class SessionStoreModeError extends Error {}
 
-/** Another monadd moved the session to another provider since this one read it (SessionStore.setProvider). */
-export class ProviderChangedError extends Error {}
+/** Another monadd changed what the session runs on since this one read it (SessionStore.setOptions). */
+export class BackendChangedError extends Error {}
 
 /** Another monadd changed who says yes in a session since it was read (SessionStore.setPermissions). */
 export class PermissionsMovedError extends Error {}
@@ -798,16 +798,16 @@ export class SessionStore {
     }
   }
 
-  /** Inserts a new session record. Throws if the id already exists. */
-  create(record: SessionRecord): SessionRecord {
+  /** Inserts a new session record, with what it has agreed to by its start (agreed). Throws if the id already exists. */
+  create(record: SessionRecord, agreed: Array<[string, string]> = []): SessionRecord {
     const parsed = SessionRecordSchema.parse(record);
     if ((parsed.backend === MIXED_BACKEND) !== this.mixed) {
       throw new SessionStoreModeError("wrong database for this session");
     }
     this.db
       .query(
-        `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, model, effort, created_at, updated_at)
-         VALUES ($id, $cwd, $backend, $agentSessionId, $mode, $status, $trust, $base, $head, $pr, $execAllowlist, $title, $titleSource, $parentId, $spawnDepth, $model, $effort, $createdAt, $updatedAt)`,
+        `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, model, effort, agreed, created_at, updated_at)
+         VALUES ($id, $cwd, $backend, $agentSessionId, $mode, $status, $trust, $base, $head, $pr, $execAllowlist, $title, $titleSource, $parentId, $spawnDepth, $model, $effort, $agreed, $createdAt, $updatedAt)`,
       )
       .run({
         id: parsed.id,
@@ -828,6 +828,7 @@ export class SessionStore {
         spawnDepth: parsed.spawnDepth ?? null,
         model: parsed.model ?? null,
         effort: parsed.effort ?? null,
+        agreed: agreed.length === 0 ? null : JSON.stringify(Object.fromEntries(agreed)),
         createdAt: parsed.createdAt,
         updatedAt: parsed.updatedAt,
       });
@@ -1411,11 +1412,21 @@ export class SessionStore {
     }
   }
 
-  /** What a session runs on from its next prompt. Called alongside the event that says so, which moves updated_at. */
-  setOptions(id: SessionId, { backend, model, effort }: RunOptions): void {
-    this.db
-      .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id")
-      .run({ id, backend, model: model ?? null, effort: effort ?? null });
+  /**
+   * What a session runs on from its next prompt, in one step with the providers that count as agreed from now on, which are
+   * added to the others. Called alongside the event that says so, which moves updated_at. Only for a session that is still
+   * on `was`: another monadd can have changed that since it was judged (BackendChangedError).
+   */
+  setOptions(id: SessionId, was: string, { backend, model, effort }: RunOptions, agreed: Array<[string, string]> = []): void {
+    const changed = this.db
+      .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id AND backend = $was")
+      .run({ id, was, backend, model: model ?? null, effort: effort ?? null });
+    if (changed.changes === 0) {
+      throw new BackendChangedError(`session ${id} is not on ${was} any more`);
+    }
+    if (agreed.length > 0) {
+      this.agree(id, agreed);
+    }
   }
 
   /**
@@ -1432,21 +1443,6 @@ export class SessionStore {
     }
     const entries = typeof list === "object" && list !== null && !Array.isArray(list) ? Object.entries(list) : [];
     return new Map(entries.filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-  }
-
-  /**
-   * Another provider, in one step with the ones that count as agreed from now on, which are added to the others. Called as
-   * setOptions is. Only for a session that is still on `was`: another monadd can have moved it since it was judged
-   * (ProviderChangedError).
-   */
-  setProvider(id: SessionId, was: string, { backend, model, effort }: RunOptions, agreed: Array<[string, string]>): void {
-    const moved = this.db
-      .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id AND backend = $was")
-      .run({ id, was, backend, model: model ?? null, effort: effort ?? null });
-    if (moved.changes === 0) {
-      throw new ProviderChangedError(`session ${id} is not on ${was} any more`);
-    }
-    this.agree(id, agreed);
   }
 
   /** Adds to what `agreed` gives, or puts another mark in the place of the one that is there. */

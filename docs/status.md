@@ -29,12 +29,12 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below. The UI tests wait for the demo since PR #73 |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a real phone and a computer have not answered a question together yet |
-| Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). Both: see below. No real phone has been paired yet |
+| Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). A request that came too early never counts later, and what the phone's side settled is in record 0014 (PR #80). Both: see below. No real phone has been paired yet |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | Any model in a chat | `app/any-model`, `app/any-model-switch` | built on the computer's side and not merged: what the loop sends (steps 1 to 3 of the plan), providers with names (4), the agreement and the switch (5). See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
-| Folders for the phone's sessions | `app/folders` | built on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
+| Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | built on the computer's side and not merged: the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
@@ -190,15 +190,20 @@ goes there and back. Decision record 0017 has the rules, 0014 the requests ("Ano
 |---|---|
 | `bun run lint` | ok, 465 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,327 pass, 17 skip, 0 fail (219 files), after `bun run typecheck`: `gate-bypass-regression.test.ts` runs that command, and without its cache it takes longer than the test's five seconds on a busy Mac |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,361 pass, 17 skip, 0 fail (219 files), with everything up to #81 in it |
 | 46 mutations of the mark, the check, both routes, the message on its way and the errors, each taking one rule out | 40 caught at first; for four a test was added, and catches them. The other two change nothing that can be seen: each has a second check behind it |
 | 59 mutations of what the two readers led to (below) | 51 caught at first. For five a test was added, and catches them. Two were caught by tests beside the ones that had been run first. One took out a check that a second one makes too, and it is gone |
+| 26 mutations of what the third reader led to (below) | 24 caught at first. For two a test was added, and catches them |
 
 Two readers who had not written it went over the branch on 2026-12-23. What they found is settled in the commits from
 `ac17764` on: a yes to one server counted for another one when the address changed while the sheet was open, a server whose
 entry was gone went on getting the chat, a key that was put right did not help, a message to a provider without its key was
 lost, a chat did not find the way back to a model that the settings do not name, Claude's thinking counted as text in the
 loop's own estimate, and smaller things.
+
+A third reader looked at the result on the same day and found what that had brought in, settled from `d0e235b` on: when
+`providers.json` was lost, a chat on a server of the owner's under a company's name went to the company; a proxy got a chat that
+was said to stay on the computer; the pause after a 503 used an entry that was gone; and two smaller things.
 
 ### What landed
 
@@ -211,9 +216,12 @@ loop's own estimate, and smaller things.
 - **`PUT .../options` with `backend`** for each provider that the chat agreed to, `POST .../provider` for a new one, the code
   `agreement_needed` and the capability `providers-v1`. An app that knows only `options-v1` is offered what it was before.
   `own` in the options has the models of this chat that the machine's list does not have.
+- **A lost file sends no chat to a company.** The mark of a company's own address is a word, so the engine sees when a name that
+  led to a server of the owner's leads to the company itself. The message then waits until a person agrees. A run of
+  `monad exec` ends there, because nobody can agree in it.
 - **A message goes where the chat is as it is sent,** also one that waited, one whose loop was still starting, and one that a
-  busy server did not take: that server gets no second request. The loop reads `providers.json` before every message, so the
-  address and the key are those of that moment too.
+  busy server did not take: that server gets no second request. The loop reads `providers.json` before every message and
+  looks again as each request with the message leaves, so the address and the key are those of that moment too.
 - **A phone's message is not lost** when its provider cannot be used as it is set up, or the file cannot be read. It waits, and
   the event says what sends it.
 - **A session that cannot run tells the phone no path and no address.** The path of `providers.json`, or the address to which no
@@ -235,15 +243,19 @@ loop's own estimate, and smaller things.
 - **The app has no screen for this,** and there is no command for it at the computer.
 - **A new address for the provider that a chat is on asks nothing:** the file is the owner's word (record 0011). That holds from
   the agreement on, also before the first message there.
-- An agreement cannot be taken back. A provider that is taken out of the file gets no message more. A turn that it is answering
-  goes on until it ends or is stopped.
-- A server that is named by the computer's own name counts as one on another computer. An address of the computer's own does not.
-- When the file `token` in monad's state directory is deleted, each chat asks once more for each provider.
+- An agreement cannot be taken back. A provider that is taken out of the file gets no message more, but for a chat that is on a
+  company's own address while the environment has its key. A turn that it is answering goes on until it ends or is stopped.
+- A chat from before the list of agreements has no mark until its next message, which goes where the file leads then.
+- A phone's start is signed with the backend's id alone: when the file changes between the list and the start, the file decides.
+- A chat at the computer that waits for an agreement needs a phone, the old address in the file, or a new session.
+- A server that is named by the computer's own name, or by its address in a network, counts as one on another computer.
+- When the file `token` in monad's state directory is deleted, each chat asks once more for each provider, but for the one that
+  it is on and for a company at its own address.
 - A chat that is taken away from a busy server waits for the end of the pause before the next request, a minute at most. One
   whose request is out at a server that says nothing has to be stopped first.
 - The session's own folder is in its log and in the calls of its tools, as ever. A Claude session that does not start because
   a file with the project's rules cannot be read still names that file there.
-- Nothing of this has run on Linux or on Windows yet.
+- On Linux and on Windows it has run in the repository's CI (2026-12-23), and on no computer of a person there.
 
 ## The end of a program that Bun does not tell
 

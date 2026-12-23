@@ -70,10 +70,10 @@ import {
   type SettledQuestion,
 } from "./policy.ts";
 import {
+  BackendChangedError,
   LOG_READ_BATCH,
   type LoggedEvent,
   PermissionsMovedError,
-  ProviderChangedError,
   type RunEnd,
   type Runner,
   type RunOptions,
@@ -320,9 +320,15 @@ export interface SessionWatch {
   close(): void;
 }
 
+/**
+ * The mark of a company's own address (Receiver.mark). That one is public, so nothing has to hide it, and the engine can
+ * tell it from every address that somebody put into the settings.
+ */
+export const COMPANY_MARK = "company";
+
 /** Who gets a chat on one backend id, as it is set up at this moment (decision record 0017). */
 export interface Receiver {
-  /** Stands for the address: the same for the same server, also after a restart. */
+  /** Stands for the address: the same for the same server, also after a restart. COMPANY_MARK for a company's own. */
   mark: string;
   /** What a person is told of it, and agrees to word for word. */
   ask: string;
@@ -346,9 +352,10 @@ export interface SessionBackend {
    * Runs one turn. `beforeSend` decides whether the message may still go out, and throws when it may not. Every backend
    * calls it in the very step in which the message leaves for the vendor or the model, behind all that it waits for first
    * and for each try, and when it throws it sends nothing and fails the turn. A check before this call is too old: setting
-   * a model, for one, can take any time.
+   * a model, for one, can take any time. `outdated` says that the settings are not the ones that useOptions read: the
+   * message is then not sent, and the backend hears again what to run on and is asked for the turn once more.
    */
-  prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse>;
+  prompt(params: PromptRequest, beforeSend: (outdated?: boolean) => void): Promise<PromptResponse>;
   cancel(): Promise<void>;
   close(): Promise<void>;
   /**
@@ -633,7 +640,8 @@ export interface SessionManagerOptions {
   pid?: number;
   /**
    * Who would get a chat on this backend id now, or undefined where the settings have no such model of monad's own loop.
-   * Asked in the step that writes a change (setOptions). Absent: no session ever goes to another provider.
+   * Asked as a session starts, for every message, and in the step that writes a change (setOptions). Absent: no session
+   * ever goes to another provider, but nobody sees either when a name leads to its company now (comesToCompany).
    */
   receiverOf?: (backend: string) => Receiver | undefined;
   /** Whether a process runs (`process.kill(pid, 0)` when absent). Injectable for tests. */
@@ -935,7 +943,9 @@ export class SessionManager {
       createdAt: now,
       updatedAt: now,
     };
-    this.store.create(record);
+    // From the start on it is known where a chat was begun. "" where nobody can say it, which is no server's mark.
+    const provider = providerName(backend);
+    this.store.create(record, provider && this.receiverOf ? [[provider, this.receiverOf(backend)?.mark ?? ""]] : []);
     return record;
   }
 
@@ -1969,10 +1979,10 @@ export class SessionManager {
     const message = options?.message;
     let kept: KeptBack | undefined;
     let mark: string | undefined; // Where the settings said that the provider is as the backend heard what to run on.
-    let moved = false; // It is another provider or another address since then, so the message goes there.
+    let moved = false; // It is another provider, address or key since then, so the message goes there, or with that.
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
-    const beforeSend = () => {
+    const beforeSend = (outdated = false) => {
       // Another monadd can have closed the session too.
       const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
       kept = over ? { why: "over" } : message && this.keepsBack(session, message);
@@ -1981,10 +1991,10 @@ export class SessionManager {
         throw new NotSentError(kept);
       }
       const provider = providerName(runsOn.backend);
-      moved = providerName(this.mustGet(id).backend) !== provider || this.receiverOf?.(runsOn.backend)?.mark !== mark;
+      moved = outdated || providerName(this.mustGet(id).backend) !== provider || this.receiverOf?.(runsOn.backend)?.mark !== mark;
       if (moved) {
         session.sent = false;
-        throw new Error("the chat went to another provider or address before the message was sent");
+        throw new Error("the provider or its settings changed before the message was sent");
       }
       if (provider !== undefined && mark !== undefined && this.store.agreed(id).get(provider) !== mark) {
         this.store.agree(id, [[provider, mark]]); // It has the chat from here on.
@@ -1999,10 +2009,11 @@ export class SessionManager {
       }
       given = backend;
       let response: PromptResponse | undefined;
-      // Once, and again for each provider or address that the chat goes to before one begins to answer.
+      // Once, and again each time that the provider or its settings change before one begins to answer.
       while (!response) {
         mark = this.receiverOf?.(runsOn.backend)?.mark; // First: what changes in between is seen as the message leaves.
         backend.useOptions?.(runsOn);
+        this.mustBeAgreed(id, runsOn.backend, mark);
         moved = false;
         try {
           response = await backend.prompt(forVendor(params), beforeSend);
@@ -2146,7 +2157,8 @@ export class SessionManager {
    * A chat of monad's own loop goes to another provider, which gets all of it, only when a person agreed to that one for
    * this chat (decision record 0017). `agreement` is what the person agreed to: it has to be who gets the chat at this
    * moment, and then it is written with the change. Without it the provider has to be at an address that the chat agreed to
-   * before, or that had it already. Of the provider that a chat is on the settings decide where it is, as at a start.
+   * before, or that had it already. Of the provider that a chat is on the settings decide where it is, as at a start, but
+   * for one case, which needs an agreement as well (comesToCompany).
    *
    * Returns "same" when the choice is what is so already. Then nothing is written, but what waits for a choice goes on: the
    * settings can have been put right since.
@@ -2173,13 +2185,11 @@ export class SessionManager {
       ...(by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
     };
     try {
-      if (!same) {
-        this.appendAndPublish(id, "options_changed", payload, () =>
-          move ? this.store.setProvider(id, record.backend, options, move.agreed) : this.store.setOptions(id, options),
-        );
+      if (!same || move) {
+        this.appendAndPublish(id, "options_changed", payload, () => this.store.setOptions(id, record.backend, options, move?.agreed));
       }
     } catch (error) {
-      if (error instanceof ProviderChangedError) {
+      if (error instanceof BackendChangedError) {
         return this.setOptions(id, options, by, agreement); // By another monadd, since this one judged: so once more.
       }
       throw error;
@@ -2190,14 +2200,15 @@ export class SessionManager {
     } else if (session) {
       this.sendRefused(session);
     }
-    return same ? "same" : move?.isNew ? "agreed" : "changed";
+    return move?.isNew ? "agreed" : same ? "same" : "changed";
   }
 
   /**
    * What is written of a chat that goes to another provider: the ones that count as agreed from then on, with where they
-   * lead now, and whether the new one is new to it. The one that it leaves is among them where no message went there yet.
-   * Undefined where it stays on the provider that it has. Throws where it can go to no other, and what is missing: an
-   * agreement, or the provider in the settings. An agreement has to be what holds now also where none is needed.
+   * lead now, and whether the new one is new to it. The one that it leaves is among them where the chat is from before there
+   * was such a list. Undefined where it stays on the provider that it has and nothing is to be agreed to. Throws where it can
+   * go to no other, and what is missing: an agreement, or the provider in the settings. An agreement has to be what holds now
+   * also where none is needed.
    */
   private moveTo(record: SessionRecord, backend: string, agreement?: Receiver): { agreed: Array<[string, string]>; isNew: boolean } | undefined {
     const [was, is] = [parseBackendId(record.backend), parseBackendId(backend)];
@@ -2206,23 +2217,42 @@ export class SessionManager {
     if (is === undefined || (!moves && !isDeepStrictEqual({ ...was, model: "" }, { ...is, model: "" }))) {
       throw new Error(`session ${record.id} stays on its harness and provider: ${record.backend} cannot become ${backend}`);
     }
-    if (!moves && agreement === undefined) {
-      return undefined;
-    }
     const receiver = this.receiverOf?.(backend);
     if (moves && !receiver) {
       throw new SessionOptionError("model", `no model is set up as ${backend}`);
     }
     const agreed = this.store.agreed(record.id);
-    const isNew = moves && agreed.get(to) !== receiver?.mark;
+    const isNew = to !== undefined && (moves || agreement) ? agreed.get(to) !== receiver?.mark : this.comesToCompany(record.id, to, receiver?.mark);
     if (agreement === undefined ? isNew : !isDeepStrictEqual(agreement, receiver)) {
       throw new SessionWriteError("agreement_needed", `nobody agreed that session ${record.id} goes to ${backend} as it is set up now`);
     }
-    if (!moves || !receiver) {
+    if (from === undefined || to === undefined || !receiver || (!moves && !isNew)) {
       return undefined;
     }
     const left = agreed.has(from) ? undefined : this.receiverOf?.(record.backend);
     return { agreed: [...(left ? [[from, left.mark] as [string, string]] : []), [to, receiver.mark]], isNew };
+  }
+
+  /**
+   * Whether a chat that stays on its provider would come to the company itself now (`mark`), though the last one that it had
+   * there was a server of the settings. Such an address is gone by a file that is lost as well, so this is nobody's word on
+   * who gets the chat, as another address in the settings is. Nothing is known of a chat from before there was such a list.
+   */
+  private comesToCompany(id: SessionId, provider: string | undefined, mark: string | undefined): boolean {
+    const last = provider === undefined ? undefined : this.store.agreed(id).get(provider);
+    return mark === COMPANY_MARK && last !== undefined && last !== COMPANY_MARK;
+  }
+
+  /** Throws where a message would take the chat to a company that nobody agreed to (comesToCompany): it waits for that. */
+  private mustBeAgreed(id: SessionId, backend: string, mark: string | undefined): void {
+    const provider = providerName(backend);
+    if (this.comesToCompany(id, provider, mark)) {
+      throw new BackendSetupError(
+        `nobody agreed that this chat goes to ${provider} itself, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session`,
+        `Nobody has agreed yet that ${provider} gets this chat as it is set up now. To agree, choose its model again`,
+        "model",
+      );
+    }
   }
 
   /** A model or effort was chosen: the queue that waits because it cannot run with the one that the session had goes on. */

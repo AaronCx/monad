@@ -19,8 +19,9 @@ run it without a daemon and without a human?
   session manager, the event log, the permission policy, attach and every client treat a native
   session as they treat a vendor one.
 - `createBackendFactory` (`packages/backends/src/factory.ts`) is the one place a session's backend
-  is chosen, by the id on its record. Nothing changes the kind, the provider or the base URL of that id after the record is
-  written. The model in it can change between two turns, to another of the same provider ("Another model", below).
+  is chosen, by the id on its record. Nothing changes the kind or the base URL of that id after the record is
+  written. The model in it can change between two turns ("Another model", below), and on monad's own loop the provider
+  too, once a person agreed (record 0017).
 - One model call per step, through the Vercel AI SDK (`ai` 7.1.5) `streamText` with tools that have
   no `execute`, so the SDK never runs a tool. monad runs it, after the session's permission policy
   has answered.
@@ -86,15 +87,20 @@ session that is there, and since `providers-v1` one of another provider, once a 
 the last model is whole again before it is made to fit this one. The session's background commands run on. A session whose
 id has a base URL keeps its model, because `providers.json` says nothing about the models at that address.
 
-**The file is read before every message,** the provider's address and key with it. Where the owner put another `baseURL` in
-`providers.json` since the last message, the new address gets the whole conversation with the next one, with the key that the
-file has for it. An entry that was taken out gets nothing more, and a key that was put right helps the chat that was refused
-for it. Until 2026-12-23 a session kept the old address and key until its model changed or monadd started again. While the file
-cannot be read nothing is sent, because nobody knows then what it still allows; a phone's message waits (record 0014). Nothing
-else refuses a new address and nothing warns: the file is the owner's word on where requests go, for the sessions that are
-there as for new ones, and a phone can name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the
-error of a model call that failed is kept free of them too, and that of a session that cannot run ("Errors", below). Who does not
-want an old conversation at a new server closes the session first.
+**The file is read before every message,** the provider's address and key with it, and once more as each request leaves
+that takes the message out: also after the pause that follows a 503, so no second try goes to an address or with a key
+that is no longer in the file. Where the owner put another `baseURL` in `providers.json` since the last message, the new
+address gets the whole conversation with the next one, with the key that the file has for it. An entry that was taken out
+gets no new message and no second try of the last one, and a key that was put right helps the chat that was refused for
+it. `anthropic`, `openai` and `openrouter` need no entry: with a key in the environment they lead to the company without
+one. That is no reason to stop a chat that is there, but one that was on a server of the owner's under such a name goes to
+the company only when a person agrees (record 0017, "The company itself"). Until 2026-12-23 a session kept the old address
+and key until its model changed or monadd started again. While the file cannot be read nothing is sent, because nobody
+knows then what it still allows; a phone's message waits (record 0014). Nothing else refuses a new address and nothing
+warns: the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
+name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the error of a model call that failed
+is kept free of them too, and that of a session that cannot run ("Errors", below). Who does not want an old conversation
+at a new server closes the session first.
 
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
 strict (`BackendIdSchema`); reading one back is lenient (`StoredBackendIdSchema`), so a row naming a
@@ -113,8 +119,8 @@ cannot read a store that holds a native row: its schema had the literal `claude-
   sends no key, and a compatible key with no configured base URL is never sent.
 - Never over plain http to a host that is not loopback: the backend does not start.
 - Never in the clear through a proxy. With `HTTP_PROXY` set and `NO_PROXY` not naming the host, a
-  session whose base URL is plain http on loopback does not start (Bun reads these variables once, and
-  a request cannot opt out), and a checks call fails the same way.
+  session whose base URL is plain http on this computer (loopback, `0.0.0.0` or `[::]`: what record 0017 calls `here`)
+  does not start (Bun reads these variables once, and a request cannot opt out), and a checks call fails the same way.
 - Never after a redirect: requests are sent with `redirect: "error"`.
 - Never on the record, in an event, in a tool's environment, in argv, on stdout or in the summary
   file. Both `apiKey` and `baseURL` are always passed to the SDK, so it reads neither from the
@@ -596,11 +602,15 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   recognized, and `a.b.c` is taken for a host. monadd's own log has every failure with the server's address, and with the
   words but for a 401.
 - A session that cannot run as its provider is set up now, or because `providers.json` cannot be read, has one of two
-  sentences in its log, which phones read: `monad cannot use <name> as it is set up now. On the computer run: monad harness` and
-  `monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness`. Where a phone's
-  message waits for it, what sends it follows: `The message waits: choose another model, and it is sent.`, or `The message was not
-  sent. It waits: send a message, and both are sent.` (record 0014). The reason can name the path of the file, or an address to
-  which no key goes in the clear. It is in monadd's own log, `monad harness` says it, and whoever asked at the computer gets it as the answer (`BackendSetupError`).
+  sentences in its log, which phones read: `monad cannot use <name> as it is set up now. On the computer run: monad
+  harness` and `monad cannot read its providers.json, so none of its own models can run. On the computer run: monad
+  harness`. Where a phone's message waits for it, what sends it follows: `The message waits: choose another model, and it
+  is sent.`, or `The message was not sent. It waits: send a message, and both are sent.` (record 0014). The second also
+  follows for a session whose id has an address of its own: it keeps its model, so no choice helps. A third sentence is
+  there for a chat that came to a company without an agreement (record 0017, "The company itself"): `Nobody has agreed yet
+  that <name> gets this chat as it is set up now. To agree, choose its model again`. The reason can name the path of the
+  file, or an address to which no key goes in the clear. It is in monadd's own log, `monad harness` says it, and whoever
+  asked at the computer gets it as the answer (`BackendSetupError`).
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
   7 of its characters can show when something interrupts it or the answer ends there. What was logged before a

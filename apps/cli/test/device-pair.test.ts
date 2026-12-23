@@ -20,6 +20,7 @@ import { type Answer as ControlAnswer, daemonPairingControl, type PairingControl
 import type { DaemonHandle } from "../src/daemon.ts";
 import { deviceTable, listDevices, matchDevices, revokeDevice } from "../src/device.ts";
 import { PAIR_CANCELLED, PAIR_FAILED, PAIRED, pairDevice } from "../src/pair.ts";
+import { localTime } from "../src/render.ts";
 import { type Answer, FakeTerminal, never } from "./fixtures/fake-terminal.ts";
 
 /**
@@ -173,10 +174,34 @@ describe("monad device pair against monadd", () => {
     expect(out).toContain("Those are not the digits your phone shows. 2 tries left.");
     expect(out).toContain(`Paired: "Pocket" can reach this computer now.`);
     expect(out).toContain(`monad device revoke ${p.deviceId}`);
+    expect(out).not.toContain("Another phone called");
     // It never shows the six digits; the person types them.
     expect(withoutLink(out)).not.toContain(p.digits());
     expect(terminal.typed).toContain(p.digits());
     expect((await p.machine()).status).toBe(200);
+  });
+
+  test("a phone paired anew: the older entry with its name is told, with the command that takes it off", async () => {
+    const before = await control.devices();
+    const [older] = before.filter((device) => device.name === "Pocket");
+    expect(older).toBeDefined();
+    const asked = Promise.withResolvers<TestPhone>();
+    const terminal = new FakeTerminal({ answers: [async () => (await asked.promise).digits()] });
+    const running = pairDevice({ control, terminal, pollMs: 25 });
+    await waitFor(() => terminal.output.includes("Waiting for the phone"), "the code");
+    const p = phone("pocket");
+    expect((await p.pair(printedLink(terminal.output))).status).toBe(200);
+    expect((await p.collect()).json).toEqual({ status: "waiting" });
+    asked.resolve(p);
+    await waitFor(() => terminal.output.includes("Confirmed."), "the confirmation");
+    expect((await p.collect()).json.status).toBe("paired");
+    expect(await running).toBe(PAIRED);
+    expect(terminal.output).toContain(
+      `Another phone called "Pocket" is on the list, paired ${localTime(older?.pairedAt)}. If it is this one from before, take it off: monad device revoke ${older?.id}`,
+    );
+    expect(terminal.output.split("Another phone called").length).toBe(2);
+    expect((await control.devices()).length).toBe(before.length + 1); // monadd takes nothing off by itself.
+    expect((await control.revoke(p.deviceId as string)).ok).toBe(true);
   });
 
   test("Ctrl-C while it waits for a phone cancels the pairing", async () => {
@@ -507,6 +532,7 @@ describe("monad device pair's endings", () => {
     expect(out).toContain("2 tries left.");
     expect(out).toContain("1 try left.");
     expect(out).toContain(`The digits were wrong three times: this code is used up. Run monad device pair for a new one. ${PHONE_NOTE}`);
+    expect(out).toContain("If you typed what the phone showed, the link was changed on its way there. Scan the next code from this screen.");
     expect(out).not.toContain("four digits");
   });
 

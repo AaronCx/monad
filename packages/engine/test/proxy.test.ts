@@ -15,6 +15,11 @@ describe("refuseProxy", () => {
     ["http://127.0.0.1:9", { HTTP_PROXY: proxy }, "127.0.0.1"], // As the CLI writes the address of monadd.
     ["http://localhost:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1" }, "localhost"],
     ["http://[::1]:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "::1" }, "[::1]"],
+    // Two more that lead to this machine. Measured: Bun gives them to the proxy unless NO_PROXY has them letter for letter.
+    ["http://0.0.0.0:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "127.0.0.1" }, "0.0.0.0"],
+    ["http://[::]:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "[::1],::" }, "[::]"],
+    ["http://0.0.0.0:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "0.0.0.0" }, undefined],
+    ["http://[::]:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "[::]" }, undefined],
     [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "example.com, 127.0.0.1" }, undefined],
     ["http://[::1]:9/v1", { HTTP_PROXY: proxy, NO_PROXY: "[::1]" }, undefined],
     [LOCAL, { HTTP_PROXY: proxy, NO_PROXY: "*" }, undefined],

@@ -41,7 +41,7 @@ const KEYS = { providers: { anthropic: { apiKey: "sk-ant-test-0123456789" }, ope
 /** The loop with the models that the ids name, in place of a scripted one. */
 const real = (more: Setup = {}): Setup => ({ config: KEYS, options: { model: undefined }, ...more });
 /** The next turn runs on this one. */
-const move = ({ store, id }: { store: SessionStore; id: string }, backend: string) => store.setOptions(id, { backend });
+const move = ({ store, id }: { store: SessionStore; id: string }, backend: string) => store.setOptions(id, store.get(id)?.backend ?? "", { backend });
 const readme = (run: { cwd: string }, text = "the readme\n") => writeFileSync(join(run.cwd, "README.md"), text);
 /** The messages of the person in the last request, as each server got them. */
 const heard = (server: StrictServer): string[] =>
