@@ -130,8 +130,9 @@ It can be taken back, and the phone does not send it a second time by itself. If
 field already, the phone asks the computer for it, with the limits below.
 
 The agent can miss a message for another reason too: the computer started again first, or somebody
-stopped the turn. The computer's log says so, and the phone then asks the queue. When the message waits
-there, it is **Queued** again, and sending a message lets the queue go on. When it does not, the message
+stopped the turn. The computer's log says so. From a computer with `details-v1` it also says what becomes
+of the message, and from an older one the phone asks the queue. When the message waits there, it is
+**Queued** again, and sending a message lets the queue go on. When nothing sends it any more, the message
 stays where it was in the conversation, and below it stands how its turn ended.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not

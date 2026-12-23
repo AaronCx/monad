@@ -114,6 +114,7 @@ public enum ModelWords {
 
     /// At its text, where that is not said to wait.
     public static let didNotArrive = "The agent did not get this."
+    static let tooLong = "The agent did not get this. The chat is too long for its model."
 
     /// For the conversation, where it stays. What it waits for now is said where one writes.
     static func refused(_ option: OptionRefused.Option) -> String { "The agent did not get a message: \(notAccepted(option))" }

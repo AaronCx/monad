@@ -56,7 +56,7 @@ import Testing
         ModelWords.chosen("claude-x", under: "Anthropic, paid by use"), agreed(by: "Duo", deviceId: "duo"),
         ModelWords.spoken(ModelItem(ModelChoice(id: "claude-x", name: "claude-x"), on: "native:anthropic/claude-x"), under: "Anthropic, paid by use", isMarked: true),
     ]
-    private static let all = changes + refusals + notices + captions + [ModelWords.didNotArrive] + atAStart + inASession + whereAProviderIsChosen
+    private static let all = changes + refusals + notices + captions + [ModelWords.didNotArrive, ModelWords.tooLong] + atAStart + inASession + whereAProviderIsChosen
         + [switched("native:pc/qwen", by: "Duo", deviceId: "duo")]
 
     /// On a computer that says who gets a chat.
