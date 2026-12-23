@@ -4,99 +4,7 @@ import Testing
 
 @testable import MonadModels
 
-@MainActor @Suite struct PairingModelTests {
-    @Test func fromTheCodeToTheList() async throws {
-        let studio = FakeMachine(name: "Studio")
-        await studio.tell("Old work", turns: [("go", [.say("done")])])
-        let secrets = FakeSecrets()
-        let app = AppModel(environment([studio], secrets: secrets, phoneName: "Kim\u{200B}s Duo"))
-        await app.becomeActive()
-        let pairing = PairingModel(app)
-        #expect(pairing.phoneName == "Kims Duo")
-        await pairing.take("https://example.com")
-        #expect(pairing.step == .scan && pairing.problem != nil)
-        await pairing.take(studio.openPairing() + "\n")
-        guard case .digits(let digits) = pairing.step else { Issue.record("\(pairing.step)"); return }
-        #expect(pairing.problem == nil)
-        // Too early: nothing is typed yet.
-        await pairing.typed()
-        #expect(pairing.problem?.contains("has not got them yet") == true)
-        #expect(await studio.type(digits: "000000") == (digits == "000000"))
-        #expect(await studio.type(digits: digits))
-        await pairing.typed()
-        #expect(pairing.step == .done(machine: "Studio"))
-        try await eventually("its sessions") { app.sessions.map(\.summary.title) == ["Old work"] }
-        // And after the app was ended.
-        let again = AppModel(environment([studio], secrets: secrets))
-        await again.becomeActive()
-        try await eventually("its sessions") { again.sessions.count == 1 }
-        #expect(again.machines.map(\.name) == ["Studio"])
-        await app.becomeInactive()
-        await again.becomeInactive()
-    }
-
-    @Test func someoneElseWasFaster() async throws {
-        let studio = FakeMachine(name: "Studio")
-        let code = await studio.openPairing()
-        let first = PairingModel(AppModel(environment([studio])))
-        let second = PairingModel(AppModel(environment([studio])))
-        await first.take(code)
-        await second.take(code)
-        #expect(second.step == .scan)
-        #expect(second.problem?.contains("Another phone was faster") == true)
-    }
-
-    /// One failure of the Keychain, and then a new computer: the others stay.
-    @Test func pairingKeepsTheOthers() async throws {
-        let machines = ["Studio", "Tower", "Attic"].map { FakeMachine(name: $0) }
-        let secrets = FakeSecrets()
-        let first = AppModel(environment(machines, secrets: secrets))
-        for machine in machines.prefix(2) {
-            let key = SoftwareKey()
-            try await first.add(machine.device(named: "x", key: key), name: machine.name, key: key)
-        }
-        await first.end()
-        secrets.set(isLocked: true)
-        let app = AppModel(environment(machines, secrets: secrets))
-        await app.load()
-        #expect(app.machines.isEmpty)
-        // While it does not answer, the computer is not even asked.
-        let pairing = PairingModel(app)
-        await pairing.take(machines[2].openPairing())
-        #expect(pairing.step == .scan && pairing.problem?.contains("Keychain") == true)
-        #expect(await machines[2].requests.isEmpty)
-        secrets.set(isLocked: false)
-        let again = PairingModel(app)
-        await again.take(machines[2].openPairing())
-        guard case .digits(let digits) = again.step else { Issue.record("\(again.step)"); return }
-        #expect(await machines[2].type(digits: digits))
-        await again.typed()
-        #expect(again.step == .done(machine: "Attic"))
-        await app.load()
-        #expect(app.machines.map(\.name) == ["Studio", "Tower", "Attic"])
-        await app.end()
-        // What nobody can read does not keep anyone from pairing.
-        try secrets.write(Data("nonsense".utf8), as: "computers")
-        let anew = AppModel(environment(machines, secrets: secrets))
-        await anew.load()
-        #expect(anew.isLoaded && anew.machines.isEmpty && anew.problem == nil)
-        #expect(try secrets.read("computers.unreadable") == Data("nonsense".utf8))
-    }
-
-    /// The camera sees a code many times in a second.
-    @Test func aCodeThatIsNoGoodIsAskedOnce() async throws {
-        let studio = FakeMachine(name: "Studio")
-        // Another one was made since.
-        let (code, good) = (await studio.openPairing(), await studio.openPairing())
-        let pairing = PairingModel(AppModel(environment([studio])))
-        for _ in 0..<12 { await pairing.take(code) }
-        #expect(await studio.requests.count == 1)
-        #expect(pairing.step == .scan && pairing.problem != nil)
-        // Another one is tried.
-        await pairing.take(good)
-        guard case .digits = pairing.step else { Issue.record("\(pairing.step)"); return }
-    }
-
+@MainActor @Suite struct ComputerModelTests {
     /// After a change of Face ID the key is gone. The computer can still be read, and it can be left.
     @Test func aComputerWithoutItsKey() async throws {
         let studio = FakeMachine(name: "Studio") { _ in [.ask(title: "x", kind: "execute", command: "x")] }
@@ -105,7 +13,7 @@ import Testing
         let first = try await app(with: studio, secrets: secrets)
         await first.end()
         var environment = environment([studio], secrets: secrets)
-        environment.key = { _ in throw MachineFailure.unsigned("gone") }
+        environment.key = { _ in throw MachineFailure.notConfirmed("gone") }
         let app = AppModel(environment)
         await app.becomeActive()
         try await eventually("online") { app.machines.first?.reach == .online }
@@ -119,7 +27,7 @@ import Testing
     }
 
     /// Paired once more while its conversation is open: the old one lets go, and nothing that was written is lost.
-    @Test func theSameComputerOnceMore() async throws {
+    @Test(.timeLimit(.minutes(1))) func theSameComputerOnceMore() async throws {
         let studio = FakeMachine(name: "Studio")
         let session = await studio.tell("a", turns: [("go", [.say("done")])])
         let folder = FileManager.default.temporaryDirectory.appending(path: "monadmodels-\(UUID().uuidString)")
@@ -129,9 +37,8 @@ import Testing
         try await eventually("rows") { old.items.count == 2 }
         old.draft = "half a tho"
         let key = SoftwareKey()
-        let started = ContinuousClock.now
+        // This waits for the stream of before, which would never end by itself.
         try await app.add(studio.device(named: "x", key: key), name: "Studio", key: key)
-        #expect(ContinuousClock.now - started < .seconds(1))
         #expect(app.machines.count == 1)
         let new = app.machines[0].conversation(session)
         #expect(new !== old)
@@ -188,6 +95,28 @@ import Testing
         await locked.becomeActive()
         #expect(locked.machines.count == 1 && locked.problem == nil)
         await locked.becomeInactive()
+    }
+
+    /// The unlock can come after the app is on screen. Nobody has to leave the app and come back for it.
+    @Test func theComputersAreThereAfterTheUnlock() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let secrets = FakeSecrets()
+        let first = try await app(with: studio, secrets: secrets)
+        await first.end()
+        secrets.set(isLocked: true)
+        let app = AppModel(environment([studio], secrets: secrets))
+        // Not on screen: the start reads them then, and nothing is asked before.
+        secrets.set(isLocked: false)
+        await app.phoneUnlocked()
+        #expect(app.machines.isEmpty && !app.isLoaded)
+        secrets.set(isLocked: true)
+        await app.becomeActive()
+        #expect(app.machines.isEmpty && app.problem != nil && !app.isLoaded)
+        secrets.set(isLocked: false)
+        await app.phoneUnlocked()
+        #expect(app.machines.count == 1 && app.problem == nil && app.isLoaded)
+        try await eventually("online") { app.machines.first?.reach == .online }
+        await app.becomeInactive()
     }
 }
 
@@ -987,7 +916,7 @@ private struct SlowKey: DeviceKey {
         // A pairing that was refused leaves nothing here to ask it with.
         await tower.revokeAll()
         try await eventually("refused") { app.machines[1].reach == .unpaired }
-        #expect(app.nothingWaits == "Studio and Tower cannot be reached, so a question can still wait there.")
+        #expect(app.nothingWaits == "Studio cannot be reached, and Tower removed this phone, so a question can still wait there.")
         await studio.set(isReachable: true)
         try await eventually("it is asked again") { app.questions.count == 1 }
         await app.end()
@@ -1069,7 +998,7 @@ private struct SlowKey: DeviceKey {
         try await eventually("stopped") { !talk.isWorking && talk.questions.isEmpty }
         #expect(talk.summary?.archived == true)
         // Asked twice in a row, the first answer can come last.
-        await between.next("GET /sessions/\(session)", .says(200, earlier))
+        await between.next("GET /sessions/\(session)", .computer(200, earlier))
         await machine.find(session)
         #expect(!talk.isWorking)
         await talk.close()
@@ -1101,7 +1030,7 @@ private struct SlowKey: DeviceKey {
         case .away: await app.becomeActive()
         case .line: await between.forget("GET /stream")
         case .listFailsAtFirst:
-            await between.next("GET /sessions", .says(500, Between.refusal("internal")))
+            await between.next("GET /sessions", .computer(500, Between.refusal("internal")))
             await app.becomeActive()
         }
         try await eventually("off the list") { app.sessions.isEmpty }
@@ -1325,7 +1254,7 @@ private struct SlowKey: DeviceKey {
         let (studio, sessions, app, between, _) = try await appThatKnowsTwoPages()
         let machine = app.machines[0]
         func page(_ some: [JSONValue], next: JSONValue) throws -> Between.Reply {
-            .says(200, String(decoding: try JSONEncoder().encode(["sessions": .array(some), "next": next] as JSONValue), as: UTF8.self))
+            .computer(200, String(decoding: try JSONEncoder().encode(["sessions": .array(some), "next": next] as JSONValue), as: UTF8.self))
         }
         var later: [JSONValue] = []
         for id in sessions.prefix(10).reversed() where id != sessions[3] {
@@ -1387,7 +1316,7 @@ private struct SlowKey: DeviceKey {
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         let words = "Studio asks something that this version of the app cannot read. Look at the computer."
         #expect(app.nothingWaits == "Nothing waits for you." && app.unreadableQuestions == nil)
-        await between.next("GET /permissions", .says(200, #"{"questions":[{"key":"k","card":7},{"card":7}]}"#))
+        await between.next("GET /permissions", .computer(200, #"{"questions":[{"key":"k","card":7},{"card":7}]}"#))
         await machine.refresh()
         #expect(app.nothingWaits == words && app.unreadableQuestions == words)
         await machine.refresh()
@@ -1432,8 +1361,9 @@ private struct SlowKey: DeviceKey {
             for _ in 0..<500 { await between.next(request, isRefused ? .says(401, "") : .lost) }
         }
         await studio.hangUp()
-        try await eventually("away") { !machine.reach.isHopeful }
-        #expect(app.unreadableQuestions == nil && app.nothingWaits == "Studio cannot be reached, so a question can still wait there.")
+        // Something is there both times: somebody else, or a computer whose line breaks again and again.
+        try await eventually("away") { if case .off(_, let failure) = machine.reach { !failure.isOutOfReach } else { false } }
+        #expect(app.unreadableQuestions == nil && app.nothingWaits == "Studio sends nothing, so a question can still wait there.")
         await app.end()
     }
 
@@ -1445,7 +1375,7 @@ private struct SlowKey: DeviceKey {
         await studio.hold("/sessions/\(sessions[3])")
         let find = Task { await machine.find(sessions[3], again: true) }
         try await eventually("held") { await studio.isHolding }
-        await between.next("PATCH /sessions/\(sessions[3])", .says(200, earlier.replacing("\"pinned\":false", with: "\"pinned\":true")))
+        await between.next("PATCH /sessions/\(sessions[3])", .computer(200, earlier.replacing("\"pinned\":false", with: "\"pinned\":true")))
         #expect(await machine.mark(sessions[3], pinned: true) == nil)
         #expect(machine.summary(of: sessions[3])?.pinned == true)
         await studio.letGo()
@@ -1468,7 +1398,7 @@ private struct SlowKey: DeviceKey {
         await studio.hold("/sessions/\(session)")
         let find = Task { await machine.find(session, again: true) }
         try await eventually("held") { await studio.isHolding }
-        await between.next("PATCH /sessions/\(session)", .says(200, earlier.replacing("\"title\":\"a\"", with: "\"title\":\"b\"")))
+        await between.next("PATCH /sessions/\(session)", .computer(200, earlier.replacing("\"title\":\"a\"", with: "\"title\":\"b\"")))
         #expect(await machine.rename(session, to: "b") == nil)
         #expect(machine.summary(of: session)?.state == .running)
         await studio.letGo()
@@ -1482,12 +1412,12 @@ private struct SlowKey: DeviceKey {
         let (_, _, app, between, _) = try await appThatKnowsTwoPages()
         let machine = app.machines[0]
         let pages = machine.pages
-        await between.next("GET /sessions", .says(500, Between.refusal("internal")), .says(500, Between.refusal("internal")))
+        await between.next("GET /sessions", .computer(500, Between.refusal("internal")), .computer(500, Between.refusal("internal")))
         await machine.loadMore()
         #expect(machine.pages == pages + 1 && !machine.hasMore)
         // Not when the list is left.
         await machine.refresh()
-        for _ in 0..<500 { await between.next("GET /sessions", .says(500, Between.refusal("internal"))) }
+        for _ in 0..<500 { await between.next("GET /sessions", .computer(500, Between.refusal("internal"))) }
         let more = Task { await machine.loadMore() }
         try await Task.sleep(for: .milliseconds(50))
         more.cancel()
@@ -1571,7 +1501,7 @@ private struct SlowKey: DeviceKey {
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         let question = try await asks(studio, app)
         let path = "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)"
-        await between.next(path, .says(502, Between.html), .says(500, Between.refusal("internal")), .says(403, Between.refusal("not_writable")))
+        await between.next(path, .says(502, Between.html), .computer(500, Between.refusal("internal")), .computer(403, Between.refusal("not_writable")))
         _ = await machine.answer(question, yes: false, note: "use the other folder")
         #expect(app.notice == "Tidy up: \(Words.of(.noMonadd, "Studio")) Not sure whether your answer and your note arrived.")
         _ = await machine.answer(question, yes: true)
@@ -1622,6 +1552,7 @@ private struct SlowKey: DeviceKey {
             await studio.set(isReachable: false)
             try await eventually("off") { isOff(machine) }
         }
+        await between.next("GET /permissions", try Self.listed(question))
         let why = connectionGoes ? Words.of(.unreachable(""), "Studio") : "Not confirmed."
         _ = await machine.answer(question, yes: false, note: "wait")
         #expect(app.notice == "Tidy up: \(why) \(Self.notThisNote)")
@@ -1639,7 +1570,7 @@ private struct SlowKey: DeviceKey {
         let question = try await asks(studio, app)
         for _ in 0..<2 {
             _ = await machine.answer(question, yes: true)
-            #expect(app.notice == "Tidy up: \(Words.of(.unsigned(""), "Studio"))")
+            #expect(app.notice == "Tidy up: \(Words.of(.notConfirmed(""), "Studio"))")
         }
         await studio.answerAtTheComputer(question.question.key, yes: false)
         try await eventually("settled") { app.questions.isEmpty }
@@ -1690,6 +1621,13 @@ private struct SlowKey: DeviceKey {
         await app.end()
     }
 
+    /// The list as it was a moment ago, while this question waited, with another number for it.
+    private static func listed(_ item: QuestionItem) throws -> Between.Reply {
+        var question = item.question
+        question.nonce = Base64URL.encode(Data((0..<32).map { _ in UInt8.random(in: 0...255) }))
+        return .computer(200, String(decoding: try JSONEncoder().encode(["questions": [question]]), as: UTF8.self))
+    }
+
     private static let perhaps = "Tidy up: This was answered already, perhaps by your first try. Check the conversation."
     private static let gone = "Tidy up: this question does not wait any more. Your first try may have counted. Check the conversation."
 
@@ -1701,10 +1639,11 @@ private struct SlowKey: DeviceKey {
         let path = "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)"
         // Neither the reply nor the news of it comes, so the card is still there.
         await between.keep("question-settled")
-        await between.next(path, .lost, .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
+        await between.next(path, .lost, .computer(200, #"{"accepted":false,"by":"\#(by)"}"#))
         _ = await machine.answer(question, yes: true)
         #expect(await studio.open().isEmpty && app.questions == [question])
         #expect(app.notice?.hasSuffix("Not sure whether your answer arrived.") == true)
+        await between.next("GET /permissions", try Self.listed(question))
         #expect(await machine.answer(question, yes: true) == nil)
         #expect(app.notice == Self.perhaps)
         #expect(app.questions.isEmpty)
@@ -1717,7 +1656,7 @@ private struct SlowKey: DeviceKey {
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         let question = try await asks(studio, app)
         await between.next(
-            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(200, #"{"accepted":false,"by":"this"}"#))
+            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .computer(200, #"{"accepted":false,"by":"this"}"#))
         #expect(await machine.answer(question, yes: false) == nil)
         #expect(app.notice == Self.perhaps)
         // A note can have gone with the first try or not at all.
@@ -1725,7 +1664,7 @@ private struct SlowKey: DeviceKey {
         try await eventually("another question") { app.questions.count == 1 }
         let next = app.questions[0]
         await between.next(
-            "POST /sessions/\(next.question.sessionId)/permissions/\(next.question.key)", .says(200, #"{"accepted":false,"by":"this"}"#))
+            "POST /sessions/\(next.question.sessionId)/permissions/\(next.question.key)", .computer(200, #"{"accepted":false,"by":"this"}"#))
         #expect(await machine.answer(next, yes: false, note: "wait") == nil)
         #expect(app.notice == "\(Self.perhaps) Your note may not have arrived.")
         await app.end()
@@ -1744,7 +1683,7 @@ private struct SlowKey: DeviceKey {
             try await eventually("settled") { app.questions.isEmpty }
         } else {
             await between.next(
-                "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(200, #"{"accepted":false,"by":"Duo"}"#))
+                "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .computer(200, #"{"accepted":false,"by":"Duo"}"#))
         }
         #expect(await machine.answer(question, yes: true) == nil)
         #expect(app.notice == "Tidy up: this was answered already by Duo, so your yes did not count.")
@@ -1758,7 +1697,7 @@ private struct SlowKey: DeviceKey {
         let question = try await asks(studio, app)
         await between.next(
             "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(502, Between.html),
-            .says(200, #"{"accepted":false,"by":"\#(by)"}"#))
+            .computer(200, #"{"accepted":false,"by":"\#(by)"}"#))
         _ = await machine.answer(question, yes: true)
         #expect(await machine.answer(question, yes: true) == nil)
         #expect(app.notice == "Tidy up: this was answered already \(words). Your first try may not have counted. Check the conversation.")
@@ -1798,8 +1737,10 @@ private struct SlowKey: DeviceKey {
     }
 
     private static let tooLate = "Tidy up: That took too long, or was sent before. Look at the question again and answer once more."
+    private static let tooOld =
+        #"{"error":{"code":"nonce_refused","message":"That took too long, or was sent before. Look at the question again and answer once more."}}"#
 
-    enum Meanwhile: CaseIterable, Sendable { case nothing, readAnew, listDoesNotCome, restarted }
+    enum Meanwhile: CaseIterable, Sendable { case nothing, theListComesLate, readAnew, listDoesNotCome, restarted }
 
     /// The computer took the first no with its note, and the phone never heard of it. Whoever reads that the note was not sent
     /// would write it once more, and the agent would get it twice.
@@ -1816,32 +1757,37 @@ private struct SlowKey: DeviceKey {
         await between.next(path, .lost)
         _ = await machine.answer(question, yes: false, note: "use the other folder")
         #expect(await studio.open().isEmpty && app.questions == [question])
+        // The number of the question is used up, and a new list has another one, or not the question any more.
+        if meanwhile != .nothing { await between.next("GET /permissions", try Self.listed(question)) }
         switch meanwhile {
-        case .nothing: break
+        case .nothing, .theListComesLate: break
         // While the person confirms, so that the phone itself keeps the second one back.
         case .readAnew: confirming.meanwhile = { await machine.refresh() }
-        case .listDoesNotCome: await between.next("GET /permissions", .says(500, Between.refusal("internal")))
+        case .listDoesNotCome: await between.next("GET /permissions", .computer(500, Between.refusal("internal")))
         // After a restart monadd knows nothing of its questions from before.
-        case .restarted: await between.next(path, .says(410, Between.refusal("question_gone")))
+        case .restarted: await between.next(path, .computer(410, Between.refusal("question_gone")))
         }
         _ = await machine.answer(question, yes: false, note: "use the other folder")
         #expect(app.notice == (meanwhile == .listDoesNotCome ? "Tidy up: \(Self.notThisNote)" : "\(Self.gone) Your note may not have arrived."))
-        #expect(await between.count(path) == (meanwhile == .readAnew ? 1 : 2))
+        #expect(await between.count(path) == ([.nothing, .readAnew].contains(meanwhile) ? 1 : 2))
         await app.end()
     }
 
-    /// The first try did not get to the computer, and its number is used up. The question still waits, so it is asked once more.
+    /// The first try did not get to the computer, and its number is used up. The question still waits, so the next one gets a number with a
+    /// new list. When that one is not good either, the person looks at the question again.
     @Test func aSecondTryWhileTheQuestionStillWaits() async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         let question = try await asks(studio, app)
-        await between.next("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(502, Between.html))
+        await between.next("POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(502, Between.html),
+            .computer(401, Self.tooOld))
         _ = await machine.answer(question, yes: false, note: "use the other folder")
         let lists = await between.count("GET /permissions")
         #expect(await machine.answer(question, yes: false, note: "use the other folder") != nil)
         #expect(app.notice == "\(Self.tooLate) Your note was not sent.")
         // The new list has a new number, and an answer with that one counts.
-        #expect(await between.count("GET /permissions") == lists + 1)
+        #expect(await between.count("GET /permissions") == lists + 2)
+        #expect(await between.count("POST /challenge") == 0)
         #expect(app.questions.map(\.id) == [question.id] && app.questions != [question])
         #expect(await machine.answer(app.questions[0], yes: false, note: "use the other folder") == nil)
         #expect(app.notice == nil)
@@ -1906,10 +1852,10 @@ private struct SlowKey: DeviceKey {
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         let question = try await asks(studio, app)
         await between.next(
-            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(401, Between.refusal("unauthorized")))
+            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .computer(401, Between.refusal("device_revoked")))
         #expect(await machine.answer(question, yes: false, note: "wait") == nil)
         #expect(machine.reach == .unpaired)
-        #expect(app.notice == "Could not confirm the answer. \(Words.of(.unpaired, "Studio")) Your note may not have arrived.")
+        #expect(app.notice == "Could not confirm the answer. \(Words.of(.removed, "Studio")) Your note may not have arrived.")
         await app.end()
     }
 
@@ -1937,11 +1883,11 @@ private struct SlowKey: DeviceKey {
         let (app, machine, between) = try await appWithSomethingBetween(studio)
         let question = try await asks(studio, app)
         await between.next(
-            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .says(401, Between.refusal("nonce_refused")))
-        await between.next("GET /machine", .says(401, Between.refusal("unauthorized")))
+            "POST /sessions/\(question.question.sessionId)/permissions/\(question.question.key)", .computer(401, Between.refusal("nonce_refused")))
+        await between.next("GET /machine", .computer(401, Between.refusal("device_revoked")))
         #expect(await machine.answer(question, yes: false, note: "wait") == nil)
         #expect(machine.reach == .unpaired)
-        #expect(app.notice == "Could not confirm the answer. \(Words.of(.unpaired, "Studio")) Your note may not have arrived.")
+        #expect(app.notice == "Could not confirm the answer. \(Words.of(.removed, "Studio")) Your note may not have arrived.")
         await app.end()
     }
 

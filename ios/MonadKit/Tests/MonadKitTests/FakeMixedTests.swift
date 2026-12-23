@@ -36,7 +36,7 @@ import Testing
         let draft = try await client.previewMixedTurn(Self.draft, in: id)
         #expect(draft.matches(destination: destinations[0], selectedAnswer: nil))
         #expect(draft.outgoing.selectedContext == nil)
-        await #expect(throws: MachineFailure.unsigned("The mixed preview belongs to another pairing.")) { try await ordinary.client.confirmMixedTurn(draft) }
+        await #expect(throws: MachineFailure.notConfirmed("The mixed preview belongs to another pairing.")) { try await ordinary.client.confirmMixedTurn(draft) }
         #expect(try await client.mixedEvents(in: id).events.map(\.kind) == [.sessionCreated])
         let draftReceipt = try await client.confirmMixedTurn(draft)
         let draftPage = try await client.mixedEvents(in: id, after: draftReceipt.promptSeq)
@@ -51,7 +51,7 @@ import Testing
         #expect(review.outgoing.selectedContext == text)
         #expect(review.matches(destination: destinations[1], selectedAnswer: text))
         let reviewReceipt = try await client.confirmMixedTurn(review)
-        await #expect(throws: MachineFailure.unsigned("This mixed preview has already been used.")) { try await client.confirmMixedTurn(review) }
+        await #expect(throws: MachineFailure.notConfirmed("This mixed preview has already been used.")) { try await client.confirmMixedTurn(review) }
         let reviewPage = try await client.mixedEvents(in: id, before: reviewReceipt.promptSeq + 2)
         let prompt = try #require(reviewPage.events.first { $0.seq == reviewReceipt.promptSeq })
         #expect(prompt.payload["prompt"]?.array?.map { $0["text"]?.string } == ["Review the migration plan."])
@@ -79,7 +79,7 @@ import Testing
         await #expect(throws: Self.missing) { try await other.mixedEvents(in: id) }
         let waiting = try await client.previewMixedTurn(
             MixedTurn(destination: "synthetic-local", role: "drafter", text: "Wait for synthetic cancellation."), in: id)
-        await #expect(throws: MachineFailure.unsigned("The mixed preview belongs to another pairing.")) { try await other.confirmMixedTurn(waiting) }
+        await #expect(throws: MachineFailure.notConfirmed("The mixed preview belongs to another pairing.")) { try await other.confirmMixedTurn(waiting) }
         let running = try await client.confirmMixedTurn(waiting)
         #expect(try await client.mixedEvents(in: id).session.activePrompt == running.promptSeq)
         await #expect(throws: Self.busy) { try await client.previewMixedTurn(Self.draft, in: id) }
@@ -122,40 +122,34 @@ import Testing
         let id = try await client.startMixedSession()
         let otherID = try await client.startMixedSession()
 
-        func request(_ path: String, body: Data? = nil) throws -> URLRequest {
-            let url = try #require(URL(string: "\(credentials.address)/app/v1/\(path)"))
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.httpBody = body
-            request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
-            return request
+        // By hand, because the client never asks for the wrong thing.
+        let proof = credentials.proof
+        let identity = ProofIdentity(await machine.door.known, .device(credentials.deviceId), requestKey: try SoftwareRequestKey(handle: proof.requestKey))
+        let line = ProvenLine(identity: identity, transport: machine)
+        func ask(_ path: String, body: Data? = nil, approval: Approval? = nil) async throws -> ProvenLine.Proven {
+            try await line.attempt("POST", "/app/v1/\(path)", body: body, approval: approval, door: proof.door)
         }
 
-        func signed(_ path: String, body: Data) async throws -> (Data, HTTPURLResponse) {
-            let (challenge, _) = try await machine.send(request("challenge"))
-            let nonce = try #require(try JSONDecoder().decode(JSONValue.self, from: challenge)["nonce"]?.string)
+        func signed(_ path: String, body: Data) async throws -> ProvenLine.Proven {
+            let nonce = try #require(try JSONDecoder().decode(JSONValue.self, from: try await ask("challenge").body)["nonce"]?.string)
             let fields = SignedRequestFields(method: "POST", target: "/app/v1/\(path)", machineId: machine.id,
                                              subjectId: credentials.deviceId, nonce: nonce, body: body)
-            var request = try request(path, body: body)
-            request.setValue(nonce, forHTTPHeaderField: "Monad-Nonce")
-            request.setValue(try await key.sign(fields, reason: "Test mixed request"), forHTTPHeaderField: "Monad-Signature")
-            return try await machine.send(request)
+            return try await ask(path, body: body, approval: Approval(nonce: nonce, signature: try await key.sign(fields, reason: "Test mixed request")))
         }
 
         let body = try JSONEncoder().encode(Self.draft)
-        let (_, unsigned) = try await machine.send(request("mixed/\(id)/preview", body: body))
-        #expect(unsigned.statusCode == 401)
-        let (preview, head) = try await signed("mixed/\(id)/preview", body: body)
-        #expect(head.statusCode == 200)
-        let confirmation = try #require(try JSONDecoder().decode(JSONValue.self, from: preview)["confirmation"]?.string)
+        #expect(try await ask("mixed/\(id)/preview", body: body).status == 401)
+        let preview = try await signed("mixed/\(id)/preview", body: body)
+        #expect(preview.status == 200)
+        let confirmation = try #require(try JSONDecoder().decode(JSONValue.self, from: preview.body)["confirmation"]?.string)
         await machine.set(projects: [], limits: ["windows": [], "confirmation": .string(confirmation)])
         #expect(try await client.limits().windows.isEmpty)
-        let proof = try JSONEncoder().encode(["confirmation": confirmation, "previewSha256": SHA256.hex(preview)])
+        let right = try JSONEncoder().encode(["confirmation": confirmation, "previewSha256": SHA256.hex(preview.body)])
         let changed = try JSONEncoder().encode(["confirmation": confirmation, "previewSha256": String(repeating: "0", count: 64)])
-        #expect(try await signed("mixed/\(id)/confirm", body: changed).1.statusCode == 400)
-        #expect(try await signed("mixed/\(otherID)/confirm", body: proof).1.statusCode == 400)
-        #expect(try await signed("mixed/\(id)/confirm", body: proof).1.statusCode == 202)
-        #expect(try await signed("mixed/\(id)/confirm", body: proof).1.statusCode == 400)
+        #expect(try await signed("mixed/\(id)/confirm", body: changed).status == 400)
+        #expect(try await signed("mixed/\(otherID)/confirm", body: right).status == 400)
+        #expect(try await signed("mixed/\(id)/confirm", body: right).status == 202)
+        #expect(try await signed("mixed/\(id)/confirm", body: right).status == 400)
         #expect(try await client.mixedEvents(in: id).events.filter { $0.kind == .prompt }.count == 1)
         #expect(try await client.mixedEvents(in: otherID).events.map(\.kind) == [.sessionCreated])
     }
