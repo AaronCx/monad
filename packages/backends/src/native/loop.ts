@@ -173,7 +173,8 @@ export class Turn {
     // Once this backend has its own count it keeps that: the log does not say what was cut from the messages, nor how
     // much of its count was thinking.
     if (measured !== undefined && tokensPerChar === undefined) {
-      this.learn(measured.tokens / this.charsIn(messages.slice(0, measured.messages)), false);
+      // For the thinking in it, it is taken for a token a character at the most: text has hardly more.
+      this.learn(Math.min(1, measured.tokens / this.charsIn(messages.slice(0, measured.messages))), false);
       agent.isGuessed = true;
     }
     if (unreadable > 0) {
@@ -181,10 +182,8 @@ export class Turn {
     }
   }
 
-  /** What is no count of this model's is taken for a token a character at the most: text has hardly more. */
   private learn(tokensPerChar: number, isCounted: boolean): void {
-    const most = isCounted ? tokensPerChar : Math.min(1, tokensPerChar);
-    Object.assign(this.agent, { tokensPerChar: Math.max(TOKENS_PER_CHAR, most), isCounted });
+    Object.assign(this.agent, { tokensPerChar: Math.max(TOKENS_PER_CHAR, tokensPerChar), isCounted });
   }
 
   /** The most tokens of a request. */
@@ -251,7 +250,7 @@ export class Turn {
     if (size() > budget) {
       shorten(toolMessages(this.messages.slice(0, this.messages.findLastIndex(({ role }) => role === "user"))));
     }
-    if (this.stats.steps === 0 && size() > budget) {
+    if (agent.isCounted && this.stats.steps === 0 && size() > budget) {
       Object.assign(agent, { isCounted: false, isGuessed: true });
     }
     return size(agent.isCounted ? tokensPerChar : TOKENS_PER_CHAR);

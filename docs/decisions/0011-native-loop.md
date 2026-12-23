@@ -550,8 +550,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   the first request after a restart or on another model, can have thinking in it, and is taken for one token a character
   at the most. This model's own count of an earlier turn can be too high too, where the person has sent another kind of
   text since: after 16,000 Chinese characters a log in English looked nearly twice as long as it was. Both shorten and
-  end nothing, and what they shortened is whole again at the next message once the model has counted, which costs the
-  server one prompt-cache miss.
+  end nothing. What the log's count shortened is whole again at the next message, once the model has counted, and so is
+  what its own count shortened where the turn would have ended for it. That costs the server one prompt-cache miss.
+  Anything else that its own count shortened stays so.
 - So a chat that really is too long is sent at every message, and the server's refusal says so. Ollama does not refuse it
   but leaves out the oldest messages until the rest fits (`chatPrompt` in
   [its source](https://github.com/ollama/ollama/blob/main/server/prompt.go)), and the model answers without them. monad
@@ -559,7 +560,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
 - When a server refuses a request as too long and the turn fails with that, nobody knows how far it was over. A character
   is then taken for at least two budgets divided by the characters of that request: the next message finds half of the
   chat at the most, if that much can go, and it stays so. With one budget a chat in dense text was refused up to five
-  times, once for each halving. A text far denser than 0.25 can still take a second turn. After a whole call the turn
+  times, once for each halving. That can be more than one token a character, since the server's window can be smaller than
+  `contextWindow` says: the chat then goes on after one refusal each time that it is full. A text far denser than 0.25
+  can still take a second turn. After a whole call the turn
   goes on as it always did and nothing is learned, so that a one-shot run sends the same bytes.
 - Errors: a provider's message is scrubbed and cut to 500 characters. Five failures have a sentence of monad's
   instead (`providerErrorText`): no answer, no money or a spending limit (402, and the codes and words that the

@@ -314,14 +314,30 @@ test("a refusal takes half of the chat, where that much can go, so the next one 
   expect(endings).toEqual([TOO_LONG, ...Array(4).fill("end_turn")]);
 });
 
-test("what a refusal had shortened stays so, or the whole chat would be refused at every second message", async () => {
+test("so is a chat whose server has a much smaller window than the settings say", async () => {
+  const local = counting({ window: 4096, perChar: 0.3 });
+  const run = await session([], { config: models(32_768, 8192), options: { model: local.model } });
+  readme(run, 3000);
+  const endings = [];
+  for (let turn = 1; turn <= 12; turn += 1) {
+    endings.push(await run.prompt("read 1").then(({ stopReason }) => stopReason, String));
+  }
+  const refused = endings.map((ending) => ending === TOO_LONG);
+  expect(refused).toContain(true);
+  expect(refused.some((isRefused, turn) => isRefused && refused[turn + 1])).toBe(false);
+});
+
+test.each([
+  ["", 15_000, "read 2"],
+  [", also where most of it cannot be cut", 9000, "a".repeat(40_000)],
+])("what a refusal had shortened stays so, or the whole chat would be refused at every second message%s", async (_name, dense, light) => {
   const settings = models(32_768, 8192);
   // The other model counts a Chinese character like any other, so its count says nothing about this one's.
   const run = await session([], { config: settings, options: { model: counting({ window: 200_000, perChinese: 0.25 }).model } });
-  readme(run, 15_000, CHINESE);
+  readme(run, dense, CHINESE);
   await run.prompt("read 3");
   readme(run, 15_000);
-  await run.prompt("read 2");
+  await run.prompt(light);
   const local = counting({ window: 32_768 });
   const prompt = await goOn(run, local.model, settings);
   const endings = [];
