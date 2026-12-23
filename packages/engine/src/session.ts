@@ -560,8 +560,8 @@ interface LiveSession {
   wordsWithDenials?: string[];
   /**
    * What lets the held queue go on besides a person's message: another choice, after the vendor refused the session's model
-   * or effort, the end of a switch to fix mode that fails, or that a person is asked again, where nothing asks and the
-   * first message was not signed for that.
+   * or effort, the end of a switch to fix mode or to a review that fails, or that a person is asked again, where nothing
+   * asks and the first message was not signed for that.
    */
   heldFor?: "option" | "switch" | "asking";
   /** The message of which the log said last that it waits until the session asks again. */

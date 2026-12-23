@@ -851,13 +851,28 @@ describe("a message in a session in which nothing asks", () => {
     }
   });
 
-  test("a switch to fix mode or to a review sends nothing that waited", async () => {
-    for (const mode of ["fix", "review"] as const) {
+  test.each(["fix", "review"] as const)("a switch to %s sends nothing that waited, which waits for its end meanwhile, and one that fails sends it", async (mode) => {
+    for (const fails of [false, true]) {
       const s = await setup();
       s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true }));
-      await s.manager.setMode(s.id, mode);
-      await Bun.sleep(10);
-      expect([mode, s.manager.queue(s.id).held, s.backend.turns.length]).toEqual([mode, true, 0]);
+      let meanwhile: unknown;
+      s.backend.setSessionMode = async () => {
+        meanwhile = s.manager.queue(s.id);
+        if (fails) {
+          throw new Error("the vendor refuses");
+        }
+      };
+      await s.manager.setMode(s.id, mode).catch(() => {});
+      expect(meanwhile).toMatchObject({ held: true, heldFor: "switch", prompts: [{ promptId: "note" }] });
+      if (fails) {
+        const next = () => s.backends.get(s.id)?.turns[0]; // The switch stopped the vendor that did not take the mode.
+        await until(() => next() !== undefined, "the words");
+        next()?.end();
+      } else {
+        await Bun.sleep(10);
+        expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message", prompts: [{ promptId: "note" }] });
+      }
+      expect(s.backend.turns).toEqual([]);
     }
   });
 

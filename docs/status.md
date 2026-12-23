@@ -51,7 +51,7 @@ found is fixed or stands in that record.
 
 A second list came from the app's design of sessions in which nothing asks. Its first point was closed on `app/modes`
 already (taking a message back starts nothing there), two stay as they are, and the other five are done here behind the same
-capability, which no app has seen yet.
+capability, which no app has seen yet. A reader went over that list too, and what was found is fixed.
 
 ### Gates
 
@@ -98,7 +98,8 @@ capability, which no app has seen yet.
 ### Limits that remain
 
 - What a held queue waits for is known only to the monadd that kept the message back. After a restart, and at a second monadd on
-  the same database, every held queue says `message`, and there nothing else sends it.
+  the same database, every held queue says `message`, and there nothing else sends it. What that second one changes, the mode
+  or who says yes, can change the word at the first one, with no news of it.
 - The words of a denial that waited since before this version look like any other message.
 - `/ask-again` voids the open numbers of every phone also where the session asks already, and `permissionsUntil` is absent both
   while an answer runs and where another monadd serves the session. Both are as they were.

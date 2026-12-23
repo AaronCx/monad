@@ -229,8 +229,9 @@ sessions, and commands that it has started can go on after it asks again.`
 - **Archiving ends it too.** No phone hears what an archived session does, so one in which nothing asks would go on out of sight. So
   `PATCH /app/v1/sessions/:id` with `"archived": true` has such a session ask again first, exactly as the request above does: the
   open numbers are void, the event is there with `person` and that phone, and what waited for that goes out, and a person is asked.
-  Where that fails nothing is archived. A session that asks already is only archived, and no number of anybody's is touched. An
-  app needs to know nothing of it. Bringing a session back changes nothing of who says yes. The computer has no way to archive one.
+  Where that fails nothing is archived, but a session that this monadd serves asks all the same (the next point). A session that
+  asks already is only archived, and no number of anybody's is touched. An app needs to know nothing of it. Bringing a session
+  back changes nothing of who says yes. The computer has no way to archive one.
 - **It holds before it is written down.** monadd notes the wish in memory first, and from then on says yes to nothing in that session.
   Where the database is locked by another process, monadd waits for it, for up to 5 seconds a try, and answers nothing
   meanwhile. Then the request fails with 500 `internal`, the row still has the old word, and the next look at the session writes it.
