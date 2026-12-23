@@ -40,14 +40,17 @@ public final class NewSessionModel {
     public var model: ModelItem? {
         didSet {
             guard model?.id != oldValue?.id else { return }
-            let before = harness
-            harness = model.flatMap { shown.harness(of: $0.backend)?.id }
+            let before = harness(of: oldValue)
+            lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
-            if harness != before || !efforts.contains(effort ?? "") { effort = nil }
+            if lastHarness != before || !efforts.contains(effort ?? "") { effort = nil }
         }
     }
-    /// That of the model, by its id. It stays too when the computer does not name it any more.
-    public private(set) var harness: String?
+    /// That of the model, by its id. A computer that was updated can name another one by now.
+    public var harness: String? { harness(of: model) }
+    private func harness(of model: ModelItem?) -> String? { model.flatMap { shown.harness(of: $0.backend)?.id ?? lastHarness } }
+    /// The one that it was chosen from, for where the computer does not name its backend any more.
+    private var lastHarness: String?
     /// Nil is the vendor's own, and then none is sent. A higher one costs more, so only the person takes it.
     public var effort: String? {
         didSet { if effort == ModelItem.vendorsOwn { effort = nil } }

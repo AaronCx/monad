@@ -423,6 +423,29 @@ extension FakeMachine {
 
     // MARK: What becomes of the choice
 
+    /// monadd was updated while the sheet is open, and names its harnesses now. What was chosen stays, and is marked where it stands by then.
+    @Test func aComputerThatNamesItsHarnessesFromNowOn() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(harnessCapabilities: [])
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        new.model = new.models[1]
+        new.effort = "low"
+        await studio.set(harnessCapabilities: ["harness-v1", "options-v1"])
+        await sheet.app.machines[0].refresh()
+        #expect(new.shown.showsHarnesses && new.harness == "claude-code" && new.model?.name == "Sonnet" && new.effort == "low")
+        #expect(new.modelGroups.flatMap(\.items).map(\.name) == ["Opus", "Sonnet"] && new.canStart)
+        // Another model of the same harness is no other harness.
+        new.model = new.modelGroups[0].items[0]
+        #expect(new.effort == "low" && new.harness == "claude-code")
+        // It is still said where it was chosen from when the computer does not name it any more.
+        await studio.set(backends: [Entry.loop("qwen")])
+        await sheet.app.machines[0].refresh()
+        #expect(new.harness == "claude-code" && !new.canStart && new.modelNotice != nil)
+        await sheet.close()
+    }
+
     /// It stays chosen, whatever the computer says, and no other one is taken in its place.
     @Test func aModelThatIsGoneOrOffAndBack() async throws {
         let studio = FakeMachine(name: "Studio")
