@@ -664,6 +664,30 @@ describe("servers that are asked for their models", () => {
     expect(performance.now() - start).toBeLessThan(3000);
   });
 
+  test("a look that began before somebody named the model is not enough: another one follows, within the two seconds", async () => {
+    await harnesses.close();
+    const ends: ((look: ServerLook) => void)[] = [];
+    harnesses = new Harnesses({
+      lookAtClaude: async () => ({ state: "ready" }),
+      native: (found) => nativeSetup({ MONAD_HOME: home }, [], found),
+      isListening: async () => true,
+      lookAtServer: () => () => new Promise((resolve) => ends.push(resolve)),
+      used: () => used,
+    });
+    harnesses.list(BOX);
+    const looking = harnesses.lookFor("native:ollama/qwen3:8b");
+    ends[0]?.({ is: "off" });
+    await Bun.sleep(0);
+    expect(ends).toHaveLength(2);
+    ends[1]?.({ is: "ollama", models: [{ name: "qwen3:8b", fits: "yes" }] });
+    await looking;
+    expect(said(harnesses.list(BOX))).toEqual(["ollama/qwen3:8b ready"]);
+    const start = performance.now();
+    await harnesses.lookFor("native:ollama/other");
+    const took = performance.now() - start;
+    expect([took > 1800, took < 3000]).toEqual([true, true]);
+  });
+
   test("the person at the computer waits for a new look, and a slow server is no reason for an error", async () => {
     expect(said(await harnesses.look(BOX))).toEqual(["ollama/qwen3:8b ready"]);
     ollama.state.models = { new: { context: 40_960 } };

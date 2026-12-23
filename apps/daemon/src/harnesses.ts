@@ -230,17 +230,18 @@ export class Harnesses {
 
   /**
    * Waits for a look at the server of a model that somebody names and that the list does not have: it can be there since a
-   * moment ago, or monadd has just started. A look ends within 2 s. Whoever calls judges everything after that.
+   * moment ago, or monadd has just started. One that is under way may have asked too early. Whoever calls judges everything
+   * after that.
    */
   async lookFor(backend: string): Promise<void> {
-    let looking: Promise<unknown> | undefined;
+    let looking: Promise<unknown> = Promise.resolve();
     this.native((server, { id }) => {
       if (id === providerName(backend)) {
-        looking = server.fresh();
+        looking = server.idle().then(() => server.fresh());
       }
       return server.seen;
     });
-    await looking;
+    await atMost(LOOK_FOR_MS, looking);
   }
 
   /** monadd stops: the vendor's program that is being asked ends first. A question to a server is let go. */
@@ -300,8 +301,9 @@ export class Harnesses {
   }
 }
 
-/** How long the list may keep a phone waiting. */
+/** How long the list may keep a phone waiting, and a request that names a model. */
 const CATCH_UP_MS = 500;
+const LOOK_FOR_MS = 2000;
 async function atMost(ms: number, done: Promise<unknown>): Promise<void> {
   const { promise: late, resolve } = Promise.withResolvers<void>();
   const timer = setTimeout(resolve, ms);
