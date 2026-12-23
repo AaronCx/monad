@@ -22,15 +22,16 @@ public struct FolderRow: Identifiable, Equatable, Sendable {
 
 /// Where the session starts.
 extension NewSessionModel {
-    /// What else than the lists speaks against the chosen place. It goes with the next choice.
-    enum Doubt { case looking, silent, unusable }
+    /// What else than the lists speaks against the chosen place. It goes with the next choice. `looking` waits for the folder above it, and
+    /// `asking` for new lists.
+    enum Doubt { case looking, asking, silent, unusable }
 
     private enum Standing { case good, looking, silent, unusable, registered }
 
     private func standing(of place: Place) -> Standing {
         if place.id == self.place?.id, let doubt {
             return switch doubt {
-            case .looking: .looking
+            case .looking, .asking: .looking
             case .silent: .silent
             case .unusable: .unusable
             }
@@ -248,7 +249,7 @@ extension NewSessionModel {
         case .good: findIfUnknown()
         // It was chosen by something newer than the lists, or once more. Only a newer list can say more of it.
         case .gone, .registered:
-            doubt = .looking
+            doubt = .asking
             listOrder.drop()
             lookup = Task { await readFolders() }
         }
@@ -273,7 +274,7 @@ extension NewSessionModel {
                 doubt = nil
                 if let id = found.projectId, known?.project(id) == nil {
                     // The lists do not have that yet.
-                    doubt = .looking
+                    doubt = .asking
                     listOrder.drop()
                     await readFolders()
                 }
@@ -315,7 +316,7 @@ extension NewSessionModel {
         case .failure:
             guard listOrder.isNewest(question) else { return }
             isSilent = true
-            if doubt == .looking, place?.picked?.repository != nil || place?.project != nil { doubt = .silent }
+            if doubt == .asking { doubt = .silent }
         }
     }
 
@@ -338,9 +339,11 @@ extension NewSessionModel {
         } else {
             place = place.map(new.renewed)
             order = order.map(new.renewed)
-            if doubt == .looking || doubt == .silent { doubt = nil }
             // Also one whose area is back, and in which nobody could look before. A refused one waits for the person.
-            if doubt == nil { findIfUnknown() }
+            if doubt != .unusable {
+                doubt = nil
+                findIfUnknown()
+            }
         }
         if let place, place.project != nil, standing(of: place) == .unusable { (isFix, inItsOwnCopy) = (false, true) }
     }

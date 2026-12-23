@@ -206,6 +206,36 @@ import Testing
         await stage.app.end()
     }
 
+    /// A new list is asked for and does not come. Nobody looks any more then, and the app says what to do.
+    @Test func whereNoListComesNobodyLooksAnyMore() async throws {
+        let stage = try await Stage()
+        await stage.star(Self.picked("github", "loglens"))
+        await stage.host.set(areas: [(Stage.work, [.init("app")])])
+        let new = await stage.sheet()
+        await stage.line.before("GET projects") { throw URLError(.timedOut) }
+        new.tap(new.rows[0])
+        #expect(new.placeNotice == "Looking for it")
+        try await eventually("no answer") { new.placeNotice != "Looking for it" }
+        #expect(new.placeNotice == "Studio did not say whether github/loglens is still there. Choose it again." && new.rows[0].note == "Not known whether it is still there." && !new.canStart)
+        await stage.app.end()
+    }
+
+    /// A look into the folder above goes on without the lists.
+    @Test func aLookDoesNotEndWithTheLists() async throws {
+        let stage = try await Stage()
+        await stage.star(Self.picked("github", "loglens"))
+        await stage.host.hold("/folders")
+        let new = await stage.sheet()
+        try await eventually("the level is read") { await stage.host.isHolding }
+        await stage.line.before("GET projects") { throw URLError(.timedOut) }
+        await new.load()
+        #expect(new.placeNotice == "Looking for it" && !new.canStart)
+        await stage.host.letGo()
+        try await eventually("it is there") { new.canStart }
+        #expect(await stage.asked("POST /folders") == 1)
+        await stage.app.end()
+    }
+
     /// The same folder, and more careful: with its own copy.
     @Test func aPickedStarThatIsRegisteredByNowIsTheProject() async throws {
         let stage = try await Stage(projects: [])
