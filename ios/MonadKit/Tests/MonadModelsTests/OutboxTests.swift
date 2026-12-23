@@ -984,6 +984,26 @@ extension MachineStore {
         await screen.end()
     }
 
+    /// Its request is out when the person stops the turn. The computer says that it did not run and names another door, and nothing goes there.
+    @Test func whatDidNotRunIsNotSentAnewAfterAStop() async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, isSigned: false)
+        await screen.host.openDoor()
+        await screen.host.hold("/prompt")
+        let one = try await tap("one", in: screen)
+        try await eventually("its answer is on the way") { await screen.host.isHolding }
+        await screen.talk.stop()
+        #expect(screen.states == [.sending])
+        await screen.host.letGo()
+        await one.value
+        #expect(screen.states == [Self.notSent])
+        try await staysAt(2, screen)
+        #expect(try await queue(of: screen) == ["held", "a"])
+        await screen.end()
+    }
+
     /// The computer is still asked for the old one. It gives that back and would not take it again, so what goes out is a new one.
     @Test func whatIsSentAgainAfterAStopWaitsForTheComputer() async throws {
         let screen = try await open()
