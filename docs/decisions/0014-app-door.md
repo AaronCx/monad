@@ -181,6 +181,9 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
 | `GET /v1/app/devices` | The devices paired now |
 | `DELETE /v1/app/devices/:id` | Revokes one |
+| `GET /v1/app/permissions` | The phones that may choose that nothing asks in a session, and the sessions where that is so (record 0018). That a phone may is no route |
+| `DELETE /v1/app/permissions/skip` | Takes it from every phone, and every session asks again |
+| `POST /v1/sessions/:id/permissions` | `{"permissions":"ask"}`: one session asks again. 403 `phone_only` or `not_available` for any other word |
 | `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b), and beside them the areas |
 | `POST /v1/projects` | `{"path", "name"?, "area"?}`: registers a folder (milestone 3b), or with `"area":true` names an area; 400 `folder_refused` with the reason |
 | `DELETE /v1/projects/:id` | Takes one off its list, a folder or an area (milestone 3b) |

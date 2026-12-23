@@ -8,7 +8,8 @@ a phone change the model or effort of a session. A phone may start a session in 
 named; the app has no picker for it yet. A chat on monad's own loop can go on at any model that `providers.json`
 names, a local or a paid one, once a person agreed that this provider gets it; the app has no screen for that yet, and
 no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
-of a file and foreign tool. The phone's general screens, the one for questions among them, are in this source tree, and
+of a file and foreign tool, and asking stays the default. Sessions in which nothing asks are built on the computer's side;
+nothing can choose one yet. The phone's general screens, the one for questions among them, are in this source tree, and
 were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what
 landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
@@ -34,8 +35,49 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Any model in a chat | `app/any-model`, `app/any-model-switch` | built on the computer's side and not merged: what the loop sends (steps 1 to 3 of the plan), providers with names (4), the agreement and the switch (5). See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | built on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
+| Sessions in which nothing asks | `app/modes` | the computer's side is built and not merged: the field, the rule, the ends, the phones that may, `monad permissions`. No phone can choose it yet, and the automatic mode of Claude Code is not there: see below |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## Sessions in which nothing asks: the computer's side
+
+Built 2026-12-23 on `app/modes`, from `129e8fb4` of `app/any-model-switch`. A person may choose, on a phone that the computer
+allows it, that one session asks nothing; every other session asks as before. This is the half without the phone's requests, so
+nothing can choose it yet. Decision record 0018 has the rules and every sentence.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 473 files |
+| `bun run typecheck -- --force` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,392 pass, 17 skip, 0 fail (224 files) |
+| the pinned Claude Code against a fake model, in a session in which nothing asks | its 3 commands that only look and 9 calls that act each asked monad, and got `policy:skip`. What it did by itself after the answer went to a person |
+| a real monadd | a program with the daemon token paired itself and got nothing by it; a monadd that was killed left a session that asks |
+| 43 mutations, each taking one rule out (the answer that runs, Stop, what was signed, the phone, the folder, the hour, the monadd that is gone, the one-time numbers, the typed word, and so on) | all caught. At first 10 were not: for 6 a test was added, and 4 showed that two conditions said the same thing, and one of each two is gone |
+
+### What landed
+
+- `sessions.permissions` with the phone and the monadd that go with it, the event `permissions_changed`, `policy:skip`, and
+  the mode that a waiting message was signed for (`prompt_queue.permissions`).
+- `packages/engine/src/permissions.ts`: which session can be one, with a reason and a sentence for each that cannot.
+  `SessionManager.setPermissions`, `askAgain`, `recheckPermissions`, `permissionsOf`.
+- The list of phones that may (`app_may_skip`), by their approval key, and `monad permissions` with `allow skip`, `forbid skip` and
+  `ask <session>`; `monad ls` shows `skip`.
+- `GET /v1/app/permissions`, `DELETE /v1/app/permissions/skip`, `POST /v1/sessions/<id>/permissions`, and four kinds in the audit.
+
+### What a user of monad will notice
+
+- Nothing, but for the new command. No session stops asking.
+
+### Limits that remain
+
+- The phone's side is to come: a start and a switch that are signed for it, "Ask again", what a list says of such a session,
+  also to an app that does not know of it, and the capability. The audit kind `permissions_refused` waits for it.
+- A program that runs as the user can write into monad's database, or type the word in a terminal of its own (record 0018,
+  "Which phones").
+- An older monad on the same database cannot open a session whose log has a `permissions_changed` event.
+- Claude Code on Windows was not measured, as in all tests with the real program.
 
 ## Any model in a chat: what the loop sends
 
