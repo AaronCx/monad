@@ -20,6 +20,8 @@ public struct AppEnvironment: Sendable {
     public var backoff = Backoff()
     /// How long a computer can be silent before it counts as out of reach. A short break is none.
     public var patience: Duration = .seconds(4)
+    /// How that time goes by.
+    public var waitsOut: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// Between two looks at what cannot be pushed.
     public var now: @Sendable () -> Date = { .now }
     /// Between two questions of a pairing.

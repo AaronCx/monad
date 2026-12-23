@@ -891,7 +891,8 @@ actor Between: Transport {
     @Test func mixedSessionsCanBeOpenedDuringAShortBreak() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)
         var services = environment([studio])
-        services.patience = .seconds(1)
+        let patience = Patience()
+        services.waitsOut = { _ in await patience.wait() }
         let app = AppModel(services)
         let key = SoftwareKey()
         try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
@@ -905,6 +906,7 @@ actor Between: Transport {
         try await eventually("a break") { machine.reach == .connecting }
         #expect(app.mixedAccess(to: machine)?.id == access.id && access.isCurrent)
         // It lasts.
+        patience.end()
         try await eventually("off") { isOff(machine) }
         #expect(app.mixedAccess(to: machine) == nil)
         await studio.set(isReachable: true)

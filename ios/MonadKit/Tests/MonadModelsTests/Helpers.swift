@@ -1,5 +1,6 @@
 import Foundation
 import MonadKit
+import Synchronization
 import Testing
 
 @testable import MonadModels
@@ -16,6 +17,23 @@ func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets()
     environment.newRequestKey = { SoftwareRequestKey() }
     environment.pause = { _ in try? await Task.sleep(for: .milliseconds(2)) }
     return environment
+}
+
+/// The time that a computer is given after its line broke. It is over when the test says so, and not when the machine is slow.
+final class Patience: Sendable {
+    private let state = Mutex((begun: 0, over: 0, isUp: false))
+    var begun: Int { state.withLock { $0.begun } }
+    /// Nobody waits any more: it is up, or it was given up.
+    var isOver: Bool { state.withLock { $0.begun == $0.over } }
+    func end() { state.withLock { $0.isUp = true } }
+
+    func wait() async {
+        state.withLock { $0.begun += 1 }
+        for _ in 0..<60_000 where !state.withLock({ $0.isUp }) {
+            do { try await Task.sleep(for: .milliseconds(2)) } catch { break }
+        }
+        state.withLock { $0.over += 1 }
+    }
 }
 
 extension FakeSecrets {

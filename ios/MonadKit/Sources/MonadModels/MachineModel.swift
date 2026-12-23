@@ -307,8 +307,8 @@ public final class MachineModel: Identifiable {
             // Most breaks are over before anyone has to know. It counts from the first try that failed.
             reach = .connecting
             if losing != nil { return }
-            losing = Task { [patience = environment.patience] in
-                try? await Task.sleep(for: patience)
+            losing = Task { [waitsOut = environment.waitsOut, patience = environment.patience] in
+                await waitsOut(patience)
                 if Task.isCancelled { return }
                 losing = nil
                 if let lastFailure { reach = .off(since: lastSeen, lastFailure) }

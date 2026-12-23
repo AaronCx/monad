@@ -95,13 +95,13 @@ private struct ConfirmedKey: DeviceKey {
     /// The conversation is open, and what is in it is on the screen. "first" waits for an answer, and everything else is over at once.
     private func screen(
         mode: SessionSummary.Mode = .interactive, turns: [(String, [FakeMachine.Step])] = [], lock: PhoneLock = PhoneLock(),
-        patience: Duration = .milliseconds(20), meanwhile: Meanwhile? = nil, others: Int = 0
+        patience: Patience? = nil, meanwhile: Meanwhile? = nil, others: Int = 0
     ) async throws -> Screen {
         let studio = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \(text)")] }
         for number in 0..<others { await studio.tell("other \(number)") }
         let session = await studio.tell("a", mode: mode, turns: turns)
         var services = environment([studio])
-        services.patience = patience
+        if let patience { services.waitsOut = { _ in await patience.wait() } }
         if let meanwhile { services.key = { ConfirmedKey(key: try SoftwareKey(rawRepresentation: $0), meanwhile: meanwhile) } }
         services.requestKey = { handle throws(KeyMiss) in PhoneLock.Key(key: try SoftwareRequestKey(handle: handle), lock: lock) }
         let app = AppModel(services)
@@ -139,8 +139,7 @@ private struct ConfirmedKey: DeviceKey {
     /// Nothing goes out, nothing is tried again and again, and nobody reads that the computer cannot be reached: that is not known.
     @Test(arguments: [false, true]) func aLockedPhoneDoesNotTryAgainAndAgain(comesBack: Bool) async throws {
         let lock = PhoneLock()
-        // Long enough that the next try comes before it is over, also on a busy machine.
-        let patience = Duration.milliseconds(400)
+        let patience = Patience()
         let screen = try await screen(lock: lock, patience: patience)
         let (studio, app, machine, talk) = (screen.studio, screen.app, screen.machine, screen.talk)
         await studio.ask(["title": "x", "folder": "/w", "choices": [["id": "y", "name": "Yes", "kind": "allow_once"]]], in: screen.session)
@@ -149,8 +148,10 @@ private struct ConfirmedKey: DeviceKey {
         let asked = await studio.requests.count
         await studio.hangUp()
         try await eventually("both streams tried") { lock.tries == 2 }
-        // Longer than it is patient, and many times as long as its pauses.
-        try await Task.sleep(for: patience * 1.5)
+        // The line that broke right before says nothing of the computer then, so nobody counts how long it is gone.
+        try await eventually("nobody waits for it any more") { patience.begun == 1 && patience.isOver }
+        // Many times as long as its pauses.
+        try await Task.sleep(for: .milliseconds(200))
         #expect(lock.tries == 2)
         #expect(await studio.requests.count == asked)
         #expect(machine.reach.isHopeful && app.questions.count == 1)
