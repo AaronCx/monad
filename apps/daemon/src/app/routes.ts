@@ -406,7 +406,8 @@ export const APP_ROUTES: readonly AppRoute[] = [
       if (!body) {
         return;
       }
-      const summary = ctx.services.sessions.update(param(ctx, "id"), body);
+      const id = param(ctx, "id");
+      const summary = ctx.services.sessions.update(id, body, () => ctx.services.askAgain(device(ctx), id));
       if (summary === "invalid") {
         ctx.reply.refuse("invalid_request");
       } else if (summary === undefined) {

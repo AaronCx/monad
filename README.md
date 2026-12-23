@@ -543,8 +543,8 @@ monad permissions forbid skip         # no phone may any more, and the sessions 
   cannot have it, and monad says why.
 - **It ends by itself** when no message went out for an hour after the last answer, when monad starts
   anew, and when the session is closed or switched to a review or to fix mode. Every paired phone can end it
-  at any moment, also in the middle of an answer and with no fingerprint. When you stop an answer, monad
-  says yes to nothing more of it.
+  at any moment, also in the middle of an answer and with no fingerprint, and archiving the session on a phone ends it
+  too. When you stop an answer, monad says yes to nothing more of it.
 - What `permissions.deny` of your Claude Code settings refuses stays refused in a session with Claude. It is
   no wall: the agent can reach the same thing another way. monad's own loop does not read those rules.
 

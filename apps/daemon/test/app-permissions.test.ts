@@ -814,6 +814,67 @@ test("every paired phone can have a session ask again, unsigned, in the middle o
   expect(refusal(await calls(later).askAgain(crypto.randomUUID()))).toEqual([404, "not_found"]);
 });
 
+test("archiving a session in which nothing asks has it ask again, and bringing it back changes nothing of that", async () => {
+  const { door, id, raise, say, backend, phone, reasons, store, summary, audit } = await setupAllowed();
+  const later = await pair(door, "Later");
+  const patch = async (body: object, by = phone) => whole(await by.send("PATCH", `/app/v1/sessions/${id}`, { body }));
+  const stuck = async () => phone.prepare("POST", `/app/v1/sessions/${id}/asking?permissions=skip`, { body: {}, nonce: await phone.challenge() });
+
+  // One that asks is archived as ever: nothing is said of it, and no number of a phone is taken back.
+  const signed = await stuck();
+  expect(await patch({ archived: true })).toMatchObject({ status: 200, json: { archived: true, permissions: "ask" } });
+  expect(reasons()).toEqual([]);
+  expect((await phone.deliver(signed)).json).toMatchObject({ archived: true, permissions: "skip" });
+  expect(await patch({ archived: false })).toMatchObject({ status: 200, json: { archived: false, permissions: "skip" } });
+  expect(await patch({ pinned: true, title: "Tests" })).toMatchObject({ status: 200, json: { pinned: true, permissions: "skip" } });
+  expect(await patch({ archived: true, title: " " })).toMatchObject({ status: 400, json: { error: { code: "invalid_request" } } });
+  expect(await summary(id)).toMatchObject({ archived: false, title: "Tests", permissions: "skip" });
+  expect(reasons()).toEqual(["person"]);
+
+  // In the middle of an answer, and from a phone that may not choose it.
+  await say(id, "skip");
+  expect(await backend.ask("touch x")).toEqual(YES);
+  const late = await stuck();
+  expect(await patch({ archived: true }, later)).toMatchObject({ status: 200, json: { id, archived: true, permissions: "ask", mode: "interactive", state: "running" } });
+  expect(store.replayKinds(id, ["permissions_changed"]).at(-1)?.payload).toEqual({
+    from: "skip",
+    to: "ask",
+    by: "Later",
+    deviceId: later.deviceId,
+    reason: "person",
+    message: ASKS_AGAIN.person,
+  });
+  expect(audit("permissions_changed").at(-1)).toMatchObject({ deviceId: later.deviceId, detail: { sessionId: id, to: "ask", by: "Later" } });
+  expect(await soon(backend.ask("touch y"))).toBe("still open");
+  expect(refusal(await phone.deliver(late))).toEqual([401, "nonce_refused"]);
+  backend.turns[0]?.();
+
+  expect(await patch({ archived: false })).toMatchObject({ status: 200, json: { archived: false, permissions: "ask" } });
+  expect(reasons()).toEqual(["person", "person"]);
+  await raise(id);
+  expect(await summary(id)).toMatchObject({ archived: false, permissions: "skip" });
+});
+
+test("a session that cannot be written down as asking is not archived, and asks all the same", async () => {
+  const { id, phone, raise, send, backend, door, store, manager, root } = await setup();
+  raise();
+  await send("one");
+  expect(await backend.ask("touch x")).toEqual(YES);
+  expect((await phone.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ permissions: "skip" }); // So this minute has it as seen.
+  for (const { db } of [store, door.devices] as unknown as Array<{ db: Database }>) {
+    db.exec("PRAGMA busy_timeout = 20");
+  }
+  const other = new Database(join(root, "home", "monad.db"));
+  other.exec("BEGIN IMMEDIATE");
+  const failed = await phone.send("PATCH", `/app/v1/sessions/${id}`, { body: { archived: true, title: "Gone" } });
+  other.exec("ROLLBACK");
+  other.close();
+  expect(refusal(failed)).toEqual([500, "internal"]);
+  expect(await soon(backend.ask("touch y"))).toBe("still open");
+  expect((await phone.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ archived: false, permissions: "ask" });
+  expect(manager.get(id)?.title).not.toBe("Gone");
+});
+
 test("the address takes one of the three words once, and nothing else", async () => {
   const { id, phone, project, manager } = await setupAllowed();
   const before = manager.list().length;

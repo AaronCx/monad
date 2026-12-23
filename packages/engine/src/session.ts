@@ -1245,7 +1245,8 @@ export class SessionManager {
   /**
    * Pins or archives a session, or takes either back (the phone's marks,
    * decision record 0014). Neither is activity, and neither starts anything:
-   * an archived session is only left out of the phone's list. False for a
+   * an archived session is only left out of the phone's list. Who archives one
+   * in which nothing asks has it ask again first (AppSessions.update). False for a
    * session that does not exist.
    */
   setMarks(id: SessionId, marks: { pinned?: boolean; archived?: boolean }): boolean {

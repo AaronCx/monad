@@ -363,7 +363,8 @@ summarized its 200,400 events, about 0.8 s.
 **The marks.** `PATCH /app/v1/sessions/:id {"title"?, "pinned"?, "archived"?}` answers the summary. A title is
 taken as one line (`oneLine`) and refused when that shows nothing; `null` goes back to the title derived from
 the first prompt. An archived session wakes nothing: it leaves the list, its stream on the machine stream says
-`session-gone`, and what it does later is not told there.
+`session-gone`, and what it does later is not told there. So one in which nothing asks asks again before it is archived (record
+0018, "When it ends").
 
 **A page.** `GET /app/v1/sessions/:id/events?before=<seq|end>&limit=` (300 by default, 1,000 at most) answers
 `{"events", "isFirst", "startsInTurn"}`, oldest first (`readEventPage` in `packages/engine/src/pages.ts`):

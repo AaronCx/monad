@@ -210,7 +210,7 @@ By itself, or because somebody wants it. From then on the session asks, from the
 
 | `reason` | When | The sentence in the log |
 |---|---|---|
-| `person` | somebody at the computer or on any paired phone wants it to ask | From now on this session asks. What it has already started goes on. |
+| `person` | somebody at the computer or on any paired phone wants it to ask, or archives it on a phone | From now on this session asks. What it has already started goes on. |
 | `hour` | an hour in which no message went out, counted from the choice or from the end of the last answer. A message that was kept back, or waits, does not count. An answer that runs is never cut | No message went out for an hour. This session asks again. |
 | `restart` | its monadd is gone, ended well or not | monad was restarted. This session asks again. |
 | `computer` | the phone lost the right or its pairing, or the folder left its list, at once | The computer does not allow it any more. This session asks again. What it has already started goes on. |
@@ -226,6 +226,11 @@ sessions, and commands that it has started can go on after it asks again.`
   (`app_numbers` counts how often it was done, and a number from before the last time is void). A question that was open gets a new
   number as a phone reads it again. It is never counted and needs no right to write in the session: nothing may be in its way. So any
   paired phone can take the open numbers of the others whenever it wants, and they sign once more.
+- **Archiving ends it too.** No phone hears what an archived session does, so one in which nothing asks would go on out of sight. So
+  `PATCH /app/v1/sessions/:id` with `"archived": true` has such a session ask again first, exactly as the request above does: the
+  open numbers are void, the event is there with `person` and that phone, and what waited for that goes out, and a person is asked.
+  Where that fails nothing is archived. A session that asks already is only archived, and no number of anybody's is touched. An
+  app needs to know nothing of it. Bringing a session back changes nothing of who says yes. The computer has no way to archive one.
 - **It holds before it is written down.** monadd notes the wish in memory first, and from then on says yes to nothing in that session.
   Where the database is locked by another process, monadd waits for it, for up to 5 seconds a try, and answers nothing
   meanwhile. Then the request fails with 500 `internal`, the row still has the old word, and the next look at the session writes it.
@@ -282,6 +287,9 @@ The audit has `skip_allowed` and `skip_forbidden` for each phone, and `permissio
 ## What this does not cover
 
 - What a session did while nothing asked. There is no list of it but the log, and nothing takes it back.
+- A session that is archived already. A phone can still choose there that nothing asks, with its signature, and the list of archived
+  sessions says so (`permissions`); no news do. A signed choice that was stuck on its way as a session that asked was archived counts
+  as well, within the minute that its number holds. Nothing runs there without another signed message.
 - Other sessions that read what it wrote. A later session in that folder follows a `CLAUDE.md` that this one changed.
 - A command that ends in the middle of the next answer and makes Claude go on by itself: what it does then counts as that answer.
 - What needs no signature elsewhere needs none here: every paired phone can stop an answer, close the session, choose its
