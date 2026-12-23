@@ -122,6 +122,15 @@ Messages of one conversation go out one after the other. One that still waits on
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
 it stays there and goes out only when you tap **Again**.
 
+**Stop** also keeps back what waits on the phone, because sent later it would start again what you stopped.
+Each of these messages stays in the conversation and goes out only when you tap **Again**. It says that it
+was not sent, or that an earlier try may have arrived. The message in front of them goes on, because it can
+be on the computer already. When the turn was stopped elsewhere, or failed, the phone keeps back a message
+whose turn comes, if it knows by then that the messages on the computer are on hold.
+
+The words that go with a no do not wait in this line. They go out with the no, ahead of messages that still
+wait on the phone, because a no must never wait behind a message.
+
 For a message that may be on the computer, **Take back** asks the computer first. When the computer
 cannot be asked, the text returns with a warning that the message may still run. The phone asks again
 before a changed text goes out, and also once the computer is back, unless that would start other
