@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
@@ -290,6 +291,51 @@ test("asking again takes back every number that a phone could still sign with, a
   const answered = await phone.send("POST", `/app/v1/sessions/${id}/permissions/${card.key}`, { body: { cardSha256: sha256Hex(card.card), choiceId }, nonce: card.nonce });
   expect(answered.json).toEqual({ accepted: true, by: "this" });
   expect(await asked).toEqual(YES);
+});
+
+test("asking again takes back the numbers of another monadd on the same database as well", async () => {
+  const { door, id, phone, root, store, manager } = await setup();
+  door.devices.allowSkip([phone.deviceId as string]);
+  const beside = new AppDoor({
+    manager,
+    store,
+    env: { MONAD_HOME: join(root, "home") },
+    dbPath: join(root, "home", "monad.db"),
+    configPath: join(root, "home", "app.json"),
+    port: 0,
+    testMode: false,
+    version: "0.0.0-test",
+    keepaliveMs: 60_000,
+    log: () => {},
+  });
+  cleanups.push(() => beside.close());
+  const stuck = await phone.prepare("POST", `/app/v1/sessions/${id}/asking?permissions=skip`, { body: {}, nonce: await phone.challenge() });
+  expect(beside.askAgain(id)).toBe(false); // It asks already.
+  expect(refusal(await phone.deliver(stuck))).toEqual([401, "nonce_refused"]);
+  expect((await calls(phone).raise(id)).json).toMatchObject({ permissions: "skip" });
+});
+
+test("a person who has a session ask again is asked, also where that cannot be written down yet", async () => {
+  const { id, phone, raise, send, backend, door, store, manager, root } = await setup();
+  raise();
+  await send("one");
+  expect(await backend.ask("touch x")).toEqual(YES);
+  const stuck = await phone.prepare("POST", `/app/v1/sessions/${id}/asking?permissions=skip`, { body: {}, nonce: await phone.challenge() });
+  for (const { db } of [store, door.devices] as unknown as Array<{ db: Database }>) {
+    db.exec("PRAGMA busy_timeout = 20");
+  }
+  (door.devices as unknown as { touched: Map<string, number> }).touched.clear(); // It was seen last more than a minute ago.
+  const other = new Database(join(root, "home", "monad.db"));
+  other.exec("BEGIN IMMEDIATE");
+  const failed = await calls(phone).askAgain(id);
+  other.exec("ROLLBACK");
+  other.close();
+  expect(refusal(failed)).toEqual([500, "internal"]);
+  expect(await soon(backend.ask("touch y"))).toBe("still open");
+  expect(manager.get(id)?.permissions).toBeUndefined();
+  backend.turns[0]?.();
+  await waitFor(() => !manager.inTurn(id), "the end of the answer");
+  expect(refusal(await phone.deliver(stuck))).toEqual([401, "nonce_refused"]);
 });
 
 test("the messages of a phone that does not know of it wait or are refused, signed or not", async () => {

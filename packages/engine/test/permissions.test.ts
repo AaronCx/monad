@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
@@ -273,7 +274,7 @@ describe("what can leave asking", () => {
 
   test("a word that this monad does not know reads as ask", async () => {
     const s = await setup();
-    const db = (s.store as unknown as { db: import("bun:sqlite").Database }).db;
+    const db = (s.store as unknown as { db: Database }).db;
     db.query("UPDATE sessions SET permissions = 'whatever' WHERE id = ?").run(s.id);
     expect(s.manager.permissionsOf(s.id)).toEqual({ permissions: "ask" });
     const turn = await s.turn();
@@ -314,7 +315,7 @@ describe("which phones may choose it", () => {
 
   test("it is for the key that was there as the computer allowed it", async () => {
     const { devices, phone } = await setup({}, false);
-    const db = (devices as unknown as { db: import("bun:sqlite").Database }).db;
+    const db = (devices as unknown as { db: Database }).db;
     db.query("UPDATE app_devices SET public_key = ? WHERE id = ?").run(key(), phone.id);
     expect(devices.maySkip(phone.id)).toBe(false);
   });
@@ -500,6 +501,30 @@ describe("while nothing asks", () => {
       expect([asking, answering, resolved]).toEqual([asking, answering, by]);
     }
     expect(allowed).toEqual([true]);
+  });
+
+  test("a person who wants to be asked again is, also where the database is locked at that moment", async () => {
+    const s = await setup();
+    const running = await s.turn();
+    expect(await s.backend.ask("one")).toEqual(YES as never);
+    (s.store as unknown as { db: Database }).db.exec("PRAGMA busy_timeout = 20");
+    const other = new Database(s.at.dbPath);
+    other.exec("BEGIN IMMEDIATE");
+    expect(() => s.manager.askAgain(s.id, { kind: "device", deviceId: s.phone.id, name: "Pocket" })).toThrow("locked");
+    expect(s.manager.recheckPermissions()).toBe(0); // Every list looks first, and has its answer all the same.
+    // The question itself cannot be written down either.
+    expect(await soon(s.backend.ask("two").catch(() => "failed") as never)).toBe("failed");
+    other.exec("ROLLBACK");
+    other.close();
+    expect(await soon(s.backend.ask("three"))).toBe(NONE);
+    expect(s.changes(s.id).slice(1)).toMatchObject([{ to: "ask", by: "Pocket", deviceId: s.phone.id, reason: "person" }]);
+    running.end();
+    await idle(s);
+    // What a phone chooses after that holds.
+    expect(s.manager.setPermissions(s.id, "skip", s.by1)).toBe("changed");
+    const next = await s.turn();
+    expect(await s.backend.ask("four")).toEqual(YES as never);
+    next.end();
   });
 
   test("a read inside the folder says who let it through too, in monad's own loop", async () => {

@@ -159,6 +159,10 @@ export class DeviceStore {
         public_key TEXT NOT NULL,
         allowed_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS app_numbers (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        dropped INTEGER NOT NULL
+      );
     `);
     for (const column of ["request_key", "machine_keys", "pairing_id"]) {
       try {
@@ -343,6 +347,16 @@ export class DeviceStore {
 
   maySkip(id: string): boolean {
     return this.maySkipNow().some((device) => device.id === id);
+  }
+
+  /** No one-time number that is open now counts any more, in every monadd on this database (AppDoor.askAgain). */
+  dropNumbers(): void {
+    this.db.query("INSERT INTO app_numbers (id, dropped) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET dropped = dropped + 1").run();
+  }
+
+  /** How often that was done: a number from before the last time is void. */
+  numbersDropped(): number {
+    return this.db.query<{ dropped: number }, []>("SELECT dropped FROM app_numbers").get()?.dropped ?? 0;
   }
 
   /**

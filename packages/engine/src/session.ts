@@ -577,6 +577,11 @@ interface LiveSession {
    */
   freeUntil?: number;
   freeTimer?: ReturnType<typeof setTimeout>;
+  /**
+   * Why it asks again and who wanted it, from before that is written down until it is: a database that is locked keeps
+   * nobody from being asked. Whoever looks next writes it (permissionsNow).
+   */
+  asksAgain?: { reason: PermissionsReason; by?: Answerer };
 }
 
 export interface SessionManagerOptions {
@@ -1702,7 +1707,15 @@ export class SessionManager {
    */
   recheckPermissions(): number {
     const before = this.store.sessionsNotAsking().filter((id) => this.store.permissionsRow(id) !== undefined);
-    return before.filter((id) => this.permissionsNow(id) === "ask").length;
+    return before.filter((id) => {
+      try {
+        return this.permissionsNow(id) === "ask";
+      } catch (error) {
+        // It is not written down, and nothing says yes there all the same (asksAgain). The next look writes it.
+        console.error(`monadd: that session ${id} asks again could not be written down yet: ${errorMessage(error)}`);
+        return false;
+      }
+    }).length;
   }
 
   /**
@@ -1715,10 +1728,14 @@ export class SessionManager {
     if (row === undefined) {
       return "ask";
     }
-    const end = (reason: PermissionsReason): Permissions => {
-      this.endPermissions(id, reason);
+    const end = (reason: PermissionsReason, by?: Answerer): Permissions => {
+      this.endPermissions(id, reason, by);
       return "ask";
     };
+    const wanted = this.live.get(id)?.asksAgain;
+    if (wanted) {
+      return end(wanted.reason, wanted.by);
+    }
     const ours = this.store.ownsRun(row, this.pid);
     if (!ours && this.runnerStopped(row)) {
       return end("restart");
@@ -1773,11 +1790,18 @@ export class SessionManager {
 
   /**
    * A session asks again, with the event that says why, and a queue that waited for that goes on. `by` is the person who
-   * wanted it, absent where it ended by itself.
+   * wanted it, absent where it ended by itself. That holds here before it is written down, and also when that fails.
    */
   private endPermissions(id: SessionId, reason: PermissionsReason, by?: Answerer): boolean {
+    const session = this.live.get(id);
+    if (session) {
+      session.asksAgain = { reason, by };
+    }
     const row = this.store.permissionsRow(id);
     if (row === undefined) {
+      if (session) {
+        session.asksAgain = undefined;
+      }
       return false;
     }
     const payload: PermissionsChangedPayload = {
@@ -1798,10 +1822,10 @@ export class SessionManager {
     if (this.runnerStopped(row)) {
       this.store.forgetRunner(row); // One that runs needs its locks, to say so of its other sessions.
     }
-    const session = this.live.get(id);
     if (session) {
       clearTimeout(session.freeTimer);
       session.freeUntil = undefined;
+      session.asksAgain = undefined;
       if (session.heldFor === "asking" && reason === "mode") {
         session.heldFor = "switch"; // As that ends it is decided whether the queue goes on (setMode).
       } else if (session.heldFor === "asking") {

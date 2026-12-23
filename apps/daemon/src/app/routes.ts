@@ -161,6 +161,8 @@ export interface AppRoute {
   questionOf?: (params: Record<string, string>, services: AppServices) => string | undefined;
   /** A body larger than the listener's 64 KiB that this route takes (a message's text). */
   bodyLimitBytes?: number;
+  /** Runs also when monad cannot write down that it saw the device: a locked database must not be in the way of this one. */
+  evenUnwritten?: boolean;
   /** May be async: the dispatcher awaits it, so a failure later is still answered 500 and logged without its text. */
   handle(ctx: RouteContext): void | Promise<void>;
 }
@@ -527,6 +529,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/sessions/:id/ask-again",
     params: { id: "session-id" },
     auth: "device",
+    evenUnwritten: true,
     handle(ctx) {
       if (!parseBody(ctx, EmptyBodySchema)) {
         return;

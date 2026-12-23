@@ -349,7 +349,13 @@ export function createAppServer(options: AppServerOptions): AppServer {
     }
     try {
       if (device) {
-        services.devices.touch(device.id);
+        try {
+          services.devices.touch(device.id);
+        } catch (error) {
+          if (!route.evenUnwritten) {
+            throw error;
+          }
+        }
       }
       await route.handle({
         reply,

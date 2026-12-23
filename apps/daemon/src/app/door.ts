@@ -97,7 +97,7 @@ const RETRY_MS = 30_000;
  */
 export class AppDoor {
   readonly devices: DeviceStore;
-  readonly nonces = new NonceBook();
+  readonly nonces: NonceBook;
   readonly limiter = new FailureLimiter();
   /** Requests in flight and streams, per device. */
   readonly connections = new DeviceConnections();
@@ -130,6 +130,7 @@ export class AppDoor {
     this.log = options.log ?? ((line) => console.log(line));
     this.keysPath = appKeysPath({ MONAD_HOME: dirname(options.configPath) });
     this.devices = new DeviceStore({ dbPath: options.dbPath });
+    this.nonces = new NonceBook({ dropped: () => this.devices.numbersDropped() });
     this.projects = options.projects ?? new Projects(options.store, { env: options.env });
     this.sessions = new AppSessions(options.manager, options.store, this.projects, this.devices);
     this.writing = new AppWriting({
@@ -302,12 +303,19 @@ export class AppDoor {
   /**
    * Has a session ask a person again (decision record 0018), for the computer and for every paired phone: nobody signs
    * that. First every open one-time number goes, also where the session asks already: a signed request that chooses
-   * otherwise and that got stuck on its way must not arrive after this one and undo it. Whoever wants a session to ask
-   * calls this, never the manager. False when it asked already.
+   * otherwise and that got stuck on its way must not arrive after this one and undo it, here or at another monadd on this
+   * database. Whoever wants a session to ask calls this, never the manager. False when it asked already. Where the database
+   * is locked it throws, and nothing says yes in the session from then on all the same.
    */
   askAgain(id: SessionId, by?: Answerer): boolean {
     this.nonces.dropOpen();
-    return this.options.manager.askAgain(id, by);
+    let changed = false;
+    try {
+      this.devices.dropNumbers();
+    } finally {
+      changed = this.options.manager.askAgain(id, by);
+    }
+    return changed;
   }
 
   /** Takes the right to choose that nothing asks from every phone, and ends it in every session, at once. */
