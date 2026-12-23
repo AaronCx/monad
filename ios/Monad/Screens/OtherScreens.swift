@@ -34,7 +34,7 @@ struct NewSessionScreen: View {
                     section("Computer") {
                         Flow {
                             ForEach(new.machines) { machine in
-                                Button { new.machine = machine } label: { Chip(text: machine.name, symbol: machine.reach.isOnline ? "desktopcomputer" : "moon.zzz", isOn: new.machine?.id == machine.id) }
+                                Button { new.machine = machine } label: { Chip(text: machine.name, symbol: machine.symbol, isOn: new.machine?.id == machine.id) }
                             }
                         }
                     }
@@ -100,7 +100,7 @@ struct NewSessionScreen: View {
         .bottomBar {
             VStack(spacing: Look.Gap.small) {
                 if let problem = new.problem { ProblemLine(text: problem) }
-                if let machine = new.machine, !machine.reach.isOnline { Text("\(machine.name) cannot be reached now.").font(.footnote).foregroundStyle(Look.quiet) }
+                if let absence = new.machine?.absence { Text(absence).font(.footnote).foregroundStyle(Look.quiet) }
                 Button {
                     Task { if let item = await new.start() { open(item.id) } }
                 } label: {
@@ -177,154 +177,6 @@ struct Flow: Layout {
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         for (view, point) in zip(subviews, places(bounds.width, subviews).points) {
             view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: ProposedViewSize(width: bounds.width, height: nil))
-        }
-    }
-}
-
-struct PairScreen: View {
-    @State var pairing: PairingModel
-    @State private var isAllowed = CodeCamera.isAllowed
-    @State private var link = ""
-    @State private var isPasting = false
-    @State private var operation: Task<Void, Never>?
-    @State private var closed = false
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: Look.Gap.wide) {
-                switch pairing.step {
-                case .scan: scan
-                case .replace(let machine):
-                    Text("Replace the pairing with \(machine)?").font(.headline)
-                    Text("A new pairing cannot open mixed sessions created with the current pairing.")
-                    Button("Replace pairing", role: .destructive) { run { await pairing.request(replace: true) } }
-                    Button("Keep current pairing", role: .cancel) { close() }
-                case .asking:
-                    if pairing.isBusy { ProgressView("Requesting pairing") }
-                    else { Button("Retry pairing request") { run { await pairing.request() } }.buttonStyle(MainButton()) }
-                case .digits(let digits): compare(digits)
-                case .saving:
-                    if pairing.isBusy { ProgressView("Saving pairing") }
-                    else { Button("Retry saving pairing") { run { await pairing.save() } }.buttonStyle(MainButton()) }
-                case .done(let machine): done(machine)
-                }
-                if !closed, let problem = pairing.problem { ProblemLine(text: problem) }
-            }
-            .frame(maxWidth: 420).padding(Look.Gap.wide).frame(maxWidth: .infinity)
-        }
-        .defaultScrollAnchor(.center, for: .alignment)
-        .background { Look.page.ignoresSafeArea() }
-        .bottomBar {
-            switch pairing.step {
-            case .asking, .digits, .saving:
-                VStack(spacing: Look.Gap.small) {
-                    if case .digits = pairing.step {
-                        Button { run { await pairing.typed() } } label: { if pairing.isBusy { ProgressView().tint(Look.onAct) } else { Label("I typed them", systemImage: "touchid") } }
-                            .buttonStyle(MainButton()).disabled(pairing.isBusy)
-                    }
-                    Button("Start over") { pairing.again() }.font(.footnote).foregroundStyle(Look.quiet).disabled(pairing.isBusy)
-                }
-            case .done: Button("Show the sessions") { dismiss() }.buttonStyle(MainButton())
-            default: EmptyView()
-            }
-        }
-        .navigationTitle("Add a computer")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { close() } } }
-        .interactiveDismissDisabled(pairing.isBusy)
-        .onDisappear { cancel() }
-        .modifier(SnapshotPrivacy())
-        .alert("The link from the computer", isPresented: $isPasting) {
-            SecureField("monad-pair://", text: $link)
-                .textContentType(.none)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("Continue") {
-                let text = link
-                link = ""
-                run { await pairing.take(text) }
-            }
-            Button("Cancel", role: .cancel) { link = "" }
-        }
-    }
-
-    private func run(_ action: @escaping @MainActor () async -> Void) {
-        guard !closed, operation == nil else { return }
-        operation = Task {
-            defer { operation = nil }
-            if !Task.isCancelled { await action() }
-        }
-    }
-
-    private func cancel() {
-        closed = true
-        operation?.cancel()
-        link = ""
-        pairing.again()
-    }
-
-    private func close() {
-        cancel()
-        dismiss()
-    }
-
-    private var scan: some View {
-        VStack(spacing: Look.Gap.wide) {
-            // The camera looks through the ring.
-            ZStack {
-                if isAllowed, !isPasting, !closed {
-                    CodeCamera { text in
-                        if !isPasting { run { await pairing.take(text) } }
-                    }.frame(width: 186, height: 186).clipShape(.circle)
-                }
-                BigRing(size: 236, point: nil)
-                if !isAllowed {
-                    RoundedRectangle(cornerRadius: Look.smallCorner, style: .continuous).strokeBorder(Look.quiet, style: StrokeStyle(lineWidth: 2, dash: [14, 10])).frame(width: 96, height: 96)
-                    Image(systemName: "qrcode").font(.system(size: 46, weight: .light)).foregroundStyle(Look.quiet)
-                }
-            }
-            .accessibilityHidden(true)
-            VStack(spacing: Look.Gap.small) {
-                Text("On your computer, run").foregroundStyle(Look.quiet)
-                Text(verbatim: "monad device pair").font(.title3.monospaced().weight(.semibold)).foregroundStyle(Look.ink).textSelection(.enabled)
-                Text("and point the camera at the code.").foregroundStyle(Look.quiet)
-            }
-            .multilineTextAlignment(.center)
-            if !isAllowed {
-                Button("Use the camera") {
-                    Task {
-                        isAllowed = await CodeCamera.ask()
-                        // Once it was refused, only the settings of the phone can change it.
-                        if !isAllowed, let settings = URL(string: UIApplication.openSettingsURLString) { await UIApplication.shared.open(settings) }
-                    }
-                }
-                .buttonStyle(MainButton())
-            }
-            Button("Paste the link instead") { isPasting = true }.font(.subheadline.weight(.medium)).foregroundStyle(Look.act)
-        }
-    }
-
-    private func compare(_ digits: String) -> some View {
-        VStack(spacing: Look.Gap.wide) {
-            BigRing(size: 112, share: 0.66, point: Look.works)
-            Text("Type these on the computer").foregroundStyle(Look.quiet)
-            HStack(spacing: Look.Gap.small) {
-                ForEach(Array(digits.enumerated()), id: \.offset) { index, digit in
-                    Text(verbatim: String(digit)).font(.largeTitle.monospaced().weight(.semibold)).foregroundStyle(Look.ink).minimumScaleFactor(0.5)
-                        .frame(maxWidth: 46, minHeight: 62).card().padding(.trailing, index == 2 ? Look.Gap.medium : 0)
-                }
-            }
-            .accessibilityElement().accessibilityLabel(digits.map(String.init).joined(separator: " "))
-            Text("They prove that this phone and no other is being added. The computer does not show them, and will call this phone \u{201C}\(pairing.phoneName)\u{201D}.")
-                .font(.footnote).foregroundStyle(Look.quiet).multilineTextAlignment(.center)
-        }
-    }
-
-    private func done(_ machine: String) -> some View {
-        VStack(spacing: Look.Gap.wide) {
-            BigRing(size: 168, point: Look.done)
-            Text("\(machine) is here").font(.title3.weight(.semibold)).foregroundStyle(Look.ink)
         }
     }
 }

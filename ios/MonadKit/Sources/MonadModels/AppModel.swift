@@ -8,6 +8,8 @@ public struct SessionItem: Identifiable, Equatable, Sendable {
     /// By its name, where the computer said it.
     public var model: String?
     public var machineId: String
+    /// Which computer that is, where the id is not enough.
+    let computerKeys: String
     public var machine: String
     public var isReachable: Bool
 
@@ -48,17 +50,20 @@ public final class AppModel {
     public private(set) var isLoaded = false
 
     public let environment: AppEnvironment
-    /// Earlier versions kept one mixed-only pairing. It may name the same computer but a different device.
-    public let savedMixed: MixedPairing
-    @ObservationIgnored var savedMixedTransport: (any Transport)?
+    /// Adding a computer. There is one, whoever looks at it.
+    @ObservationIgnored public private(set) lazy var pairing = PairingModel(self)
+    /// Called with the id of a computer right before it goes: somebody took it off this phone, or one with other keys takes its place. What
+    /// is open of it has to be closed then, or the same session is asked for at whoever has this id next.
+    @ObservationIgnored public var onLeave: (_ machineId: String) -> Void = { _ in }
     private var saved: [SavedMachine] = []
     private var isActive = false
     @ObservationIgnored private(set) var searching: Task<Void, Never>?
     private static let place = "computers"
+    /// An earlier version had a pairing of its own here, for mixed sessions.
+    private static let formerPlace = "mixed-app-machine"
 
     public init(_ environment: AppEnvironment) {
         self.environment = environment
-        savedMixed = MixedPairing(store: environment.secrets, openKey: environment.key)
     }
 
     /// Reads the Keychain. It cannot be read while the phone is locked, and then nothing is thrown away.
@@ -70,6 +75,8 @@ public final class AppModel {
             problem = "The computers of this phone cannot be read now. Unlock it and open the app again."
             return
         }
+        // Nothing opens that one any more. What cannot be deleted now is there at the next start.
+        if (try? environment.secrets.read(Self.formerPlace)) ?? nil != nil { try? environment.secrets.delete(Self.formerPlace) }
         machines = saved.compactMap { one in machines.first { $0.id == one.credentials.machineId } ?? model(of: one) }
         nameApart()
         isLoaded = true
@@ -79,8 +86,17 @@ public final class AppModel {
     private func model(of saved: SavedMachine) -> MachineModel? {
         // A copy that cannot be opened is no reason to have no computer.
         let file = environment.folder?.appending(path: "\(saved.credentials.machineId).sqlite")
-        guard let store = (try? MachineStore(file: file)) ?? (try? MachineStore()) else { return nil }
-        guard let machine = MachineModel(saved, store: store, environment: environment) else { return nil }
+        let phone = saved.credentials
+        guard let store = (try? MachineStore(file: file, owner: phone.computerKeys)) ?? (try? MachineStore()) else { return nil }
+        let machine = MachineModel(saved, store: store, environment: environment) { [weak self] door in
+            // Two changes can come here in the wrong order, so the newest is read when it is written.
+            Task { @MainActor in self?.remember(door: door.known, of: phone) }
+        }
+        guard let machine else { return nil }
+        machine.renamed = { [weak self, weak machine] in
+            self?.nameApart()
+            self?.remember(name: machine?.plainName, of: phone)
+        }
         machine.onRefusal = { [weak self, weak machine] in
             guard let self, let machine, self.machine(machine.id) === machine, hits != nil else { return }
             hits?.removeAll { $0.machineId == machine.id }
@@ -91,10 +107,7 @@ public final class AppModel {
 
     /// Two computers with the same name have to be told apart wherever something is allowed on one of them.
     private func nameApart() {
-        for machine in machines {
-            machine.renamed = { [weak self] in self?.nameApart() }
-            machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1
-        }
+        for machine in machines { machine.isNamesake = machines.count { $0.plainName == machine.plainName } > 1 }
         for machine in machines { machine.isTwin = machines.count { $0.nameWithHost == machine.nameWithHost } > 1 }
     }
 
@@ -103,16 +116,25 @@ public final class AppModel {
     public func becomeActive() async {
         isActive = true
         if !isLoaded { await load() }
+        pairing.cameBack()
         for machine in machines {
             machine.start()
             await machine.networkChanged()
         }
     }
 
+    /// Its keys can be used again. That can come after the app was on screen already, and what asked before that got nowhere.
+    public func phoneUnlocked() async {
+        if isActive, !isLoaded { await load() }
+        pairing.phoneUnlocked()
+        for machine in machines { await machine.phoneUnlocked() }
+    }
+
     /// The lists stop while nobody looks. An open conversation goes on until the phone suspends the app, and from where it was
     /// when the app is back, so that it does not begin anew.
     public func becomeInactive() async {
         isActive = false
+        pairing.wentAway()
         for machine in machines {
             // Someone can be back before all of them have ended.
             if isActive { return }
@@ -127,6 +149,7 @@ public final class AppModel {
 
     /// As when the app ends: the files can be opened by another one.
     func end() async {
+        pairing.end()
         for machine in machines { await machine.end() }
     }
 
@@ -141,9 +164,11 @@ public final class AppModel {
         do { data = try environment.secrets.read(Self.place) } catch { throw NoKeychain() }
         guard let data else { return [] }
         if let known = try? JSONDecoder().decode([SavedMachine].self, from: data) { return known }
-        // Nobody can read it, and nobody should be kept from pairing for good. It is put aside.
+        // Nobody should be kept from pairing for good. What cannot be read is put aside, but not a list with tokens: no computer takes
+        // one any more, and all that it could still do is leak.
+        let hasTokens = (try? JSONDecoder().decode([ComputerWithToken].self, from: data)) != nil
         do {
-            try environment.secrets.write(data, as: Self.place + ".unreadable")
+            if !hasTokens { try environment.secrets.write(data, as: Self.place + ".unreadable") }
             try environment.secrets.delete(Self.place)
         } catch { throw NoKeychain() }
         return []
@@ -154,17 +179,38 @@ public final class AppModel {
     }
 
     func add(_ credentials: Credentials, name: String, key: any DeviceKey) async throws {
-        let one = SavedMachine(credentials: credentials, name: name, key: environment.handle(key))
+        try await add(credentials, name: name, handle: environment.handle(key))
+    }
+
+    /// `handle` is the one of the approval key.
+    func add(_ credentials: Credentials, name: String, handle: Data) async throws {
+        let one = SavedMachine(credentials: credentials, name: name, key: handle)
         let all = try savedNow().filter { $0.credentials.machineId != credentials.machineId } + [one]
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { throw NoKeychain() }
         saved = all
-        // The old one lets go of the file first, with what was written and not sent.
-        if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) { await machines.remove(at: old).end() }
+        if let old = machines.firstIndex(where: { $0.id == credentials.machineId }) {
+            if machines[old].computerKeys != credentials.computerKeys { onLeave(credentials.machineId) }
+            // It lets go of the file first, with what was written and not sent.
+            await machines.remove(at: old).end()
+        }
         guard saved.contains(where: { $0.credentials == credentials }), machine(credentials.machineId) == nil else { throw NoKeychain() }
         guard let model = model(of: one) else { throw SigningFailure.unsignable }
         machines.append(model)
         nameApart()
         if isActive { model.start() }
+    }
+
+    /// Writes down what a computer said since it was paired. Whatever writes there reads it, changes it and writes it without an `await` in
+    /// between, or two of them would lose what the first one wrote. `phone` is what this one was there when it heard it: a newer pairing
+    /// with the same computer keeps its own. What cannot be written now is asked for once more after the next start.
+    func remember(door: String? = nil, name: String? = nil, of phone: Credentials) {
+        guard var all = try? savedNow(),
+            let index = all.firstIndex(where: { $0.credentials.machineId == phone.machineId && $0.credentials.deviceId == phone.deviceId })
+        else { return }
+        if let door { all[index].credentials = all[index].credentials.with(door: door) }
+        if let name { all[index].name = name }
+        guard let data = try? JSONEncoder().encode(all), (try? environment.secrets.write(data, as: Self.place)) != nil else { return }
+        saved = all
     }
 
     #if DEBUG
@@ -179,10 +225,8 @@ public final class AppModel {
         var problem: String?
         do {
             try await machine.removeThisDevice()
-        } catch MachineFailure.unpaired {
-            // Another Tailscale login is refused in the same way as a phone that is not in the list any more.
-            problem = "\(machine.name) refused this pairing, so it may still list this phone. "
-                + "Run \"monad device list\" there to see, and \"monad device revoke\" to end it."
+        } catch where machine.reach == .unpaired {
+            // The computer said meanwhile that it removed this phone.
         } catch {
             problem = "\(machine.name) could not be told. Run \"monad device revoke\" there as well."
         }
@@ -191,6 +235,7 @@ public final class AppModel {
         do { try environment.secrets.write(JSONEncoder().encode(all), as: Self.place) } catch { return "The Keychain did not take the change." }
         saved = all
         let remainingHits = hits?.filter { $0.machineId != machine.id }
+        onLeave(machine.id)
         machines.removeAll { $0.id == machine.id }
         if filter == machine.id { filter = nil }
         hits = remainingHits
@@ -200,13 +245,6 @@ public final class AppModel {
             try? MachineStore.remove(folder.appending(path: "\(machine.id).sqlite"))
         }
         return problem
-    }
-
-    public func retry(_ machine: MachineModel) async {
-        guard self.machine(machine.id) === machine, machine.reach == .unpaired else { return }
-        await machine.stop()
-        guard self.machine(machine.id) === machine, await machine.retryPairing() else { return }
-        if isActive, self.machine(machine.id) === machine { machine.start() }
     }
 
     // MARK: What the list shows
@@ -229,10 +267,15 @@ public final class AppModel {
     /// nor of one that has not given its list yet: one that says nothing counts as out of reach only after a while.
     public var nothingWaits: String {
         func names(_ some: [MachineModel]) -> String { some.map(\.name).formatted(.list(type: .and).locale(Locale(identifier: "en"))) }
-        let away = machines.filter { !$0.reach.isHopeful }
+        let away = machines.filter { if case .off(_, let failure) = $0.reach { failure.isOutOfReach } else { false } }
+        // It is there, or something at its address is.
+        let mute = machines.filter { if case .off(_, let failure) = $0.reach { !failure.isOutOfReach } else { false } }
+        let gone = machines.filter { $0.reach == .unpaired }
         let silent = machines.filter { $0.reach.isHopeful && !$0.knowsQuestions }
         var why: [String] = []
         if !away.isEmpty { why.append("\(names(away)) cannot be reached") }
+        if !mute.isEmpty { why.append("\(names(mute)) \(mute.count == 1 ? "sends" : "send") nothing") }
+        if !gone.isEmpty { why.append("\(names(gone)) removed this phone") }
         if !silent.isEmpty { why.append("\(names(silent)) \(silent.count == 1 ? "has" : "have") not answered yet") }
         let rest = why.isEmpty ? nil : "\(why.joined(separator: ", and ")), so a question can still wait there."
         let words = [unreadableQuestions, rest].compactMap(\.self)
@@ -255,6 +298,8 @@ public final class AppModel {
     public func forgetNotice() { machines.forEach { $0.forgetNotice() } }
 
     public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }
+    /// The computer of a session that was on the list. Nil when one with other keys has its id by now.
+    public func machine(of item: SessionItem) -> MachineModel? { machines.first { $0.id == item.machineId && $0.computerKeys == item.computerKeys } }
 
     private func clearSearch() {
         searching?.cancel()

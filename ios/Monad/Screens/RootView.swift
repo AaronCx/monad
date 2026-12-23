@@ -46,12 +46,21 @@ struct RootView: View {
             guard column == .sidebar, width == .compact, selection != nil else { return }
             if .now - chosenAt < .seconds(1) { column = .detail } else { selection = nil }
         }
+        // The next one with this id can have other keys, and what was open is none of its sessions.
+        .onAppear {
+            app.onLeave = {
+                if selection?.hasPrefix($0 + " ") == true { selection = nil }
+                if renaming?.machineId == $0 { renaming = nil }
+            }
+        }
+        // One that began before the app was ended goes on by itself, and the person has to see it.
+        .onChange(of: app.pairing.goesOn, initial: true) { if app.pairing.goesOn, sheet == nil { sheet = .pair } }
         .sheet(item: $sheet) { sheet in
             Group {
                 switch sheet {
                 case .mixed: MixedBrowser(app: app) { self.sheet = .pair }
                 case .new: NavigationStack { NewSessionScreen(new: NewSessionModel(app)) { open($0) } }
-                case .pair: NavigationStack { PairScreen(pairing: PairingModel(app)) }
+                case .pair: NavigationStack { PairScreen(pairing: app.pairing) }
                 case .questions: NavigationStack { NeedsYouScreen(app: app) { open($0) } }
                 case .usage: NavigationStack { UsageScreen(usage: UsageModel(app)) }
                 case .settings: NavigationStack { SettingsScreen(app: app) { self.sheet = .pair } }

@@ -109,14 +109,15 @@ import Testing
 
     /// The machine's stream, of which only the queues count here.
     private struct QueueNews {
-        private var stream: AsyncThrowingStream<Data, any Error>.Iterator
+        private var stream: AsyncThrowingStream<StreamPart, any Error>.Iterator
         private var parser = SSEParser()
         private var waiting: [MachineEvent] = []
 
-        init(_ stream: AsyncThrowingStream<Data, any Error>) { self.stream = stream.makeAsyncIterator() }
+        init(_ stream: AsyncThrowingStream<StreamPart, any Error>) { self.stream = stream.makeAsyncIterator() }
 
         mutating func next() async throws -> MachineEvent? {
-            while waiting.isEmpty, let data = try await stream.next() {
+            while waiting.isEmpty, let part = try await stream.next() {
+                guard case .event(let data) = part else { continue }
                 waiting += try parser.feed(data).filter { $0.name == "queue" }.map(MachineEvent.init)
             }
             return waiting.isEmpty ? nil : waiting.removeFirst()
@@ -158,7 +159,8 @@ import Testing
     ) async throws -> LogEvent {
         let stream = try await client.openEvents(of: session, after: seq)
         var parser = SSEParser()
-        for try await data in stream {
+        for try await part in stream {
+            guard case .event(let data) = part else { continue }
             for frame in try parser.feed(data) where frame.name == "event" {
                 let event = try JSONDecoder().decode(LogEvent.self, from: Data(frame.data.utf8))
                 if matching(event) { return event }

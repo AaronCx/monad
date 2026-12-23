@@ -1,10 +1,10 @@
 import Foundation
 import MonadKit
+import MonadModels
 import SwiftUI
 
 struct MixedSessions: View {
-    let client: MachineClient
-    let onUnpaired: () -> Void
+    let access: MixedAccess
     @State private var machine: MachineInfo?
     @State private var sessions: [MixedSessionSummary] = []
     @State private var hasLoadedSessions = false
@@ -16,6 +16,8 @@ struct MixedSessions: View {
     @State private var selection: String?
     @State private var busy = false
     @State private var message: String?
+
+    private var client: MachineClient { access.client }
 
     private var canStart: Bool {
         guard supportsMixed, !startUnverified else { return false }
@@ -67,10 +69,10 @@ struct MixedSessions: View {
         .disabled(busy)
         .navigationTitle("Mixed sessions")
         .navigationDestination(item: $selection) { id in
-            if let machine { MixedSession(client: client, machine: machine, id: id, onUnpaired: onUnpaired) }
+            if let machine { MixedSession(access: access, machine: machine, id: id) }
         }
         .navigationDestination(for: String.self) { id in
-            if let machine { MixedSession(client: client, machine: machine, id: id, onUnpaired: onUnpaired) }
+            if let machine { MixedSession(access: access, machine: machine, id: id) }
         }
         .task { load() }
     }
@@ -120,8 +122,8 @@ struct MixedSessions: View {
             do {
                 // Only fetch the ordinary project list on request. The computer checks folder status.
                 projects = try await client.projects()
-            } catch MachineFailure.unpaired {
-                onUnpaired()
+            } catch MachineFailure.unpaired, MachineFailure.removed {
+                // `MixedBrowser` closes this page with the pairing.
             } catch {
                 message = "Could not refresh registered projects."
             }
@@ -136,7 +138,7 @@ struct MixedSessions: View {
         Task {
             defer { busy = false }
             if cursor == nil, !start {
-                do {
+                do throws(MachineFailure) {
                     let machine = try await client.machine()
                     self.machine = machine
                     supportsMixed = machine.supportsMixedSessions
@@ -146,26 +148,24 @@ struct MixedSessions: View {
                         message = "This computer does not offer mixed sessions. Check the host version and MONAD_APP_MIXED setting."
                         return
                     }
-                } catch MachineFailure.unpaired {
-                    onUnpaired()
-                    return
                 } catch {
+                    // `MixedBrowser` closes this page with the pairing.
+                    if error == .unpaired || error.isRemoval { return }
                     supportsMixed = false
-                    message = "Could not reach the paired computer. Refresh to reconnect."
+                    message = access.words(for: error)
                     return
                 }
             }
             if start {
                 do {
                     selection = try await client.startMixedSession(projectId: projectId)
-                } catch MachineFailure.unpaired {
-                    onUnpaired()
+                } catch MachineFailure.unpaired, MachineFailure.removed {
                     return
                 } catch MachineFailure.refused(_, "project_unavailable", _) {
                     projects?.removeAll { $0.id == projectId }
                     message = "This project is unavailable. Refresh projects or choose another."
                     return
-                } catch MachineFailure.unsigned {
+                } catch MachineFailure.notConfirmed {
                     message = "Session creation was not signed."
                     return
                 } catch {
@@ -182,8 +182,8 @@ struct MixedSessions: View {
                     startUnverified = false
                     hasLoadedSessions = true
                 }
-            } catch MachineFailure.unpaired {
-                onUnpaired()
+            } catch MachineFailure.unpaired, MachineFailure.removed {
+                // `MixedBrowser` closes this page with the pairing.
             } catch {
                 let failure = "Could not load sessions. Try refreshing."
                 message = [message, failure].compactMap { $0 }.joined(separator: " ")

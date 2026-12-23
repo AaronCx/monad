@@ -9,9 +9,12 @@ import SwiftUI
 @MainActor
 final class Demo {
     let app: AppModel
+    let phone: DemoPhone
     let studio: FakeMachine
     let tower: FakeMachine
     let attic: FakeMachine
+    /// Not paired. `-pairs YES` shows its terminal where a computer is added.
+    let shed: FakeMachine
     private(set) var sessions: [String: String] = [:]
 
     nonisolated static let now = Date(timeIntervalSince1970: 1_797_500_000 + 200)
@@ -79,16 +82,37 @@ final class Demo {
         ]
     }
 
-    init(pace: Duration = .milliseconds(45)) {
+    /// `patience`: how long the app waits for a computer before it says what is wrong. Nil for as long as on a real phone.
+    init(pace: Duration = .milliseconds(45), patience: Duration? = nil) {
+        phone = DemoPhone()
         studio = FakeMachine(name: "Studio", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a01", mixedDemo: true, pace: pace, script: Self.script)
         tower = FakeMachine(name: "Tower", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a02", pace: pace, script: Self.script)
         attic = FakeMachine(name: "Attic", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a03", pace: pace)
-        let network = FakeNetwork([studio, tower, attic])
+        shed = FakeMachine(name: "Shed", id: "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a04", pace: pace)
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), patience))
+    }
+
+    /// The app was ended, and is started again on the same phone.
+    init(again demo: Demo) {
+        (phone, studio, tower, attic, shed) = (demo.phone, demo.studio, demo.tower, demo.attic, demo.shed)
+        app = AppModel(Self.environment(phone, FakeNetwork([studio, tower, attic, shed]), nil))
+    }
+
+    private static func environment(_ phone: DemoPhone, _ network: FakeNetwork, _ patience: Duration?) -> AppEnvironment {
         var environment = AppEnvironment(
-            secrets: FakeSecrets(), folder: nil, transport: { network }, newKey: { SoftwareKey() }, key: { try SoftwareKey(rawRepresentation: $0) },
+            secrets: phone.secrets, folder: nil, transport: { network }, newKey: { SoftwareKey() }, key: { try phone.approvalKey($0) },
             handle: { ($0 as? SoftwareKey)?.rawRepresentation ?? Data() }, phoneName: "Duo")
-        environment.now = { Self.now }
-        app = AppModel(environment)
+        environment.requestKey = { handle throws(KeyMiss) in try phone.requestKey(handle) }
+        environment.newRequestKey = { SoftwareRequestKey() }
+        environment.now = { phone.now }
+        if let patience { environment.patience = patience }
+        return environment
+    }
+
+    /// Paired without a pairing.
+    func adopt(_ machine: FakeMachine) async {
+        let key = SoftwareKey()
+        await app.adopt(machine.device(named: "Duo", key: key), name: machine.name, key: key)
     }
 
     /// Fills the computers and pairs them.
@@ -109,6 +133,7 @@ final class Demo {
         sessions["notes"] = await tower.tell("Tidy the release notes", project: "atlas", model: "qwen", context: 0.18, lastLine: "Done. Nine entries, two of them merged into one.", at: Self.ago(6))
         sessions["runner"] = await tower.tell("Move the build to the new runner", project: "harbor-api", context: 0.88, lastLine: "The model server did not answer", at: Self.ago(70))
         await tower.set(state: .error, of: sessions["runner"]!)
+        await shed.tell("Label the seed boxes", lastLine: "Forty labels, in the order of the shelves", at: Self.ago(30))
         sessions["photos"] = await attic.tell("Import old photos", project: "shoebox", model: "sonnet", context: 0.33, lastLine: "1,204 files sorted by year", at: Self.ago(90))
         await studio.set(
             projects: [Project(id: "atlas", name: "atlas", branch: "main", lastSessionAt: "2"), Project(id: "harbor-api", name: "harbor-api", branch: "retry-uploads", lastSessionAt: "1")],
@@ -128,10 +153,7 @@ final class Demo {
             await studio.setQueueSample(in: paused, signatures: true, held: true, rows: [(id: "signed", text: "Check the version", recorded: true)])
         }
         await app.load()
-        for machine in [studio, tower, attic] where names.contains(machine.name) {
-            let key = SoftwareKey()
-            await app.adopt(machine.device(named: "Duo", key: key), name: machine.name, key: key)
-        }
+        for machine in [studio, tower, attic] where names.contains(machine.name) { await adopt(machine) }
         await app.becomeActive()
         await settle { self.app.machines.allSatisfy { $0.reach == .online } }
         await attic.set(isReachable: false)
@@ -240,11 +262,15 @@ final class Demo {
 
     func selection(_ name: String) -> String { "\(talk(name).machine.id) \(sessions[name]!)" }
 
-    private func settle(_ isSo: () async -> Bool) async {
+    private func settle(_ isSo: () async -> Bool) async { _ = await Self.comes(isSo) }
+
+    /// False when it did not come in a long time.
+    static func comes(_ isSo: () async -> Bool) async -> Bool {
         for _ in 0..<600 {
-            if await isSo() { return }
+            if await isSo() { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
+        return false
     }
 
     private static let limits: JSONValue = [
@@ -279,12 +305,20 @@ final class Demo {
 
 /// `-demo YES`: the app, to be used, without a computer.
 struct DemoScreen: View {
-    @State private var demo = Demo(pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45))
+    @State private var demo: Demo
+    @State private var terminal: DemoTerminal?
     @State private var isReady = false
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        let demo = Demo(pace: .milliseconds(UserDefaults.standard.bool(forKey: "quick") ? 5 : 45))
+        _demo = State(initialValue: demo)
+        _terminal = State(initialValue: UserDefaults.standard.bool(forKey: "pairs") ? DemoTerminal(demo.shed) : nil)
+    }
+
     var body: some View {
         RootView(app: demo.app)
+            .environment(\.demoTerminal, terminal)
             .overlay(alignment: .topLeading) { if UserDefaults.standard.bool(forKey: "counts") { DrawnCounts() } }
             // The UI tests wait for this: what arrives after it would move the list under their finger.
             .overlay(alignment: .topLeading) {

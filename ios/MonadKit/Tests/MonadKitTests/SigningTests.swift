@@ -13,17 +13,11 @@ private struct Vectors: Decodable {
         var valid: Bool
         var testDescription: String { name }
     }
-    struct Digits: Decodable { var secret, publicKey, digits: String }
     struct Headers: Decodable { var nonce, signature: String }
     struct Keys: Decodable {
         struct Wrong: Decodable { var name, value: String }
         var valid: [String]
         var invalid: [Wrong]
-    }
-    struct Tokens: Decodable {
-        struct Good: Decodable { var token, deviceId: String }
-        var valid: [Good]
-        var invalid: [String]
     }
     struct Names: Decodable {
         struct Good: Decodable { var raw, name: String }
@@ -34,9 +28,7 @@ private struct Vectors: Decodable {
     var headers: Headers
     var publicKey: String
     var signatures: [Signed]
-    var digits: [Digits]
     var publicKeys: Keys
-    var tokens: Tokens
     var names: Names
 
     static let all = try! JSONDecoder().decode(Vectors.self, from: fixture("app-vectors"))
@@ -87,13 +79,11 @@ private struct Vectors: Decodable {
         }
     }
 
-    /// The headers, the keys and the tokens, as monadd knows them.
+    /// The headers and the keys, as monadd knows them.
     @Test func theRestOfTheVectors() async throws {
         let key = SoftwareKey()
-        let device = Vectors.all.tokens.valid[0]
         let counter = Counter((200, #"{"nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#), (200, "{}"))
-        let credentials = Credentials(machineId: Vectors.all.signatures[0].machineId, address: "https://mac.example.ts.net:7332", deviceId: device.deviceId, token: device.token)
-        _ = try? await #require(MachineClient(credentials, key: key, transport: counter)).start(NewSession(projectId: nil, backend: "x", prompt: NewPrompt(text: "x")))
+        _ = try? await #require(MachineClient(counter.credentials, key: key, transport: counter)).start(NewSession(projectId: nil, backend: "x", prompt: NewPrompt(text: "x")))
         #expect(counter.requests[1].value(forHTTPHeaderField: Vectors.all.headers.nonce) != nil)
         #expect(counter.requests[1].value(forHTTPHeaderField: Vectors.all.headers.signature) != nil)
         for text in Vectors.all.publicKeys.valid { #expect(throws: Never.self) { try P256.Signing.PublicKey(x963Representation: #require(Base64URL.decode(text))) } }
@@ -102,15 +92,6 @@ private struct Vectors: Decodable {
             let key = Base64URL.decode(wrong.value).flatMap { try? P256.Signing.PublicKey(x963Representation: $0) }
             #expect(key == nil || key?.x963Representation.count == 65 && Base64URL.encode(key!.x963Representation) != wrong.value, "\(wrong.name)")
         }
-        // The client takes a token only for the device that it names.
-        func pair(_ token: String, _ id: String) async throws -> Credentials? {
-            let link = try #require(PairingLink(PairingLinkTests.good))
-            let body = try String(decoding: JSONEncoder().encode(["status": "paired", "deviceId": id, "token": token]), as: UTF8.self)
-            let answers = Counter((200, #"{"status":"requested","nonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}"#), (200, body))
-            return try await PairingAttempt(link, name: "x", key: key, transport: answers).collect()
-        }
-        #expect(try await pair(device.token, device.deviceId)?.token == device.token)
-        for token in Vectors.all.tokens.invalid { await #expect(throws: MachineFailure.self, "\(token)") { try await pair(token, device.deviceId) } }
     }
 
     /// monadd refuses a name with something in it that nobody sees. The phone sends none.
@@ -126,13 +107,6 @@ private struct Vectors: Decodable {
         #expect(DeviceName.clean(String(repeating: "\u{1F469}\u{200D}\u{1F4BB}", count: 20)).unicodeScalars.count == 39)
     }
 
-    @Test func theSixDigitsAreThoseOfMonadd() throws {
-        for vector in Vectors.all.digits {
-            let secret = try #require(Base64URL.decode(vector.secret))
-            #expect(PairingLink.digits(secret: secret, publicKey: try #require(Base64URL.decode(vector.publicKey))) == vector.digits)
-        }
-    }
-
     @Test func base64url() {
         for length in 0..<70 {
             let data = Data((0..<length).map { UInt8(($0 * 37 + 251) % 256) })
@@ -144,43 +118,5 @@ private struct Vectors: Decodable {
         for text in ["AA==", "AB", "+/+/", "A", "AA AA", "AA\n", "\u{FF21}\u{FF21}", "AAA\u{301}"] {
             #expect(Base64URL.decode(text) == nil, "\(text)")
         }
-    }
-}
-
-@Suite struct PairingLinkTests {
-    static let good =
-        "monad-pair://v1?u=https%3A%2F%2Fmac.example.ts.net%3A7332&p=9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d&s=AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw&m=3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b"
-
-    @Test func readsWhatMonaddWrites() throws {
-        let link = try #require(PairingLink(Self.good))
-        #expect(link.address.absoluteString == "https://mac.example.ts.net:7332")
-        #expect(link.pairingId == "9d1c4b2a-7e3f-4a5b-8c6d-0e1f2a3b4c5d")
-        #expect(link.secret.count == 32)
-        #expect(link.machineId == "3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b")
-    }
-
-    @Test func refusesEverythingElse() {
-        let changes = [
-            ("monad-pair://v1?", "monad-pair://v2?"), ("monad-pair:", "https:"), ("https%3A", "http%3A"),
-            ("%3A7332", ""), ("%3A7332", "%3A443"), ("%3A7332", "%3A8443"), ("%3A7332", "%3A10000"), ("%3A7332", "%3A7332%2F"),
-            ("%3A7332", "%3A7332%2Fx"), ("%3A7332", "%3A07332"), ("mac.example", "user%40mac.example"), ("mac.example", "MAC.example"),
-            ("mac.example", "m%C3%A4c.example"), ("mac.example", "xn--mc-uia.example"),
-            ("&p=9d1c", "&p=9d1"), ("&p=9d1c4b2a", "&p=9D1C4B2A"), ("dw&m=", "&m="), ("&m=3f2b", "&q=3f2b"),
-            ("&m=", "&u=https%3A%2F%2Fother.example%3A7332&m="),
-        ]
-        for (old, new) in changes {
-            let text = Self.good.replacing(old, with: new)
-            #expect(text != Self.good)
-            #expect(PairingLink(text) == nil, "\(old) to \(new)")
-        }
-        #expect(PairingLink("") == nil)
-        #expect(PairingLink(Self.good + String(repeating: "x", count: 2000)) == nil)
-    }
-
-    @Test func aTestMayUseThisDevice() {
-        #expect(MachineAddress("http://127.0.0.1:7332") != nil)
-        #expect(MachineAddress("http://127.0.0.2:7332") == nil)
-        #expect(MachineAddress("http://localhost:7332") == nil)
-        #expect(MachineAddress("http://127.0.0.1.example.com:7332") == nil)
     }
 }

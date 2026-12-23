@@ -34,7 +34,7 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         if case .tool(let call) = content { call } else { nil }
     }
 
-    var isPrompt: Bool {
+    public var isPrompt: Bool {
         if case .prompt = content { true } else { false }
     }
 

@@ -1,10 +1,18 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import MonadKit
 
 private func temporaryFile() -> URL {
     FileManager.default.temporaryDirectory.appending(path: "monadkit-\(UUID().uuidString)/machine.sqlite")
+}
+
+/// Whether the text is anywhere on the disk, also where SQLite keeps changes beside the file.
+private func isOnDisk(_ text: String, beside file: URL) throws -> Bool {
+    try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil).contains {
+        try Data(contentsOf: $0).range(of: Data(text.utf8)) != nil
+    }
 }
 
 private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> SessionSummary {
@@ -29,6 +37,23 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
             #expect(try await again.context(of: "s") == ContextUse(used: 42249, size: 1_000_000))
             #expect(try await again.commands(of: "s")?.map(\.name) == ["compact", "review"])
         }
+    }
+
+    /// Where nobody can say which words are new, the copy goes, on disk too, and comes again from the machine.
+    @Test func aCopyWithWordsThatCouldBeThereTwiceGoes() async throws {
+        let file = temporaryFile()
+        var joined = says(5, "wheel lands.")
+        joined.firstSeq = 4
+        let use = update(3, ["sessionUpdate": "usage_update", "used": 1, "size": 2])
+        let events = [asks(1, "go"), says(2, "The "), use, says(4, "wheel ")]
+        let store = try MachineStore(file: file)
+        for session in ["s", "other"] { await store.begin(session, with: EventPage(events: events, isFirst: true)) }
+        await #expect(throws: MachineStore.Missing()) { try await store.apply([joined], to: "s") }
+        #expect(try await store.place(of: "s") == nil)
+        #expect(try await store.rows(of: "s").isEmpty)
+        #expect(try await store.rows(of: "other") == build(events))
+        await store.close()
+        #expect(try await MachineStore(file: file).place(of: "s") == nil)
     }
 
     /// Only a message of a person begins a turn, so the end of this one also ends what ran before the agent said that.
@@ -121,15 +146,81 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         var named = summary("s")
         named.title = "pineapple"
         try await store.save([named])
-        func isThere() throws -> Bool {
-            let folder = file.deletingLastPathComponent()
-            return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).contains {
-                try Data(contentsOf: $0).range(of: Data("pineapple".utf8)) != nil
-            }
-        }
-        #expect(try isThere())
+        #expect(try isOnDisk("pineapple", beside: file))
         try await store.forget(session: "s")
-        #expect(try !isThere())
+        #expect(try !isOnDisk("pineapple", beside: file))
+    }
+
+    /// A session with a row, a draft and a message that was not sent.
+    private func fill(_ store: MachineStore) async throws {
+        await store.begin("s", with: EventPage(events: [asks(1, "pineapple")], isFirst: true))
+        try await store.save([summary("s")])
+        try await store.save(draft: "pineapple", for: "s")
+        try await store.save(outbox: Data("pineapple".utf8), for: "s")
+        await store.close()
+    }
+    private func isWhole(_ store: MachineStore) async throws -> Bool {
+        let (rows, sessions, place) = (try await store.rows(of: "s"), try await store.sessions(), try await store.place(of: "s"))
+        let (draft, outbox) = (try await store.draft(for: "s"), try await store.outbox(for: "s"))
+        return rows.count == 1 && sessions.count == 1 && place?.cursor == 1 && draft == "pineapple" && outbox == Data("pineapple".utf8)
+    }
+    private func isEmpty(_ store: MachineStore) async throws -> Bool {
+        let (rows, sessions, place) = (try await store.rows(of: "s"), try await store.sessions(), try await store.place(of: "s"))
+        let (draft, outbox) = (try await store.draft(for: "s"), try await store.outbox(for: "s"))
+        return rows.isEmpty && sessions.isEmpty && place == nil && draft.isEmpty && outbox == nil
+    }
+    private func owner(_ signKey: String, _ agreeKey: String) -> String {
+        Credentials(machineId: "m", address: "", deviceId: "d", proof: .init(signKey: signKey, agreeKey: agreeKey, door: "", requestKey: Data())).computerKeys
+    }
+
+    /// The file has the name of the computer's id, and whoever changes a link can write that there. So the keys decide whose it is, and both of
+    /// them have to be the same.
+    @Test(arguments: [("other", "agree"), ("sign", "other"), ("other", "other")]) func whatAnotherComputerLeftIsNotThere(signKey: String, agreeKey: String) async throws {
+        let file = temporaryFile()
+        try await fill(MachineStore(file: file, owner: owner("sign", "agree")))
+        let again = try MachineStore(file: file, owner: owner("sign", "agree"))
+        #expect(try await isWhole(again))
+        await again.close()
+        let other = try MachineStore(file: file, owner: owner(signKey, agreeKey))
+        #expect(try await isEmpty(other))
+        // At once, because iOS ends an app without closing anything.
+        #expect(try !isOnDisk("pineapple", beside: file))
+        await other.close()
+        #expect(try !isOnDisk("pineapple", beside: file))
+        // It does not come back with the first one either.
+        #expect(try await isEmpty(MachineStore(file: file, owner: owner("sign", "agree"))))
+    }
+
+    /// An app can be ended at any moment. A file that was emptied in part would open for nobody any more, or give the rest to the new owner.
+    @Test func theEmptyingIsOneStep() async throws {
+        let file = temporaryFile()
+        func change(_ sql: String) throws {
+            let db = try SQLite(path: file.path(percentEncoded: false))
+            try db.script(sql)
+            db.close()
+        }
+        try await fill(MachineStore(file: file, owner: "one"))
+        // A view does not go as a table does, and by then other tables are gone.
+        try change("ALTER TABLE outbox RENAME TO kept; CREATE VIEW outbox AS SELECT * FROM kept")
+        #expect(throws: SQLite.Failure.self) { _ = try MachineStore(file: file, owner: "two") }
+        try change("DROP VIEW outbox; ALTER TABLE kept RENAME TO outbox")
+        let first = try MachineStore(file: file, owner: "one")
+        #expect(try await isWhole(first))
+        await first.close()
+        #expect(try await isEmpty(MachineStore(file: file, owner: "two")))
+    }
+
+    /// An earlier version of the app did not write down whose it is.
+    @Test func aCopyWithoutAnOwnerIsOfNobody() async throws {
+        let file = temporaryFile()
+        try await fill(MachineStore(file: file, owner: "one"))
+        let db = try SQLite(path: file.path(percentEncoded: false))
+        try db.script("DROP TABLE owner; PRAGMA user_version = 2")
+        db.close()
+        let later = try MachineStore(file: file, owner: "one")
+        #expect(try await isEmpty(later))
+        try await fill(later)
+        #expect(try await isWhole(MachineStore(file: file, owner: "one")))
     }
 
     @Test func theOldestConversationsGoWhenSpaceIsShort() async throws {
@@ -248,6 +339,47 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try await store.rows(of: "s", limit: 1000).map(\.position) == Array(1...400))
     }
 
+    /// A copy that is good for nothing any more goes, also when the disk does not even let go of it. What is there is older than what was on
+    /// the screen, so it does not come back, and the new copy takes its place as soon as there is room.
+    @Test(arguments: [true, false]) func aCopyGoesAlsoWhenTheDiskKeepsIt(isUnclear: Bool) async throws {
+        let file = temporaryFile()
+        let store = try MachineStore(file: file)
+        let use = update(5, ["sessionUpdate": "usage_update", "used": 1, "size": 2])
+        let events = [asks(1, "go"), says(2, "One."), calls(3, "t"), says(4, "The "), use, says(6, "wheel "), says(7, "lands.")]
+        for session in ["s", "other"] { await store.begin(session, with: EventPage(events: Array(events[..<2]), isFirst: true)) }
+        if !isUnclear {
+            try await store.release("s")
+            try await store.spoil("s")
+        }
+        try await store.refuse()
+        if isUnclear { try await store.apply(Array(events[2..<6]), to: "s") }
+        var joined = says(7, "wheel lands.")
+        joined.firstSeq = 6
+        await #expect(throws: MachineStore.Missing()) { try await store.apply([joined], to: "s") }
+        func isGone() async throws {
+            #expect(try await store.place(of: "s") == nil)
+            #expect(try await store.rows(of: "s").isEmpty)
+            await #expect(throws: MachineStore.Missing()) { try await store.apply([says(8, "x")], to: "s") }
+            await #expect(throws: MachineStore.Missing()) { try await store.context(of: "s") }
+        }
+        try await isGone()
+        #expect(try await store.rows(of: "other") == build(Array(events[..<2])))
+        // The new one is in memory, and goes with whoever leaves it.
+        await store.begin("s", with: EventPage(events: events, isFirst: true))
+        #expect(try await store.rows(of: "s") == build(events))
+        #expect(try await store.place(of: "s")?.cursor == 7)
+        try? await store.release("s")
+        try await isGone()
+        try await store.refuse(false)
+        try await isGone()
+        // With room again it is on disk, and is read from there.
+        await store.begin("s", with: EventPage(events: events, isFirst: true))
+        try await store.release("s")
+        #expect(try await store.rows(of: "s") == build(events))
+        await store.close()
+        #expect(try await MachineStore(file: file).rows(of: "s") == build(events))
+    }
+
     @Test func forgettingAMachineLeavesNothing() async throws {
         let file = temporaryFile()
         var store: MachineStore? = try MachineStore(file: file)
@@ -289,7 +421,7 @@ private actor Machine: SessionSource {
     }
 
     /// Gives a part of what there is, in pieces, and breaks; or all of it, and stays.
-    func openEvents(of _: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+    func openEvents(of _: String, after seq: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
         connections += 1
         let data = frames(after: seq)
         let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
@@ -306,12 +438,24 @@ private actor Machine: SessionSource {
             }
             open = out
         }
-        return stream
+        return .proven(stream)
     }
 
     func add(_ event: LogEvent) {
         log.append(event)
         open?.yield(frames(after: event.seq - 1))
+    }
+}
+
+extension AsyncThrowingStream where Element == StreamPart, Failure == any Error {
+    /// The computer has shown who it is, and these are its events, whole or cut anywhere. The seal is not what is tested here.
+    static func proven(_ chunks: AsyncThrowingStream<Data, any Error>) -> Self {
+        let hasBegun = Mutex(false)
+        return Self {
+            if !hasBegun.withLock({ exchange(&$0, with: true) }) { return .proven }
+            var reader = chunks.makeAsyncIterator()
+            return try await reader.next().map(StreamPart.event)
+        }
     }
 }
 
@@ -408,11 +552,11 @@ private actor Machine: SessionSource {
                 try? await Task.sleep(for: .milliseconds(2))
                 return EventPage(events: [asks(1, "go")], isFirst: true)
             }
-            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
                 open += 1
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 out.onTermination = { _ in Task { await self.close() } }
-                return stream
+                return .proven(stream)
             }
             private func close() { open -= 1 }
         }
@@ -446,11 +590,11 @@ private actor Machine: SessionSource {
                 let page = #"{"isFirst":true,"events":[{"seq":1,"ts":"","kind":"prompt","payload":{"prompt":[{"type":"text","text":"half \ud83d!"}]}},{"seq":2,"kind":7},{"seq":3,"ts":"","kind":"new","payload":\#(deep)},{"kind":"lost"}]}"#
                 do { return try JSONText.read(EventPage.self, from: Data(page.utf8)) } catch { throw .unreadable("\(error)") }
             }
-            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 let ask = #"{"seq":4,"ts":"","kind":"permission_requested","payload":{"toolCall":{"toolCallId":"t","title":"cut \ud83d"},"options":[]}}"#
                 out.yield(Data("id: 4\ndata: \(ask)\n\nid: 5\ndata: {\n\nid: 6\ndata: \(#"{"seq":6,"ts":"","kind":"prompt","payload":{}}"#)\n\n".utf8))
-                return stream
+                return .proven(stream)
             }
         }
         let store = try MachineStore()
@@ -498,11 +642,11 @@ private actor Machine: SessionSource {
                 try? await Task.sleep(for: .milliseconds(3))
                 return EventPage(events: (100...110).map { asks($0, "go") }, isFirst: false)
             }
-            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> {
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> {
                 open += 1
                 let (stream, out) = AsyncThrowingStream<Data, any Error>.makeStream()
                 out.onTermination = { _ in Task { await self.close() } }
-                return stream
+                return .proven(stream)
             }
             private func close() { open -= 1 }
         }
@@ -546,10 +690,74 @@ private actor Machine: SessionSource {
         #expect(try await store.rows(of: "s", limit: 1000) == expected)
     }
 
+    /// A machine that is not there. One that is silent keeps whoever asks until he gives up.
+    private actor Away: SessionSource {
+        private(set) var asked = 0
+        let isSilent: Bool
+        init(isSilent: Bool = false) { self.isSilent = isSilent }
+
+        func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage {
+            asked += 1
+            if isSilent { try? await Task.sleep(for: .seconds(300)) }
+            throw .unreachable("")
+        }
+        func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> { throw .unreachable("") }
+    }
+
+    /// Of a conversation that is not on the phone, so it begins with its first page.
+    private func feed(from away: Away, _ clock: ManualClock) async throws -> (SessionFeed<ManualClock>, Collector<SessionFeed<ManualClock>.News>) {
+        var backoff = Backoff()
+        backoff.random = { 1 }
+        let feed = SessionFeed(session: "s", source: away, store: try MachineStore(), clock: clock, backoff: backoff)
+        let seen = Collector(feed.news)
+        await feed.start()
+        return (feed, seen)
+    }
+
+    /// Leaves it while time stands still, so whoever waits for the end of a pause does not get away.
+    private func leave(_ feed: SessionFeed<ManualClock>, _ seen: Collector<SessionFeed<ManualClock>.News>, _ clock: ManualClock) async throws {
+        let leaving = Task { await feed.stop() }
+        try await eventually("the end") { await seen.isOver }
+        #expect(clock.sleeping == 0)
+        // Else one that is kept would keep all the tests.
+        clock.advance(by: .seconds(60))
+        await leaving.value
+    }
+
+    /// As with a stream that broke: the next try is now, and the one after it comes soon.
+    @Test func doesNotWaitForTheFirstPageWhenTheNetworkIsBack() async throws {
+        let clock = ManualClock()
+        let (feed, seen) = try await feed(from: Away(), clock)
+        func waits() async -> [Duration] {
+            await seen.items.compactMap { if case .disconnected(_, let wait) = $0 { wait } else { nil } }
+        }
+        for (count, wait) in [(1, Duration.milliseconds(500)), (2, .seconds(1)), (3, .seconds(2))] {
+            try await eventually("loss \(count)") { await waits().count == count }
+            try await eventually("a pause") { clock.sleeping > 0 }
+            clock.advance(by: wait)
+        }
+        try await eventually("loss 4") { await waits().count == 4 }
+        try await eventually("a pause") { clock.sleeping > 0 }
+        await feed.retryNow()
+        try await eventually("asked at once") { await waits().count == 5 }
+        #expect(await waits() == [0.5, 1, 2, 4, 0.5].map { Duration.seconds($0) })
+        try await leave(feed, seen, clock)
+    }
+
+    @Test(arguments: [true, false]) func leavingDoesNotWaitForTheFirstPage(isSilent: Bool) async throws {
+        let clock = ManualClock()
+        let away = Away(isSilent: isSilent)
+        let (feed, seen) = try await feed(from: away, clock)
+        try await eventually("asked, or in the pause after it") { isSilent ? await away.asked == 1 : clock.sleeping > 0 }
+        try await leave(feed, seen, clock)
+        #expect(await seen.items.count == (isSilent ? 0 : 1))
+        #expect(await away.asked == 1)
+    }
+
     @Test func saysWhenASessionIsGone() async throws {
         struct Gone: SessionSource {
             func events(of _: String, before _: Int64?, limit _: Int) async throws(MachineFailure) -> EventPage { throw .refused(status: 404, code: "not_found", message: "") }
-            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<Data, any Error> { throw .unpaired }
+            func openEvents(of _: String, after _: Int64) async throws(MachineFailure) -> AsyncThrowingStream<StreamPart, any Error> { throw .unpaired }
         }
         let feed = SessionFeed(session: "s", source: Gone(), store: try MachineStore(), clock: ContinuousClock())
         let seen = Collector(feed.news)
