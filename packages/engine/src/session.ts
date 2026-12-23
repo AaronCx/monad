@@ -1514,9 +1514,9 @@ export class SessionManager {
       } else if (decides) {
         this.releaseHold(id, false);
         session.actedAfterCancel = session.cancelled === true;
-      }
-      if (prompt.withDenial && (decides || !mayGo)) {
-        session.wordsWithDenials = [...(session.wordsWithDenials ?? []), prompt.promptId];
+        if (prompt.withDenial) {
+          session.wordsWithDenials = [...(session.wordsWithDenials ?? []), prompt.promptId];
+        }
       }
       this.changed({ sessionId: id, kind: "queue" });
       if (!session.promptLock.held) {
@@ -2299,9 +2299,7 @@ export class SessionManager {
       const writing = this.store.writing;
       if (writing.queueLength(id) > 0) {
         const decided = session.cancelled === true && session.actedAfterCancel === true;
-        const words = session.wordsWithDenials?.filter((promptId) => writing.promptRow(id, promptId)?.state === "queued") ?? [];
-        // Where nothing asks they decide nothing for what waits before them. At the front they are looked at, and kept back.
-        const wordsWait = this.permissionsNow(id) === "ask" ? words.length > 0 : words.includes(writing.queue(id)[0]?.promptId ?? "");
+        const wordsWait = session.wordsWithDenials?.some((words) => writing.promptRow(id, words)?.state === "queued") === true;
         const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok" && !wordsWait);
         if (holds || writing.held(id)) {
           this.holdQueue(id);

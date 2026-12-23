@@ -146,7 +146,8 @@ fix mode or to a review neither, and after a new start of monadd every queue wai
 message sends these too. A queue that waits because somebody pressed Stop is another thing: that waits for a person, and where
 nothing asks only a message that may go there is one. A queue after an answer that failed, or that the agent broke off, waits for a
 person too. Where the session asks, the words of a denial let it go on after such a break. Where nothing asks they do not: they
-wait with the rest, and the log says so when they are the next in the queue.
+wait with the rest, with no line in the log, also after the session asks again, and the person's next message sends them.
+A message that waited for another choice of the model since before (record 0017) waits for that choice, or for a message, also after.
 
 ## At the phone
 
