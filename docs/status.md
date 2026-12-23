@@ -54,6 +54,7 @@ the tests write another one into its record. Decision record 0011 has what is se
 | every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, with `main` in it | 4,024 pass, 17 skip, 0 fail (215 files) |
 | a one-shot `monad exec` on a fake local server, the bodies of its requests before the first step and after each one | the same bytes but for the ids of the calls |
 | the same after the last fixes: 480 random one-shot runs of the loop, many near the budget, with refusals and with errors in the middle of an answer, against `5f9310e` | the same bytes in every run but for the ids. In 240 more with half an emoji in the answers, that character is the only other difference |
+| the repository's CI on Windows and Linux, with `app/folders` and `fix/lost-ends` in it, before a pull request | passes on both |
 | 300 random chats of 16 messages that move between six sizes of model, with restarts and with text of two densities, before the last fixes and after them | all of the last four messages failed in 20 chats before and in 6 after. Those 6 are too long for their model with everything shortened |
 | 54 mutations, each taking one rule out (the ids, one message of the person, the line, the keys, the second shortening, each address and option, each sentence, each reason to drop the thinking, and so on) | 50 caught at first. For three a test was added, and catches them. The last one showed a filter that did nothing, and it is gone |
 | 27 more for the fixes of the review (the count of tokens, calls one by one, half an emoji, words that name a place, and so on) | 25 caught at first; for the other two a test was added, and catches them |
@@ -111,7 +112,6 @@ the tests write another one into its record. Decision record 0011 has what is se
   without its code for it, the chat is not shortened.
 - An error names no host and no path by the form of its words. A computer's bare name in an unusual sentence can get
   through, and a harmless word like `a.b.c` hides the sentence. monadd's log has it.
-- Nothing of this has run on Linux or on Windows yet.
 
 ## The end of a program that Bun does not tell
 
