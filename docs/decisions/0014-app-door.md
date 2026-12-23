@@ -564,12 +564,14 @@ the person, who takes them back (and, where messages are signed, then sends a si
 again and sends something.
 
 **The step in which it leaves.** Between a message's start and its sending a vendor can start, be opened again or take
-another model, and each can need any time. What was checked before that is old by then. So the engine gives the backend the
-question together with the message (`SessionBackend.prompt`, `beforeSend`), and every backend asks it right before it sends,
-with no wait in between: the ACP client once the model and the effort are set, monad's own loop in the call that sends the
-turn's first request to the model. It also asks whether the turn was cancelled or the session closed meanwhile, for a
-prompt of the computer too. monad's own loop asks again before it repeats a request that failed. The later requests of a
-turn are the turn that runs, and are not asked about. One test runs against every backend and says that each asks.
+another model, and each can need any time. What was checked before that is old by then. So the engine gives the backend
+the question together with the message (`SessionBackend.prompt`, `beforeSend`), and every backend asks it right before
+it sends, with no wait in between: the ACP client once the model and the effort are set, monad's own loop in the call
+that sends a request of the turn's first step to the model. It also asks whether the turn was cancelled or the session
+closed meanwhile, for a prompt of the computer too. That first step can have more than one request, because the AI SDK
+sends one that failed again, up to a minute later. Each of them asks, whatever failed: no connection, a 503, or an
+answer with status 200 that has nothing but an error, as a provider that is overloaded sends it. The requests of later
+steps are the turn that runs, and are not asked about. One test runs against every backend and says that each asks.
 
 A message stands in the log before it is sent, and monad's own loop makes each conversation from the log. So the event
 that ends a turn names its prompt when that was never let out to an agent or a model, whatever the reason: it was kept
@@ -591,19 +593,30 @@ as in fix mode: it needs a signature, and a folder where the phone may write in 
 no repository is not. The event of one that would be right in the mode from before says that the switch is under way,
 and that monad sends the message if it fails. So it does: a switch that fails, or is refused, lets the queue go on that
 it held, unless somebody cancelled or another turn failed meanwhile. After one that works the queue stays held, for a
-person. A switch that somebody asks for once the vendor has the message changes the turn that runs, as before: whoever
-does that at the computer sees the message in the log.
+person.
+
+When a vendor refuses a mode, monad stops it, and it can still be setting the model for a message then. That message goes
+back to the queue as well, whichever mode the switch was to, and from there to the next vendor. A vendor that failed by
+itself, or that monad stopped because it left its mode, fails the turn: the next one could do the same, without an end.
+One that dies while a switch asks it for the mode is as one that refuses it, so its message has one more try.
+
+A switch that somebody asks for once the vendor has the message changes the turn that runs, as before: whoever does that
+at the computer sees the message in the log.
 
 **The end of monadd** is no person's decision about a message. It cancels every turn that runs and then ends the vendors
 (`SessionManager.shutdown`). A message that no vendor and no model got by then goes back to the front of its queue, an
 event says so, and the next monadd holds that queue for a person, as after any restart. A message that they can have is
-not sent again; in monad's own loop that is one whose request is under way, not one whose request had failed. A vendor
-that still starts when the wait for it is over (`shutdownStartWaitMs`) is as a crash: the next monadd says that the turn
-was interrupted, and that message does not wait.
+not sent again. In monad's own loop that is one whose request is under way, or that a model has begun to answer, and not
+one whose last request failed, also by an error in an answer with status 200.
 
-Such an event also says what sends the message: as a rule any later message, once a phone may write there again. But
-where messages are signed by then, no later message sends one that has no signature. The person takes it back and sends
-it again, and the event says that too.
+A vendor that still starts when the wait for it is over (`shutdownStartWaitMs`) is as a crash, and so is a monadd that
+is killed before that. Its turn never says how it ended, so the session stays `running`, and the next monadd says that
+it was interrupted. That message does not wait for it: the person sends it again. A turn that a person had cancelled
+before is idle since then, and there the log does not say how it ended.
+
+The event of a message that goes back to its queue also says what sends it: as a rule any later message, once a phone
+may write there again. But where messages are signed by then, no later message sends one that has no signature. The
+person takes it back and sends it again, and the event says that too.
 
 A revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
 still comes up at its turn is taken back then: the machine stream says each as a change of the queue, and a repeat of
@@ -2321,8 +2334,10 @@ solve" there.
   `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`. That each
   backend asks as it sends: `packages/backends/test/contract.ts` (the ACP client and monad's own loop),
   `session-model.test.ts` (each reason, while Claude's model is set) and `native/provider.test.ts` (the very step, a
-  request that is repeated). A switch to fix mode that fails, and the end of monadd: `session-writing.test.ts`,
-  `session-close.test.ts` (a git that hangs) and `app-writing-monadd.test.ts` (a real monadd).
+  request that is repeated after each kind of failure, also of Anthropic's provider, and what a model can have as monadd
+  ends). A switch of the mode that fails, and the end of monadd: `session-writing.test.ts`, `session-model.test.ts` (the
+  real client, whose vendor refuses fix mode while it takes a model), `session-close.test.ts` (a git that hangs) and
+  `app-writing-monadd.test.ts` (a real monadd).
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
   and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too; what a
