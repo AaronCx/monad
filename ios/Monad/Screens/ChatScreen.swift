@@ -183,17 +183,22 @@ struct ChatScreen: View {
     /// Only when something is wrong, and what was there stays readable.
     @ViewBuilder private var connection: some View {
         switch talk.link {
-        case .lost where !talk.items.isEmpty:
-            HStack(spacing: Look.Gap.small) {
-                ProgressView().controlSize(.mini)
-                Text("Not connected. It goes on by itself.")
-            }
-            .font(.caption).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.medium).padding(.vertical, 6)
-            .background(Look.raised, in: .capsule).overlay { Capsule().strokeBorder(Look.line) }.padding(.top, Look.Gap.small)
-        case .ended(let why) where !talk.items.isEmpty:
+        case .lost where !talk.items.isEmpty && !talk.isWorthSaying:
+            underWay("Not connected. This phone keeps trying.")
+        case .lost(let why) where !talk.items.isEmpty, .ended(let why) where !talk.items.isEmpty:
             Text(why).font(.caption).foregroundStyle(Look.ink).padding(Look.Gap.medium).card().padding(Look.Gap.small)
+        case _ where talk.isCatchingUp && !talk.items.isEmpty: underWay("Reading what is new. That can take a while.")
         default: EmptyView()
         }
+    }
+
+    private func underWay(_ what: String) -> some View {
+        HStack(spacing: Look.Gap.small) {
+            ProgressView().controlSize(.mini)
+            Text(what)
+        }
+        .font(.caption).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.medium).padding(.vertical, 6)
+        .background(Look.raised, in: .capsule).overlay { Capsule().strokeBorder(Look.line) }.padding(.top, Look.Gap.small)
     }
 
     // MARK: Below

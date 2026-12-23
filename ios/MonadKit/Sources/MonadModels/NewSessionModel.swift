@@ -123,7 +123,7 @@ public final class NewSessionModel {
         }
         attempt = (ObjectIdentifier(machine), new)
         isSent = false
-        switch await machine.start(new, onSending: { self.isSent = true }) {
+        switch await machine.start(new, onSending: { self.isSent = $0 }) {
         case .success(let summary):
             unsure.remove(new.prompt.id)
             return machine.item(summary)
@@ -131,29 +131,27 @@ public final class NewSessionModel {
             let isRecorded = if case .refused(_, let code, _) = failure {
                 ["start_failed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
             } else { false }
-            let isUnsure = switch failure {
-            case .unreachable, .unreadable, .refused(500..., _, _): isSent && !isRecorded
-            case .refused, .unpaired, .unsigned: false
-            }
+            let isUnsure = failure.mayHaveRun && isSent && !isRecorded
             if isRecorded {
                 // The computer records these refusals against this id. A deliberate new Start can try again.
                 attempt = nil
                 unsure.remove(new.prompt.id)
             }
             if isUnsure { unsure.insert(new.prompt.id) }
-            problem = words(for: failure, machine.name, isUnsure: isUnsure)
+            problem = words(for: failure, machine, isUnsure: isUnsure)
             return nil
         }
     }
 
     /// Whoever reads only that this try failed would start a second session beside one that runs.
-    private func words(for failure: MachineFailure, _ computer: String, isUnsure: Bool) -> String {
-        let words = Words.of(failure, computer)
+    private func words(for failure: MachineFailure, _ machine: MachineModel, isUnsure: Bool) -> String {
+        let words = machine.words(for: failure)
         if unsure.isEmpty { return words }
-        if case .unsigned = failure {
+        if case .notConfirmed = failure {
             return "Not confirmed. This try was not sent, but an earlier one may have started a session. Check the list of sessions."
         }
         let doubt = isUnsure ? "The session may have started all the same. Check the list of sessions." : Self.earlier
+        if failure.isDoubt { return doubt }
         return "\(MachineModel.sentence(words)) \(doubt)"
     }
 }

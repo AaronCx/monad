@@ -1,8 +1,10 @@
 #!/bin/bash
-# gallery.sh OUT: draws the gallery (Monad/Gallery) into PNG files, on an iPhone simulator. Needs `make build` first.
+# gallery.sh OUT [-only START]: draws the gallery (Monad/Gallery) into PNG files, on an iPhone simulator. Needs `make build` first.
+# With -only 2 it draws those whose names begin with "2".
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OUT="${1:?usage: gallery.sh <folder>}"
+OUT="${1:?usage: gallery.sh <folder> [-only <start of a name>]}"
+shift
 APP=build/DerivedData/Build/Products/Debug-iphonesimulator/Monad.app
 ID=com.aaroncx.monad
 UDID=$(scripts/sim.sh "${SIM:-iPhone Duo}")
@@ -11,7 +13,7 @@ xcrun simctl bootstatus "$UDID" -b | tail -1
 xcrun simctl install "$UDID" "$APP"
 DATA=$(xcrun simctl get_app_container "$UDID" "$ID" data)
 rm -rf "$DATA/Documents/gallery"
-xcrun simctl launch "$UDID" "$ID" -gallery export
+xcrun simctl launch "$UDID" "$ID" -gallery export "$@"
 for _ in $(seq 1 900); do
   [[ -f "$DATA/Documents/gallery/done" || -f "$DATA/Documents/gallery/failed" ]] && break
   sleep 1

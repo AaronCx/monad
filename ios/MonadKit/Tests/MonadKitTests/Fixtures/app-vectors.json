@@ -192,28 +192,6 @@
       "valid": false
     }
   ],
-  "digits": [
-    {
-      "secret": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw",
-      "publicKey": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI",
-      "digits": "189021"
-    },
-    {
-      "secret": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw",
-      "publicKey": "BKcpRwywKJBYAJ6gY0D9e7K6mXLWqtPWNfn8ItFP9RBfWtbUTYzpvNbrhrLzoplaL3yydO9bDk4Mzd-tyFNB55w",
-      "digits": "014356"
-    },
-    {
-      "secret": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw",
-      "publicKey": "BNJZY3BkUOio07DpFGg55O-oNy8TNLZGlytRsgVtQM7h1bnjfeBu3WZZyuLFM693BKMyufzD1xcg8NfY8fci3H4",
-      "digits": "132239"
-    },
-    {
-      "secret": "qVOwAnOA3uHTsGMC3DAry1XigBQJNUPqUVVLQGMUXdc",
-      "publicKey": "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI",
-      "digits": "013573"
-    }
-  ],
   "publicKeys": {
     "valid": [
       "BIYC90p-VUh2ZjQH_OZTRuy9zIK-0-Bj1YjX8Jt_YG4v41LULj5sA7DWFcBDA9FO70Ls4p_Vp52YPOodl0awZeI",
@@ -245,23 +223,6 @@
         "name": "standard base64",
         "value": "BIYC90p+VUh2ZjQH/OZTRuy9zIK+0+Bj1YjX8Jt/YG4v41LULj5sA7DWFcBDA9FO70Ls4p/Vp52YPOodl0awZeI="
       }
-    ]
-  },
-  "tokens": {
-    "valid": [
-      {
-        "token": "mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g",
-        "deviceId": "019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b"
-      }
-    ],
-    "invalid": [
-      "MND_019B2A4C-5D6E-7F80-9A1B-2C3D4E5F6A7B_BRIFLDLGU2BTEOEUOA67YNXI7_WJFIMWPUPXZHF-I5G",
-      "mnd-019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g",
-      "mnd_3f2b8c1e-6a4d-4e2f-9b7a-1c5d8e0f2a6b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g",
-      "mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5",
-      "mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g=",
-      "mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5gA",
-      " mnd_019b2a4c-5d6e-7f80-9a1b-2c3d4e5f6a7b_BRIfLDlGU2BteoeUoa67yNXi7_wJFiMwPUpXZHF-i5g"
     ]
   },
   "names": {

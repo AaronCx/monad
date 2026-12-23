@@ -35,6 +35,8 @@ final class ManualClock: Clock, @unchecked Sendable {
     var now: Instant { lock.withLock { time } }
     var minimumResolution: Duration { .zero }
     var sleeping: Int { lock.withLock { sleepers.count } }
+    /// How long the one waits who waits longest.
+    var longestSleep: Duration { lock.withLock { sleepers.map { time.duration(to: $0.until) }.max() ?? .zero } }
 
     func sleep(until deadline: Instant, tolerance _: Duration?) async throws {
         let id = UUID()

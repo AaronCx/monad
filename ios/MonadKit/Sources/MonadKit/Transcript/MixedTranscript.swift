@@ -49,7 +49,8 @@ public struct MixedTranscript: Sendable {
     }
 
     /// Read now, then while the host is working. Cancellation stops observation, never the remote turn.
-    /// Calling this again after returning to the screen starts at the last event already displayed.
+    /// Calling this again after returning to the screen starts at the last event already displayed. While the phone is locked nothing can be
+    /// read, so it ends, and whoever shows it calls it again once the phone is unlocked.
     @MainActor
     public func follow<C: Clock>(
         in id: String, using client: MachineClient, clock: C, backoff: Backoff = Backoff(),
@@ -85,9 +86,9 @@ public struct MixedTranscript: Sendable {
             } catch {
                 guard !Task.isCancelled else { return }
                 update(current, error)
-                if error.isFinal { return }
+                if error.isFinal || error == .locked { return }
                 if case .unreadable = error { return }
-                try? await clock.sleep(for: backoff.delay(afterFailures: failures))
+                try? await clock.sleep(for: backoff.pause(after: error, failures: failures))
                 failures += 1
             }
         }

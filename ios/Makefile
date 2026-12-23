@@ -25,10 +25,14 @@ uitest: generate
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \
 	  -resultBundlePath build/UITests.xcresult $(UI)
 
-# As it goes to the store, where the key that tests use must not exist. The other name shows that the look is at the right place.
+# As it goes to the store, where nothing of `#if DEBUG` may exist: the keys that tests use, the computer's side of the proof, the
+# computers of the demo, and the way to a monadd of a test on this device. The other name shows that the look is at the right place.
+# The names of types and functions are in this file because it is not stripped. A text as short as MONAD_APP_PORT is not in it, whether
+# the code is there or not, so the look is for the name of the function that takes the port.
+DEBUG_NAMES = Software(Request)?Key|ProofComputer|Fake(Machine|Door|Mixed|Secrets|Network)|Demo(Phone|Terminal)|loopbackPort
 release: generate
 	xcodebuild -project Monad.xcodeproj -scheme Monad -configuration Release -destination 'generic/platform=iOS Simulator' \
 	  -derivedDataPath build/DerivedData -jobs $(JOBS) CODE_SIGNING_ALLOWED=NO build
 	strings - build/DerivedData/Build/Products/Release-iphonesimulator/Monad.app/Monad > build/strings.txt
 	grep -q SecureEnclaveKey build/strings.txt
-	! grep SoftwareKey build/strings.txt
+	! grep -E '$(DEBUG_NAMES)' build/strings.txt

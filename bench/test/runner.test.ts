@@ -193,8 +193,9 @@ function fakeHarbor(configPath: string): HarborJob {
       blip: "smoke-error",
       malformed: "smoke-error",
     } as const;
-    // The tests ran just now.
+    // The tests ran just now. Times are whole milliseconds, so they begin in a later one than the agent's last.
     agentEnded = Date.now();
+    while (testsMs > 0 && Date.now() === agentEnded) await Bun.sleep(1);
     const tests = new Date().toISOString();
     testing();
     if (testsMs > 0) await Bun.sleep(testsMs);

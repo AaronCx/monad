@@ -1,5 +1,6 @@
 import Foundation
 import MonadKit
+import Synchronization
 import Testing
 
 @testable import MonadModels
@@ -12,7 +13,31 @@ func environment(_ machines: [FakeMachine], secrets: FakeSecrets = FakeSecrets()
     (backoff.first, backoff.longest) = (.milliseconds(2), .milliseconds(10))
     environment.backoff = backoff
     environment.patience = .milliseconds(20)
+    environment.requestKey = { handle throws(KeyMiss) in try SoftwareRequestKey(handle: handle) }
+    environment.newRequestKey = { SoftwareRequestKey() }
+    environment.pause = { _ in try? await Task.sleep(for: .milliseconds(2)) }
     return environment
+}
+
+/// The time that a computer is given after its line broke. It is over when the test says so, and not when the machine is slow.
+final class Patience: Sendable {
+    private let state = Mutex((begun: 0, over: 0, isUp: false))
+    var begun: Int { state.withLock { $0.begun } }
+    /// Nobody waits any more: it is up, or it was given up.
+    var isOver: Bool { state.withLock { $0.begun == $0.over } }
+    func end() { state.withLock { $0.isUp = true } }
+
+    func wait() async {
+        state.withLock { $0.begun += 1 }
+        for _ in 0..<60_000 where !state.withLock({ $0.isUp }) {
+            do { try await Task.sleep(for: .milliseconds(2)) } catch { break }
+        }
+        state.withLock { $0.over += 1 }
+    }
+}
+
+extension FakeSecrets {
+    func has(_ name: String) -> Bool { ((try? read(name)) ?? nil) != nil }
 }
 
 /// A person who can cancel Face ID.
@@ -38,6 +63,14 @@ struct AskingKey: DeviceKey {
         try await Task.sleep(for: .milliseconds(2))
     }
     Issue.record("never: \(what)")
+}
+
+/// Pairs an app that is on screen with one of its computers once more. The computer knows the phone as another one then.
+@MainActor func pairAnew(_ app: AppModel, with machine: FakeMachine) async throws -> MachineModel {
+    let key = SoftwareKey()
+    try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+    try await eventually("paired anew") { app.machine(machine.id)?.reach == .online }
+    return try #require(app.machine(machine.id))
 }
 
 /// An app that is paired with these computers and on screen.

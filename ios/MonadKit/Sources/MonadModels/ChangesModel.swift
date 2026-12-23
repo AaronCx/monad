@@ -22,7 +22,7 @@ public final class ChangesModel {
             let found = try await conversation.machine.client.changes(of: conversation.session)
             if found.version != list?.version { (diffs, cut) = ([:], []) }
             (list, problem) = (found, nil)
-        } catch { problem = Words.of(error, conversation.machine.name) }
+        } catch { problem = conversation.machine.words(for: error) }
     }
 
     public func open(_ index: Int) async {
@@ -36,6 +36,6 @@ public final class ChangesModel {
         } catch MachineFailure.refused(_, "changes_moved", _) {
             // The list is another one by now.
             await load()
-        } catch { problem = Words.of(error, conversation.machine.name) }
+        } catch { problem = conversation.machine.words(for: error) }
     }
 }
