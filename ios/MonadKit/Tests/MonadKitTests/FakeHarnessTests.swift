@@ -22,7 +22,7 @@ import Testing
     private static let rounds = 500
 
     /// What a stream says, one after the other.
-    private struct News {
+    struct News {
         private var stream: AsyncThrowingStream<StreamPart, any Error>.Iterator
         private var parser = SSEParser()
         private var waiting: [ServerSentEvent] = []
@@ -127,7 +127,7 @@ import Testing
         #expect(log.map(\.kind) == [.sessionCreated, .error, .closed])
         #expect(log[1].payload == ["message": "the vendor does not offer model \"opus\" (offered: sonnet)"])
         #expect(try await client.machine().backends?.first?.models == [Self.opus, Self.sonnet])
-        await #expect(throws: Self.refused(409, "prompt_id_reused", "This message id was already used for another text.")) {
+        await #expect(throws: MachineFailure.startedBefore(session: made[0].id)) {
             try await client.start(new("claude-acp", "sonnet", "medium", folder: "f"))
         }
         await #expect(throws: Self.noEffort) { try await client.start(new("claude-acp", "sonnet", "high", folder: "f", id: "q")) }
@@ -245,15 +245,15 @@ import Testing
         let studio = FakeMachine(name: "Studio")
         let client = try await phone(studio)
         let own = await studio.tell("a", model: nil), chosen = await studio.tell("b", model: "sonnet", effort: "medium"), gone = await studio.tell("c", model: "opus-9")
-        #expect(try await client.options(of: own) == SessionOptions(models: [Self.opus, Self.sonnet]))
-        #expect(try await client.options(of: chosen) == SessionOptions(models: [Self.opus, Self.sonnet], model: "sonnet", effort: "medium"))
+        #expect(try await client.options(of: own) == SessionOptions(models: [Self.opus, Self.sonnet], backend: "claude-acp"))
+        #expect(try await client.options(of: chosen) == SessionOptions(models: [Self.opus, Self.sonnet], model: "sonnet", effort: "medium", backend: "claude-acp"))
         // Its model is on no list any more, and that is said as it is.
-        #expect(try await client.options(of: gone) == SessionOptions(models: [Self.opus, Self.sonnet], model: "opus-9"))
+        #expect(try await client.options(of: gone) == SessionOptions(models: [Self.opus, Self.sonnet], model: "opus-9", backend: "claude-acp"))
 
         // The settings of a folder leave one out and name one of their own. Efforts that this session was not told are those of the list.
         await studio.set(models: [["id": "sonnet", "name": "Sonnet"], ["id": "team", "name": "Team", "description": "Ours"], ["id": "opus", "name": "Opus", "efforts": []]], of: chosen)
         let list = [ModelChoice(id: "sonnet", name: "Sonnet", efforts: ["medium", "high"]), ModelChoice(id: "team", name: "Team", description: "Ours"), ModelChoice(id: "opus", name: "Opus", efforts: [])]
-        #expect(try await client.options(of: chosen) == SessionOptions(models: list, model: "sonnet", effort: "medium"))
+        #expect(try await client.options(of: chosen) == SessionOptions(models: list, model: "sonnet", effort: "medium", backend: "claude-acp"))
         #expect(try await client.options(of: own).models == [Self.opus, Self.sonnet])
 
         // They can be read where nobody can change them.
@@ -272,9 +272,9 @@ import Testing
         await studio.add(backend: ["id": "native:openai-compatible", "name": "openai-compatible", "state": "not_installed"])
         let client = try await phone(studio)
         let (qwen, llama) = (ModelChoice(id: "qwen", name: "Qwen3.8 27B"), ModelChoice(id: "llama", name: "llama"))
-        let session = await studio.tell("a", model: "qwen")
-        #expect(try await client.options(of: session) == SessionOptions(models: [qwen, llama], model: "qwen"))
-        #expect(try await client.choose(model: "llama", effort: nil, in: session) == SessionOptions(models: [qwen, llama], model: "llama"))
+        let session = await studio.tell("a", model: "qwen"), local = "native:openai-compatible"
+        #expect(try await client.options(of: session) == SessionOptions(models: [qwen, llama], model: "qwen", backend: "\(local)/qwen"))
+        #expect(try await client.choose(model: "llama", effort: nil, in: session) == SessionOptions(models: [qwen, llama], model: "llama", backend: "\(local)/llama"))
         let summary = await studio.summary(of: session)
         #expect(summary?.backend == "native:openai-compatible/llama" && summary?.model == "llama")
         #expect(await studio.log(of: session).last?.payload["backend"] == "native:openai-compatible/llama")
@@ -283,8 +283,11 @@ import Testing
 
         // One that providers.json names no more is the first of its list, and one with an address of its own has no other.
         let old = await studio.tell("b", backend: "native:openai/old", model: nil), alone = await studio.tell("c", backend: "native:openai-compatible/qwen@http://127.0.0.1:9/v1", model: nil)
-        #expect(try await client.options(of: old) == SessionOptions(models: [ModelChoice(id: "old", name: "old"), ModelChoice(id: "gpt", name: "gpt")], model: "old"))
-        #expect(try await client.options(of: alone) == SessionOptions(models: [ModelChoice(id: "qwen", name: "qwen")], model: "qwen"))
+        // It has an entry of its own then, which leads back to it.
+        let entry = MachineInfo.Backend(
+            id: "native:openai/old", name: "old", state: .ready, harness: .init(id: "monad", name: "monad"), models: [ModelChoice(id: "old", name: "old")])
+        #expect(try await client.options(of: old) == SessionOptions(models: [ModelChoice(id: "old", name: "old"), ModelChoice(id: "gpt", name: "gpt")], model: "old", backend: entry.id, own: [entry]))
+        #expect(try await client.options(of: alone) == SessionOptions(models: [ModelChoice(id: "qwen", name: "qwen")], model: "qwen", backend: "\(local)/qwen@http://127.0.0.1:9/v1"))
         await #expect(throws: Self.noModel) { try await client.choose(model: "llama", effort: nil, in: alone) }
     }
 
@@ -331,7 +334,7 @@ import Testing
         #expect(try await choose("new") == ["new", nil])
         // A session that nobody chose a model for takes any effort that one of them has.
         let own = await studio.tell("b", model: nil)
-        #expect(try await client.choose(model: nil, effort: "medium", in: own) == SessionOptions(models: [Self.opus, Self.sonnet], effort: "medium"))
+        #expect(try await client.choose(model: nil, effort: "medium", in: own) == SessionOptions(models: [Self.opus, Self.sonnet], effort: "medium", backend: "claude-acp"))
     }
 
     /// Where nobody knows what a model has, the session's own keeps the effort that it runs with. Any other could have lost it.
@@ -373,7 +376,7 @@ import Testing
         // The next is the one of somebody at the computer, which names no device. There the vendor's own can be chosen too.
         await studio.chooseAtTheComputer(model: nil, effort: nil, in: session)
         #expect(try await log.nextInTheLog().payload == ["backend": "claude-acp", "by": "human"])
-        #expect(try await client.options(of: session) == SessionOptions(models: [Self.opus, Self.sonnet]))
+        #expect(try await client.options(of: session) == SessionOptions(models: [Self.opus, Self.sonnet], backend: "claude-acp"))
     }
 
     /// Ten a minute for each phone. A choice that changes nothing or is refused is none of them.
@@ -426,7 +429,7 @@ import Testing
         let session = await studio.tell("a"), other = await studio.tell("b", model: "sonnet")
         let hidden = ModelChoice(id: "opus", name: "Opus 5.5")
         #expect(try await client.machine().backends?.first?.models == [hidden, Self.sonnet])
-        #expect(try await client.options(of: session) == SessionOptions(models: [hidden, Self.sonnet], model: "opus"))
+        #expect(try await client.options(of: session) == SessionOptions(models: [hidden, Self.sonnet], model: "opus", backend: "claude-acp"))
         await #expect(throws: Self.noEffort) { try await client.choose(model: nil, effort: "high", in: session) }
         // A message to another model teaches nothing of this one.
         for (id, models) in [(other, [hidden, Self.sonnet]), (session, [Self.opus, Self.sonnet])] {
@@ -515,7 +518,7 @@ import Testing
         var one = try await refused()
         #expect(try await one.send("p1") == .started)
         #expect(try await one.events(until: .error) == ["p1", "error"])
-        let refusal: JSONValue = ["message": .string("\(Self.noOpus). The message waits: choose another model, and it is sent."), "refused": "model", "promptId": "p1", "waits": "choice", "notSent": "p1"]
+        let refusal: JSONValue = ["message": .string("\(Self.noOpus). The message waits: choose another model, and it is sent."), "refused": "model", "promptId": "p1", "waits": "choice", "notSent": "p1", "becomes": "waits"]
         #expect(await one.refusals() == [refusal])
         #expect(try await one.told(until: "error") == ["running", "held 1", "error"])
         #expect(try await one.waiting() == ["held", "p1 not signed"])
@@ -544,7 +547,7 @@ import Testing
         #expect(try await one.send("p1", signed: true) == .started)
         _ = try await one.events(until: .error)
         #expect(await one.refusals() == [
-            ["message": .string("\(Self.noOpus). The message waits: choose another model and send a message, and both are sent."), "refused": "model", "promptId": "p1", "waits": "message", "notSent": "p1"]
+            ["message": .string("\(Self.noOpus). The message waits: choose another model and send a message, and both are sent."), "refused": "model", "promptId": "p1", "waits": "message", "notSent": "p1", "becomes": "waits"]
         ])
         _ = try await one.client.choose(model: "sonnet", effort: nil, in: one.session)
         #expect(try await one.waiting() == ["held", "p1 signed"])
@@ -587,7 +590,7 @@ import Testing
         #expect(try await one.events(until: .turnEnded) == ["p1", "options_changed", "error", "p1", "turn_ended"])
         #expect(try await one.told(until: "idle") == ["running", "free 1", "free 0", "running", "idle"])
         let message = option == .model ? Self.noOpus : "the vendor does not offer effort \"high\" (offered: medium)"
-        #expect(await one.refusals() == [["message": .string(message), "refused": .string(option.rawValue), "promptId": "p1", "notSent": "p1"]])
+        #expect(await one.refusals() == [["message": .string(message), "refused": .string(option.rawValue), "promptId": "p1", "notSent": "p1", "becomes": "goes_on"]])
         #expect(try await one.waiting() == ["free"])
     }
 
@@ -605,7 +608,7 @@ import Testing
         #expect(try await one.events(until: .turnEnded, times: 2) == ["p1", "turn_ended", "p2", "turn_ended"])
     }
 
-    /// monadd judges a message again as it starts. The event does not say that this one stays, because no choice sends it: the queue does.
+    /// monadd judges a message again as it starts. No choice sends this one, so the event has no `waits`: that it stays is all it says.
     @Test func aChoiceMadeMeanwhileSendsNothingWhereAPhoneMayNotWrite() async throws {
         var one = try await refused()
         await one.studio.holdVendor()
@@ -614,7 +617,7 @@ import Testing
         await one.studio.set(isWritable: false, of: one.session)
         await one.studio.letVendorGo()
         #expect(try await one.events(until: .error) == ["p1", "options_changed", "error"])
-        #expect(await one.refusals() == [["message": .string(Self.noOpus), "refused": "model", "promptId": "p1", "notSent": "p1"]])
+        #expect(await one.refusals() == [["message": .string(Self.noOpus), "refused": "model", "promptId": "p1", "notSent": "p1", "becomes": "waits"]])
         #expect(try await one.waiting() == ["held", "p1 not signed"])
         #expect(try await one.told(until: "idle") == ["running", "free 1", "held 1", "idle"])
         // Once it may write there again a message is needed, and another choice sends nothing.
@@ -634,7 +637,7 @@ import Testing
         try await one.client.cancel(one.session)
         await one.studio.letVendorGo()
         #expect(try await one.events(until: .error) == ["p1", "error"])
-        #expect(await one.refusals() == [["message": .string(Self.noOpus), "notSent": "p1"]])
+        #expect(await one.refusals() == [["message": .string(Self.noOpus), "notSent": "p1", "becomes": "dropped"]])
         #expect(try await one.waiting() == ["held", "p2 not signed"])
         #expect(await one.studio.summary(of: one.session)?.state == .error)
         #expect(try await one.send("p1") == .started)
@@ -648,7 +651,7 @@ import Testing
         try await one.client.cancel(one.session)
         await one.studio.letVendorGo()
         #expect(try await one.events(until: .turnEnded) == ["p1", "turn_ended"])
-        #expect(await one.refusals(.turnEnded) == [["stopReason": "cancelled", "notSent": "p1"]])
+        #expect(await one.refusals(.turnEnded) == [["stopReason": "cancelled", "notSent": "p1", "becomes": "dropped"]])
         #expect(try await one.waiting() == ["free"])
         #expect(try await one.send("p1") == .started)
         // One that the vendor has was sent, whatever becomes of its turn.
@@ -665,7 +668,7 @@ import Testing
         #expect(try await one.send("p2") == .queued)
         await one.studio.openDoor()
         await one.studio.letVendorGo()
-        #expect(await one.refusals() == [["message": "monad stopped before the message was sent. It waits: send a message, and both are sent.", "notSent": "p1"]])
+        #expect(await one.refusals() == [["message": "monad stopped before the message was sent. It waits: send a message, and both are sent.", "notSent": "p1", "becomes": "waits"]])
         #expect(await one.studio.summary(of: one.session)?.state == .error)
         #expect(try await one.waiting() == ["held", "p1 not signed", "p2 not signed"])
         one = try await Refused(one.studio, one.client, one.session)
@@ -687,7 +690,7 @@ import Testing
         _ = try await other.events(until: .error)
         #expect(await studio.log(of: closed).map(\.kind) == [.sessionCreated, .prompt, .turnEnded, .closed])
         let log = await studio.log(of: closed)
-        #expect(log[2].payload == ["stopReason": "cancelled", "notSent": .integer(log[1].seq)])
+        #expect(log[2].payload == ["stopReason": "cancelled", "notSent": .integer(log[1].seq), "becomes": "dropped"])
         #expect(await studio.summary(of: closed)?.state == .closed)
         #expect(try await other.client.queue(in: closed, signatures: true).prompts.isEmpty)
     }
@@ -701,8 +704,8 @@ import Testing
         _ = try await one.send("p1")
         _ = try await one.events(until: .error)
         let message = "the vendor does not offer effort \"max\" (offered: medium, high). The message waits: choose another effort or a model, and it is sent."
-        #expect(await one.refusals() == [["message": .string(message), "refused": "effort", "promptId": "p1", "waits": "choice", "notSent": "p1"]])
-        #expect(try await one.client.options(of: session) == SessionOptions(models: [Self.opus, Self.sonnet], model: "opus", effort: "max"))
+        #expect(await one.refusals() == [["message": .string(message), "refused": "effort", "promptId": "p1", "waits": "choice", "notSent": "p1", "becomes": "waits"]])
+        #expect(try await one.client.options(of: session) == SessionOptions(models: [Self.opus, Self.sonnet], model: "opus", effort: "max", backend: "claude-acp"))
         // The same model named again drops an effort that it does not have, so that helps too.
         #expect(try await one.client.choose(model: "opus", effort: nil, in: session).effort == nil)
         #expect(try await one.events(until: .turnEnded) == ["options_changed", "p1", "turn_ended"])
@@ -713,7 +716,7 @@ import Testing
         var one = try await refused()
         _ = try await one.send("p1")
         _ = try await one.events(until: .error)
-        #expect(try await one.client.options(of: one.session) == SessionOptions(models: [Self.sonnet], model: "opus", effort: "high"))
+        #expect(try await one.client.options(of: one.session) == SessionOptions(models: [Self.sonnet], model: "opus", effort: "high", backend: "claude-acp"))
         for (model, effort) in [("opus", nil), (nil, "medium"), ("opus", "medium")] as [(String?, String?)] {
             await #expect(throws: Self.noModel, "\(model ?? "") \(effort ?? "")") { try await one.client.choose(model: model, effort: effort, in: one.session) }
         }
@@ -742,7 +745,7 @@ import Testing
         _ = try await one.send("p1")
         _ = try await one.events(until: .error)
         let own = ModelChoice(id: "team", name: "Team", efforts: ["low"])
-        #expect(try await one.client.options(of: session) == SessionOptions(models: [own], model: "opus", effort: "high"))
+        #expect(try await one.client.options(of: session) == SessionOptions(models: [own], model: "opus", effort: "high", backend: "claude-acp"))
         #expect(try await one.client.options(of: other).models == [Self.opus, Self.sonnet, own])
         #expect(try await one.client.machine().backends?.first?.models == [Self.opus, Self.sonnet, own])
     }
@@ -756,13 +759,13 @@ import Testing
         _ = try await one.send("p1")
         _ = try await one.events(until: .error)
         let message = "the vendor does not offer effort \"high\" (offered: none). The message waits: choose another effort or a model, and it is sent."
-        #expect(await one.refusals() == [["message": .string(message), "refused": "effort", "promptId": "p1", "waits": "choice", "notSent": "p1"]])
+        #expect(await one.refusals() == [["message": .string(message), "refused": "effort", "promptId": "p1", "waits": "choice", "notSent": "p1", "becomes": "waits"]])
         // It names those of the model that runs, and of no other.
         let models = [ModelChoice(id: "opus", name: "Opus 5.5", efforts: []), Self.sonnet]
-        #expect(try await one.client.options(of: session) == SessionOptions(models: models, model: "opus", effort: "high"))
+        #expect(try await one.client.options(of: session) == SessionOptions(models: models, model: "opus", effort: "high", backend: "claude-acp"))
         #expect(try await one.client.machine().backends?.first?.models == models)
         await #expect(throws: Self.noEffort) { try await one.client.choose(model: nil, effort: "medium", in: session) }
-        #expect(try await one.client.choose(model: "opus", effort: nil, in: session) == SessionOptions(models: models, model: "opus"))
+        #expect(try await one.client.choose(model: "opus", effort: nil, in: session) == SessionOptions(models: models, model: "opus", backend: "claude-acp"))
         #expect(try await one.events(until: .turnEnded) == ["options_changed", "p1", "turn_ended"])
         #expect(try await one.waiting() == ["free"])
     }
@@ -803,7 +806,7 @@ import Testing
         var one = try await refused()
         await one.studio.work(on: "from the computer", in: one.session)
         let typed = try await one.events(until: .error)[0]
-        #expect(await one.refusals() == [["message": .string(Self.noOpus), "notSent": .string(typed)]])
+        #expect(await one.refusals() == [["message": .string(Self.noOpus), "notSent": .string(typed), "becomes": "dropped"]])
         let loop = await one.studio.tell("b", model: "qwen")
         await one.studio.set(refusedModels: ["qwen"])
         var other = try await Refused(one.studio, one.client, loop)

@@ -25,7 +25,7 @@ import Testing
         #expect(try await client.send(queue.active, to: session, reason: nil).state == .started)
         #expect(try await client.send(queue.head, to: session, reason: nil).state == .queued)
         let changed = NewPrompt(id: queue.head.id, text: "Use different text")
-        await #expect(throws: MachineFailure.refused(status: 409, code: "prompt_id_reused", message: "This message id was already used for another text.")) {
+        await #expect(throws: MachineFailure.refused(status: 409, code: "prompt_id_reused", message: "This message id was already used for something else.")) {
             try await client.send(changed, to: session, reason: nil)
         }
         await #expect(throws: Self.notQueued) { try await client.withdraw(prompt: queue.active.id, from: session) }
@@ -73,10 +73,10 @@ import Testing
 
         // A stream begins with the queues that have messages.
         var news = QueueNews(try await client.openMachineStream())
-        #expect(try await news.next() == .queue(sessionId: session, held: true, count: 2, ids: [queue.head.id, queue.tail.id]))
+        #expect(try await news.next() == .queue(sessionId: session, held: true, count: 2, ids: [queue.head.id, queue.tail.id], heldFor: .message))
         try await client.withdraw(prompt: queue.head.id, from: session)
         if isFix {
-            #expect(try await news.next() == .queue(sessionId: session, held: true, count: 1, ids: [queue.tail.id]))
+            #expect(try await news.next() == .queue(sessionId: session, held: true, count: 1, ids: [queue.tail.id], heldFor: .message))
         } else {
             #expect(try await news.next() == .queue(sessionId: session, held: false, count: 1, ids: [queue.tail.id]))
             #expect(try await news.next() == .queue(sessionId: session, held: false, count: 0, ids: []))

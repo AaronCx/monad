@@ -4,7 +4,7 @@ import Foundation
 /// What the stand-in for the computer can run sessions on, and what one of them can change to. The rules are monadd's: `offerRefusal`,
 /// `modelsOf` and `setOptions` in apps/daemon/src/app/writing.ts, `applyOptions` of the client for Claude Code, and `noteOffer` of the
 /// engine. Not as there: a harness stands as the list says and nobody looks again unless a test says what is found, and no model is known but
-/// those that the list or the session names.
+/// those that the list or the session names. Who gets a chat is in FakeProviders.
 struct FakeHarnesses: Sendable {
     /// What a session runs on. Nil is the vendor's own.
     struct Choice: Equatable, Sendable {
@@ -32,27 +32,48 @@ struct FakeHarnesses: Sendable {
         static let model = Refusal(400, "model_unavailable", "That model is not offered here.")
         static let effort = Refusal(400, "effort_unavailable", "That effort is not offered for this model.")
         static let invalid = Refusal(400, "invalid_request", "The request is not valid.")
+        static let agreement = Refusal(409, "agreement_needed", "Nobody has agreed yet that this provider gets this chat as it is set up now.")
         static let tooOften = Refusal(429, "too_many_changes", "This device changed the model or effort too often. Wait a minute and try again.")
         static let start = Refusal(502, "start_failed", "The session's agent could not start.")
     }
 
-    /// What the vendor says when it does not run with a choice.
+    /// Why nothing runs with a choice.
     struct Complaint {
-        let option: OptionRefused.Option
+        /// Another one of these helps. Nil where none does.
+        let option: OptionRefused.Option?
         let message: String
+        /// A server says it of a message that it has.
+        var hasMessage = false
     }
 
-    var capabilities = ["harness-v1", "options-v1"]
-    private(set) var backends: [JSONValue] = [
-        [
-            "id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"], "version": "2.1.341",
-            "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
-        ],
-        [
-            "id": "native:openai-compatible/qwen", "name": "On this computer", "state": "ready", "harness": ["id": "monad", "name": "monad"],
-            "models": [["id": "qwen", "name": "Qwen3.8 27B"]],
-        ],
-    ]
+    /// The name of the computer, for the sentences.
+    let machine: String
+    var capabilities = ["harness-v1", "options-v1", "providers-v1", "details-v1"]
+    private(set) var backends: [JSONValue]
+    /// What a test wrote as the settings of the loop.
+    struct Settings {
+        /// Nil when nobody can read them.
+        let providers: [FakeMachine.Provider]?
+    }
+    /// Their list is in `backends`. Nil where a test wrote only a list, or nothing.
+    private(set) var settings: Settings?
+    /// Which models of the loop each session ran on, in their order.
+    var ranOn: [String: [String]] = [:]
+    /// By the name of a provider, the mark of the last address behind it that had the chat of a session, or that a person agreed to.
+    var agreed: [String: [String: String]] = [:]
+
+    init(machine: String) {
+        self.machine = machine
+        let local = FakeMachine.Provider("openai-compatible", ["qwen"], address: "this one", isHere: true).entry("qwen", on: machine)
+        backends = [
+            [
+                "id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"], "version": "2.1.341",
+                "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]],
+            ],
+            .object((local.object ?? [:]).merging(["name": "On this computer", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]]) { $1 }),
+        ]
+    }
+
     /// The vendor takes none of these, whatever the list says.
     var refusedModels: Set<String> = []
     var refusedEfforts: Set<String> = []
@@ -63,14 +84,19 @@ struct FakeHarnesses: Sendable {
     /// one can change to. It is monadd's `backend_catalog`. Without one the lists are as a test made them.
     private var catalog: [String: [ModelChoice]] = [:]
     /// When each device changed something, and for how long that counts.
-    private var changes: [String: [Int64]] = [:]
+    var changes: [String: [Int64]] = [:]
     var changeWindow: Int64 = 60_000
 
-    /// The list as an app of this computer gets it. An older one has no fields for the harness, and does not name what is not there.
+    /// Those that count still.
+    func recentChanges(by device: String, at time: Int64) -> [Int64] { (changes[device] ?? []).filter { $0 > time - changeWindow } }
+
+    /// The list as an app of this computer gets it. An older one does not say who gets a chat, or has no fields for the harness and does not name
+    /// what is not there.
     var listed: [JSONValue] {
         let known = backends.map { one -> JSONValue in
-            guard var fields = one.object, let models = fields["id"]?.string.flatMap({ catalog[$0] }) else { return one }
-            fields["models"] = models.isEmpty ? nil : .array(models.map(Self.fields))
+            guard var fields = one.object else { return one }
+            if !capabilities.contains("providers-v1") { fields["provider"] = nil }
+            if let models = fields["id"]?.string.flatMap({ catalog[$0] }) { fields["models"] = models.isEmpty ? nil : .array(models.map(Self.fields)) }
             return .object(fields)
         }
         if capabilities.contains("harness-v1") { return known }
@@ -117,10 +143,10 @@ struct FakeHarnesses: Sendable {
     }
 
     /// Provider and model in the id of monad's own loop. Nil for any other id, and for one that names no model.
-    private static func loop(_ backend: String) -> (provider: Substring, model: String, hasAddress: Bool)? {
+    static func loop(_ backend: String) -> (provider: String, model: String, hasAddress: Bool)? {
         guard backend.hasPrefix("native:"), let slash = backend.firstIndex(of: "/") else { return nil }
         let rest = backend[slash...].dropFirst(), address = rest.range(of: "@http")
-        return (backend[..<slash].dropFirst("native:".count), String(rest[..<(address?.lowerBound ?? rest.endIndex)]), address != nil)
+        return (String(backend[..<slash].dropFirst("native:".count)), String(rest[..<(address?.lowerBound ?? rest.endIndex)]), address != nil)
     }
 
     /// The one that a session of the loop has, because its id names it.
@@ -131,7 +157,15 @@ struct FakeHarnesses: Sendable {
     mutating func add(_ backend: JSONValue) { backends.append(backend) }
 
     /// Another list, of which no vendor told anything yet.
-    mutating func set(_ backends: [JSONValue]) { (self.backends, catalog) = (backends, [:]) }
+    mutating func set(_ backends: [JSONValue]) { (self.backends, catalog, settings) = (backends, [:], nil) }
+
+    /// Somebody wrote the settings of the loop anew. What Claude Code told stays.
+    mutating func set(_ providers: [FakeMachine.Provider]?) {
+        let old = backends.filter { $0["id"]?.string?.hasPrefix("native") == true }
+        for id in old.compactMap({ $0["id"]?.string }) { catalog[id] = nil }
+        backends = backends.filter { !old.contains($0) } + FakeMachine.Provider.list(providers, on: machine)
+        settings = Settings(providers: providers)
+    }
 
     /// What the look finds that begins with the next answer to a phone.
     var found: [JSONValue]?
@@ -185,14 +219,18 @@ struct FakeHarnesses: Sendable {
         }
         let own = ModelChoice(id: loop.model, name: loop.model)
         if loop.hasAddress { return [own] }
-        let offered = backends.flatMap { one in
+        let offered = (self.own(of: session) + backends).flatMap { one in
             Self.loop(one["id"]?.string ?? "")?.provider == loop.provider ? Self.models(one["models"]) ?? [] : []
         }
         return offered.contains { $0.id == own.id } ? offered : [own] + offered
     }
 
-    /// What a body asks for. It has one of the two or both, and no null.
-    static func change(in body: JSONValue) throws(Refusal) -> ChangeOptions {
+    /// What a body asks for. It has one of the two or both, and no null. With providers-v1 it can have a backend instead, alone.
+    static func change(in body: JSONValue, knowsProviders: Bool = false) throws(Refusal) -> ChangeOptions {
+        if knowsProviders, body.object?.count == 1, let id = body["backend"]?.string {
+            guard (1...300).contains(id.utf16.count) else { throw .invalid }
+            return .backend(id)
+        }
         let longest = ["model": 200, "effort": 100]
         guard let fields = body.object, !fields.isEmpty,
             fields.allSatisfy({ name, value in value.string.map { !$0.isEmpty && $0.utf16.count <= longest[name] ?? 0 } == true })
@@ -212,7 +250,8 @@ struct FakeHarnesses: Sendable {
         let keeps = now.effort.map { chosen?.efforts?.contains($0) ?? (model == now.model) } ?? false
         let next = Choice(backend: now.backend, model: model, effort: change.effort ?? (keeps ? now.effort : nil))
         if next == now { return nil }
-        let recent = (changes[device] ?? []).filter { $0 > time - changeWindow }
+        if let loop = Self.loop(now.backend) { return try move(session, on: now, to: "native:\(loop.provider)/\(next.model ?? "")", by: device, at: time)?.next }
+        let recent = recentChanges(by: device, at: time)
         guard recent.count < 10 else { throw .tooOften }
         changes[device] = recent + [time]
         return next
@@ -245,14 +284,16 @@ struct FakeHarnesses: Sendable {
         if let state = entry(start.backend)?["state"]?.string, ["not_signed_in", "not_installed", "unreachable"].contains(state) {
             return (.start, "Claude Code did not start (\(state))")
         }
-        return complaint(about: start, in: session, at: place).map { ($0.option == .model ? .model : .effort, $0.message) }
+        return complaint(about: start, in: session, at: place).map { ($0.option == .effort ? .effort : .model, $0.message) }
     }
 
     /// What the vendor does not take of a choice, the model first. Before it says no it tells what it offers, and so every list has it.
     mutating func complaint(about choice: Choice, in session: String, at place: Place) -> Complaint? {
+        if let complaint = complaintOfSettings(about: choice.backend, in: session) { return complaint }
         func complain(_ option: OptionRefused.Option, _ value: String, of offered: [String]) -> Complaint {
             let offered = offered.isEmpty ? "none" : offered.joined(separator: ", ")
-            return Complaint(option: option, message: "the vendor does not offer \(option.rawValue) \"\(value)\" (offered: \(offered))")
+            return Complaint(
+                option: option, message: "the vendor does not offer \(option.rawValue) \"\(value)\" (offered: \(offered))", hasMessage: Self.loop(choice.backend) != nil)
         }
         // What the vendor has is what a test said, whatever is known of it. The server of a loop tells nobody.
         let isLoop = Self.loop(choice.backend) != nil, everywhere = Self.models(entry(choice.backend)?["models"]) ?? [], own = ownList(of: session)
