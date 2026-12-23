@@ -231,13 +231,8 @@ export class AppWriting {
     const place = JSON.stringify([ref.areaId, ref.path]);
     let reading = this.levels.get(place);
     if (reading === undefined) {
-      const read = this.options.projects.level(ref, FOLDER_LEVEL_MAX).finally(() => {
-        if (this.levels.get(place) === read) {
-          this.levels.delete(place);
-        }
-      });
-      reading = read;
-      this.levels.set(place, read);
+      reading = this.options.projects.level(ref, FOLDER_LEVEL_MAX).finally(() => this.levels.delete(place));
+      this.levels.set(place, reading);
     }
     const level = await reading;
     // The area can be off the list since the reading began, also for a request that came after that and shares it.

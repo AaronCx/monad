@@ -484,13 +484,14 @@ test("a start that carries who gets the chat begins only while that is so, and w
   const [seen, other] = [await whoGets(phone, PC), await whoGets(phone, PAID)];
   const nothing = made();
 
-  // Another address under the same name, with the same sentence; another sentence; another provider; one that has none.
+  // Another address under the same name, with the same sentence; another sentence; another provider, both ways; one that has none.
   s.configure("http://192.0.2.8:11434/v1");
   expect((await whoGets(phone, PC)).ask).toBe(seen.ask);
   const refused = [
     await begin("one", { shown: { provider: seen } }),
     await begin("one", { shown: { provider: { ...(await whoGets(phone, PC)), ask: "yes" } } }),
     await begin("one", { shown: { provider: other } }),
+    await begin("one", { backend: PAID, shown: { provider: await whoGets(phone, PC) } }),
     await begin("one", { backend: "claude-acp", shown: { provider: seen } }),
   ];
   expect(refused.map(({ status, json }) => [status, json.error])).toEqual(refused.map(() => [409, { code: "agreement_needed", message: REFUSED }]));
