@@ -76,7 +76,10 @@ function answer(messages: Json[]): (Json | undefined)[] {
   return [...(word === "think" ? thought : []), ...said, done("stop")];
 }
 
-export function startFakeOllama(options: { version?: string; key?: string; models?: Record<string, FakeModel>; charsPerToken?: number } = {}) {
+/** `port`: for one that comes to a place where somebody looks already. */
+export function startFakeOllama(
+  options: { version?: string; key?: string; models?: Record<string, FakeModel>; charsPerToken?: number; port?: number } = {},
+) {
   const tokensOf = (...sent: unknown[]) => Math.ceil(charsOf(...sent) / (options.charsPerToken ?? 4));
   const requests: OllamaAsked[] = [];
   /** By model, the size that it was last loaded with: what `ollama ps` shows. */
@@ -154,7 +157,7 @@ export function startFakeOllama(options: { version?: string; key?: string; model
 
   const server = Bun.serve({
     hostname: "127.0.0.1",
-    port: 0,
+    port: options.port ?? 0,
     idleTimeout: 0,
     async fetch(http) {
       const { pathname: path } = new URL(http.url);

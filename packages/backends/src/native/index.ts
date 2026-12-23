@@ -28,9 +28,12 @@ import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
 
 export type { TurnStats } from "./loop.ts";
+export { isSameModel, lookAtServer, type ServerLook } from "./found.ts";
 export { createMixedResolver } from "./mixed.ts";
+export { OLDEST_OLLAMA } from "./ollama.ts";
 export {
   addressMark,
+  type Found,
   idBaseUrlRefusal,
   isListening,
   type NativeSetup,

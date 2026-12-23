@@ -17,6 +17,7 @@ import {
   safeBaseUrl,
 } from "@aaroncx/protocol";
 import { lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
+import { isSameModel, type ServerLook } from "./found.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
@@ -237,10 +238,20 @@ export interface NativeSetup {
   models: Array<{ id: string; model: string; holdsLittle?: true }>;
   /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
   unready?: Array<{ provider: string; wrong: Wrong }>;
+  /** The servers that were asked for their models, but for one that nobody uses and that is not there; `look` is what came. */
+  servers?: Array<{ provider: string; look: ServerLook | undefined }>;
   /** Of all of these, those that have an address. */
   providers?: ProviderPlace[];
   /** What is wrong with the file: it names no model, or one by a key or in no way that monad knows, or it cannot be used. */
   wrong?: Wrong;
+}
+
+/** What is known beside providers.json, and makes the list of models without it (decision record 0017). */
+export interface Found {
+  /** What was last seen of a server that monad may ask for its models; undefined until a first look has ended. */
+  look: (server: ProviderPlace) => ServerLook | undefined;
+  /** What the sessions that are not closed run on, and the providers that they agreed to. */
+  used: () => { backends: string[]; providers: string[] };
 }
 
 /**
@@ -278,9 +289,10 @@ function decoded(text: string): string {
  * provider is said, and its name only to the person at the computer. One that can run keeps its name, a path too, since
  * some servers call a model by its file, but not one that looks like a key: that is counted, like a name that is none.
  *
- * `more` are ids that count as if the file named their models.
+ * `more` are ids that count as if the file named their models. With `found` the models that a server has are there without
+ * the file. One that the file names too is there once, as the file names it.
  */
-export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
+export function nativeSetup(env: Env, more: string[] = [], found?: Found): NativeSetup {
   const path = providersPath(env);
   const look = "On the computer run: monad harness";
   let config: ProvidersConfig;
@@ -289,11 +301,20 @@ export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
   } catch (error) {
     return { models: [], wrong: { hint: `monad cannot read its providers.json. ${look}`, detail: (error as Error).message } };
   }
-  const names = [...new Set([...Object.keys(config.models ?? {}), ...more.map((id) => id.replace(/^native:/, ""))])];
+  const named = [...new Set([...Object.keys(config.models ?? {}), ...more.map((id) => id.replace(/^native:/, ""))])];
   const configured = secretKeys(config, env);
+  const servers = found ? foundServers(config, env, found) : [];
+  const names = [
+    ...named,
+    ...servers.flatMap(({ place, has }) =>
+      has
+        .map((model) => `${place.id}/${model}`)
+        .filter((name) => !named.some((other) => isOneModel(name, other)) && parseBackendId(`native:${name}`) && !looksLikeKey(name, configured)),
+    ),
+  ];
   const models: NativeSetup["models"] = [];
   const cannotRun = new Map<string, { names: string[]; why: string }>();
-  const places = new Map<string, ProviderPlace | undefined>();
+  const places = new Map<string, ProviderPlace | undefined>(servers.map(({ place }) => [place.id, place]));
   let [unknown, keys] = [0, 0];
   for (const name of names) {
     const id = `native:${name}`;
@@ -306,8 +327,11 @@ export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
       places.set(spec.provider, placeOf(spec.provider, config, env));
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
-        const { contextWindow = LITTLE_TEXT } = config.models?.[name] ?? {};
-        models.push({ id, model: spec.model, ...(contextWindow < LITTLE_TEXT ? { holdsLittle: true } : {}) });
+        const seen = servers.find(({ place }) => place.id === spec.provider)?.look;
+        const { context } = (seen?.is === "ollama" && seen.models.find((model) => isSameModel(model.name, spec.model))) || {};
+        const { contextWindow = DEFAULT_CONTEXT_WINDOW } = config.models?.[name] ?? {};
+        const holdsLittle = Math.min(contextWindow, context ?? contextWindow) < LITTLE_TEXT;
+        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}) });
       } catch (error) {
         const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
         cannotRun.set(spec.provider, { names: [...others, name], why });
@@ -332,7 +356,7 @@ export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
       : []),
   ];
   const wrong =
-    names.length === 0
+    names.length === 0 && servers.length === 0
       ? {
           hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
           detail: `no model is set up for monad's own loop. Name one under "models" in ${path}: ${form}`,
@@ -344,9 +368,46 @@ export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
   return {
     models,
     ...(unready.length > 0 ? { unready } : {}),
+    ...(servers.length > 0 ? { servers: servers.map(({ place, look }) => ({ provider: place.id, look })) } : {}),
     ...(providers.length > 0 ? { providers } : {}),
     ...(wrong ? { wrong } : {}),
   };
+}
+
+/** Whether two "<provider>/<model>" are one model of one server. */
+function isOneModel(one: string, other: string): boolean {
+  const [[provider, model], [otherProvider, otherModel]] = [one, other].map((name) => name.split(/\/(.*)/s)) as [string[], string[]];
+  return provider === otherProvider && isSameModel(model ?? "", otherModel ?? "");
+}
+
+/**
+ * The servers that monad asks for their models: Ollama on this computer, and every one that the file names and that wants no
+ * key. No company, and not `openai-compatible`, whose models are those of the file. With each what it has for the list. While
+ * it does not say what it has, that is what the sessions run on, so that none of them loses its entry without a reason.
+ */
+function foundServers(config: ProvidersConfig, env: Env, { look, used }: Found) {
+  const { backends, providers } = used();
+  const ids = [...new Set([OLLAMA, ...Object.keys(config.providers ?? {})])].filter((id) => !isCompany(id) && id !== "openai-compatible");
+  return ids.flatMap((id) => {
+    const place = placeOf(id, config, env);
+    if (!place || place.keyed) {
+      return [];
+    }
+    const seen = look(place);
+    const prefix = `native:${id}/`;
+    const inUse = backends.filter((backend) => backend.startsWith(prefix)).map((backend) => backend.slice(prefix.length));
+    // Only `ollama` has to be an Ollama. What else answers under another name has the models of the file.
+    const isAway = seen?.is !== "ollama" && !(seen?.is === "other" && id !== OLLAMA);
+    const has = seen?.is === "ollama" ? seen.models.filter(({ fits }) => fits === "yes").map(({ name }) => name) : isAway ? inUse : [];
+    // Nobody is told of the Ollama that is not on a computer where nobody asked for one.
+    const isKnown =
+      Object.hasOwn(config.providers ?? {}, id) ||
+      Object.keys(config.models ?? {}).some((name) => name.startsWith(`${id}/`)) ||
+      inUse.length > 0 ||
+      providers.includes(id);
+    const isThere = seen?.is === "ollama" || seen?.is === "old" || seen?.is === "barred";
+    return isKnown || isThere || seen === undefined ? [{ place, look: seen, has }] : [];
+  });
 }
 
 /** A server on this computer takes or refuses a connection at once; Windows tries for 2 s before it says so. */
@@ -357,7 +418,7 @@ const SILENCE = new Error("no answer");
  * What becomes of a connection to a base URL, which is closed at once. Nothing is sent: no key and no question for a model,
  * and no proxy of the environment comes between, as with a request.
  */
-async function knock(baseURL: string, signal?: AbortSignal): Promise<"open" | "shut" | "silent"> {
+export async function knock(baseURL: string, signal?: AbortSignal): Promise<"open" | "shut" | "silent"> {
   const { hostname, port, protocol } = new URL(baseURL);
   // A server can be on one of the two addresses of localhost alone.
   const hosts = hostname === "localhost" ? ["127.0.0.1", "::1"] : [hostname.replace(/^\[|\]$/g, "")];
@@ -387,14 +448,18 @@ async function knock(baseURL: string, signal?: AbortSignal): Promise<"open" | "s
 /** Whether a program listens at a base URL on this computer. */
 export const isListening = async (baseURL: string): Promise<boolean> => (await knock(baseURL)) === "open";
 
+/** Whether the environment has a proxy for such an address. One that it is to pass by counts all the same. */
+export function goesThroughProxy(baseURL: string): boolean {
+  const { http_proxy, HTTP_PROXY, https_proxy, HTTPS_PROXY } = process.env;
+  return Boolean(baseURL.startsWith("https:") ? https_proxy || HTTPS_PROXY : http_proxy || HTTP_PROXY);
+}
+
 /**
  * Ends the wait for a computer that is asleep, which neither takes a connection nor refuses one. Any other trouble is for
  * the request to say. Behind a proxy the way past it can be shut, and there the proxy says what it cannot reach.
  */
 async function refuseSilence(baseURL: string, signal: AbortSignal): Promise<void> {
-  const { http_proxy, HTTP_PROXY, https_proxy, HTTPS_PROXY } = process.env;
-  const proxy = baseURL.startsWith("https:") ? https_proxy || HTTPS_PROXY : http_proxy || HTTP_PROXY;
-  if (!proxy && (await knock(baseURL, signal)) === "silent") {
+  if (!goesThroughProxy(baseURL) && (await knock(baseURL, signal)) === "silent") {
     const message = `no connection within ${CONNECT_LIMIT_MS / 1000} s`;
     throw new APICallError({ message, url: baseURL, requestBodyValues: {} });
   }
@@ -411,7 +476,7 @@ const ollamaAddress = ({ MONAD_OLLAMA_PORT: port = "" }: Env) =>
   `http://127.0.0.1:${/^\d+$/.test(port) && Number(port) < 65_536 ? port : 11434}/`;
 
 /** The address that an Ollama's own interface is under. People write it with the end that its other interface has. */
-const ollamaRoot = (baseURL: string) => baseURL.replace(/\/v1\/?$/, "/");
+export const ollamaRoot = (baseURL: string) => baseURL.replace(/\/v1\/?$/, "/");
 
 /** Where a provider's key goes; undefined for a name that monad does not know and that has no address in the file. */
 export function baseUrlOf(provider: string, config: ProvidersConfig, env: Env): string | undefined {
