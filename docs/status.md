@@ -33,7 +33,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | The phone on a bad line, and folded | `feat/phone-day` | in review: see below |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
-| Any model in a chat | `app/any-model`, `app/any-model-switch` | built on the computer's side: what the loop sends (steps 1 to 3 of the plan) is merged (PR #82), and providers with names (4), the agreement and the switch (5) are the next pull request. See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
+| Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | built on the computer's side and not merged: the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
@@ -119,8 +119,8 @@ capability, which no app has seen yet. A reader went over that list too, and wha
 Built 2026-12-23 on `app/modes`, from `129e8fb4` of `app/any-model-switch`, in two halves: the engine and the computer's
 commands, then the phone's requests. A person may choose, on a phone that the computer allows it, that one session asks nothing.
 For a session where nobody chose that, one thing is different: a stop while its agent still starts holds (below). Three readers went
-over it, a fourth over what had been changed for them, a fifth over this together with the switch of models, and what they found is
-fixed or stands in record 0018. That has the rules and
+over it, a fourth over what had been changed for them, a fifth over this together with the switch of models, a sixth over
+what came of that, and what they found is fixed or stands in record 0018. That has the rules and
 every sentence.
 
 ### Gates
@@ -129,7 +129,7 @@ every sentence.
 |---|---|
 | `bun run lint` | ok, 475 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,478 pass, 17 skip, 0 fail (225 files), with the switch of models as it is now and everything up to #82 in it |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,480 pass, 17 skip, 0 fail (225 files), with everything up to #84 in it |
 | the pinned Claude Code against a fake model, in a session in which nothing asks | its 3 commands that only look and 9 calls that act each asked monad, and got `policy:skip`. What it did by itself after the answer went to a person |
 | a real monadd | a program with the daemon token paired itself and got nothing by it; a monadd that was killed left a session that asks |
 | a real monadd, with monad's own loop on a fake model and the phone of the tests | a session that was started for it wrote its first file with nobody asked. A phone that was paired later could neither start, change nor write to one, but had it ask again in the middle of the answer: the next command waited for a person, and two requests that were signed before were refused |
