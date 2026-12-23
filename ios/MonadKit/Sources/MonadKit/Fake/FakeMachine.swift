@@ -126,6 +126,8 @@ public actor FakeMachine: Transport {
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [Waiting]] = [:]
     private var heldQueues: Set<String> = []
+    /// Sessions whose first waiting message was refused for its model or effort. Another choice sends it, until something else happens.
+    private var optionRefused: Set<String> = []
     private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
     /// What each start made, by the id of its first message, and why that failed.
@@ -230,9 +232,11 @@ public actor FakeMachine: Transport {
         hangUp()
     }
 
-    /// monadd is started again. Its door has another id, and with the old one went the numbers, the streams and an open pairing.
+    /// monadd is started again. Its door has another id, and with the old one went the numbers, the streams and an open pairing. It does not
+    /// know any more that a choice alone would send a message.
     public func openDoor() {
         door.openAnew()
+        optionRefused = []
         (nonces, replies, pairing) = ([:], [:], nil)
         hangUp()
     }
@@ -453,8 +457,11 @@ public actor FakeMachine: Transport {
     /// The agent does not want to know any more, or it stopped: nobody answers.
     public func agentTakesBack(_ key: String) { settle(key, yes: nil, by: nil) }
 
-    /// Has the agent work on a message now, as if it came from the computer.
-    public func work(on text: String, in session: String) { start(NewPrompt(text: text), in: session) }
+    /// Has the agent work on a message now, as if it came from the computer. What waits for a person goes on after it.
+    public func work(on text: String, in session: String) {
+        if heldQueues.remove(session) != nil { queueChanged(session) }
+        start(NewPrompt(text: text), in: session, isSigned: nil)
+    }
 
     /// Another thing that a new session can run on.
     public func add(backend: JSONValue) { harnesses.backends.append(backend) }
@@ -492,6 +499,15 @@ public actor FakeMachine: Transport {
     public func set(refusedModels: Set<String>, refusedEfforts: Set<String> = []) {
         (harnesses.refusedModels, harnesses.refusedEfforts) = (refusedModels, refusedEfforts)
     }
+
+    /// Claude Code takes long to start: what comes into a log from now on runs only when it is let go, with what held when it came.
+    public func holdVendor() { heldVendor = heldVendor ?? [] }
+    public func letVendorGo() {
+        let go = heldVendor ?? []
+        heldVendor = nil
+        go.forEach { $0.resume() }
+    }
+    private var heldVendor: [CheckedContinuation<Void, Never>]?
 
     // MARK: Transport
 
@@ -783,14 +799,14 @@ public actor FakeMachine: Transport {
                 let id = make(
                     title: nil, project: project?.name, backend: choice.backend, model: choice.model, effort: choice.effort,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
-                let failure = harnesses.failure(ofStarting: choice)
+                let failure = harnesses.failure(ofStarting: choice, in: id)
                 if !first.isEmpty { starts[first] = (asking.data, id, failure?.refusal) }
                 if let (refusal, message) = failure {
                     append(.error, ["message": .string(message)], to: id)
                     close(id, by: device)
                     return (refusal.status, refusal.body)
                 }
-                start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id)
+                start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id, isSigned: true)
                 return (200, value(talks[id]!.summary))
             }
         case (_, "sessions", 2...):
@@ -978,6 +994,11 @@ public actor FakeMachine: Transport {
         payload["model"] = next.model.map(JSONValue.string)
         payload["effort"] = next.effort.map(JSONValue.string)
         append(.optionsChanged, .object(payload), to: session)
+        // In fix mode a message has to be signed, and this is no signature.
+        if talks[session]!.summary.mode != .fix, optionRefused.remove(session) != nil {
+            if heldQueues.remove(session) != nil { queueChanged(session) }
+            startNext(in: session)
+        }
         announce(session)
     }
 
@@ -1050,7 +1071,7 @@ public actor FakeMachine: Transport {
             startNext(in: session)
             return (200, value(PromptReceipt(id: prompt.id, state: .queued)))
         }
-        start(prompt, in: session)
+        start(prompt, in: session, isSigned: isSigned)
         return (200, value(PromptReceipt(id: prompt.id, state: .started)))
     }
 
@@ -1073,25 +1094,66 @@ public actor FakeMachine: Transport {
             queueChanged(session)
             return
         }
-        _ = queued[session]?.removeFirst()
-        queueChanged(session)
-        start(next.prompt, in: session)
+        start(next.prompt, in: session, isSigned: next.isSigned, hasWaited: true)
     }
 
-    private func start(_ prompt: NewPrompt, in session: String) {
-        harnesses.showEfforts(of: talks[session]?.summary.model)
+    /// `isSigned` is nil for a message of somebody at the computer. `hasWaited`: it is the first one in the queue, and leaves it.
+    private func start(_ prompt: NewPrompt, in session: String, isSigned: Bool?, hasWaited: Bool = false) {
+        optionRefused.remove(session)
         promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
         if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
         append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
+        if hasWaited {
+            _ = queued[session]?.removeFirst()
+            queueChanged(session)
+        }
         talks[session]?.summary.state = .running
         announce(session)
+        // A change from now on is for the next message.
+        let runsOn = choice(of: session)
         turns[session] = Task {
+            if heldVendor != nil { await withCheckedContinuation { heldVendor?.append($0) } }
+            if let runsOn, let complaint = harnesses.complaint(about: runsOn, in: session) {
+                return refuse(prompt, in: session, isSigned: isSigned, on: runsOn, complaint)
+            }
             for step in script(prompt.text) {
                 if Task.isCancelled { break }
                 await play(step, in: session, isPast: false)
             }
             end(session, wasCancelled: Task.isCancelled)
         }
+    }
+
+    /// The vendor does not run on what the session has, so the message never reached it. It is the first one in the queue again, unless
+    /// somebody cancelled it or sits at the computer. A loop asks its own server, and there the turn fails like any other.
+    private func refuse(_ prompt: NewPrompt, in session: String, isSigned: Bool?, on runsOn: FakeHarnesses.Choice, _ complaint: FakeHarnesses.Complaint) {
+        turns[session] = nil
+        guard let summary = talks[session]?.summary, summary.state != .closed else { return }
+        var (fields, goesOn) = (["message": JSONValue.string(complaint.message)], false)
+        if let isSigned, !Task.isCancelled, FakeHarnesses.model(in: runsOn.backend) == nil {
+            let isFix = summary.mode == .fix, other = complaint.option == .effort ? "another effort or a model" : "another model"
+            fields["refused"] = .string(complaint.option.rawValue)
+            fields["promptId"] = .string(prompt.id)
+            // Somebody chose another one meanwhile.
+            goesOn = !isFix && choice(of: session) != runsOn
+            if !goesOn {
+                let next = isFix ? "choose \(other) and send a message, and both are sent" : "choose \(other), and it is sent"
+                fields["message"] = .string("\(complaint.message). The message waits: \(next).")
+                fields["waits"] = isFix ? "message" : "choice"
+                optionRefused.insert(session)
+            }
+            queued[session, default: []].insert(Waiting(prompt: prompt, isSigned: isSigned, queuedAt: tick()), at: 0)
+            promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
+            if !goesOn { heldQueues.insert(session) }
+            append(.error, .object(fields), to: session)
+            queueChanged(session)
+        } else {
+            append(.error, .object(fields), to: session)
+            if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) }
+        }
+        talks[session]?.summary.state = goesOn ? .idle : .error
+        startNext(in: session)
+        if turns[session] == nil { announce(session) }
     }
 
     private func end(_ session: String, wasCancelled: Bool) {
@@ -1119,6 +1181,8 @@ public actor FakeMachine: Transport {
 
     /// monadd names whoever stops a turn as it names one who answers.
     private func cancel(_ session: String, by device: String) {
+        // Whatever the queue waited for, now it waits for a person.
+        optionRefused.remove(session)
         if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) }
         turns[session]?.cancel()
         for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: devices[device]?.name, device: device) }

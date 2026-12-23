@@ -192,24 +192,25 @@ struct FakeHarnesses: Sendable {
     }
 
     /// What comes of it when the session is there and Claude Code starts. The loop asks nobody before its first message.
-    func failure(ofStarting start: Choice) -> (refusal: Refusal, message: String)? {
+    mutating func failure(ofStarting start: Choice, in session: String) -> (refusal: Refusal, message: String)? {
         guard Self.loop(start.backend) == nil else { return nil }
         if let state = entry(start.backend)?["state"]?.string, ["not_signed_in", "not_installed", "unreachable"].contains(state) {
             return (.start, "Claude Code did not start (\(state))")
         }
-        return complaint(about: start).map { ($0.option == .model ? .model : .effort, $0.message) }
+        return complaint(about: start, in: session).map { ($0.option == .model ? .model : .effort, $0.message) }
     }
 
-    /// What the vendor does not take of a choice, the model first.
-    func complaint(about choice: Choice) -> Complaint? {
-        let models = Self.models(entry(choice.backend)?["models"])
+    /// What the vendor does not take of a choice, the model first. When it takes that, it says what efforts the model has.
+    mutating func complaint(about choice: Choice, in session: String) -> Complaint? {
         func complain(_ option: OptionRefused.Option, _ value: String, of offered: [String]) -> Complaint {
             let offered = offered.isEmpty ? "none" : offered.joined(separator: ", ")
             return Complaint(option: option, message: "the vendor does not offer \(option.rawValue) \"\(value)\" (offered: \(offered))")
         }
-        let taken = models?.map(\.id).filter { !refusedModels.contains($0) }
-        if let model = choice.model, refusedModels.contains(model) || taken?.contains(model) == false { return complain(.model, model, of: taken ?? []) }
-        let efforts = models?.first { $0.id == choice.model }?.efforts?.filter { !refusedEfforts.contains($0) }
+        let models = models(of: session, on: choice.backend).map(\.id), offered = models.filter { !refusedModels.contains($0) }
+        // Without a list only what a test named is refused.
+        if let model = choice.model, refusedModels.contains(model) || !models.isEmpty && !models.contains(model) { return complain(.model, model, of: offered) }
+        showEfforts(of: choice.model)
+        let efforts = self.models(of: session, on: choice.backend).first { $0.id == choice.model }?.efforts?.filter { !refusedEfforts.contains($0) }
         if let effort = choice.effort, refusedEfforts.contains(effort) || efforts?.contains(effort) == false { return complain(.effort, effort, of: efforts ?? []) }
         return nil
     }

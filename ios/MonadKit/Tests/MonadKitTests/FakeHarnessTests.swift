@@ -17,9 +17,12 @@ import Testing
         return try #require(MachineClient(await machine.device(named: name, key: key), key: key, transport: machine))
     }
 
+    /// Something that a test waits for has not come among so many events.
+    private struct NeverCame: Error {}
+    private static let rounds = 500
+
     /// What a stream says, one after the other.
     private struct News {
-        struct IsOver: Error {}
         private var stream: AsyncThrowingStream<StreamPart, any Error>.Iterator
         private var parser = SSEParser()
         private var waiting: [ServerSentEvent] = []
@@ -28,14 +31,16 @@ import Testing
 
         /// With a name it is the next one of that name.
         mutating func next(_ name: String? = nil) async throws -> ServerSentEvent {
-            while true {
-                while waiting.isEmpty {
-                    guard let part = try await stream.next() else { throw IsOver() }
-                    if case .event(let data) = part { waiting += try parser.feed(data) }
+            for _ in 0..<rounds {
+                if waiting.isEmpty {
+                    guard let part = try await stream.next() else { break }
+                    if case .event(let data) = part { waiting = try parser.feed(data) }
+                } else {
+                    let event = waiting.removeFirst()
+                    if name == nil || event.name == name { return event }
                 }
-                let event = waiting.removeFirst()
-                if name == nil || event.name == name { return event }
             }
+            throw NeverCame()
         }
 
         mutating func nextInTheLog() async throws -> LogEvent { try await JSONDecoder().decode(LogEvent.self, from: Data(next("event").data.utf8)) }
@@ -299,12 +304,228 @@ import Testing
         for (id, models) in [(other, [hidden, Self.sonnet]), (session, [Self.opus, Self.sonnet])] {
             var log = News(try await client.openEvents(of: id, after: 0))
             _ = try await client.send(NewPrompt(text: "go"), to: id, isSigned: false)
-            while try await log.nextInTheLog().kind != .turnEnded {}
+            for _ in 0..<Self.rounds { if try await log.nextInTheLog().kind == .turnEnded { break } }
             #expect(try await client.options(of: session).models == models)
             #expect(try await client.machine().backends?.first?.models == models)
         }
         #expect(await studio.log(of: session).allSatisfy { $0.kind != .optionsChanged })
         #expect(try await client.choose(model: nil, effort: "high", in: session).effort == "high")
+    }
+
+    // MARK: A model or an effort that the vendor refuses
+
+    /// A session on Opus with a high effort, and a phone that listens to it and to the computer.
+    private struct Refused {
+        let studio: FakeMachine
+        let client: MachineClient
+        let session: String
+        private var log: News
+        private var news: News
+
+        init(_ studio: FakeMachine, _ client: MachineClient, _ session: String) async throws {
+            (self.studio, self.client, self.session) = (studio, client, session)
+            log = News(try await client.openEvents(of: session, after: studio.summary(of: session)?.lastSeq ?? 0))
+            news = News(try await client.openMachineStream())
+            _ = try await news.next("hello")
+        }
+
+        /// The next events of the log until one of this kind has come so many times. A message is its id, and the words of the agent are left out.
+        mutating func events(until kind: LogEvent.Kind, times: Int = 1) async throws -> [String] {
+            var (lines, left) = ([String](), times)
+            for _ in 0..<rounds {
+                let event = try await log.nextInTheLog()
+                if event.kind == kind { left -= 1 }
+                if event.kind != .update { lines.append(event.payload["_meta"]?["monad.sh/promptId"]?.string ?? event.kind.rawValue) }
+                if left == 0 { return lines }
+            }
+            throw NeverCame()
+        }
+
+        /// What the computer tells next, until this comes. The same thing twice is told once here, as monadd gathers what changes together.
+        mutating func told(until last: String) async throws -> [String] {
+            var lines: [String] = []
+            for _ in 0..<rounds {
+                let line: String
+                switch try MachineEvent(try await news.next()) {
+                case .session(let summary): line = summary.state.rawValue
+                case .queue(_, let held, let count): line = "\(held == true ? "held" : "free") \(count ?? -1)"
+                default: continue
+                }
+                if lines.last != line { lines.append(line) }
+                if line == last { return lines }
+            }
+            throw NeverCame()
+        }
+
+        func refusals() async -> [JSONValue] { await studio.log(of: session).filter { $0.kind == .error }.map(\.payload) }
+        func waiting() async throws -> [String] {
+            let queue = try await client.queue(in: session, signatures: true)
+            return [queue.held ? "held" : "free"] + queue.prompts.map { "\($0.id) \($0.signatureRecorded == true ? "signed" : "not signed")" }
+        }
+        func send(_ id: String, signed: Bool = false) async throws -> PromptReceipt.State { try await client.send(NewPrompt(id: id, text: "say \(id)"), to: session, isSigned: signed).state }
+    }
+
+    private func refused(_ mode: SessionSummary.Mode = .interactive, models: Set<String> = ["opus"], efforts: Set<String> = []) async throws -> Refused {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", mode: mode)
+        await studio.set(refusedModels: models, refusedEfforts: efforts)
+        return try await Refused(studio, phone(studio), session)
+    }
+
+    private static let noOpus = "the vendor does not offer model \"opus\" (offered: sonnet)"
+
+    @Test func aRefusedMessageWaitsInFrontUntilAnotherModelIsChosen() async throws {
+        var one = try await refused()
+        #expect(try await one.send("p1") == .started)
+        #expect(try await one.events(until: .error) == ["p1", "error"])
+        let refusal: JSONValue = ["message": .string("\(Self.noOpus). The message waits: choose another model, and it is sent."), "refused": "model", "promptId": "p1", "waits": "choice"]
+        #expect(await one.refusals() == [refusal])
+        #expect(try await one.told(until: "error") == ["running", "held 1", "error"])
+        #expect(try await one.waiting() == ["held", "p1 not signed"])
+        #expect(try await one.send("p1") == .queued)
+
+        // Another message has the vendor asked again, for the first one, and stays behind it.
+        #expect(try await one.send("p2") == .queued)
+        #expect(try await one.events(until: .error) == ["p1", "error"])
+        #expect(try await one.told(until: "error") == ["free 2", "free 1", "running", "held 2", "error"])
+        #expect(await one.refusals() == [refusal, refusal])
+        #expect(try await one.waiting() == ["held", "p1 not signed", "p2 not signed"])
+
+        #expect(try await one.client.choose(model: "sonnet", effort: nil, in: one.session).model == "sonnet")
+        #expect(try await one.events(until: .turnEnded, times: 2) == ["options_changed", "p1", "turn_ended", "p2", "turn_ended"])
+        #expect(try await one.told(until: "idle") == ["free 2", "free 1", "running", "free 0", "running", "idle"])
+        #expect(try await one.waiting() == ["free"])
+        #expect(try await one.send("p1") == .started)
+        // A choice of a later day sends nothing.
+        _ = try await one.client.choose(model: nil, effort: "medium", in: one.session)
+        #expect(try await one.events(until: .optionsChanged) == ["options_changed"])
+    }
+
+    /// Another model is no signature, so there a message has to come with it, and both run.
+    @Test func inFixModeOnlyANewMessageSendsIt() async throws {
+        var one = try await refused(.fix)
+        #expect(try await one.send("p1", signed: true) == .started)
+        _ = try await one.events(until: .error)
+        #expect(await one.refusals() == [
+            ["message": .string("\(Self.noOpus). The message waits: choose another model and send a message, and both are sent."), "refused": "model", "promptId": "p1", "waits": "message"]
+        ])
+        _ = try await one.client.choose(model: "sonnet", effort: nil, in: one.session)
+        #expect(try await one.waiting() == ["held", "p1 signed"])
+        #expect(try await one.send("p2", signed: true) == .queued)
+        #expect(try await one.events(until: .turnEnded, times: 2) == ["options_changed", "p1", "turn_ended", "p2", "turn_ended"])
+    }
+
+    /// The mode counts when the choice is made. A switch of it sends nothing by itself.
+    @Test func aChoiceSendsItOnceTheModeIsAnotherOne() async throws {
+        var one = try await refused(.fix)
+        _ = try await one.send("p1", signed: true)
+        _ = try await one.events(until: .error)
+        _ = try await one.client.choose(model: "sonnet", effort: nil, in: one.session)
+        await one.studio.set(mode: .interactive, of: one.session)
+        #expect(try await one.waiting() == ["held", "p1 signed"])
+        await one.studio.chooseAtTheComputer(model: "sonnet", effort: "medium", in: one.session)
+        #expect(try await one.events(until: .turnEnded) == ["options_changed", "options_changed", "p1", "turn_ended"])
+    }
+
+    /// The queue waits for a person then, whatever it waited for before.
+    @Test(arguments: [true, false]) func afterACancelOrARestartOnlyANewMessageSendsIt(isCancel: Bool) async throws {
+        var one = try await refused()
+        _ = try await one.send("p1")
+        _ = try await one.events(until: .error)
+        if isCancel { try await one.client.cancel(one.session) } else { await one.studio.openDoor() }
+        _ = try await one.client.choose(model: "sonnet", effort: nil, in: one.session)
+        #expect(try await one.waiting() == ["held", "p1 not signed"])
+        one = try await Refused(one.studio, one.client, one.session)
+        #expect(try await one.send("p2") == .queued)
+        #expect(try await one.events(until: .turnEnded, times: 2) == ["p1", "turn_ended", "p2", "turn_ended"])
+    }
+
+    /// It runs with what held as it went into the log. Whoever chose another one meanwhile does not have to do it again.
+    @Test(arguments: [OptionRefused.Option.model, .effort]) func aChoiceMadeMeanwhileSendsItAtOnce(option: OptionRefused.Option) async throws {
+        var one = try await refused(models: option == .model ? ["opus"] : [], efforts: option == .effort ? ["high"] : [])
+        await one.studio.holdVendor()
+        #expect(try await one.send("p1") == .started)
+        _ = try await one.client.choose(model: option == .model ? "sonnet" : nil, effort: option == .effort ? "medium" : nil, in: one.session)
+        await one.studio.letVendorGo()
+        #expect(try await one.events(until: .turnEnded) == ["p1", "options_changed", "error", "p1", "turn_ended"])
+        #expect(try await one.told(until: "idle") == ["running", "free 1", "free 0", "running", "idle"])
+        let message = option == .model ? Self.noOpus : "the vendor does not offer effort \"high\" (offered: medium)"
+        #expect(await one.refusals() == [["message": .string(message), "refused": .string(option.rawValue), "promptId": "p1"]])
+        #expect(try await one.waiting() == ["free"])
+    }
+
+    /// What was cancelled before the vendor said no is over, and what is behind it waits for a person.
+    @Test func aMessageThatWasCancelledMeanwhileDoesNotWait() async throws {
+        var one = try await refused()
+        await one.studio.holdVendor()
+        #expect(try await one.send("p1") == .started)
+        #expect(try await one.send("p2") == .queued)
+        try await one.client.cancel(one.session)
+        await one.studio.letVendorGo()
+        #expect(try await one.events(until: .error) == ["p1", "error"])
+        #expect(await one.refusals() == [["message": .string(Self.noOpus)]])
+        #expect(try await one.waiting() == ["held", "p2 not signed"])
+        #expect(await one.studio.summary(of: one.session)?.state == .error)
+        #expect(try await one.send("p1") == .started)
+    }
+
+    /// The vendor looks at the model first, and tells what efforts that one has. Without an effort left any model helps.
+    @Test func aRefusedEffortNamesWhatHelps() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.hideEfforts(of: "opus")
+        let session = await studio.tell("a", effort: "max")
+        var one = try await Refused(studio, phone(studio), session)
+        _ = try await one.send("p1")
+        _ = try await one.events(until: .error)
+        let message = "the vendor does not offer effort \"max\" (offered: medium, high). The message waits: choose another effort or a model, and it is sent."
+        #expect(await one.refusals() == [["message": .string(message), "refused": "effort", "promptId": "p1", "waits": "choice"]])
+        #expect(try await one.client.options(of: session) == SessionOptions(models: [Self.opus, Self.sonnet], model: "opus", effort: "max"))
+        // The same model named again drops an effort that it does not have, so that helps too.
+        #expect(try await one.client.choose(model: "opus", effort: nil, in: session).effort == nil)
+        #expect(try await one.events(until: .turnEnded) == ["options_changed", "p1", "turn_ended"])
+    }
+
+    @Test func aRefusedMessageCanBeTakenBack() async throws {
+        var one = try await refused()
+        _ = try await one.send("p1")
+        _ = try await one.events(until: .error)
+        try await one.client.withdraw(prompt: "p1", from: one.session)
+        #expect(try await one.waiting() == ["free"])
+        #expect(try await one.send("p1") == .withdrawn)
+        _ = try await one.client.choose(model: "sonnet", effort: nil, in: one.session)
+        #expect(try await one.send("p2") == .started)
+        #expect(try await one.events(until: .turnEnded) == ["options_changed", "p2", "turn_ended"])
+    }
+
+    /// Somebody at the computer hears it himself. The server of the loop fails like any other, and then the turn is over.
+    @Test func othersFailAndDoNotWait() async throws {
+        var one = try await refused()
+        await one.studio.work(on: "from the computer", in: one.session)
+        _ = try await one.events(until: .error)
+        #expect(await one.refusals() == [["message": .string(Self.noOpus)]])
+        let loop = await one.studio.tell("b", model: "qwen")
+        await one.studio.set(refusedModels: ["qwen"])
+        var other = try await Refused(one.studio, one.client, loop)
+        #expect(try await other.send("p1") == .started)
+        #expect(try await other.events(until: .error) == ["p1", "error"])
+        #expect(await other.refusals() == [["message": "the vendor does not offer model \"qwen\" (offered: none)"]])
+        for each in [one, other] { #expect(try await each.waiting() == ["free"]) }
+    }
+
+    /// Any turn that starts ends what a choice alone would send: here the queue waits because the last turn failed.
+    @Test func aTurnInBetweenEndsWhatAChoiceAloneSends() async throws {
+        var one = try await refused()
+        _ = try await one.send("p1")
+        _ = try await one.events(until: .error)
+        await one.studio.work(on: "from the computer", in: one.session)
+        _ = try await one.events(until: .error)
+        #expect(await one.refusals().map { $0["refused"] } == ["model", nil])
+        _ = try await one.client.choose(model: "sonnet", effort: nil, in: one.session)
+        #expect(try await one.waiting() == ["held", "p1 not signed"])
+        // One that goes well at the computer lets the queue go on, too.
+        await one.studio.work(on: "from the computer", in: one.session)
+        #expect(try await one.events(until: .turnEnded, times: 2).suffix(2) == ["p1", "turn_ended"])
+        #expect(try await one.waiting() == ["free"])
     }
 }
 #endif
