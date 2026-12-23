@@ -27,7 +27,8 @@ is loaded on the first discovery, preview or turn and stays fixed until the daem
 a direct API, so a gateway and gateway account are optional.
 
 `native:ollama/<model>` leads to the Ollama on this computer, with no address in the file. It has to be 0.12.6 or later: an older
-one would cut a long text without a word, so it gets none, and the turn says why.
+one would cut a long text without a word, so it gets none, and the turn says why. Nor does a model that an Ollama passes on to
+another company.
 
 Each alias is judged on its own. One that cannot be used (no key for its provider, a name with a dot,
 an address without https) stops neither the other aliases nor ordinary native sessions.

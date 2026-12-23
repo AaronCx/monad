@@ -417,9 +417,11 @@ paid by use, and what the others lack. Models get text only: a picture in a mess
 
 **Ollama** has to be 0.12.6 or later, and nothing has to be set in it. monad asks for the size of text that a chat needs with
 every request: 32,768 tokens, or the model's `contextWindow` in `providers.json`, and never more than the model holds. A larger
-size needs more memory. When a chat gets too long the turn says so, and nothing is left out in silence. For an Ollama on
+size needs more memory. When a chat gets too long the turn says so, and nothing is left out in silence. After a stop Ollama still
+reads the text of that turn to its end, which can take a minute or more for a long chat, and the next message waits for it. For an Ollama on
 another computer, give it a name and its address: `monad model add pc --url http://my-pc:11434`. An entry of any
-name but `openai-compatible` is asked before each turn whether it is an Ollama, and gets the same.
+name but `openai-compatible` is asked before each turn whether it is an Ollama, and gets the same. Models that Ollama only passes on to its
+own company (their tag is `cloud`) get no chat: you agreed to your server, and not to that company.
 
 Ollama has no way to show who it is. If another program takes its port while it is not running, that program gets the next message
 of a chat that is on Ollama there. Before you choose one of its models it is only asked for its lists.

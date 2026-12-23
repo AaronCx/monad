@@ -55,7 +55,7 @@ version is its version.
 | `state` | Claude Code | monad's own loop | Can be chosen |
 |---|---|---|---|
 | `ready` | Signed in, or needs no login | The model is in `providers.json` or on a server that was asked. That server answers, has it, and it can use tools. One that is not asked listens, where it is on this computer | yes |
-| `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet | yes |
+| `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet, or an Ollama has not said yet what all of its models can do | yes; not an entry without `models` |
 | `not_signed_in` | It says so | never | no |
 | `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named or found, or in a way that is none, or by what looks like a key; `providers.json` cannot be used; the server is an Ollama that is too old, or has the model not or not for monad | no |
 | `unreachable` | It does not start, or ends before it answers | Nobody answers at the server's address, or under the name `ollama` another program does | no |
@@ -148,7 +148,8 @@ Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, be
 - `harness`: `{"id":"claude-code","name":"Claude Code"}` or `{"id":"monad","name":"monad"}`. Entries of the same harness
   belong together. The id stays when the name changes.
 - `hint`: plain text of monad's own, at most two sentences, where there is something to do. Never a path, an address, the
-  name of an account or that of a model.
+  name of an account or that of a model. An entry without `models` is there for its hint alone: an app shows that and not the state, since
+  an Ollama that runs and has one model too many for monad is `not_installed` too. `monad harness` calls such a row `left out`.
 - `version`: of the vendor's program. Not there when somebody put another in its place (`MONAD_BACKEND_CMD`).
 
 Since record 0017 an entry of monad's own loop has a `provider` too: who gets a chat that runs there, in a finished sentence,
@@ -168,7 +169,7 @@ tests are to read them too, with the app's own pull request for this list; until
   own answer does.
 - **Reading the vendor's login files.** monad never opens them (record 0005), and their form is the vendor's business.
 - **A look at the vendor in the request itself.** Half a second at best, and 30 when it hangs, for a phone that only opens a sheet. An
-  Ollama answers in a few milliseconds, and one that was off is not waited for.
+  Ollama answers in a few milliseconds, and any server is waited for half a second at most.
 - **A timer that keeps the state fresh.** It would start a vendor's program all day for nobody.
 - **Hiding a harness that is not ready.** Then nobody learns that one command is missing.
 - **Refusing a start by the state.** See above: it is old by nature.

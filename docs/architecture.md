@@ -326,7 +326,7 @@ every message: `providers.<provider>`,
 any number of them, each under a short name of the user's (`apiKey`, `baseURL`, `paid`; decision record 0017), `models["<provider>/<model>"]` (`contextWindow`, `maxOutputTokens`,
 `providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). The name `ollama` needs no address: it leads to port 11434 on this
 computer (another port with `MONAD_OLLAMA_PORT`, for tests) and speaks Ollama's own interface, with a look at its version and
-at what the model holds before every turn (decision record 0011, "Ollama"). So does an Ollama under any other name without a
+at who runs the model, what it can do and what it holds before every turn (decision record 0011, "Ollama"). So does an Ollama under any other name without a
 key, but for `openai-compatible`. Such servers are also asked for their models, so these are in the list without a line in the file
 (`packages/backends/src/native/found.ts`, `apps/daemon/src/harnesses.ts`; decision record 0017, "Servers that are found"). On POSIX the file is refused when another
 user owns it or can write it, or can read it while it holds a key. A key also comes from

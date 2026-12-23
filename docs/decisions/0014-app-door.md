@@ -169,8 +169,8 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1` and
 `providers-v1`) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016). Nothing
-about accounts, paths or sessions. The answer waits for no vendor, and half a second at most for model servers that answered
-the last time or were not asked yet (record 0017, "Servers that are found").
+about accounts, paths or sessions. The answer waits for no vendor, and half a second at most for model servers
+(record 0017, "Servers that are found").
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
 
@@ -810,7 +810,8 @@ POST /app/v1/sessions/<id>/provider
   app sends nothing by itself.
 - *A model that the list does not have yet.* Its server can have it since a moment ago. This request, and both forms of the `PUT`, wait for
   a look at that server that begins after they came, two seconds at most, and everything is judged after that, also whether the phone is still paired. An app
-  that got `model_unavailable` loads the list again.
+  that got `model_unavailable` loads the list again. If another choice for the same chat came meanwhile and was taken, this one changes
+  nothing, no agreement either, and is answered with 200 and the options as they are.
 - *Twice is once.* The same request again, signed anew, as after an answer that got lost, changes nothing and gets 200.
 - *Refusals.* 400 `model_unavailable`: neither in the list nor in `own`, or without `models` there, not a model of monad's own loop, a
   session on Claude Code, or one whose id has an address of its own. 400 `invalid_request`: a field that is missing or one

@@ -252,9 +252,11 @@ tokens, and a longer one loses its oldest messages without a word (both seen on 
 a variable of Ollama's first.
 
 **An Ollama under another name,** such as `pc`, gets the same. No name says what such a server speaks, so it is asked before each
-turn: it is an Ollama when it names a version and can show the model. Any other server gets the OpenAI-compatible form as
-before, after that one question. Its trouble is still for the request to say, but for silence: `pc does not answer. It may be off
-or asleep. ...` There the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
+turn: it is an Ollama when it names a version and can show the model, or when its first page says `Ollama is running`. Others have
+some of Ollama's pages for programs that know nothing else. KoboldCpp always names version 0.7.0, which is not its own, and calls
+itself something else on its first page (read in its source, 2026-12-23), so it is no old Ollama. Any other server gets the
+OpenAI-compatible form as before, after these questions. Its trouble is still for the request to say, but for silence: `pc does not
+answer. It may be off or asleep. ...` There the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
 `reasoning_effort`, does nothing at an Ollama; `think` says it. `openai-compatible` is never asked: it keeps to the form that it is
 called after, and an Ollama behind it has the size that it was started with.
 
@@ -280,24 +282,48 @@ also the size that a session reports to its clients. Calls of tools have their a
 the name and the id of the call, and calls that a model made at once stand one by one as for any server of the owner's. What
 a model thought is shown and does not go back.
 
-**The look before a turn,** where the entry has no key (a word such as `ollama` is none). Each of the two questions has 5
+**The look before a turn,** where the entry has no key (a word such as `ollama` is none). Each question has 5
 seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is followed, and a stop ends them.
 
-1. `GET /api/version`. Nobody answers: the sentence for a server that is off. No answer of Ollama's: `ollama does not answer
-   like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another
-   model.` Before 0.12.6: `ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose
-   another model.` An older one does not know `truncate` for a chat, and would cut without a word. In all of these the
-   message stays in the chat, no other provider is asked, and monad changes no model by itself.
-2. `POST /api/show` with the model's name, for what the model holds. When that brings nothing, the turn goes on with the size of
-   the file: the chat itself then says what is wrong, such as a model that is not there.
+1. `GET /api/version`. Before 0.12.6 an Ollama does not know `truncate` for a chat, and would cut without a word.
+2. `POST /api/show` with the model's name, for who runs the model, what it can do and what it holds. **A chat goes out only after an
+   answer to this one.** At first the turn went on without it, with the size of the file, and then the chat of a model that Ollama
+   passes on went to that company whenever this question failed: some versions leave out what they know nothing of, and some find
+   a name for a chat that they do not find for this question.
+3. `GET /`, only where the first two leave it open whether this is an Ollama.
 
-A model that Ollama passes on to another company gets no chat either: `ollama runs this model at another company, and nobody
-agreed that it gets this chat. Choose another model.` The agreement of record 0017 is for the server ollama, and that company has
-other prices. Ollama says so of one in `remote_host`. One whose tag is `cloud` or ends in `-cloud` is known by its name and not
-asked about: Ollama passes that question on as well, and the answer then says nothing of it (read in its source, 2026-12-23).
+| What the look finds | How the turn ends |
+|---|---|
+| Nobody answers one of the questions | `ollama does not answer. It may be off or asleep. Try again later or choose another model.` |
+| Another program, under the name `ollama` | `ollama does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.` |
+| An old one | `ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose another model.` |
+| The model is not there (404) | `ollama does not have this model. Fetch it there, or choose another model.` |
+| Another company runs it | `ollama runs this model at another company, and nobody agreed that it gets this chat. Choose another model.` |
+| No answer that says who runs it | `ollama does not say who runs this model, so it gets no chat. Try again later, or choose another model.` |
+| It cannot use tools | `ollama says that this model cannot use tools, so monad cannot work with it. Choose another model.` A mixed turn needs none, and goes on |
+
+In all of these the message stays in the chat, no other provider is asked, and monad changes no model by itself.
+
+**A model that Ollama passes on to another company** gets no chat, because the agreement of record 0017 is for the server ollama, and
+that company has other prices. Three things say so of one:
+
+- `remote_host`, in the answer to the look.
+- Its tag, `cloud` or one that ends in `-cloud`. Such a model is not even asked about: Ollama passes that question on as well, and the
+  answer then says nothing of it (read in its source, and seen on 0.21.2 with a server in the company's place). Whichever interface
+  asks, the chat would be passed on, so the tag counts under every name but a company's at its own address: also behind a key, and
+  under `openai-compatible`. A gateway with such a tag for a model of its own has to give that another name.
+- `remote_host` in a line of the chat's own answer, if the model became another one after the look. That company has the one
+  request then. The turn ends, no call in the answer is run, and it gets no more.
 
 An Ollama behind a key is not looked at, because the gateway before it may let the chat alone through. There nobody checks
-the version, and the size is that of the file.
+the version, the size is that of the file, and a model without the tag that such a one passes on is not noticed. The same holds
+behind `openai-compatible`.
+
+**How an answer is read.** An answer is asked for as it is, not compressed: Bun unpacks one as a whole before anybody can count it, and
+405 bytes became more than a gigabyte. One that comes compressed all the same is no answer of Ollama's. The answer to a chat is
+over with its last line or with an error, whatever the server does with the connection. And whoever leaves an answer closes its
+connection, which Bun would keep and go on reading. A connection that breaks in the middle ends the turn with `ollama stopped in the
+middle of its answer. Try again later or choose another model.`, which is the sentence for every other server too.
 
 **A mixed turn** (record 0015) on an `ollama/...` model is asked the same way, with the look first. Its failures read like those
 of any endpoint: `the endpoint could not be reached`, `the endpoint is too old for monad: ...`.
@@ -305,11 +331,23 @@ of any endpoint: `the endpoint could not be reached`, `the endpoint is too old f
 **No turn is refused only because the model is small.** The loop's own check ends one that does not fit. A model whose
 `contextWindow` is under 16,384 tokens has `Holds little text. Good for short tasks.` in the list (record 0016).
 
+**What was tried on a real one,** 0.21.2 on a Mac with `qwen3:0.6b` and `qwen2.5:0.5b`, on 2026-12-23: turns with calls of tools, a chat that
+came from another provider, the size with which the model was loaded (32,768, 8,192, 4,096 and 40,960 where the file asked for
+more than the model holds), a chat that is too long, a stop while the model is loaded and in the middle of an answer, models that
+were fetched, copied and removed while monadd ran, a server that was stopped and one that was frozen, `keep_alive`, `think`, and a
+mixed turn. All of it was as this record says. Not tried: an Ollama older than that, one on another computer, a larger model, and the
+company itself, for which a server of the tester's stood in.
+
+**After a stop Ollama reads on.** The turn ends at once, and Ollama closes the connection, but it reads the text of the chat to its end before
+it does anything else. The next message, in whatever chat on that server, waits for that without a word. With the smallest
+model it was 44 seconds for 20,411 tokens and 66 for 24,730, and a larger model takes longer. After 600 seconds without a word monad
+gives up. Nothing that monad could send ends it earlier.
+
 Tests: `packages/backends/test/native/ollama.test.ts` (each request and answer, the name, the address, the sizes),
 `ollama-turn.test.ts` (whole turns: the look, a chat that is too long, a stop while the model is loaded, old, strange, silent and
 absent servers, a proxy), and on a real monadd `apps/daemon/test/app-providers-monadd.test.ts` and `apps/cli/test/exec.test.ts`. The
-fake server (`packages/backends/test/fixtures/fake-ollama.ts`) does with a size and with a chat that is too long what an Ollama
-0.21.2 did when it was asked.
+fake server (`packages/backends/test/fixtures/fake-ollama.ts`) does with a size, with a chat that is too long and after a stop what an Ollama
+0.21.2 did.
 
 ## What it shares with a vendor session
 
