@@ -28,7 +28,7 @@ import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
 
 export type { TurnStats } from "./loop.ts";
 export { createMixedResolver } from "./mixed.ts";
-export { idBaseUrlRefusal, isListening, type NativeSetup, nativeSetup, providersNotes } from "./provider.ts";
+export { idBaseUrlRefusal, isListening, type NativeSetup, nativeSetup, type ProviderPlace, providersNotes } from "./provider.ts";
 export { type ChecksCaller, httpChecksCaller } from "./tools/checks.ts";
 export { reapNativeLeftovers } from "./tools/shell.ts";
 

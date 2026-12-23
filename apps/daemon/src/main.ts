@@ -267,7 +267,7 @@ const door = new AppDoor({
       revoke: (id: string) => mixed?.sessions.revokeDevice(id),
     },
   }),
-  harnesses: () => harnesses.list(),
+  harnesses: (machine) => harnesses.list(machine),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,
@@ -276,7 +276,7 @@ const door = new AppDoor({
     writeDaemonInfo(appPort);
     if (appPort !== undefined) {
       // Asked before the first phone does, whose answer does not wait for it.
-      harnesses.list();
+      harnesses.list(door.machineName());
     }
   },
 });
@@ -320,7 +320,7 @@ const controlHandler = createControlHandler({
   mixed: openMixed,
   mixedDestinations: mixedResolver.list,
   mixedUnavailable: mixedResolver.unavailable,
-  harnesses: () => harnesses.look(),
+  harnesses: () => harnesses.look(door.machineName()),
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time

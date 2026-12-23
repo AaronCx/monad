@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NativeProviderSchema } from "./backend.ts";
 import { SessionIdSchema } from "./session.ts";
 
 /**
@@ -228,6 +229,23 @@ export const BackendStateSchema = z.enum(["ready", "not_signed_in", "not_install
 export type BackendState = z.infer<typeof BackendStateSchema>;
 
 /**
+ * Who gets a chat that runs on a model of monad's own loop (decision record 0017). `ask` is a finished text of monad's
+ * own, for the person who sends a chat there, to be shown as it is. No address, path or key is in any of it.
+ */
+export const ModelProviderSchema = z.strictObject({
+  /** The provider's name in the backend's id. */
+  id: NativeProviderSchema,
+  /** To show: the company's name at its own address alone, else the same as `id`. */
+  name: z.string(),
+  /** Whether the server is on the computer that monadd runs on. */
+  here: z.boolean(),
+  /** Whether it is paid by use, as far as monad knows. */
+  paid: z.boolean(),
+  ask: z.string(),
+});
+export type ModelProvider = z.infer<typeof ModelProviderSchema>;
+
+/**
  * A backend of this monadd, in GET /app/v1/machine. MachineInfo.Backend in the phone's code. A reader takes the
  * fields of harness-v1 as optional: an older monadd sends none. machine-examples.json has whole answers.
  */
@@ -246,6 +264,8 @@ export const MachineBackendSchema = z.strictObject({
   hint: z.string().optional(),
   /** harness-v1: of the harness, where monadd starts the version it was checked against. */
   version: z.string().optional(),
+  /** Of a backend of monad's own loop. Absent where the provider has no address, and from an older monadd. */
+  provider: ModelProviderSchema.optional(),
   /** Absent where they are not known without starting one, and where no model can run. */
   models: z.array(ModelChoiceSchema).optional(),
 });

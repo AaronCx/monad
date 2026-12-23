@@ -132,7 +132,7 @@ function open(root: string, s?: Pick<Setup, "backends" | "gate">): Setup {
       harnessList({ state: "unknown" }, {
         models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
         unready: [{ provider: "openai", wrong: { hint: "", detail: "" } }],
-      }),
+      }, "Mac mini"),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,

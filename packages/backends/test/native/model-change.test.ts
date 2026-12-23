@@ -106,6 +106,21 @@ test("a key that providers.json has only since then is used, and never shown", a
   expect(said.join("")).toEndWith("say [redacted] and [redacted]");
 });
 
+test("the key of any entry is one that nobody sees, whatever its name and whichever provider the session is on", async () => {
+  const config = { ...providers(fake.url), providers: { "openai-compatible": { baseURL: fake.url }, studio: { apiKey: OLD_KEY, baseURL: "http://127.0.0.1:9/v1" } } };
+  const run = await session([], real({ config }));
+  await run.prompt(`say ${OLD_KEY} and ${NEW_KEY}`);
+  // The second is stored only after it was said: from then on it is in no answer and in no request.
+  const more = { ...config.providers, pc: { apiKey: NEW_KEY, baseURL: "https://models.example/v1" } };
+  writeFileSync(join(run.home, "providers.json"), JSON.stringify({ ...config, providers: more }), { mode: 0o600 });
+  await run.prompt(`shell echo ${NEW_KEY}`);
+  const said = run.log().filter(({ kind }) => kind === "update").map((event) => JSON.stringify(updateOf(event)));
+  expect(said.filter((text) => text.includes(OLD_KEY))).toEqual([]);
+  expect(results(run.log()).at(-1)).toStartWith("[redacted]\n");
+  expect(JSON.stringify(lastRequest().messages.slice(1))).not.toContain(NEW_KEY);
+  expect(fake.requests.slice(-3).map(({ authorization }) => authorization)).toEqual([null, null, null]);
+});
+
 test("an address that providers.json has only since then gets the whole conversation from the next change of the model on", async () => {
   const run = await session([], real({ config: providers(fake.url) }));
   await run.prompt("one");

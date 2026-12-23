@@ -115,7 +115,7 @@ async function setup(host: FolderHost = {}) {
     harnessList({ state: "unknown" }, {
       models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
       unready: [{ provider: "openai", wrong: { hint: "", detail: "" } }],
-    });
+    }, "Mac mini");
   const door = new AppDoor({ manager, store, projects, env, harnesses, dbPath, configPath, port: 0, testMode: false, version: "0", log: () => {} });
   cleanups.push(async () => {
     await door.close();

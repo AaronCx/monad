@@ -1,30 +1,69 @@
 import { type HarnessLook, HARNESSES } from "@aaroncx/backends";
-import type { NativeSetup } from "@aaroncx/backends/native";
-import { type HarnessEntry, type MachineBackend, parseBackendId } from "@aaroncx/protocol";
+import type { NativeSetup, ProviderPlace } from "@aaroncx/backends/native";
+import { type HarnessEntry, type MachineBackend, type ModelProvider, NATIVE_PROVIDERS, parseBackendId } from "@aaroncx/protocol";
 
 /**
  * The list of harnesses (decision record 0016): what a session can run on, how each stands and why. A phone gets it in
  * GET /app/v1/machine without the details, and `monad harness` in GET /v1/harness with them.
  */
 
-/** The list, from what was seen. Claude is always first, and monad's own loop is in it without a model too. */
-export function harnessList(claude: HarnessLook, native: NativeSetup, server?: HarnessLook): HarnessEntry[] {
+/**
+ * Who gets a chat, as a phone reads it and a person agrees to it (decision record 0017). `machine` is the name of this
+ * computer. The company is named only where requests go to its own address: a gateway can stand behind its name.
+ */
+function providerOf({ id, company, here, paid, keyed }: ProviderPlace, machine: string): ModelProvider {
+  const who =
+    company ??
+    (id === "openai-compatible"
+      ? `The model server that is set up in monad's settings on ${machine}`
+      : NATIVE_PROVIDERS.some((known) => known === id)
+        ? `The server that is set up on ${machine} under the name ${id}`
+        : `The server ${id}, on ${here ? machine : "another computer"},`);
+  const gets = `gets this whole chat${company !== undefined && id === "openrouter" ? " and passes it on to whoever runs the model" : ""}`;
+  const price = paid
+    ? `You pay by use${keyed ? `, with the API key on ${machine}` : ""}. The whole chat is sent again with every message, often several times for one.`
+    : "No price is known for it.";
+  const ask = `${who} ${gets}: your messages, the answers, and what the tools read and wrote, files included. ${price}`;
+  return { id, name: company ?? id, here, paid, ask };
+}
+
+/**
+ * The list, from what was seen. Claude is always first, and monad's own loop is in it without a model too. `seen` says
+ * how a server on this computer stands.
+ */
+export function harnessList(
+  claude: HarnessLook,
+  native: NativeSetup,
+  machine: string,
+  seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
+): HarnessEntry[] {
   const { id, name } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { ...HARNESSES.native };
+  const places = new Map((native.providers ?? []).map((place) => [place.id, place]));
+  const provider = (name: string) => {
+    const place = places.get(name);
+    return place && { provider: providerOf(place, machine) };
+  };
   const list: HarnessEntry[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
   for (const { id, model } of native.models) {
-    const spec = parseBackendId(id);
-    const look = server && spec?.kind === "native" && spec.provider === "openai-compatible" ? server : { state: "ready" as const };
-    list.push({ id, name: model, harness: loop, models: [{ id: model, name: model }], ...look });
+    const place = places.get(providerName(id));
+    const look = place?.here ? seen(place) : { state: "ready" as const };
+    list.push({ id, name: model, harness: loop, ...provider(providerName(id)), models: [{ id: model, name: model }], ...look });
   }
   // No session can name the ids from here on, so a start on one is refused like one on a backend that does not exist.
-  for (const { provider, wrong } of native.unready ?? []) {
-    list.push({ id: `native:${provider}`, name: provider, harness: loop, state: "not_installed", ...wrong });
+  for (const { provider: name, wrong } of native.unready ?? []) {
+    list.push({ id: `native:${name}`, name, harness: loop, state: "not_installed", ...provider(name), ...wrong });
   }
   if (native.wrong) {
     list.push({ id: "native", name: HARNESSES.native.name, harness: loop, state: "not_installed", ...native.wrong });
   }
   return list;
+}
+
+/** The provider in the id of a model of monad's own loop. */
+function providerName(id: string): string {
+  const spec = parseBackendId(id);
+  return spec?.kind === "native" ? spec.provider : "";
 }
 
 /**
@@ -80,23 +119,27 @@ export interface HarnessesOptions {
 export class Harnesses {
   private readonly stopping = new AbortController();
   private readonly claude: Kept;
-  private server: { baseURL: string; kept: Kept } | undefined;
+  /** The servers on this computer, by their address: two names can be one server. */
+  private readonly servers = new Map<string, Kept>();
 
   constructor(private readonly options: HarnessesOptions) {
     this.claude = new Kept(() => options.lookAtClaude(this.stopping.signal));
   }
 
-  /** The list as far as it is known now. */
-  list(): HarnessEntry[] {
+  /** The list as far as it is known now, in the words for a computer of this name. */
+  list(machine: string): HarnessEntry[] {
     const native = this.options.native();
-    return harnessList(this.claude.now(), native, this.serverOf(native)?.now());
+    const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, kept.now()]));
+    return harnessList(this.claude.now(), native, machine, (server) => lookAt(server, seen));
   }
 
   /** The list after a new look at everything. */
-  async look(): Promise<HarnessEntry[]> {
+  async look(machine: string): Promise<HarnessEntry[]> {
     const native = this.options.native();
-    const [claude, server] = await Promise.all([this.claude.fresh(), this.serverOf(native)?.fresh()]);
-    return harnessList(claude, native, server);
+    const looks = [...this.serversOf(native)].map(async ([baseURL, kept]) => [baseURL, await kept.fresh()] as const);
+    const [claude, ...servers] = await Promise.all([this.claude.fresh(), ...looks]);
+    const seen = new Map(servers);
+    return harnessList(claude, native, machine, (server) => lookAt(server, seen));
   }
 
   /** monadd stops: the vendor's program that is being asked ends first. */
@@ -105,22 +148,33 @@ export class Harnesses {
     await this.claude.idle();
   }
 
-  private serverOf({ models, localServer: baseURL }: NativeSetup): Kept | undefined {
-    if (baseURL === undefined || models.length === 0) {
-      return undefined;
+  /** What was seen of each server on this computer that has a model for a session. Any other is forgotten. */
+  private serversOf({ models, providers = [] }: NativeSetup): Map<string, Kept> {
+    const used = new Set(models.map(({ id }) => providerName(id)));
+    const here = new Set(providers.flatMap(({ id, here, baseURL }) => (here && used.has(id) ? [baseURL] : [])));
+    for (const baseURL of this.servers.keys()) {
+      if (!here.has(baseURL)) {
+        this.servers.delete(baseURL);
+      }
     }
-    if (this.server?.baseURL !== baseURL) {
-      const kept = new Kept(async () =>
-        (await this.options.isListening(baseURL))
-          ? { state: "ready" }
-          : {
-              state: "unreachable",
-              hint: "The model server on the computer does not answer. Start it there.",
-              detail: `nothing listens at ${baseURL}, the base URL in providers.json`,
-            },
-      );
-      this.server = { baseURL, kept };
+    for (const baseURL of here) {
+      if (!this.servers.has(baseURL)) {
+        this.servers.set(baseURL, new Kept(async () => ({ state: (await this.options.isListening(baseURL)) ? "ready" : "unreachable" })));
+      }
     }
-    return this.server.kept;
+    return this.servers;
   }
+}
+
+/** How a server on this computer stands, with what to do about it under the name that it has in the settings. */
+function lookAt({ id, baseURL }: ProviderPlace, seen: Map<string, HarnessLook>): HarnessLook {
+  const look = seen.get(baseURL) ?? { state: "unknown" };
+  const [which, whose] = id === "openai-compatible" ? ["model server", ""] : [`server ${id}`, ` of ${id}`];
+  return look.state !== "unreachable"
+    ? look
+    : {
+        state: "unreachable",
+        hint: `The ${which} on the computer does not answer. Start it there.`,
+        detail: `nothing listens at ${baseURL}, the base URL${whose} in providers.json`,
+      };
 }

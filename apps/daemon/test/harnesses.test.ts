@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AcpHarness, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
-import { type NativeSetup, nativeSetup } from "@aaroncx/backends/native";
+import { type NativeSetup, nativeSetup, type ProviderPlace } from "@aaroncx/backends/native";
 import { SessionManager, SessionStore } from "@aaroncx/engine";
 import { type MachineResponse, MachineResponseSchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -21,7 +21,12 @@ const EXAMPLES = (
 const QWEN = { id: "native:openai-compatible/qwen", model: "qwen" };
 const GPT = { id: "native:openai/gpt-x", model: "gpt-x" };
 const localServer = "http://127.0.0.1:8080/v1";
-const LOCAL: NativeSetup = { models: [QWEN], localServer };
+/** The openai-compatible server at this address. */
+const at = (baseURL: string, here = true) => ({ id: "openai-compatible", baseURL, here, paid: false, keyed: false });
+const OPENAI = { id: "openai", company: "OpenAI", baseURL: "https://api.openai.com/v1", here: false, paid: true, keyed: true };
+const LOCAL: NativeSetup = { models: [QWEN], providers: [at(localServer)] };
+/** The name of the computer in the examples. */
+const BOX = "Build box";
 const NONE: NativeSetup = { models: [], wrong: { hint: "", detail: "" } };
 
 /** What monad says of Claude Code when its program gives this answer, or is not there. */
@@ -58,7 +63,7 @@ function looks() {
     },
   };
 }
-const states = (harnesses: Harnesses) => harnesses.list().map(({ state }) => state);
+const states = (harnesses: Harnesses) => harnesses.list(BOX).map(({ state }) => state);
 
 describe("what a phone gets", () => {
   let dir: string;
@@ -76,24 +81,47 @@ describe("what a phone gets", () => {
       writeFileSync(file, content, { mode: 0o600 });
       return nativeSetup({ MONAD_HOME: dir });
     };
+    const server = (look: HarnessLook) => () => look;
     const made: Record<string, Parameters<typeof harnessList>> = {
-      "Claude is ready, and monad's own loop has no model": [await claude("authenticated"), from("{}")],
+      "Claude is ready, and monad's own loop has no model": [await claude("authenticated"), from("{}"), BOX],
       "a model without its key and a name that is none, beside a model that works": [
         await claude("authenticated"),
         from(JSON.stringify({ providers: { "openai-compatible": { baseURL: localServer } }, models: { "openai-compatible/qwen": {}, "openai/gpt-x": {}, "gpt-y": {} } })),
-        { state: "ready" },
+        BOX,
+        server({ state: "ready" }),
       ],
       "Claude is not signed in, and one of two models has a server that does not answer": [
         await claude("unauthenticated"),
-        { models: [QWEN, GPT], localServer },
-        await unreachableServer(),
+        { models: [QWEN, GPT], providers: [at(localServer), OPENAI] },
+        BOX,
+        server(await unreachableServer()),
       ],
       "Claude is not installed, and providers.json cannot be used": [
         await claude(missing),
         from("{"),
+        BOX,
       ],
-      "Claude Code does not start": [await claude("ends"), LOCAL, { state: "ready" }],
-      "nothing is known yet, as in the first answer after monadd started": [{ state: "unknown" }, LOCAL, { state: "unknown" }],
+      "Claude Code does not start": [await claude("ends"), LOCAL, BOX, server({ state: "ready" })],
+      "nothing is known yet, as in the first answer after monadd started": [{ state: "unknown" }, LOCAL, BOX, server({ state: "unknown" })],
+      "models of a company, of a gateway and of the owner's own servers, and a name without an address": [
+        await claude("authenticated"),
+        from(
+          JSON.stringify({
+            providers: {
+              anthropic: { apiKey: "sk-test-0123456789-one" },
+              openrouter: { apiKey: "sk-test-0123456789-two" },
+              openai: { apiKey: "sk-test-0123456789-three", baseURL: "https://gateway.example/v1" },
+              pc: { baseURL: "http://192.0.2.7:11434/v1" },
+              studio: { baseURL: "http://127.0.0.1:1234/v1", apiKey: "lm-studio" },
+            },
+            models: Object.fromEntries(
+              ["anthropic/claude-x", "openrouter/anthropic/claude-x", "openai/gpt-x", "pc/qwen3:8b", "studio/llama", "opanai/gpt-x"].map((name) => [name, {}]),
+            ),
+          }),
+        ),
+        BOX,
+        server({ state: "unreachable", hint: "The server studio on the computer does not answer. Start it there." }),
+      ],
     };
     expect(EXAMPLES.map(({ name }) => name).sort()).toEqual(Object.keys(made).sort());
 
@@ -123,9 +151,9 @@ describe("what a phone gets", () => {
         // Strict: a field that is for this computer alone does not pass.
         const { backends = [] } = MachineResponseSchema.parse({ ...answer, backends: JSON.parse(JSON.stringify(door.writing.backends())) });
         expect({ name, backends }).toEqual({ name, backends: answer.backends ?? [] });
-        for (const { hint = "" } of backends) {
+        for (const { hint = "", provider } of backends) {
           expect(hint.split(/\.\s/).length).toBeLessThanOrEqual(2);
-          expect(hint).not.toMatch(/[/\\@]|\d{2}/);
+          expect([hint, provider?.ask ?? ""].join("\n")).not.toMatch(/[/\\@]|\d{2}/);
         }
       }
       // While the person at the computer is told where and what.
@@ -146,17 +174,53 @@ describe("what a phone gets", () => {
 
   async function unreachableServer(): Promise<HarnessLook> {
     const harnesses = new Harnesses({ lookAtClaude: () => claude("authenticated"), native: () => LOCAL, isListening: async () => false });
-    const [, loop] = await harnesses.look();
+    const [, loop] = await harnesses.look(BOX);
     expect(loop?.detail).toBe(`nothing listens at ${localServer}, the base URL in providers.json`);
     return { state: loop?.state ?? "unknown", hint: loop?.hint, detail: loop?.detail };
   }
 });
 
+describe("who gets a chat, in the words that a person agrees to", () => {
+  const rest = "gets this whole chat: your messages, the answers, and what the tools read and wrote, files included.";
+  const again = "The whole chat is sent again with every message, often several times for one.";
+  const said = (place: Partial<ProviderPlace>) => {
+    const whole = { baseURL: "https://models.example/v1", here: false, paid: false, keyed: false, ...place } as ProviderPlace;
+    const native = { models: [{ id: `native:${whole.id}/m`, model: "m" }], providers: [whole] };
+    return harnessList({ state: "ready" }, native, "Mac mini")[1]?.provider;
+  };
+
+  test("the company's name stands there only for its own address", () => {
+    const paid = { paid: true, keyed: true };
+    const price = `You pay by use, with the API key on Mac mini. ${again}`;
+    for (const [id, name] of [["anthropic", "Anthropic"], ["openai", "OpenAI"]] as const) {
+      expect(said({ id, company: name, ...paid })).toEqual({ id, name, here: false, paid: true, ask: `${name} ${rest} ${price}` });
+    }
+    expect(said({ id: "openrouter", company: "OpenRouter", ...paid })?.ask).toBe(
+      `OpenRouter gets this whole chat and passes it on to whoever runs the model: your messages, the answers, and what the tools read and wrote, files included. ${price}`,
+    );
+    for (const id of ["anthropic", "openai", "openrouter"]) {
+      for (const here of [true, false]) {
+        expect(said({ id, here, ...paid })).toEqual({ id, name: id, here, paid: true, ask: `The server that is set up on Mac mini under the name ${id} ${rest} ${price}` });
+      }
+    }
+  });
+
+  test("one's own servers, and what is known of the price", () => {
+    expect(said({ id: "openai-compatible", here: true })?.ask).toBe(
+      `The model server that is set up in monad's settings on Mac mini ${rest} No price is known for it.`,
+    );
+    expect(said({ id: "pc" })?.ask).toBe(`The server pc, on another computer, ${rest} No price is known for it.`);
+    expect(said({ id: "studio", here: true })?.ask).toBe(`The server studio, on Mac mini, ${rest} No price is known for it.`);
+    // The entry says that it is paid, and has no key.
+    expect(said({ id: "pc", paid: true })?.ask).toBe(`The server pc, on another computer, ${rest} You pay by use. ${again}`);
+  });
+});
+
 describe("what was seen is kept", () => {
   const START = new Date("2026-12-22T09:00:00Z").getTime();
-  const at = (seconds: number) => setSystemTime(new Date(START + seconds * 1000));
+  const now = (seconds: number) => setSystemTime(new Date(START + seconds * 1000));
   beforeEach(() => {
-    at(0);
+    now(0);
   });
   afterEach(() => {
     setSystemTime();
@@ -171,33 +235,33 @@ describe("what was seen is kept", () => {
     ]);
     expect(begun()).toBe(1);
     await end({ state: "ready", version: "1" });
-    expect(harnesses.list()[0]).toMatchObject({ id: "claude-acp", state: "ready", version: "1" });
+    expect(harnesses.list(BOX)[0]).toMatchObject({ id: "claude-acp", state: "ready", version: "1" });
     // Good news holds for five minutes, and the old answer stands until the new one is there.
-    at(299);
+    now(299);
     expect([states(harnesses)[0], begun()]).toEqual(["ready", 1]);
-    at(300);
+    now(300);
     expect([states(harnesses)[0], begun()]).toEqual(["ready", 2]);
     await end({ state: "not_signed_in" });
     expect(states(harnesses)[0]).toBe("not_signed_in");
     // What is wrong for half a minute: somebody may be putting it right.
-    at(329);
+    now(329);
     expect([states(harnesses)[0], begun()]).toEqual(["not_signed_in", 2]);
-    at(330);
+    now(330);
     expect([states(harnesses)[0], begun()]).toEqual(["not_signed_in", 3]);
     // One that said nothing is not asked again so soon: it may hang each time.
     await end({ state: "unknown" });
-    at(629);
+    now(629);
     expect([states(harnesses)[0], begun()]).toEqual(["unknown", 3]);
-    at(630);
+    now(630);
     expect([states(harnesses)[0], begun()]).toEqual(["unknown", 4]);
   });
 
   test("the computer's own person gets a new look, which phones see too", async () => {
     const { look, begun, end } = looks();
     const harnesses = new Harnesses({ lookAtClaude: look, native: () => NONE, isListening: async () => true });
-    harnesses.list();
+    harnesses.list(BOX);
     await end({ state: "not_signed_in" });
-    const looking = harnesses.look();
+    const looking = harnesses.look(BOX);
     expect(begun()).toBe(2);
     await end({ state: "ready" });
     expect((await looking)[0]?.state).toBe("ready");
@@ -206,7 +270,7 @@ describe("what was seen is kept", () => {
   });
 
   test("only the models of the server on this computer hang on it, and another address is another server", async () => {
-    let native: NativeSetup = { models: [QWEN, GPT], localServer };
+    let native: NativeSetup = { models: [QWEN, GPT], providers: [at(localServer), OPENAI] };
     const listening = new Set<string>();
     const asked: string[] = [];
     const harnesses = new Harnesses({
@@ -222,19 +286,46 @@ describe("what was seen is kept", () => {
     expect(states(harnesses)).toEqual(["ready", "unreachable", "ready"]);
     // It was started: seen at the next look.
     listening.add(localServer);
-    at(30);
-    harnesses.list();
+    now(30);
+    harnesses.list(BOX);
     await Bun.sleep(0);
     expect(states(harnesses)).toEqual(["ready", "ready", "ready"]);
     const other = "http://localhost:1234/v1";
-    native = { models: [QWEN], localServer: other };
+    native = { models: [QWEN], providers: [at(other)] };
     expect(states(harnesses)).toEqual(["ready", "unknown"]);
     // One on another computer is never asked, and none without a model for it.
-    native = { models: [QWEN] };
+    native = { models: [QWEN], providers: [at("http://192.0.2.7:8080/v1", false)] };
     expect(states(harnesses)).toEqual(["ready", "ready"]);
-    native = { ...NONE, localServer };
+    native = { models: [], unready: [{ provider: "openai-compatible", wrong: { hint: "", detail: "" } }], providers: [at(localServer)] };
     expect(states(harnesses)).toEqual(["ready", "not_installed"]);
     expect(asked).toEqual([localServer, localServer, other]);
+  });
+
+  test("every server on this computer has a look of its own, and names itself where it does not answer", async () => {
+    const studio = { ...at("http://127.0.0.1:1234/v1"), id: "studio" };
+    // Two names for one server are one look.
+    const twin = { ...studio, id: "twin" };
+    const models = [QWEN, { id: "native:studio/llama", model: "llama" }, { id: "native:twin/llama", model: "llama" }];
+    const asked: string[] = [];
+    const harnesses = new Harnesses({
+      lookAtClaude: async () => ({ state: "ready" }),
+      native: () => ({ models, providers: [at(localServer), studio, twin] }),
+      isListening: async (baseURL) => {
+        asked.push(baseURL);
+        return baseURL === localServer;
+      },
+    });
+    const list = await harnesses.look(BOX);
+    expect(list.map(({ state }) => state)).toEqual(["ready", "ready", "unreachable", "unreachable"]);
+    expect(list.slice(2).map(({ hint, detail }) => [hint, detail])).toEqual(
+      ["studio", "twin"].map((name) => [
+        `The server ${name} on the computer does not answer. Start it there.`,
+        `nothing listens at http://127.0.0.1:1234/v1, the base URL of ${name} in providers.json`,
+      ]),
+    );
+    expect(asked.sort()).toEqual(["http://127.0.0.1:1234/v1", localServer]);
+    expect(states(harnesses)).toEqual(["ready", "ready", "unreachable", "unreachable"]);
+    expect(asked).toHaveLength(2);
   });
 
   test("the end of monadd ends the look, and waits until its program is gone", async () => {
@@ -251,7 +342,7 @@ describe("what was seen is kept", () => {
       native: () => NONE,
       isListening: async () => true,
     });
-    harnesses.list();
+    harnesses.list(BOX);
     await harnesses.close();
     expect(ended).toBe(true);
   });

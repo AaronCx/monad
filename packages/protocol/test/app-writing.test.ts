@@ -46,8 +46,8 @@ test("only the opt-in queue shape carries a signature record for each waiting me
 /** Each field of a Swift type: true when it is not optional there, so it must be there and not null. */
 const SWIFT: Record<string, Record<string, boolean>> = {
   Project: { id: true, name: true, branch: false, hasChanges: false, lastSessionAt: false, folder: false },
-  // The app skips harness, hint and version until its build that shows them.
-  Backend: { id: true, name: true, state: true, models: false, harness: false, hint: false, version: false },
+  // The app skips harness, hint, version and provider until its build that shows them.
+  Backend: { id: true, name: true, state: true, models: false, harness: false, hint: false, version: false, provider: false },
   ModelChoice: { id: true, name: true, description: false, efforts: false },
   PromptReceipt: { id: true, state: true },
   SessionOptions: { models: true, model: false, effort: false },

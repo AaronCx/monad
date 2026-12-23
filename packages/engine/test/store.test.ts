@@ -110,10 +110,10 @@ describe("SessionStore backend column", () => {
     const dbPath = tempDbPath();
     const store = openStore(dbPath);
     const known = store.create(makeRecord());
-    const id = insertRaw(dbPath, "native:future/x");
-    expect(store.get(id)?.backend).toBe("native:future/x");
+    const id = insertRaw(dbPath, "later:future/x");
+    expect(store.get(id)?.backend).toBe("later:future/x");
     expect(store.list().map((r) => r.id)).toEqual([known.id, id]);
-    expect(() => store.create(makeRecord({ backend: "native:future/x" }))).toThrow(/backend/);
+    expect(() => store.create(makeRecord({ backend: "later:future/x" }))).toThrow(/backend/);
     expect(store.list()).toHaveLength(2);
   });
 });

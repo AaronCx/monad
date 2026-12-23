@@ -333,6 +333,7 @@ describe("the environment", () => {
       "ANTHROPIC_API_KEY",
       "MONAD_OPENAI_COMPATIBLE_API_KEY",
       "OPENAI_API_KEY",
+      "OPENROUTER_API_KEY",
     ]);
     const parent = {
       PATH: "bin:/usr/bin",

@@ -28,6 +28,10 @@ const VALID: [string, BackendSpec][] = [
   ["native:openai-compatible/qwen3.5:9b-q4_K_M", { ...COMPATIBLE, model: "qwen3.5:9b-q4_K_M" }],
   ["native:anthropic/claude@2025", { kind: "native", provider: "anthropic", model: "claude@2025" }],
   ["native:openai/gpt-x", { kind: "native", provider: "openai", model: "gpt-x" }],
+  // A provider is a short name of the owner's (decision record 0017).
+  ["native:openrouter/anthropic/claude-x", { kind: "native", provider: "openrouter", model: "anthropic/claude-x" }],
+  ["native:my-pc2/qwen3:8b", { kind: "native", provider: "my-pc2", model: "qwen3:8b" }],
+  [`native:0${"p".repeat(31)}/x`, { kind: "native", provider: `0${"p".repeat(31)}`, model: "x" }],
   ["native:openai-compatible/a@b@https://h/v1", { ...COMPATIBLE, model: "a@b", baseURL: "https://h/v1" }],
   [`native:openai/${"m".repeat(200)}`, { kind: "native", provider: "openai", model: "m".repeat(200) }],
 ];
@@ -44,7 +48,16 @@ const INVALID = [
   "native:openai-compatible/m@http://h\\v1",
   "native:openai-compatible/m@http://h/v1\n",
   "native:openai-compatible/@http://h/v1",
-  "native:gemini/x",
+  "native:Gemini/x",
+  "native:-pc/x",
+  "native:my pc/x",
+  "native:my_pc/x",
+  "native:pc.example/x",
+  "native:pc\n/x",
+  "native:p\u00e9/x",
+  `native:${"p".repeat(33)}/x`,
+  // Only openai-compatible has an address in an id.
+  "native:pc/x@http://127.0.0.1:8080/v1",
   "native:openai-compatible/",
   "native:openai-compatible/a b",
   "native:openai-compatible/a\u0007b",
@@ -108,7 +121,7 @@ describe("stored backend ids", () => {
   const record = {
     id: Bun.randomUUIDv7(),
     cwd: "/tmp/repo",
-    backend: "native:future/x",
+    backend: "later:future/x",
     mode: "interactive",
     status: "idle",
     createdAt: now,
@@ -116,7 +129,7 @@ describe("stored backend ids", () => {
   };
 
   test("an id this monad cannot run reads back and lists, but is not a valid new record", () => {
-    expect(StoredSessionRecordSchema.parse(record).backend).toBe("native:future/x");
+    expect(StoredSessionRecordSchema.parse(record).backend).toBe("later:future/x");
     expect(ListSessionsResponseSchema.safeParse({ sessions: [record] }).success).toBe(true);
     expect(SessionRecordSchema.safeParse(record).success).toBe(false);
   });

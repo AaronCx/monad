@@ -112,7 +112,7 @@ function buildDestination(
     throw new Error("it does not name a native model (native:<provider>/<model>)");
   }
   const secrets = secretKeys(config, env);
-  if ([alias, spec.model].some((name) => looksLikeKey(name, secrets))) {
+  if ([alias, spec.provider, spec.model].some((name) => looksLikeKey(name, secrets))) {
     throw new Error("it, or its model's name, looks like an API key");
   }
   const endpoint = spec.baseURL ?? config.providers?.[spec.provider]?.baseURL;

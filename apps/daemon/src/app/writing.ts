@@ -148,13 +148,14 @@ export class AppWriting {
    * Claude offers of models is what it said when it started, in any folder.
    */
   backends(): MachineBackend[] {
-    return this.options.harnesses().map(({ id, name, state, harness, hint, version, models }) => ({
+    return this.options.harnesses().map(({ id, name, state, harness, hint, version, provider, models }) => ({
       id,
       name,
       state,
       harness,
       hint,
       version,
+      provider,
       models: models ?? choices(this.options.store.writing.catalog(id)),
     }));
   }

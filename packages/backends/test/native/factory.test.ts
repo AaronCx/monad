@@ -63,13 +63,13 @@ test("an id this monad does not know fails its own session only, and says so", a
   const { started, store, manager } = dispatching();
   const record = manager.createRecord({ cwd: process.cwd() });
   const db = (store as unknown as { db: { run(sql: string, values: string[]): void } }).db;
-  db.run("UPDATE sessions SET backend = ? WHERE id = ?", ["native:gemini/x", record.id]);
-  const message = `session ${record.id} names backend "native:gemini/x", which this monad cannot run`;
+  db.run("UPDATE sessions SET backend = ? WHERE id = ?", ["native:Gemini/x", record.id]);
+  const message = `session ${record.id} names backend "native:Gemini/x", which this monad cannot run`;
   const prompt = { sessionId: record.id, prompt: [{ type: "text" as const, text: "hi" }] };
   expect(await manager.prompt(record.id, prompt).catch(String)).toBe(`Error: ${message}`);
   expect(errors(store.replay(record.id))).toEqual([message]);
   expect(started).toEqual([]);
-  expect(manager.list().map(({ backend }) => backend)).toEqual(["native:gemini/x"]);
+  expect(manager.list().map(({ backend }) => backend)).toEqual(["native:Gemini/x"]);
 });
 
 test("no other id starts anything, least of all Claude under the name of another harness", () => {
