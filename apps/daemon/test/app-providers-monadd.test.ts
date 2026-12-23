@@ -196,7 +196,8 @@ async function project({ port, token }: TestDaemon): Promise<string> {
   const folder = join(root, "app");
   mkdirSync(folder);
   writeFileSync(join(folder, "README.md"), "the readme\n");
-  for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first"]]) {
+  // In fix mode git writes the session's copy, and on Windows it would write other ends of lines there.
+  for (const args of [["init", "-q", "-b", "main"], ["config", "core.autocrlf", "false"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first"]]) {
     execFileSync("git", ["-C", folder, ...args]);
   }
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
