@@ -403,10 +403,10 @@ describe("is out for good", () => {
 
 describe("what a held queue waits for, and the news of each change", () => {
   /** A session whose model was refused: another choice sends the message. */
-  const refused = async (s: Setup, more: Parameters<Setup["session"]>[0] = {}, message: Partial<SubmittedPrompt> = {}) => {
+  const refused = async (s: Setup, more: Parameters<Setup["session"]>[0] = {}) => {
     const id = s.session({ backend: SERVER, ...more });
     s.world.sending = () => Promise.reject(refusedOption());
-    s.say(id, message);
+    s.say(id);
     await until(() => s.told.length === 1 && !s.manager.inTurn(id), "the refusal");
     expect(s.manager.queue(id)).toMatchObject({ held: true, heldFor: "choice", prompts: [{ promptId: "p1" }] });
     return id;
@@ -475,6 +475,21 @@ describe("what a held queue waits for, and the news of each change", () => {
     expect([s.manager.queue(id).heldFor, s.news.at(-1)]).toEqual(["choice", "choice"]);
     await choose(s, id);
     expect(s.got).toEqual(["say p1"]);
+  });
+
+  test("a message in fix mode, and the choice once the session has left it; and the words of a denial are still that", async () => {
+    const s = setup();
+    const id = s.session({ backend: SERVER, mode: "fix" });
+    s.world.sending = () => Promise.reject(refusedOption());
+    s.say(id, { signed: true, withDenial: true });
+    await until(() => s.told.length === 1 && !s.manager.inTurn(id), "the refusal");
+    expect([s.manager.queue(id), s.news.at(-1)]).toMatchObject([{ held: true, heldFor: "message", prompts: [{ promptId: "p1", withDenial: true }] }, "message"]);
+    await choose(s, id);
+    expect(s.got).toEqual([]);
+    await s.manager.setMode(id, "interactive");
+    expect([s.manager.queue(id).heldFor, s.news.at(-1)]).toEqual(["choice", "choice"]);
+    s.manager.setOptions(id, { backend: SERVER }, phone);
+    await until(() => s.got.length === 1, "the message");
   });
 
   test("a message while a switch to fix mode runs, and the choice again when the switch fails", async () => {

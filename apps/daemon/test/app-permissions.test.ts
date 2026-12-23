@@ -827,7 +827,7 @@ test("archiving a session in which nothing asks has it ask again, and bringing i
   expect((await phone.deliver(signed)).json).toMatchObject({ archived: true, permissions: "skip" });
   expect(await patch({ archived: false })).toMatchObject({ status: 200, json: { archived: false, permissions: "skip" } });
   expect(await patch({ pinned: true, title: "Tests" })).toMatchObject({ status: 200, json: { pinned: true, permissions: "skip" } });
-  expect(await patch({ archived: true, title: " " })).toMatchObject({ status: 400, json: { error: { code: "invalid_request" } } });
+  expect(await patch({ archived: true, title: "\u200b" })).toMatchObject({ status: 400, json: { error: { code: "invalid_request" } } });
   expect(await summary(id)).toMatchObject({ archived: false, title: "Tests", permissions: "skip" });
   expect(reasons()).toEqual(["person"]);
 

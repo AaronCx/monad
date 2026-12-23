@@ -953,9 +953,10 @@ describe("a message in a session in which nothing asks", () => {
     s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true, permissions: undefined }));
     running.end("refusal");
     await idle(s);
+    expect(s.manager.queue(s.id).heldFor).toBe("message");
     s.manager.askAgain(s.id);
     await Bun.sleep(20);
-    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "note" }] });
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, heldFor: "message", prompts: [{ promptId: "note", withDenial: true }] });
     expect([s.errors(s.id), s.backend.turns.length]).toEqual([[], 1]);
     s.manager.submit(s.id, s.message({ promptId: "next", permissions: "ask" }));
     for (const count of [2, 3]) {
