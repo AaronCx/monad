@@ -242,6 +242,9 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var isLoadingOlder = false
     /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
     private var screens = 0
+    /// Something lies over it: a sheet, or the app's own lock. The screen says so. The question of the phone for a finger is none, although the app
+    /// is not in front then either: the computer can want it a second time right after.
+    public var isCovered = false { didSet { cameOnScreen() } }
     private(set) var queueRevision = UUID()
 
     func queueChanged() {
@@ -333,7 +336,7 @@ public final class ConversationModel: Identifiable {
     /// Each `open` goes with a `close`.
     public func open() async {
         screens += 1
-        machine.forgetNotAsked(in: session)
+        cameOnScreen()
         guard loop == nil else { return }
         if !isDraftLoaded {
             let kept = (try? await machine.store.draft(for: session)) ?? ""
@@ -430,7 +433,10 @@ public final class ConversationModel: Identifiable {
     }
 
     /// The question of Face ID and Touch ID has only the last name of the folder, so what it is about has to be there to be seen.
-    private var isOnScreen: Bool { screens > 0 && machine.isOn }
+    private var isOnScreen: Bool { screens > 0 && machine.isOn && !isCovered }
+
+    /// What was not signed says so here at each message, so nobody has to be told to open the conversation.
+    private func cameOnScreen() { if isOnScreen { machine.forgetNotAsked(in: session) } }
 
     /// Its computer is gone from this phone, or is another one now.
     func end() async {

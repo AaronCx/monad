@@ -216,6 +216,10 @@ import Testing
 
     enum Elsewhere: CaseIterable {
         case inAnotherConversation, inTheBack
+        /// A sheet, with a card on it for instance.
+        case underSomething
+        /// The app was away for longer than a look, and asks who it is before it shows anything.
+        case underTheLock
     }
 
     /// The question names a folder and no conversation, so over another one, or over another app, it would be confirmed for whatever is on screen
@@ -239,6 +243,11 @@ import Testing
             await talk.close()
             await other.open()
         case .inTheBack: await app.becomeInactive()
+        case .underSomething: talk.isCovered = true
+        case .underTheLock:
+            talk.isCovered = true
+            await app.becomeInactive()
+            await app.becomeActive()
         }
         await answer.open()
         _ = await (first, second, third)
@@ -252,6 +261,9 @@ import Testing
             await talk.open()
             #expect(app.notice == nil)
         case .inTheBack: await app.becomeActive()
+        case .underSomething, .underTheLock:
+            talk.isCovered = false
+            #expect(app.notice == nil)
         }
         try await eventually("live") { talk.link == .live && talk.canSend }
         // To be back is no yes.
@@ -290,17 +302,17 @@ import Testing
     }
 
     /// The person confirmed and left, and the computer did not take the number any more. The second question is one more, for a look once more.
-    @Test func theSecondQuestionIsNotAskedOfWhoLeft() async throws {
+    @Test(arguments: [false, true]) func theSecondQuestionIsNotAskedOfWhoLeft(isCovered: Bool) async throws {
         let screen = try await open(signs: true)
         let talk = screen.talk
         await screen.host.refuse("POST /sessions/*/prompt", 401, "nonce_refused")
-        screen.asked.meanwhile = { await talk.close() }
+        screen.asked.meanwhile = { if isCovered { talk.isCovered = true } else { await talk.close() } }
         await screen.send("go")
         #expect(screen.asked.reasons.count == 1 && screen.states == [.failed(Self.notYet)])
         #expect(screen.app.notice == Self.notice)
         #expect(await screen.prompts().isEmpty)
         screen.asked.meanwhile = {}
-        await talk.open()
+        if isCovered { talk.isCovered = false } else { await talk.open() }
         try await eventually("live") { talk.link == .live && talk.canSend }
         await talk.sendAgain(try #require(talk.outbox.first).id)
         try await eventually("in the conversation") { talk.outbox.isEmpty }
