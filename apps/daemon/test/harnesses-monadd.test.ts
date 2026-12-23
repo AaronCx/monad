@@ -44,8 +44,8 @@ const vendorLog = () => join(root, "vendor.jsonl");
 function asked(): Array<{ pid: number; method: string; cwd?: string }> {
   return existsSync(vendorLog())
     ? readFileSync(vendorLog(), "utf8")
-        .trim()
         .split("\n")
+        .slice(0, -1) // What has no line break yet is still being written.
         .map((line) => JSON.parse(line))
     : [];
 }
