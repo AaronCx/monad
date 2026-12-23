@@ -115,6 +115,10 @@ public struct TranscriptBuilder: Sendable {
             // after one, its calls say so themselves, and an answer that still comes counts.
             if event.payload["reportedModeId"] == nil { endTurn() }
             begin(.failure(message: event.payload["message"]?.string ?? ""), event)
+        case .optionsChanged:
+            guard let change = OptionsChanged(payload: event.payload) else { return other(event.kind.rawValue, event) }
+            // Beside the conversation, like a plan: the turn that runs goes on with what it has.
+            put(.options(change), event)
         case .closed:
             endTurn()
         default:

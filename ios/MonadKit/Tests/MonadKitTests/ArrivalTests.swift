@@ -4,7 +4,7 @@ import Testing
 @testable import MonadKit
 
 /// A made-up session, with everything that can make two ways of reading it differ: work that ends turns later, plans and
-/// turns that a page cuts, turns that just stop.
+/// turns that a page cuts, turns that just stop, another model in the middle of a reply.
 private struct Story {
     var events: [LogEvent] = []
     /// Where a page can begin: at a prompt, or within a turn between two messages.
@@ -30,6 +30,8 @@ private struct Story {
                         // Something from before ends while the agent speaks.
                         if chance(4), let old = calls.randomElement(using: &dice) { end(old) }
                         if chance(9) { update(["sessionUpdate": "plan", "entries": [["content": .string("\(name) \(word)"), "status": "completed"]]]) }
+                        // Somebody chooses another model.
+                        if chance(9) { add(.optionsChanged, ["backend": "claude-acp", "model": .string(name)]) }
                     }
                 case 3...5:
                     calls.append(name)
@@ -38,7 +40,9 @@ private struct Story {
                     if !chance(3) { end(name) }
                 case 6:
                     update(["sessionUpdate": "plan", "entries": [["content": .string(name), "status": "pending"]]])
-                case 7: add(.checks, .null)
+                case 7:
+                    if chance(3) { add(.optionsChanged, ["backend": "claude-acp", "effort": .string(name)]) }
+                    add(.checks, .null)
                 case 8:
                     if let old = calls.randomElement(using: &dice) {
                         end(old)
@@ -203,8 +207,12 @@ private struct Story {
             }
         }
         let first = try #require(try await store.rows(of: "s", limit: 10_000).first?.position)
-        // It has less when the copy had to come again: then it begins with its newest page.
-        #expect(try await store.rows(of: "s", limit: 10_000).map(\.position) == expected.map(\.position).filter { $0 >= first })
+        // It has less when the copy had to come again: then it begins with its newest page. The end of a call that began before
+        // that page is a row of its own until its beginning comes.
+        let here = try await store.rows(of: "s", limit: 10_000).filter { row in
+            row.call?.isContinued != true || !expected.contains { $0.key == row.key && $0.position < first }
+        }
+        #expect(here.map(\.position) == expected.map(\.position).filter { $0 >= first })
         if try await store.place(of: "s")?.hasStart == true {
             #expect(try await store.rows(of: "s", limit: 10_000) == expected)
             #expect(screen.values.sorted { $0.position < $1.position } == expected)

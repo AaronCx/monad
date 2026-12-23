@@ -23,6 +23,8 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
         /// A turn that did not just end: "cancelled", "max_tokens", "refusal".
         case stopped(reason: String)
         case failure(message: String)
+        /// Another model or effort, from the next message on.
+        case options(OptionsChanged)
         /// Something in the log that this version has no picture for, or that it could not read.
         case other(kind: String)
     }
@@ -40,6 +42,11 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
 
     var isPlan: Bool {
         if case .plan = content { true } else { false }
+    }
+
+    /// It can come at any moment of a turn and ends nothing there: a message goes on after it.
+    var isBeside: Bool {
+        if case .options = content { true } else { isPlan }
     }
 }
 

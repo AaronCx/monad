@@ -261,9 +261,9 @@ public actor MachineStore {
             (found.rows[index].content, found.rows[index].lastSeq) = (rest.content, rest.lastSeq)
             found.gone.insert(rest.position)
         }
-        // The same note again is one note, also when a plan or the end of an older call is between the two.
+        // The same note again is one note, also when a plan, another model or the end of an older call is between the two.
         if isSameTurn, let last = found.rows.lastIndex(where: { $0.position == builder.newest }), case .other(let kind) = found.rows[last].content,
-            let rest = border.first(where: { !found.gone.contains($0.position) && !$0.isPlan && $0.call?.isContinued != true }), case .other(kind) = rest.content
+            let rest = border.first(where: { !found.gone.contains($0.position) && !$0.isBeside && $0.call?.isContinued != true }), case .other(kind) = rest.content
         {
             found.rows[last].lastSeq = rest.lastSeq
             found.gone.insert(rest.position)

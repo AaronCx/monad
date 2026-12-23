@@ -65,4 +65,25 @@ import Testing
         await talk.close()
         await app.end()
     }
+
+    /// Another phone, or somebody at the computer, chose another model while the agent spoke.
+    @Test func anotherModelIsSaidByItsName() async throws {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("a", turns: [("Look at the build", [.say("ok")])])
+        await host.chooseAtTheComputer(model: "sonnet", effort: "medium", in: session)
+        let app = try await app(with: host)
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("all of it") { talk.items.count == 3 && app.machines[0].info != nil }
+        #expect(
+            RowNote(try #require(talk.items.last).row.content, info: app.machines[0].info, mine: talk.deviceId)?.words
+                == "From the next message on: Sonnet 5.5, effort Medium. Chosen on the computer.")
+        await talk.close()
+        await app.end()
+    }
+
+    /// Kept by an earlier version of the app, which knew only that there was something, or written by a later monadd.
+    @Test func aChangeOfWhichNothingIsKnownIsNamed() {
+        #expect(RowNote(.other(kind: "options_changed")) == RowNote(words: "The model or effort was changed."))
+    }
 }

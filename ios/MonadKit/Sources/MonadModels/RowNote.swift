@@ -6,8 +6,8 @@ public struct RowNote: Equatable, Sendable {
     public var words: String
     public var said: String?
 
-    /// Nil for a row that is no note.
-    public init?(_ content: TranscriptRow.Content) {
+    /// Nil for a row that is no note. `info` has the names of the models, and `mine` is the id that the computer has for this phone.
+    public init?(_ content: TranscriptRow.Content, info: MachineInfo? = nil, mine: String = "") {
         switch content {
         case .quoted(let text): self.init(words: "The agent says it was told:", said: text)
         // Who it was is not in the log.
@@ -20,8 +20,10 @@ public struct RowNote: Equatable, Sendable {
             case .unreadable: self.init(words: "Something this app cannot read")
             // monadd's own, of which an agent could only repeat these few words.
             case .worktreeReady, .checks, .reviewReport: self.init(words: kind.replacing("_", with: " "))
+            case .optionsChanged: self.init(words: ModelWords.changed)
             default: self.init(words: "Something this app does not show:", said: kind)
             }
+        case .options(let change): self.init(words: ModelWords.changed(change, info, mine: mine))
         case .prompt, .agent, .thought, .tool, .plan: return nil
         }
     }

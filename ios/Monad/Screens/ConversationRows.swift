@@ -21,6 +21,7 @@ struct ConversationRow: View {
         case .plan(let entries): plan(entries)
         case .stopped: note("stop.circle", Look.quiet)
         case .failure: note("exclamationmark.triangle", Look.failed)
+        case .options: note("slider.horizontal.3", Look.quiet)
         case .other: note("ellipsis.circle", Look.quiet)
         }
     }

@@ -27,6 +27,13 @@ func calls(_ seq: Int64, _ id: String, _ more: [String: JSONValue] = [:], isNew:
     return update(seq, .object(fields.merging(more) { $1 }))
 }
 
+/// Another model or effort, from the next message on.
+func chooses(_ seq: Int64, _ model: String, _ effort: String? = nil) -> LogEvent {
+    var fields: [String: JSONValue] = ["backend": "claude-acp", "model": .string(model), "by": "human"]
+    fields["effort"] = effort.map(JSONValue.string)
+    return LogEvent(seq: seq, kind: .optionsChanged, payload: .object(fields))
+}
+
 func build(_ events: [LogEvent]) -> [TranscriptRow] {
     var builder = TranscriptBuilder()
     var rows: [Int64: TranscriptRow] = [:]
@@ -327,6 +334,30 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(rows.dropFirst().map(\.content) == [.other(kind: "telepathy"), .other(kind: "mood"), .other(kind: "unknown")])
         // The same thing again is not another row.
         #expect(rows.last?.lastSeq == 6)
+    }
+
+    /// Whoever chooses another model does it while the agent speaks as well. The turn goes on with what it has, and so does its reply.
+    @Test func aChangedModelDoesNotCutAReply() {
+        let rows = build([asks(1, "go"), says(2, "one "), chooses(3, "sonnet", "low"), says(4, "two"), says(5, " three")])
+        #expect(
+            rows.map(\.content) == [
+                .prompt(text: "go", id: nil), .agent(text: "one two three", messageId: "m1"),
+                .options(OptionsChanged(backend: "claude-acp", model: "sonnet", effort: "low", by: "human")),
+            ])
+        #expect(rows.map(\.position) == [1, 2, 3])
+    }
+
+    /// The last one holds, and the others happened too.
+    @Test func eachChangeIsARow() {
+        let rows = build([asks(1, "go"), chooses(2, "sonnet"), chooses(3, "opus"), chooses(4, "opus", "high"), LogEvent(seq: 5, kind: .turnEnded), chooses(6, "sonnet")])
+        #expect(rows.dropFirst().map(\.content) == [("sonnet", nil), ("opus", nil), ("opus", "high"), ("sonnet", nil)].map {
+            .options(OptionsChanged(backend: "claude-acp", model: $0, effort: $1, by: "human"))
+        })
+    }
+
+    /// Of a later monadd, perhaps. That there was something is not hidden.
+    @Test func aChangeThatCannotBeReadIsStillARow() {
+        #expect(build([asks(1, "go"), LogEvent(seq: 2, kind: .optionsChanged, payload: ["model": "sonnet"])]).last?.content == .other(kind: "options_changed"))
     }
 
     @Test func aPlanIsOneRowPerTurn() {

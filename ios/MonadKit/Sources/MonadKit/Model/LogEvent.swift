@@ -62,7 +62,7 @@ public struct LogEvent: Codable, Hashable, Sendable {
 }
 
 /// What an `options_changed` event says: what runs from the next message on. It can come while a turn runs, which goes on with what it has.
-public struct OptionsChanged: Hashable, Sendable {
+public struct OptionsChanged: Codable, Hashable, Sendable {
     /// The id of monad's own loop names its model, so it moves with it.
     public var backend: String
     /// Nil for the vendor's own, like the effort.
