@@ -462,9 +462,14 @@ public final class ConversationModel: Identifiable {
         !isEnded && machine.reach != .unpaired && summary?.writable == true && !(isSigned && machine.isKeyGone)
     }
 
+    /// Where a phone cannot write, the place to write goes, but not with something in it.
+    public var showsComposer: Bool { summary?.writable != false || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     /// Why nothing can be sent, for where one writes. Nil when it can.
     public var whyNotSend: String? {
         if canSend { return nil }
+        // Before the others, because to pair again changes nothing of it.
+        if let summary, !summary.writable { return FolderWords.readOnly(isClosed: summary.state == .closed) }
         if isSigned, machine.isKeyGone { return "This phone has no key any more. Pair it again to write here." }
         if machine.reach == .unpaired { return "\(machine.name) removed this phone. Pair it again to write here." }
         return "\(machine.name) has not said yet what this session is, so nothing can be sent."
@@ -1084,7 +1089,9 @@ public final class ConversationModel: Identifiable {
                 set(isUnsure ? .unsure(error.isDoubt ? Self.unsure : "\(Self.unsure) \(why)") : .failed(why), of: one.id)
             }
             // What this phone knew of the session was old. This one is not signed by itself: "Again" does it, when the person says so.
-            if case .refused(_, "signature_required", _) = error { await machine.find(session, again: true) }
+            if case .refused(_, let code, _) = error, ["signature_required", "not_writable", "session_closed"].contains(code) {
+                await machine.find(session, again: true)
+            }
         }
     }
 

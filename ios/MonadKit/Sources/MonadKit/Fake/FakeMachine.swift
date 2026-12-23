@@ -1142,6 +1142,11 @@ public actor FakeMachine: Transport {
             }
             return (200, value(PromptReceipt(id: prompt.id, state: receipt.state)))
         }
+        // One that it knows already is said again also where nothing new is taken.
+        if let summary = talks[session]?.summary, !summary.writable {
+            return summary.state == .closed ? (409, Self.refusal("session_closed", "This session is closed."))
+                : (403, Self.refusal("not_writable", "A phone can read this session but not write to it."))
+        }
         if turns[session] != nil || queued[session]?.isEmpty == false {
             guard (queued[session]?.count ?? 0) < 20 else {
                 return (409, Self.refusal("queue_full", "Too many messages wait for this session already."))

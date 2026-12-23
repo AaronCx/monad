@@ -373,4 +373,70 @@ private struct ListeningKey: DeviceKey {
         #expect(screen.talk.draft == "go" && screen.talk.outbox.isEmpty && screen.app.notice == nil)
         await screen.end()
     }
+
+    // MARK: Where a phone cannot write any more
+
+    private nonisolated static let readOnly = "A phone cannot write to this session now. What you wrote stays here."
+    private nonisolated static let closed = "This session is closed. What you wrote can still be copied."
+
+    private func close(_ screen: Screen) async throws {
+        let key = SoftwareKey()
+        let tablet = try #require(MachineClient(await screen.host.device(named: "Tablet", key: key), key: key, transport: screen.host))
+        try await tablet.close(screen.session)
+    }
+
+    /// The folder went off the list, which no news say. The first refusal does, and what was written is not lost with it.
+    @Test(arguments: [false, true]) func aRefusalSaysThatNothingCanBeWrittenThereNow(isClosed: Bool) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await screen.host.withhold("session")
+        if isClosed { try await close(screen) } else { await screen.host.set(isWritable: false, of: screen.session) }
+        #expect(talk.canSend)
+        await screen.send("go")
+        #expect(screen.states == [.failed(isClosed ? "This session is closed." : "A phone can read this session but not write to it.")])
+        #expect(!talk.canSend && !talk.showsComposer)
+        #expect(await screen.prompts().isEmpty)
+        await talk.takeBack(try #require(talk.outbox.first).id)
+        #expect(talk.draft == "go" && talk.outbox.isEmpty)
+        #expect(talk.showsComposer && talk.whyNotSend == (isClosed ? Self.closed : Self.readOnly))
+        await screen.end()
+    }
+
+    /// Somebody writes, and it can only be read there. The field would go with all that is in it.
+    @Test func aDraftStaysWhileAPhoneCannotWrite() async throws {
+        let screen = try await open()
+        let (host, talk) = (screen.host, screen.talk)
+        for text in ["first", "second"] { await screen.send(text) }
+        try await eventually("one waits") { screen.states == [.queued] }
+        talk.draft = "half a thought"
+        #expect(talk.showsComposer && talk.whyNotSend == nil)
+        let sent = "POST /sessions/\(screen.session)/prompt"
+        #expect(await screen.count(sent) == 2)
+        await host.set(isWritable: false, of: screen.session)
+        try await eventually("read only") { !talk.canSend }
+        #expect(talk.showsComposer && talk.whyNotSend == Self.readOnly)
+        await talk.send()
+        #expect(talk.draft == "half a thought" && screen.states == [.queued])
+        talk.draft = " \n"
+        #expect(!talk.showsComposer)
+        talk.draft = "half a thought"
+        await host.set(isWritable: true, of: screen.session)
+        try await eventually("as before") { talk.canSend }
+        #expect(talk.showsComposer && talk.whyNotSend == nil)
+        // That alone sends nothing.
+        #expect(talk.draft == "half a thought" && screen.states == [.queued])
+        #expect(await screen.count(sent) == 2)
+        try await close(screen)
+        try await eventually("closed") { talk.whyNotSend == Self.closed }
+        #expect(talk.showsComposer && talk.draft == "half a thought")
+        await screen.end()
+    }
+
+    /// Of a session that the phone knows nothing of yet, nobody says that it can only be read.
+    @Test func whatIsNotKnownYetIsNotCalledReadOnly() async throws {
+        let screen = try await open()
+        let talk = screen.app.machines[0].conversation("elsewhere")
+        #expect(talk.showsComposer && talk.whyNotSend == "Studio has not said yet what this session is, so nothing can be sent.")
+        await screen.end()
+    }
 }

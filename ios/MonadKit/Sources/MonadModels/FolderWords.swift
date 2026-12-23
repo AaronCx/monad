@@ -125,6 +125,13 @@ public enum FolderWords {
         return "The agent can read everything in its folder without asking, so each message needs your fingerprint."
     }
 
+    /// Where one writes, when something is written there already. Why it is so the computer does not say.
+    static func readOnly(isClosed: Bool) -> String {
+        isClosed
+            ? "This session is closed. What you wrote can still be copied."
+            : "A phone cannot write to this session now. What you wrote stays here."
+    }
+
     /// At a message that is queued, where nothing else is known of it.
     public static func queued(isSigned: Bool) -> String {
         let waits = "Queued. See Waiting messages in Session. Sending can resume earlier work."
