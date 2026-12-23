@@ -554,9 +554,9 @@ interface LiveSession {
   told?: string;
   /**
    * The runs of monad-checks that were allowed where checksNeedLeave. Each of their commands may start once, and none
-   * after the turn that asked (finishTurn).
+   * after the turn that asked (finishTurn). `itself` is one that monad allowed by itself (answersItself).
    */
-  checksAllowed: ChecksPlan[];
+  checksAllowed: Array<ChecksPlan & { itself: boolean }>;
   /**
    * The switch of its mode that runs: a second one would take the first one's mode for the one from before. `to` is the
    * mode that it is to have in the end. The record has it before the vendor took it, and from then on `from` is the one
@@ -823,8 +823,8 @@ export class SessionManager {
               const project = await this.projectNow(id);
               return { project, commands: await plannedCommands(checksBinding(this.mustGet(id)), args) };
             },
-            allow: (id, plan) => {
-              this.live.get(id)?.checksAllowed.push(plan);
+            allow: (id, plan, itself) => {
+              this.live.get(id)?.checksAllowed.push({ ...plan, itself });
             },
           },
           beforeEditGrant: async (id) => {
@@ -860,19 +860,21 @@ export class SessionManager {
       return undefined;
     }
     const session = this.live.get(id);
-    let looked: Array<{ plan: ChecksPlan; changed?: string }> | undefined;
+    let looked: Array<{ plan: LiveSession["checksAllowed"][number]; changed?: string }> | undefined;
     return async (command) => {
       if (looked === undefined) {
         const now = await this.projectNow(id);
         looked = (session?.checksAllowed ?? []).map((plan) => ({ plan, changed: changedSince(plan.project, now) }));
       }
-      // The turn can have ended since, or the session been closed.
-      const allowed = looked.find(
-        ({ plan, changed }) => changed === undefined && plan.commands.includes(command) && session?.checksAllowed.includes(plan),
-      )?.plan;
+      // The turn can have ended since, or the session been closed. And monad's own yes holds only as long as it would say it.
+      const plans = looked.filter(({ plan, changed }) => changed === undefined && plan.commands.includes(command) && session?.checksAllowed.includes(plan));
+      const allowed = plans.find(({ plan }) => !plan.itself || this.answersItself(id) !== undefined)?.plan;
       if (allowed !== undefined) {
         allowed.commands.splice(allowed.commands.indexOf(command), 1);
         return undefined;
+      }
+      if (plans.length > 0) {
+        return "monad allowed it by itself, and may not any more";
       }
       const changed = looked.every((each) => each.changed !== undefined) ? looked.at(-1)?.changed : undefined;
       if (changed !== undefined) {
@@ -1739,21 +1741,23 @@ export class SessionManager {
   /**
    * Whether monad says yes by itself to what the agent of a session asks at this moment: only in the monadd in which a
    * phone chose that, and only while an answer to a message runs that was signed for it, that nobody stopped, and whose
-   * phone may still choose it. At every other moment a person is asked: a vendor works on by itself after Stop, between
-   * two answers and while it exits.
+   * phone may still choose it. Then it gives the number in the log of that message, so that whoever waits in between can tell
+   * that it is still the same answer. At every other moment a person is asked: a vendor works on by itself after Stop,
+   * between two answers and while it exits.
    */
-  private answersItself(id: SessionId): boolean {
+  private answersItself(id: SessionId): number | undefined {
     const session = this.live.get(id);
     const message = session?.message; // Of the answer that runs.
     if (!message || !session.sent || session.cancelled || this.shuttingDown) {
-      return false; // A close says that its turn is cancelled too, as it begins.
+      return undefined; // A close says that its turn is cancelled too, as it begins.
     }
     const now = this.permissionsNow(id);
     if (now !== "skip" || signedFor(message) !== now) {
-      return false;
+      return undefined;
     }
     const row = this.store.permissionsRow(id);
-    return row !== undefined && this.store.ownsRun(row, this.pid) && this.whyItAsks(this.mustGet(id), now, message.deviceId) === undefined;
+    const holds = row !== undefined && this.store.ownsRun(row, this.pid) && this.whyItAsks(this.mustGet(id), now, message.deviceId) === undefined;
+    return holds ? session.promptSeq : undefined;
   }
 
   /**

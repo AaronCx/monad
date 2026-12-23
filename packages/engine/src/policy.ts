@@ -1999,10 +1999,11 @@ export interface PolicySessionContext {
    */
   backendKind?: "vendor" | "native";
   /**
-   * Whether monad says yes by itself at this moment, once, to whatever is asked (decision record 0018). Read in interactive
-   * mode only, and never kept: what makes it so can end at any step (SessionManager.answersItself).
+   * Set where monad says yes by itself at this moment, once, to whatever is asked (decision record 0018): the number in the
+   * log of the message whose answer runs. Read in interactive mode only, and anew after every wait: what makes it so can end
+   * at any step, and the next answer has another number (SessionManager.answersItself).
    */
-  answersItself?: boolean;
+  answersItself?: number;
 }
 
 export interface ModeAwarePolicyOptions {
@@ -2029,8 +2030,11 @@ export interface ChecksPlan {
 export interface ChecksConsent {
   /** What run_checks with these arguments would start now. */
   plan(sessionId: SessionId, args: Record<string, unknown> | undefined): Promise<ChecksPlan>;
-  /** Its commands were allowed, once each, for the project as it was. No other may start where checksNeedLeave. */
-  allow(sessionId: SessionId, plan: ChecksPlan): void;
+  /**
+   * Its commands were allowed, once each, for the project as it was. No other may start where checksNeedLeave. `itself`: by
+   * monad, because nothing asks in the session, and only as long as that is so.
+   */
+  allow(sessionId: SessionId, plan: ChecksPlan, itself: boolean): void;
 }
 
 /**
@@ -2105,7 +2109,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     }
     this.hooks.persistRequested(sessionId, params, logged);
     const by = byForMode(mode);
-    if (mode === "interactive" && context?.answersItself) {
+    if (mode === "interactive" && context?.answersItself !== undefined) {
       return this.respond(sessionId, params, logged, "policy:skip", "allow_once");
     }
     if (own) {
@@ -2179,15 +2183,15 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       this.hooks.persistResolved(sessionId, CANCELLED, meta);
       return CANCELLED;
     }
-    const skips = now.mode === "interactive" && now.answersItself === true;
-    if (skips || asked === params) {
-      plan && this.checks?.allow(sessionId, plan);
-      return this.respond(sessionId, asked, logged, skips ? "policy:skip" : by, "allow_once");
-    }
-    const response = await this.interactive.open(sessionId, asked, client, logged, signal);
+    // Only in the answer in which it was asked: another one can run by now, to a message that was signed for more.
+    const skips = now.mode === "interactive" && now.answersItself !== undefined && now.answersItself === context.answersItself;
+    const response =
+      skips || asked === params
+        ? this.respond(sessionId, asked, logged, skips ? "policy:skip" : by, "allow_once")
+        : await this.interactive.open(sessionId, asked, client, logged, signal);
     const { outcome } = response;
     if (outcome.outcome === "selected" && asked.options.find(({ optionId }) => optionId === outcome.optionId)?.kind === "allow_once") {
-      plan && this.checks?.allow(sessionId, plan);
+      plan && this.checks?.allow(sessionId, plan, skips);
     }
     return response;
   }

@@ -10,6 +10,7 @@ import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 import { checksBinding } from "../src/checks-binding.ts";
 import { DeviceStore } from "../src/devices.ts";
 import { PermissionsRefusedError, permissionsJudge, type WhatAsks, whyItAsks } from "../src/permissions.ts";
+import { type ChecksPlan, ModeAwarePermissionPolicy, type PermissionPolicyHooks } from "../src/policy.ts";
 import { Projects } from "../src/projects.ts";
 import { type BackendHooks, type SessionBackend, type SessionClient, SessionManager, SessionWriteError, type SubmittedPrompt } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
@@ -470,6 +471,35 @@ describe("while nothing asks", () => {
     expect(await soon(run())).toBe(NONE);
     expect(s.resolved()).toEqual(["policy:skip"]);
     running.end();
+  });
+
+  test("a question about the checks is answered by the answer that asked it, not by a later one", async () => {
+    const resolved: string[] = [];
+    let answer: number | undefined;
+    let ready = Promise.withResolvers<ChecksPlan>();
+    const allowed: boolean[] = [];
+    const policy = new ModeAwarePermissionPolicy({
+      hooks: { persistRequested: () => {}, persistResolved: (_id, _response, meta) => void resolved.push(meta.by), setStatus: () => {}, nextClient: () => undefined } as PermissionPolicyHooks,
+      resolveContext: () => ({ mode: "interactive", cwd: tmpdir(), answersItself: answer }),
+      checks: { plan: () => ready.promise, allow: (_id, _plan, itself) => void allowed.push(itself) },
+    });
+    const { toolCall, options } = mcpToolRequest();
+    for (const [asking, answering, by] of [
+      [7, 7, ["policy:skip"]],
+      [undefined, 9, []], // Chosen while monad still put the question together.
+      [7, 9, []],
+      [7, undefined, []],
+    ] as Array<[number | undefined, number | undefined, string[]]>) {
+      resolved.length = 0;
+      ready = Promise.withResolvers();
+      answer = asking;
+      const asked = policy.request("s", { sessionId: "vendor", toolCall, options }, undefined);
+      answer = answering;
+      ready.resolve({ commands: ["bun run build"], project: new Map() });
+      await soon(asked);
+      expect([asking, answering, resolved]).toEqual([asking, answering, by]);
+    }
+    expect(allowed).toEqual([true]);
   });
 
   test("a read inside the folder says who let it through too, in monad's own loop", async () => {

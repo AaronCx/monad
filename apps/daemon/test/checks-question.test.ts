@@ -188,6 +188,82 @@ test("where nothing asks it runs with nobody asked, once, and not what changed s
   expect([left("build"), left("test"), left("another")]).toEqual([true, true, false]);
 });
 
+/** Where a phone chose that nothing asks: how that ends in the middle of an answer. */
+const ENDS: Array<[string, (id: string, allowed: { now: boolean }) => unknown]> = [
+  ["somebody has it ask again", (id) => manager.askAgain(id)],
+  [
+    "the computer forbids it",
+    (_id, allowed) => {
+      allowed.now = false;
+      manager.recheckPermissions();
+    },
+  ],
+  ["Stop", (id) => manager.cancel(id)],
+];
+
+test.each(ENDS)("what monad allowed by itself starts no more once that is over: %s", async (_why, end) => {
+  const go = join(root, "go");
+  writeFileSync(join(repo, "wait.ts"), `while (!require("node:fs").existsSync(${JSON.stringify(go)})) await Bun.sleep(20);\n`);
+  scripts(`${mark("build")} && bun wait.ts`);
+  const allowed = { now: true };
+  manager.judgePermissions(() => ({ registered: true, allowed: allowed.now }));
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  const say = async (does: typeof agent) => {
+    agent = does;
+    allowed.now = true;
+    manager.setPermissions(id, "skip", { deviceId: "d", name: "Phone" });
+    manager.submit(id, { promptId: crypto.randomUUID(), text: "run the checks", deviceId: "d", signed: true, permissions: "skip" });
+    while (manager.inTurn(id)) {
+      await Bun.sleep(20);
+    }
+  };
+  const answers: string[] = [];
+  // While its first command runs, which goes on...
+  await say(async (asks) => {
+    expect(await asks(asking())).toBe("allow-once");
+    const answer = call(id, FULL);
+    while (!left("build")) {
+      await Bun.sleep(20);
+    }
+    await end(id, allowed);
+    writeFileSync(go, "");
+    answers.push(await answer);
+  });
+  expect([left("build"), left("test")]).toEqual([true, false]);
+  // ...and before the run was called at all.
+  await say(async (asks) => {
+    expect(await asks(asking())).toBe("allow-once");
+    await end(id, allowed);
+    answers.push(await call(id, FULL));
+  });
+  expect(left("test")).toBe(false);
+  const over = "monad did not start these, because monad allowed it by itself, and may not any more";
+  expect(answers.map((answer) => [answer.includes("Build passed"), answer.includes(over)])).toEqual([[true, true], [false, true]]);
+}, 60_000);
+
+test("what a person allowed starts also once the session was made to ask again", async () => {
+  manager.judgePermissions(() => ({ registered: true, allowed: true }));
+  const { id } = await manager.create({ cwd: repo, mode: "interactive", trust: "trusted" });
+  manager.setPermissions(id, "skip", { deviceId: "d", name: "Phone" });
+  const stop = manager.observeQuestions((change) => {
+    if ("asked" in change) manager.answerQuestion(change.asked.key, "allow-once", { kind: "computer" });
+  });
+  let answer = "";
+  agent = async (asks) => {
+    manager.askAgain(id);
+    expect(await asks(asking())).toBe("allow-once");
+    manager.askAgain(id);
+    answer = await call(id, FULL);
+  };
+  manager.submit(id, { promptId: "one", text: "run the checks", deviceId: "d", signed: true, permissions: "skip" });
+  while (manager.inTurn(id)) {
+    await Bun.sleep(20);
+  }
+  stop();
+  expect(answer).toContain("Build passed");
+  expect([left("build"), left("test")]).toEqual([true, true]);
+});
+
 test("a script that changes between the question and the run does not run", async () => {
   let answer = "";
   await turn("interactive", "allow-once", async (asks, id) => {
