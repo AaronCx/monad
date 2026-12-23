@@ -66,9 +66,11 @@ const models = (contextWindow: number, maxOutputTokens: number) => ({
 });
 const readme = (run: { cwd: string }, characters: number, ten = "0123456789") =>
   writeFileSync(join(run.cwd, "README.md"), `${ten.repeat(9)}\n`.repeat(Math.ceil(characters / 91)));
+const CHINESE = "\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341";
 const TOO_LONG = "Error: This chat no longer fits this model. Choose a model with more room.";
 const NO_ROOM =
   "Error: This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer.";
+const textOf = (request: Request | undefined) => JSON.stringify(request?.prompt);
 
 /** The chat goes on in a new monadd, on a model with these settings. */
 async function goOn(run: Awaited<ReturnType<typeof session>>, model: NonNullable<Setup["options"]>["model"], config: object) {
@@ -178,4 +180,55 @@ test.each(refusals)("whatever form a refusal as too long has, the next message f
   }
   const prompt = await goOn(run, counting({ window: 32_768, perChar: 0.6, refuse }).model, settings);
   expect([await prompt("and now?"), await prompt("and now?"), await prompt("and then?")]).toEqual([sentence, "end_turn", "end_turn"]);
+});
+
+/** The outputs are denser than what the turn began with, and what the model thinks is little. */
+test.each([
+  ["Claude before 4.5, whose answer must fit too", 200_000, 32_000, 32_000],
+  ["OpenAI's sizes", 128_000, 8192, 0],
+])("outputs that are denser than the turn's beginning are no thinking: %s", async (_name, window, answer, room) => {
+  const paid = counting({ window, room, thinks: 300 });
+  const run = await session([], { config: models(window, answer), options: { model: keepThinking(paid.model) } });
+  readme(run, 14_000, CHINESE);
+  expect(await run.prompt("read 60 by 3").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect(errors(run.log())).toEqual([]);
+  expect(Math.max(...paid.inputs)).toBeGreaterThan(0.8 * (window - answer));
+  expect(await run.prompt("go on")).toMatchObject({ stopReason: "end_turn" });
+});
+
+test("nor are they once much thinking has been dropped", async () => {
+  const claude = counting({
+    window: 200_000,
+    room: 32_000,
+    thinks: (answer) => {
+      if (answer === 8) {
+        readme(run, 14_000, CHINESE);
+      }
+      return answer < 8 ? 28_000 : 300;
+    },
+  });
+  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 60);
+  expect(await run.prompt("read 40 by 3").catch(String)).toMatchObject({ stopReason: "end_turn" });
+  expect(errors(run.log())).toEqual([]);
+});
+
+test("the thinking of all the steps before is no text either: nothing is shortened for it", async () => {
+  const claude = counting({ window: 200_000, thinks: (answer) => (answer <= 5 ? 25_000 : 100) });
+  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 15_000);
+  expect(await run.prompt("read 14")).toMatchObject({ stopReason: "end_turn" });
+  expect(Math.max(...claude.inputs)).toBeGreaterThan(130_000);
+  expect(claude.inputs.at(-1)).toBeLessThan(80_000); // It was dropped.
+  expect(textOf(claude.model.doStreamCalls.at(-1))).not.toContain("[output elided");
+});
+
+test("outputs that are lighter than the turn's beginning are not taken for as dense", async () => {
+  const claude = counting({ window: 200_000, thinks: 100 });
+  const run = await session([], { config: models(200_000, 32_000), options: { model: keepThinking(claude.model) } });
+  readme(run, 15_000);
+  // About 390,000 characters: some 125,000 tokens, or 310,000 if each counted as those of the message do.
+  expect(await run.prompt(`read 25\n${CHINESE.repeat(5000)}`)).toMatchObject({ stopReason: "end_turn" });
+  expect(textOf(claude.model.doStreamCalls.at(-1))).not.toContain("[output elided");
+  expect(claude.inputs.at(-1)).toBeWithin(120_000, 150_000);
 });

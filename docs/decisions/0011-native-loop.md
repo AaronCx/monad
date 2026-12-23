@@ -534,9 +534,11 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   argument text at all counts as cut off and does not run. An answer the provider marks `interrupted`
   is an error.
 - Context: the next request's size is estimated from the provider's last count (tokens per character, never
-  below 0.25). Only a request without thinking says what a character is. What a model got back of its thinking
-  in the running turn is counted beside it, and is gone with the turn. The input budget is the window less
-  `maxOutputTokens`. Above 90% of it, the oldest tool outputs become one line each, down to 60%, never the
+  below 0.25). What a model got back of its thinking in the running turn is counted beside it, and is gone with the
+  turn: it is what a request and its answer have more than their text has at the number so far. It cannot be more than
+  the model has written since it last got none of it back. What is above that is text denser than the turn began with,
+  and the number goes up: tool outputs of that kind were taken for thinking before, and when "the thinking" was dropped
+  near the budget, the next request was refused. The input budget is the window less `maxOutputTokens`. Above 90% of it, the oldest tool outputs become one line each, down to 60%, never the
   last two. Still over: the most of the model's own text per step and of each call argument that requests hold
   is halved, from 64,000 characters down to 500. Still over: the last two outputs become a line too, if the
   person has written since they came; those of the running turn never do. A chat with two large outputs ended

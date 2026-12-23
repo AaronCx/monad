@@ -107,6 +107,8 @@ export class Turn {
   private messages: ModelMessage[] = [];
   /** Tokens of the next request that are in none of these: what the model gets back of its thinking in this turn. */
   private thought = 0;
+  /** What the model has written since it last got none of its thinking back: it has thought no more than that. */
+  private written = 0;
   private timeLeft: number;
   private runningSince = 0;
   private timer: Timer | undefined;
@@ -269,8 +271,7 @@ export class Turn {
     }
     const step = stepMessages(text, finished, agent.saidLimit);
     if (thinking && usage?.inputTokens !== undefined) {
-      const seen = this.charsIn([...messages, ...step.slice(0, 1)]) * (agent.tokensPerChar ?? TOKENS_PER_CHAR);
-      this.thought = Math.max(0, usage.inputTokens + (usage.outputTokens ?? 0) - Math.ceil(seen));
+      this.weigh(usage.inputTokens, usage.outputTokens ?? 0, thinking.sent, this.charsIn([...messages, ...step.slice(0, 1)]));
     }
     messages.push(...step);
     if (failure !== undefined && !signal.aborted) {
@@ -287,6 +288,20 @@ export class Turn {
     }
     const endings: Partial<Record<FinishReason, Ending>> = { length: "max_tokens", "content-filter": "refusal" };
     return endings[finishReason ?? "stop"] ?? "end_turn";
+  }
+
+  /**
+   * Tells what the model thought from the text, in the tokens of a request and its answer: they have both, and `chars`
+   * are of the text alone. It has thought no more than it has written, so the rest is text, also where that is denser
+   * than what the turn began with. And no less than nothing, so the text is not denser than all of it over its length.
+   */
+  private weigh(input: number, output: number, wasSent: boolean, chars: number): void {
+    const { agent } = this;
+    const all = input + output;
+    this.written = (wasSent ? this.written : 0) + output;
+    const perChar = Math.min(all / chars, Math.max((all - this.written) / chars, agent.tokensPerChar ?? 0));
+    agent.tokensPerChar = Math.max(TOKENS_PER_CHAR, perChar);
+    this.thought = Math.max(0, all - Math.ceil(agent.tokensPerChar * chars));
   }
 
   private count(usage: LanguageModelUsage, inputTokens: number): void {
