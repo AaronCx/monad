@@ -143,8 +143,8 @@ Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, be
 - `version`: of the vendor's program. Not there when somebody put another in its place (`MONAD_BACKEND_CMD`).
 
 Since record 0017 an entry of monad's own loop has a `provider` too: who gets a chat that runs there, in a finished sentence,
-and whether that is on this computer and paid by use. With `providers-v1` a chat of monad's own loop can go to any entry of
-that loop that has `models`, and the sentence is what a person signs for that (record 0014, "Another provider in a session").
+whether that is on this computer and paid by use, and a mark that stands for its address. With `providers-v1` a chat of monad's own loop can go to any entry of
+that loop that has `models`, and the sentence and the mark are what a person signs for that (record 0014, "Another provider in a session").
 
 All of these are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
 takes the first entry it can use. The phone sends nothing new. Whole answers are in

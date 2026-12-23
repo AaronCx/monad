@@ -86,12 +86,15 @@ session that is there, and since `providers-v1` one of another provider, once a 
 the last model is whole again before it is made to fit this one. The session's background commands run on. A session whose
 id has a base URL keeps its model, because `providers.json` says nothing about the models at that address.
 
-"Read anew" means the provider's address and key too. Where the owner put another `baseURL` in `providers.json` since the
-session started, the session goes on with the old one until its model changes or monadd starts again. From then on the
-new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
-the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
-name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the error of a model call that failed
-is kept free of them too, and that of a session that cannot run ("Errors", below). Who does not want an old conversation at a new server closes the session first.
+**The file is read before every message,** the provider's address and key with it. Where the owner put another `baseURL` in
+`providers.json` since the last message, the new address gets the whole conversation with the next one, with the key that the
+file has for it. An entry that was taken out gets nothing more, and a key that was put right helps the chat that was refused
+for it. Until 2026-12-23 a session kept the old address and key until its model changed or monadd started again. While the file
+cannot be read nothing is sent, because nobody knows then what it still allows; a phone's message waits (record 0014). Nothing
+else refuses a new address and nothing warns: the file is the owner's word on where requests go, for the sessions that are
+there as for new ones, and a phone can name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the
+error of a model call that failed is kept free of them too, and that of a session that cannot run ("Errors", below). Who does not
+want an old conversation at a new server closes the session first.
 
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
 strict (`BackendIdSchema`); reading one back is lenient (`StoredBackendIdSchema`), so a row naming a
@@ -120,7 +123,7 @@ cannot read a store that holds a native row: its schema had the literal `claude-
 `providers.json` decides where keys go, so it is judged on the open file (POSIX): owned by another
 user, refused; writable by group or others, refused; readable by them while it holds a key, refused.
 On Windows there are no mode bits; a file outside the user profile gets a warning. monad never writes
-the file, reads it at every backend start and every choice of a model, refuses a setting it does not know (a misspelling is an
+the file, reads it at every backend start and before every message, refuses a setting it does not know (a misspelling is an
 error, not a default), and quotes no value in an error. Its shape:
 
 ```json
@@ -344,9 +347,8 @@ every request: as an escape in JSON, strict servers refuse the whole request for
 - The keys that `providers.json` and the environment have at the start of the turn are taken out of all of it once more,
   before anything is cut, the person's own messages included. One that somebody typed before it was set up is in the
   log as it was typed, and the next provider would have got it. A key that is set up while a session is open is known
-  from its next turn on, in what its tools print too. The address and the model stay ("Another model", above). When the
-  file cannot be read then, monadd's log says so and the session goes on with the keys that it knew. One thing stays: a
-  long output was cut before it went into the log, and a key that nobody knew then and that the cut went through has left
+  from its next turn on, in what its tools print too. While the file cannot be read no turn begins ("Another model", above).
+  One thing stays: a long output was cut before it went into the log, and a key that nobody knew then and that the cut went through has left
   a part of itself there, which no later look finds. A placeholder of a server on this computer ("ollama") is left in what
   was said, as in a mixed turn (record 0015).
 
@@ -593,10 +595,11 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   recognized, and `a.b.c` is taken for a host. monadd's own log has every failure with the server's address, and with the
   words but for a 401.
 - A session that cannot run as its provider is set up now, or because `providers.json` cannot be read, has one of two
-  sentences in its log, which phones read: `monad cannot use <name> as it is set up now. Choose another model, or run on the
-  computer: monad harness` and `monad cannot read its providers.json, so none of its own models can run. On the computer run:
-  monad harness`. The reason can name the path of the file, or an address to which no key goes in the clear. It is in
-  monadd's own log, `monad harness` says it, and whoever asked at the computer gets it as the answer (`BackendSetupError`).
+  sentences in its log, which phones read: `monad cannot use <name> as it is set up now. On the computer run: monad harness` and
+  `monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness`. Where a phone's
+  message waits for it, what sends it follows: `The message waits: choose another model, and it is sent.`, or `The message was not
+  sent. It waits: send a message, and both are sent.` (record 0014). The reason can name the path of the file, or an address to
+  which no key goes in the clear. It is in monadd's own log, `monad harness` says it, and whoever asked at the computer gets it as the answer (`BackendSetupError`).
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
   7 of its characters can show when something interrupts it or the answer ends there. What was logged before a

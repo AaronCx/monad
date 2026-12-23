@@ -58,7 +58,8 @@ Each entry of monad's own loop in `GET /app/v1/machine` and `GET /v1/harness` ha
 ```json
 {
   "id": "anthropic", "name": "Anthropic", "here": false, "paid": true,
-  "ask": "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Mac mini. The whole chat is sent again with every message, often several times for one."
+  "ask": "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Mac mini. The whole chat is sent again with every message, often several times for one.",
+  "mark": "3f9c1a07e2b84d56"
 }
 ```
 
@@ -68,8 +69,12 @@ Each entry of monad's own loop in `GET /app/v1/machine` and `GET /v1/harness` ha
 - **A company is named only at its own address.** Every entry can have an address of its own, and a gateway would else get a
   chat under Anthropic's name. The exact address counts, with or without a slash at its end; `http` in place of `https` is
   another one.
-- `here`: the server is on the computer that monadd runs on (`localhost`, `127.0.0.0/8`, `[::1]`). A program there can still
-  pass a chat on.
+- `here`: the server is on the computer that monadd runs on: `localhost`, `127.0.0.0/8`, `[::1]`, `0.0.0.0`, `[::]`, and each
+  address that the computer has at that moment. Any other name counts as another computer, also the computer's own: monad
+  asks no name server whose it is, and the sentence then says too much and not too little. A program here can still pass a
+  chat on.
+- `mark` stands for the address, which `ask` does not say ("The mark", below). It is never shown, and an app sends it back
+  as it is.
 - `paid`: a real key goes there, or it is a company at its own address; `paid` in the entry wins. A plain word such as `ollama`
   is no key. It errs on the side of "paid", and it is a word on a screen: nothing that monad allows or refuses depends on it.
 
@@ -101,24 +106,39 @@ chat and this provider: not for the way back, and not for another model there.
   about "here" or "paid" ever sends a chat out unasked. And a program on this computer can pass a chat on.
 - **For each chat by itself.** Agreeing for one says nothing of the next.
 
-**The mark.** `sessions.agreed` in the database has a JSON object, each provider's name with the mark of where it led when
-the person agreed: the first 16 hex digits of the SHA-256 of its base URL without a slash at the end. A provider counts as
-agreed only when both fit what the file says now. So a name that was taken out and put back with the same address asks
-nothing, with a slash or without one, also after a restart. Another port, `http` in place of `https`, another host or path is
-another server, and it is asked again. Another key or model is not. The mark says nothing of where the server is, and it is
-not in the session's record, which clients and phones read.
+**The mark** stands for the address behind a name: the first 16 hex digits of an HMAC-SHA-256 of the base URL, without a slash
+at its end, under the token of this monadd (`addressMark`). The list has it, and a person's agreement names it beside the
+sentence. The sentence alone is not enough: "The server pc, on another computer" is the same for every address, and the
+address can change while the sheet is open. A plain hash could be found by trying the few addresses of a home. Nobody can
+do that without the token.
 
-When a chat leaves a provider, that one is written into the list with its mark of that moment, so the way back is open.
+`sessions.agreed` in the database has a JSON object, each provider's name with the mark of an address: the one that a person
+agreed to, and from the first message on the one that this message went to. A provider counts as agreed only when both fit
+what the file says now. So a name that was taken out and put back with the same address asks nothing, with a slash or without
+one, also after a restart, and also when the chat left it while it was out. Another port, `http` in place of `https`, another
+host or path is another server, and it is asked again. Another key or model is not. The list is not in the session's record.
+When the file `token` in monad's state directory is deleted, monadd makes a new one, every mark is another one, and each chat
+asks once more for each provider.
 
-**A message goes where the chat is as it is sent,** also one that waited, and one whose request failed and is sent again. A
-provider that the chat has left gets no new message, and no second try of the last one. A turn that a model has begun to
-answer ends with that model, and its later requests go there: record 0014, "Another provider in a session".
+A provider that a chat leaves before any message went to it is written into the list with its mark of that moment, so the way
+back is open there too.
+
+**A message goes where the chat is, and where the file says, as it is sent,** also one that waited, and one whose request
+failed and is sent again. The loop reads `providers.json` before every message, and the mark is compared once more in the step
+in which the message leaves: when it is another one, the message goes round again. So a provider that the chat has left gets
+no new message, and no second try of the last one, an entry that was taken out gets nothing more, and a key that was put right
+helps at once. A turn that a model has begun to answer ends with that model, at the address and with the key with which it
+began: record 0014, "Another provider in a session".
+
+**The way back to a model that the file does not name.** At the computer a session can be started on any model of a provider,
+not only on those under `models`. Its options have such a model as an entry of their own (`own`), with who gets the chat there,
+so that a phone can bring the chat back to it.
 
 **Where it is judged.** In `SessionManager.setOptions`, in the same step that writes the event, the backend id and the list.
 monadd gives the engine `receiverOf`: the mark and the sentence of where an id leads at this moment, or nothing when it leads
 nowhere. A manager without it, as `monad exec` has, changes no chat's provider. So the phone's door is only the one that asks
-first: a mistake there cannot open more. A second monadd on the same database that moved the chat meanwhile is noticed, and
-nothing is written (`WHERE backend = <the one that was judged>`).
+first: a mistake there cannot open more. A second monadd on the same database that moved the chat meanwhile is noticed:
+nothing is written (`WHERE backend = <the one that was judged>`), and the change is judged once more from where the chat is then.
 
 **What goes nowhere:** a session on Claude Code, whose program keeps to its own models, one whose id has an address of its
 own, and any chat to either of these.
@@ -144,16 +164,21 @@ that something was there, and cannot see it. A chat with Claude Code is another 
   part of what keeps a chat in. It can be added later as one condition.
 - **The name alone in the list.** Taking `pc` out and adding it with another address would move every chat that agreed.
 - **The address itself in the list.** The mark is enough, and nothing can show it by mistake.
+- **A mark in the database alone, and only the sentence signed.** That is how it was first built. A signature then counted for
+  another server when the address changed while the sheet was open.
+- **The old address until somebody chooses again.** Also how it was first built: a server whose entry was gone went on getting
+  the chat, and a corrected key did not help the chat that needed it.
 - **A plain yes, or the signature over the id alone.** It would say nothing about what the person read.
 - **One request that is signed only sometimes.** What checks the signature would have to read the body first to know if one is
   due. And no body that an older app can send may reach another provider.
 
 ## What this does not cover
 
-- **A new address for the provider that a chat is on.** It gets the chat from the next change of the model or start of
-  monadd on, and nobody is asked: the file is the owner's word (record 0011, "Another model"). It is also what is written
-  as the chat leaves.
-- **Taking an agreement back.** A provider that got a chat has it. An entry that is taken out of the file gets nothing more.
+- **A new address for the provider that a chat is on.** It gets the chat with the next message, and nobody is asked: the file is
+  the owner's word (record 0011, "Another model"). A chat is on a provider from the agreement on, so this holds for one that
+  was agreed to and has no message yet, too.
+- **Taking an agreement back.** A provider that got a chat has it. An entry that is taken out of the file gets no message more;
+  a turn that it has begun to answer goes on to its end, unless somebody stops it.
 - **What a provider does with a chat, and what it costs.** The sentence says who gets it and that it is paid by use. monad
   counts no money.
 - Finding model servers by itself, Ollama's own interface, and a command that writes `providers.json`: until they are there,
@@ -165,8 +190,9 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 ## Tests
 
 `packages/protocol/test/backend-id.test.ts` (the names), `packages/backends/test/native/provider.test.ts` (four providers with
-three keys and where each goes, the companies at their own and at another address, `paid`, broken names and keys as names),
-`native/thinking.test.ts` (OpenRouter by its name), `native/model-change.test.ts` (the key of any entry),
-`apps/daemon/test/harnesses.test.ts` (every sentence, a look for each server), `app-providers-monadd.test.ts` (a real monadd, a
+three keys and where each goes, the companies at their own and at another address, `here`, `paid`, broken names and keys as names),
+`native/thinking.test.ts` (OpenRouter by its name), `native/model-change.test.ts` (the key of any entry, the address
+and the key at every message, an entry that was taken out),
+`apps/daemon/test/harnesses.test.ts` (every sentence, the mark, a look for each server), `app-providers-monadd.test.ts` (a real monadd, a
 phone and four fake servers that take the companies' places). The agreement: `packages/engine/test/session-options.test.ts`,
 `apps/daemon/test/app-providers.test.ts` and `app-providers-monadd.test.ts` (record 0014, "Tests", `providers-v1`).

@@ -321,7 +321,7 @@ Two more `_meta` keys on `session/new` (decision record 0011):
   mode-aware policy. No control API route takes a policy either.
 
 A native session's model, keys and limits come from `$MONAD_HOME/providers.json`, which the user
-writes and monad only reads, at every backend start and every choice of a model: `providers.<provider>`,
+writes and monad only reads, at every backend start and before every message: `providers.<provider>`,
 any number of them, each under a short name of the user's (`apiKey`, `baseURL`, `paid`; decision record 0017), `models["<provider>/<model>"]` (`contextWindow`, `maxOutputTokens`,
 `providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). On POSIX it is refused when another
 user owns it or can write it, or can read it while it holds a key. A key also comes from
@@ -429,7 +429,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   that turn and no other) and `/close`. `GET` and `PUT /app/v1/sessions/<id>/options` (capability `options-v1`) say and
   change the model and effort of the next message (`model`, `effort` or both; ten a minute for one device), never the
   harness. With `backend` alone (capability `providers-v1`) the `PUT` takes a chat of monad's own loop to a model of any
-  provider that it is on or agreed to, and `POST /app/v1/sessions/<id>/provider` (`backend`, `ask`), always signed, is a
+  provider that it is on or agreed to, and `POST /app/v1/sessions/<id>/provider` (`backend`, `ask`, `mark`), always signed, is a
   person's agreement to a new one, which gets the whole chat (decision record 0017). With the `queue-signatures-v1` capability, only the queue GET accepts
   `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
   carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
@@ -479,10 +479,11 @@ model and effort a session keeps are set on its vendor after every start and wak
 where the vendor or a person changed them, through ACP's `session/set_config_option`, and a value it does not offer stops
 the start. `SessionManager.setOptions` changes them for the next prompt, a waiting message's included, with one
 `options_changed` event. It is also where a chat of monad's own loop goes to another provider: only to one that is in the
-session's list (`sessions.agreed`, each name with a mark of its address), or with the sentence that a person agreed to, which
-has to be what monadd says of that provider now (`receiverOf`), and all of it is written in one step. A message that no
-provider has begun to answer goes along: the question that a backend asks as it sends (`beforeSend`) sees the change. A phone's message that finds its model refused goes back to the front of the queue, which waits
-for another choice. A vendor process without a turn for 30
+session's list (`sessions.agreed`, each name with a mark of its address), or with the sentence and the mark that a person agreed
+to, which have to be what monadd says of that provider now (`receiverOf`), and all of it is written in one step. A message that no
+provider has begun to answer goes along: the question that a backend asks as it sends (`beforeSend`) sees the change, and a
+change of the address too. A phone's message that finds its model refused, or its provider not to be used as it is set up now,
+goes back to the front of the queue, which waits for another choice. A vendor process without a turn for 30
 minutes is ended (`MONAD_IDLE_END_MS` for tests) and started again by the next message, and so is one that ended by itself. At start, monadd makes the
 sessions a stopped monadd left running idle, with one error event each, never one another live monadd runs. A session's own copy of a folder is a git
 worktree on a branch `monad/<name>-<id>`, made with monad's own git; `monad gc` removes one only when it holds no
