@@ -122,6 +122,12 @@ describe("what a phone gets", () => {
         BOX,
         server({ state: "unreachable", hint: "The server studio on the computer does not answer. Start it there." }),
       ],
+      "models of an Ollama that the file gives no address, and one of them holds little text": [
+        await claude("authenticated"),
+        from(JSON.stringify({ models: { "ollama/qwen3:8b": {}, "ollama/llama3.2:3b": { contextWindow: 8192 } } })),
+        BOX,
+        server({ state: "ready" }),
+      ],
     };
     expect(EXAMPLES.map(({ name }) => name).sort()).toEqual(Object.keys(made).sort());
 

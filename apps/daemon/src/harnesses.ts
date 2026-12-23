@@ -68,10 +68,11 @@ export function harnessList(
     return place && { provider: providerOf(place, computer) };
   };
   const list: HarnessEntry[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
-  for (const { id, model } of native.models) {
+  for (const { id, model, holdsLittle } of native.models) {
     const place = places.get(providerName(id));
     const look = place?.here ? seen(place) : { state: "ready" as const };
-    list.push({ id, name: model, harness: loop, ...provider(providerName(id)), models: [{ id: model, name: model }], ...look });
+    const models = [{ id: model, name: model, ...(holdsLittle ? { description: "Holds little text. Good for short tasks." } : {}) }];
+    list.push({ id, name: model, harness: loop, ...provider(providerName(id)), models, ...look });
   }
   // No session can name the ids from here on, so a start on one is refused like one on a backend that does not exist.
   for (const { provider: name, wrong } of native.unready ?? []) {

@@ -38,6 +38,8 @@ const isCompany = (provider: string): provider is Company => Object.hasOwn(COMPA
 /** The one name of a server on this computer that has an address without the file, and that speaks Ollama's own interface. */
 const OLLAMA = "ollama";
 const DEFAULT_CONTEXT_WINDOW = 32_768;
+/** Below this many tokens a chat with a few files in it is soon full. */
+const LITTLE_TEXT = 16_384;
 
 const ProviderEntry = z.strictObject({
   apiKey: z.string().min(1).optional(),
@@ -229,8 +231,8 @@ export interface ProviderPlace {
 
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
-  /** The models that providers.json names and a session can run on. */
-  models: Array<{ id: string; model: string }>;
+  /** The models that providers.json names and a session can run on. Of one whose size it does not say nothing is known here. */
+  models: Array<{ id: string; model: string; holdsLittle?: true }>;
   /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
   unready?: Array<{ provider: string; wrong: Wrong }>;
   /** Of all of these, those that have an address. */
@@ -302,7 +304,8 @@ export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
       places.set(spec.provider, placeOf(spec.provider, config, env));
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
-        models.push({ id, model: spec.model });
+        const { contextWindow = LITTLE_TEXT } = config.models?.[name] ?? {};
+        models.push({ id, model: spec.model, ...(contextWindow < LITTLE_TEXT ? { holdsLittle: true } : {}) });
       } catch (error) {
         const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
         cannotRun.set(spec.provider, { names: [...others, name], why });

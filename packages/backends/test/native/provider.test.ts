@@ -84,6 +84,16 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     }
   });
 
+  test("a model with less than 16,384 tokens is said to hold little, whoever has it, and one of unknown size is not", () => {
+    const at = { baseURL: "http://127.0.0.1:8080/v1" };
+    const sizes = { "pc/a": 16_383, "pc/b": 16_384, "ollama/c": 4096, "openai/d": 8000 };
+    write({
+      providers: { pc: at, openai: { apiKey: SECRET } },
+      models: { ...Object.fromEntries(Object.entries(sizes).map(([id, contextWindow]) => [id, { contextWindow }])), "pc/e": {}, "ollama/f": {} },
+    });
+    expect(nativeSetup(env).models.filter(({ holdsLittle }) => holdsLittle).map(({ model }) => model)).toEqual(["a", "c", "d"]);
+  });
+
   test("why nothing runs: the file cannot be read, names no model, or names one in a way that is none", () => {
     write("{");
     const unread = "monad cannot read its providers.json. On the computer run: monad harness";
