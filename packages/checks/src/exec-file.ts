@@ -1,5 +1,3 @@
-import { execFile as nodeExecFile } from "node:child_process";
-
 export interface ExecFileOptions {
   cwd?: string;
   /** Its whole environment. Without one it gets this process's. */
@@ -36,8 +34,7 @@ type Callback<Output> = (error: ExecFileError | null, stdout: Output, stderr: Ou
  * Bun's own node:child_process sends "exit" before execFile has returned when the program is over by then, so before
  * anything can listen. The callback then never comes, and no `timeout` brings it, because that waits for the same
  * event. Measured with 1.3.10 and 1.3.14 on a busy Mac: 17 of 2,124 processes lost the first program that they started.
- * Bun.spawn answers in that case too. A published CLI may run under node, where Bun.spawn does not exist and execFile
- * has no such fault.
+ * Bun.spawn answers in that case too. Nothing of monad runs under node.
  *
  * What a caller sees is node's, but for two things: the program's stdin is empty, where node's is a pipe that nobody
  * ever closes, and with a `signal` that has already fired nothing is started.
@@ -60,9 +57,6 @@ export function execFile(
   options: ExecFileOptions & { encoding?: "buffer" },
   callback: Callback<Buffer> | Callback<string>,
 ): ExecFileProcess {
-  if (typeof Bun === "undefined") {
-    return nodeExecFile(file, args, options as { encoding: "buffer" }, callback as Callback<Buffer>);
-  }
   const answer = (error: ExecFileError | null, stdout: Buffer, stderr: Buffer) =>
     options.encoding === "buffer"
       ? (callback as Callback<Buffer>)(error, stdout, stderr)
