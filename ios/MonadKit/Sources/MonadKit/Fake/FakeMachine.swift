@@ -125,6 +125,8 @@ public actor FakeMachine: Transport {
     private var answers: [String: CheckedContinuation<Bool, Never>] = [:]
     /// Sessions whose last question got a no.
     private var denied: Set<String> = []
+    /// Sessions that a phone started in a copy of their project.
+    private var copies: Set<String> = []
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [Waiting]] = [:]
     private var heldQueues: Set<String> = []
@@ -487,7 +489,8 @@ public actor FakeMachine: Transport {
     /// Another thing that a new session can run on.
     public func add(backend: JSONValue) { harnesses.add(backend) }
 
-    /// What it knows of the models there by now. Of Claude's it knows none before the first session, and the efforts of one only once that ran.
+    /// What it knows of the models there by now. Of Claude's it knows none before the first session that does not run in a copy, and the efforts
+    /// of one only once that ran.
     public func set(models: JSONValue, state: String = "ready", ofBackend backend: String) {
         harnesses.set(harnesses.backends.map { known in
             guard known["id"]?.string == backend, let fields = known.object else { return known }
@@ -506,6 +509,9 @@ public actor FakeMachine: Transport {
 
     /// What Claude Code told this session itself, as the settings of its folder have it. Nil for the list of the computer.
     public func set(models: [JSONValue]?, of session: String) { harnesses.set(models: models, of: session) }
+
+    /// Nobody knows the models there until a session ran in a chat or in a folder itself. What the list has now is what the vendor tells then.
+    public func hideModels(ofBackend backend: String) { harnesses.hideModels(ofBackend: backend) }
 
     /// Nobody knows the efforts of this model until a message ran on it. Then they are in every list, and no event says so.
     public func hideEfforts(of model: String) { harnesses.hideEfforts(of: model) }
@@ -825,7 +831,8 @@ public actor FakeMachine: Transport {
                 let id = make(
                     title: nil, project: project?.name ?? body["projectId"]?.string, backend: choice.backend, model: choice.model, effort: choice.effort,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
-                let failure = harnesses.failure(ofStarting: choice, in: id, isChat: isChat(id))
+                if body["ownCopy"] == true || body["mode"] == "fix" { copies.insert(id) }
+                let failure = harnesses.failure(ofStarting: choice, in: id, at: place(of: id))
                 if !first.isEmpty { starts[first] = (asking.data, id, failure?.refusal) }
                 if let (refusal, message) = failure {
                     append(.error, ["message": .string(message)], to: id)
@@ -1005,7 +1012,9 @@ public actor FakeMachine: Transport {
         talks[session].map { FakeHarnesses.Choice(backend: $0.summary.backend, model: $0.summary.model, effort: $0.summary.effort) }
     }
 
-    private func isChat(_ session: String) -> Bool { talks[session]?.summary.project == nil }
+    private func place(of session: String) -> FakeHarnesses.Place {
+        talks[session]?.summary.project == nil ? .chat : copies.contains(session) ? .copy : .folder
+    }
 
     private func options(of session: String) -> SessionOptions {
         let now = talks[session]?.summary
@@ -1146,7 +1155,7 @@ public actor FakeMachine: Transport {
             if heldVendor != nil { await withCheckedContinuation { heldVendor?.append($0) } }
             // Closed, or monadd ended meanwhile.
             guard unsent[session]?.seq == number else { return }
-            if let runsOn, let complaint = harnesses.complaint(about: runsOn, in: session, isChat: isChat(session)) {
+            if let runsOn, let complaint = harnesses.complaint(about: runsOn, in: session, at: place(of: session)) {
                 return refuse(in: session, on: runsOn, complaint)
             }
             if !Task.isCancelled { unsent[session] = nil }

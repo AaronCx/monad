@@ -477,7 +477,7 @@ extension FakeMachine {
         await studio.set(backends: [Entry.claude("ready", nil), Entry.loop("qwen")])
         let sheet = try await Sheet(studio)
         let new = sheet.new
-        #expect(new.modelGroups.map { $0.items.map(\.name) } == [["Claude"]] && new.modelGroups[0].items[0].note == "Its own model. Others are listed once it ran here.")
+        #expect(new.modelGroups.map { $0.items.map(\.name) } == [["Claude"]] && new.modelGroups[0].items[0].note == "Its own model. The others are listed after a chat without a project ran here.")
         await studio.refuse("POST /sessions", 500, "internal", ran: true)
         #expect(await new.start() == nil)
         await studio.set(backends: Self.ready)

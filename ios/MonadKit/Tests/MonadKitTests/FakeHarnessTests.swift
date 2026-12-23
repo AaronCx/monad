@@ -90,8 +90,8 @@ import Testing
 
     // MARK: A start
 
-    private func new(_ backend: String, _ model: String? = nil, _ effort: String? = nil, folder: String? = nil, id: String = "p") -> NewSession {
-        NewSession(projectId: folder, backend: backend, model: model, effort: effort, prompt: NewPrompt(id: id, text: "go"))
+    private func new(_ backend: String, _ model: String? = nil, _ effort: String? = nil, folder: String? = nil, inCopy: Bool = false, id: String = "p") -> NewSession {
+        NewSession(projectId: folder, backend: backend, model: model, effort: effort, ownCopy: inCopy, prompt: NewPrompt(id: id, text: "go"))
     }
 
     /// How a harness stands is no reason, because that can be old. Nothing is made for these, and nothing is kept of them.
@@ -188,6 +188,33 @@ import Testing
         // It named them, so the next one is refused at once and no session is made for it.
         await #expect(throws: Self.noEffort) { try await client.start(new("claude-acp", "opus", "max", id: "r")) }
         #expect(try await failed(on: studio, client) == ["the vendor does not offer effort \"max\" (offered: medium, high)"])
+    }
+
+    /// An agent works in a copy, so the list for starts takes no model from there. The session itself was told all the same.
+    @Test(arguments: ["f", nil]) func aStartInACopyBringsNoModelIntoTheList(folder: String?) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        await studio.hideModels(ofBackend: "claude-acp")
+        let copy = try await client.start(new("claude-acp", folder: "f", inCopy: true))
+        #expect(try await client.options(of: copy.id).models.map(\.id) == ["opus", "sonnet"])
+        #expect(try await client.machine().backends?.first?.models == nil)
+        // The folder itself is the person's, and a chat has none.
+        _ = try await client.start(new("claude-acp", folder: folder, id: "q"))
+        #expect(try await client.machine().backends?.first?.models?.map(\.id) == ["opus", "sonnet"])
+    }
+
+    /// Of a model that is on the list its efforts are learned there too. Not that it has none.
+    @Test func aStartInACopyTeachesEfforts() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        for model in ["opus", "sonnet"] { await studio.hideEfforts(of: model) }
+        _ = try await client.start(new("claude-acp", "opus", folder: "f", inCopy: true))
+        #expect(try await client.machine().backends?.first?.models?.map(\.efforts) == [["medium", "high"], nil])
+        await studio.set(refusedModels: [], refusedEfforts: ["medium", "high"])
+        _ = try await client.start(new("claude-acp", "sonnet", folder: "f", inCopy: true, id: "q"))
+        #expect(try await client.machine().backends?.first?.models?.map(\.efforts) == [["medium", "high"], nil])
+        _ = try await client.start(new("claude-acp", "sonnet", folder: "f", id: "r"))
+        #expect(try await client.machine().backends?.first?.models?.map(\.efforts) == [["medium", "high"], []])
     }
 
     /// How it stands is found out by the start itself. The loop asks its server only as a message runs, so there a session is made.

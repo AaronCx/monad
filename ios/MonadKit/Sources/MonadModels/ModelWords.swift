@@ -13,7 +13,8 @@ public enum ModelWords {
     public static func asking(_ machine: String) -> String { "Asking \(machine)" }
     /// Nobody looked yet, or a look gave no clear answer.
     public static func unchecked(_ machine: String) -> String { "\(machine) cannot say whether this works. You can start all the same." }
-    static let ownModel = "Its own model. Others are listed once it ran here."
+    /// Not after any session: in a project it runs in a copy as a rule, and from there the computer takes no model into its list.
+    static let ownModel = "Its own model. The others are listed after a chat without a project ran here."
     /// The others are listed by now.
     static let ownModelOfSeveral = "Its own model."
     public static func notAvailable(_ machine: String) -> String { "Not available on \(machine)." }
