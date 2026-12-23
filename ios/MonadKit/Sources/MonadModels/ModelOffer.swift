@@ -11,6 +11,10 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     public var isReady: Bool
     /// The computer cannot say whether it works. It can be chosen all the same.
     public var isUnchecked: Bool
+    /// Who gets a chat on it. Nil where the computer does not say it, and for Claude Code.
+    public var provider: MachineInfo.Provider?
+    /// Only the chat that ran on it can go back to it.
+    public var isOwn = false
     /// A built-in provider can also send messages to a remote endpoint.
     public var isNative: Bool { Self.isNative(backend) }
     static func isNative(_ backend: String) -> Bool { backend.hasPrefix("native:") }
@@ -35,23 +39,84 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
                     backend: entry.id, choice: nil, name: entry.name, note: isReady ? ModelWords.ownModel : nil, isReady: isReady, isUnchecked: isUnchecked)
             ]
         }
-        return choices.map { ModelItem($0, on: entry.id, isReady: isReady, isUnchecked: isUnchecked) }
+        return choices.map { ModelItem($0, on: entry.id, provider: entry.provider, isReady: isReady, isUnchecked: isUnchecked) }
     }
 }
 
 extension ModelItem {
     /// One that the computer names.
-    init(_ choice: ModelChoice, on backend: String, isReady: Bool = true, isUnchecked: Bool = false) {
+    init(_ choice: ModelChoice, on backend: String, provider: MachineInfo.Provider? = nil, isReady: Bool = true, isUnchecked: Bool = false) {
         let note = choice.description.flatMap { $0.isEmpty ? nil : $0 }
-        self.init(backend: backend, choice: choice, name: choice.name, note: note, isReady: isReady, isUnchecked: isUnchecked)
+        self.init(backend: backend, choice: choice, name: choice.name, note: note, isReady: isReady, isUnchecked: isUnchecked, provider: provider)
     }
 }
 
-/// Models that stand together. Without a title they are all that there are.
+/// The parts of the id of a model of monad's own loop, as in "native:pc/qwen".
+struct LoopModel {
+    let provider, model: String
+    /// A chat that was begun at the computer on an address of its own keeps its model.
+    let hasAddress: Bool
+
+    init?(_ backend: String) {
+        guard ModelItem.isNative(backend), let slash = backend.firstIndex(of: "/") else { return nil }
+        let rest = backend[slash...].dropFirst(), address = rest.range(of: "@http")
+        provider = String(backend[..<slash].dropFirst("native:".count))
+        (model, hasAddress) = (String(rest[..<(address?.lowerBound ?? rest.endIndex)]), address != nil)
+    }
+}
+
+/// Models that stand together, with a title that says who gets a chat there. Without a title nobody is named.
 public struct ModelGroup: Identifiable, Equatable, Sendable {
     public var id: String
+    /// To be shown as it is.
     public var title: String?
     public var items: [ModelItem]
+    /// What of it cannot be chosen, and why. It stands below the others.
+    public var off: [ModelOffer.Off] = []
+}
+
+extension ModelGroup {
+    /// The models of monad's own loop under who gets a chat there, in the computer's order. What names nobody comes last, without a title. For a
+    /// chat: `own` are those that only it can choose, and `present` is what it is on, which has its row however that stands.
+    static func byProvider(_ entries: [MachineInfo.Backend], own: [MachineInfo.Backend] = [], present: String? = nil, on machine: String) -> [ModelGroup] {
+        let own = own.filter { one in !entries.contains { $0.id == one.id } }
+        let isAlone = Set((entries + own).compactMap(\.provider).filter(\.here).map(\.id)).count == 1
+        var groups: [ModelGroup] = [], nobody = ModelGroup(id: "", items: [])
+        /// The first group of each provider, by the name in the ids of its models.
+        var first: [String: Int] = [:]
+        func place(_ id: String, of provider: String, _ title: String) -> Int {
+            if let index = groups.firstIndex(where: { $0.id == id }) { return index }
+            groups.append(ModelGroup(id: id, title: title, items: []))
+            first[provider] = first[provider] ?? groups.count - 1
+            return groups.count - 1
+        }
+        func add(_ entry: MachineInfo.Backend, isOwn: Bool, to group: inout ModelGroup) {
+            let models = entry.models ?? [], isReady = entry.state.canBeChosen && !models.isEmpty
+            guard isReady || entry.id == present else { return group.off.append(ModelOffer.Off(entry)) }
+            for choice in models {
+                // That nobody looked at its server is said at a start.
+                var item = ModelItem(choice, on: entry.id, provider: entry.provider, isReady: isReady, isUnchecked: entry.state == .unknown && present == nil)
+                item.isOwn = isOwn
+                if !isReady { item.note = entry.hint } else if isOwn { item.note = ModelWords.onlyHere }
+                group.items.append(item)
+            }
+        }
+        for (entry, isOwn) in entries.map({ ($0, false) }) + own.map({ ($0, true) }) {
+            guard let provider = entry.provider else {
+                add(entry, isOwn: isOwn, to: &nobody)
+                continue
+            }
+            let title = ModelWords.title(provider, on: machine, isAlone: isAlone)
+            // The settings can change between two answers, and then one name stands for two.
+            add(entry, isOwn: isOwn, to: &groups[place("\(provider.id) \(title)", of: provider.id, title)])
+        }
+        if let present, let loop = LoopModel(present), !(groups + [nobody]).contains(where: { $0.items.contains { $0.backend == present } }) {
+            let choice = ModelChoice(id: loop.model, name: loop.model, description: ModelWords.notOffered)
+            let index = first[loop.provider] ?? place(loop.provider, of: loop.provider, Exact.shown(loop.provider))
+            groups[index].items.insert(ModelItem(choice, on: present, isReady: false), at: 0)
+        }
+        return groups + (nobody.items.isEmpty && nobody.off.isEmpty ? [] : [nobody])
+    }
 }
 
 /// What a computer offers for a session, as its last answer had it, in the computer's order.
@@ -65,6 +130,8 @@ public struct ModelOffer: Equatable, Sendable {
         public var name: String
         /// Why, and what to do, in the computer's words. They are plain text for `Exact.shown`, with nothing to tap.
         public var hint: String?
+
+        init(_ entry: MachineInfo.Backend) { (id, name, hint) = (entry.id, entry.name, entry.hint) }
     }
 
     public struct Harness: Identifiable, Equatable, Sendable {
@@ -72,9 +139,9 @@ public struct ModelOffer: Equatable, Sendable {
         public var name: String
         /// As its best entry stands.
         public var state: State
-        /// Only what can be chosen. None where nothing can.
+        /// Where the computer says who gets a chat, one for each provider. None where nothing can be chosen.
         public var groups: [ModelGroup]
-        /// What of it does not work, also in one that does.
+        /// All of it that does not work, also in one that does. Each of the groups has its own.
         public var off: [Off]
 
         var items: [ModelItem] { groups.flatMap(\.items) }
@@ -87,7 +154,8 @@ public struct ModelOffer: Equatable, Sendable {
     /// one without a name.
     public private(set) var showsHarnesses = false
 
-    public init(_ info: MachineInfo?) {
+    /// `machine`: the name that the app has for the computer, where that is not its own.
+    public init(_ info: MachineInfo?, on machine: String? = nil) {
         guard let info else { return }
         var found: [(id: String, name: String, entries: [MachineInfo.Backend])] = []
         for entry in info.backends ?? [] {
@@ -96,11 +164,20 @@ public struct ModelOffer: Equatable, Sendable {
             if let index = found.firstIndex(where: { $0.id == id }) { found[index].entries.append(entry) } else { found.append((id, name, [entry])) }
         }
         harnesses = found.map { id, name, entries in
-            let items = entries.filter(\.state.canBeChosen).flatMap { ModelItem.all(of: $0, on: info) }
+            let groups =
+                if entries.contains(where: { $0.provider != nil }) {
+                    ModelGroup.byProvider(entries, on: machine ?? info.name)
+                } else {
+                    [
+                        ModelGroup(
+                            id: id, items: entries.filter(\.state.canBeChosen).flatMap { ModelItem.all(of: $0, on: info) },
+                            off: entries.filter { !$0.state.canBeChosen }.map(Off.init))
+                    ]
+                }
+            let items = groups.flatMap(\.items)
             return Harness(
                 id: id, name: name, state: items.isEmpty ? .off : items.contains { !$0.isUnchecked } ? .ready : .unchecked,
-                groups: items.isEmpty ? [] : [ModelGroup(id: id, items: items)],
-                off: entries.filter { !$0.state.canBeChosen }.map { Off(id: $0.id, name: $0.name, hint: $0.hint) })
+                groups: items.isEmpty ? [] : groups, off: groups.flatMap(\.off))
         }
         noneWorks = harnesses.allSatisfy { $0.state == .off }
         showsHarnesses = info.supportsHarnesses && (harnesses.count > 1 || harnesses.contains { $0.state == .off })

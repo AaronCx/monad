@@ -24,6 +24,20 @@ public enum ModelWords {
     static func off(_ model: String, _ machine: String) -> String { "\(model) cannot start on \(machine) now. Choose another one." }
     static func effortGone(_ model: String) -> String { "\(model) does not have this effort now. Choose another one or \(defaultEffort)." }
 
+    // MARK: Who gets a chat
+
+    /// Above the models of a provider. `isAlone`: no other one is on the computer itself.
+    static func title(_ provider: MachineInfo.Provider, on machine: String, isAlone: Bool) -> String {
+        guard provider.here, isAlone else { return Exact.shown(provider.inWords(on: machine)) }
+        return Exact.shown("On \(machine)\(provider.paid ? ", paid by use" : "")")
+    }
+    /// At a model that is not in the list of the computer.
+    static let onlyHere = "Only in this chat"
+    static let keepsItsModel = "This session keeps its model."
+    static func runsOnlyThese(_ harness: String, other: String) -> String {
+        "\(Exact.shown(harness)) runs only these. For another model start a session on \(Exact.shown(other))."
+    }
+
     // MARK: Where the model of a session is chosen
 
     static func runsItsOwn(_ harness: String) -> String { "\(harness) uses its own model." }

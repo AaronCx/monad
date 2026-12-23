@@ -2,7 +2,8 @@ import MonadKit
 
 /// What stands on the sheet where the model of a session is chosen, by what the computer said last of it.
 struct SessionOffer: Equatable {
-    /// One, without a title, today. Its first row can be one that says what runs now and cannot be chosen.
+    /// One for each provider where the chat can go to any of them. Else it is one, without a title, and its first row can be one that says what runs
+    /// now and cannot be chosen.
     let groups: [ModelGroup]
     /// The id of a row.
     let markedModel: String
@@ -14,10 +15,22 @@ struct SessionOffer: Equatable {
     let canChooseDefault: Bool
     /// What stands there instead of efforts.
     let effortsNote: String?
+    /// Below the models: why there are no others.
+    let modelsNote: String?
 
     var showsEfforts: Bool { !efforts.isEmpty || effortsNote != nil || canChooseDefault && markedEffort != nil }
 
-    init(_ options: SessionOptions, on backend: String, info: MachineInfo?) {
+    /// `machine`: the name that the app has for the computer, where that is not its own.
+    init(_ options: SessionOptions, on backend: String, info: MachineInfo?, machine: String? = nil) {
+        modelsNote = info.flatMap { Self.note(for: backend, $0) }
+        if let info, info.canChangeProvider(on: backend) {
+            let loop = (info.backends ?? []).filter { $0.id == "native" || ModelItem.isNative($0.id) }
+            groups = ModelGroup.byProvider(loop, own: options.own ?? [], present: backend, on: machine ?? info.name)
+            // Two providers can have a model of the same name.
+            markedModel = groups.flatMap(\.items).first { $0.backend == backend }?.id ?? ""
+            (efforts, markedEffort, canChooseDefault, effortsNote) = ([], nil, false, nil)
+            return
+        }
         // An id of monad's own loop names the model as well, and the rows have to stay the same ones when that changes.
         let place = String(backend.prefix { $0 != "/" })
         var rows = options.models.map { ModelItem($0, on: place) }
@@ -42,6 +55,19 @@ struct SessionOffer: Equatable {
         canChooseDefault = listed?.contains(ModelItem.vendorsOwn) == true
         effortsNote = listed == nil && !marked.isNative ? ModelWords.effortsNotKnown : nil
     }
+
+    private static func note(for backend: String, _ info: MachineInfo) -> String? {
+        guard info.supportsProviders else { return nil }
+        if ModelItem.isNative(backend) { return LoopModel(backend)?.hasAddress == true ? ModelWords.keepsItsModel : nil }
+        let loop = info.backends?.first { ModelItem.isNative($0.id) && $0.state.canBeChosen && $0.models?.isEmpty == false }
+        guard let loop, let own = info.harness(of: backend), let other = info.harness(of: loop.id) else { return nil }
+        return ModelWords.runsOnlyThese(own.name, other: other.name)
+    }
+}
+
+extension MachineInfo {
+    /// Whether a chat on this can go to a model of any provider.
+    func canChangeProvider(on backend: String) -> Bool { supportsProviders && LoopModel(backend)?.hasAddress == false }
 }
 
 /// The model and effort of the next message, as the computer goes by them: for it no effort is another one than the vendor's own by its name.

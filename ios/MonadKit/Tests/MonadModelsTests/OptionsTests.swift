@@ -464,9 +464,10 @@ import Testing
         await screen.app.end()
     }
 
-    /// Its id moves with the model.
+    /// Its id moves with the model. Of a computer without providers-v1, which knows no way to another provider.
     @Test func anotherModelOfTheLoop() async throws {
         let host = FakeMachine(name: "Studio")
+        await host.set(harnessCapabilities: ["harness-v1", "options-v1"])
         await host.set(backends: [Entry.loop("qwen"), Entry.loop("gemma"), Entry.loop("gpt-x", provider: "openai")])
         let screen = try await Screen(host, session: await host.tell("a", model: "qwen"))
         try await screen.open()
@@ -476,6 +477,7 @@ import Testing
         #expect(rows.flatMap(\.items).map(\.name) == ["qwen", "gemma"] && screen.talk.harness == "monad" && !screen.talk.showsEfforts)
         #expect(await screen.talk.choose(model: "gemma"))
         #expect(screen.marked == "gemma, Default" && screen.talk.optionsNotice == nil)
+        #expect(try await screen.changes == [["model": "gemma"]])
         try await eventually("the news") { screen.talk.summary?.backend == "native:openai-compatible/gemma" }
         #expect(screen.talk.modelGroups == rows && screen.talk.harness == "monad" && screen.talk.model == "gemma")
         await screen.app.end()
