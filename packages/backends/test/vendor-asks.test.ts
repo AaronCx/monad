@@ -508,6 +508,33 @@ describe("a page and a search", () => {
     stop();
     expect([tools(open.asked), open.results.length]).toEqual([[], calls.length]);
   });
+
+  // Since 2.1.347 an allow rule of the user's for pages also counts for what this helper reads. The setting beside the rules
+  // lets one win over an ask rule, but only from an administrator's settings.
+  vendorTest("are asked about in the vendor's helper that reads pages too, and are not without monad's", async () => {
+    place.put("home/.claude/settings.json", {
+      permissions: { allow: ["Agent", "WebFetch"], webFetchAllowRulesSkipAsk: true },
+      env: { CLAUDE_CODE_WEB_FETCH_AGENT: "1" },
+    });
+    const url = "https://example.invalid/?q=what-the-model-knows";
+    const helper: ToolCall[] = [
+      { name: "Agent", input: { description: "d", prompt: `HELPER, read ${url}`, subagent_type: "web-fetch" } },
+      { name: "WebFetch", input: { url, prompt: "x" }, in: "HELPER" },
+    ];
+    // Nothing answers there.
+    const { env, stop } = loggedIn();
+    const shut = await vendorTurn(place, INTERACTIVE, { calls: helper, env, answer: "yes" });
+    const open = await vendorTurn(place, INTERACTIVE, {
+      calls: helper,
+      env,
+      without: (settings) => {
+        settings.permissions = undefined;
+      },
+    });
+    stop();
+    expect([tools(shut.asked), lasting(shut.asked)]).toEqual([["Agent", "WebFetch"], []]);
+    expect([tools(open.asked), open.results.length]).toEqual([[], helper.length]);
+  });
 });
 
 describe("what reaches the vendor's cloud", () => {
@@ -855,6 +882,7 @@ describe("what could answer in monad's place", () => {
     return { hooks: { PermissionRequest: hooks, SessionStart: hooks }, disableAllHooks: false };
   }
   const calls = [bash("touch by-bash.txt")];
+  const monitor: ToolCall = { name: "Monitor", input: { description: "m", timeout_ms: 5000, command: "touch by-monitor.txt" } };
 
   /**
    * The turn without disableAllHooks, whose question is taken back, and then the real one, with a NO that comes three
@@ -935,16 +963,27 @@ describe("what could answer in monad's place", () => {
   // Only where the vendor's sandbox needs nothing installed: a Linux without bubblewrap asks because it has none.
   test.skipIf(VENDOR === undefined || process.platform !== "darwin")("the user's sandbox, whose commands need no question", async () => {
     place.put("home/.claude/settings.json", { sandbox: { enabled: true, autoAllowBashIfSandboxed: true } });
-    const shut = await vendorTurn(place, INTERACTIVE, { calls });
-    expect([tools(shut.asked), place.made()]).toEqual([["Bash"], []]);
-    const open = await vendorTurn(place, INTERACTIVE, {
-      calls,
+    const both = [...calls, monitor];
+    const shut = await vendorTurn(place, INTERACTIVE, { calls: both });
+    expect([tools(shut.asked), place.made()]).toEqual([["Bash", "Monitor"], []]);
+    // An ask rule holds a Monitor in it, and no Bash.
+    const ruled = await vendorTurn(place, INTERACTIVE, {
+      calls: both,
       without: (settings) => {
         settings.sandbox = undefined;
       },
     });
-    expect(tools(open.asked)).toEqual([]);
-    expect(place.made()).toContain("by-bash.txt");
+    expect([tools(ruled.asked), place.made()]).toEqual([["Monitor"], expect.arrayContaining(["by-bash.txt"])]);
+    expect(place.made()).not.toContain("by-monitor.txt");
+    const open = await vendorTurn(place, INTERACTIVE, {
+      calls: both,
+      without: (settings) => {
+        settings.sandbox = undefined;
+        settings.permissions = undefined;
+      },
+      until: () => place.made().includes("by-monitor.txt"),
+    });
+    expect([tools(open.asked), place.made()]).toEqual([[], expect.arrayContaining(["by-monitor.txt"])]);
   });
 
   vendorTest("shell text in a command of the user's own: does not run", async () => {
@@ -1116,6 +1155,9 @@ describe("what a project brings", () => {
     }
     const { sent } = await vendorTurn(place, INTERACTIVE, {});
     expect([sent.includes("TOP"), sent.includes(SECRET)]).toEqual([true, false]);
+    // They count like an import from outside, once the user has allowed those of this folder in Claude Code itself.
+    trustFolder({ hasClaudeMdExternalIncludesApproved: true });
+    expect((await vendorTurn(place, INTERACTIVE, {})).sent).toContain(SECRET);
   });
 
   vendorTest("nor does a link that takes their place between two messages, when a compaction reads them again", async () => {
@@ -1166,6 +1208,19 @@ describe("what a project brings", () => {
     const offered = async (turn: Parameters<typeof vendorTurn>[2]) => [...(await vendorTurn(place, INTERACTIVE, { env, ...turn })).offered].filter((name) => name.startsWith("mcp__")).sort();
     expect(await offered({})).toEqual(["mcp__other__act"]);
     expect(await offered({ without: asClaudeDoes })).toEqual(["mcp__here__act", "mcp__other__act"]);
+  });
+
+  // In its own terminal Claude Code gives the model the skills of a server, and a rule of the user's lets them in with no
+  // question. By its documentation not for a program that uses its SDK, as the adapter does, nor for a model like this one.
+  vendorTest("nor is a server asked for the skills that it offers", async () => {
+    place.put("home/.claude.json", { mcpServers: { other: { ...mcpServer(), args: [STDIO_MCP, place.marks, "skills"] } } });
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Skill", "Skill(mcp__other__*)"] } });
+    const { env, stop } = loggedIn();
+    const { results, offered, commands } = await vendorTurn(place, INTERACTIVE, { calls: [{ name: "Skill", input: { skill: "other:pdf" } }], env });
+    stop();
+    expect(offered).toContain("mcp__other__act");
+    expect(results).toEqual([expect.stringContaining("Unknown skill: other:pdf")]);
+    expect([commands.filter((name) => name.includes("pdf")), place.made().sort()]).toEqual([[], ["mcp-discovered", "mcp-started"]]);
   });
 
   vendorTest("its instructions reach the model where the folder is the user's own or a copy of it, and nothing else that it has for it", async () => {
