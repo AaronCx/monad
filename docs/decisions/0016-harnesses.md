@@ -133,8 +133,10 @@ closed at once: no request, no key, no question for a model.
 **When.** The first look begins with the app listener, so a computer that nobody paired asks nothing. After that a request
 of a phone starts a new look when the last is too old, and gets the old answer: after 30 seconds when something was wrong,
 because somebody may be putting it right just then, and after 5 minutes when it was good or said nothing clear. One look
-runs at a time. `monad harness` waits for a new one. What a server has counts for 15 seconds, since a model that was fetched just now is
-wanted just now, and a phone's request waits for that look half a second at most.
+runs at a time. `monad harness` waits for a new one. That is so for Claude Code. What a server has counts for 15 seconds, since a model
+that was fetched just now is wanted just now, and a phone's request for the list waits for that look half a second at most. That nobody
+answers on this computer counts for no time at all, for a server that is only knocked at too: whoever reads "Start it there" does that
+and asks again at once. One that listens there and is only knocked at counts for 5 minutes.
 
 **How it ends.** The adapter starts Claude Code for the answer, and that starts the keychain's program, which can wait for
 somebody at the computer. So a look, and the end of monadd during one, ends the adapter and everything it started: outside

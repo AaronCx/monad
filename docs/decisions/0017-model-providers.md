@@ -135,8 +135,11 @@ name and its settings, whichever way the name is written (`qwen3` is `qwen3:late
 
 **When.** Once as the app listener starts, which a computer that nobody paired does not have, and then only for somebody who asks: a
 phone that wants the list, or `monad harness`. A look counts for 15 seconds. After that a phone waits for
-a new one, half a second at most, whatever the server said the last time. At first one that was off kept nobody waiting. But whoever has just
-started Ollama, or switched the PC on, then read once more that it is off. What comes later is in the next answer. A start, a change and an agreement that name a model which the list does not
+a new one, half a second at most, whatever the server said the last time. What comes later is in the next answer. A look that found nobody
+counts for nothing on this computer, where a connection is refused at once. Elsewhere it counts for 3 seconds, and so does one at a
+server that takes the connection and says nothing, since each of these takes the half second. At first one that was off kept nobody
+waiting, and then it was not asked again for the 15 seconds. Both times whoever read "Start it there", and did, read the same once more.
+(Windows tries a refused connection for two seconds. There a list takes the half second as long as no Ollama runs.) A start, a change and an agreement that name a model which the list does not
 have wait for a look at its server that begins after they came, two seconds at most, because the model can be there since a moment
 ago, and monadd too.
 What the request asks for is judged after that: the chat can be closed by then, the folder taken off the list, the phone removed

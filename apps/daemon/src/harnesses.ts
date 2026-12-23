@@ -136,9 +136,25 @@ function providerName(id: string): string {
 const LOOK_COUNTS_MS = 5 * 60_000;
 const WRONG_COUNTS_MS = 30_000;
 const lookCounts = ({ state }: HarnessLook) => (state !== "ready" && state !== "unknown" ? WRONG_COUNTS_MS : LOOK_COUNTS_MS);
-/** The models of a server come and go while somebody is at it. Where a look ended before it had them all, the next one is due. */
+/**
+ * The models of a server come and go while somebody is at it. Where a look ended before it had them all, the next one is due,
+ * and so it is where nobody was found on this computer: who reads "Start it there" does that, and asks for the list again.
+ * Elsewhere, and where somebody takes the connection and says nothing, a look takes time, and not each list shall wait for it.
+ */
 const MODELS_COUNT_MS = 15_000;
-const modelsCount = (look: ServerLook) => (look.is === "ollama" && look.models.some(({ fits }) => fits === undefined) ? 0 : MODELS_COUNT_MS);
+const NOBODY_COUNTS_MS = 3000;
+function modelsCount(look: ServerLook, here: boolean): number {
+  switch (look.is) {
+    case "off":
+      return here ? 0 : NOBODY_COUNTS_MS;
+    case "silent":
+      return NOBODY_COUNTS_MS;
+    case "ollama":
+      return look.models.some(({ fits }) => fits === undefined) ? 0 : MODELS_COUNT_MS;
+    default:
+      return MODELS_COUNT_MS;
+  }
+}
 
 /** What was last seen of a program or a server. */
 class Kept<T> {
@@ -229,16 +245,20 @@ export class Harnesses {
 
   /**
    * Waits for a look at each server where one is due. A model that was fetched a minute ago is then in the list that a phone
-   * asks for now, and so is a server that was started a minute ago. One that is asleep keeps nobody longer than any other.
+   * asks for now, and so is a server that was started a moment ago. One that is asleep keeps nobody longer than any other.
    */
   async catchUp(): Promise<void> {
     const looks: Promise<unknown>[] = [];
-    this.native((server) => {
+    const lookWhereDue = (server: Kept<ServerLook> | Kept<HarnessLook>) => {
       if (server.isDue) {
         looks.push(server.fresh());
       }
+    };
+    const native = this.native((server) => {
+      lookWhereDue(server);
       return server.seen;
     });
+    this.serversOf(native).forEach(lookWhereDue);
     await atMost(CATCH_UP_MS, Promise.all(looks));
   }
 
@@ -275,12 +295,12 @@ export class Harnesses {
     const native = this.options.native({
       used,
       look: (place) => {
-        const { baseURL } = place;
+        const { baseURL, here } = place;
         now.add(baseURL);
         let server = this.asked.get(baseURL);
         if (!server) {
           const look = lookAtServer(baseURL);
-          server = new Kept(() => look(this.stopping.signal), modelsCount);
+          server = new Kept(() => look(this.stopping.signal), (seen) => modelsCount(seen, here));
           this.asked.set(baseURL, server);
         }
         return seen(server, place);
@@ -307,7 +327,7 @@ export class Harnesses {
     for (const baseURL of here) {
       if (!this.servers.has(baseURL)) {
         const look = async (): Promise<HarnessLook> => ({ state: (await this.options.isListening(baseURL)) ? "ready" : "unreachable" });
-        this.servers.set(baseURL, new Kept(look, lookCounts));
+        this.servers.set(baseURL, new Kept(look, ({ state }) => (state === "ready" ? LOOK_COUNTS_MS : 0)));
       }
     }
     return this.servers;

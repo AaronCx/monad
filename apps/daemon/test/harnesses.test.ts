@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AcpHarness, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
-import { lookAtServer, type NativeSetup, nativeSetup, type ProviderPlace, type ServerLook } from "@aaroncx/backends/native";
+import { isListening, lookAtServer, type NativeSetup, nativeSetup, type ProviderPlace, type ServerLook } from "@aaroncx/backends/native";
 import { COMPANY_MARK, OLLAMA_MARK, SessionManager, SessionStore } from "@aaroncx/engine";
 import { type MachineResponse, MachineResponseSchema, type ModelProvider, type SessionOptions, SessionOptionsSchema } from "@aaroncx/protocol";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
@@ -415,11 +415,9 @@ describe("what was seen is kept", () => {
     });
     expect(states(harnesses)).toEqual(["unknown", "unknown", "ready"]);
     await Bun.sleep(0);
-    expect(states(harnesses)).toEqual(["ready", "unreachable", "ready"]);
-    // It was started: seen at the next look.
     listening.add(localServer);
-    now(30);
-    harnesses.list(BOX);
+    expect(states(harnesses)).toEqual(["ready", "unreachable", "ready"]);
+    // It was started: seen at the next look, which that list began.
     await Bun.sleep(0);
     expect(states(harnesses)).toEqual(["ready", "ready", "ready"]);
     const other = "http://localhost:1234/v1";
@@ -456,9 +454,10 @@ describe("what was seen is kept", () => {
       ...["studio", "twin"].map((name) => [hint(name), `nothing listens at http://127.0.0.1:1234/v1, the base URL of ${name} in providers.json`]),
       [hint("ollama"), "nothing listens at http://127.0.0.1:11434/, where Ollama is unless providers.json has another address for it"],
     ]);
-    expect(asked.sort()).toEqual(["http://127.0.0.1:11434/", "http://127.0.0.1:1234/v1", localServer]);
+    // The list begins another look where nobody was.
+    expect(asked.slice(0, 3).sort()).toEqual(["http://127.0.0.1:11434/", "http://127.0.0.1:1234/v1", localServer]);
     expect(states(harnesses)).toEqual(["ready", "ready", "unreachable", "unreachable", "unreachable"]);
-    expect(asked).toHaveLength(3);
+    expect(asked.filter((baseURL) => baseURL === localServer)).toHaveLength(1);
   });
 
   test("the end of monadd ends the look, and waits until its program is gone", async () => {
@@ -511,7 +510,7 @@ describe("servers that are asked for their models", () => {
       native: (found) => nativeSetup(env, [], found),
       isListening: async (baseURL) => {
         looks.push(`knock ${new URL(baseURL).port}`);
-        return true;
+        return await isListening(baseURL);
       },
       lookAtServer: (baseURL) => {
         const look = lookAtServer(baseURL);
@@ -724,22 +723,57 @@ describe("servers that are asked for their models", () => {
     const at = { baseURL: `${strange.url}v1` };
     const key = { apiKey: "sk-0123456789abcdef" };
     write({ providers: { openai: { ...at, ...key }, anthropic: at, openrouter: key, gateway: { ...at, ...key }, "openai-compatible": at }, models: { "openai-compatible/m": {}, "gateway/m": {} } });
-    expect(await caughtUp()).toEqual(["openai-compatible/m unknown", "gateway/m unknown", "ollama/qwen3:8b ready"]);
+    expect(await caughtUp()).toEqual(["openai-compatible/m ready", "gateway/m ready", "ollama/qwen3:8b ready"]);
     // Those on this computer are only knocked at, one address once.
     expect([strange.requests, looks]).toEqual([[], [ollama.port, `knock ${strange.port}`]]);
     strange.stop();
   });
 
-  test("a server that was off is in the first list that somebody asks for after it was started", async () => {
+  test("a server that was started is found however soon somebody asks, and one that is only knocked at too", async () => {
+    // The person has just read there what to start.
     ollama.stop();
-    const none = ["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"];
-    await until(none);
+    const strange = startFakeOllama();
+    strange.stop();
+    write({ providers: { "openai-compatible": { baseURL: `${strange.url}v1` } }, models: { "openai-compatible/m": {} } });
+    await until(["openai-compatible/m unreachable: The model server on the computer does not answer. Start it there."]);
     ollama = startFakeOllama({ port: Number(ollama.port) });
+    const again = startFakeOllama({ port: Number(strange.port) });
+    await until(["openai-compatible/m ready", "ollama/qwen3:8b ready"]);
+    looks = [];
     now(14);
-    expect(await caughtUp()).toEqual(none);
-    now(15);
-    expect(await caughtUp()).toEqual(["ollama/qwen3:8b ready"]);
-    expect(looks).toHaveLength(2);
+    await caughtUp();
+    expect([looks, again.requests]).toEqual([[], []]);
+    again.stop();
+  });
+
+  test("a look that found nobody counts for nothing here, and for three seconds elsewhere or where nothing is said", async () => {
+    await harnesses.close();
+    const PC = "192.0.2.7";
+    const HERE = "127.0.0.1";
+    const seen: Record<string, ServerLook> = { [PC]: { is: "off" }, [HERE]: { is: "off" } };
+    harnesses = new Harnesses({
+      lookAtClaude: async () => ({ state: "ready" }),
+      native: (found) => nativeSetup({ MONAD_HOME: home, MONAD_OLLAMA_PORT: ollama.port }, [], found),
+      isListening: async () => true,
+      lookAtServer: (baseURL) => async () => {
+        const { hostname } = new URL(baseURL);
+        looks.push(hostname);
+        return seen[hostname] as ServerLook;
+      },
+      used: () => used,
+    });
+    write({ providers: { pc: { baseURL: `http://${PC}:11434/v1` } } });
+    const looked = async (second: number) => {
+      now(second);
+      looks = [];
+      await harnesses.catchUp();
+      return looks.sort();
+    };
+    expect([await looked(0), await looked(0), await looked(2), await looked(3)]).toEqual([[HERE, PC], [HERE], [HERE], [HERE, PC]]);
+    seen[HERE] = seen[PC] = { is: "ollama", models: [{ name: "qwen3:8b", fits: "yes" }] };
+    expect(await caughtUp()).toEqual(["ollama/qwen3:8b ready", "pc unreachable: pc does not answer. It may be off or asleep."]);
+    seen[HERE] = { is: "silent" };
+    expect([await looked(6), await looked(17), await looked(18), await looked(20), await looked(21)]).toEqual([[PC], [], [HERE], [], [HERE, PC]]);
   });
 
   test("the list waits half a second at most, whether a server answered the last time or not", async () => {

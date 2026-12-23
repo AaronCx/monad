@@ -658,7 +658,7 @@ test("an Ollama that comes, gets a model, loses one and goes: the phone sees it 
   await waitFor(async () => JSON.stringify(await listed(phone)) === JSON.stringify(nobody), "the first look");
   const ollama = startFakeOllama({ port });
   try {
-    await waitFor(async () => (await listed(phone))[0] === `${OLLAMA} ready`, "the next look", 30_000);
+    await waitFor(async () => (await listed(phone))[0] === `${OLLAMA} ready`, "the next look");
     expect(await listed(phone)).toHaveLength(1);
     expect(ollama.chats()).toEqual([]);
     const id = await chat(phone, OLLAMA, "one");
@@ -706,7 +706,7 @@ test("right after monadd's start a chat goes to a model that only its server nam
   await boot({ MONAD_OLLAMA_PORT: String(port) });
   const appPort = () => (JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo).appPort;
   await waitFor(() => appPort() !== undefined, "the app listener");
-  // The first look found nobody, and the next one is not due for a while. The start of the chat makes one.
+  // The first look found nobody. No list is asked for after it, and the change of the model makes the next one.
   const back = phone.at(`http://127.0.0.1:${appPort()}`);
   await back.machine();
   const ollama = startFakeOllama({ port });

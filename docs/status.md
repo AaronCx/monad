@@ -432,7 +432,7 @@ monadd runs, and a paired phone sees each. No test and no monadd of a test asks 
   it was `ready`, and the first message said it.
 - `providerOptions` of an entry of any name that leads to an Ollama go into Ollama's `options`.
 - monad asks the owner's servers without a key for their models when a phone or `monad harness` asks for the list, for a phone at most
-  every 15 seconds.
+  every 15 seconds where one answers.
 
 ### Limits that remain
 
