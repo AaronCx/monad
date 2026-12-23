@@ -170,7 +170,7 @@ it leads nowhere. A manager without it changes no chat's provider. So the phone'
 one that asks first: a mistake there cannot open more. A second monadd on the same database that moved the chat meanwhile
 is noticed, for a change to another model of the same provider as well: nothing is written (`WHERE backend = <the one that
 was judged>`), and the change is judged once more from where the chat is then. Whether the company itself may have the
-chat is judged there and before each message, by one function (`comesToCompany`).
+chat is judged there and before each message, by one function (`comesUnasked`).
 
 **What goes nowhere:** a session on Claude Code, whose program keeps to its own models, one whose id has an address of its
 own, and any chat to either of these.

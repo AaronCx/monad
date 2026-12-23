@@ -562,7 +562,7 @@ export interface SessionManagerOptions {
   /**
    * Who would get a chat on this backend id now, or undefined where the settings have no such model of monad's own loop.
    * Asked as a session starts, for every message, and in the step that writes a change (setOptions). Absent: no session
-   * ever goes to another provider, but nobody sees either when a name leads to its company now (comesToCompany).
+   * ever goes to another provider, but nobody sees either when a name leads to its own address now (comesUnasked).
    */
   receiverOf?: (backend: string) => Receiver | undefined;
   /** Whether a process runs (`process.kill(pid, 0)` when absent). Injectable for tests. */
@@ -1763,7 +1763,7 @@ export class SessionManager {
    * this chat (decision record 0017). `agreement` is what the person agreed to: it has to be who gets the chat at this
    * moment, and then it is written with the change. Without it the provider has to be at an address that the chat agreed to
    * before, or that had it already. Of the provider that a chat is on the settings decide where it is, as at a start, but
-   * for one case, which needs an agreement as well (comesToCompany).
+   * for one case, which needs an agreement as well (comesUnasked).
    *
    * Returns "same" when the choice is what is so already. Then nothing is written, but what waits for a choice goes on: the
    * settings can have been put right since.
@@ -1827,7 +1827,7 @@ export class SessionManager {
       throw new SessionOptionError("model", `no model is set up as ${backend}`);
     }
     const agreed = this.store.agreed(record.id);
-    const isNew = to !== undefined && (moves || agreement) ? agreed.get(to) !== receiver?.mark : this.comesToCompany(record.id, to, receiver?.mark);
+    const isNew = to !== undefined && (moves || agreement) ? agreed.get(to) !== receiver?.mark : this.comesUnasked(record.id, to, receiver?.mark);
     if (agreement === undefined ? isNew : !isDeepStrictEqual(agreement, receiver)) {
       throw new SessionWriteError("agreement_needed", `nobody agreed that session ${record.id} goes to ${backend} as it is set up now`);
     }
@@ -1839,21 +1839,23 @@ export class SessionManager {
   }
 
   /**
-   * Whether a chat that stays on its provider would come to the company itself now (`mark`), though the last one that it had
-   * there was a server of the settings. Such an address is gone by a file that is lost as well, so this is nobody's word on
-   * who gets the chat, as another address in the settings is. Nothing is known of a chat from before there was such a list.
+   * Whether a chat that stays on its provider would come to the address now that the name has by itself (`mark`: the company,
+   * or Ollama on this computer), though the last one that it had there was a server of the settings. Such an address is gone
+   * by a file that is lost as well, so this is nobody's word on who gets the chat, as another address in the settings is.
+   * Nothing is known of a chat from before there was such a list.
    */
-  private comesToCompany(id: SessionId, provider: string | undefined, mark: string | undefined): boolean {
+  private comesUnasked(id: SessionId, provider: string | undefined, mark: string | undefined): boolean {
     const last = provider === undefined ? undefined : this.store.agreed(id).get(provider);
-    return mark === COMPANY_MARK && last !== undefined && last !== COMPANY_MARK;
+    return (mark === COMPANY_MARK || mark === OLLAMA_MARK) && last !== undefined && last !== mark;
   }
 
-  /** Throws where a message would take the chat to a company that nobody agreed to (comesToCompany): it waits for that. */
+  /** Throws where a message would take the chat to one that nobody agreed to (comesUnasked): it waits for that. */
   private mustBeAgreed(id: SessionId, backend: string, mark: string | undefined): void {
     const provider = providerName(backend);
-    if (this.comesToCompany(id, provider, mark)) {
+    if (this.comesUnasked(id, provider, mark)) {
+      const whom = mark === OLLAMA_MARK ? "Ollama on this computer" : `${provider} itself`;
       throw new BackendSetupError(
-        `nobody agreed that this chat goes to ${provider} itself, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session`,
+        `nobody agreed that this chat goes to ${whom}, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session`,
         `Nobody has agreed yet that ${provider} gets this chat as it is set up now. To agree, choose its model again`,
         "model",
       );
