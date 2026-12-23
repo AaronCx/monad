@@ -18,8 +18,8 @@ public final class NewSessionModel {
             (place, doubt, known, held, order, isSilent, trail) = (nil, nil, nil, nil, [], false, [])
             (star, keptStar, knowsStar, pickerLists) = (nil, nil, false, nil)
             model = nil
-            quiet?.cancel()
-            (quiet, frozen, tapped, isSeen) = (nil, nil, nil, false)
+            choosing.end()
+            (tapped, isSeen) = (nil, false)
             lookAgain()
             isFix = false
             inItsOwnCopy = true
@@ -96,10 +96,9 @@ public final class NewSessionModel {
     @ObservationIgnored private var isOfPlace = false
     public private(set) var isBusy = false
 
-    /// What stood there when the person began to choose. It stands there until that is over, so that no row moves away from under a finger.
-    private(set) var frozen: ModelOffer?
-    /// Ends the choosing.
-    @ObservationIgnored private var quiet: Task<Void, Never>?
+    @ObservationIgnored private let choosing: Shown<ModelOffer>
+    /// What stood there when the person began to choose.
+    var frozen: ModelOffer? { choosing.frozen }
     /// The harness that was tapped although it cannot be chosen.
     private var tapped: String?
     /// The reads, for as long as `watch` runs. The next round of them begins when this one is cancelled.
@@ -118,6 +117,7 @@ public final class NewSessionModel {
 
     public init(_ app: AppModel, machine: MachineModel? = nil) {
         self.app = app
+        choosing = Shown(pause: app.environment.pause)
         // The sheet awaits the initial load. Only a subsequent computer selection schedules another one.
         selectedMachine = machine ?? app.machines.first { $0.id == app.filter } ?? app.machines.first { $0.reach.isOnline } ?? app.machines.first
     }
@@ -211,19 +211,13 @@ public final class NewSessionModel {
     /// The person is choosing: a touch, a scroll, or VoiceOver on something that can be chosen. It is over 5 s after the last of these.
     /// `stays`: it goes on until the next call, as while VoiceOver is there.
     public func touched(stays: Bool = false) {
-        // A scroll says it again and again, and nothing is drawn anew for that.
-        if frozen == nil { (frozen, isOpen) = (offer, false) }
-        quiet?.cancel()
-        quiet = stays ? nil : Task { [weak self, pause = app.environment.pause] in
-            await pause(.seconds(5))
-            if !Task.isCancelled { self?.choosingEnded() }
-        }
+        if frozen == nil { isOpen = false }
+        choosing.touched(offer, stays: stays) { [weak self] in self?.choosingEnded() }
     }
 
     /// At once, as when the person goes on to write.
     public func choosingEnded() {
-        quiet?.cancel()
-        (quiet, frozen) = (nil, nil)
+        choosing.end()
         takeHeld()
         chooseFirst()
         lookIfDue()
