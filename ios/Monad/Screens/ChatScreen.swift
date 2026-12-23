@@ -29,7 +29,7 @@ struct ChatScreen: View {
     @Environment(\.verticalSizeClass) private var height
 
     enum Sheet: String, Identifiable {
-        case changes, session, commands, questions, waiting
+        case changes, session, commands, questions, waiting, model
         var id: String { rawValue }
     }
 
@@ -131,6 +131,7 @@ struct ChatScreen: View {
                     }
                     .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
                 case .waiting: WaitingMessagesScreen(talk: talk).id(ObjectIdentifier(talk)).closeButton()
+                case .model: ModelScreen(talk: talk)
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
@@ -138,8 +139,6 @@ struct ChatScreen: View {
         }
         .environment(\.deviceId, talk.deviceId).environment(\.machineInfo, talk.machine.info)
         .task { await talk.open() }
-        // Somebody can choose another model elsewhere.
-        .task(id: [talk.summary?.model, talk.summary?.effort]) { await talk.loadOptions() }
         .onDisappear {
             talk.machine.forgetNotice()
             Task { await talk.close() }
@@ -335,22 +334,20 @@ struct ChatScreen: View {
         .accessibilityLabel(label)
     }
 
-    private var model: some View {
-        Menu {
-            if let options = talk.options {
-                Picker("Model", selection: Binding(get: { options.model ?? "" }, set: { choice in Task { await talk.choose(model: choice) } })) {
-                    ForEach(options.models) { Text($0.name).tag($0.id) }
-                }
-                if let efforts = options.models.first(where: { $0.id == options.model })?.efforts, !efforts.isEmpty {
-                    Picker("Effort", selection: Binding(get: { options.effort ?? "" }, set: { choice in Task { await talk.choose(effort: choice) } })) {
-                        ForEach(efforts, id: \.self) { Text($0.capitalized).tag($0) }
-                    }
+    /// What the next message runs on. A tap opens where another one is chosen, and where none can be it is only text.
+    @ViewBuilder private var model: some View {
+        if let model = talk.model {
+            let words = [Exact.shown(model), talk.effort].compactMap(\.self).joined(separator: ", ")
+            Group {
+                if talk.canChoose {
+                    Button { sheet = .model } label: { Chip(text: words).frame(minHeight: 44).contentShape(.rect) }
+                        .accessibilityHint("Shows the models and efforts")
+                } else {
+                    Text(verbatim: words).font(.footnote.weight(.medium)).foregroundStyle(Look.quiet).frame(minHeight: 44)
                 }
             }
-        } label: {
-            Chip(text: [talk.model, talk.options?.effort ?? talk.summary?.effort].compactMap(\.self).joined(separator: ", "))
+            .accessibilityLabel("Model: \(words)").accessibilityIdentifier("chat.model")
         }
-        .disabled(talk.options == nil).accessibilityHint("Chooses another model")
     }
 
     /// A message that is not in the conversation yet.

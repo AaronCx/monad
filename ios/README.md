@@ -98,6 +98,10 @@ another one before you can start. The phone looks again when you tap a grey harn
 come back to the app, so what you put right at the computer shows here. An older `monadd` names
 no harness, and all of its models are in one list.
 
+Below the message field stands what the next message runs on. Tap it to choose another model or effort. It
+is only text on an older computer and while the computer is away. Each change is a row in the conversation
+with who made it, also when that was on another device.
+
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.
 If a computer removes the phone, its search results disappear. You can still read the ordinary
