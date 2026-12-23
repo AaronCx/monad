@@ -122,8 +122,6 @@ export interface Setup {
   config?: unknown;
   env?: Record<string, string>;
   options?: Partial<NativeBackendOptions>;
-  /** As `monad exec` has it: a manager that nobody tells who gets a chat. */
-  alone?: boolean;
   /** Reused to start a second daemon on the same log and directories. */
   store?: SessionStore;
   root?: string;
@@ -169,13 +167,13 @@ export function daemon(scripts: Script[], setup: Setup = {}) {
   });
   const receiverOf = (backend: string): Receiver | undefined => {
     const spec = parseBackendId(backend);
-    const place = spec?.kind === "native" ? providerPlace(spec.provider, env) : undefined;
+    const place = spec?.kind === "native" && spec.baseURL === undefined ? providerPlace(spec.provider, env) : undefined;
     return place && { mark: addressMark(place, "a secret"), ask: `${place.id} gets it` }; // monadd has whole sentences.
   };
   const manager = new SessionManager({
     store,
     env,
-    receiverOf: setup.alone ? undefined : receiverOf,
+    receiverOf,
     createBackend: async (record, hooks) => {
       const backend = await factory(record, hooks);
       backends.push(backend);

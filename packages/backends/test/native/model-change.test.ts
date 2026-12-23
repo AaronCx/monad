@@ -218,9 +218,9 @@ describe("while its message is on the way", () => {
   /**
    * "busy" answers as `answers` says, one request after the other, and "pc" is the fake server. `change` writes another
    * entry for "busy", or none. With `company` it stands under the name of OpenRouter: at the company's own address, or as a
-   * gateway at one of the owner's.
+   * gateway at one of the owner's. With `inId` the session's id has the address.
    */
-  async function between(answers: Array<() => Promise<Response>>, company?: { gateway: boolean; env: Record<string, string> }, alone = false) {
+  async function between(answers: Array<() => Promise<Response>>, company?: { gateway: boolean; env: Record<string, string> }, inId = false) {
     const asked: string[] = [];
     const keys: Array<string | null> = [];
     const server = Bun.serve({
@@ -237,7 +237,8 @@ describe("while its message is on the way", () => {
     const name = company ? "openrouter" : "busy";
     const config = (busy?: object) => ({ providers: { ...(busy && { [name]: busy }), pc: { baseURL: fake.url } } });
     const entry = { apiKey: OLD_KEY, ...(company?.gateway !== false && { baseURL }) };
-    const run = await session([], real({ backend: `native:${name}/big`, config: config(entry), env: company?.env, alone }));
+    const backend = inId ? `native:openai-compatible/big@${baseURL}` : `native:${name}/big`;
+    const run = await session([], real({ backend, config: config(entry), env: company?.env }));
     const change = (busy?: object) => writeFileSync(join(run.home, "providers.json"), JSON.stringify(config(busy)), { mode: 0o600 });
     return { ...run, asked, keys, baseURL, change, stop: () => server.stop(true) };
   }
@@ -294,17 +295,13 @@ describe("while its message is on the way", () => {
     }
   });
 
-  // As `monad exec` runs it. No mark is compared there, so the loop alone sees that the file is another one.
-  test.each([
-    ["its entry is taken out", '{"providers":{}}', 'native:busy needs a base URL: set providers["busy"].baseURL in '],
-    ["the file is broken", "{", "providers.json is not valid JSON"],
-  ])("%s in that wait, in a monad without a phone: no request follows, and whoever asked gets the reason", async (_what, file, said) => {
+  test("the file is broken in that wait, and the session's id has the address: no request follows there either", async () => {
     const run = await between([async () => overloaded(300), done], undefined, true);
     try {
       const failed = run.prompt("hello").catch((error: Error) => error.message);
       await until(() => run.asked.length === 1);
-      writeFileSync(join(run.home, "providers.json"), file);
-      expect(await failed).toContain(said);
+      writeFileSync(join(run.home, "providers.json"), "{");
+      expect(await failed).toContain("providers.json is not valid JSON");
       expect(run.asked).toHaveLength(1);
     } finally {
       run.stop();
