@@ -341,7 +341,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -390,7 +390,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -469,7 +469,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -550,7 +550,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",
@@ -584,7 +584,7 @@
         "name": "Build box",
         "platform": "darwin",
         "version": "0.1.0",
-        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "capabilities": ["machine-v1", "start-v1", "harness-v1", "options-v1", "providers-v1", "details-v1"],
         "backends": [
           {
             "id": "claude-acp",

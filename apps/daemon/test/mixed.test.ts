@@ -1291,7 +1291,8 @@ test("a mixed turn on an Ollama that is silent, or that answers with something e
     };
     on(server.port);
     const id = await start();
-    expect((await turn(id, draft)).body.error).toBe("mixed destination failed: the endpoint could not be reached");
+    const busy = "the endpoint takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.";
+    expect((await turn(id, draft)).body.error).toBe(`mixed destination failed: ${busy}`);
     expect(server.paths()).toEqual(["GET /api/version"]);
     on(strange.port);
     expect((await turn(id, draft)).body.error).toBe("mixed destination failed: the endpoint's answer could not be read");

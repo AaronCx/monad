@@ -333,7 +333,8 @@ connection, which Bun would keep and go on reading. A connection that breaks in 
 middle of its answer. Try again later or choose another model.`, which is the sentence for every other server too.
 
 **A mixed turn** (record 0015) on an `ollama/...` model is asked the same way, with the look first. Its failures read like those
-of any endpoint: `the endpoint could not be reached`, `the endpoint is too old for monad: ...`.
+of any endpoint: `the endpoint could not be reached`, `the endpoint takes the connection but does not answer. ...`, `the endpoint is too old
+for monad: ...`.
 
 **No turn is refused only because the model is small.** The loop's own check ends one that does not fit. A model whose
 `contextWindow` is under 16,384 tokens has `Holds little text. Good for short tasks.` in the list (record 0016).
