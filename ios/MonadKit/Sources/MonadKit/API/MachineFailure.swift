@@ -62,8 +62,8 @@ public enum MachineFailure: Error, Hashable, Sendable {
 
     /// Refusals that are about one request or one moment: another try gets another number, or comes when it is over.
     private static let passing: Set<String> = [
-        "door_changed", "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "request_timeout",
-        "too_many_requests", "too_many_streams", "too_many_cancels", "too_many_failures", "mixed_preview_limit",
+        "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "too_many_requests", "too_many_streams",
+        "too_many_cancels", "mixed_preview_limit",
     ]
 
     /// Trying again gives the same answer. The code says so and not the status, which several codes share. From 500 on it is a
@@ -71,7 +71,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
     public var isFinal: Bool {
         switch self {
         case .unpaired, .removed, .keyGone: true
-        case .refused(let status, let code, _): status < 500 && !Self.passing.contains(code) && !Self.hasNoCode(code)
+        case .refused(let status, let code, _): status < 500 && !Self.passing.contains(code)
         case .unreachable, .notThrough, .stranger, .unreadable, .locked, .notConfirmed: false
         }
     }
@@ -84,7 +84,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
         // It can have been removed while the request was under way, and what it asked for was done by then.
         case .removed: true
         // Repeated: one with the same bytes came before. And from 500 on something broke there, nobody knows how late.
-        case .refused(let status, let code, _): status >= 500 || code == "request_repeated" || Self.hasNoCode(code)
+        case .refused(let status, let code, _): status >= 500 || code == "request_repeated"
         case .unpaired, .locked, .keyGone, .notConfirmed: false
         }
     }
@@ -95,13 +95,8 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// The computer itself ended this pairing, so what belongs to it here ends too.
     public var isRemoval: Bool { self == .removed }
 
-    /// Not one of monadd's codes. It gives one with every refusal, so an answer without one is of somebody else at its address,
-    /// who cannot know what the computer did or will say.
-    private static func hasNoCode(_ code: String) -> Bool { code.hasPrefix(noCode) }
-    private static let noCode = "http_"
-
     /// A refusal without the words that came with it.
-    static func wordless(_ status: Int, code: String? = nil) -> MachineFailure {
-        .refused(status: status, code: code ?? "\(noCode)\(status)", message: HTTPURLResponse.localizedString(forStatusCode: status))
+    static func wordless(_ status: Int, code: String) -> MachineFailure {
+        .refused(status: status, code: code, message: HTTPURLResponse.localizedString(forStatusCode: status))
     }
 }

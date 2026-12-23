@@ -252,7 +252,8 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         } catch .refused(let status, let code, _) {
             // The code says who answered and why. The words can have a message in them, and so can what has not the form of a code.
             let isCode = !code.isEmpty && code.utf8.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) || $0 == UInt8(ascii: "_") }
-            throw .wordless(status, code: isCode ? code : nil)
+            guard isCode else { throw .unreadable("Invalid waiting queue response.") }
+            throw .wordless(status, code: code)
         } catch .unreachable {
             throw .unreachable("Could not load the waiting queue.")
         } catch .unreadable {

@@ -175,7 +175,7 @@ final class Counter: Transport, @unchecked Sendable {
             (401, #"{"error":{"code":"device_revoked","message":"private queue text"}}"#)
         )
         let client = try client(counter)
-        await #expect(throws: MachineFailure.refused(status: 403, code: "http_403", message: HTTPURLResponse.localizedString(forStatusCode: 403))) {
+        await #expect(throws: MachineFailure.unreadable("Invalid waiting queue response.")) {
             try await client.queue(in: Self.queueSession, signatures: true)
         }
         #expect(counter.requests.count == 1)

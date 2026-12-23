@@ -58,10 +58,10 @@ import Testing
         "prompt_id_reused", "not_queued", "project_unavailable", "backend_unavailable", "model_unavailable", "effort_unavailable", "mode_refused",
         "question_gone", "card_changed", "choice_unknown", "always_refused", "needs_computer", "mixed_busy", "a_new_one",
     ]
-    /// And what is over after a while, or with another number, door or login.
+    /// And what is over after a while, or with another number or login.
     private static let forNow = [
-        "door_changed", "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "request_timeout",
-        "too_many_requests", "too_many_streams", "too_many_cancels", "too_many_failures", "mixed_preview_limit",
+        "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "too_many_requests", "too_many_streams",
+        "too_many_cancels", "mixed_preview_limit",
     ]
 
     /// Several codes share a status, and some of them are final and some are not. From 500 on it is a fault, whatever its code.

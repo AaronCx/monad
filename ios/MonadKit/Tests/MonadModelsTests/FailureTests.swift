@@ -25,7 +25,7 @@ import Testing
     /// the line is bad.
     @Test(arguments: [
         (MachineFailure.unreachable("x"), "Connection lost. Reconnecting\u{2026}"), (.noMonadd, "Connection lost. Reconnecting\u{2026}"),
-        (.refused(status: 404, code: "http_404", message: "x"), "Connection lost. Reconnecting\u{2026}"),
+        (.refused(status: 401, code: "nonce_refused", message: "x"), "Connection lost. Reconnecting\u{2026}"),
         (.refused(status: 404, code: "not_found", message: "x"), "Session unavailable."),
         (.unreadable("x"), "Could not read this transcript. Refresh to try again."),
         (.locked, "This phone is locked. The transcript goes on when it is unlocked."),
