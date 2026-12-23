@@ -255,7 +255,12 @@ a variable of Ollama's first.
 turn: it is an Ollama when it names a version and can show the model, or when its first page says `Ollama is running`. Others have
 some of Ollama's pages for programs that know nothing else. KoboldCpp always names version 0.7.0, which is not its own, and calls
 itself something else on its first page (read in its source, 2026-12-23), so it is no old Ollama. Any other server gets the
-OpenAI-compatible form as before, after these questions. Its trouble is still for the request to say, but for silence (the table below).
+OpenAI-compatible form as before, after these questions. Its trouble is still for the request to say, but for silence (the table below)
+and for a gateway that cannot reach it. Where the first page gets 502 or above, nobody has said what the server is, and the turn ends at once with
+the gateway's words. At first the chat went on in the other form there. An Ollama that is started again behind `tailscale serve` or another proxy gives
+502 for some seconds, and the second try of the chat then came to it in that form, in which it can be cut or passed on to another company.
+500 and 501 count as an answer: simple servers say them of a page that they do not have. A `llama-server` of today that loads its model says
+503 too, but not of its first page (read in its source, 2026-12-23), so it is asked as before.
 At an Ollama the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
 `reasoning_effort`, does nothing there; `think` says it. `openai-compatible` is never asked: it keeps to the form that it is
 called after, and an Ollama behind it has the size that it was started with.

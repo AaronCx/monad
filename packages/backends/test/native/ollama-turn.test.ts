@@ -376,6 +376,11 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
       [version("1.0.0"), ["/api/show", "/"]],
       [KOBOLD, ["/"]],
       [{ "/api/version": () => new Response("no", { status: 503 }) }, ["/"]],
+      // What simple servers say of a page that they do not have, and a gateway that lets the chat alone through.
+      ...[500, 501, 403].map((status): (typeof cases)[number] => {
+        const no = () => new Response("no", { status });
+        return [{ "/api/version": no, "/": no }, ["/"]];
+      }),
     ];
     for (const [pages, asked] of cases) {
       const server = plain(pages);
@@ -393,6 +398,46 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     const server = plain({ "/api/version": () => new Response("no", { status: 503 }), "/": () => new Response("Ollama is running") });
     expect(await failed((await pc(server.url)).prompt("hi"))).toBe("Service Unavailable");
     expect(server.paths).toEqual(["/api/version", "/"]);
+  });
+
+  test("whoever stands before a server and cannot reach it says nothing of it: an Ollama gets no chat in the other way a moment later", async () => {
+    const remote = { "qwen3:8b": { context: 40_960, remote: "https://ollama.com:443" } };
+    await Promise.all(
+      [502, 503, 504].map(async (status) => {
+        const server = ollama({ models: status === 504 ? remote : undefined });
+        let away = 2;
+        const gateway = other(async (path) => {
+          away -= 1;
+          // The questions come while it starts, and the chat, or its second try, when it is there.
+          return away >= 0 ? Response.json({ error: "no upstream" }, { status }) : await fetch(new URL(path, server.url));
+        });
+        const run = await pc(`${gateway.url}v1`);
+        expect(await failed(run.prompt("one"))).toBe("no upstream");
+        // It is not known as another program after that either, which would get a chat without a word before it.
+        server.state.silent = ["/api/version"];
+        expect(await failed(run.prompt("two"))).toBe(`pc ${BUSY}`);
+        expect(gateway.paths).toEqual(["/api/version", "/", "/api/version"]);
+      }),
+    );
+  });
+
+  test("nor is one another program that names an old version, and whose first page nobody can have just now", async () => {
+    let first = () => new Response(null, { status: 502 });
+    let version = (): Response | Promise<Response> => Response.json({ version: "0.11.4" });
+    const server = plain({ "/api/version": () => version(), "/": () => first() });
+    const run = await pc(`${server.url}v1`);
+    expect(await failed(run.prompt("one"))).toBe("Bad Gateway");
+    version = () => new Promise(() => {});
+    expect(await failed(run.prompt("two"))).toBe(`pc ${BUSY}`);
+    // Its own word makes it one, and then a gateway's trouble does not change what it was.
+    first = () => new Response("no", { status: 404 });
+    version = () => new Response(null, { status: 502 });
+    await run.prompt("three");
+    first = () => new Response(null, { status: 502 });
+    expect(await failed(run.prompt("four"))).toBe("Bad Gateway");
+    version = () => new Promise(() => {});
+    await run.prompt("five");
+    expect(server.paths.filter((path) => path.startsWith("/v1"))).toHaveLength(2);
   });
 
   test("one that is silent to any of the questions gets no chat and no further question", async () => {

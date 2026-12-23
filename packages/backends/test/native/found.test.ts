@@ -226,10 +226,13 @@ describe("nobody is waited for", () => {
     answer = silent;
     expect(await quick(server.url)).toEqual({ is: "silent" });
     // A failure of a moment says nothing of what is there.
-    answer = () => new Response("no", { status: 503 });
-    expect(await quick(server.url)).toEqual({ is: "other" });
-    answer = silent;
-    expect(await quick(server.url)).toEqual({ is: "silent" });
+    const no = () => new Response("no", { status: 503 });
+    for (const trouble of [no, (path: string) => (path === "/api/version" ? Response.json({ version: "0.11.4" }) : no())]) {
+      answer = trouble;
+      expect(await quick(server.url)).toEqual({ is: "other" });
+      answer = silent;
+      expect(await quick(server.url)).toEqual({ is: "silent" });
+    }
   });
 
   test("one that was seen and is slow keeps what it had, and a new model that it does not show in time comes later", async () => {

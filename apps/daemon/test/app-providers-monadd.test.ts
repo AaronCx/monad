@@ -419,7 +419,10 @@ test("a message that a busy server did not take goes to the provider that a pers
     hostname: "127.0.0.1",
     port: 0,
     fetch: ({ method }) => {
-      refused += method === "POST" ? 1 : 0; // The look before a turn asks for a page.
+      if (method === "GET") {
+        return new Response("no such page", { status: 404 }); // The look before a turn: it is no Ollama.
+      }
+      refused += 1;
       return new Response("overloaded", { status: 503, headers: { "retry-after": "2" } });
     },
   });

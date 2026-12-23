@@ -209,13 +209,14 @@ export async function versionOf(server: OllamaServer, signal: AbortSignal): Prom
 
 /**
  * Whether it says of itself that it is an Ollama, on the first page of each. Other programs have some of Ollama's other pages, a few
- * of them with the version of an old one (KoboldCpp). Throws where nobody answers.
+ * of them with the version of an old one (KoboldCpp). Throws where nobody says it: nobody answers, or one who stands before the
+ * server and cannot reach it (502 and above). 500 and 501 are what simple servers say of a page that they do not have.
  */
 export async function saysItIsOllama(server: OllamaServer, signal: AbortSignal): Promise<boolean> {
   try {
     return (await question(server, "/", undefined, signal))?.trim() === "Ollama is running";
   } catch (error) {
-    if (signal.aborted || isSilence(error)) {
+    if (signal.aborted || isSilence(error) || Number((error as Partial<APICallError>).statusCode) > 501) {
       throw error;
     }
     return false;
@@ -264,6 +265,7 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
     if (error instanceof BusyServerError && wasOther(server)) {
       return undefined;
     }
+    // Only its own first page makes it another program. In the other way the chat of an Ollama could be cut or passed on.
     if (signal.aborted || isNamedSo || isSilence(error) || (await saysItIsOllama(server, signal))) {
       throw error;
     }
