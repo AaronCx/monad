@@ -242,12 +242,12 @@ extension MachineStore {
         await screen.host.refuse("POST /sessions/*/prompt", 409, "queue_full")
         screen.talk.draft = "run it"
         await screen.talk.send()
-        let refused = ConversationModel.Outgoing.State.failed("The computer says queue_full.")
-        #expect(screen.states == [refused])
+        #expect(screen.states == [.failed("The computer says queue_full.")])
         let store = screen.app.machines[0].store
         try await eventually("it is kept") { try await store.kept(for: screen.session).outbox.contains("queue_full") }
         let next = try await endAndStart(screen)
-        #expect(next.states == [refused])
+        // Why it was not taken can be over by now.
+        #expect(next.states == [.failed(Self.notThere)])
         // Sent again it is in doubt from the moment in which it goes out.
         await next.line.hang()
         let sending = Task { await next.talk.sendAgain(next.talk.outbox[0].id) }
@@ -257,6 +257,24 @@ extension MachineStore {
         await last.line.letGo()
         await sending.value
         await last.end()
+    }
+
+    /// The computer slept, or another account was signed in to Tailscale on the phone. That was true then, and would be false beside a
+    /// conversation that is live.
+    @Test(arguments: [true, false]) func whyAMessageDidNotGoOutIsOverAfterANewStart(isAway: Bool) async throws {
+        // There a message needs a number first, so it is still here for sure when the computer cannot be reached.
+        let screen = try await open(mode: .fix)
+        if isAway { await screen.host.set(isReachable: false) } else { await screen.host.set(login: "somebody@example.com") }
+        screen.talk.draft = "run it"
+        await screen.talk.send()
+        let why = isAway ? "Studio cannot be reached." : "Tailscale on this phone has another account"
+        guard case .failed(let words) = screen.states.first, words.hasPrefix(why) else { Issue.record("\(screen.states)"); return }
+        let store = screen.app.machines[0].store
+        try await eventually("it is kept") { try await store.kept(for: screen.session).outbox.contains(why) }
+        if isAway { await screen.host.set(isReachable: true) } else { await screen.host.set(login: FakeMachine.login) }
+        let next = try await endAndStart(screen)
+        #expect(next.states == [.failed(Self.notThere)])
+        await next.end()
     }
 
     /// Those versions said so also where nobody knew: the first one of whatever it was not sure of, and later ones of a page of somebody else.

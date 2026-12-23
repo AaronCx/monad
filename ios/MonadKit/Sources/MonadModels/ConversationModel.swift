@@ -221,9 +221,8 @@ public final class ConversationModel: Identifiable {
                 outbox = (sent?.outbox ?? []).map { message in
                     let state: Outgoing.State = switch message.state {
                     case .sent, .queued, .withdrawn: message.state
-                    // It is not there. That the computer removed this phone was the reason, and is over once it is paired again.
-                    case .failed(Words.of(.removed, machine.name)) where sent?.isExact == true: .failed(notThere)
-                    case .failed where sent?.isExact == true: message.state
+                    // It is not there, and no more is said. The reason was true at its moment, and "Again" gives the one of now.
+                    case .failed where sent?.isExact == true: .failed(notThere)
                     // It can be old by now, so it goes out only when the person says so. The app ended, or the computer was paired anew.
                     case .waiting(isUnsure: false): .failed(notSent)
                     case .waiting, .sending, .failed, .unsure: .unsure(Self.unsure)
