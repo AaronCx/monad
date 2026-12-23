@@ -559,7 +559,7 @@ interface LiveSession {
   /**
    * What lets the held queue go on besides a person's message: another choice, after the vendor refused the session's model
    * or effort, the end of a switch to fix mode that fails, or that a person is asked again, where nothing asks and the
-   * first message was not signed for that. There it also goes on once that message is taken back.
+   * first message was not signed for that.
    */
   heldFor?: "option" | "switch" | "asking";
   /** The message of which the log said last that it waits until the session asks again. */
@@ -1566,10 +1566,6 @@ export class SessionManager {
     }
     this.unholdEmpty(id);
     this.changed({ sessionId: id, kind: "queue" });
-    if (session?.heldFor === "asking") {
-      this.goOn(session); // Without a signature too: it held the others up, and each of those is judged by its own.
-      return;
-    }
     if (decides && !session?.promptLock.held && this.store.writing.queueLength(id) > 0 && record.status !== "closed") {
       // After a restart the session is not live yet: the rest goes on all the same.
       this.startNext(id, session ?? this.ensureLive(id));
@@ -1578,18 +1574,13 @@ export class SessionManager {
 
   /**
    * Takes back every waiting message of a device, at once (decision record 0014): its device was revoked, so none
-   * of them runs. A hold stays as it was, but for one that waited for such a message alone (heldFor "asking"). Returns how
-   * many sessions' queues changed.
+   * of them runs. A hold stays as it was. Returns how many sessions' queues changed.
    */
   withdrawDevice(deviceId: string): number {
     const sessions = this.store.writing.withdrawDevice(deviceId);
     for (const id of sessions) {
       this.unholdEmpty(id);
       this.changed({ sessionId: id, kind: "queue" });
-      const session = this.live.get(id);
-      if (session?.heldFor === "asking") {
-        this.goOn(session);
-      }
     }
     return sessions.length;
   }

@@ -683,7 +683,7 @@ describe("a message in a session in which nothing asks", () => {
   const WAITS =
     "A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once this session asks again. Or take it back and send it again. What was sent after it waits behind it.";
 
-  test("one that waits in front of a signed one says so once, and taking it back lets the signed one go", async () => {
+  test("one that waits in front of a signed one says so once, and taking it back, which nobody signs, starts nothing", async () => {
     const s = await setup();
     const running = await s.turn();
     s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true, permissions: undefined }));
@@ -696,17 +696,23 @@ describe("a message in a session in which nothing asks", () => {
     }
     expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "note" }, { promptId: "signed" }, { promptId: "signed too" }] });
     expect(s.errors(s.id)).toEqual([WAITS]);
-    // Nobody signs that a message is taken back, and what goes then was signed for this.
+    // Whoever holds a phone that is not locked can take a message back. That is no word on those behind it.
     s.manager.withdraw(s.id, "note");
-    await until(() => s.backend.turns.length === 2, "the signed one");
-    expect(s.backend.turns[1]?.text).toBe("say 3");
-    expect(await s.backend.ask("touch x")).toEqual(YES as never);
-    s.backend.turns[1]?.end();
-    await until(() => s.backend.turns.length === 3, "the one behind it");
-    s.backend.turns[2]?.end();
+    await Bun.sleep(20);
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "signed" }, { promptId: "signed too" }] });
+    expect(s.backend.turns).toHaveLength(1);
+    // A message that may go there is one, and all go in their order.
+    s.manager.submit(s.id, s.message({ promptId: "go on" }));
+    for (const [at, text] of ["say 3", "say 4", "say 5"].entries()) {
+      await until(() => s.backend.turns.length === at + 2, text);
+      expect(s.backend.turns[at + 1]?.text).toBe(text);
+      expect(await s.backend.ask("touch x")).toEqual(YES as never);
+      s.backend.turns[at + 1]?.end();
+    }
+    expect(s.errors(s.id)).toEqual([WAITS]);
   });
 
-  test("so does its phone's revocation", async () => {
+  test("nor does its phone's revocation; asking again sends the rest, and there a person is asked", async () => {
     const s = await setup();
     const other = s.pair("Other");
     s.manager.submit(s.id, s.message({ promptId: "note", withDenial: true, deviceId: other.id }));
@@ -714,8 +720,12 @@ describe("a message in a session in which nothing asks", () => {
     expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "note" }, { promptId: "signed" }] });
     s.devices.revoke(other.id, "computer");
     expect(s.manager.withdrawDevice(other.id)).toBe(1);
+    await Bun.sleep(20);
+    expect(s.manager.queue(s.id)).toMatchObject({ held: true, prompts: [{ promptId: "signed" }] });
+    expect(s.backend.turns).toEqual([]);
+    s.manager.askAgain(s.id);
     await until(() => s.backend.turns.length === 1, "the signed one");
-    expect(await s.backend.ask("touch x")).toEqual(YES as never);
+    expect(await soon(s.backend.ask("touch x"))).toBe(NONE);
     s.backend.turns[0]?.end();
   });
 
