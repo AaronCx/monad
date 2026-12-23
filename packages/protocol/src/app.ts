@@ -40,6 +40,8 @@ export const APP_CAPABILITIES = [
   "harness-v1",
   // The model and effort of a session that is there: what it can have, and a change of them.
   "options-v1",
+  // Any model of monad's own loop in a chat: `backend` in that change, and the signed agreement for a provider that is new to it.
+  "providers-v1",
   // Milestone 4: the open questions, a signed answer to one, and both on the machine stream.
   "questions-v1",
   // The folders of an area, and a start in one of them; `signsMessages` in a session's summary.
@@ -81,6 +83,7 @@ export const APP_ERROR_CODES = [
   "start_failed",
   "project_rules_unreadable",
   "too_many_changes",
+  "agreement_needed",
   // Milestone 4, questions.
   "question_gone",
   "nonce_refused",

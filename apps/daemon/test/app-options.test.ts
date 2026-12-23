@@ -103,7 +103,7 @@ async function setup() {
     store,
     env,
     // Models that cannot run are offered to no session, nor is the provider that stands for them.
-    harnesses: () => harnessList({ state: "ready" }, { models: native, unready: [{ provider: "openai-compatible", wrong: { hint: "", detail: "" } }] }),
+    harnesses: () => harnessList({ state: "ready" }, { models: native, unready: [{ provider: "openai-compatible", wrong: { hint: "", detail: "" } }] }, { machine: "Mac mini", secret: "" }),
     dbPath: join(home, "monad.db"),
     configPath: join(home, "app.json"),
     port: 0,

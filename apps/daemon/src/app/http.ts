@@ -48,6 +48,7 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
     message: "monad cannot read the permission rules in this project's .claude folder. Fix the file on the computer, then start again.",
   },
   too_many_changes: { status: 429, message: "This device changed the model or effort too often. Wait a minute and try again." },
+  agreement_needed: { status: 409, message: "Nobody has agreed yet that this provider gets this chat as it is set up now." },
   question_gone: { status: 410, message: "This question does not wait for an answer any more." },
   nonce_refused: { status: 401, message: "That took too long, or was sent before. Look at the question again and answer once more." },
   card_changed: { status: 409, message: "The question is not the one that was shown. Look at it again." },

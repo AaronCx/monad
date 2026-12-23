@@ -59,7 +59,9 @@ export interface AppDoorOptions {
   /** The registered folders (milestone 3b); over the same store with the real file system by default. */
   projects?: Projects;
   /** The list of harnesses as far as it is known now (Harnesses.list). Without it nothing is known and nothing asked. */
-  harnesses?: () => HarnessEntry[];
+  harnesses?: (machine: string) => HarnessEntry[];
+  /** The same for models that the list does not have (unlisted). Without it there is none. */
+  unlisted?: (ids: string[], machine: string) => HarnessEntry[];
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
   /** For tests: how long the machine stream waits between two news of one session (500 ms). */
@@ -131,7 +133,8 @@ export class AppDoor {
       projects: this.projects,
       devices: this.devices,
       sessions: this.sessions,
-      harnesses: options.harnesses ?? (() => harnessList({ state: "unknown" }, { models: [] })),
+      harnesses: () => (options.harnesses ?? ((machine) => harnessList({ state: "unknown" }, { models: [] }, { machine, secret: "" })))(this.machineName()),
+      unlisted: (ids) => options.unlisted?.(ids, this.machineName()) ?? [],
       env: options.env,
     });
     this.questions = new AppQuestions({
@@ -168,6 +171,11 @@ export class AppDoor {
   refresh(): Promise<void> {
     this.queue = this.queue.then(() => this.apply()).catch(() => {});
     return this.queue;
+  }
+
+  /** What a phone calls this computer. */
+  machineName(): string {
+    return this.config()?.name ?? hostname();
   }
 
   /** app.json as it is now; undefined, and one log line per new problem, when it is missing or unreadable. */
@@ -354,7 +362,7 @@ export class AppDoor {
     return {
       version: this.options.version,
       mixedEnabled: this.options.mixed !== undefined,
-      machineName: () => this.config()?.name ?? hostname(),
+      machineName: () => this.machineName(),
       devices: this.devices,
       pairings: this.pairings,
       nonces: this.nonces,

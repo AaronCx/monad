@@ -22,10 +22,11 @@ type Env = Record<string, string | undefined>;
  */
 type Shell = Bun.Subprocess<"ignore", number, number>;
 
-/** Where each provider's key may come from. No shell command ever gets one of these. */
+/** Where the key of a provider that monad knows by name may come from. No shell command ever gets one of these. */
 export const PROVIDER_KEY_VARIABLES: Record<NativeProvider, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
   "openai-compatible": "MONAD_OPENAI_COMPATIBLE_API_KEY",
 };
 const MINIMAL_ENV = "HOME PATH USER LOGNAME SHELL TMPDIR TZ LANG LC_ALL LC_CTYPE".split(" ");

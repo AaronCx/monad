@@ -59,11 +59,11 @@ async function boot(home: string, env: Record<string, string> = {}): Promise<Tes
   return daemon;
 }
 
-/** The shutdown of `monad daemon stop`, which works on every OS. */
-async function shutDown(daemon: TestDaemon): Promise<void> {
+/** The shutdown of `monad daemon stop`, which works on every OS. `printed` is all that monadd's own log may have. */
+async function shutDown(daemon: TestDaemon, printed = ""): Promise<void> {
   await control(daemon, "/v1/shutdown", "POST");
   await daemon.proc.exited;
-  expect([daemon.proc.exitCode, await new Response(daemon.proc.stderr).text()]).toEqual([0, ""]);
+  expect([daemon.proc.exitCode, await new Response(daemon.proc.stderr).text()]).toEqual([0, printed]);
 }
 
 /** A session's record and log, read once the daemon is gone. */
@@ -379,7 +379,7 @@ describe("a native session over the HTTP transport", () => {
       'Invalid params: _meta["monad.sh/backend"]: expected "claude-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)';
     const onlyLocal = `Invalid params: monadd sends native requests only to a loopback base URL or to providers["openai-compatible"].baseURL in ${providers}`;
 
-    expect(await refusal("native:gemini/x")).toEqual([-32602, grammar]);
+    expect(await refusal("native:Gemini/x")).toEqual([-32602, grammar]);
     expect(await refusal(`${fake.backend}?key=x`)).toEqual([-32602, grammar]);
     expect(await refusal("native:openai/x@http://127.0.0.1:9/v1")).toEqual([-32602, grammar]);
     expect(await refusal("native:openai-compatible/m@http://127.0.0.1:9")).toEqual([
@@ -412,7 +412,8 @@ describe("a native session over the HTTP transport", () => {
     const before = clientA.updates.length;
     const turn = prompt(clientA, sessionId, "stall").catch(() => undefined);
     await waitFor(() => said(clientA, before).endsWith("one moment"), "the turn to start");
-    await shutDown(daemon);
+    // The reason of the start above that failed: the session's log has a sentence without the file's path.
+    await shutDown(daemon, expect.stringMatching(/^monadd: session \S+ does not run: native:anthropic needs an API key.*\n$/));
     await turn;
     const { record, events } = stored(home, sessionId);
     expect(record?.status).toBe("idle");

@@ -6,6 +6,7 @@ import {
   AppSearchRequestSchema,
   AppUpdateSessionRequestSchema,
   CancelTurnSchema,
+  AgreeToProviderSchema,
   ChangeOptionsSchema,
   type ChallengeResponse,
   EmptyBodySchema,
@@ -513,7 +514,23 @@ export const APP_ROUTES: readonly AppRoute[] = [
     handle(ctx) {
       const body = parseBody(ctx, ChangeOptionsSchema);
       if (body) {
-        answer(ctx, ctx.services.writing.setOptions(device(ctx), param(ctx, "id"), body));
+        const { writing } = ctx.services;
+        const id = param(ctx, "id");
+        answer(ctx, "backend" in body ? writing.setBackend(device(ctx), id, body.backend) : writing.setOptions(device(ctx), id, body));
+      }
+    },
+  },
+  {
+    // Signed in every mode: it hands the whole chat to somebody new, who may be paid for each request (record 0017).
+    method: "POST",
+    path: "/app/v1/sessions/:id/provider",
+    params: { id: "session-id" },
+    auth: "device+signature",
+    handle(ctx) {
+      const body = parseBody(ctx, AgreeToProviderSchema);
+      if (body) {
+        const { backend, ...agreement } = body;
+        answer(ctx, ctx.services.writing.setBackend(device(ctx), param(ctx, "id"), backend, agreement));
       }
     },
   },

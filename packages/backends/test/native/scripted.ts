@@ -6,8 +6,8 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
-import type { EventRecord, SessionMode } from "@aaroncx/protocol";
+import { type Receiver, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { type EventRecord, parseBackendId, type SessionMode } from "@aaroncx/protocol";
 import { MockLanguageModelV4 } from "ai/test";
 import {
   createNativeBackend,
@@ -15,6 +15,7 @@ import {
   type NativeBackendOptions,
   type TurnStats,
 } from "../../src/native/index.ts";
+import { addressMark, providerPlace } from "../../src/native/provider.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
 
 type Stream = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"];
@@ -164,9 +165,15 @@ export function daemon(scripts: Script[], setup: Setup = {}) {
     model,
     ...setup.options,
   });
+  const receiverOf = (backend: string): Receiver | undefined => {
+    const spec = parseBackendId(backend);
+    const place = spec?.kind === "native" && spec.baseURL === undefined ? providerPlace(spec.provider, env) : undefined;
+    return place && { mark: addressMark(place, "a secret"), ask: `${place.id} gets it` }; // monadd has whole sentences.
+  };
   const manager = new SessionManager({
     store,
     env,
+    receiverOf,
     createBackend: async (record, hooks) => {
       const backend = await factory(record, hooks);
       backends.push(backend);
@@ -174,7 +181,7 @@ export function daemon(scripts: Script[], setup: Setup = {}) {
     },
   });
   open.push({ manager, store, root });
-  return { root, cwd, home, store, manager, model, stats, backends };
+  return { root, cwd, home, store, manager, receiverOf, model, stats, backends };
 }
 
 /** One session on such a manager, with a client attached. */

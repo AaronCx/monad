@@ -59,8 +59,8 @@ beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "monad-cli-harness-"));
   const home = join(root, "home");
   mkdirSync(home, { mode: 0o700 });
-  // A base URL is missing for the first, and the second is spelled wrong.
-  writeFileSync(join(home, "providers.json"), JSON.stringify({ models: { "openai-compatible/qwen": {}, "opanai/gpt-x": {} } }), { mode: 0o600 });
+  // A base URL is missing for the first, the second is spelled wrong, and the third has no provider.
+  writeFileSync(join(home, "providers.json"), JSON.stringify({ models: { "openai-compatible/qwen": {}, "opanai/gpt-x": {}, "gpt-y": {} } }), { mode: 0o600 });
   daemon = await bootDaemon(home, { MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT} --auth-status=authenticated` });
 });
 afterAll(async () => {
@@ -89,10 +89,12 @@ test("the command itself", async () => {
       "HARNESS      BACKEND                   STATE          VERSION",
       "Claude Code  claude-acp                ready",
       "monad        native:openai-compatible  not installed",
+      "monad        native:opanai             not installed",
       "monad        native                    not installed",
       "",
       `monad: openai-compatible/qwen cannot run: native:openai-compatible needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file}`,
-      `monad: 1 of the names under "models" in ${file} cannot be used. A name is "<provider>/<model>", without an address, and the providers are openai-compatible, anthropic, openai`,
+      `monad: opanai/gpt-x cannot run: native:opanai needs a base URL: set providers["opanai"].baseURL in ${file}. Only anthropic, openai and openrouter have one of their own`,
+      `monad: 1 of the names under "models" in ${file} cannot be used. A name is "<provider>/<model>", without an address. The provider is anthropic, openai or openrouter, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -`,
       "",
     ].join("\n"),
     stderr: "",

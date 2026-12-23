@@ -1,9 +1,12 @@
 import { z } from "zod";
 
-/** The model providers monad's own loop can talk to. */
-export const NATIVE_PROVIDERS = ["openai-compatible", "anthropic", "openai"] as const;
-export const NativeProviderSchema = z.enum(NATIVE_PROVIDERS);
-export type NativeProvider = z.infer<typeof NativeProviderSchema>;
+/**
+ * The providers of monad's own loop that monad knows by name. Any other short name is one that the owner gave a server
+ * in providers.json (decision record 0017).
+ */
+export const NATIVE_PROVIDERS = ["openai-compatible", "anthropic", "openai", "openrouter"] as const;
+export type NativeProvider = (typeof NATIVE_PROVIDERS)[number];
+export const NativeProviderSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
 
 /** A parsed id: `claude-acp`, or `native:<provider>/<model>[@<base url>]`. The string is what is stored. */
 export const BackendSpecSchema = z.discriminatedUnion("kind", [
@@ -41,6 +44,15 @@ export function safeBaseUrl(raw: string): string | undefined {
 export function isLoopbackUrl(url: string): boolean {
   const host = safeBaseUrl(url) === undefined ? "" : new URL(url).hostname;
   return host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
+/**
+ * Whether a base URL leads to this computer: to a loopback address, or to one that stands for all of its own, which a
+ * request takes for loopback. What monad says of a server and whether a proxy may get its requests both go by this. An
+ * address that the computer has in a network does not count, because another computer can have it tomorrow.
+ */
+export function isHereUrl(url: string): boolean {
+  return isLoopbackUrl(url) || (safeBaseUrl(url) !== undefined && ["0.0.0.0", "[::]"].includes(new URL(url).hostname));
 }
 
 /** The base URL part of an id starts at the first "@" followed by a scheme, in any case. */

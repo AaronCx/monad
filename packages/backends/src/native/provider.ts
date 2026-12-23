@@ -1,14 +1,17 @@
+import { createHmac } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
+import { checkOwnFile, COMPANY_MARK, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
   type BackendSpec,
+  isHereUrl,
   isLoopbackUrl,
   NATIVE_PROVIDERS,
+  type NativeProvider,
   NativeProviderSchema,
   parseBackendId,
   safeBaseUrl,
@@ -21,12 +24,23 @@ import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
 type Env = Record<string, string | undefined>;
 export type NativeSpec = Extract<BackendSpec, { kind: "native" }>;
 
-const DEFAULT_BASE_URL = { anthropic: "https://api.anthropic.com/v1", openai: "https://api.openai.com/v1" };
-const DEFAULT_CONTEXT_WINDOW = { "openai-compatible": 32_768, anthropic: 200_000, openai: 128_000 };
+/** The companies that monad knows by name, each with its own address. Any other provider needs one in providers.json. */
+const COMPANIES = {
+  anthropic: { name: "Anthropic", baseURL: "https://api.anthropic.com/v1", contextWindow: 200_000 },
+  openai: { name: "OpenAI", baseURL: "https://api.openai.com/v1", contextWindow: 128_000 },
+  // It has models of every size. Most that take tools hold more, and one that holds less says so when it is full.
+  openrouter: { name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", contextWindow: 128_000 },
+};
+type Company = keyof typeof COMPANIES;
+/** Whatever the owner typed as a name can be one that every object has, like "constructor". */
+const isCompany = (provider: string): provider is Company => Object.hasOwn(COMPANIES, provider);
+const DEFAULT_CONTEXT_WINDOW = 32_768;
 
 const ProviderEntry = z.strictObject({
   apiKey: z.string().min(1).optional(),
   baseURL: z.string().refine((url) => safeBaseUrl(url) !== undefined).optional(),
+  /** Whether it is paid by use, where that is not what its key says (ProviderPlace.paid). It is only shown. */
+  paid: z.boolean().optional(),
 });
 /** An option's name without case, "_" and "-": the SDKs write maxTokens, the wire max_tokens, and some servers read "Model". */
 export const optionName = (name: string) => name.replace(/[_-]/g, "").toLowerCase();
@@ -87,7 +101,12 @@ const LoopEntry = z.strictObject({
 });
 /** Strict, so a misspelled setting is an error and not a silent default. */
 const ProvidersFileSchema = z.strictObject({
-  providers: z.partialRecord(NativeProviderSchema, ProviderEntry).optional(),
+  providers: z.record(z.string(), ProviderEntry).superRefine((providers, ctx) => {
+    for (const name of Object.keys(providers).filter((each) => !NativeProviderSchema.safeParse(each).success || looksLikeKey(each, []))) {
+      const why = "a provider's name has 1 to 32 small letters, digits and -, and no key in it";
+      ctx.addIssue({ code: "custom", path: [name], params: { why } });
+    }
+  }).optional(),
   /** By "<provider>/<model>". */
   models: z.record(z.string(), ModelEntry).optional(),
   loop: LoopEntry.optional(),
@@ -149,7 +168,7 @@ export function leftOutOptions(
   options: Record<string, unknown> = {},
   responses = false,
 ): string | undefined {
-  if (provider === "openai-compatible") return undefined; // Its options go into the request as they are.
+  if (provider !== "anthropic" && provider !== "openai") return undefined; // The options go into the request as they are.
   const takes = Object.keys(SDK_OPTIONS[responses ? "responses" : provider]).filter((name) => !isOwnField(name) && !(name in KEPT_THERE));
   const left = Object.keys(options).filter((name) => !takes.includes(name)).length;
   return left === 0
@@ -179,14 +198,29 @@ interface Wrong {
   detail: string;
 }
 
+/** What stands behind the name of a provider as providers.json and the environment are now (decision record 0017). */
+export interface ProviderPlace {
+  id: string;
+  /** The company, where requests go to its own address. A gateway behind its name is not the company. */
+  company?: string;
+  /** Where its requests go. For this computer alone, never for a phone. */
+  baseURL: string;
+  /** Whether that is on this computer (isHereUrl). */
+  here: boolean;
+  /** Whether each request costs money: one with a real key, or a company at its own address, unless the entry says otherwise. */
+  paid: boolean;
+  /** Whether a real key goes there. A word like "ollama" is none. */
+  keyed: boolean;
+}
+
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
   /** The models that providers.json names and a session can run on. */
   models: Array<{ id: string; model: string }>;
   /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
-  unready?: Array<{ provider: NativeSpec["provider"]; wrong: Wrong }>;
-  /** The base URL of the openai-compatible models, where that server is on this computer. */
-  localServer?: string;
+  unready?: Array<{ provider: string; wrong: Wrong }>;
+  /** Of all of these, those that have an address. */
+  providers?: ProviderPlace[];
   /** What is wrong with the file: it names no model, or one by a key or in no way that monad knows, or it cannot be used. */
   wrong?: Wrong;
 }
@@ -225,8 +259,10 @@ function decoded(text: string): string {
  * Whatever is typed in the place of a name can be a key, an address or a path. So of a model that cannot run only its
  * provider is said, and its name only to the person at the computer. One that can run keeps its name, a path too, since
  * some servers call a model by its file, but not one that looks like a key: that is counted, like a name that is none.
+ *
+ * `more` are ids that count as if the file named their models.
  */
-export function nativeSetup(env: Env): NativeSetup {
+export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
   const path = providersPath(env);
   const look = "On the computer run: monad harness";
   let config: ProvidersConfig;
@@ -235,19 +271,21 @@ export function nativeSetup(env: Env): NativeSetup {
   } catch (error) {
     return { models: [], wrong: { hint: `monad cannot read its providers.json. ${look}`, detail: (error as Error).message } };
   }
-  const names = Object.keys(config.models ?? {});
+  const names = [...new Set([...Object.keys(config.models ?? {}), ...more.map((id) => id.replace(/^native:/, ""))])];
   const configured = secretKeys(config, env);
   const models: NativeSetup["models"] = [];
-  const cannotRun = new Map<NativeSpec["provider"], { names: string[]; why: string }>();
+  const cannotRun = new Map<string, { names: string[]; why: string }>();
+  const places = new Map<string, ProviderPlace | undefined>();
   let [unknown, keys] = [0, 0];
   for (const name of names) {
     const id = `native:${name}`;
     const spec = parseBackendId(id);
     if (spec?.kind !== "native" || spec.baseURL !== undefined) {
       unknown += 1;
-    } else if (looksLikeKey(spec.model, configured)) {
+    } else if ([spec.provider, spec.model].some((typed) => looksLikeKey(typed, configured))) {
       keys += 1;
     } else {
+      places.set(spec.provider, placeOf(spec.provider, config, env));
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
         models.push({ id, model: spec.model });
@@ -264,7 +302,8 @@ export function nativeSetup(env: Env): NativeSetup {
       detail: `${names.join(", ")} cannot run: ${why}`,
     },
   }));
-  const form = `"<provider>/<model>", without an address, and the providers are ${NATIVE_PROVIDERS.join(", ")}`;
+  const form =
+    '"<provider>/<model>", without an address. The provider is anthropic, openai or openrouter, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
   const under = `of the names under "models" in ${path}`;
   const [looks, it] = keys === 1 ? ["looks", "it"] : ["look", "them"];
   const details = [
@@ -282,11 +321,11 @@ export function nativeSetup(env: Env): NativeSetup {
       : details.length > 0
         ? { hint: `providers.json names a model in a way that monad does not know. ${look}`, detail: details.join(". ") }
         : undefined;
-  const server = config.providers?.["openai-compatible"]?.baseURL;
+  const providers = [...places.values()].filter((place) => place !== undefined);
   return {
     models,
     ...(unready.length > 0 ? { unready } : {}),
-    ...(server !== undefined && isLoopbackUrl(server) ? { localServer: server } : {}),
+    ...(providers.length > 0 ? { providers } : {}),
     ...(wrong ? { wrong } : {}),
   };
 }
@@ -324,24 +363,68 @@ export async function isListening(baseURL: string): Promise<boolean> {
   );
 }
 
-/** Where a provider's key goes; undefined for an openai-compatible one without an address. */
-function baseUrlOf(provider: NativeSpec["provider"], config: ProvidersConfig): string | undefined {
-  return config.providers?.[provider]?.baseURL ?? (provider === "openai-compatible" ? undefined : DEFAULT_BASE_URL[provider]);
+const entryOf = (provider: string, { providers = {} }: ProvidersConfig) =>
+  Object.hasOwn(providers, provider) ? providers[provider] : undefined;
+
+/** Where a provider's key goes; undefined for one that is no company of ours and has no address in the file. */
+function baseUrlOf(provider: string, config: ProvidersConfig): string | undefined {
+  return entryOf(provider, config)?.baseURL ?? (isCompany(provider) ? COMPANIES[provider].baseURL : undefined);
+}
+
+/**
+ * What stands behind the name of a provider at this moment. Undefined where it has no address, or the file cannot be used.
+ * Read in one go, so that all of it is of one file.
+ */
+export function providerPlace(id: string, env: Env): ProviderPlace | undefined {
+  try {
+    return placeOf(id, loadProvidersConfig(env), env);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Stands for the server of a provider without saying where it is (decision record 0017): the same one with or without a
+ * slash at its end, and another one with another protocol, host, port or path. There are few addresses in a home, so
+ * whoever sees a plain hash could try them all: `secret` is this monadd's own. A company's own address is public. Its mark
+ * is a word, which tells it from every address of the settings and stays the same with another secret.
+ */
+export const addressMark = ({ company, baseURL }: Pick<ProviderPlace, "company" | "baseURL">, secret: string): string =>
+  company === undefined
+    ? createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16)
+    : COMPANY_MARK;
+
+const withoutSlash = (baseURL: string) => baseURL.replace(/\/$/, "");
+
+function placeOf(id: string, config: ProvidersConfig, env: Env): ProviderPlace | undefined {
+  const baseURL = baseUrlOf(id, config);
+  if (baseURL === undefined) {
+    return undefined;
+  }
+  const company = isCompany(id) && isOwnAddress(id, baseURL) ? COMPANIES[id].name : undefined;
+  const [key] = keysOf(id, config, env);
+  const keyed = key !== undefined && !isPlaceholder(key);
+  const paid = entryOf(id, config)?.paid ?? (keyed || company !== undefined);
+  return { id, ...(company === undefined ? {} : { company }), baseURL, here: isHereUrl(baseURL), paid, keyed };
 }
 
 /** Whether requests go to the company itself. A gateway behind its name may know nothing of what is new there. */
-const isOwnAddress = (provider: NativeSpec["provider"], baseURL: string | undefined) =>
-  provider !== "openai-compatible" && baseURL?.replace(/\/$/, "") === DEFAULT_BASE_URL[provider];
+const isOwnAddress = (provider: string, baseURL: string | undefined) =>
+  isCompany(provider) && baseURL !== undefined && withoutSlash(baseURL) === COMPANIES[provider].baseURL;
 
 /** A provider's configured keys, the one to use first: the environment wins over the file. */
-function keysOf(provider: NativeSpec["provider"], config: ProvidersConfig, env: Env): string[] {
-  const keys = [env[PROVIDER_KEY_VARIABLES[provider]], config.providers?.[provider]?.apiKey];
+function keysOf(provider: string, config: ProvidersConfig, env: Env): string[] {
+  const variable = Object.hasOwn(PROVIDER_KEY_VARIABLES, provider) ? PROVIDER_KEY_VARIABLES[provider as NativeProvider] : undefined;
+  const keys = [variable && env[variable], entryOf(provider, config)?.apiKey];
   return keys.map((key) => key?.trim() ?? "").filter((key) => key !== "");
 }
 
+/** Those that monad knows, whose key can be in the environment alone, and every other one in the file. */
+const providersOf = ({ providers = {} }: ProvidersConfig) => [...new Set([...NATIVE_PROVIDERS, ...Object.keys(providers)])];
+
 /** Every key configured for any provider: what must never be logged or reach a tool. */
 export const configuredKeys = (config: ProvidersConfig, env: Env): string[] =>
-  NATIVE_PROVIDERS.flatMap((name) => keysOf(name, config, env));
+  providersOf(config).flatMap((name) => keysOf(name, config, env));
 
 /**
  * A server on this computer that wants no key is often given an ordinary word for one ("ollama", "EMPTY",
@@ -355,7 +438,7 @@ const isPlaceholder = (key: string) =>
  * block or black out ordinary text; a key that goes to another machine is never taken for one, whatever it looks like.
  */
 export const secretKeys = (config: ProvidersConfig, env: Env): string[] =>
-  NATIVE_PROVIDERS.flatMap((name) => {
+  providersOf(config).flatMap((name) => {
     const address = baseUrlOf(name, config);
     const local = address === undefined || isLoopbackUrl(address);
     return keysOf(name, config, env).filter((key) => !(local && isPlaceholder(key)));
@@ -394,12 +477,15 @@ export interface NativeModel {
 export const nativeProviderFetch = ((url: string, init?: RequestInit) =>
   fetch(url, { ...init, redirect: "error", timeout: false, keepalive: false } as RequestInit)) as typeof fetch;
 
+/** Without it Claude is paid the whole chat in full at every step. */
+const CACHE = { type: "ephemeral" };
 /** What a company's own address gets unless the owner's providerOptions say otherwise (decision record 0011). */
-const OWN_OPTIONS = {
+const OWN_OPTIONS: Record<Company, (model: string) => Record<string, unknown>> = {
   /** Every request has the whole chat, so nothing has to stay at OpenAI for the next one. */
-  openai: { store: false },
-  /** Without it every step pays the whole chat in full. */
-  anthropic: { cacheControl: { type: "ephemeral" } },
+  openai: () => ({ store: false }),
+  anthropic: () => ({ cacheControl: CACHE }),
+  /** The models of the others keep what they have read without a mark, or cannot. */
+  openrouter: (model) => (model.startsWith("anthropic/") ? { cache_control: CACHE } : {}),
 };
 
 /**
@@ -414,7 +500,8 @@ export function buildNativeModel(
 ): NativeModel {
   const { provider } = spec;
   const path = providersPath(env);
-  const compatible = provider === "openai-compatible";
+  /** Whose own interface it speaks. All others speak the one that is OpenAI's older one, whoever they are. */
+  const dialect = provider === "anthropic" || provider === "openai" ? provider : "local";
   const configured = baseUrlOf(provider, config);
   const baseURL = spec.baseURL ?? configured;
   const apiKey = baseURL === configured ? keysOf(provider, config, env)[0] : undefined;
@@ -423,12 +510,17 @@ export function buildNativeModel(
     throw new Error(refusal);
   }
   if (baseURL === undefined) {
+    const set = `set providers["${provider}"].baseURL in ${path}`;
     throw new Error(
-      `native:${provider} needs a base URL: append @http://host:port/v1 to the backend id or set providers["${provider}"].baseURL in ${path}`,
+      `native:${provider} needs a base URL: ${
+        provider === "openai-compatible"
+          ? `append @http://host:port/v1 to the backend id or ${set}`
+          : `${set}. Only anthropic, openai and openrouter have one of their own`
+      }`,
     );
   }
   refuseProxy(baseURL);
-  if (apiKey === undefined && !compatible) {
+  if (apiKey === undefined && isCompany(provider)) {
     throw new Error(
       `native:${provider} needs an API key: set ${PROVIDER_KEY_VARIABLES[provider]} in the environment monadd was started from, or add providers.${provider}.apiKey to ${path} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
     );
@@ -446,23 +538,24 @@ export function buildNativeModel(
   // Both are always passed, so the SDK reads neither from the environment.
   const common = { apiKey, baseURL, fetch: options.fetch ?? nativeProviderFetch };
   const asCompany = !options.oneCall && isOwnAddress(provider, baseURL);
-  const own = asCompany && provider !== "openai-compatible" ? OWN_OPTIONS[provider] : undefined;
+  const own = asCompany && isCompany(provider) ? OWN_OPTIONS[provider](spec.model) : undefined;
   const models = {
     // includeUsage: without it Ollama reports no usage at all.
-    "openai-compatible": () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel,
+    local: () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel,
     anthropic: () => createAnthropic(common).languageModel,
     openai: () => (asCompany ? createOpenAI(common).responses : createOpenAI(common).chat),
   };
-  const { contextWindow = DEFAULT_CONTEXT_WINDOW[provider], ...set } = config.models?.[`${provider}/${spec.model}`] ?? {};
-  const model = models[provider]()(spec.model);
+  const usual = isCompany(provider) ? COMPANIES[provider].contextWindow : DEFAULT_CONTEXT_WINDOW;
+  const { contextWindow = usual, ...set } = config.models?.[`${provider}/${spec.model}`] ?? {};
+  const model = models[dialect]()(spec.model);
   return {
     ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
     settings: {
       contextWindow,
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
-      providerOptions: { [compatible ? "local" : provider]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
+      providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
     },
-    oneCallEach: compatible,
+    oneCallEach: dialect === "local",
     baseURL,
   };
 }

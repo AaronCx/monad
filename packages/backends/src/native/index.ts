@@ -1,7 +1,8 @@
 /// <reference path="./text-modules.d.ts" />
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
-import { type BackendHooks, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
+import { type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
 import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
@@ -28,7 +29,16 @@ import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
 
 export type { TurnStats } from "./loop.ts";
 export { createMixedResolver } from "./mixed.ts";
-export { idBaseUrlRefusal, isListening, type NativeSetup, nativeSetup, providersNotes } from "./provider.ts";
+export {
+  addressMark,
+  idBaseUrlRefusal,
+  isListening,
+  type NativeSetup,
+  nativeSetup,
+  type ProviderPlace,
+  providerPlace,
+  providersNotes,
+} from "./provider.ts";
 export { type ChecksCaller, httpChecksCaller } from "./tools/checks.ts";
 export { reapNativeLeftovers } from "./tools/shell.ts";
 
@@ -85,9 +95,10 @@ export class NativeBackend implements SessionBackend {
    * The message of the turn that runs: whether it may go out (SessionBackend.prompt), and whether a model can have it, as
    * a request with it is under way or one was answered. A request that failed leaves it with nobody.
    */
-  private message: { ask: () => void; out: boolean } | undefined;
-  /** The id whose model `agent` has. */
+  private message: { ask: (outdated: boolean) => void; out: boolean } | undefined;
+  /** The id whose model `agent` has, and what providers.json said then. */
   private backend: string;
+  private configured: ProvidersConfig;
 
   /**
    * Throws what is wrong with the id, providers.json or the key. Sends and writes nothing. In an untrusted
@@ -113,11 +124,12 @@ export class NativeBackend implements SessionBackend {
   ) {
     const { env = process.env, scratchRoot } = options;
     const { id, cwd, backend } = record;
-    const config = loadProvidersConfig(env);
+    const config = this.config();
     this.secrets = new Secrets();
     this.keys = new Secrets();
     const runsOn = this.modelOf(backend, config);
     this.backend = backend;
+    this.configured = config;
     const scratchDir = join(scratchRoot, id);
     this.procs = new ProcessTable(scratchDir);
     this.shellEnv = shellEnvironment(options.shellEnv, env, cwd, this.secrets);
@@ -161,7 +173,11 @@ export class NativeBackend implements SessionBackend {
       throw new Error(`"${backend}" is not a native backend id`);
     }
     const { idBaseUrl, env = process.env, model: scripted } = this.options;
-    const { model, thinking, settings, oneCallEach, baseURL } = buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request });
+    const { model, thinking, settings, oneCallEach, baseURL } = orSetupError(
+      () => buildNativeModel(spec, config, env, { idBaseUrl, fetch: this.request }),
+      `monad cannot use ${spec.provider} as it is set up now. On the computer run: monad harness`,
+      spec.baseURL === undefined ? "model" : undefined, // With an address of its own it keeps its model, so no choice helps.
+    );
     this.learnKeys(config);
     return {
       model: scripted ?? this.watched(model),
@@ -175,6 +191,13 @@ export class NativeBackend implements SessionBackend {
     };
   }
 
+  private config(): ProvidersConfig {
+    return orSetupError(
+      () => loadProvidersConfig(this.options.env ?? process.env),
+      "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness",
+    );
+  }
+
   private learnKeys(config: ProvidersConfig): void {
     const { env = process.env } = this.options;
     this.secrets.add(configuredKeys(config, env));
@@ -182,14 +205,28 @@ export class NativeBackend implements SessionBackend {
   }
 
   /**
-   * The next turn runs on the model that the id names now. It gets the whole conversation from the log, so what was
-   * shortened to fit another model is whole again; the background commands of the session run on. Throws as start does.
+   * The next turn runs on the model that the id names, at the address and with the key that providers.json has now: an entry
+   * that was taken out gets nothing more, and a key that was put right helps at once. Throws as start does, also where the
+   * file cannot be read, because nobody knows then what it still allows. Another model gets the whole conversation from
+   * the log, so what was shortened to fit the one before is whole again; the background commands of the session run on.
    */
   useOptions({ backend }: RunOptions): void {
-    if (backend !== this.backend) {
-      const runsOn = this.modelOf(backend, loadProvidersConfig(this.options.env ?? process.env));
-      this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
-      this.backend = backend;
+    const config = this.config();
+    if (backend === this.backend && isDeepStrictEqual(config, this.configured)) {
+      return;
+    }
+    const runsOn = this.modelOf(backend, config);
+    this.agent = { ...this.agent, ...runsOn, elided: new Set(), saidLimit: SAID_LIMIT, tokensPerChar: undefined };
+    this.backend = backend;
+    this.configured = config;
+  }
+
+  /** Whether providers.json says something else than useOptions read, or cannot be read: that says what is wrong with it. */
+  private isOutdated(): boolean {
+    try {
+      return !isDeepStrictEqual(this.config(), this.configured);
+    } catch {
+      return true;
     }
   }
 
@@ -201,11 +238,11 @@ export class NativeBackend implements SessionBackend {
   /**
    * Every request to a model. Those of a turn's first step take the message out, so each of them asks here, behind all that
    * the loop and the SDK wait for before it: the first one, and every one that the SDK sends again, whatever failed before,
-   * which can be much later.
+   * which can be much later. It would go to the address and with the key that providers.json had as the turn began.
    */
   private readonly request = (async (url: string, init?: RequestInit) => {
     if (this.message && this.turn?.inFirstStep) {
-      this.message.ask();
+      this.message.ask(this.isOutdated());
       this.message.out = true;
     }
     return await nativeProviderFetch(url, init);
@@ -254,14 +291,9 @@ export class NativeBackend implements SessionBackend {
   }
 
   /** The prompt itself is already in the log. Rejects when the model or monad fails, or `ask` kept it back. */
-  async prompt(_params: PromptRequest, ask: () => void): Promise<PromptResponse> {
+  async prompt(_params: PromptRequest, ask: (outdated?: boolean) => void): Promise<PromptResponse> {
     if (this.closing !== undefined) {
       throw new Error("backend closed");
-    }
-    try {
-      this.learnKeys(loadProvidersConfig(this.options.env ?? process.env)); // One may be new since the last turn.
-    } catch (error) {
-      console.error(`monad native: ${(error as Error).message}; keys that are new in it are not known`);
     }
     try {
       if (this.options.model) {
@@ -318,6 +350,15 @@ export class NativeBackend implements SessionBackend {
   /** For a process that is about to exit and cannot wait. */
   killProcessesSync(options: { background: boolean }): void {
     this.procs.killSync(options);
+  }
+}
+
+/** What `read` gives. What it throws names files and addresses, so the session's log says `shown` in its place. */
+function orSetupError<Value>(read: () => Value, shown: string, option?: "model"): Value {
+  try {
+    return read();
+  } catch (error) {
+    throw new BackendSetupError((error as Error).message, shown, option);
   }
 }
 

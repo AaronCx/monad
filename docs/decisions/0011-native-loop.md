@@ -19,8 +19,9 @@ run it without a daemon and without a human?
   session manager, the event log, the permission policy, attach and every client treat a native
   session as they treat a vendor one.
 - `createBackendFactory` (`packages/backends/src/factory.ts`) is the one place a session's backend
-  is chosen, by the id on its record. Nothing changes the kind, the provider or the base URL of that id after the record is
-  written. The model in it can change between two turns, to another of the same provider ("Another model", below).
+  is chosen, by the id on its record. Nothing changes the kind or the base URL of that id after the record is
+  written. The model in it can change between two turns ("Another model", below), and on monad's own loop the provider
+  too, once a person agreed (record 0017).
 - One model call per step, through the Vercel AI SDK (`ai` 7.1.5) `streamText` with tools that have
   no `execute`, so the SDK never runs a tool. monad runs it, after the session's permission policy
   has answered.
@@ -63,7 +64,8 @@ It is not:
 `claude-acp`, or `native:<provider>/<model>[@<base url>]` (RULE packages/protocol/src/backend.ts,
 parseBackendId):
 
-- `<provider>` is `openai-compatible`, `anthropic` or `openai`.
+- `<provider>` is `openai-compatible`, `anthropic`, `openai`, since 2026-12-22 `openrouter`, or any other short name that
+  `providers.json` gives an address (record 0017).
 - `<model>` is everything after the first `/` up to the first `@` followed by `http://` or
   `https://`. It may hold `/`, `:` and `@`; it is 1 to 200 characters with no white space and no
   control character. A model name that contains `@http://` cannot be written.
@@ -79,19 +81,26 @@ parseBackendId):
   the current configuration no longer allows.
 
 **Another model.** Since record 0014's `options-v1` a phone can choose another model of the same provider entry for a
-session that is there: the record's id becomes `native:<provider>/<other model>`, and the next turn asks that model with
-its own settings of `providers.json`, read anew. It gets the whole conversation from the log, so what was shortened to fit
+session that is there, and since `providers-v1` one of another provider, once a person agreed that it gets the chat (record
+0017): the record's id becomes `native:<provider>/<other model>`, and the next turn asks that model with its own settings of
+`providers.json`, read anew. It gets the whole conversation from the log, so what was shortened to fit
 the last model is whole again before it is made to fit this one. The session's background commands run on. A session whose
 id has a base URL keeps its model, because `providers.json` says nothing about the models at that address.
 
-"Read anew" means the provider's address and key too. Where the owner put another `baseURL` in `providers.json` since the
-session started, the session goes on with the old one until its model changes or monadd starts again. From then on the
-new address gets the whole conversation, with the key that the file has for it. Nothing refuses that and nothing warns:
-the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
+**The file is read before every message,** the provider's address and key with it, and once more as each request leaves
+that takes the message out: also after the pause that follows a 503, so no second try goes to an address or with a key
+that is no longer in the file. Where the owner put another `baseURL` in `providers.json` since the last message, the new
+address gets the whole conversation with the next one, with the key that the file has for it. An entry that was taken out
+gets no new message and no second try of the last one, and a key that was put right helps the chat that was refused for
+it. `anthropic`, `openai` and `openrouter` need no entry: with a key in the environment they lead to the company without
+one. That is no reason to stop a chat that is there, but one that was on a server of the owner's under such a name goes to
+the company only when a person agrees (record 0017, "The company itself"). Until 2026-12-23 a session kept the old address
+and key until its model changed or monadd started again. While the file cannot be read nothing is sent, because nobody
+knows then what it still allows; a phone's message waits (record 0014). Nothing else refuses a new address and nothing
+warns: the file is the owner's word on where requests go, for the sessions that are there as for new ones, and a phone can
 name no address. The list of harnesses (record 0016) has none, and since 2026-12-22 the error of a model call that failed
-is kept free of them too ("Errors", below). The error of a session that cannot start still can: it says where `providers.json` is,
-or to which plain http address no key goes, and it is in the session's log. No key is in it.
-Who does not want an old conversation at a new server closes the session first.
+is kept free of them too, and that of a session that cannot run ("Errors", below). Who does not want an old conversation
+at a new server closes the session first.
 
 The store needed no migration: `sessions.backend` was already a text column. Creating a session is
 strict (`BackendIdSchema`); reading one back is lenient (`StoredBackendIdSchema`), so a row naming a
@@ -101,17 +110,17 @@ cannot read a store that holds a native row: its schema had the literal `claude-
 
 ## Where a key may go
 
-- From the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MONAD_OPENAI_COMPATIBLE_API_KEY`) or
-  from `$MONAD_HOME/providers.json`. A non-empty variable wins over the file. Keys are trimmed. The
+- From the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`,
+  `MONAD_OPENAI_COMPATIBLE_API_KEY`) or, for these and for every other name, from `$MONAD_HOME/providers.json`. A non-empty variable wins over the file. Keys are trimmed. The
   daemon has the environment of the CLI that first started it, so for daemon sessions the file is
   the place.
 - Only to the base URL it is configured for: `providers.<provider>.baseURL`, or the provider's
-  default for `anthropic` and `openai`. An `openai-compatible` session whose id names another URL
+  default for `anthropic`, `openai` and `openrouter`. An `openai-compatible` session whose id names another URL
   sends no key, and a compatible key with no configured base URL is never sent.
 - Never over plain http to a host that is not loopback: the backend does not start.
 - Never in the clear through a proxy. With `HTTP_PROXY` set and `NO_PROXY` not naming the host, a
-  session whose base URL is plain http on loopback does not start (Bun reads these variables once, and
-  a request cannot opt out), and a checks call fails the same way.
+  session whose base URL is plain http on this computer (loopback, `0.0.0.0` or `[::]`: what record 0017 calls `here`)
+  does not start (Bun reads these variables once, and a request cannot opt out), and a checks call fails the same way.
 - Never after a redirect: requests are sent with `redirect: "error"`.
 - Never on the record, in an event, in a tool's environment, in argv, on stdout or in the summary
   file. Both `apiKey` and `baseURL` are always passed to the SDK, so it reads neither from the
@@ -120,7 +129,7 @@ cannot read a store that holds a native row: its schema had the literal `claude-
 `providers.json` decides where keys go, so it is judged on the open file (POSIX): owned by another
 user, refused; writable by group or others, refused; readable by them while it holds a key, refused.
 On Windows there are no mode bits; a file outside the user profile gets a warning. monad never writes
-the file, reads it at every backend start, refuses a setting it does not know (a misspelling is an
+the file, reads it at every backend start and before every message, refuses a setting it does not know (a misspelling is an
 error, not a default), and quotes no value in an error. Its shape:
 
 ```json
@@ -140,8 +149,8 @@ error, not a default), and quotes no value in an error. Its shape:
 }
 ```
 
-Defaults: a context window of 32,768 tokens for `openai-compatible`, 200,000 for `anthropic`,
-128,000 for `openai`; `maxOutputTokens` the smaller of 8,192 and half the window. `contextWindow`
+Defaults: a context window of 200,000 tokens for `anthropic`, 128,000 for `openai` and `openrouter`, 32,768 for
+`openai-compatible` and any other name; `maxOutputTokens` the smaller of 8,192 and half the window. `contextWindow`
 must match the server's context size (`llama-server -c`, Ollama `num_ctx`). An `openai-compatible`
 server gets `providerOptions` in its request body as they are. What monad writes into a request itself
 is refused there when the file is read, for every provider: `model`, `messages`, `input`, `prompt`,
@@ -188,9 +197,9 @@ A model that thinks before it calls a tool should get its thinking back with the
 [calls that required](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks#send-thinking-blocks-back)
 within a turn, OpenAI [asks for it](https://developers.openai.com/api/docs/guides/reasoning), and Google's Gemini 3
 [refuses the next step](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures) without the mark
-on its calls. Since 2026-12-22 `thinking.ts` does it, one wrapper around the model at Anthropic's and OpenAI's own
-address. It also knows the forms of Google and of OpenRouter (`reasoning_details`), for when there is a provider that
-uses them; an `openai-compatible` one gets nothing new, so a local model is asked as before.
+on its calls. Since 2026-12-22 `thinking.ts` does it, one wrapper around the model at Anthropic's, OpenAI's and
+OpenRouter's own address (`reasoning_details` there). It also knows Google's form, for when there is a provider that
+uses it; an `openai-compatible` one gets nothing new, so a local model is asked as before.
 
 - **Within the running turn only.** The next request has each step of the turn as the provider gave it: thinking,
   redacted thinking and signatures in their order, and the calls under the provider's own ids, for the call and its
@@ -222,7 +231,7 @@ The `openai` and `anthropic` providers take only the options that their SDK know
 (`reasoningSummary` only Responses, `logitBias` only the older one). An ordinary session runs all
 the same, so check a privacy setting there. monadd says so in its log when it starts, a mixed destination
 with such an option is not offered, and a gateway that needs options of its own belongs under
-`openai-compatible`. A `providers.json` that monad refuses is in that log too, since a
+`openai-compatible` or a name of its own. A `providers.json` that monad refuses is in that log too, since a
 phone's list of models only goes empty.
 
 ## What it shares with a vendor session
@@ -344,9 +353,8 @@ every request: as an escape in JSON, strict servers refuse the whole request for
 - The keys that `providers.json` and the environment have at the start of the turn are taken out of all of it once more,
   before anything is cut, the person's own messages included. One that somebody typed before it was set up is in the
   log as it was typed, and the next provider would have got it. A key that is set up while a session is open is known
-  from its next turn on, in what its tools print too. The address and the model stay ("Another model", above). When the
-  file cannot be read then, monadd's log says so and the session goes on with the keys that it knew. One thing stays: a
-  long output was cut before it went into the log, and a key that nobody knew then and that the cut went through has left
+  from its next turn on, in what its tools print too. While the file cannot be read no turn begins ("Another model", above).
+  One thing stays: a long output was cut before it went into the log, and a key that nobody knew then and that the cut went through has left
   a part of itself there, which no later look finds. A placeholder of a server on this computer ("ollama") is left in what
   was said, as in a mixed turn (record 0015).
 
@@ -592,6 +600,16 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   call. What is a place goes by its form: a computer's bare name in a sentence that says nothing else about it is not
   recognized, and `a.b.c` is taken for a host. monadd's own log has every failure with the server's address, and with the
   words but for a 401.
+- A session that cannot run as its provider is set up now, or because `providers.json` cannot be read, has one of two
+  sentences in its log, which phones read: `monad cannot use <name> as it is set up now. On the computer run: monad
+  harness` and `monad cannot read its providers.json, so none of its own models can run. On the computer run: monad
+  harness`. Where a phone's message waits for it, what sends it follows: `The message waits: choose another model, and it
+  is sent.`, or `The message was not sent. It waits: send a message, and both are sent.` (record 0014). The second also
+  follows for a session whose id has an address of its own: it keeps its model, so no choice helps. A third sentence is
+  there for a chat that came to a company without an agreement (record 0017, "The company itself"): `Nobody has agreed yet
+  that <name> gets this chat as it is set up now. To agree, choose its model again`. The reason can name the path of the
+  file, or an address to which no key goes in the clear. It is in monadd's own log, `monad harness` says it, and whoever
+  asked at the computer gets it as the answer (`BackendSetupError`).
 - Redaction: every configured key of every provider is replaced by `[redacted]` in text, thoughts,
   titles, inputs, results, tool names and errors. A key split across streamed deltas is caught; up to
   7 of its characters can show when something interrupts it or the answer ends there. What was logged before a

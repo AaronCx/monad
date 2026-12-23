@@ -321,8 +321,9 @@ directly. The host saves the transcript. Use `monad mixed list` to recover the s
 ## The native loop
 
 monad's native agent loop works with a self-hosted model server (llama.cpp `llama-server`,
-Ollama, LM Studio, vLLM) or an Anthropic or OpenAI API key. For a local OpenAI-compatible
-server that exposes a model named `local-model`, use
+Ollama, LM Studio, vLLM), on this computer or another one, or with an API key of Anthropic, OpenAI
+or [OpenRouter](https://openrouter.ai). It uses no Claude or ChatGPT subscription. For a local
+OpenAI-compatible server that exposes a model named `local-model`, use
 
 ```
 monad run --backend native:openai-compatible/local-model@http://127.0.0.1:8080/v1
@@ -334,24 +335,66 @@ tool call goes through the same policy. The loop has four tools (`shell`, `read_
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
 per-model settings (`contextWindow`, which must match the server's context size,
 `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
 `anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
 `inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
 the base URL it is configured for. monadd takes a base URL in the id only on loopback or when it is
 the one configured in `providers.json`. If a monadd from before the native loop is still running,
 `monad run --backend` stops without sending anything; run `monad daemon stop` first.
 
-For a paid model, name it with its key. Claude's thinking counts as output, so give it room:
+### The models it can use
+
+Every model that `~/.monad/providers.json` names can be chosen, and any number of them can stand there side by side. Under
+`providers`, `anthropic`, `openai` and `openrouter` need only a key. Every other server gets a short name of your own (small
+letters, digits and `-`) and its address, with a key only if it wants one. Under `models`, each model is
+`<provider>/<the model's name there>`:
 
 ```json
 {
-  "providers": { "anthropic": { "apiKey": "<your API key>" } },
-  "models": { "anthropic/claude-sonnet-5-6": { "contextWindow": 200000, "maxOutputTokens": 32000 } }
+  "providers": {
+    "anthropic": { "apiKey": "<your API key>" },
+    "openrouter": { "apiKey": "<your API key>" },
+    "pc": { "baseURL": "http://my-pc:11434/v1" },
+    "studio": { "baseURL": "http://127.0.0.1:1234/v1" }
+  },
+  "models": {
+    "anthropic/claude-sonnet-5-6": { "contextWindow": 200000, "maxOutputTokens": 32000 },
+    "openrouter/z-ai/glm-5": {},
+    "pc/qwen3:14b": { "contextWindow": 32768 },
+    "studio/local-model": {}
+  }
 }
 ```
 
-At OpenAI's own address the loop uses the Responses interface with `store: false`, and at Anthropic's own it
-asks for prompt caching. `providerOptions` can change both, and a gateway in their place gets neither. Within
+Claude's thinking counts as output, which is why it has room for 32,000 tokens here. Run `chmod 600
+~/.monad/providers.json`, then `monad harness` to see which of them can run and what the others lack, and
+`monad run --backend native:pc/qwen3:14b` for a session on one. Models get text only: a picture in a message reaches none of them.
+
+### Changing the model in the middle of a chat
+
+A chat on monad's own loop can go on with any model that `providers.json` names, a local or a paid one, and come back:
+ask the model on your own computer first, let Claude look at the hard part, and go on at home. The change counts from your
+next message on, and the next model gets the whole chat: your messages, the answers, and what the tools read and wrote.
+
+- **The first time a chat goes to another provider, you are asked once.** You see who gets the chat and whether it costs
+  money, and you agree with Face ID. After that this chat goes there and back without a question.
+- **Another address is another provider.** When a name in `providers.json` leads somewhere else than it did when you
+  agreed, you are asked again, unless the chat is on it at that moment: there the file decides, from the next message on. A
+  server that you take out gets no message more, and a key that you put right helps at once.
+- **A lost file sends no chat to a company.** `anthropic`, `openai` and `openrouter` lead to the company when `providers.json` has
+  no address for them. A chat that was on a server of yours under such a name waits until you agree to that.
+- **A message is not lost** when its provider cannot be used as it is set up: it waits until you choose another model.
+- **A program of a company keeps to its own models.** A chat on Claude Code stays on Claude Code, with every model that it
+  offers. No Claude or ChatGPT subscription is ever used in monad's own loop.
+- **It can cost more than it looks.** A paid model reads the whole chat again with every message, and often several times for one.
+
+The change is made on a paired iPhone. The computer's side of it is in this source tree. The app has no screen for it yet, and
+there is no command for it at the computer. [Decision record 0017](docs/decisions/0017-model-providers.md) has the rules.
+
+### What the providers get
+
+At OpenAI's own address the loop uses the Responses interface with `store: false`, and at Anthropic's own, and for Claude
+at OpenRouter, it asks for prompt caching. `providerOptions` can change both, and a gateway in their place gets neither. Within
 a turn the model there also gets its own thinking back, and no other model gets any of it. A server behind
 `openai-compatible` gets none, and two companies refuse the step after a tool call for that. At DeepSeek,
 switch the thinking off: `"providerOptions": { "thinking": { "type": "disabled" } }`. Gemini 3 at Google does
@@ -387,7 +430,8 @@ in, not installed or not answering, with a sentence about what to do. The app do
 monad needs to know of a program before it offers it.
 
 The computer also lets a paired phone change the model or effort of a session that is there, from its next
-message on. The program and the provider stay as they were, and Claude asks before it acts on every model. A message
+message on. The program stays as it was, and Claude asks before it acts on every model. A chat on monad's own loop can also
+[go to another provider](#changing-the-model-in-the-middle-of-a-chat), once you agreed to it. A message
 whose model Claude Code no longer offers waits until you choose another one. Where messages need your fingerprint,
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too. The app's screen for this has run

@@ -41,7 +41,7 @@ const KEYS = { providers: { anthropic: { apiKey: "sk-ant-test-0123456789" }, ope
 /** The loop with the models that the ids name, in place of a scripted one. */
 const real = (more: Setup = {}): Setup => ({ config: KEYS, options: { model: undefined }, ...more });
 /** The next turn runs on this one. */
-const move = ({ store, id }: { store: SessionStore; id: string }, backend: string) => store.setOptions(id, { backend });
+const move = ({ store, id }: { store: SessionStore; id: string }, backend: string) => store.setOptions(id, store.get(id)?.backend ?? "", { backend });
 const readme = (run: { cwd: string }, text = "the readme\n") => writeFileSync(join(run.cwd, "README.md"), text);
 /** The messages of the person in the last request, as each server got them. */
 const heard = (server: StrictServer): string[] =>
@@ -265,14 +265,13 @@ test("a key that was set up while the session was open is known to its next turn
   const later = [...nemo.requests.slice(1).map(({ raw }) => raw), JSON.stringify(run.log().slice(before))];
   expect(later.map((text) => text.includes(SECRET))).toEqual([false, false, false]);
   expect(nemo.requests.at(-1)?.raw).toContain("the key is [redacted]");
-  // One that is being written, or has a mistake, ends no session that runs.
+  // While it cannot be read nobody knows which keys are new in it, or what was taken out: nothing is sent. The session stays.
   writeFileSync(file, "{");
-  const log = spyOn(console, "error").mockImplementation(() => {});
+  const asked = nemo.requests.length;
+  expect(await run.prompt("and now?").catch(String)).toContain("providers.json is not valid JSON");
+  expect(nemo.requests).toHaveLength(asked);
+  writeFileSync(file, "{}");
   expect(await run.prompt("and now?")).toMatchObject({ stopReason: "end_turn" });
-  const logged = log.mock.calls.flat();
-  log.mockRestore();
-  expect(logged).toEqual([`monad native: ${file} is not valid JSON; keys that are new in it are not known`]);
-  expect(errors(run.log())).toEqual([]);
 });
 
 test("a word that a local server was given for a key stays in what the person says", async () => {

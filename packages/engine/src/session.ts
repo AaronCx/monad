@@ -56,7 +56,7 @@ import {
   type PermissionPolicyHooks,
   type SettledQuestion,
 } from "./policy.ts";
-import { LOG_READ_BATCH, type LoggedEvent, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
+import { BackendChangedError, LOG_READ_BATCH, type LoggedEvent, type RunEnd, type RunOptions, type SessionRun, type SessionStore } from "./store.ts";
 import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
@@ -77,12 +77,12 @@ const INVALID_PARAMS_ERROR_CODE = -32602;
 export const IDLE_END_MS = 30 * 60 * 1000;
 
 /**
- * Why a phone's message, or the queue it would go to, was refused (SessionManager.submit, withdraw). The code is
- * the app API's for it (decision record 0014).
+ * Why a phone's message, the queue it would go to, or another provider was refused (SessionManager.submit, withdraw,
+ * setOptions). The code is the app API's for it (decision record 0014).
  */
 export class SessionWriteError extends Error {
   constructor(
-    readonly code: "session_closed" | "queue_full" | "prompt_id_reused" | "not_queued" | "command_refused",
+    readonly code: "session_closed" | "queue_full" | "prompt_id_reused" | "not_queued" | "command_refused" | "agreement_needed",
     message: string,
   ) {
     super(message);
@@ -112,6 +112,22 @@ export class ProjectRulesError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ProjectRulesError";
+  }
+}
+
+/**
+ * A backend that cannot run as it is set up on this computer now: thrown as it starts, or as it hears what to run on. The
+ * message is for the person there, and can name files and addresses. `shown` is what the session's log says, which phones
+ * read. `option` is what another choice of would help, if anything.
+ */
+export class BackendSetupError extends Error {
+  constructor(
+    message: string,
+    readonly shown: string,
+    readonly option?: "model",
+  ) {
+    super(message);
+    this.name = "BackendSetupError";
   }
 }
 
@@ -154,6 +170,9 @@ class NotSentError extends Error {
   }
 }
 
+/** Why a message of a phone waits again, at the front of the queue (SessionManager.putBack). */
+type KeptError = SessionOptionError | BackendSetupError | NotSentError;
+
 /** What a backend said it offers: its models, each with its efforts where they are known. */
 export interface BackendOffer {
   models: Array<{ id: string; name: string; description?: string; efforts?: string[] }>;
@@ -185,6 +204,15 @@ export type QueueVerdict = "start" | "hold" | "withdraw";
 /** What became of a message: it started a turn, waits in the queue, or was taken back before (a repeat of it). */
 export interface SubmitResult {
   state: "started" | "queued" | "withdrawn";
+}
+
+/** What a session's log says of why it did not run. Of its setup the words are in monadd's own log alone. */
+function loggedMessage(id: SessionId, error: unknown): string {
+  if (!(error instanceof BackendSetupError)) {
+    return errorMessage(error);
+  }
+  console.error(`monadd: session ${id} does not run: ${error.message}`);
+  return error.shown;
 }
 
 function errorMessage(error: unknown): string {
@@ -230,13 +258,28 @@ export interface SessionWatch {
 }
 
 /**
+ * The mark of a company's own address (Receiver.mark). That one is public, so nothing has to hide it, and the engine can
+ * tell it from every address that somebody put into the settings.
+ */
+export const COMPANY_MARK = "company";
+
+/** Who gets a chat on one backend id, as it is set up at this moment (decision record 0017). */
+export interface Receiver {
+  /** Stands for the address: the same for the same server, also after a restart. COMPANY_MARK for a company's own. */
+  mark: string;
+  /** What a person is told of it, and agrees to word for word. */
+  ask: string;
+}
+
+/**
  * What the engine needs from a backend. packages/backends implements this
  * around a spawned vendor ACP agent.
  */
 export interface SessionBackend {
   /**
    * What the next prompt runs on. Called before every prompt and never during one, with the options that the session
-   * had as the prompt went into its log. The backend's kind and provider are always the ones it was started with.
+   * had as the prompt went into its log. The backend's kind is always the one it was started with. monad's own loop looks
+   * up the address and the key of the model each time, and throws where it has none (BackendSetupError).
    * Optional: absent means a backend that has nothing to choose.
    */
   useOptions?(options: RunOptions): void;
@@ -246,9 +289,10 @@ export interface SessionBackend {
    * Runs one turn. `beforeSend` decides whether the message may still go out, and throws when it may not. Every backend
    * calls it in the very step in which the message leaves for the vendor or the model, behind all that it waits for first
    * and for each try, and when it throws it sends nothing and fails the turn. A check before this call is too old: setting
-   * a model, for one, can take any time.
+   * a model, for one, can take any time. `outdated` says that the settings are not the ones that useOptions read: the
+   * message is then not sent, and the backend hears again what to run on and is asked for the turn once more.
    */
-  prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse>;
+  prompt(params: PromptRequest, beforeSend: (outdated?: boolean) => void): Promise<PromptResponse>;
   cancel(): Promise<void>;
   close(): Promise<void>;
   /**
@@ -510,6 +554,12 @@ export interface SessionManagerOptions {
    * monadd beside it on the same state directory never takes that session for stopped. process.pid when absent.
    */
   pid?: number;
+  /**
+   * Who would get a chat on this backend id now, or undefined where the settings have no such model of monad's own loop.
+   * Asked as a session starts, for every message, and in the step that writes a change (setOptions). Absent: no session
+   * ever goes to another provider, but nobody sees either when a name leads to its company now (comesToCompany).
+   */
+  receiverOf?: (backend: string) => Receiver | undefined;
   /** Whether a process runs (`process.kill(pid, 0)` when absent). Injectable for tests. */
   processAlive?: (pid: number) => boolean;
 }
@@ -607,6 +657,7 @@ export class SessionManager {
   private readonly idleEndMs: number;
   private readonly pid: number;
   private readonly processAlive: (pid: number) => boolean;
+  private readonly receiverOf: SessionManagerOptions["receiverOf"];
   /**
    * Sessions known to have edited package.json or a lockfile. Editing one is
    * monotone, so this only ever grows and only ever saves a log scan; it is
@@ -636,6 +687,7 @@ export class SessionManager {
     this.idleEndMs = options.idleEndMs ?? IDLE_END_MS;
     this.pid = options.pid ?? process.pid;
     this.processAlive = options.processAlive ?? processRuns;
+    this.receiverOf = options.receiverOf;
     const hooks: PermissionPolicyHooks = {
       persistRequested: (id, params, logged) => {
         const event = this.appendAndPublish(id, "permission_requested", params);
@@ -801,7 +853,9 @@ export class SessionManager {
       createdAt: now,
       updatedAt: now,
     };
-    this.store.create(record);
+    // From the start on it is known where a chat was begun. "" where nobody can say it, which is no server's mark.
+    const provider = providerName(backend);
+    this.store.create(record, provider && this.receiverOf ? [[provider, this.receiverOf(backend)?.mark ?? ""]] : []);
     return record;
   }
 
@@ -914,7 +968,7 @@ export class SessionManager {
       await this.ensureBackend(session);
     } catch (error) {
       if (!isOver(session)) {
-        this.appendAndPublish(record.id, "error", { message: errorMessage(error) });
+        this.appendAndPublish(record.id, "error", { message: loggedMessage(record.id, error) });
       }
       throw error;
     }
@@ -1501,7 +1555,8 @@ export class SessionManager {
       session.heldFor = undefined;
       clearTimeout(session.idleTimer);
       session.promptSeq = append(() => this.store.setStatus(id, "running", this.pid)).seq;
-      // Read in the step that put the prompt in the log: a change from now on is for the next one.
+      // Read in the step that put the prompt in the log: a change from now on is for the next one. Only another provider
+      // is for this one too, as long as none has begun to answer it (runTurn).
       runsOn = runOptions(this.mustGet(id));
       this.changed({ sessionId: id, kind: "status" });
     } catch (error) {
@@ -1530,16 +1585,28 @@ export class SessionManager {
     let given: SessionBackend | undefined; // The vendor that was given the message, to send it.
     const message = options?.message;
     let kept: KeptBack | undefined;
+    let mark: string | undefined; // Where the settings said that the provider is as the backend heard what to run on.
+    let moved = false; // It is another provider, address or key since then, so the message goes there, or with that.
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
-    const beforeSend = () => {
+    const beforeSend = (outdated = false) => {
       // Another monadd can have closed the session too.
       const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
       kept = over ? { why: "over" } : message && this.keepsBack(session, message);
-      session.sent = !kept;
       if (kept) {
+        session.sent = false;
         throw new NotSentError(kept);
       }
+      const provider = providerName(runsOn.backend);
+      moved = outdated || providerName(this.mustGet(id).backend) !== provider || this.receiverOf?.(runsOn.backend)?.mark !== mark;
+      if (moved) {
+        session.sent = false;
+        throw new Error("the provider or its settings changed before the message was sent");
+      }
+      if (provider !== undefined && mark !== undefined && this.store.agreed(id).get(provider) !== mark) {
+        this.store.agree(id, [[provider, mark]]); // It has the chat from here on.
+      }
+      session.sent = true;
     };
     try {
       let backend = await this.ensureBackend(session, runsOn);
@@ -1548,21 +1615,31 @@ export class SessionManager {
         backend = await this.ensureBackend(session, runsOn);
       }
       given = backend;
-      backend.useOptions?.(runsOn);
-      let response: PromptResponse;
-      try {
-        response = await backend.prompt(forVendor(params), beforeSend);
-      } catch (error) {
-        if (!kept) {
-          throw error;
-        }
-        if (kept.why !== "over") {
-          if (kept.why === "notWritable" && !kept.switching && backend !== before) {
-            await this.dropBackend(session); // The next message needs one that starts in the folder as it is then.
+      let response: PromptResponse | undefined;
+      // Once, and again each time that the provider or its settings change before one begins to answer.
+      while (!response) {
+        mark = this.receiverOf?.(runsOn.backend)?.mark; // First: what changes in between is seen as the message leaves.
+        backend.useOptions?.(runsOn);
+        this.mustBeAgreed(id, runsOn.backend, mark);
+        moved = false;
+        try {
+          response = await backend.prompt(forVendor(params), beforeSend);
+        } catch (error) {
+          if (moved) {
+            runsOn = runOptions(this.mustGet(id));
+            continue;
           }
-          throw new NotSentError(kept); // Whatever the backend made of it.
+          if (!kept) {
+            throw error;
+          }
+          if (kept.why !== "over") {
+            if (kept.why === "notWritable" && !kept.switching && backend !== before) {
+              await this.dropBackend(session); // The next message needs one that starts in the folder as it is then.
+            }
+            throw new NotSentError(kept); // Whatever the backend made of it.
+          }
+          response = { stopReason: "cancelled" };
         }
-        response = { stopReason: "cancelled" };
       }
       if (isOver(session)) {
         return response; // The close said how this turn ended.
@@ -1578,7 +1655,8 @@ export class SessionManager {
       if (isOver(session)) {
         throw error;
       }
-      let notSent = error instanceof SessionOptionError || error instanceof NotSentError ? error : undefined;
+      let notSent: KeptError | undefined =
+        error instanceof SessionOptionError || error instanceof BackendSetupError || error instanceof NotSentError ? error : undefined;
       if (!notSent && !session.sent) {
         // Did the end of monadd or a switch of the mode take the vendor from the message? One that failed by itself, or
         // that monad stopped for what it did, fails the turn: the next one could do the same, without an end.
@@ -1592,10 +1670,7 @@ export class SessionManager {
       if (notSent && message && !session.cancelled && !this.takenOver(id)) {
         ended = this.putBack(session, message, notSent, runsOn) ? "ok" : "failed";
       } else {
-        this.appendAndPublish(id, "error", {
-          message: error instanceof Error ? error.message : String(error),
-          ...notSentOf(session),
-        });
+        this.appendAndPublish(id, "error", { message: loggedMessage(id, error), ...notSentOf(session) });
       }
       this.turnOver(id);
       throw error;
@@ -1610,27 +1685,29 @@ export class SessionManager {
    * passed the queue already. Returns whether the queue goes on by itself: without that one, or with it, when its model or
    * effort was refused and somebody chose another one while the vendor started. `runsOn` is what it was to run on.
    */
-  private putBack(session: LiveSession, message: SubmittedPrompt, error: SessionOptionError | NotSentError, runsOn: RunOptions): boolean {
+  private putBack(session: LiveSession, message: SubmittedPrompt, error: KeptError, runsOn: RunOptions): boolean {
     const { id } = session;
-    const refused = error instanceof SessionOptionError ? { refused: error.option, promptId: message.promptId } : undefined;
+    const why = loggedMessage(id, error);
+    const option = error instanceof NotSentError ? undefined : error.option;
+    const refused = option && { refused: option, promptId: message.promptId };
     const now = this.keepsBack(session, message);
     if (now?.why === "over") {
-      this.appendAndPublish(id, "error", { message: error.message, ...notSentOf(session), ...refused });
+      this.appendAndPublish(id, "error", { message: why, ...notSentOf(session), ...refused });
       return true;
     }
     // A switch that ran as the message was kept back can have ended since, or have failed and stopped the vendor.
     const kept = error instanceof NotSentError ? (error.kept.switching ? now : error.kept) : undefined;
     const record = this.forMessage(session);
     const choiceSends = refused !== undefined && this.decides(record, false);
-    const goesOn = refused ? choiceSends && !isDeepStrictEqual(runOptions(record), runsOn) : kept === undefined;
+    const goesOn = error instanceof NotSentError ? kept === undefined : choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
     const writable = now?.why !== "notWritable" && kept?.why !== "notWritable";
-    let said = error.message;
+    let said = why;
     if (kept) {
       said = `${whyNotSent(kept)} ${this.whatSends(record, message, writable)}${kept.switching ? " If the switch fails, monad sends it." : ""}`;
-    } else if (!refused) {
+    } else if (error instanceof NotSentError) {
       said = `${whyNotSent({ why: "switchFailed" })} It is sent now.`;
     } else if (!goesOn) {
-      said = `${said}. ${this.whatSends(record, message, writable, refused.refused)}`;
+      said = `${why}. ${refused ? "" : "The message was not sent. "}${this.whatSends(record, message, writable, option)}`;
     }
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: said,
@@ -1673,37 +1750,112 @@ export class SessionManager {
   /**
    * Another model or effort for a session (decision record 0014, "Model and effort"): it holds from the next prompt
    * on, a waiting message's included, and a running turn goes on with what it has. In the log and on the record in one
-   * step. Which are offered is the caller's to know; that the harness and the provider stay, and an address that the id
-   * names, is checked here. Where the provider's address is in providers.json, the file decides, as at a start. A
-   * vendor's process is neither started nor asked. A queue that waits because the vendor refused the last
+   * step. Which are offered is the caller's to know. That the harness stays, and an address that the id names, is checked
+   * here. A vendor's process is neither started nor asked. A queue that waits because the vendor refused the last
    * choice goes on, except where only a signed message is a person's decision about it (decides).
+   *
+   * A chat of monad's own loop goes to another provider, which gets all of it, only when a person agreed to that one for
+   * this chat (decision record 0017). `agreement` is what the person agreed to: it has to be who gets the chat at this
+   * moment, and then it is written with the change. Without it the provider has to be at an address that the chat agreed to
+   * before, or that had it already. Of the provider that a chat is on the settings decide where it is, as at a start, but
+   * for one case, which needs an agreement as well (comesToCompany).
+   *
+   * Returns "same" when the choice is what is so already. Then nothing is written, but what waits for a choice goes on: the
+   * settings can have been put right since.
    */
-  setOptions(id: SessionId, options: RunOptions, by: Answerer = { kind: "computer" }): void {
+  setOptions(
+    id: SessionId,
+    options: RunOptions,
+    by: Answerer = { kind: "computer" },
+    agreement?: Receiver,
+  ): "same" | "changed" | "agreed" {
     const record = this.mustGet(id);
     if (record.status === "closed" || this.closing.has(id)) {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
     }
-    const [was, is] = [parseBackendId(record.backend), parseBackendId(options.backend)];
-    if (was === undefined || is === undefined || !isDeepStrictEqual({ ...was, model: "" }, { ...is, model: "" })) {
-      throw new Error(`session ${id} stays on its harness and provider: ${record.backend} cannot become ${options.backend}`);
-    }
-    const model = is.kind === "native" ? is.model : options.model;
+    const move = this.moveTo(record, options.backend, agreement);
+    const same = isDeepStrictEqual(runOptions(record), { model: undefined, effort: undefined, ...options });
+    const is = parseBackendId(options.backend);
+    const model = is?.kind === "native" ? is.model : options.model;
     const payload: OptionsChangedPayload = {
       backend: options.backend,
       ...(model === undefined ? {} : { model }),
       ...(options.effort === undefined ? {} : { effort: options.effort }),
+      ...(move?.isNew ? { agreed: agreement?.ask } : {}),
       ...(by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
     };
-    this.appendAndPublish(id, "options_changed", payload, () => this.store.setOptions(id, options));
+    try {
+      if (!same || move) {
+        this.appendAndPublish(id, "options_changed", payload, () => this.store.setOptions(id, record.backend, options, move?.agreed));
+      }
+    } catch (error) {
+      if (error instanceof BackendChangedError) {
+        return this.setOptions(id, options, by, agreement); // By another monadd, since this one judged: so once more.
+      }
+      throw error;
+    }
     const session = this.live.get(id);
     if (session?.switching) {
       session.switching.chose = true;
     } else if (session) {
       this.sendRefused(session);
     }
+    return move?.isNew ? "agreed" : same ? "same" : "changed";
   }
 
-  /** Another model or effort was chosen: the queue that waits because the vendor refused the last one goes on. */
+  /**
+   * What is written of a chat that goes to another provider: the ones that count as agreed from then on, with where they
+   * lead now, and whether the new one is new to it. The one that it leaves is among them where the chat is from before there
+   * was such a list. Undefined where it stays on the provider that it has and nothing is to be agreed to. Throws where it can
+   * go to no other, and what is missing: an agreement, or the provider in the settings. An agreement has to be what holds now
+   * also where none is needed.
+   */
+  private moveTo(record: SessionRecord, backend: string, agreement?: Receiver): { agreed: Array<[string, string]>; isNew: boolean } | undefined {
+    const [was, is] = [parseBackendId(record.backend), parseBackendId(backend)];
+    const [from, to] = [providerName(record.backend), providerName(backend)];
+    const moves = this.receiverOf !== undefined && from !== undefined && to !== undefined && from !== to;
+    if (is === undefined || (!moves && !isDeepStrictEqual({ ...was, model: "" }, { ...is, model: "" }))) {
+      throw new Error(`session ${record.id} stays on its harness and provider: ${record.backend} cannot become ${backend}`);
+    }
+    const receiver = this.receiverOf?.(backend);
+    if (moves && !receiver) {
+      throw new SessionOptionError("model", `no model is set up as ${backend}`);
+    }
+    const agreed = this.store.agreed(record.id);
+    const isNew = to !== undefined && (moves || agreement) ? agreed.get(to) !== receiver?.mark : this.comesToCompany(record.id, to, receiver?.mark);
+    if (agreement === undefined ? isNew : !isDeepStrictEqual(agreement, receiver)) {
+      throw new SessionWriteError("agreement_needed", `nobody agreed that session ${record.id} goes to ${backend} as it is set up now`);
+    }
+    if (from === undefined || to === undefined || !receiver || (!moves && !isNew)) {
+      return undefined;
+    }
+    const left = agreed.has(from) ? undefined : this.receiverOf?.(record.backend);
+    return { agreed: [...(left ? [[from, left.mark] as [string, string]] : []), [to, receiver.mark]], isNew };
+  }
+
+  /**
+   * Whether a chat that stays on its provider would come to the company itself now (`mark`), though the last one that it had
+   * there was a server of the settings. Such an address is gone by a file that is lost as well, so this is nobody's word on
+   * who gets the chat, as another address in the settings is. Nothing is known of a chat from before there was such a list.
+   */
+  private comesToCompany(id: SessionId, provider: string | undefined, mark: string | undefined): boolean {
+    const last = provider === undefined ? undefined : this.store.agreed(id).get(provider);
+    return mark === COMPANY_MARK && last !== undefined && last !== COMPANY_MARK;
+  }
+
+  /** Throws where a message would take the chat to a company that nobody agreed to (comesToCompany): it waits for that. */
+  private mustBeAgreed(id: SessionId, backend: string, mark: string | undefined): void {
+    const provider = providerName(backend);
+    if (this.comesToCompany(id, provider, mark)) {
+      throw new BackendSetupError(
+        `nobody agreed that this chat goes to ${provider} itself, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session`,
+        `Nobody has agreed yet that ${provider} gets this chat as it is set up now. To agree, choose its model again`,
+        "model",
+      );
+    }
+  }
+
+  /** A model or effort was chosen: the queue that waits because it cannot run with the one that the session had goes on. */
   private sendRefused(session: LiveSession): void {
     if (session.heldFor === "option" && this.decides(this.mustGet(session.id), false)) {
       this.goOn(session);
@@ -2680,6 +2832,12 @@ function notSentOf({ sent, promptSeq }: LiveSession): { notSent?: number } {
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */
 function isOver({ over }: LiveSession): boolean {
   return over.signal.aborted;
+}
+
+/** The provider of an id of monad's own loop whose address is the settings' to say. */
+function providerName(backend: string): string | undefined {
+  const spec = parseBackendId(backend);
+  return spec?.kind === "native" && spec.baseURL === undefined ? spec.provider : undefined;
 }
 
 function runOptions({ backend, model, effort }: SessionRecord): RunOptions {

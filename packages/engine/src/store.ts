@@ -73,6 +73,9 @@ export interface SessionStoreOptions {
 
 export class SessionStoreModeError extends Error {}
 
+/** Another monadd changed what the session runs on since this one read it (SessionStore.setOptions). */
+export class BackendChangedError extends Error {}
+
 /**
  * Generation of the derived index (search_fts, session_repos, index_state),
  * kept in PRAGMA user_version. A database below it has its derived tables
@@ -515,6 +518,8 @@ export class SessionStore {
       ["model", "TEXT"],
       ["effort", "TEXT"],
       ["queue_held", "INTEGER"],
+      // The providers that a chat may go to without another question, each with the mark of its address (agreed).
+      ["agreed", "TEXT"],
       // The process id of the monadd that set the session running or waiting for a question; null otherwise. A
       // monadd beside it never calls such a session stopped while that process runs (SessionManager.recoverStates).
       ["runner_pid", "INTEGER"],
@@ -768,16 +773,16 @@ export class SessionStore {
     }
   }
 
-  /** Inserts a new session record. Throws if the id already exists. */
-  create(record: SessionRecord): SessionRecord {
+  /** Inserts a new session record, with what it has agreed to by its start (agreed). Throws if the id already exists. */
+  create(record: SessionRecord, agreed: Array<[string, string]> = []): SessionRecord {
     const parsed = SessionRecordSchema.parse(record);
     if ((parsed.backend === MIXED_BACKEND) !== this.mixed) {
       throw new SessionStoreModeError("wrong database for this session");
     }
     this.db
       .query(
-        `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, model, effort, created_at, updated_at)
-         VALUES ($id, $cwd, $backend, $agentSessionId, $mode, $status, $trust, $base, $head, $pr, $execAllowlist, $title, $titleSource, $parentId, $spawnDepth, $model, $effort, $createdAt, $updatedAt)`,
+        `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, model, effort, agreed, created_at, updated_at)
+         VALUES ($id, $cwd, $backend, $agentSessionId, $mode, $status, $trust, $base, $head, $pr, $execAllowlist, $title, $titleSource, $parentId, $spawnDepth, $model, $effort, $agreed, $createdAt, $updatedAt)`,
       )
       .run({
         id: parsed.id,
@@ -798,6 +803,7 @@ export class SessionStore {
         spawnDepth: parsed.spawnDepth ?? null,
         model: parsed.model ?? null,
         effort: parsed.effort ?? null,
+        agreed: agreed.length === 0 ? null : JSON.stringify(Object.fromEntries(agreed)),
         createdAt: parsed.createdAt,
         updatedAt: parsed.updatedAt,
       });
@@ -1317,11 +1323,43 @@ export class SessionStore {
     }
   }
 
-  /** What a session runs on from its next prompt. Called alongside the event that says so, which moves updated_at. */
-  setOptions(id: SessionId, { backend, model, effort }: RunOptions): void {
-    this.db
-      .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id")
-      .run({ id, backend, model: model ?? null, effort: effort ?? null });
+  /**
+   * What a session runs on from its next prompt, in one step with the providers that count as agreed from now on, which are
+   * added to the others. Called alongside the event that says so, which moves updated_at. Only for a session that is still
+   * on `was`: another monadd can have changed that since it was judged (BackendChangedError).
+   */
+  setOptions(id: SessionId, was: string, { backend, model, effort }: RunOptions, agreed: Array<[string, string]> = []): void {
+    const changed = this.db
+      .query("UPDATE sessions SET backend = $backend, model = $model, effort = $effort WHERE id = $id AND backend = $was")
+      .run({ id, was, backend, model: model ?? null, effort: effort ?? null });
+    if (changed.changes === 0) {
+      throw new BackendChangedError(`session ${id} is not on ${was} any more`);
+    }
+    if (agreed.length > 0) {
+      this.agree(id, agreed);
+    }
+  }
+
+  /**
+   * The providers of monad's own loop that a session agreed to, each with the mark of where it led then (decision record
+   * 0017). None where the row is from before, or holds anything else. Never in a SessionRecord, which is logged and served.
+   */
+  agreed(id: SessionId): Map<string, string> {
+    const row = this.db.query<{ agreed: string | null }, { id: string }>("SELECT agreed FROM sessions WHERE id = $id").get({ id });
+    let list: unknown;
+    try {
+      list = JSON.parse(row?.agreed ?? "null");
+    } catch {
+      return new Map();
+    }
+    const entries = typeof list === "object" && list !== null && !Array.isArray(list) ? Object.entries(list) : [];
+    return new Map(entries.filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  }
+
+  /** Adds to what `agreed` gives, or puts another mark in the place of the one that is there. */
+  agree(id: SessionId, agreed: Array<[string, string]>): void {
+    const list = JSON.stringify(Object.fromEntries([...this.agreed(id), ...agreed]));
+    this.db.query("UPDATE sessions SET agreed = $list WHERE id = $id").run({ id, list });
   }
 
   /**

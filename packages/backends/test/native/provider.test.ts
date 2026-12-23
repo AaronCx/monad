@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { QueueVerdict, SessionManager } from "@aaroncx/engine";
+import { type QueueVerdict, refuseProxy, type SessionManager } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
 import {
@@ -18,6 +18,7 @@ import {
   providerErrorText,
   type ProvidersConfig,
   providersNotes,
+  secretKeys,
 } from "../../src/native/provider.ts";
 import { divert, startOpenAI } from "../fixtures/strict-servers.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
@@ -65,7 +66,7 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       },
     });
     const models = [{ id: "native:openai-compatible/qwen", model: "qwen" }];
-    const localServer = "http://127.0.0.1:8080/v1";
+    const providers = [{ id: "openai-compatible", baseURL: "http://127.0.0.1:8080/v1", here: true, paid: false, keyed: false }];
     expect(usable(nativeSetup(env))).toEqual(["native:openai-compatible/qwen"]);
     // A key in the environment configures its provider.
     expect(usable(nativeSetup({ ...env, ANTHROPIC_API_KEY: "sk-test" }))).toEqual([
@@ -79,7 +80,7 @@ describe("the native backends a phone may start (decision record 0014)", () => {
         models: { "openai-compatible/qwen": {} },
         mixedModels,
       });
-      expect(nativeSetup(env)).toEqual({ models, localServer });
+      expect(nativeSetup(env)).toEqual({ models, providers });
     }
   });
 
@@ -92,7 +93,8 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     expect([models, wrong?.detail]).toEqual([[], expect.stringContaining("providers.openai (unrecognized_keys)")]);
     expect(wrong?.detail).not.toContain(SECRET);
 
-    const form = '"<provider>/<model>", without an address, and the providers are openai-compatible, anthropic, openai';
+    const form =
+      '"<provider>/<model>", without an address. The provider is anthropic, openai or openrouter, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
     const nothing = {
       hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
       detail: `no model is set up for monad's own loop. Name one under "models" in ${file()}: ${form}`,
@@ -105,9 +107,9 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     // Beside a good one too. The names themselves are not said: a key can be in the wrong place.
     write({
       providers: { openai: { apiKey: SECRET } },
-      models: { "openai/gpt-x": {}, "opanai/gpt-y": {}, [SECRET]: {}, "openai-compatible/x@http://192.0.2.1/v1": {} },
+      models: { "openai/gpt-x": {}, "OpenAI/gpt-y": {}, [SECRET]: {}, "openai-compatible/x@http://192.0.2.1/v1": {} },
     });
-    expect(nativeSetup(env)).toEqual({
+    expect(nativeSetup(env)).toMatchObject({
       models: [{ id: "native:openai/gpt-x", model: "gpt-x" }],
       wrong: {
         hint: "providers.json names a model in a way that monad does not know. On the computer run: monad harness",
@@ -202,6 +204,7 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       const setup = nativeSetup(env);
       expect(setup).toEqual({
         models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
+        providers: [expect.objectContaining({ id: "openai-compatible" })],
         wrong: {
           hint: "providers.json names a model in a way that monad does not know. On the computer run: monad harness",
           detail: `1 of the names under "models" in ${file()} looks like an API key, so monad neither offers nor prints it. A key goes under "providers", as "apiKey"`,
@@ -231,7 +234,8 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       "/Users/somebody/q.gguf",
     ])("keeps that name: %s", (name) => {
       write({ providers: { "openai-compatible": { baseURL: "https://models.example/v1" } }, models: { [`openai-compatible/${name}`]: {} } });
-      expect(nativeSetup(env)).toEqual({ models: [{ id: `native:openai-compatible/${name}`, model: name }] });
+      const { models, wrong } = nativeSetup(env);
+      expect([models, wrong]).toEqual([[{ id: `native:openai-compatible/${name}`, model: name }], undefined]);
     });
   });
 
@@ -256,8 +260,83 @@ describe("the native backends a phone may start (decision record 0014)", () => {
   test("a server on another computer is not one that monad looks for", () => {
     for (const baseURL of ["https://models.example/v1", "http://192.0.2.1:8080/v1"]) {
       write({ providers: { "openai-compatible": { baseURL } }, models: { "openai-compatible/qwen": {} } });
-      expect(nativeSetup(env)).toEqual({ models: [{ id: "native:openai-compatible/qwen", model: "qwen" }] });
+      expect(nativeSetup(env)).toEqual({
+        models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
+        providers: [{ id: "openai-compatible", baseURL, here: false, paid: false, keyed: false }],
+      });
     }
+  });
+
+  test("a misspelled provider without an address is one that cannot run, and says how to put it right", () => {
+    write({ providers: { openai: { apiKey: SECRET } }, models: { "openai/gpt-x": {}, "opanai/gpt-y": {}, "constructor/x": {} } });
+    const { models, unready, providers, wrong } = nativeSetup(env);
+    expect([models.map(({ id }) => id), providers?.map(({ id }) => id), wrong]).toEqual([["native:openai/gpt-x"], ["openai"], undefined]);
+    expect(unready).toEqual(
+      [["opanai", "gpt-y"], ["constructor", "x"]].map(([provider, model]) => ({
+        provider: provider as string,
+        wrong: {
+          hint: `A model of ${provider} is not set up for monad. On the computer run: monad harness`,
+          detail: `${provider}/${model} cannot run: native:${provider} needs a base URL: set providers["${provider}"].baseURL in ${file()}. Only anthropic, openai and openrouter have one of their own`,
+        },
+      })),
+    );
+  });
+
+  test("a key in the place of a provider's name is counted, and not said", () => {
+    const configured = "0a1b2c3d".repeat(4);
+    write({ providers: { openai: { apiKey: configured } }, models: { "openai/gpt-x": {}, [`${SECRET}/x`]: {}, [`${configured}/x`]: {} } });
+    const setup = nativeSetup(env);
+    expect([setup.models.length, setup.unready]).toEqual([1, undefined]);
+    expect(setup.wrong?.detail).toStartWith(`2 of the names under "models" in ${file()} look like an API key`);
+    expect([SECRET, configured].filter((key) => JSON.stringify(setup).includes(key))).toEqual([]);
+  });
+
+  describe("what a list says of a provider", () => {
+    const seen = (id: string, entry: object | undefined, more: Record<string, string> = {}) => {
+      write({ providers: entry && { [id]: entry }, models: { [`${id}/m`]: {} } });
+      return nativeSetup({ ...env, ...more }).providers?.[0];
+    };
+    const OWN = { anthropic: "https://api.anthropic.com/v1", openai: "https://api.openai.com/v1", openrouter: "https://openrouter.ai/api/v1" };
+    const COMPANY = { anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter" };
+
+    test.each(["anthropic", "openai", "openrouter"] as const)("%s is the company at its own address alone", (id) => {
+      const own = { id, company: COMPANY[id], baseURL: OWN[id], here: false, paid: true, keyed: true };
+      expect(seen(id, { apiKey: SECRET })).toEqual(own);
+      expect(seen(id, { apiKey: SECRET, baseURL: `${OWN[id]}/` })).toEqual({ ...own, baseURL: `${OWN[id]}/` });
+      // Paid by use there, also before it has a key.
+      expect(seen(id, undefined)).toEqual({ ...own, keyed: false });
+      for (const [baseURL, here] of [["http://127.0.0.1:9/v1", true], ["https://gateway.example/v1", false], [OWN[id].replace("https", "http"), false], [`${OWN[id]}/beta`, false]] as const) {
+        expect(seen(id, { apiKey: SECRET, baseURL })).toEqual({ id, baseURL, here, paid: true, keyed: true });
+      }
+    });
+
+    test("a server is on this computer at an address that leads nowhere else, and there no proxy may get its requests", () => {
+      for (const [host, here] of [
+        ...["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"].map((host) => [host, true] as const),
+        ...["192.0.2.7", "[2001:db8::7]", "pc", "pc.local", "0.0.0.0.example"].map((host) => [host, false] as const),
+      ]) {
+        const baseURL = `http://${host}:9/v1`;
+        expect({ host, ...seen("pc", { baseURL }) }).toMatchObject({ host, here });
+        const throughProxy = expect(() => refuseProxy(baseURL, { HTTP_PROXY: "http://proxy.example:3128" }));
+        (here ? throughProxy : throughProxy.not).toThrow(`add ${host} to NO_PROXY`);
+      }
+    });
+
+    test("paid by use is one with a real key, unless its entry says otherwise", () => {
+      const at = { baseURL: "http://127.0.0.1:9/v1" };
+      const paid = (entry: object) => {
+        const { paid, keyed } = seen("pc", { ...at, ...entry }) as { paid: boolean; keyed: boolean };
+        return [paid, keyed];
+      };
+      expect([paid({}), paid({ apiKey: SECRET }), paid({ apiKey: "ollama" }), paid({ apiKey: "not-needed" })]).toEqual([
+        [false, false],
+        [true, true],
+        [false, false],
+        [false, false],
+      ]);
+      expect([paid({ apiKey: SECRET, paid: false }), paid({ paid: true })]).toEqual([[false, true], [true, false]]);
+      expect(seen("openai-compatible", at, { MONAD_OPENAI_COMPATIBLE_API_KEY: SECRET })).toMatchObject({ paid: true });
+    });
   });
 
   test("whether the server on this computer listens, without a word to it or to a proxy", async () => {
@@ -312,12 +391,17 @@ describe("providers.json", () => {
 
   test.each([
     ["a misspelled setting", { providers: { openai: { apikey: SECRET } } }, "providers.openai (unrecognized_keys)"],
-    ["an unknown provider", { providers: { gemini: { apiKey: SECRET } } }, "providers"],
+    ["a provider's name with a capital", { providers: { Pc: { apiKey: SECRET } } }, "providers.<name> (a provider's name has 1 to 32 small letters, digits and -, and no key in it)"],
+    ["a provider's name of 33 characters", { providers: { ["p".repeat(33)]: { apiKey: SECRET } } }, "providers.<name> (a provider's name"],
+    ["a provider's name with a slash", { providers: { "pc/qwen": { apiKey: SECRET } } }, "providers.<name> (a provider's name"],
+    ["an empty provider's name", { providers: { "": { apiKey: SECRET } } }, "providers.<name> (a provider's name"],
+    ["a misspelled setting under a name of one's own", { providers: { pc: { baseUrl: SECRET } } }, "providers.<name> (unrecognized_keys)"],
+    ["a price that is no yes or no", { providers: { openai: { paid: SECRET } } }, "providers.openai.paid (invalid_type)"],
     ["a base URL with a key in it", { providers: { openai: { baseURL: `https://h/v1?key=${SECRET}` } } }, "providers.openai.baseURL"],
     ["a key of the wrong type", { providers: { openai: { apiKey: [SECRET] } } }, "providers.openai.apiKey (invalid_type)"],
     ["a clock longer than a timer takes", { loop: { wallClockMs: 2 ** 31 } }, "loop.wallClockMs (too_big)"],
     ["not an object", [SECRET], "the top level (invalid_type)"],
-    ["a key where a provider's name belongs", { providers: { [SECRET]: { apiKey: "x" } } }, "providers (unrecognized_keys)"],
+    ["a key where a provider's name belongs", { providers: { [SECRET]: { apiKey: "x" } } }, "providers.<name> (a provider's name"],
     ["a key where a model's name belongs", { models: { [SECRET]: { contextWindow: "x" } } }, "models.<name>.contextWindow (invalid_type)"],
   ])("%s is an error that names the setting and no value", (_name, content, where) => {
     write(content);
@@ -454,6 +538,34 @@ describe("where a key goes", () => {
     expect(configuredKeys(loadProvidersConfig(env), { ...env, OPENAI_API_KEY: SECRET }).sort()).toEqual([SECRET, "sk-file-anthropic", "sk-file-openai"].sort());
   });
 
+  test("four providers with three keys: each address gets its own key alone, and all of them are known as keys", async () => {
+    const keys = { anthropic: "sk-ant-0123456789-one", openrouter: "sk-or-v1-0123456789-two", groq: "gsk_0123456789three" };
+    write({
+      providers: {
+        anthropic: { apiKey: keys.anthropic },
+        openrouter: { apiKey: keys.openrouter },
+        groq: { apiKey: keys.groq, baseURL: "https://models.example/v1" },
+        pc: { baseURL: "http://192.0.2.7:11434/v1" },
+      },
+    });
+    const where = {
+      "anthropic/m": ["https://api.anthropic.com/v1/messages", keys.anthropic],
+      "openrouter/some/m": ["https://openrouter.ai/api/v1/chat/completions", keys.openrouter],
+      "groq/m": ["https://models.example/v1/chat/completions", keys.groq],
+      "pc/m": ["http://192.0.2.7:11434/v1/chat/completions", undefined],
+    };
+    for (const [id, [address, own]] of Object.entries(where)) {
+      const { url, headers, body } = await requestFrom(id);
+      const sent = JSON.stringify([...headers, body]);
+      expect([id, url, Object.values(keys).filter((key) => sent.includes(key))]).toEqual([id, address as string, own ? [own] : []]);
+    }
+    const config = loadProvidersConfig(env);
+    expect(configuredKeys(config, env).sort()).toEqual(Object.values(keys).sort());
+    expect(secretKeys(config, env).sort()).toEqual(Object.values(keys).sort());
+    // openrouter's can come from the environment like those of the other two companies.
+    expect((await requestFrom("openrouter/some/m", { OPENROUTER_API_KEY: SECRET })).headers.get("authorization")).toBe(`Bearer ${SECRET}`);
+  });
+
   test("a configured base URL gets that provider's key", async () => {
     write({ providers: { anthropic: { apiKey: SECRET, baseURL: "https://gateway.example/v1" } } });
     const { url, headers } = await requestFrom("anthropic/claude-x");
@@ -519,7 +631,7 @@ describe("what does not start", () => {
     buildNativeModel(spec(id), loadProvidersConfig(env), { ...env, ...keys }, { idBaseUrl: "any" });
 
   test("without a key or a base URL: the message says where to put it", () => {
-    for (const [provider, variable] of [["anthropic", "ANTHROPIC_API_KEY"], ["openai", "OPENAI_API_KEY"]] as const) {
+    for (const [provider, variable] of [["anthropic", "ANTHROPIC_API_KEY"], ["openai", "OPENAI_API_KEY"], ["openrouter", "OPENROUTER_API_KEY"]] as const) {
       expect(thrown(build(`${provider}/m`, { [variable]: "  " }))).toBe(
         `native:${provider} needs an API key: set ${variable} in the environment monadd was started from, or add providers.${provider}.apiKey to ${file()} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
       );
@@ -548,13 +660,20 @@ describe("what does not start", () => {
     },
   );
 
-  test("a session on such an id fails to start, with the reason in its log", async () => {
+  test("a session on such an id fails to start: the reason is for the computer, and its log, which phones read, says where to look", async () => {
     const { manager, store } = await session([], {}, undefined);
-    const create = manager.create({ cwd: home, backend: "native:openai/gpt-x" });
-    expect(create).rejects.toThrow("native:openai needs an API key");
-    await create.catch(() => {});
-    const failed = manager.list().find(({ backend }) => backend === "native:openai/gpt-x");
-    expect(errors(store.replay(failed?.id as string))[0]).toContain("native:openai needs an API key");
+    const said = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const failure = await manager.create({ cwd: home, backend: "native:openai/gpt-x" }).then(String, String);
+      expect(failure).toContain("native:openai needs an API key: set OPENAI_API_KEY");
+      const failed = manager.list().find(({ backend }) => backend === "native:openai/gpt-x");
+      expect(errors(store.replay(failed?.id as string))).toEqual([
+        "monad cannot use openai as it is set up now. On the computer run: monad harness",
+      ]);
+      expect(said.mock.calls.flat().join("\n")).toContain("native:openai needs an API key: set OPENAI_API_KEY");
+    } finally {
+      said.mockRestore();
+    }
   });
 
   test("a model given as a string never reaches the SDK's gateway", async () => {
@@ -598,6 +717,27 @@ describe("what only a company's own address gets", () => {
     expect([url, body.cache_control]).toEqual(["https://api.anthropic.com/v1/messages", EPHEMERAL]);
     configured("anthropic", undefined, { cacheControl: { ...EPHEMERAL, ttl: "1h" } });
     expect((await requestFrom("anthropic/m", keys)).body.cache_control).toEqual({ ...EPHEMERAL, ttl: "1h" });
+  });
+
+  test("OpenRouter: the mark for Claude's models alone, and only there", async () => {
+    const at = (baseURL?: string, providerOptions?: object) =>
+      write({
+        providers: { openrouter: { apiKey: SECRET, baseURL } },
+        models: { "openrouter/anthropic/claude-x": { providerOptions } },
+      });
+    at();
+    const { url, body, native } = await requestFrom("openrouter/anthropic/claude-x");
+    expect([url, body.cache_control, body.max_tokens]).toEqual(["https://openrouter.ai/api/v1/chat/completions", EPHEMERAL, 8192]);
+    expect([native.settings.contextWindow, native.thinking]).toEqual([128_000, expect.objectContaining({ sent: false })]);
+    const other = await requestFrom("openrouter/z-ai/glm-5");
+    expect(Object.keys(other.body).sort()).toEqual(["max_tokens", "messages", "model", "stream", "stream_options"]);
+    // What a model thought goes back to any of them.
+    expect(other.native.thinking).toBeDefined();
+    at(undefined, { cache_control: { ...EPHEMERAL, ttl: "1h" }, provider: { data_collection: "deny" } });
+    expect((await requestFrom("openrouter/anthropic/claude-x")).body).toMatchObject({ cache_control: { ...EPHEMERAL, ttl: "1h" }, provider: { data_collection: "deny" } });
+    at("https://gateway.example/v1");
+    const gateway = await requestFrom("openrouter/anthropic/claude-x");
+    expect([gateway.url, gateway.body.cache_control, gateway.native.thinking]).toEqual(["https://gateway.example/v1/chat/completions", undefined, undefined]);
   });
 
   test("a gateway in their place is asked as before", async () => {
@@ -851,13 +991,18 @@ describe("a proxy in the environment", () => {
         },
       });
     const [target, forwarder] = [listen("target"), listen("proxy")];
-    const baseURL = `http://127.0.0.1:${target.port}/v1`;
+    const at = (host: string) => `http://${host}:${target.port}/v1`;
     const source = (path: string) => JSON.stringify(import.meta.resolve(`../../src/native/${path}`));
     const code = `
       import { buildNativeModel } from ${source("provider.ts")};
       import { httpChecksCaller } from ${source("tools/checks.ts")};
-      const config = { providers: { "openai-compatible": { baseURL: "${baseURL}", apiKey: "KEY" } } };
+      const config = { providers: { "openai-compatible": { baseURL: "${at("127.0.0.1")}", apiKey: "KEY" }, all: { baseURL: "${at("0.0.0.0")}" } } };
       const id = { kind: "native", provider: "openai-compatible", model: "m" };
+      try {
+        await buildNativeModel({ ...id, provider: "all" }, config, { MONAD_HOME: "none" }, { idBaseUrl: "any" }).model.doStream({ prompt: [] });
+      } catch (error) {
+        console.log(error.message);
+      }
       try {
         // What counts is the environment the process has, not the one it is told to use.
         const { model } = buildNativeModel(id, config, { MONAD_HOME: "none" }, { idBaseUrl: "any" });
@@ -877,7 +1022,7 @@ describe("a proxy in the environment", () => {
     };
     const HTTP_PROXY = `http://127.0.0.1:${forwarder.port}`;
     try {
-      expect(await run({ HTTP_PROXY })).toMatch(/^HTTP_PROXY is set.*\nlist_checks failed: Error: HTTP_PROXY is set/);
+      expect(await run({ HTTP_PROXY })).toMatch(/^HTTP_PROXY is set.*add 0\.0\.0\.0 to.*\nHTTP_PROXY is set.*\nlist_checks failed: Error: HTTP_PROXY is set/);
       expect(reached).toEqual([]);
       expect(await run({ HTTP_PROXY, NO_PROXY: "127.0.0.1" })).toEndWith("list_checks failed: HTTP 400\n");
       expect(reached).toEqual(["target /v1/chat/completions Bearer KEY", "target /mcp/s Bearer TOKEN"]);

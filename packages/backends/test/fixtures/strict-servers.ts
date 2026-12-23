@@ -376,22 +376,28 @@ function responseEvents(output: Json[]): object[] {
  * - "gemini": Google's, where the first call of each step of the running turn needs its mark
  *   (https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures);
  * - "openrouter": reasoning_details, which come in pieces and go back whole and as they were
- *   (https://openrouter.ai/docs/guides/best-practices/reasoning-tokens).
+ *   (https://openrouter.ai/docs/guides/best-practices/reasoning-tokens), and cache_control for Claude's models
+ *   (https://openrouter.ai/docs/guides/best-practices/prompt-caching). It has its own path and wants a key.
  */
 export function startGateway(form?: "gemini" | "openrouter") {
   /** What each answer had of it, by the id of its first call. */
   const given = new Map<string, unknown>();
   const marks: string[] = [];
   const FIELDS = ["model", "messages", "max_tokens", "tools", "tool_choice", "stream", "stream_options"];
+  const PATH = form === "openrouter" ? "/api/v1/chat/completions" : "/v1/chat/completions";
   const OF_A_MESSAGE = ["role", "content", "tool_calls", "tool_call_id", ...(form === "openrouter" ? ["reasoning_details"] : [])];
   const markOf = (message: Json) =>
     form === "gemini" ? message.tool_calls[0].extra_content?.google?.thought_signature : message.reasoning_details;
-  return serve(({ path, body }) => {
-    if (path !== "/v1/chat/completions") {
+  return serve(({ path, headers, body }) => {
+    if (path !== PATH) {
       refuse(`no such path: ${path}`, 404);
     }
+    if (form === "openrouter" && !headers.get("authorization")?.startsWith("Bearer ")) {
+      refuse("No auth credentials found", 401);
+    }
     const messages: Json[] = body.messages;
-    const other = Object.keys(body).filter((name) => !FIELDS.includes(name));
+    const isMarked = form === "openrouter" && body.model.startsWith("anthropic/") && isDeepStrictEqual(body.cache_control, { type: "ephemeral" });
+    const other = Object.keys(body).filter((name) => !FIELDS.includes(name) && !(isMarked && name === "cache_control"));
     const inside = messages.flatMap((message) => Object.keys(message).filter((name) => !OF_A_MESSAGE.includes(name)));
     if (other.length + inside.length > 0) {
       refuse(`Unrecognized request argument supplied: ${[...other, ...inside]}`);

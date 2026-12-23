@@ -66,6 +66,12 @@ export class DeviceLimiter {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** Whether the device has an act left in this window. Counts none. */
+  has(deviceId: string): boolean {
+    const since = this.now() - this.windowMs;
+    return (this.acts.get(deviceId) ?? []).filter((time) => time > since).length < this.limit;
+  }
+
   /** Counts one act. False when the device had its number of them in this window: then it does not count. */
   take(deviceId: string): boolean {
     const now = this.now();

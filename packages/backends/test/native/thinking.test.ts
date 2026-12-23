@@ -10,8 +10,8 @@ import { call, cleanUpDaemons, errors, finish, type Part, type Script, say, scri
 
 /**
  * What a model thought in the running turn goes back to it, and nowhere else (decision record 0011). The servers refuse
- * what the real ones refuse by their documentation. OpenRouter has no name in the ids yet, and Google's own address is
- * one of the compatible ones, which get nothing new, so for these two the wrapper is put around the SDK's model here.
+ * what the real ones refuse by their documentation. Google's own address is one of the compatible ones, which get
+ * nothing new, so for it the wrapper is put around the SDK's model here.
  */
 
 setDefaultTimeout(60_000);
@@ -33,12 +33,12 @@ const PER_STEP = { claude: 3, openai: 2, gemini: 1, openrouter: 4 };
 /** A session on a server of this form, with a file to read. */
 async function at(form: Form, model: object = {}, text = "the readme\n") {
   let setup: Setup;
-  if (form === "claude" || form === "openai") {
-    server = form === "claude" ? startClaude() : startOpenAI();
-    diverted = divert({ "https://api.anthropic.com": server, "https://api.openai.com": server });
-    const name = form === "claude" ? "anthropic" : "openai";
-    const config = { providers: { [name]: { apiKey: "sk-test-0123456789" } }, models: { [`${name}/x`]: model } };
-    setup = { backend: `native:${name}/x`, config, options: { model: undefined } };
+  if (form !== "gemini") {
+    server = form === "claude" ? startClaude() : form === "openai" ? startOpenAI() : startGateway(form);
+    diverted = divert({ "https://api.anthropic.com": server, "https://api.openai.com": server, "https://openrouter.ai": server });
+    const name = { claude: "anthropic/x", openai: "openai/x", openrouter: "openrouter/anthropic/x" }[form];
+    const config = { providers: { [name.split("/", 1)[0] as string]: { apiKey: "sk-test-0123456789" } }, models: { [name]: model } };
+    setup = { backend: `native:${name}`, config, options: { model: undefined } };
   } else {
     server = startGateway(form);
     const { chatModel } = createOpenAICompatible({ name: "local", baseURL: `${server.url}/v1`, includeUsage: true });

@@ -115,7 +115,7 @@ async function setup(host: FolderHost = {}) {
     harnessList({ state: "unknown" }, {
       models: [{ id: "native:openai-compatible/qwen", model: "qwen" }],
       unready: [{ provider: "openai", wrong: { hint: "", detail: "" } }],
-    });
+    }, { machine: "Mac mini", secret: "" });
   const door = new AppDoor({ manager, store, projects, env, harnesses, dbPath, configPath, port: 0, testMode: false, version: "0", log: () => {} });
   cleanups.push(async () => {
     await door.close();
@@ -700,7 +700,7 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
       for (const pid of gitsBelow(root)) {
         process.kill(pid, "SIGKILL");
       }
-      const pids = existsSync(vendorLog) ? readFileSync(vendorLog, "utf8").trim().split("\n").map((line) => JSON.parse(line).pid as number) : [];
+      const pids = existsSync(vendorLog) ? readFileSync(vendorLog, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line).pid as number) : [];
       for (const pid of new Set(pids)) {
         try {
           process.kill(pid, "SIGKILL");

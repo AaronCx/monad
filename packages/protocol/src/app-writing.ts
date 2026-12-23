@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NativeProviderSchema } from "./backend.ts";
 import { SessionIdSchema } from "./session.ts";
 
 /**
@@ -69,6 +70,8 @@ export type NewPrompt = z.infer<typeof NewPromptSchema>;
 
 const ModelIdSchema = z.string().min(1).max(200);
 const EffortSchema = z.string().min(1).max(100);
+/** The id of a backend in the machine's list. Any text: one that is not in it gets a refusal that says so. */
+const ListedBackendSchema = z.string().min(1).max(300);
 
 /**
  * POST /app/v1/sessions, signed. A projectId that is absent or null is a plain chat in a folder of its own. The
@@ -80,7 +83,7 @@ export const NewSessionSchema = z
   .strictObject({
     projectId: z.string().max(64).nullable().optional(),
     folder: FolderRefSchema.nullable().optional(),
-    backend: z.string().min(1).max(300),
+    backend: ListedBackendSchema,
     model: ModelIdSchema.nullable().optional(),
     effort: EffortSchema.nullable().optional(),
     mode: z.string().max(32),
@@ -94,12 +97,27 @@ export type NewSession = z.infer<typeof NewSessionSchema>;
 
 /**
  * PUT /app/v1/sessions/:id/options: the model, the effort or both, for the messages from the next one on. What is not
- * named stays, and null is refused, so nobody takes it for "the vendor's own". The harness has no field here.
+ * named stays, and null is refused, so nobody takes it for "the vendor's own". Or, since providers-v1, `backend` alone:
+ * the id of a model of monad's own loop in the machine's list, at a provider that the chat is on or agreed to.
  */
-export const ChangeOptionsSchema = z
-  .strictObject({ model: ModelIdSchema.optional(), effort: EffortSchema.optional() })
-  .refine(({ model, effort }) => model !== undefined || effort !== undefined, { error: "name a model or an effort" });
+export const ChangeOptionsSchema = z.union([
+  z
+    .strictObject({ model: ModelIdSchema.optional(), effort: EffortSchema.optional() })
+    .refine(({ model, effort }) => model !== undefined || effort !== undefined, { error: "name a model or an effort" }),
+  z.strictObject({ backend: ListedBackendSchema }),
+]);
 export type ChangeOptions = z.infer<typeof ChangeOptionsSchema>;
+
+/**
+ * POST /app/v1/sessions/:id/provider, signed: a person agrees that this provider gets the whole chat, and the chat goes on
+ * there (decision record 0017). `ask` and `mark` are the provider's own from one and the same answer with the machine's
+ * list (ModelProvider), letter for letter.
+ */
+export const AgreeToProviderSchema = z.strictObject({
+  backend: ListedBackendSchema,
+  ask: z.string().min(1).max(2000),
+  mark: z.string().min(1).max(64),
+});
 
 /** The answer to a message: it started a turn, or waits in the queue; "withdrawn" when its id was taken back. */
 export const PromptStateSchema = z.enum(["started", "queued", "withdrawn"]);
@@ -207,18 +225,6 @@ export const ModelChoiceSchema = z.strictObject({
 export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
 
 /**
- * GET and PUT /app/v1/sessions/:id/options: what the session can run on, and what its next message runs with.
- * SessionOptions in the phone's code. An absent model or effort is the vendor's own. The model can be missing in the
- * list, when the vendor offers it no more.
- */
-export const SessionOptionsSchema = z.strictObject({
-  models: z.array(ModelChoiceSchema),
-  model: z.string().optional(),
-  effort: z.string().optional(),
-});
-export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
-
-/**
  * How a backend stands: signed in and able to start; its vendor's login is missing; its program, or the model it
  * needs, is not set up on the computer; its program or its model server does not answer; or monadd does not know,
  * because it has not asked yet or got no clear answer. A session may be started with a "ready" one and with an
@@ -226,6 +232,29 @@ export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
  */
 export const BackendStateSchema = z.enum(["ready", "not_signed_in", "not_installed", "unreachable", "unknown"]);
 export type BackendState = z.infer<typeof BackendStateSchema>;
+
+/**
+ * Who gets a chat that runs on a model of monad's own loop (decision record 0017). `ask` is a finished text of monad's
+ * own, for the person who sends a chat there, to be shown as it is. No address, path or key is in any of it.
+ */
+export const ModelProviderSchema = z.strictObject({
+  /** The provider's name in the backend's id. */
+  id: NativeProviderSchema,
+  /** To show: the company's name at its own address alone, else the same as `id`. */
+  name: z.string(),
+  /** Whether the server is on the computer that monadd runs on. */
+  here: z.boolean(),
+  /** Whether it is paid by use, as far as monad knows. */
+  paid: z.boolean(),
+  ask: z.string(),
+  /**
+   * Stands for the server's address, which `ask` does not say: another one as soon as that changes, and the word "company"
+   * at a company's own. Never shown. It goes back as it is with an agreement, so that this is about the server of which
+   * the person read.
+   */
+  mark: z.string(),
+});
+export type ModelProvider = z.infer<typeof ModelProviderSchema>;
 
 /**
  * A backend of this monadd, in GET /app/v1/machine. MachineInfo.Backend in the phone's code. A reader takes the
@@ -246,10 +275,29 @@ export const MachineBackendSchema = z.strictObject({
   hint: z.string().optional(),
   /** harness-v1: of the harness, where monadd starts the version it was checked against. */
   version: z.string().optional(),
+  /** Of a backend of monad's own loop. Absent where the provider has no address, and from an older monadd. */
+  provider: ModelProviderSchema.optional(),
   /** Absent where they are not known without starting one, and where no model can run. */
   models: z.array(ModelChoiceSchema).optional(),
 });
 export type MachineBackend = z.infer<typeof MachineBackendSchema>;
+
+/**
+ * GET and PUT /app/v1/sessions/:id/options: what the session can run on, and what its next message runs with.
+ * SessionOptions in the phone's code. An absent model or effort is the vendor's own. The model can be missing in the
+ * list, when the vendor offers it no more.
+ */
+export const SessionOptionsSchema = z.strictObject({
+  models: z.array(ModelChoiceSchema),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  /**
+   * providers-v1: models of monad's own loop that this session runs or ran on and that the machine's list does not have,
+   * because the computer's settings do not name them. They are chosen like those of the list. Absent where there is none.
+   */
+  own: z.array(MachineBackendSchema).optional(),
+});
+export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
 
 // ---------------------------------------------------------------- the master listener's /v1/projects
 

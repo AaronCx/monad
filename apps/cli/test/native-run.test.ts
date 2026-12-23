@@ -450,7 +450,7 @@ test("a prompt that fails ends with 1", async () => {
 
 test("a backend monad does not know is refused before anything starts, and one monadd refuses says why", async () => {
   const requests = fake.requests.length;
-  const unknown = await monad(["run", "--backend", "native:gemini/x"]);
+  const unknown = await monad(["run", "--backend", "native:Gemini/x"]);
   expect(unknown).toEqual({
     code: 1,
     stdout: "",

@@ -37,7 +37,7 @@ import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createControlHandler } from "./control.ts";
-import { Harnesses } from "./harnesses.ts";
+import { Harnesses, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
@@ -210,7 +210,7 @@ const checksMcp = (sessionId: string) =>
 const scratchRoot = join(stateDir, "scratch");
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
-const manager = new SessionManager({
+const manager: SessionManager = new SessionManager({
   store,
   ...(Number.isFinite(idleEndEnv) && idleEndEnv > 0 ? { idleEndMs: idleEndEnv } : {}),
   createBackend: createBackendFactory({
@@ -233,6 +233,7 @@ const manager = new SessionManager({
       },
     }),
   }),
+  receiverOf: (backend) => receiverOf(backend, process.env, { machine: door.machineName(), secret: token }),
 });
 
 const startedAt = new Date();
@@ -267,7 +268,8 @@ const door = new AppDoor({
       revoke: (id: string) => mixed?.sessions.revokeDevice(id),
     },
   }),
-  harnesses: () => harnesses.list(),
+  harnesses: (machine) => harnesses.list({ machine, secret: token }),
+  unlisted: (ids, machine) => unlisted(ids, process.env, { machine, secret: token }),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,
@@ -276,7 +278,7 @@ const door = new AppDoor({
     writeDaemonInfo(appPort);
     if (appPort !== undefined) {
       // Asked before the first phone does, whose answer does not wait for it.
-      harnesses.list();
+      harnesses.list({ machine: door.machineName(), secret: token });
     }
   },
 });
@@ -320,7 +322,7 @@ const controlHandler = createControlHandler({
   mixed: openMixed,
   mixedDestinations: mixedResolver.list,
   mixedUnavailable: mixedResolver.unavailable,
-  harnesses: () => harnesses.look(),
+  harnesses: () => harnesses.look({ machine: door.machineName(), secret: token }),
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time

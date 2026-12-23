@@ -44,8 +44,8 @@ const vendorLog = () => join(root, "vendor.jsonl");
 function asked(): Array<{ pid: number; method: string; cwd?: string }> {
   return existsSync(vendorLog())
     ? readFileSync(vendorLog(), "utf8")
-        .trim()
         .split("\n")
+        .slice(0, -1) // What has no line break yet is still being written.
         .map((line) => JSON.parse(line))
     : [];
 }
@@ -117,6 +117,15 @@ test("a phone learns what is wrong, and only the computer learns where", async (
       state: "unreachable",
       harness: { id: "monad", name: "monad" },
       hint: "The model server on the computer does not answer. Start it there.",
+      // Who would get a chat there (decision record 0017). An app from before that leaves it out as it reads.
+      provider: {
+        id: "openai-compatible",
+        name: "openai-compatible",
+        here: true,
+        paid: false,
+        ask: expect.stringMatching(/^The model server that is set up in monad's settings on \S+ gets this whole chat: .* No price is known for it\.$/),
+        mark: expect.stringMatching(/^[0-9a-f]{16}$/),
+      },
       models: [{ id: "qwen", name: "qwen" }],
     },
   ]);

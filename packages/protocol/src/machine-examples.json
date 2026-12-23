@@ -54,6 +54,14 @@
             "state": "unreachable",
             "harness": { "id": "monad", "name": "monad" },
             "hint": "The model server on the computer does not answer. Start it there.",
+            "provider": {
+              "id": "openai-compatible",
+              "name": "openai-compatible",
+              "here": true,
+              "paid": false,
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
+            },
             "models": [{ "id": "qwen", "name": "qwen" }]
           },
           {
@@ -61,6 +69,14 @@
             "name": "gpt-x",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai",
+              "name": "OpenAI",
+              "here": false,
+              "paid": true,
+              "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "company"
+            },
             "models": [{ "id": "gpt-x", "name": "gpt-x" }]
           }
         ]
@@ -113,6 +129,14 @@
             "name": "qwen",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai-compatible",
+              "name": "openai-compatible",
+              "here": true,
+              "paid": false,
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
+            },
             "models": [{ "id": "qwen", "name": "qwen" }]
           },
           {
@@ -120,6 +144,14 @@
             "name": "openai",
             "state": "not_installed",
             "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai",
+              "name": "OpenAI",
+              "here": false,
+              "paid": true,
+              "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use. The whole chat is sent again with every message, often several times for one.",
+              "mark": "company"
+            },
             "hint": "A model of openai is not set up for monad. On the computer run: monad harness"
           },
           {
@@ -154,6 +186,14 @@
             "name": "qwen",
             "state": "ready",
             "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai-compatible",
+              "name": "openai-compatible",
+              "here": true,
+              "paid": false,
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
+            },
             "models": [{ "id": "qwen", "name": "qwen" }]
           }
         ]
@@ -179,7 +219,117 @@
             "name": "qwen",
             "state": "unknown",
             "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai-compatible",
+              "name": "openai-compatible",
+              "here": true,
+              "paid": false,
+              "ask": "The model server that is set up in monad's settings on Build box gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "8694a83d33a05ae4"
+            },
             "models": [{ "id": "qwen", "name": "qwen" }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "models of a company, of a gateway and of the owner's own servers, and a name without an address",
+      "answer": {
+        "id": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+        "name": "Build box",
+        "platform": "darwin",
+        "version": "0.1.0",
+        "capabilities": ["machine-v1", "start-v1", "harness-v1"],
+        "backends": [
+          {
+            "id": "claude-acp",
+            "name": "Claude",
+            "state": "ready",
+            "harness": { "id": "claude-code", "name": "Claude Code" },
+            "version": "2.1.341"
+          },
+          {
+            "id": "native:anthropic/claude-x",
+            "name": "claude-x",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "anthropic",
+              "name": "Anthropic",
+              "here": false,
+              "paid": true,
+              "ask": "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "company"
+            },
+            "models": [{ "id": "claude-x", "name": "claude-x" }]
+          },
+          {
+            "id": "native:openrouter/anthropic/claude-x",
+            "name": "anthropic/claude-x",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openrouter",
+              "name": "OpenRouter",
+              "here": false,
+              "paid": true,
+              "ask": "OpenRouter gets this whole chat and passes it on to whoever runs the model: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "company"
+            },
+            "models": [{ "id": "anthropic/claude-x", "name": "anthropic/claude-x" }]
+          },
+          {
+            "id": "native:openai/gpt-x",
+            "name": "gpt-x",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "openai",
+              "name": "openai",
+              "here": false,
+              "paid": true,
+              "ask": "The server that is set up on Build box under the name openai gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
+              "mark": "51b6c9eacedd41f6"
+            },
+            "models": [{ "id": "gpt-x", "name": "gpt-x" }]
+          },
+          {
+            "id": "native:pc/qwen3:8b",
+            "name": "qwen3:8b",
+            "state": "ready",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "pc",
+              "name": "pc",
+              "here": false,
+              "paid": false,
+              "ask": "The server pc, on another computer, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "7c353269a6fdfb25"
+            },
+            "models": [{ "id": "qwen3:8b", "name": "qwen3:8b" }]
+          },
+          {
+            "id": "native:studio/llama",
+            "name": "llama",
+            "state": "unreachable",
+            "harness": { "id": "monad", "name": "monad" },
+            "provider": {
+              "id": "studio",
+              "name": "studio",
+              "here": true,
+              "paid": false,
+              "ask": "The server studio, on Build box, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+              "mark": "3e9bce436e03c381"
+            },
+            "hint": "The server studio on the computer does not answer. Start it there.",
+            "models": [{ "id": "llama", "name": "llama" }]
+          },
+          {
+            "id": "native:opanai",
+            "name": "opanai",
+            "state": "not_installed",
+            "harness": { "id": "monad", "name": "monad" },
+            "hint": "A model of opanai is not set up for monad. On the computer run: monad harness"
           }
         ]
       }

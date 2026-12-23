@@ -28,8 +28,8 @@ somebody who sits far from the computer, and how does that person learn that one
 - **What is wrong is said twice.** The phone gets a `hint`, the computer's own person also a `detail`, with the paths,
   addresses and commands that this list never gives a phone. The errors of a session are another matter: they are in
   its log, which the phone reads. Since 2026-12-22 that of a model call that failed leaves out words that look like either,
-  and monadd's own log has them (record 0011, "Errors"); that of a session that cannot start can still name both (record 0011,
-  "Another model").
+  and that of a session of monad's own loop that cannot run has a sentence in place of them. monadd's own log has the words
+  (record 0011, "Errors").
 
 ## What a row needs before it may be offered
 
@@ -67,12 +67,15 @@ that id.
 **What is typed in the place of a name can be anything,** a key, an address or a path. So the phone gets no word of it that
 it cannot use:
 
-- Of a model that cannot run it gets the provider, which is one of monad's own words. `monad harness` has the names.
+- Of a model that cannot run it gets the provider, which is a short word: small letters, digits and `-`, with no key in it
+  (record 0017). `monad harness` has the names.
 - One that can run keeps its name, also a path, because some servers call a model by its file and a phone could not choose
   it otherwise. But not one that looks like a key: a provider that needs no key takes one in the place of a name without an
   error. It is counted in the entry `native`, `monad harness` says so without printing it, and a session at the computer
   can still name it. Such a session shows the name to the phone, in the list of sessions and in its options.
-- A name that is not `<provider>/<model>`, a misspelled provider's among them, is only counted there too, on both sides.
+- A name that is not `<provider>/<model>`, or whose provider cannot be one, is only counted there too, on both sides. A
+  misspelled provider is a name like any other since record 0017, and one without an address: an entry of its own that cannot
+  be chosen.
 
 A name that has a configured key in it, from `providers.json` or the environment, is not shown, however that key
 begins. Two kinds are not looked for, because they are in many a name and protect nothing: one of fewer than 8 characters,
@@ -115,8 +118,8 @@ The answer also names the account, and the adapter sends the same in a notificat
 thrown away, because it can name the account too. When it does not start, the detail says which command that was, not what
 the program said.
 
-**A model server** gets a TCP connection that is closed at once: no request, no key, no question for a model. Only a server
-on this computer is looked at. One elsewhere, a hosted one among them, would learn each time that somebody opened an app, so
+**A model server** gets a TCP connection that is closed at once: no request, no key, no question for a model. Only servers
+on this computer are looked at, each by itself since record 0017, and under any name. One elsewhere, a hosted one among them, would learn each time that somebody opened an app, so
 its models are `ready` once they are configured.
 
 **When.** The first look begins with the app listener, so a computer that nobody paired asks nothing. After that a request
@@ -139,7 +142,11 @@ Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, be
   name of an account or that of a model.
 - `version`: of the vendor's program. Not there when somebody put another in its place (`MONAD_BACKEND_CMD`).
 
-All three are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
+Since record 0017 an entry of monad's own loop has a `provider` too: who gets a chat that runs there, in a finished sentence,
+whether that is on this computer and paid by use, and a mark that stands for its address. With `providers-v1` a chat of monad's own loop can go to any entry of
+that loop that has `models`, and the sentence and the mark are what a person signs for that (record 0014, "Another provider in a session").
+
+All of these are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
 takes the first entry it can use. The phone sends nothing new. Whole answers are in
 `packages/protocol/src/machine-examples.json`, which monadd's tests build. The app's
 tests are to read them too, with the app's own pull request for this list; until then nothing there does.
@@ -166,8 +173,8 @@ tests are to read them too, with the app's own pull request for this list; until
   engine's policy, and the refused commands in `packages/engine/src/vendor-commands.ts`. A second vendor needs its own of each, measured on its own program, before it gets a row.
 - `monad attach` still calls every agent that is not monad's own loop "claude", and the engine knows a vendor only as "not
   native". That is right as long as there is one vendor, and Codex's pull request has to change it.
-- The model and effort of a session that is there can change, its harness cannot: record 0014, "Another model or effort in
-  a session". Permission modes and finding model servers are pull requests of their own.
+- The model and effort of a session that is there can change, and on monad's own loop the provider (record 0017). Its harness
+  cannot: record 0014, "Another model or effort in a session". Permission modes and finding model servers are pull requests of their own.
 - The app in `ios/` does not show any of this yet.
 
 ## Tests
