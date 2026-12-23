@@ -654,7 +654,7 @@ test("an Ollama that comes, gets a model, loses one and goes: the phone sees it 
   const port = freePort();
   const monadd = await boot({ MONAD_OLLAMA_PORT: String(port) });
   const phone = await pairedPhone(monadd);
-  const nobody = ["native not_installed: No model is set up for monad's own loop on this computer. Name one in providers.json."];
+  const nobody = ["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"];
   await waitFor(async () => JSON.stringify(await listed(phone)) === JSON.stringify(nobody), "the first look");
   const ollama = startFakeOllama({ port });
   try {

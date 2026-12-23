@@ -108,8 +108,8 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     const form =
       '"<provider>/<model>", without an address. The provider is anthropic, openai, openrouter or ollama, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
     const nothing = {
-      hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
-      detail: `no model is set up for monad's own loop. Name one under "models" in ${file()}: ${form}`,
+      hint: "No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic",
+      detail: "no model was found for monad's own loop. Start Ollama on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
     };
     write({ providers: { openai: { apiKey: SECRET } } });
     expect(nativeSetup(env)).toEqual({ models: [], wrong: nothing });
@@ -133,7 +133,7 @@ describe("the native backends a phone may start (decision record 0014)", () => {
   test("the models of a provider that cannot run are one entry without their names, which the computer's own person gets with the reason", () => {
     const cases: Array<[string, unknown, string]> = [
       ["openai-compatible/qwen", {}, `needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file()}`],
-      ["openai/gpt-x", {}, `needs an API key: set OPENAI_API_KEY in the environment monadd was started from, or add providers.openai.apiKey to ${file()}`],
+      ["openai/gpt-x", {}, "needs an API key: set OPENAI_API_KEY in the environment monadd was started from, or run: monad model add openai."],
       ["anthropic/claude-x", { anthropic: { apiKey: " " } }, "needs an API key: set ANTHROPIC_API_KEY"],
       ["anthropic/claude-x", { anthropic: { apiKey: `sk-ant-oat01-${SECRET}` } }, "subscription token"],
       ["openai/gpt-x", { openai: { apiKey: SECRET, baseURL: "http://192.0.2.1/v1" } }, "over plain http"],
@@ -694,7 +694,7 @@ describe("what does not start", () => {
   test("without a key or a base URL: the message says where to put it", () => {
     for (const [provider, variable] of [["anthropic", "ANTHROPIC_API_KEY"], ["openai", "OPENAI_API_KEY"], ["openrouter", "OPENROUTER_API_KEY"]] as const) {
       expect(thrown(build(`${provider}/m`, { [variable]: "  " }))).toBe(
-        `native:${provider} needs an API key: set ${variable} in the environment monadd was started from, or add providers.${provider}.apiKey to ${file()} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
+        `native:${provider} needs an API key: set ${variable} in the environment monadd was started from, or run: monad model add ${provider}. The native loop never uses a Claude or ChatGPT subscription.`,
       );
     }
     expect(thrown(build("openai-compatible/m"))).toBe(

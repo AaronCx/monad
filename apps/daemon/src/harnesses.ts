@@ -391,7 +391,7 @@ function withoutModel(place: ProviderPlace, look: ServerLook | undefined): Harne
     return undefined; // The first look says it in a moment.
   }
   if (look.is === "other" && id !== "ollama") {
-    return { ...NEEDS, hint: `monad finds no models of ${id} by itself. Name one in providers.json.`, detail: `what answers at ${baseURL} is no Ollama; name its models under "models" in providers.json, as "${id}/<model>"` };
+    return { ...NEEDS, hint: `monad finds no models of ${id} by itself. On the computer run: monad model add ${id}`, detail: `what answers at ${baseURL} is no Ollama; choose its models with: monad model add ${id}` };
   }
   if (look.is !== "ollama") {
     return standing(place, look);

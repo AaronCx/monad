@@ -29,16 +29,36 @@ const local = (model: string): HarnessEntry => ({
 test("a line for each entry, and each reason once", () => {
   expect(harnessText([claude, local("qwen"), local("llama")])).toBe(
     [
-      "HARNESS      BACKEND                         STATE        VERSION",
-      "Claude Code  claude-acp                      ready        2.1.341",
-      "monad        native:openai-compatible/qwen   unreachable",
-      "monad        native:openai-compatible/llama  unreachable",
+      "HARNESS      BACKEND                         PROVIDER  STATE        VERSION",
+      "Claude Code  claude-acp                                ready        2.1.341",
+      "monad        native:openai-compatible/qwen             unreachable",
+      "monad        native:openai-compatible/llama            unreachable",
       "",
       "monad: nothing listens at http://127.0.0.1:8080/v1, the base URL in providers.json",
       "",
     ].join("\n"),
   );
-  expect(harnessText([claude])).toBe("HARNESS      BACKEND     STATE  VERSION\nClaude Code  claude-acp  ready  2.1.341\n");
+  expect(harnessText([claude])).toBe("HARNESS      BACKEND     PROVIDER  STATE  VERSION\nClaude Code  claude-acp            ready  2.1.341\n");
+});
+
+test("who gets a chat, whether that is here and whether it is paid by use", () => {
+  const entry = (id: string, name: string, here: boolean, paid: boolean): HarnessEntry => ({
+    id: `native:${id}/m`,
+    name: "m",
+    state: "ready",
+    harness: { id: "monad", name: "monad" },
+    provider: { id, name, here, paid, ask: "The whole sentence.", mark: "0123456789abcdef" },
+  });
+  expect(harnessText([entry("anthropic", "Anthropic", false, true), entry("ollama", "ollama", true, false), entry("pc", "pc", false, false), entry("gateway", "gateway", true, true)])).toBe(
+    [
+      "HARNESS  BACKEND             PROVIDER                                STATE  VERSION",
+      "monad    native:anthropic/m  Anthropic, paid by use                  ready",
+      "monad    native:ollama/m     ollama, on this computer                ready",
+      "monad    native:pc/m         pc                                      ready",
+      "monad    native:gateway/m    gateway, on this computer, paid by use  ready",
+      "",
+    ].join("\n"),
+  );
 });
 
 test("what to do about each state", () => {
@@ -86,11 +106,11 @@ test("the command itself", async () => {
   expect(await monad("harness")).toEqual({
     code: 0,
     stdout: [
-      "HARNESS      BACKEND                   STATE          VERSION",
-      "Claude Code  claude-acp                ready",
-      "monad        native:openai-compatible  not installed",
-      "monad        native:opanai             not installed",
-      "monad        native                    not installed",
+      "HARNESS      BACKEND                   PROVIDER  STATE          VERSION",
+      "Claude Code  claude-acp                          ready",
+      "monad        native:openai-compatible            not installed",
+      "monad        native:opanai                       not installed",
+      "monad        native                              not installed",
       "",
       `monad: openai-compatible/qwen cannot run: native:openai-compatible needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file}`,
       `monad: opanai/gpt-x cannot run: native:opanai needs a base URL: set providers["opanai"].baseURL in ${file}. Only anthropic, openai, openrouter and ollama have one of their own`,

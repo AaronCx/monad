@@ -26,7 +26,7 @@
             "name": "monad",
             "state": "not_installed",
             "harness": { "id": "monad", "name": "monad" },
-            "hint": "No model is set up for monad's own loop on this computer. Name one in providers.json."
+            "hint": "No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"
           }
         ]
       }

@@ -30,6 +30,12 @@ async function harnessesOf(handle: DaemonHandle): Promise<HarnessEntry[]> {
 
 const nameOf = (entry: HarnessEntry) => displayText(entry.harness?.name ?? entry.name);
 
+/** Who gets a chat there. Of a server elsewhere that costs nothing the name says it all. */
+function providerOf({ provider }: HarnessEntry): string {
+  const { name, here, paid } = provider ?? { name: "", here: false, paid: false };
+  return [displayText(name), here ? "on this computer" : "", paid ? "paid by use" : ""].filter((word) => word !== "").join(", ");
+}
+
 /** What the person at this computer can do about an entry that is not ready. */
 function reasonOf(entry: HarnessEntry): string | undefined {
   if (entry.state === "ready") {
@@ -46,10 +52,10 @@ function reasonOf(entry: HarnessEntry): string | undefined {
 
 export function harnessText(entries: HarnessEntry[]): string {
   const rows = [
-    ["HARNESS", "BACKEND", "STATE", "VERSION"],
-    ...entries.map((entry) => [nameOf(entry), displayText(entry.id), entry.state.replaceAll("_", " "), displayText(entry.version ?? "")]),
+    ["HARNESS", "BACKEND", "PROVIDER", "STATE", "VERSION"],
+    ...entries.map((entry) => [nameOf(entry), displayText(entry.id), providerOf(entry), entry.state.replaceAll("_", " "), displayText(entry.version ?? "")]),
   ];
-  const widths = [0, 1, 2, 3].map((column) => Math.max(...rows.map((row) => Array.from(row[column] ?? "").length)));
+  const widths = [0, 1, 2, 3, 4].map((column) => Math.max(...rows.map((row) => Array.from(row[column] ?? "").length)));
   const table = rows.map((row) =>
     row
       .map((cell, column) => cell + " ".repeat((widths[column] ?? 0) - Array.from(cell).length))

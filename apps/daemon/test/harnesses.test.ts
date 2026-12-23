@@ -197,7 +197,7 @@ describe("what a phone gets", () => {
       // While the person at the computer is told where and what.
       const details = (name: string) => harnessList(...(made[name] as Parameters<typeof harnessList>)).map(({ detail }) => detail);
       expect(details("Claude is not installed, and providers.json cannot be used")).toEqual([missing.message, `${file} is not valid JSON`]);
-      expect(details("Claude is ready, and monad's own loop has no model")).toEqual([undefined, expect.stringContaining(file)]);
+      expect(details("Claude is ready, and monad's own loop has no model")).toEqual([undefined, expect.stringContaining("monad model add <name> --url <address>")]);
       expect(details("a model without its key and a name that is none, beside a model that works")).toEqual([
         undefined,
         undefined,
@@ -561,7 +561,7 @@ describe("servers that are asked for their models", () => {
     ollama.state.version = "a stranger's";
     now(15);
     harnesses.list(BOX);
-    await until(["native not_installed: No model is set up for monad's own loop on this computer. Name one in providers.json."]);
+    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
     used = { backends: ["native:ollama/qwen3:8b"], providers: ["ollama"] };
     expect(said(harnesses.list(BOX))).toEqual(["ollama/qwen3:8b unreachable: Another program answers in the place of ollama. Check it on the computer."]);
   });
@@ -571,7 +571,7 @@ describe("servers that are asked for their models", () => {
     ollama.stop();
     now(15);
     await harnesses.catchUp();
-    await until(["native not_installed: No model is set up for monad's own loop on this computer. Name one in providers.json."]);
+    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
     // A chat is on it, one was and can go back, and a key or an address in a stored id is not read out.
     used = { backends: ["native:ollama/qwen3:8b", "native:ollama/sk-0123456789abcdef0123", "native:pc/other"], providers: ["ollama", "pc"] };
     expect(said(harnesses.list(BOX))).toEqual([`ollama/qwen3:8b unreachable: ${OFF}`]);
@@ -598,14 +598,14 @@ describe("servers that are asked for their models", () => {
     write({ providers: { pc: { baseURL: `http://127.0.0.1:${llama.port}/v1` } }, models: { "pc/local": {} } });
     expect(await caughtUp()).toEqual(["pc/local ready"]);
     write({ providers: { pc: { baseURL: `http://127.0.0.1:${llama.port}/v1` } } });
-    expect(await caughtUp()).toEqual(["pc not_installed: monad finds no models of pc by itself. Name one in providers.json."]);
+    expect(await caughtUp()).toEqual(["pc not_installed: monad finds no models of pc by itself. On the computer run: monad model add pc"]);
     // A chat on a model that nobody names has it in its own options, not here.
     used = { backends: ["native:pc/other"], providers: ["pc"] };
-    expect(await caughtUp()).toEqual(["pc not_installed: monad finds no models of pc by itself. Name one in providers.json."]);
+    expect(await caughtUp()).toEqual(["pc not_installed: monad finds no models of pc by itself. On the computer run: monad model add pc"]);
     // What was seen at an address is forgotten with the address.
     used = { backends: [], providers: [] };
     write({});
-    expect(await caughtUp()).toEqual(["native not_installed: No model is set up for monad's own loop on this computer. Name one in providers.json."]);
+    expect(await caughtUp()).toEqual(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
     const before = looks.length;
     write({ providers: { pc: { baseURL: `http://127.0.0.1:${llama.port}/v1` } } });
     expect([said(harnesses.list(BOX)), looks.length]).toEqual([[], before + 1]);
@@ -645,7 +645,7 @@ describe("servers that are asked for their models", () => {
     const took = await wait();
     expect([took > 400, took < 1500]).toEqual([true, true]);
     expect(said(harnesses.list(BOX))).toEqual(["ollama/qwen3:8b ready"]); // As far as anybody knows.
-    await until(["native not_installed: No model is set up for monad's own loop on this computer. Name one in providers.json."]);
+    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
     now(30);
     expect(await wait()).toBeLessThan(100);
     expect(looks).toHaveLength(2);

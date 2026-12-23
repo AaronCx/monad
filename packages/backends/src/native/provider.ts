@@ -387,8 +387,8 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
   const wrong =
     names.length === 0 && servers.length === 0
       ? {
-          hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
-          detail: `no model is set up for monad's own loop. Name one under "models" in ${path}: ${form}`,
+          hint: "No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic",
+          detail: "no model was found for monad's own loop. Start Ollama on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
         }
       : details.length > 0
         ? { hint: `providers.json names a model in a way that monad does not know. ${look}`, detail: details.join(". ") }
@@ -695,7 +695,7 @@ export function buildNativeModel(
   refuseProxy(baseURL);
   if (apiKey === undefined && isCompany(provider)) {
     throw new Error(
-      `native:${provider} needs an API key: set ${PROVIDER_KEY_VARIABLES[provider]} in the environment monadd was started from, or add providers.${provider}.apiKey to ${path} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
+      `native:${provider} needs an API key: set ${PROVIDER_KEY_VARIABLES[provider]} in the environment monadd was started from, or run: monad model add ${provider}. The native loop never uses a Claude or ChatGPT subscription.`,
     );
   }
   if (apiKey !== undefined) {
