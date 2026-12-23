@@ -1295,8 +1295,10 @@ extension MachineStore {
 
     /// iOS can stop the app while a message waits, for hours. What the person wanted then is not what they want now.
     @Test(arguments: [299, 301]) func whatWaitedForTooLongDoesNotGoOut(seconds: Double) async throws {
+        // The clock stands still but for that, or a slow Mac would add to it.
+        let start = Date.now
         let ahead = Mutex(0.0)
-        let screen = try await open { Date.now + ahead.withLock(\.self) }
+        let screen = try await open { start + ahead.withLock(\.self) }
         let sending = try await send("one", thatHangsBefore: "two", in: screen)
         ahead.withLock { $0 = seconds }
         await screen.line.letGo()
