@@ -318,7 +318,7 @@ The limits above still hold, and two more:
 
 - An agent that dies while a switch asks it for the mode counts as one that refused it. Its message has one more try.
 - When a person cancels a message whose agent still starts, and monadd ends before that start does, the log does not say
-  how that turn ended. It was so before.
+  how that turn ended, and monad's own loop gives the message to the model with the next one. It was so before.
 
 Not run beside what is named there: a real monadd that is killed while it ends.
 
