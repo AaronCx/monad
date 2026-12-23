@@ -410,14 +410,14 @@ const entryOf = (provider: string, { providers = {} }: ProvidersConfig) =>
 const ollamaAddress = ({ MONAD_OLLAMA_PORT: port = "" }: Env) =>
   `http://127.0.0.1:${/^\d+$/.test(port) && Number(port) < 65_536 ? port : 11434}/`;
 
-/**
- * Where a provider's key goes; undefined for a name that monad does not know and that has no address in the file. Ollama's
- * can be written with the end that its other interface has.
- */
+/** The address that an Ollama's own interface is under. People write it with the end that its other interface has. */
+const ollamaRoot = (baseURL: string) => baseURL.replace(/\/v1\/?$/, "/");
+
+/** Where a provider's key goes; undefined for a name that monad does not know and that has no address in the file. */
 export function baseUrlOf(provider: string, config: ProvidersConfig, env: Env): string | undefined {
   const configured = entryOf(provider, config)?.baseURL;
   if (provider === OLLAMA) {
-    return configured?.replace(/\/v1\/?$/, "/") ?? ollamaAddress(env);
+    return configured === undefined ? ollamaAddress(env) : ollamaRoot(configured);
   }
   return configured ?? (isCompany(provider) ? COMPANIES[provider].baseURL : undefined);
 }
@@ -562,6 +562,8 @@ export function buildNativeModel(
   const path = providersPath(env);
   /** Whose own interface it speaks. All others speak the one that is OpenAI's older one, whoever they are. */
   const dialect = provider === "anthropic" || provider === "openai" || provider === OLLAMA ? provider : "local";
+  /** A server of the owner's under a name that says nothing of it: it can be an Ollama too. */
+  const isUnknown = !isCompany(provider) && provider !== OLLAMA && provider !== "openai-compatible";
   const configured = baseUrlOf(provider, config, env);
   const baseURL = spec.baseURL ?? configured;
   const apiKey = baseURL === configured ? keysOf(provider, config, env)[0] : undefined;
@@ -599,12 +601,14 @@ export function buildNativeModel(
   const common = { apiKey, baseURL, fetch: options.fetch ?? nativeProviderFetch };
   const asCompany = !options.oneCall && isOwnAddress(provider, baseURL);
   const own = asCompany && isCompany(provider) ? OWN_OPTIONS[provider](spec.model) : undefined;
+  const asOllama = (id: string) => ollamaModel(id, { ...common, baseURL: ollamaRoot(baseURL) });
+  // includeUsage: without it Ollama reports no usage at all.
+  const asOthers = () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel;
   const models = {
-    // includeUsage: without it Ollama reports no usage at all.
-    local: () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel,
+    local: () => (isUnknown ? (id: string) => asItSpeaks(asOllama(id), asOthers()(id)) : asOthers()),
     anthropic: () => createAnthropic(common).languageModel,
     openai: () => (asCompany ? createOpenAI(common).responses : createOpenAI(common).chat),
-    ollama: () => (id: string) => ollamaModel(id, common),
+    ollama: () => asOllama,
   };
   const usual = isCompany(provider) ? COMPANIES[provider].contextWindow : DEFAULT_CONTEXT_WINDOW;
   const entry = config.models?.[`${provider}/${spec.model}`] ?? {};
@@ -618,19 +622,37 @@ export function buildNativeModel(
     providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
   };
   const look = async (signal: AbortSignal, fetch = nativeProviderFetch) => {
-    if (dialect === OLLAMA) {
-      return ollamaSettings(entry, await lookAtOllama(spec.model, { ...common, fetch }, signal));
+    if (dialect !== OLLAMA && !isHereUrl(baseURL)) {
+      await refuseSilence(baseURL, signal);
+      signal.throwIfAborted();
     }
-    await refuseSilence(baseURL, signal);
-    return settings;
+    if (dialect !== OLLAMA && !isUnknown) {
+      return settings;
+    }
+    const seen = await lookAtOllama(spec.model, { ...common, baseURL: ollamaRoot(baseURL), fetch }, signal, dialect === OLLAMA);
+    return seen ? ollamaSettings(entry, seen.context) : settings;
   };
   return {
     ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
     settings,
-    // Another server on this computer takes a connection or refuses it at once, and has nothing else to be asked.
-    ...(isOpen && (dialect === OLLAMA || !isHereUrl(baseURL)) ? { look } : {}),
+    // A known one on this computer takes a connection or refuses it at once, and has nothing else to be asked.
+    ...(isOpen && (dialect === OLLAMA || isUnknown || !isHereUrl(baseURL)) ? { look } : {}),
     oneCallEach: dialect === "local" || dialect === OLLAMA,
     baseURL,
+  };
+}
+
+type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
+/** A model of a server that only a look tells the kind of: options for Ollama come from one that found an Ollama. */
+function asItSpeaks(ollama: Model, others: Model): Model {
+  const by = ({ providerOptions }: Parameters<Model["doStream"]>[0]) => (providerOptions?.[OLLAMA] ? ollama : others);
+  return {
+    specificationVersion: "v4",
+    provider: others.provider,
+    modelId: others.modelId,
+    supportedUrls: others.supportedUrls,
+    doStream: async (asked) => await by(asked).doStream(asked),
+    doGenerate: async (asked) => await by(asked).doGenerate(asked),
   };
 }
 

@@ -1239,6 +1239,20 @@ test("a mixed turn on Ollama asks it as a session does: looked at first, with th
   }
 });
 
+test("a mixed turn on an Ollama under a name of the owner's is one on Ollama too", async () => {
+  const server = startFakeOllama();
+  try {
+    writeConfig({ providers: { mini: { baseURL: `${server.url}v1` } }, mixedModels: { local: "native:mini/qwen3:8b" } });
+    sessions = new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir }));
+    const { status, body } = await turn(await start(), draft);
+    expect([status, body.usage]).toEqual([200, { inputTokens: expect.any(Number), outputTokens: 7 }]);
+    expect(server.paths()).toEqual(["GET /api/version", "POST /api/show", "POST /api/chat"]);
+    expect(server.chats()[0]?.body).toMatchObject({ truncate: false, options: { num_ctx: 32_768, num_predict: 2048 } });
+  } finally {
+    server.stop();
+  }
+});
+
 test("a mixed turn on an Ollama that is silent, or that answers with something else, says so", async () => {
   const server = startFakeOllama();
   const strange = Bun.serve({

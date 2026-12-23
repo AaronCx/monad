@@ -325,7 +325,8 @@ writes and monad only reads, at every backend start and before every message: `p
 any number of them, each under a short name of the user's (`apiKey`, `baseURL`, `paid`; decision record 0017), `models["<provider>/<model>"]` (`contextWindow`, `maxOutputTokens`,
 `providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). The name `ollama` needs no address: it leads to port 11434 on this
 computer (another port with `MONAD_OLLAMA_PORT`, for tests) and speaks Ollama's own interface, with a look at its version and
-at what the model holds before every turn (decision record 0011, "Ollama"). On POSIX it is refused when another
+at what the model holds before every turn (decision record 0011, "Ollama"). So does an Ollama under any other name without a
+key, but for `openai-compatible`. On POSIX it is refused when another
 user owns it or can write it, or can read it while it holds a key. A key also comes from
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`, which win over the
 file; monadd has the environment of the CLI that first started it. A key goes only to the base

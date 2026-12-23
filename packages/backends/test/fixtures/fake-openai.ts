@@ -142,6 +142,9 @@ export function startFakeOpenAI(options: { key?: string } = {}) {
       if (http.method === "GET" && path === "/health") {
         return Response.json({ status: "ok" });
       }
+      if (http.method === "GET") {
+        return Response.json({ error: { message: `no such page: ${path}` } }, { status: 404 });
+      }
       if (options.key !== undefined && http.headers.get("authorization") !== `Bearer ${options.key}`) {
         return Response.json({ error: { message: "Invalid API Key", type: "authentication_error" } }, { status: 401 });
       }

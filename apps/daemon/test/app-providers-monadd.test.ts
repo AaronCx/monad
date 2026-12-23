@@ -141,6 +141,8 @@ test("four providers with three keys: each server sees its own alone, and the li
   expect(all.map(({ refusals, requests }) => [refusals, requests.length])).toEqual(all.map(() => [[], 2]));
   const keysIn = ({ requests }: StrictServer) => Object.values(KEYS).filter((key) => requests.some(({ headers, raw }) => JSON.stringify([...headers, raw]).includes(key)));
   expect(all.map(keysIn)).toEqual([[], [KEYS.anthropic], [KEYS.openai], [KEYS.openrouter]]);
+  // The owner's own server is asked what it is, and no company.
+  expect(all.map(({ looks }) => [...new Set(looks)])).toEqual([["/api/version"], [], [], []]);
 
   const { text } = await phone.machine();
   expect([shown(text), ...answers.map((answer) => shown(answer))]).toEqual([[], [], [], [], []]);
@@ -214,7 +216,7 @@ async function start(phone: TestPhone, projectId: string, backend: string, mode:
   return json.id;
 }
 
-/** A server that holds back every request to the one behind it while it is shut. */
+/** A server that holds back every request to the one behind it while it is shut, but for a look at its pages. */
 function gate(url: string) {
   let opened = Promise.withResolvers<void>();
   opened.resolve();
@@ -224,6 +226,9 @@ function gate(url: string) {
     port: 0,
     idleTimeout: 0,
     async fetch(request) {
+      if (request.method === "GET") {
+        return await fetch(new URL(new URL(request.url).pathname, url));
+      }
       const body = await request.text();
       waits += 1;
       await opened.promise;
@@ -413,8 +418,8 @@ test("a message that a busy server did not take goes to the provider that a pers
   const busy = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: () => {
-      refused += 1;
+    fetch: ({ method }) => {
+      refused += method === "POST" ? 1 : 0; // The look before a turn asks for a page.
       return new Response("overloaded", { status: 503, headers: { "retry-after": "2" } });
     },
   });

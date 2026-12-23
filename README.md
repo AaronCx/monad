@@ -381,8 +381,8 @@ Claude's thinking counts as output, which is why it has room for 32,000 tokens h
 **Ollama** has to be 0.12.6 or later, and nothing has to be set in it. monad asks for the size of text that a chat needs with
 every request: 32,768 tokens, or the model's `contextWindow` in `providers.json`, and never more than the model holds. A larger
 size needs more memory. When a chat gets too long the turn says so, and nothing is left out in silence. For an Ollama on
-another computer, give the name `ollama` its address: `"ollama": { "baseURL": "http://my-pc:11434" }` under `providers`. An older
-entry of another name that leads to an Ollama's `/v1` address works as before, with the size that Ollama itself was set to.
+another computer, give it a name and its address: `"pc": { "baseURL": "http://my-pc:11434" }` under `providers`. An entry of any
+name but `openai-compatible` is asked before each turn whether it is an Ollama, and gets the same.
 
 A server that is off, or asleep on another computer, ends the turn after a few seconds with a sentence that says so. The
 message stays in the chat, and no other model gets it by itself.

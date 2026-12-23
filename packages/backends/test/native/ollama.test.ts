@@ -411,7 +411,7 @@ describe("the name ollama", () => {
     expect([refusal("openai-compatible", "num_ctx"), refusal("pc", "num_predict")]).toEqual([undefined, undefined]);
   });
 
-  test("an entry of another name that leads to an Ollama is asked as before", async () => {
+  test("a server of another name is asked as any other until a look says that it is an Ollama", async () => {
     write({ providers: { pc: { baseURL: "http://127.0.0.1:9/v1" } } });
     const asked: string[] = [];
     const fetch = (async (url: string) => {

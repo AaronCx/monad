@@ -98,7 +98,7 @@ const OLDEST = [0, 12, 6];
 const LOOK_LIMIT_MS = 5000;
 const LOOK_SIZE_LIMIT = 1024 * 1024;
 const Version = z.object({ version: z.string().transform((text) => /^\d+\.\d+\.\d+/.exec(text)?.[0]).pipe(z.string()) });
-const Shown = z.object({ model_info: z.record(z.string(), z.unknown()).default({}), remote_host: z.string().optional() });
+const Shown = z.object({ model_info: z.record(z.string(), z.unknown()), remote_host: z.string().optional() });
 
 const isBefore = (version: string, oldest: number[]) => {
   const numbers = version.split(".").map(Number);
@@ -141,36 +141,64 @@ async function versionOf(server: OllamaServer, signal: AbortSignal): Promise<str
  */
 const isCloudName = (modelId: string) => /:(?:[^:/]*-)?cloud$/i.test(modelId);
 
+/** What a server says of a model, or undefined where that is no answer of Ollama's. */
+async function shownBy(server: OllamaServer, modelId: string, signal: AbortSignal): Promise<z.infer<typeof Shown> | undefined> {
+  return Shown.safeParse(await question(server, "/api/show", { model: modelId }, signal)).data;
+}
+
+/** The most that a model holds, where Ollama says it. */
+const contextOf = ({ model_info: info }: z.infer<typeof Shown>) =>
+  z.int().positive().safeParse(info[`${info["general.architecture"]}.context_length`]).data;
+
 /**
- * Looks whether a chat may go to an Ollama, and gives the most that its model holds, or undefined where it does not say.
- * Throws where nobody answers, where that is no Ollama, where it is one that cuts a chat, and where it would pass the chat on
- * to a company that nobody agreed to. Nothing of a chat goes out.
+ * Looks whether a chat may go to an Ollama, and gives the most that its model holds where it says so. Throws where nobody
+ * answers, where it is one that cuts a chat, and where it would pass the chat on to a company that nobody agreed to. Nothing
+ * of a chat goes out.
+ *
+ * Another program is refused where the name says that it is an Ollama (`isNamedSo`). Under any other name it is nothing
+ * wrong, and the answer is undefined: such a server is asked as all others are, and says itself what else is wrong. Others
+ * too have a page with their version, so there only a model that it can show makes it an Ollama.
  */
-export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal): Promise<number | undefined> {
-  const version = await versionOf(server, signal);
+export async function lookAtOllama(
+  modelId: string,
+  server: OllamaServer,
+  signal: AbortSignal,
+  isNamedSo: boolean,
+): Promise<{ context?: number } | undefined> {
+  /** For any trouble but silence, in which another server would get the chat in the wrong way. */
+  const orElse = (goesOn: boolean) => (error: unknown) => {
+    const isSilence = APICallError.isInstance(error) && error.statusCode === undefined;
+    if (signal.aborted || !goesOn || (isSilence && !isNamedSo)) {
+      throw error;
+    }
+    return undefined;
+  };
+  const version = await versionOf(server, signal).catch(orElse(!isNamedSo));
   if (version === undefined) {
+    if (!isNamedSo) {
+      return undefined;
+    }
     throw new UnfitServerError(
       "does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.",
     );
   }
-  if (isBefore(version, OLDEST)) {
+  const isCloud = isCloudName(modelId);
+  const isOld = isBefore(version, OLDEST);
+  // Where the name says enough, nothing more is asked of one that gets no chat. Else the chat itself says what is wrong, such as
+  // a model that is not there.
+  const shown = isCloud || (isOld && isNamedSo) ? undefined : await shownBy(server, modelId, signal).catch(orElse(true));
+  if (!shown && !isCloud && !isNamedSo) {
+    return undefined;
+  }
+  if (isOld) {
     throw new UnfitServerError(
       `is too old for monad: it is version ${version}. Update Ollama there to ${OLDEST.join(".")} or later, or choose another model.`,
     );
   }
-  const shown = isCloudName(modelId)
-    ? undefined
-    : await question(server, "/api/show", { model: modelId }, signal).catch((error) => {
-        if (signal.aborted) {
-          throw error;
-        }
-        return undefined; // The chat itself then says what is wrong, such as a model that is not there.
-      });
-  const { model_info: info = {}, remote_host } = Shown.safeParse(shown).data ?? {};
-  if (isCloudName(modelId) || remote_host) {
+  if (isCloud || shown?.remote_host) {
     throw new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
   }
-  return z.int().positive().safeParse(info[`${info["general.architecture"]}.context_length`]).data;
+  return { context: shown && contextOf(shown) };
 }
 
 /** One message of the chat. A result of a call is a message of its own. */

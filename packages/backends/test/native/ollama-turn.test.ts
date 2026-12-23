@@ -225,6 +225,67 @@ describe("a program in the place of Ollama gets nothing of a chat", () => {
   });
 });
 
+describe("a server under a name of the owner's is asked what it speaks", () => {
+  const PC = "native:pc/qwen3:8b";
+  const pc = (baseURL: string, model: object = {}, provider = "pc") =>
+    on("1", { providers: { [provider]: { baseURL } }, models: { [`${provider}/qwen3:8b`]: model } }, `native:${provider}/qwen3:8b`);
+  /** One that speaks the interface of all others, and has the pages of `more` beside it. */
+  const plain = (more: Record<string, () => Response | Promise<Response>> = {}) =>
+    other((path) => {
+      const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "plain" }, finish_reason: "stop" }] };
+      const isChat = path === "/v1/chat/completions";
+      return more[path]?.() ?? (isChat ? new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } }) : new Response("no such page", { status: 404 }));
+    });
+
+  test("an Ollama gets its own interface, with the size of the text, whatever the end of its address", async () => {
+    const server = ollama();
+    for (const [index, end] of ["", "v1", "v1/"].entries()) {
+      const run = await pc(`${server.url}${end}`, { contextWindow: 20_480, providerOptions: { think: false, num_ctx: 1 } });
+      await run.prompt("hi");
+      expect(said(run)).toBe("echo: hi");
+      expect(server.paths().slice(index * 3)).toEqual([...LOOK, "POST /api/chat"]);
+    }
+    expect(server.chats()[0]?.body).toMatchObject({ truncate: false, think: false, options: { num_ctx: 20_480, num_predict: 5120 } });
+  });
+
+  test("any other server is asked as before, also one that has a page with its version", async () => {
+    const version = () => Response.json({ version: "0.6.5" });
+    for (const [pages, asked] of [[{}, []], [{ "/api/version": version }, ["/api/show"]]] as const) {
+      const server = plain(pages);
+      const run = await pc(`${server.url}v1`);
+      await run.prompt("hi");
+      expect([said(run), server.paths]).toEqual(["plain", ["/api/version", ...asked, "/v1/chat/completions"]]);
+    }
+    // This name keeps to the interface that it is called after, and nothing else is asked.
+    const server = plain();
+    await (await pc(`${server.url}v1`, {}, "openai-compatible")).prompt("hi");
+    expect(server.paths).toEqual(["/v1/chat/completions"]);
+  });
+
+  test("each turn asks anew, because another program can be there by then", async () => {
+    const [first, second] = [ollama(), plain()];
+    const run = await pc(`${first.url}v1`);
+    await run.prompt("one");
+    writeFileSync(join(run.home, "providers.json"), JSON.stringify({ providers: { pc: { baseURL: `${second.url}v1` } } }), { mode: 0o600 });
+    await run.prompt("two");
+    expect([first.chats().length, second.paths]).toEqual([1, ["/api/version", "/v1/chat/completions"]]);
+  });
+
+  test("an Ollama that would cut a chat, pass it on, or say nothing gets none, and has its name in the sentence", async () => {
+    const server = ollama({ models: { "qwen3:8b": { context: 40_960 }, "big:cloud": { context: 40_960, remote: "https://ollama.com:443" } } });
+    const run = await pc(server.url);
+    server.state.version = "0.11.4";
+    expect(await failed(run.prompt("one"))).toBe("pc is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose another model.");
+    server.state.version = "0.21.2";
+    run.manager.setOptions(run.id, { backend: "native:pc/big:cloud" });
+    expect(await failed(run.prompt("two"))).toStartWith("pc runs this model at another company");
+    run.manager.setOptions(run.id, { backend: PC });
+    server.state.silent = ["/api/show"];
+    expect(await failed(run.prompt("three"))).toBe("pc does not answer. It may be off or asleep. Try again later or choose another model.");
+    expect([server.chats(), server.paths().filter((path) => path.includes("completions"))]).toEqual([[], []]);
+  });
+});
+
 describe("where nobody answers", () => {
   test("nothing listens: the turn ends at once, the message stays in the chat, and the next one goes on", async () => {
     const gone = ollama();

@@ -137,8 +137,8 @@ function buildDestination(
   const configuredModel = config.models?.[`${spec.provider}/${spec.model}`];
   const leftOut = leftOutOptions(spec.provider, configuredModel?.providerOptions);
   if (leftOut !== undefined) throw new Error(leftOut);
-  // Of an Ollama alone: an older one would cut the text without a word. The time of the turn is limit enough for another.
-  const lookFirst = spec.provider === "ollama" ? look : undefined;
+  // Where it can be an Ollama: an older one would cut the text without a word. The time of the turn is limit enough for another.
+  const lookFirst = spec.provider === "openai-compatible" ? undefined : look;
   return {
     info: {
       name: alias,
@@ -220,7 +220,7 @@ function buildDestination(
         // Both of the SDK's chat adapters fill missing counts with zero. Retain only counts the endpoint
         // actually supplied. Anthropic's normalized input total also includes cache tokens.
         const { usage } = result;
-        const isChat = spec.provider !== "anthropic" && spec.provider !== "ollama";
+        const isChat = spec.provider !== "anthropic" && now.providerOptions.ollama === undefined;
         const inputTokens = tokenCount(isChat ? usage.raw?.prompt_tokens : usage.inputTokens.total);
         const outputTokens = tokenCount(isChat ? usage.raw?.completion_tokens : usage.outputTokens.total);
         return {

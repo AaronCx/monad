@@ -29,7 +29,7 @@ nobody agreed to?
   needs a `baseURL`, `openai-compatible` among them, which is an ordinary name but for one thing: only its ids can have an
   address in them.
 - **The interface.** `anthropic` and `openai` speak their company's own, and `ollama` Ollama's (record 0011, "Ollama"). All
-  others speak the OpenAI-compatible one, chat completions, also one that leads to an Ollama. A gateway that speaks Anthropic's stands under `anthropic` with its address.
+  others speak the OpenAI-compatible one, chat completions, but for one that a look before the turn finds to be an Ollama (record 0011). A gateway that speaks Anthropic's stands under `anthropic` with its address.
 - **The key** of an entry goes to that entry's address alone. The variables of the environment are for the names that monad
   knows: `OPENROUTER_API_KEY` is new, and the key of any other name is in the file only. The keys of all entries are blacked
   out in what a session writes, looked for in every name, and kept from the tools, whichever provider the session is on.

@@ -248,9 +248,16 @@ line is enough, and nobody has to set anything in Ollama:
 **Why not the OpenAI-compatible address.** Ollama loads a model with the size of text that a request asks for. Its
 OpenAI-compatible address takes no such number, so a chat there has what the server was started with, which can be 4,096
 tokens, and a longer one loses its oldest messages without a word (both seen on Ollama 0.21.2). The owner would have to set
-a variable of Ollama's first. An entry of another name that leads to an Ollama is asked at that address as before.
+a variable of Ollama's first.
 
-**The address** is `http://127.0.0.1:11434/`, unless the file has another one under `ollama`; that may end in the `/v1` of the other
+**An Ollama under another name,** such as `pc`, gets the same. No name says what such a server speaks, so it is asked before each
+turn: it is an Ollama when it names a version and can show the model. Any other server gets the OpenAI-compatible form as
+before, after that one question. Its trouble is still for the request to say, but for silence: `pc does not answer. It may be off
+or asleep. ...` There the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
+`reasoning_effort`, does nothing at an Ollama; `think` says it. `openai-compatible` is never asked: it keeps to the form that it is
+called after, and an Ollama behind it has the size that it was started with.
+
+**The address** of `ollama` is `http://127.0.0.1:11434/`, unless the file has another one under `ollama`; that may end in the `/v1` of the other
 interface. In the file an address without a path needs no slash at its end, whatever the provider (`http://my-pc:11434`).
 `MONAD_OLLAMA_PORT` names another port on this computer. It is for tests, which must not ask the Ollama of whoever runs them,
 and it can name no other host.
@@ -600,11 +607,12 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   The design had 120 s between chunks; Ollama sends nothing while a model writes a tool call, which
   at a local model's speed ends any long `write_file`. A stalled server is noticed after 10 minutes;
   a cancel still works at once. Bun's own 300 s fetch limit is off.
-- A server that is off: one on another computer without a key gets a connection test before each turn, which sends nothing.
+- A server that is off: one on another computer without a key gets a connection test before each turn, which sends nothing,
+  and then, unless it is `openai-compatible`, the question whether it is an Ollama ("Ollama").
   A computer that is asleep neither takes a connection nor refuses one, and a request would wait for that as long as for a
   slow model. After 5 seconds the turn ends with the sentence for no answer. One that refuses the connection is asked as
   before, with the two further tries, and so is one whose network says at once that nobody is there: Bun gives both the
-  same code. A server on this computer needs no such test, one with a key gets none, and none is made where a proxy gets
+  same code. A server on this computer needs no such test, only that question, one with a key gets none, and none is made where a proxy gets
   the request, because the way past it can be shut. `ollama` has a look of its own ("Ollama"). Test: `silent-server.test.ts`.
 - Steps: 100 per turn by default (`loop.maxSteps`, `--max-steps`). The calls of the last step still
   run.
