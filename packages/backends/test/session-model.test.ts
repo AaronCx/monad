@@ -359,6 +359,31 @@ describe("Claude's model and effort", () => {
     expect(backends).toHaveLength(1);
   }, 60_000);
 
+  // The refusal stops the vendor, which has the model to take and not the message yet.
+  test.each([false, true])("a message on its way while the vendor refuses fix mode goes out once, to the next one (signed: %p)", async (signed) => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager, log, backends } = setup(dir, store, "--refuse-mode-after=1");
+    const { id } = await manager.create({ cwd: dir, model: "opus", trust: "untrusted" }); // It takes fix mode in place.
+    await manager.prompt(id, say(id, "one fake-agent:switch-model=haiku fake-agent:hold-next-config"));
+    const setting = Promise.withResolvers<void>();
+    const watch = manager.watch(id, store.newestSeq(id), ({ kind, payload }) => {
+      kind === "update" && (payload as SessionNotification).update.sessionUpdate === "config_option_update" && setting.resolve();
+    });
+    manager.submit(id, { promptId: "p1", text: "two", signed });
+    manager.submit(id, { promptId: "p2", text: "three", signed });
+    await setting.promise;
+    watch.close();
+    await expect(manager.setMode(id, "fix")).rejects.toThrow("refusing set_mode");
+    while (manager.inTurn(id)) {
+      await Bun.sleep(5);
+    }
+    const prompts = logged(log).filter((call) => call.method === "session/prompt") as Array<Logged & { text: string }>;
+    expect(prompts.map(({ text }) => text)).toEqual([expect.stringContaining("one"), "two", "three"]);
+    expect(new Set(prompts.map(({ pid }) => pid)).size).toBe(2);
+    expect([store.get(id)?.mode, backends.length, manager.queue(id)]).toEqual(["interactive", 2, { held: false, prompts: [] }]);
+  }, 60_000);
+
   test("a vendor that answers a choice and keeps its own value stops the start", async () => {
     const dir = tempDir();
     const store = fileStore(dir);

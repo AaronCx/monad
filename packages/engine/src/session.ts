@@ -119,9 +119,10 @@ export class ProjectRulesError extends Error {
 interface KeptBack {
   /**
    * `over`: its turn was cancelled or its session closed, or its device was revoked. `ending`: monadd stops. `notWritable`:
-   * the daemon's gate holds it. `notSigned`: it needs a signature and has none.
+   * the daemon's gate holds it. `notSigned`: it needs a signature and has none. `switchFailed`: a switch of the mode failed,
+   * which stopped the vendor before that had it.
    */
-  why: "over" | "ending" | "notWritable" | "notSigned";
+  why: "over" | "ending" | "notWritable" | "notSigned" | "switchFailed";
   switching?: boolean;
 }
 
@@ -138,6 +139,8 @@ function whyNotSent({ why, switching }: KeptBack): string {
         : "When the message was about to be sent, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent.";
     case "notSigned":
       return `Somebody at the computer ${switching ? "is switching this session to fix mode" : "switched this session to fix mode before the message was sent"}. There a message needs a signature, and this one has none. So it was not sent.`;
+    case "switchFailed":
+      return "The message was not sent while the mode of this session was being switched.";
   }
 }
 
@@ -1014,6 +1017,7 @@ export class SessionManager {
       running.from = before;
       running.undo = () => {
         running.undo = undefined;
+        running.to = before; // Nothing counts it as done any more.
         // Unless another monadd switched it meanwhile.
         if (this.get(id)?.mode === mode) {
           store(before);
@@ -1522,6 +1526,7 @@ export class SessionManager {
   ): Promise<PromptResponse> {
     let ended: "ok" | "stopped" | "failed" = "failed";
     const before = session.backend;
+    let given: SessionBackend | undefined; // The vendor that was given the message, to send it.
     const message = options?.message;
     let kept: KeptBack | undefined;
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
@@ -1541,6 +1546,7 @@ export class SessionManager {
         await this.dropBackend(session);
         backend = await this.ensureBackend(session, runsOn);
       }
+      given = backend;
       backend.useOptions?.(runsOn);
       let response: PromptResponse;
       try {
@@ -1571,12 +1577,16 @@ export class SessionManager {
       if (isOver(session)) {
         throw error;
       }
-      const notSent =
-        error instanceof SessionOptionError || error instanceof NotSentError
-          ? error
-          : this.shuttingDown && !session.sent
-            ? new NotSentError({ why: "ending" }) // Its vendor was stopped as it started, or before it had the message.
-            : undefined;
+      let notSent = error instanceof SessionOptionError || error instanceof NotSentError ? error : undefined;
+      if (!notSent && !session.sent) {
+        // Did the end of monadd or a switch of the mode take the vendor from the message? One that failed by itself, or
+        // that monad stopped for what it did, fails the turn: the next one would do the same.
+        if (this.shuttingDown) {
+          notSent = new NotSentError({ why: "ending" });
+        } else if (session.switching && session.backend !== given) {
+          notSent = new NotSentError({ why: "switchFailed", switching: true });
+        }
+      }
       // A close says that the turn is cancelled too, as it begins. The end of monadd does not: the message waits for the next one.
       if (notSent && message && !session.cancelled && !this.takenOver(id)) {
         ended = this.putBack(session, message, notSent, runsOn) ? "ok" : "failed";
@@ -1607,7 +1617,7 @@ export class SessionManager {
       this.appendAndPublish(id, "error", { message: error.message, ...notSentOf(session), ...refused });
       return true;
     }
-    // A switch that ran as the message was kept back can have ended since.
+    // A switch that ran as the message was kept back can have ended since, or have failed and stopped the vendor.
     const kept = error instanceof NotSentError ? (error.kept.switching ? now : error.kept) : undefined;
     const record = this.forMessage(session);
     const choiceSends = refused !== undefined && this.decides(record, false);
@@ -1617,7 +1627,7 @@ export class SessionManager {
     if (kept) {
       said = `${whyNotSent(kept)} ${this.whatSends(record, message, writable)}${kept.switching ? " If the switch fails, monad sends it." : ""}`;
     } else if (!refused) {
-      said = "The switch of this session to fix mode failed, for which a message had been kept back. It is sent now.";
+      said = `${whyNotSent({ why: "switchFailed" })} It is sent now.`;
     } else if (!goesOn) {
       said = `${said}. ${this.whatSends(record, message, writable, refused.refused)}`;
     }
