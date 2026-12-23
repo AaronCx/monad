@@ -463,9 +463,9 @@ interface LiveSession {
    * The switch of its mode that runs: a second one would take the first one's mode for the one from before. `to` is the
    * mode that it is to have in the end. The record has it before the vendor took it, and from then on `from` is the one
    * that it has again when the switch fails. `chose` says that a person chose another model or effort meanwhile
-   * (setOptions), and `undo` puts the mode from before back.
+   * (setOptions), and `undo` puts the mode from before back. `stopped` is the vendor that it stopped as it failed.
    */
-  switching?: { to: SessionMode; from?: SessionMode; chose: boolean; undo?: () => void };
+  switching?: { to: SessionMode; from?: SessionMode; chose: boolean; undo?: () => void; stopped?: SessionBackend };
 }
 
 export interface SessionManagerOptions {
@@ -1052,6 +1052,7 @@ export class SessionManager {
                 message: `switching to ${mode} failed, so the session's vendor process was stopped and it stays in ${before} mode: ${errorMessage(error)}`,
               });
             } finally {
+              running.stopped = backend;
               await this.dropBackend(session);
             }
           }
@@ -1580,10 +1581,10 @@ export class SessionManager {
       let notSent = error instanceof SessionOptionError || error instanceof NotSentError ? error : undefined;
       if (!notSent && !session.sent) {
         // Did the end of monadd or a switch of the mode take the vendor from the message? One that failed by itself, or
-        // that monad stopped for what it did, fails the turn: the next one would do the same.
+        // that monad stopped for what it did, fails the turn: the next one could do the same, without an end.
         if (this.shuttingDown) {
           notSent = new NotSentError({ why: "ending" });
-        } else if (session.switching && session.backend !== given) {
+        } else if (given && session.switching?.stopped === given) {
           notSent = new NotSentError({ why: "switchFailed", switching: true });
         }
       }

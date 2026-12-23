@@ -1011,19 +1011,34 @@ describe("a switch to fix mode", () => {
   });
 
   // The next one could leave it as well, and so on without an end.
-  test("does not try a message again whose vendor monad stopped because it left the mode", async () => {
-    const { store, manager, backends } = open(join(newDir(), "monad.db"));
-    const { id } = await manager.create({ cwd: "/tmp/repo" });
-    const backend = backends[0] as Backend;
-    Object.assign(backend, { setting: new Promise(() => {}), setSessionMode: () => Promise.reject(new Error("no such mode")) });
-    manager.submit(id, message("p1"));
-    await Bun.sleep(5);
-    backend.hooks.onVendorModeChange("auto");
-    await until(() => !manager.inTurn(id), "the end of the turn");
-    await Bun.sleep(5);
-    expect([backends.length, backend.closed, manager.queue(id)]).toEqual([1, true, { held: false, prompts: [] }]);
-    expect(errorsOf(store, id)).toEqual([expect.stringContaining("setting its mode again failed"), "ACP connection closed"]);
-  });
+  test.each(["no switch runs", "a switch waits for git", "a switch waits for that vendor"])(
+    "does not try a message again whose vendor monad stopped because it left the mode, while %s",
+    async (how) => {
+      const { store, manager, backends } = open(join(newDir(), "monad.db"));
+      const { id } = await manager.create({ cwd: "/tmp/repo" });
+      const backend = backends[0] as Backend;
+      const held = gate();
+      const setSessionMode = (mode: string) => (mode === "fix" && how !== "no switch runs" ? held.promise : Promise.reject(new Error("no such mode")));
+      Object.assign(backend, { setting: new Promise(() => {}), setSessionMode });
+      if (how === "a switch waits for git") {
+        Object.assign(manager, { freezeExecAllowlist: () => held.promise });
+      }
+      manager.submit(id, { ...message("p1"), signed: true });
+      const switched = how === "no switch runs" ? undefined : manager.setMode(id, "fix");
+      await Bun.sleep(5);
+      if (how === "a switch waits for that vendor") {
+        expect(store.get(id)?.mode).toBe("fix");
+        backend.setSessionMode = () => Promise.reject(new Error("no such mode"));
+      }
+      backend.hooks.onVendorModeChange("auto");
+      await until(() => backend.closed, "the stop");
+      await Bun.sleep(20);
+      expect([backends.length, manager.inTurn(id), manager.queue(id)]).toEqual([1, false, { held: false, prompts: [] }]);
+      expect(errorsOf(store, id)).toEqual([expect.stringContaining("setting its mode again failed"), "ACP connection closed"]);
+      held.open();
+      await switched;
+    },
+  );
 
   test("does not try a message again whose vendor could not start", async () => {
     const monad = open(join(newDir(), "monad.db"), {
