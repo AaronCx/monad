@@ -68,12 +68,15 @@ import Testing
     @Test func anOlderOneSaysNoneOfIt() async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.add(backend: ["id": "native", "name": "monad", "state": "not_installed", "harness": ["id": "monad", "name": "monad"], "hint": "No model."])
+        // It knew this state and why, and could say only the state.
+        let gemma = "native:openai-compatible/gemma"
+        await studio.add(backend: ["id": .string(gemma), "name": "gemma", "state": "unreachable", "hint": "It does not answer.", "models": [["id": "gemma", "name": "gemma"]]])
         await studio.set(harnessCapabilities: [])
         let client = try await phone(studio)
         let info = try await client.machine()
         #expect(!info.supportsHarnesses && !info.supportsSessionOptions)
-        #expect(info.backends?.map(\.id) == ["claude-acp", "native:openai-compatible/qwen"])
-        #expect(info.backends?.allSatisfy { $0.harness == nil && $0.version == nil && $0.models?.isEmpty == false } == true)
+        #expect(info.backends?.map(\.id) == ["claude-acp", "native:openai-compatible/qwen", gemma] && info.backends?.last?.state == .unreachable)
+        #expect(info.backends?.allSatisfy { $0.harness == nil && $0.hint == nil && $0.version == nil && $0.models?.isEmpty == false } == true)
     }
 
     // MARK: A start
