@@ -370,6 +370,25 @@ Claude's thinking counts as output, which is why it has room for 32,000 tokens h
 ~/.monad/providers.json`, then `monad harness` to see which of them can run and what the others lack, and
 `monad run --backend native:pc/qwen3:14b` for a session on one. Models get text only: a picture in a message reaches none of them.
 
+### Changing the model in the middle of a chat
+
+A chat on monad's own loop can go on with any model that `providers.json` names, a local or a paid one, and come back:
+ask the model on your own computer first, let Claude look at the hard part, and go on at home. The change counts from your
+next message on, and the next model gets the whole chat: your messages, the answers, and what the tools read and wrote.
+
+- **The first time a chat goes to another provider, you are asked once.** You see who gets the chat and whether it costs
+  money, and you agree with Face ID. After that this chat goes there and back without a question.
+- **Another address is another provider.** When a name in `providers.json` leads somewhere else than it did when you
+  agreed, you are asked again.
+- **A program of a company keeps to its own models.** A chat on Claude Code stays on Claude Code, with every model that it
+  offers. No Claude or ChatGPT subscription is ever used in monad's own loop.
+- **It can cost more than it looks.** A paid model reads the whole chat again with every message, and often several times for one.
+
+The change is made on a paired iPhone. The computer's side of it is in this source tree. The app has no screen for it yet, and
+there is no command for it at the computer. [Decision record 0017](docs/decisions/0017-model-providers.md) has the rules.
+
+### What the providers get
+
 At OpenAI's own address the loop uses the Responses interface with `store: false`, and at Anthropic's own, and for Claude
 at OpenRouter, it asks for prompt caching. `providerOptions` can change both, and a gateway in their place gets neither. Within
 a turn the model there also gets its own thinking back, and no other model gets any of it. A server behind
@@ -407,7 +426,8 @@ in, not installed or not answering, with a sentence about what to do. The app do
 monad needs to know of a program before it offers it.
 
 The computer also lets a paired phone change the model or effort of a session that is there, from its next
-message on. The program and the provider stay as they were, and Claude asks before it acts on every model. A message
+message on. The program stays as it was, and Claude asks before it acts on every model. A chat on monad's own loop can also
+[go to another provider](#changing-the-model-in-the-middle-of-a-chat), once you agreed to it. A message
 whose model Claude Code no longer offers waits until you choose another one. Where messages need your fingerprint,
 send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too. The app's screen for this has run

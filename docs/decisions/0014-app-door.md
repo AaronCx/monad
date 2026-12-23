@@ -143,7 +143,8 @@ approval key signs the request too ("Signed requests").
 | `GET /app/v1/sessions/:id/queue?signatures=true` | device | The same queue with a signature flag per message (`queue-signatures-v1`) |
 | `DELETE /app/v1/sessions/:id/queue/:promptId` | device | Take a waiting message back (milestone 3b) |
 | `GET /app/v1/sessions/:id/options` | device | The models a session can have, and the model and effort of its next message (`options-v1`) |
-| `PUT /app/v1/sessions/:id/options` | device | Another model or effort from the next message on, where the phone may write, ten times a minute at most (`options-v1`) |
+| `PUT /app/v1/sessions/:id/options` | device | Another model or effort from the next message on, where the phone may write, ten times a minute at most (`options-v1`); with `backend`, a model of any provider that the chat is on or agreed to (`providers-v1`) |
+| `POST /app/v1/sessions/:id/provider` | device+signature | A person agrees that another provider gets the whole chat, and the chat goes on there (`providers-v1`) |
 | `POST /app/v1/sessions/:id/cancel` | device | End the running turn, or only the one that is named, where the phone may write, ten times a minute at most (milestones 3b and 4) |
 | `POST /app/v1/sessions/:id/close` | device | Close the session, where the phone may write (milestone 3b) |
 | `GET /app/v1/permissions` | device | Every question that waits for a person, each with its one-time number (milestone 4) |
@@ -165,8 +166,8 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `app.json` or the host name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`,
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
-`mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1` and `folders-v1`) so that an
-app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
+`mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1` and
+`providers-v1`) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016). Nothing
 about accounts, paths or sessions. The answer waits for no vendor.
 
@@ -704,15 +705,16 @@ no effort; a start that names another is refused.
 `{"models":[...],"model"?,"effort"?}`: what the session can have, in the shape of the machine's `models`, and what its
 next message runs with. An absent `model` or `effort` is the vendor's own. `PUT .../options` takes `{"model"?,"effort"?}`,
 one or both, each a string, and answers the same, whole. What is not named stays. A body with neither, a null, or any
-other field is `invalid_request`: there is no field for the harness, the provider, the mode or the folder, so no request
-can name one, and `SessionManager.setOptions` checks once more that the harness and the provider stay, and an address
-that the session's id names. The address of a provider in `providers.json` is not in the id: a change of the model reads
+other field is `invalid_request`: there is no field for the harness, the mode or the folder, so no request can name one,
+and none of these two can name a provider. (`{"backend"}` alone is the other body, "Another provider in a session" below.)
+`SessionManager.setOptions` checks once more that the harness stays, and an address that the session's id names. The address of a provider in `providers.json` is not in the id: a change of the model reads
 the file anew, so one that the owner has changed there since holds from then on (record 0011, "Another model").
 
 - *What is offered.* For Claude, what it said last in this session (`backend_catalog`): when it started, and since then
   whenever it told of a change. For monad's own loop, its own model and those that `providers.json` names now for the
   same provider entry. Another provider would get the whole conversation, which nobody agreed to when the session
-  started. A native session whose id names an address of its own keeps its model for the same reason. Anything else is
+  started: that is asked first (below), and an app that knows only `options-v1` is never offered one. A native session
+  whose id names an address of its own keeps its model for the same reason. Anything else is
   `model_unavailable`, also the model that a session has already, once it is not offered any more. The answer still
   names it as `model`, and `models` does not have it.
 - *The effort.* An effort that the model is not known to have is `effort_unavailable`. When only the model changes, the
@@ -765,13 +767,45 @@ the file anew, so one that the owner has changed there since holds from then on 
   or the server says, and nothing waits: the message is in the conversation that the next model gets (measured with the
   pinned Claude Code and a model server of the test's own that answers 404). After another choice the person sends a new
   one.
-- *Who hears of it.* An `options_changed` event in the log, `{"backend","model"?,"effort"?,"by","deviceId"?}`, `by` being
+- *Who hears of it.* An `options_changed` event in the log, `{"backend","model"?,"effort"?,"agreed"?,"by","deviceId"?}`, `by` being
   `human` at the computer or the device's name; the summary's `backend`, `model` and `effort`, and with them a `session`
   event for every phone. Of two changes at once the later one holds, and both phones see it. Naming what the session has
   already changes nothing, and is not in the log.
 - *Who may.* No signature: it gives no new right, in fix mode neither. It needs a session the phone may write to
   (`not_writable`) that is not closed (`session_closed`), and a device has ten a minute (`OPTION_CHANGES_PER_MINUTE`, then
   429 `too_many_changes`).
+
+**Another provider in a session** (capability `providers-v1`). A chat on monad's own loop can go on at any model of the
+machine's list that is monad's own, whoever runs it. Record 0017 says who may get a chat and why; this is the wire.
+
+`PUT .../options` with `{"backend":"native:anthropic/claude-opus-5-6"}` and nothing else in it, the id of an entry that has
+`models`: for the provider that the chat is on, and for each one that it agreed to. Never signed, in no mode. It answers what
+`GET .../options` answers, and that has the models of the new provider alone.
+
+When nobody agreed yet, or the name leads to another server than it did then, the answer is 409 `agreement_needed`, and
+nothing was changed. The app then loads the machine's list, shows `provider.ask` of that entry as it is, and sends the
+person's yes:
+
+```
+POST /app/v1/sessions/<id>/provider
+{"backend":"native:anthropic/claude-opus-5-6","ask":"Anthropic gets this whole chat: your messages, ..."}
+```
+
+- *Signed, in every mode,* with a number from `POST /app/v1/challenge` like a start: it hands the whole chat to somebody
+  new, who may be paid by use. `ask` is the sentence that the person read, letter for letter, so the signature covers it. It
+  answers as the `PUT` does, and the chat is on that provider from its next message on.
+- *The sentence has to be the one of this moment.* The settings can have changed while the sheet was open. Then the
+  answer is `agreement_needed` too: load the list again and show the sheet again. An app sends nothing by itself.
+- *Twice is once.* The same request again, signed anew, as after an answer that got lost, changes nothing and gets 200.
+- *Refusals.* 400 `model_unavailable`: not in the list, or without `models` there, not a model of monad's own loop, a
+  session on Claude Code, or one whose id has an address of its own. 400 `invalid_request`: a field that is missing or one
+  more. 401 `signature_invalid` and `nonce_refused` as for a start. 404 `not_found`, 409 `session_closed`, 403
+  `not_writable` and 429 `too_many_changes` as above; a refusal does not count for the ten. How the server stands is no
+  reason to refuse: the next message says what is wrong.
+- *When it holds* is as for a model, above: from the next message on, for one that waits too, and a queue that is held stays
+  held. The agreement is no signature for a message: where messages are signed, one that waits needs its own.
+- *What is kept.* `agreed` in the event has the sentence, only where this change was the agreement. `GET .../options` does
+  not say what a chat agreed to: an app tries the `PUT`, and asks when it is told to.
 
 **The idle end.** A vendor process whose session had no turn for 30 minutes (`MONAD_IDLE_END_MS` for tests) is
 ended: never during a turn, with a question held or asked, or with a queue that goes on by itself, and never a
@@ -819,7 +853,8 @@ nothing refuses) has written the session's row since, or closed the session; nei
 turn clears the other's claim or opens the session again.
 
 **Who did it.** Every start, message, withdrawal, change of the model or effort, cancel and close goes into the device
-audit (`app_audit`) with the device and the session; a message also carries its device in its prompt's `_meta`. A
+audit (`app_audit`) with the device and the session, a change by `backend` with the `provider` and whether it was the
+agreement (`agreed`); a message also carries its device in its prompt's `_meta`. A
 revoked device's requests in flight are refused when its body has arrived, a start checks the device again before the
 session's record and before its first message, and its waiting messages never run (above).
 
@@ -828,7 +863,8 @@ nothing of copies and chats: it takes `worktrees/chat` for a repository and a co
 state directory this version wrote it would remove by force the copies and chat folders of closed sessions older
 than its cutoff, work in them included (branches stay). Do not run an older `monad gc` there. A monad from before
 `options-v1` does not know the event `options_changed`: it cannot attach to a session that has one, nor run monad's own
-loop in it. The phone's pages of that log are read as before.
+loop in it. The phone's pages of that log are read as before. One with `options-v1` and without `providers-v1` reads
+`options_changed` without the field `agreed`, and runs a chat that changed its provider on the one that it is on.
 
 **Where this departs from the milestone's contract**, each a reading where the contract left room, or where it
 could not work as written:
@@ -2349,6 +2385,11 @@ solve" there.
   `apps/daemon/test/app-options.test.ts` (both routes: what is offered, every refusal, two phones, the limit, the log and
   the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart,
   a model that loses its efforts, and a folder with fewer models than the others).
+- `providers-v1`: `packages/engine/test/session-options.test.ts` (what is asked and written, what is never written, two
+  monadds, a database from before), `apps/daemon/test/app-providers.test.ts` (both routes: signatures, sentences, bodies,
+  every refusal, the limit, two phones, the mark of an address, what a phone gets), `app-providers-monadd.test.ts` (a real
+  monadd with four strict fake servers: nothing goes out without an agreement, and one chat through all of them and back, in
+  both modes, across a restart).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with
   a terminal and two phones, who is told, a vendor that takes a question back, ends or is stopped, a cancel, a close, the
   words of a denial, a log of e618a9e and back), `packages/backends/test/withdrawn-questions.test.ts` (the same with the

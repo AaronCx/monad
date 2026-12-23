@@ -80,8 +80,9 @@ parseBackendId):
   the current configuration no longer allows.
 
 **Another model.** Since record 0014's `options-v1` a phone can choose another model of the same provider entry for a
-session that is there: the record's id becomes `native:<provider>/<other model>`, and the next turn asks that model with
-its own settings of `providers.json`, read anew. It gets the whole conversation from the log, so what was shortened to fit
+session that is there, and since `providers-v1` one of another provider, once a person agreed that it gets the chat (record
+0017): the record's id becomes `native:<provider>/<other model>`, and the next turn asks that model with its own settings of
+`providers.json`, read anew. It gets the whole conversation from the log, so what was shortened to fit
 the last model is whole again before it is made to fit this one. The session's background commands run on. A session whose
 id has a base URL keeps its model, because `providers.json` says nothing about the models at that address.
 

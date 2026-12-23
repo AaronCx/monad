@@ -1,4 +1,4 @@
-# 0017: Providers of models: a name for each server, and what a person is told of it
+# 0017: Providers of models: a name for each server, and one agreement before it gets a chat
 
 Date: 2026-12-22
 Status: accepted
@@ -9,8 +9,9 @@ phone's door.
 
 ## Question
 
-How do several servers stand beside each other in `providers.json`, and what does a person on a phone have to know of the
-one that gets a chat, without an address, a key or a path?
+How do several servers stand beside each other in `providers.json`, what does a person on a phone have to know of the one that
+gets a chat, without an address, a key or a path, and how does a chat go from one to another without going anywhere that
+nobody agreed to?
 
 ## A provider is a short name
 
@@ -88,6 +89,38 @@ again with every message, often several times for one.` Where the entry says tha
 Every server on this computer that has a model for a session is looked at by itself, whatever its name, as record 0016 has it
 for one: a connection that is closed at once. Two names for one address are one look.
 
+## One agreement for each chat and provider
+
+A provider that a chat comes to gets all of it, also what was said and read long before. So **the first time a person
+agrees,** with the sentence above on the screen and a signature (Face ID on an iPhone). After that nothing is asked for this
+chat and this provider: not for the way back, and not for another model there.
+
+- **The provider that a chat is on counts.** A start from a phone is signed and names it. Where that provider is, the file
+  says at each moment, as record 0011 has it.
+- **For every server,** also a free one on this computer. The engine only looks at the chat's own list, so no wrong guess
+  about "here" or "paid" ever sends a chat out unasked. And a program on this computer can pass a chat on.
+- **For each chat by itself.** Agreeing for one says nothing of the next.
+
+**The mark.** `sessions.agreed` in the database has a JSON object, each provider's name with the mark of where it led when
+the person agreed: the first 16 hex digits of the SHA-256 of its base URL without a slash at the end. A provider counts as
+agreed only when both fit what the file says now. So a name that was taken out and put back with the same address asks
+nothing, with a slash or without one, also after a restart. Another port, `http` in place of `https`, another host or path is
+another server, and it is asked again. Another key or model is not. The mark says nothing of where the server is, and it is
+not in the session's record, which clients and phones read.
+
+When a chat leaves a provider, that one is written into the list with its mark of that moment, so the way back is open.
+
+**Where it is judged.** In `SessionManager.setOptions`, in the same step that writes the event, the backend id and the list.
+monadd gives the engine `receiverOf`: the mark and the sentence of where an id leads at this moment, or nothing when it leads
+nowhere. A manager without it, as `monad exec` has, changes no chat's provider. So the phone's door is only the one that asks
+first: a mistake there cannot open more. A second monadd on the same database that moved the chat meanwhile is noticed, and
+nothing is written (`WHERE backend = <the one that was judged>`).
+
+**What goes nowhere:** a session on Claude Code, whose program keeps to its own models, one whose id has an address of its
+own, and any chat to either of these.
+
+The requests of a phone, the code `agreement_needed` and the event are in record 0014, "Another provider in a session".
+
 ## What no provider gets
 
 **No pictures.** The loop turns a picture in a message, and every other block that is no text, into a short note
@@ -103,9 +136,22 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 - **A table of providers in the database.** Then there would be two places that say where a key goes.
 - **The facts alone, with the sentence made by the app.** Every version of an app would write its own.
 - **Ranges of addresses for "here", "mine" and "internet".** A name in a private network can lead anywhere.
+- **No question for a free server on this computer.** One touch less for each chat, and the check of the address would be
+  part of what keeps a chat in. It can be added later as one condition.
+- **The name alone in the list.** Taking `pc` out and adding it with another address would move every chat that agreed.
+- **The address itself in the list.** The mark is enough, and nothing can show it by mistake.
+- **A plain yes, or the signature over the id alone.** It would say nothing about what the person read.
+- **One request that is signed only sometimes.** What checks the signature would have to read the body first to know if one is
+  due. And no body that an older app can send may reach another provider.
 
 ## What this does not cover
 
+- **A new address for the provider that a chat is on.** It gets the chat from the next change of the model or start of
+  monadd on, and nobody is asked: the file is the owner's word (record 0011, "Another model"). It is also what is written
+  as the chat leaves.
+- **Taking an agreement back.** A provider that got a chat has it. An entry that is taken out of the file gets nothing more.
+- **What a provider does with a chat, and what it costs.** The sentence says who gets it and that it is paid by use. monad
+  counts no money.
 - Finding model servers by itself, Ollama's own interface, and a command that writes `providers.json`: until they are there,
   a server is one entry in the file, and `ollama` is a name like any other that needs a `baseURL`.
 - Whether the program behind an address is the one that the owner means. monad looks whether something listens there.
@@ -118,4 +164,5 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 three keys and where each goes, the companies at their own and at another address, `paid`, broken names and keys as names),
 `native/thinking.test.ts` (OpenRouter by its name), `native/model-change.test.ts` (the key of any entry),
 `apps/daemon/test/harnesses.test.ts` (every sentence, a look for each server), `app-providers-monadd.test.ts` (a real monadd, a
-phone and four fake servers that take the companies' places).
+phone and four fake servers that take the companies' places). The agreement: `packages/engine/test/session-options.test.ts`,
+`apps/daemon/test/app-providers.test.ts` and `app-providers-monadd.test.ts` (record 0014, "Tests", `providers-v1`).

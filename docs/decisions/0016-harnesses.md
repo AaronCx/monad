@@ -143,7 +143,8 @@ Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, be
 - `version`: of the vendor's program. Not there when somebody put another in its place (`MONAD_BACKEND_CMD`).
 
 Since record 0017 an entry of monad's own loop has a `provider` too: who gets a chat that runs there, in a finished sentence,
-and whether that is on this computer and paid by use.
+and whether that is on this computer and paid by use. With `providers-v1` a chat of monad's own loop can go to any entry of
+that loop that has `models`, and the sentence is what a person signs for that (record 0014, "Another provider in a session").
 
 All of these are optional for the reader, and an entry may lack any of them. Claude stays first: an app from before this record
 takes the first entry it can use. The phone sends nothing new. Whole answers are in
@@ -172,8 +173,8 @@ tests are to read them too, with the app's own pull request for this list; until
   engine's policy, and the refused commands in `packages/engine/src/vendor-commands.ts`. A second vendor needs its own of each, measured on its own program, before it gets a row.
 - `monad attach` still calls every agent that is not monad's own loop "claude", and the engine knows a vendor only as "not
   native". That is right as long as there is one vendor, and Codex's pull request has to change it.
-- The model and effort of a session that is there can change, its harness cannot: record 0014, "Another model or effort in
-  a session". Permission modes and finding model servers are pull requests of their own.
+- The model and effort of a session that is there can change, and on monad's own loop the provider (record 0017). Its harness
+  cannot: record 0014, "Another model or effort in a session". Permission modes and finding model servers are pull requests of their own.
 - The app in `ios/` does not show any of this yet.
 
 ## Tests
