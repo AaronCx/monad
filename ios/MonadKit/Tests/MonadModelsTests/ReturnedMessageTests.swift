@@ -246,6 +246,67 @@ extension FakeMachine {
         await screen.app.end()
     }
 
+    /// The news of its start take it off the list while it is asked back, and those of its refusal come before the second try. The computer
+    /// gives it back then, and its text is here alone.
+    @Test(arguments: [false, true]) func whatIsHeardWhileItIsTakenBackIsNotLost(isFieldFull: Bool) async throws {
+        let screen = try await openWithOneThatStarts()
+        try await screen.hear(true)
+        let (host, session) = (screen.host, screen.session)
+        // Nobody else finds out that it waits there.
+        await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
+        await screen.line.before("DELETE queue") {
+            try await letItStart(screen)
+            try await screen.isShown(["first", "go"])
+        }
+        await screen.line.after("DELETE queue") {
+            try await host.refuseNow(in: session)
+            try await screen.isShown(["first", "(go)", "refused: model"])
+        }
+        if isFieldFull { screen.talk.draft = "other" }
+        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        #expect(await screen.count("DELETE") == 2)
+        #expect(try await screen.queue().isEmpty)
+        #expect(screen.talk.draft == (isFieldFull ? "other" : "go") && screen.waiting == (isFieldFull ? ["go: withdrawn"] : []))
+        #expect(screen.talk.problem == nil && screen.talk.takenNotice == nil)
+        await screen.line.forget()
+        try await screen.hear(true)
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(screen.waiting == (isFieldFull ? ["go: withdrawn"] : []))
+        await screen.app.end()
+    }
+
+    /// The conversation can be behind: the row of its start comes when the computer has given it back already.
+    @Test func whatTheComputerGaveBackIsNotTakenAwayByItsRow() async throws {
+        let screen = try await open()
+        await screen.send("go")
+        try await screen.isShown(["refused: model"], ["go: queued"])
+        screen.talk.draft = "other"
+        let id = screen.talk.outbox[0].id
+        await screen.talk.takeBack(id)
+        #expect(screen.waiting == ["go: withdrawn"])
+        await screen.host.add(.prompt, ["prompt": [["type": "text", "text": "go"]], "_meta": ["monad.sh/promptId": .string(id)]], to: screen.session)
+        try await screen.isShown(["refused: model", "go"], ["go: withdrawn"])
+        await screen.app.end()
+    }
+
+    /// The page of the log is from while it ran, and before it is here the news have brought its start and its refusal.
+    @Test func whatTheLogSaidBeforeTheRefusalIsOldForWhatIsTakenBack() async throws {
+        let screen = try await openWithOneThatStarts()
+        try await letItStart(screen)
+        let (host, session) = (screen.host, screen.session)
+        await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
+        await screen.line.after("GET events") {
+            try await screen.hear(true)
+            try await screen.isShown(["first", "go"])
+            try await host.refuseNow(in: session)
+            try await screen.isShown(["first", "(go)", "refused: model"])
+        }
+        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && screen.talk.problem == nil && screen.talk.takenNotice == nil)
+        #expect(try await screen.queue().isEmpty)
+        await screen.app.end()
+    }
+
     /// Each time it starts just before it is asked back, and is refused just after. At some point nobody knows any more.
     @Test func theThirdTimeNobodyKnows() async throws {
         let screen = try await openWithOneThatStarts()
@@ -408,6 +469,32 @@ extension FakeMachine {
         #expect(talk.takenNotice != nil)
         await host.set(refusedModels: ["opus"])
         await screen.line.after("DELETE queue") { try await host.refuseNow(in: session) }
+        await screen.send("go")
+        #expect(screen.waiting == ["go: failed(\"This message is not on Studio. It was not sent.\")"])
+        #expect(try await screen.queue().isEmpty)
+        #expect(await screen.prompts() == ["go"])
+        await screen.app.end()
+    }
+
+    /// The same when the news come: those of its start take it off the list.
+    @Test func whatIsHeardWhileItIsSentAgainIsNotLost() async throws {
+        let screen = try await open(refuses: [])
+        let (host, session, talk) = (screen.host, screen.session, screen.talk)
+        await host.holdVendor()
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
+        await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
+        try await screen.hear(false)
+        await screen.send("go")
+        await talk.takeBack(talk.outbox[0].id)
+        #expect(talk.takenNotice != nil)
+        await host.set(refusedModels: ["opus"])
+        await screen.line.after("DELETE queue") {
+            try await screen.hear(true)
+            try await screen.isShown(["go"])
+            try await host.refuseNow(in: session)
+            try await screen.isShown(["(go)", "refused: model"])
+        }
         await screen.send("go")
         #expect(screen.waiting == ["go: failed(\"This message is not on Studio. It was not sent.\")"])
         #expect(try await screen.queue().isEmpty)

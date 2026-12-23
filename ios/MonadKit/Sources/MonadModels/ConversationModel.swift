@@ -28,6 +28,13 @@ public final class ConversationModel: Identifiable {
         /// The newest event that was known when it was first sent: it can only come after that one. Nil from an earlier version.
         var after: Int64?
         public var id: String { prompt.id }
+        /// It is surely not on the computer, and what still comes of it is from before.
+        var isOnlyHere: Bool {
+            switch state {
+            case .withdrawn, .failed: true
+            case .waiting, .sending, .sent, .queued, .unsure: false
+            }
+        }
     }
 
     /// What lets a message go out whose model or effort was refused.
@@ -195,6 +202,8 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var line: [Place] = []
     /// The requests to give a message back that are under way.
     @ObservationIgnored private var asks: [String: Task<Answer, Never>] = [:]
+    /// Those that started meanwhile, and are not in the outbox any more. One that is refused can be given back after all, and is here alone then.
+    @ObservationIgnored private var askedFor: [String: Outgoing] = [:]
     /// Where the newest row began that ever came. What is before it does not come with the news any more.
     @ObservationIgnored private var newest: Int64 = 0
     /// Where the newest message with an id began, of all that came. The log has one twice when its model or effort was refused.
@@ -825,11 +834,8 @@ public final class ConversationModel: Identifiable {
         }
         guard let index = outbox.firstIndex(where: { $0.id == id }), seq > outbox[index].after ?? 0 else { return false }
         outbox[index].after = seq
-        switch outbox[index].state {
-        // Those are surely not there.
-        case .withdrawn, .failed: return false
-        case .waiting, .sending, .sent, .queued, .unsure: outbox[index].state = .queued
-        }
+        if outbox[index].isOnlyHere { return false }
+        outbox[index].state = .queued
         // It has a place on the computer, so it goes out no more from here.
         line.first { $0.message == id }.map(leave)
         return true
@@ -860,9 +866,13 @@ public final class ConversationModel: Identifiable {
         let ask = Task {
             let answer = await withdraw(id, after: after, onceMoreIf: mayAsk)
             if case .back = answer {
+                returned[id] = nil
+                if let one = askedFor[id], !outbox.contains(where: { $0.id == id }) { outbox.insert(one, at: 0) }
                 if let place = line.first(where: { $0.message == id }) {
                     renew(place)
-                } else if !withdrawing.contains(id), outbox.contains(where: { $0.id == id && $0.state == .queued }) {
+                } else if withdrawing.contains(id) {
+                    set(.withdrawn, of: id)
+                } else if outbox.contains(where: { $0.id == id && $0.state == .queued }) {
                     // It was to go out again, and lost its place when the news said that it waited there.
                     set(.failed(notSent), of: id)
                 }
@@ -870,7 +880,7 @@ public final class ConversationModel: Identifiable {
             return answer
         }
         asks[id] = ask
-        defer { if asks[id] == ask { asks[id] = nil } }
+        defer { if asks[id] == ask { (asks[id], askedFor[id]) = (nil, nil) } }
         return await ask.value
     }
 
@@ -947,13 +957,22 @@ public final class ConversationModel: Identifiable {
     /// went back after that.
     private func letGo(_ id: String, startedAt seq: Int64) -> Bool {
         guard seq <= newest, !isBack(id, since: seq), outbox.contains(where: { $0.id == id }) else { return false }
-        outbox.removeAll { $0.id == id }
+        drop([id])
         return true
+    }
+
+    /// They are in the conversation.
+    private func drop(_ ids: Set<String>) {
+        for var one in outbox where ids.contains(one.id) && asks[one.id] != nil {
+            one.state = .queued
+            askedFor[one.id] = one
+        }
+        outbox.removeAll { ids.contains($0.id) }
     }
 
     /// What the log said is old: the news brought a refusal of after that.
     private func isBack(_ id: String, since seq: Int64) -> Bool {
-        (outbox.first { $0.id == id }?.after ?? taken.first { $0.prompt.id == id }?.after ?? 0) > seq
+        (outbox.first { $0.id == id }?.after ?? taken.first { $0.prompt.id == id }?.after ?? returned[id]?.seq ?? 0) > seq
     }
 
     /// For the same message once more: it is on its way into the conversation, or was said long ago.
@@ -1047,7 +1066,8 @@ public final class ConversationModel: Identifiable {
         // The last word on a message counts: that it started, or that it is back.
         let said = Set(rows.filter { $0.wentBack != true && isNewest($0) }.compactMap(\.promptId))
         if problem == Self.started, outbox.contains(where: { said.contains($0.id) }) { problem = nil }
-        outbox.removeAll { said.contains($0.id) }
+        // The row of one that the computer gave back is late, and its text is here alone.
+        drop(said.subtracting(outbox.filter(\.isOnlyHere).map(\.id)))
         // Its answer can be lost, and it takes most of a minute until the phone gives that up.
         for place in line where said.contains(place.message) { leave(place) }
         // Whoever sees it there and says the same again means it.
