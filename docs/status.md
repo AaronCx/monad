@@ -27,12 +27,12 @@ R3. Decision record 0014 has the design of the door and the keys.
 | 6b, the screens | `feat/ios-screens` | merged (PR #54): ordinary and opt-in mixed screens, used on simulators, not on a phone yet: see below. The UI tests wait for the demo since PR #73 |
 | Mixed sessions | `feat/multi-model-sessions` | merged (PR #56), with their screen in the app; off unless the owner opts in: see below |
 | 4, questions from anywhere | `app/questions` | merged on the computer's side (PR #64), reviewed twice and checked twice more, its findings fixed: see below. The screens are part of 6b; a real phone and a computer have not answered a question together yet |
-| Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). Both: see below. No real phone has been paired yet |
+| Proof on both sides | `app/proof-contract`, `app/proof-daemon`, `feat/phone-proof` | the contract is merged (PR #68), and so are the computer's side (PR #71) and the phone's (PR #78). A request that came too early never counts later, and what the phone's side settled is in record 0014 (PR #80). Both: see below. No real phone has been paired yet |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | Any model in a chat | `app/any-model` | the first three steps are built and reviewed, all of them in monad's own loop: see below. Changing the provider of a session, agreeing to it, OpenRouter and the app's side are not |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
-| Folders for the phone's sessions | `app/folders` | built on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
+| Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 

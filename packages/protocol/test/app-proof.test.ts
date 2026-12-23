@@ -423,18 +423,128 @@ describe("the clock and the door", () => {
     expect(numbers.take(String(later), number(REQUEST_NUMBERS_MAX), later)).toBeUndefined();
   });
 
-  test("what was refused is not remembered: the same bytes can still run while their time fits, as the record says", () => {
+  test("a request that was refused because the clocks differ never runs later, whichever clock was ahead", () => {
+    const now = 1_798_000_000_000;
+    const number = (i: number) => toBase64Url(new Uint8Array(Uint32Array.of(i, 0, 0, 0).buffer));
+    for (const ahead of [CLOCK_WINDOW_MS + 1, 600_000, 86_400_000]) {
+      const numbers = new RequestNumbers();
+      const time = String(now + ahead);
+      expect(numbers.take(time, number(1), now)).toBe("clock_differs");
+      // Whoever kept it sends it at every moment at which its time fits, and before and after.
+      for (const off of [-CLOCK_WINDOW_MS - 1, -CLOCK_WINDOW_MS, 0, CLOCK_WINDOW_MS, CLOCK_WINDOW_MS + 1, 0]) {
+        expect(numbers.take(time, number(1), now + ahead + off)).toBeOneOf(["clock_differs", "request_repeated"]);
+      }
+      expect(numbers.take(String(now + ahead + 1), number(2), now + ahead)).toBeUndefined();
+    }
+    // The computer's clock was ahead, and somebody puts it right at once.
+    const back = new RequestNumbers();
+    expect(back.take(String(now), number(1), now + 600_000)).toBe("clock_differs");
+    expect(back.take(String(now), number(1), now + 5_000)).toBe("clock_differs");
+    expect(back.take(String(now + 1), number(2), now + 5_000)).toBeUndefined();
+    // The same number with an earlier time does not shorten what is remembered.
+    const twice = new RequestNumbers();
+    expect(twice.take(String(now + 900_000), number(1), now)).toBe("clock_differs");
+    expect(twice.take(String(now + 600_000), number(1), now)).toBe("clock_differs");
+    expect(twice.take(String(now + 900_000), number(1), now + 900_000)).toBe("request_repeated");
+    // A time that is none leaves the memory as it is.
+    expect(back.take("soon", number(3), now)).toBe("clock_differs");
+    expect(back.take(String(now), number(1), now + 5_000)).toBe("clock_differs");
+  });
+
+  test("what ran is told as repeated for a minute after it ran, also when its time is over", () => {
+    const now = 1_798_000_000_000;
+    const [{ door: number }] = vectors.answers as [Answer];
+    const numbers = new RequestNumbers();
+    const time = String(now - 45_000);
+    expect(numbers.take(time, number, now)).toBeUndefined();
+    expect(numbers.take(time, number, now + 16_000)).toBe("request_repeated");
+    expect(numbers.take(time, number, now + CLOCK_WINDOW_MS)).toBe("request_repeated");
+    expect(numbers.take(time, number, now + CLOCK_WINDOW_MS + 1)).toBe("clock_differs");
+    // And until its time is over, when the phone's clock is ahead.
+    const ahead = new RequestNumbers();
+    expect(ahead.take(String(now + 50_000), number, now)).toBeUndefined();
+    expect(ahead.take(String(now + 50_000), number, now + 50_000 + CLOCK_WINDOW_MS)).toBe("request_repeated");
+    expect(ahead.take(String(now + 50_000), number, now + 50_001 + CLOCK_WINDOW_MS)).toBe("clock_differs");
+    // One that did not run is told as such for as long as its time does not fit.
+    const early = String(now + 600_000);
+    const other = toBase64Url(new Uint8Array(16));
+    expect(numbers.take(early, other, now)).toBe("clock_differs");
+    expect(numbers.take(early, other, now + 1)).toBe("clock_differs");
+  });
+
+  test("whatever the clocks do, nothing runs twice, nor after it was refused for its time", () => {
+    let seed = 20_261_222;
+    const random = (n: number): number => {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
+    };
+    const jumps = [-86_400_000, -600_000, -61_000, -30_000, 0, 1, 5_000, 30_000, 60_000, 60_001, 600_000, 86_400_000];
+    for (let round = 0; round < 2_000; round += 1) {
+      const numbers = new RequestNumbers();
+      let now = 1_798_000_000_000;
+      const sent: Array<{ time: string; number: string; harmless: boolean; over: boolean }> = [];
+      for (let step = 0; step < 30; step += 1) {
+        now += jumps[random(jumps.length)]!;
+        const again = sent[random(sent.length + 1)];
+        const request = again ?? { time: String(now + jumps[random(jumps.length)]!), number: `${step}`, harmless: random(4) === 0, over: false };
+        if (!again) {
+          sent.push(request);
+        }
+        const refused = numbers.take(request.time, request.number, now, request.harmless);
+        if (refused === undefined) {
+          expect({ round, step, over: request.over }).toEqual({ round, step, over: false });
+          request.over = true;
+        } else if (refused === "clock_differs" && !request.harmless) {
+          request.over = true;
+        }
+      }
+    }
+  });
+
+  test("nor does one that finds no place: then nothing up to its time runs", () => {
+    const now = 1_798_000_000_000;
+    const number = (i: number) => toBase64Url(new Uint8Array(Uint32Array.of(i, 0, 0, 0).buffer));
+    const numbers = new RequestNumbers();
+    for (let i = 0; i <= REQUEST_NUMBERS_MAX; i += 1) {
+      expect(numbers.take(String(now + 600_000), number(i), now)).toBe("clock_differs");
+    }
+    const then = now + 600_000;
+    expect(numbers.take(String(then), number(REQUEST_NUMBERS_MAX), then)).toBe("clock_differs");
+    expect(numbers.take(String(then), number(0), then)).toBe("clock_differs");
+    expect(numbers.take(String(then + CLOCK_WINDOW_MS + 1), number(1), then + CLOCK_WINDOW_MS + 1)).toBeUndefined();
+  });
+
+  test("one that is known already and comes again to a full memory takes nothing away from the others", () => {
+    const now = 1_798_000_000_000;
+    const number = (i: number) => toBase64Url(new Uint8Array(Uint32Array.of(i, 0, 0, 0).buffer));
+    const numbers = new RequestNumbers();
+    const day = String(now + 86_400_000);
+    expect(numbers.take(day, number(0), now)).toBe("clock_differs");
+    for (let i = 1; i < REQUEST_NUMBERS_MAX; i += 1) {
+      expect(numbers.take(String(now), number(i), now)).toBeUndefined();
+    }
+    expect(numbers.take(day, number(0), now)).toBe("clock_differs");
+    const later = now + CLOCK_WINDOW_MS + 1;
+    expect(numbers.take(String(later), number(REQUEST_NUMBERS_MAX), later)).toBeUndefined();
+  });
+
+  test("two are not remembered, as the record says: a GET, and what came to a full memory", () => {
     const now = 1_798_000_000_000;
     const [{ door: number }] = vectors.answers as [Answer];
     const early = new RequestNumbers();
-    expect(early.take(String(now + 70_000), number, now)).toBe("clock_differs");
-    expect(early.take(String(now + 70_000), number, now + 15_000)).toBeUndefined();
+    for (let i = 0; i < REQUEST_NUMBERS_MAX + 1; i += 1) {
+      expect(early.take(String(now + 70_000), String(i), now, true)).toBe("clock_differs");
+    }
+    expect(early.take(String(now + 70_000), number, now, true)).toBe("clock_differs");
+    expect(early.take(String(now + 70_000), number, now + 15_000, true)).toBeUndefined();
+    expect(early.take(String(now + 70_000), number, now + 15_000, true)).toBe("request_repeated");
     const full = new RequestNumbers();
     for (let i = 0; i < REQUEST_NUMBERS_MAX; i += 1) {
       full.take(String(now - 50_000), String(i), now);
     }
-    expect(full.take(String(now), number, now)).toBe("too_many_requests");
-    expect(full.take(String(now), number, now + 11_000)).toBeUndefined();
+    expect(full.take(String(now + 30_000), number, now)).toBe("too_many_requests");
+    expect(full.take(String(now + 30_000), number, now + CLOCK_WINDOW_MS)).toBe("too_many_requests");
+    expect(full.take(String(now + 30_000), number, now + CLOCK_WINDOW_MS + 1)).toBeUndefined();
   });
 
   test("an answer comes from the door that was asked, or says that it is another", () => {

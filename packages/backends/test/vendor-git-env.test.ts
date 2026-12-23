@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ import {
 } from "../../engine/test/fixtures/hostile-repo.ts";
 import { createClaudeBackend, defaultChildEnv, vendorGitEnv } from "../src/index.ts";
 import { createNativeBackend } from "../src/native/index.ts";
+import { removeDir } from "./fixtures/remove-dir.ts";
 import { BACKEND, scriptedModel } from "./native/scripted.ts";
 
 /**
@@ -244,8 +245,9 @@ describe("an old git first on the vendor's PATH alone", () => {
     expect([build.exitCode, build.exitCode === 0 ? "" : build.stderr.toString()]).toEqual([0, ""]);
   }, 60_000);
 
-  afterAll(() => {
-    rmSync(bin, { recursive: true, force: true });
+  afterAll(async () => {
+    // Windows can hold the program that was just built and run for a moment longer.
+    await removeDir(bin);
   });
 
   test("keeps an untrusted session's vendor from starting", async () => {
