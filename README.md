@@ -379,8 +379,10 @@ next message on, and the next model gets the whole chat: your messages, the answ
 - **The first time a chat goes to another provider, you are asked once.** You see who gets the chat and whether it costs
   money, and you agree with Face ID. After that this chat goes there and back without a question.
 - **Another address is another provider.** When a name in `providers.json` leads somewhere else than it did when you
-  agreed, you are asked again, unless the chat is on it at that moment: there the file decides, from the next message on. An
-  entry that you take out gets no message more, and a key that you put right helps at once.
+  agreed, you are asked again, unless the chat is on it at that moment: there the file decides, from the next message on. A
+  server that you take out gets no message more, and a key that you put right helps at once.
+- **A lost file sends no chat to a company.** `anthropic`, `openai` and `openrouter` lead to the company when `providers.json` has
+  no address for them. A chat that was on a server of yours under such a name waits until you agree to that.
 - **A message is not lost** when its provider cannot be used as it is set up: it waits until you choose another model.
 - **A program of a company keeps to its own models.** A chat on Claude Code stays on Claude Code, with every model that it
   offers. No Claude or ChatGPT subscription is ever used in monad's own loop.

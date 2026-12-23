@@ -712,12 +712,13 @@ provider in `providers.json` is not in the id: the loop reads the file before ev
 there holds from the next message on (record 0011, "Another model").
 
 - *What is offered.* For Claude, what it said last in this session (`backend_catalog`): when it started, and since then
-  whenever it told of a change. For monad's own loop, those that `providers.json` names now for the same provider entry, its
-  own model, and any other that it ran on there. Another provider would get the whole conversation, which nobody agreed to
-  when the session started: that is asked first (below), and an app that knows only `options-v1` is never offered one. A native
-  session whose id names an address of its own keeps its model for the same reason. Anything else is
-  `model_unavailable`, also the model that a session has already, once it is not offered any more. The answer still
-  names it as `model`, and `models` does not have it.
+  whenever it told of a change. For monad's own loop, those that `providers.json` names now for the same provider entry,
+  its own model, and any other that it ran on there. Another provider would get the whole conversation, which nobody
+  agreed to when the session started: that is asked first (below), and an app that knows only `options-v1` is never
+  offered one. A native session whose id names an address of its own keeps its model for the same reason. For a chat on
+  the loop another `model` is the same as the `backend` with it at the chat's provider, so it can be answered with
+  `agreement_needed` too (below). Anything else is `model_unavailable`, also the model that a session has already, once it
+  is not offered any more. The answer still names it as `model`, and `models` does not have it.
 - *The effort.* An effort that the model is not known to have is `effort_unavailable`. When only the model changes, the
   effort stays where the new model has it too and otherwise goes back to the vendor's own, which the answer shows. The
   vendor tells the efforts of a model only once that model ran here, so the first change to a model can lose the effort,
@@ -790,12 +791,13 @@ other. One whose provider cannot run now is left out. `state` is `unknown` for o
 `GET .../options` answers, and that has the models of the new provider alone.
 
 When nobody agreed yet, or the name leads to another server than it did then, the answer is 409 `agreement_needed`, and
-nothing was changed. The app then loads the machine's list, shows `provider.ask` of that entry as it is, and sends the
-person's yes:
+nothing was changed. For the provider that the chat is on that is so in one case: its name led to a server of the owner's,
+and leads to the company itself now (record 0017, "The company itself"). The app then loads the machine's list, shows
+`provider.ask` of that entry as it is, and sends the person's yes:
 
 ```
 POST /app/v1/sessions/<id>/provider
-{"backend":"native:anthropic/claude-opus-5-6","ask":"Anthropic gets this whole chat: your messages, ...","mark":"3f9c1a07e2b84d56"}
+{"backend":"native:anthropic/claude-opus-5-6","ask":"Anthropic gets this whole chat: your messages, ...","mark":"company"}
 ```
 
 - *Signed, in every mode,* with a number from `POST /app/v1/challenge` like a start: it hands the whole chat to somebody
@@ -817,20 +819,28 @@ POST /app/v1/sessions/<id>/provider
   leaves", above): each request of a turn's first step asks, and one for a provider that the chat has left is not made.
   The message goes to the next one in the same turn. So a chat that somebody takes away from a server that is overloaded
   gets its answer from the other one, and the first gets nothing more. The log has the prompt, the change and the answer,
-  and no event of its own for that. The same holds when the provider stays and its address in `providers.json` is another one by
-  then. A request that is out stays out, and a turn that a model has begun to answer ends with that model. The wait before the
-  next request, a minute at most, is not made shorter. What keeps a message back comes first: a cancel, a close, a phone that
-  was revoked, a folder, a signature.
-- *A provider that cannot be used as it is set up now:* its entry is gone, its key is missing or would go out in the clear. A phone's
-  message then waits like one whose model was refused ("A model that the vendor refuses", above): the same event, with
-  `"refused":"model"`, `"promptId"`, `"notSent"` and `"waits"`, and another model sends it. So does the same one, named again once it is
-  put right. While `providers.json` cannot be read as a whole no choice helps: the message waits too, the event has `"notSent"` and
-  none of the other three, and the next message sends both. A prompt from the computer does not wait: it gets the reason.
+  and no event of its own for that. The same holds when the provider stays and `providers.json` has another address or key
+  for it by then, or its entry no more. A request that is out stays out, and a turn that a model has begun to answer ends
+  with that model. The wait before the next request, a minute at most, is not made shorter. What keeps a message back
+  comes first: a cancel, a close, a phone that was revoked, a folder, a signature.
+- *A provider that cannot be used as it is set up now:* its entry is gone, its key is missing or would go out in the
+  clear. A phone's message then waits like one whose model was refused ("A model that the vendor refuses", above): the
+  same event, with `"refused":"model"`, `"promptId"`, `"notSent"` and `"waits"`, and another model sends it. So does the
+  same one, named again once it is put right. While `providers.json` cannot be read as a whole no choice helps, and none
+  does for a session whose id has an address of its own, which keeps its model: the message waits too, the event has
+  `"notSent"` and none of the other three, and the next message sends both. A prompt from the computer does not wait: it
+  gets the reason.
+- *A company that nobody agreed to,* where the chat was on a server of the owner's under its name: the message waits in the same way,
+  with the same fields. The event says that nobody has agreed yet, and to choose the model again. The `PUT` with it then gets
+  `agreement_needed`, and the agreement sends the message. It is an `options_changed` with `agreed` and the same `backend`.
 - *What is kept.* `agreed` in the event has the sentence, only where this change was the agreement. `GET .../options` does
   not say what a chat agreed to: an app tries the `PUT`, and asks when it is told to.
 - *Nothing of the settings.* No answer and no event has a key, an address or the path of `providers.json` in it, also where
   a provider cannot be used any more: the event then has a sentence of monad's own (record 0011, "Errors"). `mark` is keyed with
-  monadd's own token, so nobody finds the address by trying.
+  monadd's own token, so nobody finds the address by trying, and at a company's own address, which is public, it is the word
+  `company`. One address does reach a phone, and not out of the settings: a session that was started at the computer on
+  `native:openai-compatible/<model>@<address>` has it in its id, which is the `backend` of its summary and of `session_created`. It is
+  not cut off there. The id without it is that of another server, the one in `providers.json`, and an app compares ids.
 
 **The idle end.** A vendor process whose session had no turn for 30 minutes (`MONAD_IDLE_END_MS` for tests) is
 ended: never during a turn, with a question held or asked, or with a queue that goes on by itself, and never a
@@ -2413,12 +2423,13 @@ solve" there.
   the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart,
   a model that loses its efforts, and a folder with fewer models than the others).
 - `providers-v1`: `packages/engine/test/session-options.test.ts` (what is asked and written, what is never written, two
-  monadds, a database from before, a provider that cannot be used), `apps/daemon/test/app-providers.test.ts` (both routes:
+  monadds, a database from before, a provider that cannot be used, the company in the place of a server of the owner's),
+  `apps/daemon/test/app-providers.test.ts` (both routes:
   signatures, sentences, marks, bodies, every refusal, the limit, two phones, an address that changes, a model that the
   settings do not name, what a phone gets), `app-providers-monadd.test.ts` (a real
   monadd with four strict fake servers: nothing goes out without an agreement, one chat through all of them and back, in
-  both modes, across a restart, a message that a busy server did not take, a provider that cannot be used any more, and a monadd
-  that was killed in a turn). A message on its way: the first and the last
+  both modes, across a restart, a message that a busy server did not take, a provider that cannot be used any more, a file that is
+  lost while the environment has the company's key, and a monadd that was killed in a turn). A message on its way: the first and the last
   of these, and `packages/backends/test/native/model-change.test.ts` (over HTTP, before the first request, between two, and in
   a later step of the turn).
 - Milestone 4: `packages/engine/test/open-questions.test.ts` (the keys, the list, an answer by key in every order with
