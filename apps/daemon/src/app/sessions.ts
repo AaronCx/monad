@@ -1,4 +1,5 @@
 import {
+  type DeviceStore,
   oneLine,
   type Projects,
   readEventPage,
@@ -59,6 +60,7 @@ export class AppSessions {
     readonly manager: SessionManager,
     readonly store: SessionStore,
     readonly projects: Projects,
+    private readonly devices: DeviceStore,
   ) {}
 
   /** Whether a message to a session must be signed (SessionManager.signsMessages), for the dispatcher. */
@@ -86,6 +88,7 @@ export class AppSessions {
     } else {
       state = summary.outcome === "failed" ? "error" : "idle";
     }
+    const { permissions } = listing;
     return {
       id: listing.id,
       title: listing.title ?? null,
@@ -93,7 +96,11 @@ export class AppSessions {
       backend: listing.backend,
       model: record?.model ?? (backend?.kind === "native" ? backend.model : null),
       effort: record?.effort ?? null,
-      mode: listing.mode,
+      // Where not a person says yes, `mode` has that word too: an app of before knows no `permissions`, and takes
+      // "interactive" for a session that asks.
+      mode: permissions === "ask" ? listing.mode : permissions,
+      permissions,
+      ...(permissions === "ask" ? {} : this.chosen(listing.id)),
       state,
       openQuestions,
       lastLine: summary.lastLine ?? null,
@@ -105,6 +112,16 @@ export class AppSessions {
       writable,
       signsMessages: record !== undefined && this.manager.signsMessages(record),
       lastSeq: summary.seq,
+    };
+  }
+
+  /** Who chose that a session does not ask, and when that ends by itself. */
+  private chosen(id: SessionId): Pick<SessionSummary, "permissionsBy" | "permissionsUntil"> {
+    const { deviceId, until } = this.manager.permissionsOf(id);
+    const device = deviceId === undefined ? undefined : this.devices.get(deviceId);
+    return {
+      ...(device === undefined ? {} : { permissionsBy: { deviceId: device.id, name: device.name } }),
+      ...(until === undefined ? {} : { permissionsUntil: until }),
     };
   }
 

@@ -580,7 +580,7 @@ describe("a waiting message, judged again as it starts", () => {
     expect([gone.status, gone.json]).toEqual([200, { sessionId: id, held: true, prompts: [expect.objectContaining({ id: "q2" })] }]);
     const plain = QueueSchema.parse(gone.json);
     const detail = await phone.send("GET", `/app/v1/sessions/${id}/queue?signatures=true`);
-    expect(detail.json).toEqual({ ...plain, prompts: plain.prompts.map((message) => ({ ...message, signatureRecorded: true })) });
+    expect(detail.json).toEqual({ ...plain, prompts: plain.prompts.map((message) => ({ ...message, signatureRecorded: true, permissions: "ask" })) });
     await Bun.sleep(50);
     expect(backend.turns).toHaveLength(1);
     // The person, signed: the queue goes on.
@@ -682,7 +682,7 @@ describe("a waiting message, judged again as it starts", () => {
     expect(detail.status).toBe(200);
     expect(QueueWithSignaturesSchema.parse(detail.json)).toEqual({
       ...plain,
-      prompts: plain.prompts.map((message) => ({ ...message, signatureRecorded: message.id === next.id })),
+      prompts: plain.prompts.map((message) => ({ ...message, signatureRecorded: message.id === next.id, permissions: "ask" as const })),
     });
     // Both the initial snapshot and live updates carry only ids and times for the waiting messages.
     await waitFor(() => {

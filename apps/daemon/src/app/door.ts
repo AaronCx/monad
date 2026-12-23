@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
+  type Answerer,
   type AppKeys,
   appKeysPath,
   type DeviceRecord,
@@ -16,9 +17,12 @@ import {
 import {
   type AppConfig,
   type HarnessEntry,
+  type NotAsking,
   type OpenPairingResponse,
   type PairingStatus,
+  type PermissionsChangedPayload,
   proofPairingLink,
+  type SessionId,
   TailnetAddressSchema,
 } from "@aaroncx/protocol";
 import { harnessList } from "../harnesses.ts";
@@ -93,7 +97,7 @@ const RETRY_MS = 30_000;
  */
 export class AppDoor {
   readonly devices: DeviceStore;
-  readonly nonces = new NonceBook();
+  readonly nonces: NonceBook;
   readonly limiter = new FailureLimiter();
   /** Requests in flight and streams, per device. */
   readonly connections = new DeviceConnections();
@@ -119,14 +123,16 @@ export class AppDoor {
   private lastAnswers = 0;
   private closed = false;
   private lastConfigError: string | undefined;
+  private readonly stopObserving: () => void;
   private readonly log: (line: string) => void;
 
   constructor(private readonly options: AppDoorOptions) {
     this.log = options.log ?? ((line) => console.log(line));
     this.keysPath = appKeysPath({ MONAD_HOME: dirname(options.configPath) });
     this.devices = new DeviceStore({ dbPath: options.dbPath });
+    this.nonces = new NonceBook({ dropped: () => this.devices.numbersDropped() });
     this.projects = options.projects ?? new Projects(options.store, { env: options.env });
-    this.sessions = new AppSessions(options.manager, options.store, this.projects);
+    this.sessions = new AppSessions(options.manager, options.store, this.projects, this.devices);
     this.writing = new AppWriting({
       manager: options.manager,
       store: options.store,
@@ -142,6 +148,12 @@ export class AppDoor {
       projects: this.projects,
       devices: this.devices,
       nonces: this.nonces,
+    });
+    this.stopObserving = options.manager.observe((change) => {
+      if (change.kind === "event" && change.event.kind === "permissions_changed") {
+        const { from, to, by, deviceId, reason } = change.event.payload as PermissionsChangedPayload;
+        this.devices.audit("permissions_changed", { deviceId, detail: { sessionId: change.sessionId, from, to, by, reason } });
+      }
     });
     this.feed = new MachineFeed(options.manager, this.sessions, this.questions, { intervalMs: options.machineFeedIntervalMs });
     this.pairings = new PairingBook({
@@ -171,6 +183,11 @@ export class AppDoor {
   refresh(): Promise<void> {
     this.queue = this.queue.then(() => this.apply()).catch(() => {});
     return this.queue;
+  }
+
+  /** Where the phones and what they may are written down. */
+  get database(): string {
+    return resolve(this.options.dbPath);
   }
 
   /** What a phone calls this computer. */
@@ -288,6 +305,47 @@ export class AppDoor {
     return device;
   }
 
+  /**
+   * Has a session ask a person again (decision record 0018), for the computer and for every paired phone: nobody signs
+   * that. First every open one-time number goes, also where the session asks already: a signed request that chooses
+   * otherwise and that got stuck on its way must not arrive after this one and undo it, here or at another monadd on this
+   * database. Whoever wants a session to ask calls this, never the manager. False when it asked already. Where the database
+   * is locked it throws, and nothing says yes in the session from then on all the same.
+   */
+  askAgain(id: SessionId, by?: Answerer): boolean {
+    this.nonces.dropOpen();
+    let changed = false;
+    try {
+      this.devices.dropNumbers();
+    } finally {
+      changed = this.options.manager.askAgain(id, by);
+    }
+    return changed;
+  }
+
+  /** Takes the right to choose that nothing asks from every phone, and ends it in every session, at once. */
+  forbidSkip(): { phones: DeviceRecord[]; sessions: number } {
+    this.nonces.dropOpen();
+    const phones = this.devices.forbidSkip();
+    return { phones, sessions: this.recheckPermissions() };
+  }
+
+  /** Ends it where the computer does not allow it any more (SessionManager.recheckPermissions). */
+  recheckPermissions(): number {
+    return this.options.manager.recheckPermissions();
+  }
+
+  /** The sessions in which something else than a person says yes. */
+  notAsking(): NotAsking[] {
+    const { manager, store } = this.options;
+    this.recheckPermissions(); // The hour can have passed while the computer slept, and no timer ran.
+    return store.sessionsNotAsking().flatMap((id) => {
+      const { permissions, deviceId, until } = manager.permissionsOf(id);
+      const by = deviceId === undefined ? undefined : this.devices.get(deviceId)?.name;
+      return permissions === "ask" ? [] : [{ id, title: store.get(id)?.title ?? null, permissions, by: by ?? "a phone", until }];
+    });
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     clearTimeout(this.retryTimer);
@@ -296,6 +354,7 @@ export class AppDoor {
     await this.queue;
     await this.stop();
     this.feed.close();
+    this.stopObserving();
     this.devices.close();
   }
 
@@ -311,6 +370,7 @@ export class AppDoor {
     }
     this.streams.endDevice(id, "revoked");
     this.logStreams.endDevice(id, "revoked");
+    this.recheckPermissions(); // What it chose goes with it.
   }
 
   /** The phones that know other keys of this computer take no answer made with these, so they are paired no longer. */
@@ -369,6 +429,8 @@ export class AppDoor {
       sessions: this.sessions,
       writing: this.writing,
       questions: this.questions,
+      recheckPermissions: () => this.recheckPermissions(),
+      askAgain: (device, id) => this.askAgain(id, { kind: "device", deviceId: device.id, name: device.name }),
       streamCount: (deviceId, kind) => (kind === "machine" ? this.streams : this.logStreams).count(deviceId),
       openMachineStream: (reply, device, machineId) => {
         openMachineStream(reply, { machineId, deviceId: device.id }, this.feed, this.streamDeps(device, "machine"));

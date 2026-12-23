@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { COMMAND_REFUSED } from "@aaroncx/engine";
-import { type AppError, type AppErrorCode, PROOF_ERRORS } from "@aaroncx/protocol";
+import { COMMAND_REFUSED, PermissionsRefusedError } from "@aaroncx/engine";
+import { type AppError, type AppErrorCode, type PermissionsRefusal, PROOF_ERRORS } from "@aaroncx/protocol";
 
 /**
  * What every answer of the app listener carries: nothing is cached, nothing is sniffed, and there is no CORS
@@ -25,11 +25,11 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   software_key_refused: { status: 403, message: "This computer accepts only a key kept in the phone's Secure Enclave." },
   signature_invalid: { status: 401, message: "The request's signature is not valid." },
   too_many_streams: { status: 429, message: "This device has too many streams of this kind open. Close one first." },
-  signature_required: { status: 401, message: "This message must be signed: the session changes files by itself, or works in a folder that is not a repository." },
+  signature_required: { status: 401, message: "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>" },
   not_writable: { status: 403, message: "A phone can read this session but not write to it." },
   session_closed: { status: 409, message: "This session is closed." },
   queue_full: { status: 409, message: "Too many messages wait for this session already." },
-  prompt_id_reused: { status: 409, message: "This message id was already used for another text." },
+  prompt_id_reused: { status: 409, message: "This message id was already used for something else." },
   not_queued: { status: 409, message: "This message does not wait any more." },
   command_refused: { status: 400, message: COMMAND_REFUSED },
   project_unavailable: { status: 404, message: "A phone cannot use that folder now." },
@@ -49,8 +49,11 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   },
   too_many_changes: { status: 429, message: "This device changed the model or effort too often. Wait a minute and try again." },
   agreement_needed: { status: 409, message: "Nobody has agreed yet that this provider gets this chat as it is set up now." },
+  permissions_refused: { status: 403, message: "This session always asks." },
+  turn_running: { status: 409, message: "The agent is still answering. Wait until it is done, or stop it first." },
+  permissions_changed: { status: 409, message: "Who says yes in this session has changed. Look at it again, then send the message once more. If the same comes back, have the session ask again. On the computer: monad permissions ask <session>" },
   question_gone: { status: 410, message: "This question does not wait for an answer any more." },
-  nonce_refused: { status: 401, message: "That took too long, or was sent before. Look at the question again and answer once more." },
+  nonce_refused: { status: 401, message: "That took too long, was sent before, or was taken back because somebody had a session ask again. Look at it again, then sign once more." },
   card_changed: { status: 409, message: "The question is not the one that was shown. Look at it again." },
   choice_unknown: { status: 400, message: "The question does not offer that answer." },
   always_refused: { status: 403, message: "Only the computer can allow or deny something for good." },
@@ -131,10 +134,10 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   endAnswer(res, text);
 }
 
-/** A refusal's status and body. */
-export function errorBody(code: AppErrorCode): { status: number; body: AppError } {
+/** A refusal's status and body. One with a reason says that reason's sentence. */
+export function errorBody(code: AppErrorCode, reason?: PermissionsRefusal): { status: number; body: AppError } {
   const { status, message } = APP_ERRORS[code];
-  return { status, body: { error: { code, message } } };
+  return { status, body: { error: reason === undefined ? { code, message } : { code, message: new PermissionsRefusedError(reason).message, reason } } };
 }
 
 export function sendError(res: ServerResponse, code: AppErrorCode, headers: Record<string, string> = {}): void {

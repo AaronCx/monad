@@ -8,6 +8,8 @@ import {
   discardOwnCopy,
   hasChanges,
   oneLine,
+  permissionsJudge,
+  PermissionsRefusedError,
   type PickedFolder,
   type ProjectRow,
   ProjectRulesError,
@@ -21,6 +23,7 @@ import {
   type SessionOrigin,
   type SessionStore,
   SessionWriteError,
+  whyItAsks,
 } from "@aaroncx/engine";
 import {
   type AppErrorCode,
@@ -35,6 +38,10 @@ import {
   type NewPrompt,
   type NewSession,
   OPTION_CHANGES_PER_MINUTE,
+  type Permissions,
+  type PermissionsOffer,
+  type PermissionsRefusal,
+  PermissionsSchema,
   type ProjectList,
   type PromptReceipt,
   parseBackendId,
@@ -47,15 +54,20 @@ import {
   type SessionOptions,
   type SessionRecord,
   type SessionSummary,
+  sha256Hex,
 } from "@aaroncx/protocol";
 import { DeviceLimiter } from "./limiter.ts";
 import type { AppSessions } from "./sessions.ts";
 
-/** What an action gives: its answer, or the app API's code for why not. */
-export type Outcome<T> = { ok: true; value: T } | { ok: false; code: AppErrorCode };
+/** What an action gives: its answer, or the app API's code for why not, with "permissions_refused" also the reason. */
+export type Outcome<T> = { ok: true; value: T } | Refused;
+export type Refused = { ok: false; code: AppErrorCode; reason?: PermissionsRefusal };
 
 export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
-export const no = <T>(code: AppErrorCode): Outcome<T> => ({ ok: false, code });
+export const no = <T>(code: AppErrorCode, reason?: PermissionsRefusal): Outcome<T> => ({ ok: false, code, ...(reason === undefined ? {} : { reason }) });
+
+/** Rows of one device within a minute about what it may not: a request whose signature does not hold costs it nothing. */
+const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
 
 export interface AppWritingOptions {
   manager: SessionManager;
@@ -93,6 +105,14 @@ function choices(offer: unknown): ModelChoice[] | undefined {
   );
 }
 
+/** What a phone can choose, by the reason why not of the two in which not a person says yes. */
+function offers(whyNot: (to: Exclude<Permissions, "ask">) => PermissionsRefusal | undefined): PermissionsOffer[] {
+  return PermissionsSchema.options.map((id) => {
+    const reason = id === "ask" ? undefined : whyNot(id);
+    return reason === undefined ? { id, offered: true } : { id, offered: false, reason, message: new PermissionsRefusedError(reason).message };
+  });
+}
+
 /** The app API's code for why a session's backend did not start. */
 function startRefusal(error: unknown): AppErrorCode {
   if (error instanceof SessionWriteError) {
@@ -114,8 +134,8 @@ interface SessionFolder {
 /**
  * What a paired phone writes (decision record 0014, milestone 3b): a new session in a registered folder, a copy
  * of one, a folder picked in an area or a plain chat; a message, and the queue of those that wait; another model or
- * effort; a cancel and a close. Every write asks Projects.writable at the time it is made, says in the audit which
- * device made it, and never says a path.
+ * effort; that a session stops asking; a cancel and a close. Every write asks Projects.writable at the time it is made,
+ * says in the audit which device made it, and never says a path.
  */
 export class AppWriting {
   /** Starts in progress, by device and first message id: a repeat waits for the first and gets what it made. */
@@ -126,6 +146,7 @@ export class AppWriting {
   private readonly levels = new Map<string, Promise<FolderLevel | undefined>>();
   private readonly cancels = new DeviceLimiter(CANCELS_PER_MINUTE);
   private readonly changes = new DeviceLimiter(OPTION_CHANGES_PER_MINUTE);
+  private readonly refusals = new DeviceLimiter(REFUSALS_IN_AUDIT_PER_MINUTE);
   private readonly env: Record<string, string | undefined>;
   private readonly stopped = new AbortController();
 
@@ -139,6 +160,7 @@ export class AppWriting {
       }
       return options.projects.writable(record).writable ? "start" : "hold";
     });
+    options.manager.judgePermissions(permissionsJudge(options.projects, options.devices));
   }
 
   /** monadd stops: the git that makes a copy, which has no session yet that ends it, does not outlive it. */
@@ -152,6 +174,15 @@ export class AppWriting {
    */
   backends(): MachineBackend[] {
     return this.options.harnesses().map((entry) => this.forPhone(entry));
+  }
+
+  /** The same for the machine's answer to one phone: also who can say yes in a session with it, in a registered folder itself. */
+  backendsFor(device: DeviceRecord): MachineBackend[] {
+    const allowed = this.options.devices.maySkip(device.id);
+    return this.backends().map((backend) => {
+      const best = { mode: "interactive", backend: backend.id, trust: "trusted", registered: true, allowed } as const;
+      return { ...backend, permissions: offers((to) => whyItAsks(to, best)) };
+    });
   }
 
   private forPhone({ id, name, state, harness, hint, version, provider, models }: HarnessEntry): MachineBackend {
@@ -204,24 +235,59 @@ export class AppWriting {
     return level && held ? ok(level) : no("project_unavailable");
   }
 
+  /** A phone wanted that not a person says yes, or wrote where that is so, and may not: on record, but never so often that it fills the audit. */
+  private refused(device: DeviceRecord, permissions: Permissions, why: AppErrorCode | PermissionsRefusal, sessionId?: SessionId): void {
+    if (this.refusals.take(device.id)) {
+      const detail = { ...(sessionId === undefined ? {} : { sessionId }), permissions, why };
+      this.options.devices.audit("permissions_refused", { deviceId: device.id, detail });
+    }
+  }
+
+  /** What the engine refused, as the phone hears it, and on record where who says yes is why. Anything else is a failure, and thrown on. */
+  private refusalOf(error: unknown, device: DeviceRecord, permissions: Permissions, sessionId: SessionId): Refused {
+    if (error instanceof PermissionsRefusedError) {
+      this.refused(device, permissions, error.reason, sessionId);
+      return { ok: false, code: "permissions_refused", reason: error.reason };
+    }
+    if (error instanceof SessionWriteError) {
+      if (error.code === "permissions_changed") {
+        this.refused(device, permissions, error.code, sessionId);
+      }
+      return { ok: false, code: error.code };
+    }
+    throw error;
+  }
+
+  /** On record as well: a request that got no further than its signature. Where a person is asked and stays so, it is nobody's news. */
+  signatureRefused(device: DeviceRecord, why: AppErrorCode, permissions: Permissions = "ask", sessionId?: SessionId): void {
+    const now = sessionId === undefined ? undefined : this.options.manager.get(sessionId)?.permissions;
+    if (permissions !== "ask" || (now ?? "ask") !== "ask") {
+      this.refused(device, permissions, why, sessionId);
+    }
+  }
+
   /**
    * POST /app/v1/sessions, signed. Safe to repeat: the same first message id from the same device gives the
-   * session it made (or the same refusal), also after a restart; ten at once make one.
+   * session it made (or the same refusal), also after a restart; ten at once make one. `permissions` is who says yes there
+   * from the start on. A repeat never chooses it again: somebody can have had the session ask since.
    */
-  async start(device: DeviceRecord, body: NewSession, bodySha256: string): Promise<Outcome<SessionSummary>> {
+  async start(device: DeviceRecord, body: NewSession, bodySha256: string, permissions: Permissions = "ask"): Promise<Outcome<SessionSummary>> {
     const key = `${device.id}\n${body.prompt.id}`;
     const running = this.starting.get(key);
     if (running) {
       await running.catch(() => undefined);
-      return await this.start(device, body, bodySha256);
+      return await this.start(device, body, bodySha256, permissions);
     }
     const row = this.options.store.writing.start(device.id, body.prompt.id);
+    // The word is a part of what was asked for. Of a start that asks, the hash is that of its body alone, as ever.
+    const asked = permissions === "ask" ? bodySha256 : sha256Hex(`${permissions}\n${bodySha256}`);
     if (row) {
-      if (row.bodySha256 !== bodySha256) {
+      if (row.bodySha256 !== asked) {
         return no("prompt_id_reused");
       }
       if (row.failed !== undefined) {
-        return no(row.failed as AppErrorCode);
+        const [code, reason] = row.failed.split(" ");
+        return no(code as AppErrorCode, reason as PermissionsRefusal | undefined);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
       // went in is a new write, and needs the folder to be writable now.
@@ -234,15 +300,16 @@ export class AppWriting {
         return no(record.status === "closed" ? "session_closed" : "folder_changed");
       }
       try {
-        this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true });
+        this.options.manager.submit(row.sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, first: true, permissions });
       } catch (error) {
-        if (!(error instanceof SessionWriteError)) {
-          throw error;
+        const refusal = this.refusalOf(error, device, permissions, row.sessionId);
+        if (refusal.code === "permissions_refused" || refusal.code === "permissions_changed") {
+          return refusal; // It never went in, and as it was signed it cannot.
         }
       }
       return this.summary(row.sessionId);
     }
-    const work = this.firstStart(device, body, bodySha256);
+    const work = this.firstStart(device, body, asked, permissions);
     this.starting.set(key, work);
     try {
       return await work;
@@ -251,7 +318,7 @@ export class AppWriting {
     }
   }
 
-  private async firstStart(device: DeviceRecord, body: NewSession, bodySha256: string): Promise<Outcome<SessionSummary>> {
+  private async firstStart(device: DeviceRecord, body: NewSession, asked: string, permissions: Permissions): Promise<Outcome<SessionSummary>> {
     const { manager, store, projects, devices } = this.options;
     const ownCopy = body.ownCopy === true;
     const chat = typeof body.projectId !== "string" && !body.folder;
@@ -280,6 +347,20 @@ export class AppWriting {
     if (picked && ownCopy) {
       return no("not_registered");
     }
+    if (permissions !== "ask") {
+      const why = whyItAsks(permissions, {
+        mode: body.mode,
+        backend: body.backend,
+        trust: picked ? "untrusted" : "trusted",
+        origin: chat ? "chat" : ownCopy ? "copy" : picked ? place.kind : undefined,
+        registered: place !== undefined && !picked,
+        allowed: devices.maySkip(device.id),
+      });
+      if (why !== undefined) {
+        this.refused(device, permissions, why);
+        return no("permissions_refused", why);
+      }
+    }
     const sessionId = Bun.randomUUIDv7();
     let folder: SessionFolder;
     try {
@@ -302,7 +383,7 @@ export class AppWriting {
         ...(body.effort ? { effort: body.effort } : {}),
         ...(picked ? { trust: "untrusted" as const } : {}),
       });
-      store.writing.recordStart({ deviceId: device.id, promptId: body.prompt.id, bodySha256, sessionId });
+      store.writing.recordStart({ deviceId: device.id, promptId: body.prompt.id, bodySha256: asked, sessionId });
       if (folder.origin) {
         const projectId = place && ("kind" in place ? store.writing.folderId(place.path) : place.id);
         store.writing.setOrigin({ sessionId, path: folder.cwd, ...folder.origin, ...(projectId ? { projectId } : {}) });
@@ -310,10 +391,21 @@ export class AppWriting {
     });
     devices.audit("session_started", {
       deviceId: device.id,
-      detail: { sessionId, promptId: body.prompt.id, mode: body.mode, ownCopy, chat, picked, backend: body.backend },
+      detail: { sessionId, promptId: body.prompt.id, mode: body.mode, permissions, ownCopy, chat, picked, backend: body.backend },
     });
+    const activated = manager.activate(sessionId);
+    if (permissions !== "ask") {
+      // While the agent starts, which can take long, and never after it: every list says so from now on, and a session that
+      // somebody has ask again meanwhile goes on asking.
+      try {
+        manager.setPermissions(sessionId, permissions, { deviceId: device.id, name: device.name });
+      } catch (error) {
+        activated.catch(() => {});
+        return await this.failStart(device, body, sessionId, this.refusalOf(error, device, permissions, sessionId));
+      }
+    }
     try {
-      await manager.activate(sessionId);
+      await activated;
     } catch (error) {
       return await this.failStart(device, body, sessionId, startRefusal(error));
     }
@@ -326,26 +418,25 @@ export class AppWriting {
       return await this.failStart(device, body, sessionId, record?.status === "closed" ? "session_closed" : "folder_changed");
     }
     try {
-      manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true });
+      manager.submit(sessionId, { promptId: body.prompt.id, text: body.prompt.text, deviceId: device.id, signed: true, first: true, permissions });
     } catch (error) {
-      if (error instanceof SessionWriteError) {
-        return await this.failStart(device, body, sessionId, error.code);
-      }
-      throw error;
+      return await this.failStart(device, body, sessionId, this.refusalOf(error, device, permissions, sessionId));
     }
     devices.audit("prompt_sent", { deviceId: device.id, detail: { sessionId, promptId: body.prompt.id } });
     return this.summary(sessionId);
   }
 
   /** A start that cannot go on: kept as refused for its repeats, and its session closed. */
-  private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, code: AppErrorCode): Promise<Outcome<SessionSummary>> {
+  private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, why: AppErrorCode | Refused): Promise<Outcome<SessionSummary>> {
     const { manager, store } = this.options;
-    store.writing.failStart(device.id, body.prompt.id, code);
+    const refusal: Refused = typeof why === "string" ? { ok: false, code: why } : why;
+    const { code, reason } = refusal;
+    store.writing.failStart(device.id, body.prompt.id, reason === undefined ? code : `${code} ${reason}`);
     // "session_closed" is for the session as it was started: the computer can have opened it again since.
     if (code !== "session_closed" && manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
     }
-    return no(code);
+    return refusal;
   }
 
   /**
@@ -410,9 +501,10 @@ export class AppWriting {
   /**
    * POST /app/v1/sessions/:id/prompt. A repeat of a message id it has answers what became of it, also here. `signed`
    * says whether the dispatcher verified the device's signature: where messages are signed, only a signed one lets a held
-   * queue go on, and one that waits unsigned never starts.
+   * queue go on, and one that waits unsigned never starts. `permissions` is who was to say yes in the session by that
+   * signature: where it is freer than that, the message is refused (SessionManager.submit).
    */
-  prompt(device: DeviceRecord, id: SessionId, prompt: NewPrompt, signed = false): Outcome<PromptReceipt> {
+  prompt(device: DeviceRecord, id: SessionId, prompt: NewPrompt, signed = false, permissions: Permissions = "ask"): Outcome<PromptReceipt> {
     const { manager, store, projects, devices } = this.options;
     const record = manager.get(id);
     if (!record) {
@@ -424,17 +516,30 @@ export class AppWriting {
     }
     let state: PromptReceipt["state"];
     try {
-      state = manager.submit(id, { promptId: prompt.id, text: prompt.text, deviceId: device.id, signed }).state;
+      state = manager.submit(id, { promptId: prompt.id, text: prompt.text, deviceId: device.id, signed, permissions }).state;
     } catch (error) {
-      if (error instanceof SessionWriteError) {
-        return no(error.code);
-      }
-      throw error;
+      return this.refusalOf(error, device, permissions, id);
     }
     if (!known) {
       devices.audit("prompt_sent", { deviceId: device.id, detail: { sessionId: id, promptId: prompt.id, state } });
     }
     return ok({ id: prompt.id, state });
+  }
+
+  /**
+   * POST /app/v1/sessions/:id/asking, signed: from here on not a person says yes in a session, between two answers and where
+   * it is possible (SessionManager.setPermissions). Choosing what is so already changes nothing.
+   */
+  stopAsking(device: DeviceRecord, id: SessionId, permissions: Exclude<Permissions, "ask">): Outcome<SessionSummary> {
+    if (!this.options.manager.get(id)) {
+      return no("not_found");
+    }
+    try {
+      this.options.manager.setPermissions(id, permissions, { deviceId: device.id, name: device.name });
+    } catch (error) {
+      return this.refusalOf(error, device, permissions, id);
+    }
+    return this.summary(id);
   }
 
   /** GET /app/v1/sessions/:id/queue. Read the flags and messages together, oldest first. */
@@ -453,7 +558,7 @@ export class AppWriting {
       return ok<QueueWithSignatures>({
         sessionId: id,
         held,
-        prompts: prompts.map((entry) => ({ ...message(entry), signatureRecorded: entry.signed })),
+        prompts: prompts.map((entry) => ({ ...message(entry), signatureRecorded: entry.signed, permissions: entry.permissions ?? "ask" })),
       });
     }
     return ok({ sessionId: id, held, prompts: prompts.map(message) });
@@ -483,10 +588,15 @@ export class AppWriting {
     return this.queue(id);
   }
 
-  /** GET /app/v1/sessions/:id/options: what the session can run on, and what its next message runs with. */
-  sessionOptions(id: SessionId): Outcome<SessionOptions> {
-    const record = this.options.manager.get(id);
-    return record ? ok(this.optionsOf(record)) : no("not_found");
+  /** GET /app/v1/sessions/:id/options: what the session can run on, what its next message runs with, and who can say yes in it. */
+  sessionOptions(id: SessionId, device: DeviceRecord): Outcome<SessionOptions> {
+    const { manager } = this.options;
+    const record = manager.get(id);
+    if (!record) {
+      return no("not_found");
+    }
+    const permissions = record.status === "closed" ? undefined : offers((to) => manager.whyNot(id, to, device.id));
+    return ok({ ...this.optionsOf(record), ...(permissions === undefined ? {} : { permissions }) });
   }
 
   private optionsOf(record: SessionRecord): SessionOptions {
@@ -572,7 +682,7 @@ export class AppWriting {
     const keeps = now.effort !== undefined && (chosen?.efforts?.includes(now.effort) ?? model === now.model);
     const effort = change.effort ?? (keeps ? now.effort : undefined);
     if (model === now.model && effort === now.effort) {
-      return ok(now);
+      return this.sessionOptions(id, device);
     }
     if (spec.kind === "native") {
       return this.setBackend(device, id, `native:${spec.provider}/${model}`);
@@ -586,7 +696,7 @@ export class AppWriting {
       detail: { sessionId: id, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) },
     });
     manager.setOptions(id, next, { kind: "device", deviceId: device.id, name: device.name });
-    return this.sessionOptions(id);
+    return this.sessionOptions(id, device);
   }
 
   /** The session, where a phone may choose what it runs on. */
@@ -641,7 +751,7 @@ export class AppWriting {
       }
       throw error;
     }
-    return this.sessionOptions(id);
+    return this.sessionOptions(id, device);
   }
 
   /**

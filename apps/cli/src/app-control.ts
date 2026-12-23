@@ -41,7 +41,8 @@ export interface PairingControl {
   revoke(id: string): Promise<Answer<{ device: DeviceSummary }>>;
 }
 
-async function call(handle: DaemonHandle, method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
+/** One request to the control API: its status, and its answer when that is JSON. */
+export async function call(handle: DaemonHandle, method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
   const response = await fetch(`${handle.url}${path}`, {
     method,
     headers: { ...authHeaders(handle.token), ...(body === undefined ? {} : { "content-type": "application/json" }) },

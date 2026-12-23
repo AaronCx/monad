@@ -59,6 +59,7 @@
       "model": null,
       "effort": null,
       "mode": "interactive",
+      "permissions": "ask",
       "state": "running",
       "openQuestions": 0,
       "lastLine": "Look at the build",
@@ -93,7 +94,7 @@
     {
       "status": 401,
       "code": "signature_required",
-      "message": "This message must be signed: the session changes files by itself, or works in a folder that is not a repository."
+      "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
     }
   ]
 }

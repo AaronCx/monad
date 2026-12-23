@@ -270,7 +270,8 @@ phone's list of models only goes empty.
   outside, through a link that leaves, or with no location reaches the human, as the vendor's do.
   `permission_*` events never reach ACP clients, so a client cannot see the difference.
 - An interactive native session asks about every shell command. The vendor runs some it considers
-  read-only without asking (decision 0009). This is the constrained direction.
+  read-only without asking (decision 0009). This is the constrained direction. Where a person chose that nothing asks
+  (decision 0018) it asks too, and monad says yes.
 - In fix mode a native shell command is never allowed without a human, allowlisted or not: the
   allowlist applies to the vendor's tool named `Bash` only (decision 0009). A later change may
   extend it to the native `shell`, which runs exactly the `rawInput.command` the policy judged; it

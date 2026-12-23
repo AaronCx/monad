@@ -283,7 +283,7 @@ const door = new AppDoor({
   },
 });
 const appControlRoute = createAppControlRoute(door);
-const projectRoute = createProjectControlRoute(projects);
+const projectRoute = createProjectControlRoute(projects, () => door.recheckPermissions());
 // Opening mixed sessions is explicit. Even the private directory is created only on a mixed request.
 let shuttingDown = false;
 const mixedResolver = createMixedResolver(process.env);
@@ -323,6 +323,7 @@ const controlHandler = createControlHandler({
   mixedDestinations: mixedResolver.list,
   mixedUnavailable: mixedResolver.unavailable,
   harnesses: () => harnesses.look({ machine: door.machineName(), secret: token }),
+  askAgain: (id) => door.askAgain(id),
   version: VERSION,
   startedAt,
   // POST /v1/shutdown. Requests only arrive after listen(), by which time

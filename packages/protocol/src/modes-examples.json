@@ -1,0 +1,415 @@
+{
+  "note": "What a phone sends to a monadd with modes-v1 and gets back (decision record 0018), for the tests of both sides: monadd's test sends all of it, in this order, and compares each answer; the app's are to read them. `signed` says whether the request carries the approval key's signature. `signedText` is what it signs then, for the ids and the number of this file, with `body` as JSON on one line in this order. `phone` says that another phone than that of `deviceId` sends it. `offers` is the field `permissions` of a backend in the machine's answer, or of a session's options. `events` are payloads of permissions_changed, `reasons` the sentences of permissions_refused.",
+  "capability": "modes-v1",
+  "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+  "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+  "projectId": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+  "number": "Zk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE",
+  "offers": {
+    "allowed": [
+      { "id": "ask", "offered": true },
+      {
+        "id": "auto",
+        "offered": false,
+        "reason": "not_available",
+        "message": "The mode in which the agent decides by itself is not available yet."
+      },
+      { "id": "skip", "offered": true }
+    ],
+    "notAllowed": [
+      { "id": "ask", "offered": true },
+      {
+        "id": "auto",
+        "offered": false,
+        "reason": "not_available",
+        "message": "The mode in which the agent decides by itself is not available yet."
+      },
+      {
+        "id": "skip",
+        "offered": false,
+        "reason": "allow_on_computer",
+        "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+      }
+    ],
+    "inAChat": [
+      { "id": "ask", "offered": true },
+      {
+        "id": "auto",
+        "offered": false,
+        "reason": "not_available",
+        "message": "The mode in which the agent decides by itself is not available yet."
+      },
+      {
+        "id": "skip",
+        "offered": false,
+        "reason": "chat",
+        "message": "A plain chat always asks. This is only possible in the project's own folder."
+      }
+    ]
+  },
+  "requests": [
+    {
+      "name": "a start in which nothing asks",
+      "method": "POST",
+      "target": "/app/v1/sessions?permissions=skip",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+        "prompt": { "id": "5b0c0b0e-8f0c-4f59-9a0f-0a4f5d9d1c11", "text": "Run the tests and mend what fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n865b01e8789d5c0e3edf2a1942fdb1b41f21aa398fe8e9e98652cc795494aa0a",
+      "status": 200,
+      "answer": {
+        "id": "01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47",
+        "title": "Run the tests and mend what fails",
+        "project": { "id": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f", "name": "app" },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "skip",
+        "permissions": "skip",
+        "permissionsBy": { "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db", "name": "Pocket" },
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Run the tests and mend what fails",
+        "context": null,
+        "createdAt": "2026-12-23T16:15:20.614Z",
+        "lastActiveAt": "2026-12-23T16:15:20.621Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": true,
+        "lastSeq": 4
+      }
+    },
+    {
+      "name": "the same start once more, without the word",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+        "prompt": { "id": "5b0c0b0e-8f0c-4f59-9a0f-0a4f5d9d1c11", "text": "Run the tests and mend what fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n865b01e8789d5c0e3edf2a1942fdb1b41f21aa398fe8e9e98652cc795494aa0a",
+      "status": 409,
+      "answer": {
+        "error": { "code": "prompt_id_reused", "message": "This message id was already used for something else." }
+      }
+    },
+    {
+      "name": "a message while the first one is answered",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/prompt?permissions=skip",
+      "signed": true,
+      "body": { "id": "0d7be1f4-52b8-4f0e-a3cd-6e9c1b7a2f30", "text": "Then look at the docs too" },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/prompt?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nbf15a84dcd428d8c271ce44075ed0d1999b58312ddae9a856dec314961acb399",
+      "status": 200,
+      "answer": { "id": "0d7be1f4-52b8-4f0e-a3cd-6e9c1b7a2f30", "state": "queued" }
+    },
+    {
+      "name": "the messages that wait there",
+      "method": "GET",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/queue?signatures=true",
+      "signed": false,
+      "status": 200,
+      "answer": {
+        "sessionId": "01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47",
+        "held": false,
+        "prompts": [
+          {
+            "id": "0d7be1f4-52b8-4f0e-a3cd-6e9c1b7a2f30",
+            "text": "Then look at the docs too",
+            "queuedAt": "2026-12-23T16:15:20.644Z",
+            "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+            "signatureRecorded": true,
+            "permissions": "skip"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a message without the word, signed",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/prompt",
+      "signed": true,
+      "body": { "id": "a-message-that-asks", "text": "One more thing" },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/prompt\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nb836e3c1e510dfc7d0e1084026ee395ae34ee67aec8e82d85670a2461ba2d74f",
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "permissions_changed",
+          "message": "Who says yes in this session has changed. Look at it again, then send the message once more. If the same comes back, have the session ask again. On the computer: monad permissions ask <session>"
+        }
+      }
+    },
+    {
+      "name": "a message without the word, not signed, as an app of before sends it",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/prompt",
+      "signed": false,
+      "body": { "id": "a-message-that-asks", "text": "One more thing" },
+      "status": 401,
+      "answer": {
+        "error": {
+          "code": "signature_required",
+          "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
+        }
+      }
+    },
+    {
+      "name": "a message with the word, not signed",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/prompt?permissions=skip",
+      "signed": false,
+      "body": { "id": "a-message-that-asks", "text": "One more thing" },
+      "status": 401,
+      "answer": {
+        "error": {
+          "code": "signature_required",
+          "message": "This message must be signed: not everything asks a person in this session, or its folder is not a repository. If nothing asks there and this app cannot sign it, have the session ask again. On the computer: monad permissions ask <session>"
+        }
+      }
+    },
+    {
+      "name": "a person is asked again, in the middle of the answer",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/ask-again",
+      "signed": false,
+      "body": {},
+      "status": 200,
+      "answer": {
+        "id": "01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47",
+        "title": "Run the tests and mend what fails",
+        "project": { "id": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f", "name": "app" },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Run the tests and mend what fails",
+        "context": null,
+        "createdAt": "2026-12-23T16:15:20.614Z",
+        "lastActiveAt": "2026-12-23T16:15:20.692Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 5
+      }
+    },
+    {
+      "name": "a session stops asking, while an answer runs",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=skip",
+      "signed": true,
+      "body": {},
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "turn_running",
+          "message": "The agent is still answering. Wait until it is done, or stop it first."
+        }
+      }
+    },
+    {
+      "name": "a session stops asking, between two answers",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=skip",
+      "signed": true,
+      "body": {},
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": 200,
+      "answer": {
+        "id": "01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47",
+        "title": "Run the tests and mend what fails",
+        "project": { "id": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f", "name": "app" },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "skip",
+        "permissions": "skip",
+        "permissionsBy": { "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db", "name": "Pocket" },
+        "permissionsUntil": "2026-12-23T17:15:20.772Z",
+        "state": "idle",
+        "openQuestions": 0,
+        "lastLine": "Then look at the docs too",
+        "context": null,
+        "createdAt": "2026-12-23T16:15:20.614Z",
+        "lastActiveAt": "2026-12-23T16:15:20.772Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": true,
+        "lastSeq": 9
+      }
+    },
+    {
+      "name": "the same from another phone, which the computer does not allow it",
+      "phone": "another",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=skip",
+      "signed": true,
+      "body": {},
+      "status": 403,
+      "answer": {
+        "error": {
+          "code": "permissions_refused",
+          "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip",
+          "reason": "allow_on_computer"
+        }
+      }
+    },
+    {
+      "name": "the agent is to decide by itself",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=auto",
+      "signed": true,
+      "body": {},
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=auto\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": 403,
+      "answer": {
+        "error": {
+          "code": "permissions_refused",
+          "message": "The mode in which the agent decides by itself is not available yet.",
+          "reason": "not_available"
+        }
+      }
+    },
+    {
+      "name": "a start in a copy",
+      "method": "POST",
+      "target": "/app/v1/sessions?permissions=skip",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": true,
+        "projectId": "3f0e8a52-6c1b-4a7e-9d55-0b6f1c2d3e4f",
+        "prompt": { "id": "another-start", "text": "Try something" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n1eae84e9aec5491bc5dbc566cb6d757012c8fecc4c270576798039a65a439671",
+      "status": 403,
+      "answer": {
+        "error": {
+          "code": "permissions_refused",
+          "message": "A session in a copy that monad made always asks. This is only possible in the project's own folder.",
+          "reason": "own_copy"
+        }
+      }
+    },
+    {
+      "name": "an address with another word",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=ask",
+      "signed": true,
+      "body": {},
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47/asking?permissions=ask\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "status": 400,
+      "answer": { "error": { "code": "invalid_request", "message": "The request is not valid." } }
+    }
+  ],
+  "events": [
+    {
+      "from": "ask",
+      "to": "skip",
+      "by": "Pocket",
+      "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+      "reason": "person",
+      "message": "Nothing asks in this session from now on. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again."
+    },
+    {
+      "from": "skip",
+      "to": "ask",
+      "by": "Pocket",
+      "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+      "reason": "person",
+      "message": "From now on this session asks. What it has already started goes on."
+    },
+    {
+      "from": "skip",
+      "to": "ask",
+      "by": "human",
+      "reason": "person",
+      "message": "From now on this session asks. What it has already started goes on."
+    },
+    {
+      "from": "skip",
+      "to": "ask",
+      "by": "monad",
+      "reason": "hour",
+      "message": "No message went out for an hour. This session asks again."
+    },
+    {
+      "from": "skip",
+      "to": "ask",
+      "by": "monad",
+      "reason": "restart",
+      "message": "monad was restarted. This session asks again."
+    },
+    {
+      "from": "skip",
+      "to": "ask",
+      "by": "monad",
+      "reason": "computer",
+      "message": "The computer does not allow it any more. This session asks again. What it has already started goes on."
+    },
+    {
+      "from": "skip",
+      "to": "ask",
+      "by": "human",
+      "reason": "mode",
+      "message": "The mode of this session is being switched. It asks again. What it has already started goes on."
+    },
+    {
+      "from": "skip",
+      "to": "ask",
+      "by": "monad",
+      "reason": "closed",
+      "message": "This session was closed. When it is opened again, it asks."
+    }
+  ],
+  "reasons": [
+    {
+      "reason": "not_available",
+      "message": "The mode in which the agent decides by itself is not available yet."
+    },
+    { "reason": "review", "message": "A review asks for nothing and changes nothing. It stays that way." },
+    { "reason": "fix", "message": "Fix mode has rules of its own for what it does without a question." },
+    { "reason": "pull_request", "message": "Work on a pull request always asks." },
+    {
+      "reason": "chat",
+      "message": "A plain chat always asks. This is only possible in the project's own folder."
+    },
+    { "reason": "mixed", "message": "A mixed session always asks." },
+    {
+      "reason": "own_copy",
+      "message": "A session in a copy that monad made always asks. This is only possible in the project's own folder."
+    },
+    {
+      "reason": "picked_folder",
+      "message": "A session in a folder that was picked on a phone always asks. This is only possible in a folder that is registered on the computer."
+    },
+    {
+      "reason": "not_trusted",
+      "message": "This session always asks: monad does not know whose code is in its folder."
+    },
+    {
+      "reason": "not_registered",
+      "message": "This is only possible in a folder that is registered on the computer: monad project add <folder>."
+    },
+    {
+      "reason": "allow_on_computer",
+      "message": "The computer does not allow this phone that yet. Type there once: monad permissions allow skip"
+    }
+  ]
+}

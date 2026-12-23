@@ -3,6 +3,7 @@ import { MachineBackendSchema } from "./app-writing.ts";
 import { StoredBackendIdSchema } from "./backend.ts";
 import { EventRecordSchema } from "./events.ts";
 import {
+  PermissionsSchema,
   SessionIdSchema,
   SessionModeSchema,
   StoredSessionRecordSchema,
@@ -179,6 +180,14 @@ export const SetModeResponseSchema = z.object({
   session: StoredSessionRecordSchema,
 });
 export type SetModeResponse = z.infer<typeof SetModeResponseSchema>;
+
+/** Body of POST /v1/sessions/<id>/permissions (decision record 0018). The computer can only ever set ask. */
+export const SetPermissionsRequestSchema = z.object({ permissions: PermissionsSchema });
+export type SetPermissionsRequest = z.infer<typeof SetPermissionsRequestSchema>;
+
+/** Its answer. False when the session asked already. */
+export const SetPermissionsResponseSchema = z.object({ changed: z.boolean() });
+export type SetPermissionsResponse = z.infer<typeof SetPermissionsResponseSchema>;
 
 /**
  * Longest title accepted over the control API. Derived titles stop at 80

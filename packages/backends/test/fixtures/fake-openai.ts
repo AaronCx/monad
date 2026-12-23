@@ -22,6 +22,7 @@
  * `cat <f>`, as a real model checked its work; "Read the file <f> ..." calls read_file; "print ... with <command>"
  * calls shell. For the model "forgetful" every such recall answer is wrong.
  *
+ * `before` is asked at every request, and its answer waits for that, so that a test can act between two steps of a turn.
  * With a key, a request without "Authorization: Bearer <key>" gets HTTP 401, as from a server that wants one.
  * GET /health answers 200, as llama-server does. Tests start it in their own process. Run alone, it takes the
  * key from FAKE_OPENAI_KEY, prints its base URL and serves until it is killed.
@@ -131,7 +132,7 @@ function answer(messages: ChatMessage[], model: string): { deltas: Delta[]; fini
   return { deltas: words.map((content) => ({ content })), finish: "stop", noUsage: word === "nousage" };
 }
 
-export function startFakeOpenAI(options: { key?: string } = {}) {
+export function startFakeOpenAI(options: { key?: string; before?: () => Promise<unknown> | undefined } = {}) {
   const requests: ChatRequest[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -148,6 +149,7 @@ export function startFakeOpenAI(options: { key?: string } = {}) {
       const body = (await http.json()) as Pick<ChatRequest, "model" | "messages" | "tools">;
       const request = { ...body, path, authorization: http.headers.get("authorization"), aborted: false };
       requests.push(request);
+      await options.before?.();
       const { deltas, finish, noUsage } = answer(body.messages, body.model);
       const chunk = (fields: object) =>
         `data: ${JSON.stringify({ id: "chat-1", object: "chat.completion.chunk", created: 1, model: body.model, ...fields })}\n\n`;

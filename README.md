@@ -85,7 +85,8 @@ its number, and a question that is taller than the window has its beginning once
 choices. A key counts from 0.7 seconds after the question appeared, so nothing you typed before
 answers it; monad says when one came too soon. `q` says no to that one question; Ctrl-C stops the
 turn, and Ctrl-D stops it and leaves. What asks was measured on macOS and Linux, not on Windows.
-Nothing in your own Claude Code settings changes any of that, and monad has no switch for it:
+A phone that you allowed it can choose, for one session at a time, that
+[nothing asks](#a-session-in-which-nothing-asks). Nothing in your own Claude Code settings changes any of that:
 
 - Such a question offers Yes and No, and no "don't ask again". Only one about a file that Claude wants
   to read outside the session's folder still offers a yes for the rest of the session. An allow rule of
@@ -512,6 +513,47 @@ the computer, and so does a yes to a question that is too large to show whole or
 is about. When a phone answers one that a `monad` window still shows, the window drops it and says who
 answered.
 
+### A session in which nothing asks
+
+By default you say yes to every command, every changed file and every page from the web. You can choose
+otherwise for one session: monad then says yes for you, and still writes each thing down in the
+session's log. This is for work that you would let run without looking.
+
+Know what it means first. Such a session can do everything that you can do on this computer. It can read
+any of your files, send them away, and delete them. Text in a file or on a web page that the agent reads can
+lead it to that. What it did stays when it asks again: changed files, a line in `CLAUDE.md` that later
+sessions follow, a program that it left running. monad takes nothing back.
+
+So it takes two steps, one at the computer and one on the phone:
+
+```
+monad permissions allow skip          # asks which of your paired phones, says what it means, and you type ALLOW
+monad permissions                     # which phones may, and the sessions in which nothing asks now
+monad permissions ask <session>       # this one asks again
+monad permissions forbid skip         # no phone may any more, and the sessions in which nothing asks ask again at once
+```
+
+- **Only a phone can choose it**, with Face ID or Touch ID: as a session starts, or between two answers. From then on
+  every message there needs that too. A phone that you pair later may not until you type `allow skip`
+  again. Allow only a phone that you know: a program on your computer can pair itself and call itself a
+  phone. The computer can only take it back, and `monad attach` shows such a session and what changes
+  there, but cannot send it a message.
+- **Only in your own project**, a folder that you registered with `monad project add`, and in the folder
+  itself. Reviews, fix mode, plain chats, mixed sessions, a session's own copy and folders picked in an area
+  cannot have it, and monad says why.
+- **It ends by itself** when no message went out for an hour after the last answer, when monad starts
+  anew, and when the session is closed or switched to a review or to fix mode. Every paired phone can end it
+  at any moment, also in the middle of an answer and with no fingerprint. When you stop an answer, monad
+  says yes to nothing more of it.
+- What `permissions.deny` of your Claude Code settings refuses stays refused in a session with Claude. It is
+  no wall: the agent can reach the same thing another way. monad's own loop does not read those rules.
+
+The app has no screen for this yet. It shows "Nothing asks" at such a session, and cannot write to it. If you build a
+client, `GET /app/v1/machine` lists `modes-v1`, and
+[modes-examples.json](packages/protocol/src/modes-examples.json) has each request with its answer.
+[Decision record 0018](docs/decisions/0018-who-says-yes.md) has the rules, and what they do not protect against.
+A mode in which Claude Code decides by itself what to ask about is not there yet.
+
 ### Inspect a waiting message
 
 In an ordinary session, a message queued before a switch to fix mode can hold up later
@@ -548,7 +590,8 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
   making monad DO anything is the policy layer plus the trust boundary above: an untrusted PR
   cannot supply a command, a prompt, or an install. One limit on the policy layer: in a review,
   shell commands the vendor agent classifies as read-only run without monad being asked at all
-  (decision record 0009). A native session asks about every command.
+  (decision record 0009). A native session asks about every command, unless a person chose that
+  [nothing asks](#a-session-in-which-nothing-asks) there.
 - Review quality is the agent's. monad scopes the diff, runs the deterministic checks, shapes
   the prompt, and enforces policy; the judgment in the report is the model's, and the report is
   only structured when the agent ends its message with the contracted json block. Parse failures

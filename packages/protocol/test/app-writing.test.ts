@@ -27,12 +27,14 @@ test("only the opt-in queue shape carries a signature record for each waiting me
   const item = { id: "m1", queuedAt: "t" };
   const prompt = { ...item, text: "waiting", deviceId: null };
   const plain = { ...base, prompts: [prompt] };
-  const detail = { ...base, prompts: [{ ...prompt, signatureRecorded: false }] };
+  const detail = { ...base, prompts: [{ ...prompt, signatureRecorded: false, permissions: "ask" as const }] };
   expect(QueueSchema.parse(plain)).toEqual(plain);
   expect(QueueSchema.safeParse(detail).success).toBe(false);
   expect(QueueWithSignaturesSchema.parse(detail)).toEqual(detail);
   expect(QueueWithSignaturesSchema.safeParse(plain).success).toBe(false);
-  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: "false" }] }).success).toBe(false);
+  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: "false", permissions: "ask" }] }).success).toBe(false);
+  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: true }] }).success).toBe(false);
+  expect(QueueWithSignaturesSchema.safeParse({ ...base, prompts: [{ ...prompt, signatureRecorded: true, permissions: "all" }] }).success).toBe(false);
   expect(QueueWithSignaturesSchema.safeParse({ ...detail, reason: "unsigned" }).success).toBe(false);
   expect(QueueNewsSchema.safeParse(plain).success).toBe(false);
   expect(QueueNewsSchema.safeParse({ ...base, prompts: [{ ...item, signatureRecorded: false }] }).success).toBe(false);

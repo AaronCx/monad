@@ -6,6 +6,8 @@ import {
   type EventRecord,
   EventRecordSchema,
   MIXED_BACKEND,
+  type Permissions,
+  PermissionsSchema,
   type SearchHit,
   type SearchKind,
   type SessionId,
@@ -39,6 +41,15 @@ export interface SessionRun {
   pid: number | null;
   claim: number | null;
   proof: string | null;
+}
+
+/** The monadd of a claim, or of a session in which nothing asks: its process, and the locks that prove that it runs. */
+export type Runner = Pick<SessionRun, "pid" | "proof">;
+
+/** Who chose that a session asks less than a person would, and the monadd that says yes there (decision record 0018). */
+export interface PermissionsRow extends Runner {
+  permissions: Exclude<Permissions, "ask">;
+  deviceId: string | null;
 }
 
 /** What a session's turns run on: what a person chose, or the vendor's own where the model or effort is absent. */
@@ -75,6 +86,9 @@ export class SessionStoreModeError extends Error {}
 
 /** Another monadd changed what the session runs on since this one read it (SessionStore.setOptions). */
 export class BackendChangedError extends Error {}
+
+/** Another monadd changed who says yes in a session since it was read (SessionStore.setPermissions). */
+export class PermissionsMovedError extends Error {}
 
 /**
  * Generation of the derived index (search_fts, session_repos, index_state),
@@ -163,6 +177,7 @@ interface SessionRow {
   spawn_depth: number | null;
   model?: string | null;
   effort?: string | null;
+  permissions?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -207,6 +222,7 @@ interface ListingRow {
   updated_at: string;
   pinned: number | null;
   archived: number | null;
+  permissions: string | null;
   version: number | null;
   seq: number | null;
   last_line: string | null;
@@ -230,6 +246,8 @@ export interface SessionListing {
   updatedAt: string;
   pinned: boolean;
   archived: boolean;
+  /** Who says yes there (decision record 0018). What this monad cannot read is ask, as on the record. */
+  permissions: Permissions;
   summary: LogSummary;
 }
 
@@ -262,7 +280,7 @@ export interface LoggedEvent {
 /** Events per query of a reader that goes through a whole log. */
 export const LOG_READ_BATCH = 500;
 
-const LISTING_SELECT = `SELECT s.id, s.backend, s.mode, s.status, s.title, s.created_at, s.updated_at, s.pinned, s.archived,
+const LISTING_SELECT = `SELECT s.id, s.backend, s.mode, s.status, s.title, s.created_at, s.updated_at, s.pinned, s.archived, s.permissions,
     m.version, m.seq, m.last_line, m.context_used, m.context_size, m.outcome, m.commands_seq, m.config_seq
   FROM sessions s LEFT JOIN session_summary m ON m.session_id = s.id`;
 
@@ -321,6 +339,7 @@ function rowToSession(row: SessionRow): SessionRecord {
     spawnDepth: row.spawn_depth ?? undefined,
     model: row.model ?? undefined,
     effort: row.effort ?? undefined,
+    permissions: row.permissions ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   });
@@ -523,6 +542,12 @@ export class SessionStore {
       // The process id of the monadd that set the session running or waiting for a question; null otherwise. A
       // monadd beside it never calls such a session stopped while that process runs (SessionManager.recoverStates).
       ["runner_pid", "INTEGER"],
+      // Who says yes besides a person, null for nobody (decision record 0018): the device that chose it, and the monadd
+      // that does, by its process and its locks. An older monad reads past them all, so it asks.
+      ["permissions", "TEXT"],
+      ["permissions_by", "TEXT"],
+      ["permissions_pid", "INTEGER"],
+      ["permissions_proof", "TEXT"],
     ];
     for (const [column, type] of columns) {
       try {
@@ -1165,6 +1190,7 @@ export class SessionStore {
       updatedAt: row.updated_at,
       pinned: row.pinned === 1,
       archived: row.archived === 1,
+      permissions: PermissionsSchema.safeParse(row.permissions).data ?? "ask",
       summary,
     };
   }
@@ -1242,12 +1268,12 @@ export class SessionStore {
       .get({ id }) ?? undefined;
   }
 
-  ownsRun(run: SessionRun, pid: number): boolean {
+  ownsRun(run: Runner, pid: number): boolean {
     return run.pid === pid && (run.proof === null || run.proof === this.runnerLock?.proof);
   }
 
   /** What the lock of a claim says of its runner. "unknown" for a claim without one: only the pid is left. */
-  runLock(run: SessionRun): LockState {
+  runLock(run: Runner): LockState {
     return run.pid === null || run.proof === null ? "unknown" : this.runnerLock?.state(run.proof, run.pid) ?? "unknown";
   }
 
@@ -1279,14 +1305,77 @@ export class SessionStore {
       }) : undefined;
       return { held, event };
     }).immediate();
-    if (result && run.proof && this.runnerLock?.proof !== run.proof && !this.referencesLock(run.proof)) {
-      this.runnerLock?.remove(run.proof);
+    if (result) {
+      this.forgetRunner(run);
     }
     return result;
   }
 
+  /** Removes the lock files of another monadd that is gone, once nothing here names them any more. */
+  forgetRunner({ proof }: Runner): void {
+    if (proof && this.runnerLock?.proof !== proof && !this.referencesLock(proof)) {
+      this.runnerLock?.remove(proof);
+    }
+  }
+
   private referencesLock(proof: string): boolean {
-    return this.db.query("SELECT 1 FROM session_runners WHERE proof = ? LIMIT 1").get(proof) !== null;
+    return (
+      this.db
+        .query("SELECT 1 FROM session_runners WHERE proof = $proof UNION ALL SELECT 1 FROM sessions WHERE permissions_proof = $proof LIMIT 1")
+        .get({ proof }) !== null
+    );
+  }
+
+  /** Undefined for a session that asks, and for anything in the row that this monad does not know. */
+  permissionsRow(id: SessionId): PermissionsRow | undefined {
+    const row = this.db
+      .query<{ permissions: string | null; deviceId: string | null; pid: number | null; proof: string | null }, { id: string }>(
+        `SELECT permissions, permissions_by AS deviceId, permissions_pid AS pid, permissions_proof AS proof
+         FROM sessions WHERE id = $id`,
+      )
+      .get({ id });
+    const permissions = PermissionsSchema.safeParse(row?.permissions).data;
+    return row && permissions !== undefined && permissions !== "ask" ? { ...row, permissions } : undefined;
+  }
+
+  /** The sessions in which somebody else than a person says yes. */
+  sessionsNotAsking(): SessionId[] {
+    return this.db
+      .query<{ id: string }, []>("SELECT id FROM sessions WHERE permissions IS NOT NULL ORDER BY created_at ASC, id ASC")
+      .all()
+      .map(({ id }) => id);
+  }
+
+  /**
+   * Who says yes in a session from now on, null for a person. Called alongside the event that says so. Only where it still
+   * is what `was` says: another monadd can have changed it since it was read (PermissionsMovedError).
+   */
+  setPermissions(
+    id: SessionId,
+    was: PermissionsRow | undefined,
+    to: { permissions: Exclude<Permissions, "ask">; deviceId: string; pid: number } | null,
+  ): void {
+    const proof = to === null ? null : (this.runnerLock?.acquire(to.pid) ?? null);
+    const changed = this.db
+      .query(
+        `UPDATE sessions SET permissions = $permissions, permissions_by = $deviceId, permissions_pid = $pid, permissions_proof = $proof
+         WHERE id = $id AND permissions IS $wasPermissions AND permissions_by IS $wasDeviceId
+           AND permissions_pid IS $wasPid AND permissions_proof IS $wasProof`,
+      )
+      .run({
+        id,
+        permissions: to?.permissions ?? null,
+        deviceId: to?.deviceId ?? null,
+        pid: to?.pid ?? null,
+        proof,
+        wasPermissions: was?.permissions ?? null,
+        wasDeviceId: was?.deviceId ?? null,
+        wasPid: was?.pid ?? null,
+        wasProof: was?.proof ?? null,
+      });
+    if (changed.changes === 0) {
+      throw new PermissionsMovedError(`who says yes in session ${id} changed meanwhile`);
+    }
   }
 
   /** End our wait between turns only if the session still belongs to this runner and is still waiting. */

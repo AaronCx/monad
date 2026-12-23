@@ -1998,6 +1998,12 @@ export interface PolicySessionContext {
    * (never from a request). Absent reads as "vendor": no native rule applies.
    */
   backendKind?: "vendor" | "native";
+  /**
+   * Set where monad says yes by itself at this moment, once, to whatever is asked (decision record 0018): the number in the
+   * log of the message whose answer runs. Read in interactive mode only, and anew after every wait: what makes it so can end
+   * at any step, and the next answer has another number (SessionManager.answersItself).
+   */
+  answersItself?: number;
 }
 
 export interface ModeAwarePolicyOptions {
@@ -2024,8 +2030,11 @@ export interface ChecksPlan {
 export interface ChecksConsent {
   /** What run_checks with these arguments would start now. */
   plan(sessionId: SessionId, args: Record<string, unknown> | undefined): Promise<ChecksPlan>;
-  /** Its commands were allowed, once each, for the project as it was. No other may start where checksNeedLeave. */
-  allow(sessionId: SessionId, plan: ChecksPlan): void;
+  /**
+   * Its commands were allowed, once each, for the project as it was. No other may start where checksNeedLeave. `itself`: by
+   * monad, because nothing asks in the session, and only as long as that is so.
+   */
+  allow(sessionId: SessionId, plan: ChecksPlan, itself: boolean): void;
 }
 
 /**
@@ -2040,12 +2049,13 @@ export function checksNeedLeave({ mode, trust }: { mode: SessionMode; trust?: Tr
 /**
  * The daemon's default policy: dispatches on the session's stored mode.
  * interactive forwards to the attached human (M1 behavior), and so does a
- * run of monad's own checks that would start a command there; review decides
+ * run of monad's own checks that would start a command there, unless a person
+ * chose that nothing asks (answersItself); review decides
  * everything itself; fix decides reads, edits and, in a trusted session,
  * allowlisted executes, a run of the checks that starts nothing else too, and
  * forwards the rest to the human. Every decision
  * lands in the log as permission_resolved with by: policy:review /
- * policy:fix / human.
+ * policy:fix / policy:skip / human.
  */
 export class ModeAwarePermissionPolicy implements PermissionPolicy {
   private readonly hooks: PermissionPolicyHooks;
@@ -2099,6 +2109,9 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     }
     this.hooks.persistRequested(sessionId, params, logged);
     const by = byForMode(mode);
+    if (mode === "interactive" && context?.answersItself !== undefined) {
+      return this.respond(sessionId, params, logged, "policy:skip", "allow_once");
+    }
     if (own) {
       // Monad's own tools: these start nothing, or need no leave (checksNeedLeave).
       return this.respond(sessionId, params, logged, by, "allow_once");
@@ -2170,14 +2183,15 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       this.hooks.persistResolved(sessionId, CANCELLED, meta);
       return CANCELLED;
     }
-    if (asked === params) {
-      plan && this.checks?.allow(sessionId, plan);
-      return this.respond(sessionId, params, logged, by, "allow_once");
-    }
-    const response = await this.interactive.open(sessionId, asked, client, logged, signal);
+    // Only in the answer in which it was asked: another one can run by now, to a message that was signed for more.
+    const skips = now.mode === "interactive" && now.answersItself !== undefined && now.answersItself === context.answersItself;
+    const response =
+      skips || asked === params
+        ? this.respond(sessionId, asked, logged, skips ? "policy:skip" : by, "allow_once")
+        : await this.interactive.open(sessionId, asked, client, logged, signal);
     const { outcome } = response;
     if (outcome.outcome === "selected" && asked.options.find(({ optionId }) => optionId === outcome.optionId)?.kind === "allow_once") {
-      plan && this.checks?.allow(sessionId, plan);
+      plan && this.checks?.allow(sessionId, plan, skips);
     }
     return response;
   }
@@ -2228,7 +2242,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     sessionId: SessionId,
     params: RequestPermissionRequest,
     logged: LoggedRequest,
-    by: "policy:interactive" | "policy:review" | "policy:fix",
+    by: "policy:interactive" | "policy:review" | "policy:fix" | "policy:skip",
     want: "allow_once" | "reject_once",
     preferOptionIds?: readonly string[],
     message?: string,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { MachineBackendSchema } from "./app-writing.ts";
+import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema } from "./session.ts";
 
 /**
  * The app API: what a paired phone speaks to monadd's second listener, and the routes on the master listener
@@ -46,6 +47,9 @@ export const APP_CAPABILITIES = [
   "questions-v1",
   // The folders of an area, and a start in one of them; `signsMessages` in a session's summary.
   "folders-v1",
+  // Who says yes in a session (decision record 0018): what a session and a backend can have, a signed start, change and
+  // message that name it in their address, and the way back to asking.
+  "modes-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
@@ -84,6 +88,11 @@ export const APP_ERROR_CODES = [
   "project_rules_unreadable",
   "too_many_changes",
   "agreement_needed",
+  // Who says yes in a session (decision record 0018): it cannot be that there or for this phone, and `reason` says why; it
+  // cannot change while an answer runs; and a message was not signed for what is so now.
+  "permissions_refused",
+  "turn_running",
+  "permissions_changed",
   // Milestone 4, questions.
   "question_gone",
   "nonce_refused",
@@ -110,9 +119,12 @@ export const APP_ERROR_CODES = [
 export const AppErrorCodeSchema = z.enum(APP_ERROR_CODES);
 export type AppErrorCode = z.infer<typeof AppErrorCodeSchema>;
 
-/** Body of every refusal on the app listener: a code and one plain sentence, never a path or a stack. */
+/**
+ * Body of every refusal on the app listener: a code and one plain sentence, never a path or a stack. With
+ * `permissions_refused` also the reason, whose sentence the message then is.
+ */
 export const AppErrorSchema = z.object({
-  error: z.object({ code: AppErrorCodeSchema, message: z.string() }),
+  error: z.object({ code: AppErrorCodeSchema, message: z.string(), reason: PermissionsRefusalSchema.optional() }),
 });
 export type AppError = z.infer<typeof AppErrorSchema>;
 
@@ -432,6 +444,29 @@ export type ListDevicesResponse = z.infer<typeof ListDevicesResponseSchema>;
 /** Answer of DELETE /v1/app/devices/:id: the device that was revoked. */
 export const RevokeDeviceResponseSchema = z.object({ removed: z.literal(true), device: DeviceSummarySchema });
 export type RevokeDeviceResponse = z.infer<typeof RevokeDeviceResponseSchema>;
+
+/** A session in which something else than a person says yes (decision record 0018), as the computer lists it. */
+export const NotAskingSchema = z.object({
+  id: SessionIdSchema,
+  title: z.string().nullable(),
+  permissions: PermissionsSchema,
+  /** The phone that chose it. */
+  by: z.string(),
+  /** When it asks again without another message. Absent while an answer runs. */
+  until: z.iso.datetime().optional(),
+});
+export type NotAsking = z.infer<typeof NotAskingSchema>;
+
+/**
+ * Answer of GET /v1/app/permissions: the phones that may choose that nothing asks, and the sessions where that is so.
+ * `database` is the file that monadd has it from: the command line writes there which phones may, because no request does.
+ */
+export const AppPermissionsSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.array(NotAskingSchema), database: z.string() });
+export type AppPermissions = z.infer<typeof AppPermissionsSchema>;
+
+/** Answer of DELETE /v1/app/permissions/skip: the phones that could choose it, and how many sessions ask again. */
+export const ForbidSkipResponseSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.int().nonnegative() });
+export type ForbidSkipResponse = z.infer<typeof ForbidSkipResponseSchema>;
 
 /**
  * Every refusal on the master listener's /v1/app routes. `pairing` is the pairing it is about, where there is

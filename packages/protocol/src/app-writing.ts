@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { NativeProviderSchema } from "./backend.ts";
-import { SessionIdSchema } from "./session.ts";
+import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema } from "./session.ts";
 
 /**
  * What a paired phone writes (decision record 0014, milestone 3b): the folders it may start in, a new
@@ -136,6 +136,32 @@ export const EmptyBodySchema = z.strictObject({});
 export const CancelTurnSchema = z.strictObject({ promptSeq: z.int().positive().optional() });
 export type CancelTurn = z.infer<typeof CancelTurnSchema>;
 
+// ---------------------------------------------------------------- who says yes (modes-v1, decision record 0018)
+
+/**
+ * The query of a start and of a message. It stands in the address, and so in the text that is signed: a monadd that does
+ * not know it refuses the request, and never takes it for one that asks. Absent is ask.
+ */
+export const PermissionsQuerySchema = z.strictObject({ permissions: PermissionsSchema.optional() });
+export type PermissionsQuery = z.infer<typeof PermissionsQuerySchema>;
+
+/** The query of POST /app/v1/sessions/:id/asking, signed: a session stops asking. For the way back there is /ask-again. */
+export const StopAskingQuerySchema = z.strictObject({ permissions: PermissionsSchema.exclude(["ask"]) });
+export type StopAskingQuery = z.infer<typeof StopAskingQuerySchema>;
+
+/**
+ * One of the three that a session can have, and whether this phone can choose it. `reason` and `message`, a finished
+ * sentence for the person, say why not. Of a backend it is said of a session in a registered folder itself; what else is
+ * in the way, a chat or a copy for one, a start says.
+ */
+export const PermissionsOfferSchema = z.strictObject({
+  id: PermissionsSchema,
+  offered: z.boolean(),
+  reason: PermissionsRefusalSchema.optional(),
+  message: z.string().optional(),
+});
+export type PermissionsOffer = z.infer<typeof PermissionsOfferSchema>;
+
 // ---------------------------------------------------------------- the queue
 
 export const QueuedPromptSchema = z.strictObject({
@@ -161,10 +187,11 @@ export type Queue = z.infer<typeof QueueSchema>;
 
 /**
  * GET .../queue?signatures=true. The stored flag concerns only this send. Older rows without a record
- * also read as false. Neither value explains a hold or grants permission.
+ * also read as false. Neither value explains a hold or grants permission. `permissions` (modes-v1) is who was to say yes in
+ * the session by that signature: in one that asks less than that by now, the message waits for another.
  */
 export const QueueWithSignaturesSchema = QueueSchema.extend({
-  prompts: z.array(QueuedPromptSchema.extend({ signatureRecorded: z.boolean() })),
+  prompts: z.array(QueuedPromptSchema.extend({ signatureRecorded: z.boolean(), permissions: PermissionsSchema })),
 });
 export type QueueWithSignatures = z.infer<typeof QueueWithSignaturesSchema>;
 
@@ -279,6 +306,8 @@ export const MachineBackendSchema = z.strictObject({
   provider: ModelProviderSchema.optional(),
   /** Absent where they are not known without starting one, and where no model can run. */
   models: z.array(ModelChoiceSchema).optional(),
+  /** modes-v1: who can say yes in a session with it. Absent from an older monadd, where every session asks. */
+  permissions: z.array(PermissionsOfferSchema).optional(),
 });
 export type MachineBackend = z.infer<typeof MachineBackendSchema>;
 
@@ -296,6 +325,8 @@ export const SessionOptionsSchema = z.strictObject({
    * because the computer's settings do not name them. They are chosen like those of the list. Absent where there is none.
    */
   own: z.array(MachineBackendSchema).optional(),
+  /** modes-v1: who can say yes in this session, by the choice of this phone. Absent once it is closed. */
+  permissions: z.array(PermissionsOfferSchema).optional(),
 });
 export type SessionOptions = z.infer<typeof SessionOptionsSchema>;
 

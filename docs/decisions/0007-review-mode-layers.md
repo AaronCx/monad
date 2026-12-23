@@ -633,10 +633,12 @@ monad works the commands out by itself, by the run itself with a runner that sta
 (`plannedCommands`), so the question cannot name another command than the run would. Right before the run
 starts a program it makes that text again and starts it only when a yes was for exactly that text
 (`onlyShown`, `SessionManager.checksRun`). Each yes is used up by its run, and gone at the end of the
-turn and as the session is closed. What does not match does not start, and the result names it. A call
+turn and as the session is closed. One that monad gave by itself, where nothing asks (record 0018), is gone as soon as that ends or
+somebody stops the answer. What does not match does not start, and the result names it. A call
 that never asked, by whoever has the mount's token, therefore starts nothing either.
 
-How each reaches the policy, and what it does there:
+How each reaches the policy, and what it does there. In an interactive session in which nothing asks (record 0018) monad says yes
+where the table has a person:
 
 | Who runs the checks | The way | In an interactive session | In a fix session that is not untrusted | In a review and an untrusted fix session |
 |---|---|---|---|---|
@@ -648,7 +650,7 @@ How each reaches the policy, and what it does there:
 
 What it costs:
 
-- "Run the checks" needs a person in an interactive session, so `monad run -p` cannot do it.
+- "Run the checks" needs a person in an interactive session that asks, so `monad run -p` cannot do it.
 - In fix mode it often needs one too. monad's own ways to run a linter, a type checker and the audit
   (`bunx biome`, `bunx tsc`, `bun audit`) are not on the allowlist, so a repository without scripts for
   them asks at every run that has them, and every repository does once the session has edited
