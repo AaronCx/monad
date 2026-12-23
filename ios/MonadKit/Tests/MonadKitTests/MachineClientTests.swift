@@ -74,7 +74,7 @@ final class Counter: Transport, @unchecked Sendable {
     @Test func readsOrderedQueueWithSignatureStatusAndBoundedPreviews() async throws {
         let prefix = String(repeating: "e\u{0301}", count: 99)
         let response = queueResponse(#"""
-            {"id":"Second_2","text":"\#(prefix)\u202E!omitted text","queuedAt":"","deviceId":"omitted device","signatureRecorded":true},
+            {"id":"Second_2","text":"\#(prefix)\u202E!omitted text","queuedAt":"","deviceId":"air","signatureRecorded":true},
             {"id":"first-1","text":"Don\#("\u{2019}")t stop \#("\u{2014}") caf\#("e\u{301}")","queuedAt":"","deviceId":null,"signatureRecorded":false}
             """#, held: true)
         let counter = Counter((200, response))
@@ -83,6 +83,7 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(queue.prompts.map(\.id) == ["Second_2", "first-1"])
         #expect(queue.prompts.map(\.signatureRecorded) == [true, false])
         #expect(queue.prompts.map(\.preview) == [prefix + #"\u{202E}! [truncated]"#, "Don\u{2019}t stop \u{2014} cafe\u{301}"])
+        #expect(queue.prompts.map(\.deviceId) == ["air", nil])
         #expect(!String(reflecting: queue).contains("omitted"))
 
         #expect(counter.requests.count == 1)
@@ -93,6 +94,15 @@ final class Counter: Transport, @unchecked Sendable {
         #expect(request.httpBody == nil)
         #expect(request.value(forHTTPHeaderField: "Monad-Nonce") == nil)
         #expect(request.value(forHTTPHeaderField: "Monad-Signature") == nil)
+    }
+
+    /// A message without an id that can be read waits like the others, so it counts.
+    @Test func theNewsOfAQueueNameItsMessages() throws {
+        func queue(_ prompts: String) throws -> MachineEvent {
+            try MachineEvent(ServerSentEvent(id: nil, name: "queue", data: #"{"sessionId":"s","held":true\#(prompts)}"#))
+        }
+        #expect(try queue(#","prompts":[{"id":"a","queuedAt":""},{"id":7},{"id":"b"}]"#) == .queue(sessionId: "s", held: true, count: 3, ids: ["a", "b"]))
+        #expect(try queue("") == .queue(sessionId: "s", held: true, count: nil, ids: nil))
     }
 
     @Test func legacyQueueKeepsSignatureStatusUnknown() async throws {
@@ -115,14 +125,15 @@ final class Counter: Transport, @unchecked Sendable {
     @Test func acceptsQueueAtTheDisplayAndRowLimits() async throws {
         let text = String(repeating: "💬", count: 200)
         let idPrefix = String(repeating: "a", count: 62)
-        let ids = (10..<30).map { "\(idPrefix)\($0)" }
+        // Twenty, and one that came back.
+        let ids = (10...30).map { "\(idPrefix)\($0)" }
         let rows = ids.map { id in
             #"{"id":"\#(id)","text":"\#(text)","queuedAt":"","deviceId":null,"signatureRecorded":false}"#
         }
         let counter = Counter((200, queueResponse(rows.joined(separator: ","))))
         let queue = try await client(counter).queue(in: Self.queueSession, signatures: true)
         #expect(queue.prompts.map(\.id) == ids)
-        #expect(queue.prompts.map(\.preview) == Array(repeating: text, count: 20))
+        #expect(queue.prompts.map(\.preview) == Array(repeating: text, count: 21))
     }
 
     @Test func rejectsMalformedQueueAndDoesNotFallBack() async throws {
@@ -148,7 +159,7 @@ final class Counter: Transport, @unchecked Sendable {
             queueResponse(row).replacing(#""valid""#, with: #""\u212A""#),
             queueResponse(row).replacing("valid", with: String(repeating: "a", count: 65)),
             queueResponse("\(row),\(row)"),
-            queueResponse((0...20).map { row.replacing("valid", with: "prompt-\($0)") }.joined(separator: ",")),
+            queueResponse((0...21).map { row.replacing("valid", with: "prompt-\($0)") }.joined(separator: ",")),
         ]
         for response in invalid {
             let counter = Counter((200, response), (200, queueResponse()))

@@ -164,8 +164,13 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
     public var archived: Bool
     /// Whether this phone may write to it.
     public var writable: Bool
+    /// Whether a message to it has to be signed. Nil from an older computer, where the mode alone says it.
+    public var signsMessages: Bool?
     /// The number of its newest event.
     public var lastSeq: Int64
+
+    /// Where that is so, only a signed message is a decision about what waits.
+    public var needsSignature: Bool { signsMessages ?? (mode == .fix) }
 }
 
 public struct SessionPage: Decodable, Hashable, Sendable {
@@ -527,9 +532,9 @@ public enum MachineEvent: Equatable, Sendable {
     /// New, or changed.
     case session(SessionSummary)
     case sessionGone(id: String)
-    /// The queue of a session changed. `held`: it waits for a person. `count`: how many messages are in it. Nil when the
-    /// computer does not say. What the messages say comes only from the session GET.
-    case queue(sessionId: String, held: Bool?, count: Int?)
+    /// The queue of a session changed. `held`: it waits for a person. `count`: how many messages are in it. `ids`: theirs, without one that
+    /// this version cannot read. Nil when the computer does not say. What the messages say comes only from the session GET.
+    case queue(sessionId: String, held: Bool?, count: Int?, ids: [String]?)
     case question(Question)
     /// One that this version of the app cannot read.
     case unreadableQuestion(key: String)
@@ -548,7 +553,7 @@ public enum MachineEvent: Equatable, Sendable {
         case "session-gone": self = .sessionGone(id: try read(Gone.self).id)
         case "queue":
             let queue = try read(QueueChange.self)
-            self = .queue(sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count)
+            self = .queue(sessionId: queue.sessionId, held: queue.held, count: queue.prompts?.count, ids: queue.prompts?.compactMap { $0["id"]?.string })
         case "question" where (try? read(Question.self)) == nil: self = .unreadableQuestion(key: try read(QuestionList.Named.self).key)
         case "question": self = .question(try read(Question.self))
         case "question-settled":

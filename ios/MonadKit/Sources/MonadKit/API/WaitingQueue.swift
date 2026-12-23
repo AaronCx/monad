@@ -4,6 +4,8 @@ public struct WaitingQueue: Equatable, Sendable {
         public let id: String
         public let preview: String
         public let signatureRecorded: Bool?
+        /// The phone that sent it. Nil when the computer names none.
+        public let deviceId: String?
     }
 
     public let held: Bool
@@ -13,7 +15,8 @@ public struct WaitingQueue: Equatable, Sendable {
         let failure = MachineFailure.unreadable("Invalid waiting queue response.")
         guard let echoedSession = wire["sessionId"]?.string, echoedSession.utf8.elementsEqual(session.utf8),
             case .bool(let held)? = wire["held"],
-            let rows = wire["prompts"]?.array, rows.count <= 20
+            // Twenty can wait, and the one that ran can come back before them.
+            let rows = wire["prompts"]?.array, rows.count <= 21
         else { throw failure }
 
         var ids: Set<String> = []
@@ -37,7 +40,7 @@ public struct WaitingQueue: Equatable, Sendable {
             // The person's own words, as an iPhone types them: with curly quotes and long dashes.
             let escaped = Exact.shown(String(scalars.prefix(200)))
             let preview = scalars.count > 200 ? "\(escaped) [truncated]" : escaped
-            prompts.append(Message(id: id, preview: preview, signatureRecorded: signatureRecorded))
+            prompts.append(Message(id: id, preview: preview, signatureRecorded: signatureRecorded, deviceId: device.string))
         }
         return Self(held: held, prompts: prompts)
     }

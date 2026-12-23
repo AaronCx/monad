@@ -30,6 +30,8 @@ public actor FakeMachine: Transport {
     private struct Waiting {
         let prompt: NewPrompt
         let isSigned: Bool
+        /// The phone that sent it.
+        let device: String?
         let queuedAt: String
     }
 
@@ -405,6 +407,12 @@ public actor FakeMachine: Transport {
         announce(session)
     }
 
+    /// True in a picked folder that is no repository. Nil as from an older computer, which signs in fix mode alone.
+    public func set(signsMessages: Bool?, of session: String) {
+        talks[session]?.summary.signsMessages = signsMessages
+        announce(session)
+    }
+
     /// Nil as from a computer where every session asks.
     public func set(permissions: SessionSummary.Permissions?, of session: String) {
         talks[session]?.summary.permissions = permissions
@@ -417,7 +425,7 @@ public actor FakeMachine: Transport {
     /// Puts these messages into the queue, instead of what waits there. Without `signatures` it is an older computer.
     public func setQueueSample(in session: String, signatures: Bool, held: Bool, rows: [(id: String, text: String, recorded: Bool)]) {
         queueCapabilities = signatures ? ["prompt-v1", "queue-signatures-v1"] : ["prompt-v1"]
-        queued[session] = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, queuedAt: tick()) }
+        queued[session] = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, device: nil, queuedAt: tick()) }
         for row in rows { promptReceipts[session, default: [:]][row.id] = (row.text, .queued) }
         if held { heldQueues.insert(session) } else { heldQueues.remove(session) }
         queueChanged(session)
@@ -808,7 +816,7 @@ public actor FakeMachine: Transport {
                     close(id, by: device)
                     return (refusal.status, refusal.body)
                 }
-                start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id, isSigned: true)
+                start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id, isSigned: true, by: device)
                 return (200, value(talks[id]!.summary))
             }
         case (_, "sessions", 2...):
@@ -836,7 +844,8 @@ public actor FakeMachine: Transport {
                 guard query.isEmpty || includeSignatures else { return (400, Self.refusal("invalid_request", "Unsupported queue query.")) }
                 let prompts = (queued[id] ?? []).map { waiting -> JSONValue in
                     var fields: [String: JSONValue] = [
-                        "id": .string(waiting.prompt.id), "text": .string(waiting.prompt.text), "queuedAt": .string(waiting.queuedAt), "deviceId": .null,
+                        "id": .string(waiting.prompt.id), "text": .string(waiting.prompt.text), "queuedAt": .string(waiting.queuedAt),
+                        "deviceId": waiting.device.map(JSONValue.string) ?? .null,
                     ]
                     if includeSignatures { fields["signatureRecorded"] = .bool(waiting.isSigned) }
                     return .object(fields)
@@ -844,16 +853,16 @@ public actor FakeMachine: Transport {
                 return (200, ["sessionId": .string(id), "held": .bool(heldQueues.contains(id)), "prompts": .array(prompts)])
             case ("POST", "prompt", 3):
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                if talk.summary.mode == .fix {
+                if talk.summary.needsSignature {
                     if asking.approval == nil {
                         return (401, Self.refusal("signature_required", "This request must be signed: the session changes files by itself."))
                     }
-                    return signed { submit(prompt, in: id, isSigned: true) }
+                    return signed { submit(prompt, in: id, isSigned: true, by: device) }
                 }
-                return submit(prompt, in: id, isSigned: false)
+                return submit(prompt, in: id, isSigned: false, by: device)
             case ("DELETE", "queue", 4):
                 guard talk.summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
-                return withdraw(path[3], from: id, releasesHold: talk.summary.mode != .fix)
+                return withdraw(path[3], from: id, releasesHold: !talk.summary.needsSignature)
             case ("POST", "cancel", 3):
                 // In a closed one a turn can still run.
                 guard talk.summary.writable || talk.summary.state == .closed else {
@@ -998,8 +1007,8 @@ public actor FakeMachine: Transport {
         payload["model"] = next.model.map(JSONValue.string)
         payload["effort"] = next.effort.map(JSONValue.string)
         append(.optionsChanged, .object(payload), to: session)
-        // In fix mode a message has to be signed, and this is no signature.
-        if talks[session]!.summary.mode != .fix, optionRefused.remove(session) != nil {
+        // Where a message has to be signed, this is no signature.
+        if !talks[session]!.summary.needsSignature, optionRefused.remove(session) != nil {
             if heldQueues.remove(session) != nil { queueChanged(session) }
             startNext(in: session)
         }
@@ -1057,7 +1066,7 @@ public actor FakeMachine: Transport {
 
     private func queueChanged(_ session: String) { tell(queueNews(session)) }
 
-    private func submit(_ prompt: NewPrompt, in session: String, isSigned: Bool) -> (Int, JSONValue) {
+    private func submit(_ prompt: NewPrompt, in session: String, isSigned: Bool, by device: String) -> (Int, JSONValue) {
         if let receipt = promptReceipts[session]?[prompt.id] {
             guard receipt.text.utf8.elementsEqual(prompt.text.utf8) else {
                 return Self.reused
@@ -1068,14 +1077,14 @@ public actor FakeMachine: Transport {
             guard (queued[session]?.count ?? 0) < 20 else {
                 return (409, Self.refusal("queue_full", "Too many messages wait for this session already."))
             }
-            queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, queuedAt: tick()))
+            queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, device: device, queuedAt: tick()))
             promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
             heldQueues.remove(session)
             queueChanged(session)
             startNext(in: session)
             return (200, value(PromptReceipt(id: prompt.id, state: .queued)))
         }
-        start(prompt, in: session, isSigned: isSigned)
+        start(prompt, in: session, isSigned: isSigned, by: device)
         return (200, value(PromptReceipt(id: prompt.id, state: .started)))
     }
 
@@ -1093,16 +1102,16 @@ public actor FakeMachine: Transport {
     private func startNext(in session: String) {
         guard turns[session] == nil, !heldQueues.contains(session), let next = queued[session]?.first else { return }
         // It may have waited since the session asked for each step, or since phones could write there.
-        guard let summary = talks[session]?.summary, summary.writable, summary.mode != .fix || next.isSigned else {
+        guard let summary = talks[session]?.summary, summary.writable, !summary.needsSignature || next.isSigned else {
             heldQueues.insert(session)
             queueChanged(session)
             return
         }
-        start(next.prompt, in: session, isSigned: next.isSigned, hasWaited: true)
+        start(next.prompt, in: session, isSigned: next.isSigned, by: next.device, hasWaited: true)
     }
 
     /// `isSigned` is nil for a message of somebody at the computer. `hasWaited`: it is the first one in the queue, and leaves it.
-    private func start(_ prompt: NewPrompt, in session: String, isSigned: Bool?, hasWaited: Bool = false) {
+    private func start(_ prompt: NewPrompt, in session: String, isSigned: Bool?, by device: String? = nil, hasWaited: Bool = false) {
         optionRefused.remove(session)
         promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
         if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
@@ -1118,7 +1127,7 @@ public actor FakeMachine: Transport {
         turns[session] = Task {
             if heldVendor != nil { await withCheckedContinuation { heldVendor?.append($0) } }
             if let runsOn, let complaint = harnesses.complaint(about: runsOn, in: session, isChat: isChat(session)) {
-                return refuse(prompt, in: session, isSigned: isSigned, on: runsOn, complaint)
+                return refuse(prompt, in: session, isSigned: isSigned, by: device, on: runsOn, complaint)
             }
             for step in script(prompt.text) {
                 if Task.isCancelled { break }
@@ -1130,23 +1139,25 @@ public actor FakeMachine: Transport {
 
     /// The vendor does not run on what the session has, so the message never reached it. It is the first one in the queue again, unless
     /// somebody cancelled it or sits at the computer. A loop asks its own server, and there the turn fails like any other.
-    private func refuse(_ prompt: NewPrompt, in session: String, isSigned: Bool?, on runsOn: FakeHarnesses.Choice, _ complaint: FakeHarnesses.Complaint) {
+    private func refuse(
+        _ prompt: NewPrompt, in session: String, isSigned: Bool?, by device: String?, on runsOn: FakeHarnesses.Choice, _ complaint: FakeHarnesses.Complaint
+    ) {
         turns[session] = nil
         guard let summary = talks[session]?.summary, summary.state != .closed else { return }
         var (fields, goesOn) = (["message": JSONValue.string(complaint.message)], false)
         if let isSigned, !Task.isCancelled, FakeHarnesses.model(in: runsOn.backend) == nil {
-            let isFix = summary.mode == .fix, other = complaint.option == .effort ? "another effort or a model" : "another model"
+            let isOnlySigned = summary.needsSignature, other = complaint.option == .effort ? "another effort or a model" : "another model"
             fields["refused"] = .string(complaint.option.rawValue)
             fields["promptId"] = .string(prompt.id)
             // Somebody chose another one meanwhile.
-            goesOn = !isFix && choice(of: session) != runsOn
+            goesOn = !isOnlySigned && choice(of: session) != runsOn
             if !goesOn {
-                let next = isFix ? "choose \(other) and send a message, and both are sent" : "choose \(other), and it is sent"
+                let next = isOnlySigned ? "choose \(other) and send a message, and both are sent" : "choose \(other), and it is sent"
                 fields["message"] = .string("\(complaint.message). The message waits: \(next).")
-                fields["waits"] = isFix ? "message" : "choice"
+                fields["waits"] = isOnlySigned ? "message" : "choice"
                 optionRefused.insert(session)
             }
-            queued[session, default: []].insert(Waiting(prompt: prompt, isSigned: isSigned, queuedAt: tick()), at: 0)
+            queued[session, default: []].insert(Waiting(prompt: prompt, isSigned: isSigned, device: device, queuedAt: tick()), at: 0)
             promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
             if !goesOn { heldQueues.insert(session) }
             append(.error, .object(fields), to: session)

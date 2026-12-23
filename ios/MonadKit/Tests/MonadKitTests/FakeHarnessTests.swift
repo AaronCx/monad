@@ -440,7 +440,7 @@ import Testing
                 let line: String
                 switch try MachineEvent(try await news.next()) {
                 case .session(let summary): line = summary.state.rawValue
-                case .queue(_, let held, let count): line = "\(held == true ? "held" : "free") \(count ?? -1)"
+                case .queue(_, let held, let count, _): line = "\(held == true ? "held" : "free") \(count ?? -1)"
                 default: continue
                 }
                 if lines.last != line { lines.append(line) }

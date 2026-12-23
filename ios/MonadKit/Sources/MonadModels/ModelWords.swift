@@ -33,12 +33,36 @@ public enum ModelWords {
     /// For the conversation, where it stays. What it waits for now is said where one writes.
     static func refused(_ option: OptionRefused.Option) -> String { "The agent did not get a message: \(notAccepted(option))" }
 
-    private static func notAccepted(_ option: OptionRefused.Option) -> String {
+    /// At the message, while it waits.
+    static func queued(_ option: OptionRefused.Option, canStartOthers: Bool) -> String {
+        "Queued. \(sentence(notAccepted(option)))" + (canStartOthers ? " Taking it back can start the others." : "")
+    }
+
+    /// Where one writes. "Can" and "if": a stop or a restart of the computer lets only a message send what waits, and one that was sent
+    /// before the switch to fix mode is not signed.
+    static func notice(_ waits: ConversationModel.WaitsFor, _ count: Int) -> String {
+        let option = waits.refusal.refused
+        let other = switch option {
+        case .model: "another one"
+        case .effort: "another one or a model"
+        default: "another model or effort"
+        }
+        let what = "\(count == 1 ? "1 message waits" : "\(count) messages wait") here. \(sentence(notAccepted(option, count))) Choose \(other), then"
+        return switch waits {
+        case .choice: "\(what) \(count == 1 ? "it" : "they") can go out."
+        case .choiceAndMessage:
+            "\(what) send a message. If \(count == 1 ? "this one was" : "they were") signed, that can start \(count == 1 ? "it" : "them") first."
+        }
+    }
+
+    private static func notAccepted(_ option: OptionRefused.Option, _ count: Int = 1) -> String {
         switch option {
         case .model: "the model was not accepted."
         case .effort: "the effort was not accepted."
         // From a newer computer.
-        default: "something chosen for it was not accepted."
+        default: "something chosen for \(count == 1 ? "it" : "them") was not accepted."
         }
     }
+
+    private static func sentence(_ words: String) -> String { words.prefix(1).uppercased() + words.dropFirst() }
 }

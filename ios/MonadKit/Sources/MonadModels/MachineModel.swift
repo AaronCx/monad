@@ -70,10 +70,12 @@ public final class MachineModel: Identifiable {
     @ObservationIgnored private var isStreamOpen = false
     private var queueVerification: UUID?
     var queueConnection: UUID? { machineFeedOpen ? queueVerification : nil }
-    /// How many messages are in each queue that waits for a person.
-    private var heldQueues: [String: Int] = [:]
+    /// The messages in each queue that waits for a person, and how many they are: one that this version cannot read waits too.
+    private var heldQueues: [String: (count: Int, ids: [String])] = [:]
     /// Zero also when it is not known.
-    func heldMessages(in session: String) -> Int { machineFeedOpen ? heldQueues[session] ?? 0 : 0 }
+    func heldMessages(in session: String) -> Int { machineFeedOpen ? heldQueues[session]?.count ?? 0 : 0 }
+    /// Nil when it does not wait for a person, and when that is not known.
+    func heldIds(in session: String) -> [String]? { machineFeedOpen ? heldQueues[session]?.ids : nil }
     private(set) var mixedGeneration = UUID()
     private var ended = false
     /// Newest first.
@@ -513,8 +515,8 @@ public final class MachineModel: Identifiable {
 
     private func take(_ event: MachineEvent) async {
         found()
-        if case .queue(let session, let held, let count) = event {
-            heldQueues[session] = held == true ? count : nil
+        if case .queue(let session, let held, let count, let ids) = event {
+            heldQueues[session] = held == true ? count.map { ($0, ids ?? []) } : nil
             conversations[session]?.model?.queueChanged()
             return
         }

@@ -21,7 +21,17 @@ import Testing
         change("native:openai-compatible/qwen", "qwen"), ModelWords.changed,
     ]
     private static let refusals = ["model", "effort", "speed"].map { ModelWords.refused(.init(rawValue: $0)) }
-    private static let all = changes + refusals + [ModelWords.didNotArrive]
+    private static func waits(_ option: String, message: Bool = false) -> ConversationModel.WaitsFor {
+        let refused = OptionRefused(refused: .init(rawValue: option), promptId: "p", waits: .choice)
+        return message ? .choiceAndMessage(refused) : .choice(refused)
+    }
+    private static let notices = ["model", "effort", "speed"].flatMap { option in
+        [false, true].flatMap { message in [1, 3].map { ModelWords.notice(waits(option, message: message), $0) } }
+    }
+    private static let captions = ["model", "effort", "speed"].flatMap { option in
+        [false, true].map { ModelWords.queued(.init(rawValue: option), canStartOthers: $0) }
+    }
+    private static let all = changes + refusals + notices + captions + [ModelWords.didNotArrive]
 
     @Test func noWordIsOnlyForPeopleWhoReadTheContract() {
         for text in Self.all {
@@ -29,6 +39,12 @@ import Testing
             let words = Set(text.lowercased().split { !$0.isLetter }.map(String.init))
             #expect(words.isDisjoint(with: ["backend", "option", "options", "refused", "queue", "held", "prompt", "vendor", "unsigned"]), "\(text)")
         }
+    }
+
+    /// Two that need different things never sound the same.
+    @Test func everyStateHasWordsOfItsOwn() {
+        #expect(Set(Self.all).count == Self.all.count)
+        for text in Self.all { #expect(text.first.map { $0.isUppercase || $0.isNumber } == true && text.hasSuffix("."), "\(text)") }
     }
 
     @Test func whatHoldsFromTheNextMessageOnAndWhoChoseIt() {
@@ -64,5 +80,28 @@ import Testing
                 "The agent did not get a message: the model was not accepted.", "The agent did not get a message: the effort was not accepted.",
                 "The agent did not get a message: something chosen for it was not accepted.",
             ])
+    }
+
+    /// After a stop or a restart of the computer the choice alone sends nothing, and the phone cannot tell. So nothing is promised.
+    @Test func aChoiceLetsItGoOutAndNothingIsPromised() {
+        func words(_ option: String, _ count: Int) -> String { ModelWords.notice(Self.waits(option), count) }
+        #expect(words("model", 1) == "1 message waits here. The model was not accepted. Choose another one, then it can go out.")
+        #expect(words("effort", 1) == "1 message waits here. The effort was not accepted. Choose another one or a model, then it can go out.")
+        #expect(words("model", 3) == "3 messages wait here. The model was not accepted. Choose another one, then they can go out.")
+        #expect(words("speed", 3) == "3 messages wait here. Something chosen for them was not accepted. Choose another model or effort, then they can go out.")
+    }
+
+    /// One that was sent before the switch to fix mode is not signed, and never starts there.
+    @Test func whereMessagesAreSignedItIsNotSaidThatThisOneWas() {
+        func words(_ count: Int) -> String { ModelWords.notice(Self.waits("model", message: true), count) }
+        #expect(
+            words(1) == "1 message waits here. The model was not accepted. Choose another one, then send a message. If this one was signed, that can start it first.")
+        #expect(
+            words(3) == "3 messages wait here. The model was not accepted. Choose another one, then send a message. If they were signed, that can start them first.")
+    }
+
+    @Test func whatTakingItBackDoesIsSaid() {
+        #expect(ModelWords.queued(.model, canStartOthers: false) == "Queued. The model was not accepted.")
+        #expect(ModelWords.queued(.effort, canStartOthers: true) == "Queued. The effort was not accepted. Taking it back can start the others.")
     }
 }

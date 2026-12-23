@@ -73,13 +73,13 @@ import Testing
 
         // A stream begins with the queues that have messages.
         var news = QueueNews(try await client.openMachineStream())
-        #expect(try await news.next() == .queue(sessionId: session, held: true, count: 2))
+        #expect(try await news.next() == .queue(sessionId: session, held: true, count: 2, ids: [queue.head.id, queue.tail.id]))
         try await client.withdraw(prompt: queue.head.id, from: session)
         if isFix {
-            #expect(try await news.next() == .queue(sessionId: session, held: true, count: 1))
+            #expect(try await news.next() == .queue(sessionId: session, held: true, count: 1, ids: [queue.tail.id]))
         } else {
-            #expect(try await news.next() == .queue(sessionId: session, held: false, count: 1))
-            #expect(try await news.next() == .queue(sessionId: session, held: false, count: 0))
+            #expect(try await news.next() == .queue(sessionId: session, held: false, count: 1, ids: [queue.tail.id]))
+            #expect(try await news.next() == .queue(sessionId: session, held: false, count: 0, ids: []))
         }
         let fresh = NewPrompt(text: "Go on")
         _ = try await client.send(fresh, to: session, isSigned: isFix)
@@ -87,6 +87,29 @@ import Testing
         let now = try await client.queue(in: session, signatures: true)
         #expect(!now.held && now.prompts.isEmpty)
         #expect(try await queue.promptIDs() == [queue.active.id, queue.tail.id, fresh.id])
+    }
+
+    /// The phone knows its own by that. One that came back is behind nobody, and counts to no limit: it was there before.
+    @Test(.timeLimit(.minutes(1))) func theQueueSaysWhoseEachMessageIs() async throws {
+        let machine = FakeMachine(name: "Studio")
+        let session = await machine.tell("Queue")
+        await machine.set(refusedModels: ["opus"])
+        await machine.holdVendor()
+        var clients: [MachineClient] = []
+        for name in ["Duo", "Air"] {
+            let key = SoftwareKey()
+            clients.append(try #require(MachineClient(await machine.device(named: name, key: key), key: key, transport: machine)))
+        }
+        #expect(try await clients[1].send(NewPrompt(id: "first", text: "x"), to: session, isSigned: false).state == .started)
+        for number in 0..<20 { _ = try await clients[0].send(NewPrompt(id: "p\(number)", text: "x"), to: session, isSigned: false) }
+        await #expect(throws: MachineFailure.refused(status: 409, code: "queue_full", message: "Too many messages wait for this session already.")) {
+            try await clients[0].send(NewPrompt(text: "x"), to: session, isSigned: false)
+        }
+        await machine.letVendorGo()
+        _ = try await event(from: clients[0], in: session) { $0.kind == .error }
+        let queue = try await clients[0].queue(in: session, signatures: false)
+        #expect(queue.held && queue.prompts.map(\.id) == ["first"] + (0..<20).map { "p\($0)" })
+        #expect(queue.prompts.map(\.deviceId) == [clients[1].deviceId] + Array(repeating: clients[0].deviceId, count: 20))
     }
 
     /// It can wait there since the session asked for each step. A signed one behind it waits too.

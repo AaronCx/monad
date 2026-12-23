@@ -113,10 +113,18 @@ such a message cannot start when it reaches the front. Later messages wait behin
 An unavailable queue or a failed read does not mean the queue is empty.
 
 **On hold** describes the whole queue. A stop, an error or a restart can also leave it on
-hold. The computer does not report why. This view only reads the queue while open and active.
+hold, and then the computer does not report why. This view only reads the queue while open and active.
 It never sends a message or releases a hold. Sending a new message can restart earlier work.
 Outside fix mode, taking a message back can do that too. In fix mode the phone needs a signed
 send to resume a held queue. Withdrawal alone does not resume it.
+
+When the model or the effort of a message was not accepted, the agent did not get that message. It
+waits on the computer again as the first one, and the queue is on hold. The conversation has a row
+that says so, and where you write it says what is needed: another choice, and where messages are
+signed a message after it. When the queue is still on hold after the choice, for example because the
+computer started again, a message is needed there too. A message from this phone is **Queued** again.
+It can be taken back, and the phone does not send it a second time by itself. If its text was in the
+field already, the phone asks the computer for it, with the limits below.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
