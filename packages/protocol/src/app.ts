@@ -84,6 +84,10 @@ export const APP_ERROR_CODES = [
   "project_rules_unreadable",
   "too_many_changes",
   "agreement_needed",
+  // Who says yes in a session (decision record 0018): it cannot change while an answer runs, and a message was not signed
+  // for what is so now.
+  "turn_running",
+  "permissions_changed",
   // Milestone 4, questions.
   "question_gone",
   "nonce_refused",

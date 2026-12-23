@@ -1998,6 +1998,11 @@ export interface PolicySessionContext {
    * (never from a request). Absent reads as "vendor": no native rule applies.
    */
   backendKind?: "vendor" | "native";
+  /**
+   * Whether monad says yes by itself at this moment, once, to whatever is asked (decision record 0018). Read in interactive
+   * mode only, and never kept: what makes it so can end at any step (SessionManager.answersItself).
+   */
+  answersItself?: boolean;
 }
 
 export interface ModeAwarePolicyOptions {
@@ -2040,12 +2045,13 @@ export function checksNeedLeave({ mode, trust }: { mode: SessionMode; trust?: Tr
 /**
  * The daemon's default policy: dispatches on the session's stored mode.
  * interactive forwards to the attached human (M1 behavior), and so does a
- * run of monad's own checks that would start a command there; review decides
+ * run of monad's own checks that would start a command there, unless a person
+ * chose that nothing asks (answersItself); review decides
  * everything itself; fix decides reads, edits and, in a trusted session,
  * allowlisted executes, a run of the checks that starts nothing else too, and
  * forwards the rest to the human. Every decision
  * lands in the log as permission_resolved with by: policy:review /
- * policy:fix / human.
+ * policy:fix / policy:skip / human.
  */
 export class ModeAwarePermissionPolicy implements PermissionPolicy {
   private readonly hooks: PermissionPolicyHooks;
@@ -2099,6 +2105,9 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     }
     this.hooks.persistRequested(sessionId, params, logged);
     const by = byForMode(mode);
+    if (mode === "interactive" && context?.answersItself) {
+      return this.respond(sessionId, params, logged, "policy:skip", "allow_once");
+    }
     if (own) {
       // Monad's own tools: these start nothing, or need no leave (checksNeedLeave).
       return this.respond(sessionId, params, logged, by, "allow_once");
@@ -2170,9 +2179,10 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       this.hooks.persistResolved(sessionId, CANCELLED, meta);
       return CANCELLED;
     }
-    if (asked === params) {
+    const skips = now.mode === "interactive" && now.answersItself === true;
+    if (skips || asked === params) {
       plan && this.checks?.allow(sessionId, plan);
-      return this.respond(sessionId, params, logged, by, "allow_once");
+      return this.respond(sessionId, asked, logged, skips ? "policy:skip" : by, "allow_once");
     }
     const response = await this.interactive.open(sessionId, asked, client, logged, signal);
     const { outcome } = response;
@@ -2228,7 +2238,7 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     sessionId: SessionId,
     params: RequestPermissionRequest,
     logged: LoggedRequest,
-    by: "policy:interactive" | "policy:review" | "policy:fix",
+    by: "policy:interactive" | "policy:review" | "policy:fix" | "policy:skip",
     want: "allow_once" | "reject_once",
     preferOptionIds?: readonly string[],
     message?: string,
