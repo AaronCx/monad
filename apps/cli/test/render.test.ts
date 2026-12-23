@@ -138,6 +138,24 @@ describe("Renderer update kinds", () => {
     expect(lines[2]).toBe("[replay] claude: echo: hi");
     expect(lines[3]).toBe("--- live ---");
   });
+
+  test("so do the news of who says yes in the session, and live without it", () => {
+    const renderer = new Renderer({ divider: true });
+    renderer.onUpdate(userChunk("hi"));
+    renderer.onPermissions({ sessionId: "s", message: "Nothing asks in this session from now on." });
+    renderer.onUpdate(chunk("echo: hi"));
+    renderer.beginLive(2);
+    renderer.onPermissions({ sessionId: "s", message: "From now on this session asks.\n\x1b[2J" });
+    expect(captured.split("\n")).toEqual([
+      "[replay] you: hi",
+      "[replay] Nothing asks in this session from now on.",
+      "[replay] claude: echo: hi",
+      "--- live ---",
+      "From now on this session asks.",
+      "    \\u{1b}[2J",
+      "",
+    ]);
+  });
 });
 
 describe("text monad did not write", () => {

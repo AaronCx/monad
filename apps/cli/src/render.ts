@@ -1,5 +1,5 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import { type MonadErrorNotification, parseBackendId } from "@aaroncx/protocol";
+import { type MonadErrorNotification, type PermissionsNotification, parseBackendId } from "@aaroncx/protocol";
 import { allowsColor } from "./terminal.ts";
 
 /**
@@ -24,7 +24,8 @@ export interface RendererOptions {
 
 type BufferedItem =
   | { type: "update"; params: SessionNotification }
-  | { type: "error"; params: MonadErrorNotification };
+  | { type: "error"; params: MonadErrorNotification }
+  | { type: "permissions"; params: PermissionsNotification };
 
 const codeOf = (char: string): string => `\\u{${char.codePointAt(0)?.toString(16)}}`;
 
@@ -123,7 +124,16 @@ export class Renderer {
       this.buffer.push({ type: "error", params });
       return;
     }
-    this.renderError(params);
+    this.renderNotice(`error: ${params.message}`);
+  }
+
+  /** Handles one incoming _monad.sh/permissions_changed extension notification. */
+  onPermissions(params: PermissionsNotification): void {
+    if (this.buffer) {
+      this.buffer.push({ type: "permissions", params });
+      return;
+    }
+    this.renderNotice(params.message);
   }
 
   /**
@@ -153,7 +163,7 @@ export class Renderer {
       if (item.type === "update") {
         this.renderUpdate(item.params);
       } else {
-        this.renderError(item.params);
+        this.renderNotice(`${item.type === "error" ? "error: " : ""}${item.params.message}`);
       }
     }
   }
@@ -287,9 +297,9 @@ export class Renderer {
     }
   }
 
-  private renderError(params: MonadErrorNotification): void {
+  private renderNotice(text: string): void {
     this.ensureLine();
     const prefix = this.inReplay() ? this.dim("[replay] ") : "";
-    print(`${prefix}error: ${displayLine(params.message)}\n`);
+    print(`${prefix}${displayLine(text)}\n`);
   }
 }

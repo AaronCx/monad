@@ -21,6 +21,8 @@ import {
   type ErrorPayload,
   type EventRecord,
   parseBackendId,
+  PERMISSIONS_NOTIFICATION_METHOD,
+  type PermissionsChangedPayload,
   POLICY_META_KEY,
   QUESTION_SETTLED_METHOD,
   type QuestionSettledNotification,
@@ -97,6 +99,11 @@ class ConnectionSessionClient implements SessionClient {
     );
   }
 
+  /** The same for permissions_changed: a phone did that, or monad itself, and nobody at the computer. */
+  sendPermissions(payload: PermissionsChangedPayload): void {
+    this.enqueue(() => this.cx.notify(PERMISSIONS_NOTIFICATION_METHOD, { ...payload, sessionId: this.sessionId }));
+  }
+
   /**
    * Resolves once every notification enqueued so far has been written.
    * The prompt handler awaits this before returning so the prompt response
@@ -122,6 +129,9 @@ class ConnectionSessionClient implements SessionClient {
       }
       case "error":
         this.sendError(event.payload as ErrorPayload);
+        return;
+      case "permissions_changed":
+        this.sendPermissions(event.payload as PermissionsChangedPayload);
         return;
       default:
         // session_created, permission_*, turn_ended, closed have no live ACP
@@ -297,6 +307,8 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
             // Extension notifications do not count toward the replay
             // divider; clients count session/update notifications only.
             client.sendError(event.payload as ErrorPayload);
+          } else if (event.kind === "permissions_changed") {
+            client.sendPermissions(event.payload as PermissionsChangedPayload);
           }
         }
         return { _meta: { [REPLAY_COUNT_META_KEY]: replayCount } };

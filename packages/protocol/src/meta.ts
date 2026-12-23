@@ -51,6 +51,19 @@ export const MonadErrorNotificationSchema = z.looseObject({
 export type MonadErrorNotification = z.infer<typeof MonadErrorNotificationSchema>;
 
 /**
+ * Extension notification the daemon sends to attached clients when who says yes in a session changes (decision record
+ * 0018), live and in the replay: the payload of the event permissions_changed, and the session. Nobody at the computer did
+ * that, and from then on it matters to whoever watches there.
+ */
+export const PERMISSIONS_NOTIFICATION_METHOD = "_monad.sh/permissions_changed";
+
+export const PermissionsNotificationSchema = z.looseObject({
+  sessionId: z.string(),
+  message: z.string(),
+});
+export type PermissionsNotification = z.infer<typeof PermissionsNotificationSchema>;
+
+/**
  * _meta key of a permission request's params, in the log and on the request monadd sends its clients: the
  * question's key (QuestionKeySchema), unique across restarts (decision record 0014, milestone 4).
  */

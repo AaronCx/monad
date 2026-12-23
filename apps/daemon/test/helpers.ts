@@ -105,6 +105,8 @@ export interface TestClient {
   connection: ClientConnection;
   updates: SessionNotification[];
   errors: Array<Record<string, unknown>>;
+  /** What monadd said of who says yes in a session. */
+  permissions: Array<Record<string, unknown>>;
   permissionAnswer?: RequestPermissionResponse | Promise<RequestPermissionResponse>;
   /** Never answer: the request stays open until the connection dies. */
   holdPermissions?: boolean;
@@ -122,10 +124,11 @@ export function connectClient(
 ): TestClient {
   const updates: SessionNotification[] = [];
   const errors: Array<Record<string, unknown>> = [];
+  const permissions: Array<Record<string, unknown>> = [];
   const permissionRequests: RequestPermissionRequest[] = [];
   const settled: Array<Record<string, unknown>> = [];
   const withdrawn: string[] = [];
-  const holder: TestClient = { updates, errors, permissionRequests, settled, withdrawn, permissionAnswer } as TestClient;
+  const holder: TestClient = { updates, errors, permissions, permissionRequests, settled, withdrawn, permissionAnswer } as TestClient;
   const stream = createHttpStream(`http://127.0.0.1:${port}/acp`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -135,6 +138,9 @@ export function connectClient(
     })
     .onNotification("_monad.sh/error", (params: unknown) => params as Record<string, unknown>, (ctx) => {
       errors.push(ctx.params);
+    })
+    .onNotification("_monad.sh/permissions_changed", (params: unknown) => params as Record<string, unknown>, (ctx) => {
+      permissions.push(ctx.params);
     })
     .onNotification("_monad.sh/question_settled", (params: unknown) => params as Record<string, unknown>, (ctx) => {
       settled.push(ctx.params);

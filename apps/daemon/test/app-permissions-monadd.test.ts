@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
-import { DeviceStore, writeAppConfig } from "@aaroncx/engine";
+import { ASKS_AGAIN, DeviceStore, NOTHING_ASKS, writeAppConfig } from "@aaroncx/engine";
 import {
   AppPermissionsSchema,
   type DaemonInfo,
@@ -194,6 +194,18 @@ test("a phone that the computer allowed begins one; what it does there runs with
   const begun = await signed(phone, "/app/v1/sessions?permissions=skip", start(create("one.txt")));
   expect([begun.status, begun.json]).toEqual([200, expect.objectContaining({ mode: "skip", permissions: "skip", signsMessages: true })]);
   const { id } = begun.json as SessionSummary;
+  // A window at the computer that shows the session.
+  const watching = async (name: string) => {
+    const client = connectClient(monadd, name);
+    cleanups.push(() => client.connection.close());
+    await initialize(client);
+    await client.connection.agent.request(methods.agent.session.load, { sessionId: id, cwd: folder, mcpServers: [] });
+    return client.permissions;
+  };
+  const window = await watching("window");
+  const chosen = { sessionId: id, from: "ask", to: "skip", by: "Pocket", deviceId: phone.deviceId, reason: "person", message: NOTHING_ASKS };
+  await waitFor(() => window.length === 1, "what was chosen before the window opened");
+  expect(window).toEqual([chosen]);
   await waitFor(() => existsSync(join(folder, "one.txt")), "the first file");
   expect((await by()).allowed).toEqual(["policy:skip"]);
   expect(refusal(await signed(later, at("asking?permissions=skip"), {}))).toEqual(NOT_ALLOWED);
@@ -206,6 +218,11 @@ test("a phone that the computer allowed begins one; what it does there runs with
   const late = [await stuck("asking?permissions=skip", {}), await stuck("prompt?permissions=skip", { id: "late", text: create("late.txt") })];
   const answer = await later.send("POST", at("ask-again"), { body: {} });
   expect([answer.status, answer.json]).toEqual([200, expect.objectContaining({ id, mode: "interactive", permissions: "ask", state: "running" })]);
+  await waitFor(() => window.length === 2, "the news of it in the window");
+  expect(window[1]).toEqual({ sessionId: id, from: "skip", to: "ask", by: "Later", deviceId: later.deviceId, reason: "person", message: ASKS_AGAIN.person });
+  const another = await watching("another window");
+  await waitFor(() => another.length === 2, "both in the replay");
+  expect(another).toEqual(window);
   second.resolve();
   const questions = async (): Promise<Question[]> => (await phone.send("GET", "/app/v1/permissions")).json.questions;
   await waitFor(async () => (await questions()).length === 1, "the question about the second step");
