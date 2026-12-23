@@ -100,7 +100,11 @@
       "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n865b01e8789d5c0e3edf2a1942fdb1b41f21aa398fe8e9e98652cc795494aa0a",
       "status": 409,
       "answer": {
-        "error": { "code": "prompt_id_reused", "message": "This message id was already used for something else." }
+        "error": {
+          "code": "prompt_id_reused",
+          "message": "This message id was already used for something else.",
+          "sessionId": "01b4a9c2-7d10-7a3e-8c55-2f6e0d1b9a47"
+        }
       }
     },
     {

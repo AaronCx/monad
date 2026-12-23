@@ -512,6 +512,12 @@ asks, that of `skip`, a line break and that hash; the same start again gives
 that session (and sends its first message, which never runs twice), another body or another word under the same id is
 `prompt_id_reused`, and a start that failed gives its refusal again. Ten at once wait for the first.
 
+Since `details-v1` that `prompt_id_reused` says in `"sessionId"` which session has the id, so a phone that lost the answer and
+sent something else under the same id need not search for it. The row is kept by device, so only the phone that made the
+session hears it: for another phone, also for the same one paired anew, the id is a new one, and it gets a session of its own. A
+session that the phone cannot read is not named. One whose start failed is: it is there, and closed. A message's
+`prompt_id_reused` ("A message" below) says no session, because the phone named it itself in the address.
+
 In order: the checks above; the folder (the registered one, its own copy, a picked one, or a chat's), where a picked
 one is found first (`project_unavailable`) and then refuses an own copy (`not_registered`); the device is still
 paired, or the folder made is taken back and nothing more happens; in one transaction the session's record, the

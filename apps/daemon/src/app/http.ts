@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { COMMAND_REFUSED, PermissionsRefusedError } from "@aaroncx/engine";
-import { type AppError, type AppErrorCode, type PermissionsRefusal, PROOF_ERRORS } from "@aaroncx/protocol";
+import { type AppError, type AppErrorCode, PROOF_ERRORS } from "@aaroncx/protocol";
 
 /**
  * What every answer of the app listener carries: nothing is cached, nothing is sniffed, and there is no CORS
@@ -134,10 +134,10 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   endAnswer(res, text);
 }
 
-/** A refusal's status and body. One with a reason says that reason's sentence. */
-export function errorBody(code: AppErrorCode, reason?: PermissionsRefusal): { status: number; body: AppError } {
+/** A refusal's status and body, with what else it says. One with a reason says that reason's sentence. */
+export function errorBody(code: AppErrorCode, more: Pick<AppError["error"], "reason" | "sessionId"> = {}): { status: number; body: AppError } {
   const { status, message } = APP_ERRORS[code];
-  return { status, body: { error: reason === undefined ? { code, message } : { code, message: new PermissionsRefusedError(reason).message, reason } } };
+  return { status, body: { error: { code, message: more.reason === undefined ? message : new PermissionsRefusedError(more.reason).message, ...more } } };
 }
 
 export function sendError(res: ServerResponse, code: AppErrorCode, headers: Record<string, string> = {}): void {

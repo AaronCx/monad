@@ -59,9 +59,9 @@ import {
 import { DeviceLimiter } from "./limiter.ts";
 import type { AppSessions } from "./sessions.ts";
 
-/** What an action gives: its answer, or the app API's code for why not, with "permissions_refused" also the reason. */
+/** What an action gives: its answer, or the app API's code for why not and what else its refusal says (AppErrorSchema). */
 export type Outcome<T> = { ok: true; value: T } | Refused;
-export type Refused = { ok: false; code: AppErrorCode; reason?: PermissionsRefusal };
+export type Refused = { ok: false; code: AppErrorCode; reason?: PermissionsRefusal; sessionId?: SessionId };
 
 export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 export const no = <T>(code: AppErrorCode, reason?: PermissionsRefusal): Outcome<T> => ({ ok: false, code, ...(reason === undefined ? {} : { reason }) });
@@ -302,7 +302,9 @@ export class AppWriting {
     const asked = permissions === "ask" ? bodySha256 : sha256Hex(`${permissions}\n${bodySha256}`);
     if (row) {
       if (row.bodySha256 !== asked) {
-        return no("prompt_id_reused");
+        // The row is this phone's own, so it hears which session it made with that id, as long as it can read it.
+        const its = this.options.sessions.summary(row.sessionId)?.id;
+        return { ok: false, code: "prompt_id_reused", ...(its === undefined ? {} : { sessionId: its }) };
       }
       if (row.failed !== undefined) {
         const [code, reason] = row.failed.split(" ");

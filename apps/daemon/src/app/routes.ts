@@ -274,8 +274,9 @@ function device(ctx: RouteContext): DeviceRecord {
 function answer<T>(ctx: RouteContext, outcome: Outcome<T>): void {
   if (outcome.ok) {
     ctx.reply.json(200, outcome.value);
-  } else if (outcome.reason) {
-    const { status, body } = errorBody(outcome.code, outcome.reason);
+  } else if (outcome.reason !== undefined || outcome.sessionId !== undefined) {
+    const { ok: _ok, code, ...more } = outcome;
+    const { status, body } = errorBody(code, more);
     ctx.reply.json(status, body);
   } else {
     ctx.reply.refuse(outcome.code);

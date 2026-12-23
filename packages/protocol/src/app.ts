@@ -52,7 +52,8 @@ export const APP_CAPABILITIES = [
   "modes-v1",
   // What a start says that the person saw as they signed it (`shown`); in the event of a message that was not sent, what
   // becomes of it (`becomes`); on the machine stream, that the lists of the folders changed; in a summary, where the folder
-  // is in an area and that a phone picked it there (`folder`, `picked`); in a session's options, its `backend`.
+  // is in an area and that a phone picked it there (`folder`, `picked`); in a session's options, its `backend`; in the
+  // refusal of a start whose id was used, the session that has it (`sessionId`).
   "details-v1",
 ] as const;
 
@@ -125,10 +126,16 @@ export type AppErrorCode = z.infer<typeof AppErrorCodeSchema>;
 
 /**
  * Body of every refusal on the app listener: a code and one plain sentence, never a path or a stack. With
- * `permissions_refused` also the reason, whose sentence the message then is.
+ * `permissions_refused` also the reason, whose sentence the message then is. `sessionId` (details-v1) is beside the
+ * `prompt_id_reused` of a start: the session that this phone made with that id, while the phone can read it.
  */
 export const AppErrorSchema = z.object({
-  error: z.object({ code: AppErrorCodeSchema, message: z.string(), reason: PermissionsRefusalSchema.optional() }),
+  error: z.object({
+    code: AppErrorCodeSchema,
+    message: z.string(),
+    reason: PermissionsRefusalSchema.optional(),
+    sessionId: SessionIdSchema.optional(),
+  }),
 });
 export type AppError = z.infer<typeof AppErrorSchema>;
 

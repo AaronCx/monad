@@ -357,6 +357,54 @@ describe("starting a session", () => {
   });
 });
 
+describe("the id of a start that is used for another one", () => {
+  const MESSAGE = "This message id was already used for something else.";
+  const refused = ({ status, json }: PhoneResponse) => ({ status, json });
+
+  test("is refused with the session that has it, to the phone that used it and to no other", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const body = (text: string, more: object = {}) => newSession({ id: "once", text }, { projectId: project.id, ...more });
+    const id = (await start(phone, body("Fix it"))).json.id as string;
+    const used = { status: 409, json: { error: { code: "prompt_id_reused", message: MESSAGE, sessionId: id } } };
+    expect(refused(await start(phone, body("Something else")))).toEqual(used);
+    expect(refused(await signed(phone, "POST", "/app/v1/sessions?permissions=skip", body("Fix it")))).toEqual(used);
+    expect((await phone.send("GET", `/app/v1/sessions/${id}`)).json).toMatchObject({ id });
+
+    // For another phone the id is a new one: it gets a session of its own, and never hears of this.
+    const other = await pairedPhone(s, "Other");
+    const theirs = (await start(other, body("Something else"))).json.id as string;
+    expect(theirs).not.toBe(id);
+    expect((await start(other, body("Fix it"))).json.error.sessionId).toBe(theirs);
+    expect((await start(phone, body("Something else"))).json.error.sessionId).toBe(id);
+
+    // A message's id is used in the session that the phone named itself, so there is nothing to say.
+    await waitFor(() => s.backends.get(id)?.turns.length === 1, "the first turn");
+    expect(refused(await phone.send("POST", `/app/v1/sessions/${id}/prompt`, { body: { id: "once", text: "again" } }))).toEqual({
+      status: 409,
+      json: { error: { code: "prompt_id_reused", message: MESSAGE } },
+    });
+  });
+
+  test("names the closed session of a start that failed, and none that the phone cannot read", async () => {
+    const s = setup();
+    const phone = await pairedPhone(s);
+    const project = s.door.projects.add(repo(join(s.root, "work", "app")));
+    const body = (text: string, model?: string) => newSession({ id: "once", text }, { projectId: project.id, ...(model ? { model } : {}) });
+    expect((await start(phone, body("Fix it", "refused-by-vendor"))).json.error).toEqual({ code: "model_unavailable", message: expect.any(String) });
+    const { error } = (await start(phone, body("Fix it"))).json;
+    expect(error).toEqual({ code: "prompt_id_reused", message: MESSAGE, sessionId: s.manager.list()[0]?.id });
+    const session = `/app/v1/sessions/${error.sessionId}`;
+    expect((await phone.send("GET", session)).json).toMatchObject({ state: "closed" });
+
+    const read = spyOn(s.store, "listing").mockImplementation(() => undefined);
+    cleanups.push(() => read.mockRestore());
+    expect((await phone.send("GET", session)).status).toBe(404);
+    expect((await start(phone, body("Fix it"))).json).toEqual({ error: { code: "prompt_id_reused", message: MESSAGE } });
+  });
+});
+
 /** The same phone, at the port of a door opened anew on the same state. */
 async function pairedPhoneAgain(s: Setup, phone: TestPhone): Promise<TestPhone> {
   await s.door.start();
