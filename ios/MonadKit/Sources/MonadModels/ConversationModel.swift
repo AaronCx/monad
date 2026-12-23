@@ -44,8 +44,8 @@ public final class ConversationModel: Identifiable {
         /// Changes when the computer would not take the old one again.
         var message: String
         let since: Date
-        /// At the tap the person could read that the queue there waits for them.
-        let knowsHold: Bool
+        /// At the tap the person could read that the queue there waits for them, and no other turn has begun since.
+        var knowsHold: Bool
         /// At the tap they had stopped the turn here. That counts only while the stop does.
         let isAfterStop: Bool
         /// An earlier try can have arrived.
@@ -829,6 +829,8 @@ public final class ConversationModel: Identifiable {
     }
 
     private func arrived(_ rows: [TranscriptRow]) {
+        // Another turn began, so the queue went on. A hold after that is a new one, and whoever sent something before did not know of it.
+        if rows.contains(where: { $0.isPrompt && $0.position > newest }) { for place in line { place.knowsHold = false } }
         newest = max(newest, rows.last?.position ?? 0)
         let said = Set(rows.compactMap { row in if case .prompt(_, let id) = row.content { id } else { nil } })
         if problem == Self.started, outbox.contains(where: { said.contains($0.id) }) { problem = nil }

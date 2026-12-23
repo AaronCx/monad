@@ -1143,6 +1143,48 @@ extension MachineStore {
         await screen.end()
     }
 
+    /// The person could read that messages were on hold, and sent two. The first one let them go on. Whoever stops the turn after that stops
+    /// something else.
+    @Test func whatTheFirstOneLetGoOnIsNotStartedByTheNextOneAgain() async throws {
+        let screen = try await open()
+        try await tap("wait", in: screen).value
+        let tablet = try await tablet(screen)
+        _ = try await tablet.send(NewPrompt(text: "wait"), to: screen.session, isSigned: false)
+        try await tablet.cancel(screen.session)
+        try await eventually("said") { screen.talk.heldNotice != nil && screen.talk.outbox.isEmpty }
+        // The news that it goes on again are late.
+        await screen.host.withhold("queue")
+        await screen.line.hang(.answer)
+        let sending = [try await tap("one", in: screen), try await tap("two", in: screen)]
+        try await eventually("it goes on") { screen.talk.items.count { if case .prompt = $0.row.content { true } else { false } } == 2 }
+        #expect(screen.talk.heldNotice != nil)
+        await screen.host.withhold(nil)
+        _ = try await tablet.send(NewPrompt(text: "b"), to: screen.session, isSigned: false)
+        try await eventually("the news of it") { screen.talk.heldNotice == nil }
+        try await tablet.cancel(screen.session)
+        try await eventually("on hold again") { screen.talk.heldNotice != nil }
+        await screen.line.letGo(arrives: false)
+        for one in sending { await one.value }
+        #expect(try sent("two", in: screen).state == Self.notSent)
+        #expect(try await queue(of: screen) == ["held", "one", "b"])
+        await screen.end()
+    }
+
+    /// In fix mode nobody signed what is in front, so the first of the two does not let it go on, and the hold is still the one that was read.
+    @Test func whatIsSentIntoAQueueThatStaysOnHoldGoesOut() async throws {
+        let screen = try await open(mode: .fix)
+        await screen.host.setQueueSample(in: screen.session, signatures: true, held: true, rows: [("first", "The outline", false)])
+        try await eventually("said") { screen.talk.heldNotice != nil }
+        await screen.line.hang(.answer)
+        let sending = [try await tap("one", in: screen), try await tap("two", in: screen)]
+        try await eventually("said of both") { screen.talk.heldNotice?.hasPrefix("2 messages") == true }
+        await screen.line.letGo()
+        for one in sending { await one.value }
+        #expect(screen.states == [.queued, .queued])
+        #expect(try await queue(of: screen) == ["held", "The outline", "one", "two"])
+        await screen.end()
+    }
+
     // MARK: After the app ended, or after a long time
 
     /// It never went out, so it is not in doubt. It does not go out by itself either: nobody knows how old it is by then.
