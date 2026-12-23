@@ -119,4 +119,25 @@ import Testing
         #expect(info.name == "Studio" && info.backends?.map(\.id) == ["native:openai-compatible/qwen"])
         #expect(try Self.read(backends: [7]).backends == [])
     }
+
+    /// A session keeps its backend, and the list can have others by now. What it runs on is not named by one of another kind.
+    @Test func theHarnessOfASession() throws {
+        let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
+        for example in examples {
+            let info = try Self.read(example.answer)
+            #expect(info.harness(of: "claude-acp") == MachineInfo.Harness(id: "claude-code", name: "Claude Code"), "\(example.name)")
+            for one in ["native:openai-compatible/qwen", "native:openai/gone", "native:other/gone@http://localhost:1/v1", "native"] {
+                #expect(info.harness(of: one) == MachineInfo.Harness(id: "monad", name: "monad"), "\(example.name), \(one)")
+            }
+            #expect(info.harness(of: "codex-acp") == nil && info.harness(of: "nativ") == nil && info.harness(of: "") == nil, "\(example.name)")
+        }
+        // Its own entry counts before another one of its kind, and one that does not say it before that is no answer.
+        let info = try Self.read(backends: [
+            ["id": "native:a/x", "name": "x", "state": "ready"], ["id": "native:b/y", "name": "y", "state": "ready", "harness": ["id": "b", "name": "B"]],
+            ["id": "native:c/z", "name": "z", "state": "ready", "harness": ["id": "c", "name": "C"]],
+        ])
+        #expect(["native:a/x", "native:b/y", "native:c/z"].map { info.harness(of: $0)?.id } == ["b", "b", "c"])
+        #expect(try Self.read(backends: [["id": "claude-acp", "name": "Claude", "state": "ready"]]).harness(of: "claude-acp") == nil)
+        #expect(try Self.read(backends: .null).harness(of: "claude-acp") == nil)
+    }
 }

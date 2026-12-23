@@ -58,6 +58,13 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     }
 
     public func backend(_ id: String) -> String { backends?.first { $0.id == id }?.name ?? id }
+
+    /// What a session with this backend runs on. The list can lack its entry by now, and then another one of the same kind says it: that is
+    /// what stands before the colon. Nil from a computer without harness-v1.
+    public func harness(of backend: String) -> Harness? {
+        func kind(_ id: String) -> Substring { id.prefix { $0 != ":" } }
+        return backends?.first { $0.id == backend }?.harness ?? backends?.first { kind($0.id) == kind(backend) && $0.harness != nil }?.harness
+    }
 }
 
 extension MachineInfo {
