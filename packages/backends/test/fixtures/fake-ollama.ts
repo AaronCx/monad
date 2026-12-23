@@ -101,11 +101,14 @@ export function startFakeOllama(
     models: options.models ?? { "qwen3:8b": { context: 40_960, capabilities: ["completion", "tools", "thinking"] } },
     /** Messages that were left out of a chat without a word. */
     cut: 0,
+    /** So long the next chat waits after one whose client has gone: Ollama reads a prompt to its end before it notices. */
+    readsOnMs: 0,
     /** The paths that get no answer, as on a computer that is asleep behind something that takes connections for it. */
     silent: [] as string[],
     /** Makes another answer to /api/show from the right one, which has no body for a model that is not there. */
     show: undefined as ((shown?: Json) => Response) | undefined,
   };
+  let free: Promise<unknown> = Promise.resolve();
   const refuse = (error: string, status = 400) => Response.json({ error }, { status });
 
   function chat(asked: OllamaAsked): Response | Promise<Response> {
@@ -187,6 +190,9 @@ export function startFakeOllama(
       requests.push(asked);
       http.signal.addEventListener("abort", () => {
         asked.aborted = true;
+        if (path === "/api/chat") {
+          free = Bun.sleep(state.readsOnMs);
+        }
       });
       if (options.key !== undefined && asked.authorization !== `Bearer ${options.key}`) {
         return refuse("unauthorized", 401);
@@ -224,6 +230,7 @@ export function startFakeOllama(
         case "GET /":
           return new Response("Ollama is running");
         case "POST /api/chat":
+          await free;
           return await chat(asked);
         default:
           return new Response("404 page not found", { status: 404 });

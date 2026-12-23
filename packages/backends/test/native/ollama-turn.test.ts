@@ -202,6 +202,20 @@ test("a model that Ollama has another company run gets no chat, because nobody a
   expect(server.chats()).toHaveLength(1);
 });
 
+test("after a stop the next message waits until Ollama has read the text of the one before, and is answered then", async () => {
+  const server = ollama();
+  server.state.readsOnMs = 700;
+  const run = await on(server.port);
+  const stopped = run.prompt("stall it");
+  await until(() => said(run) === "one");
+  await run.manager.cancel(run.id);
+  expect(await stopped).toMatchObject({ stopReason: "cancelled" });
+  const start = performance.now();
+  await run.prompt("and now?");
+  expect(performance.now() - start).toBeGreaterThan(500);
+  expect([said(run), errors(run.log())]).toEqual(["oneecho: and now?", []]);
+});
+
 describe("where nobody says who runs the model, no chat goes out", () => {
   const remote = "https://ollama.com:443";
   const elsewhere = "runs this model at another company, and nobody agreed that it gets this chat. Choose another model.";
