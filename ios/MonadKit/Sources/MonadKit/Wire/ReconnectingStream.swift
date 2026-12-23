@@ -80,6 +80,8 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
     private var waitsForKey = false
     private var watch: Task<Void, Never>?
     private var lastSign: C.Instant
+    /// Since when the computer is known to be at the other end of this connection.
+    private var provenAt: C.Instant?
     /// Since when an event comes that is not whole yet.
     private var pieceBegan: C.Instant?
     /// `silence`, or less when there is a reason to doubt the connection.
@@ -92,6 +94,9 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
 
     /// How long one event may take. The computer waits a little longer for a phone that takes nothing.
     private static var longestPiece: Duration { .seconds(300) }
+    /// A connection that lived so long worked, whatever ended it. Its first event says nothing of that: a line that breaks right after its
+    /// beginning brings one each time.
+    private static var workingLife: Duration { .seconds(30) }
 
     private enum Cut { case silent, slow }
 
@@ -151,6 +156,7 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
             let end = await readOnce()
             if Task.isCancelled { break }
             if lastId != start { torn = 0 } else if case .failed = end, cut == nil, pieceBegan != nil { torn += 1 }
+            if let provenAt, provenAt.duration(to: clock.now) >= Self.workingLife { failures = 0 }
             let failure: MachineFailure
             switch end {
             // The next one would begin with the same event, and be too slow for it again. A line can break once. When it breaks twice there, it
@@ -187,7 +193,7 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
 
     /// One connection, from its start to its end. Gives why it ended.
     private func readOnce() async -> End {
-        (lastSign, patience, pieceBegan, cut) = (clock.now, silence, nil, nil)
+        (lastSign, provenAt, patience, pieceBegan, cut) = (clock.now, nil, silence, nil, nil)
         let read = Task { await self.read() }
         reading = read
         watchOver(read)
@@ -226,14 +232,15 @@ public actor ReconnectingStream<C: Clock> where C.Duration == Duration {
                 (lastSign, patience) = (clock.now, silence)
                 switch part {
                 case .sent: break
-                case .proven: out.yield(.opened)
+                case .proven:
+                    provenAt = clock.now
+                    out.yield(.opened)
                 case .progress: pieceBegan = pieceBegan ?? clock.now
                 case .event(let text):
                     pieceBegan = nil
                     for event in try parser.feed(text) {
-                        // Only what arrives whole counts as a connection that works.
-                        failures = 0
-                        if let id = event.id { lastId = id }
+                        // The next connection goes on behind one with a number, so with it this one got further.
+                        if let id = event.id { (lastId, failures) = (id, 0) }
                         out.yield(.event(event))
                     }
                 }

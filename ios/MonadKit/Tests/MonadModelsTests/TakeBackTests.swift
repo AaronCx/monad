@@ -360,7 +360,7 @@ private actor BadLine: Transport {
     @Test func whatAnEarlierVersionKeptIsRead() async throws {
         let screen = try await open()
         let old = #"[{"prompt":{"id":"m1","text":"old"},"state":{"failed":{"_0":"Not sure whether it arrived."}}},{"prompt":{"id":"m2","text":"back"},"state":{"withdrawn":{}}}]"#
-        try await screen.app.machines[0].store.save(outbox: Data(old.utf8), for: screen.session)
+        try await screen.app.machines[0].store.save(draft: "", outbox: Data(old.utf8), for: screen.session)
         let talk = screen.talk
         await talk.open()
         #expect(talk.outbox.map(\.id) == ["m1", "m2"])
@@ -461,7 +461,7 @@ private actor BadLine: Transport {
     @Test func aStartedMessageThatIsNowhereIsUnsure() async throws {
         let screen = try await open()
         let old = #"[{"prompt":{"id":"\#(UUID().uuidString.lowercased())","text":"delete it"},"state":{"sent":{}}}]"#
-        try await screen.app.machines[0].store.save(outbox: Data(old.utf8), for: screen.session)
+        try await screen.app.machines[0].store.save(draft: "", outbox: Data(old.utf8), for: screen.session)
         let talk = screen.talk
         await talk.open()
         try await eventually("unsure") { talk.outbox.map(\.state) == [.unsure("Not sure whether it arrived.")] }
@@ -486,7 +486,7 @@ private actor BadLine: Transport {
         }
         if isOfAnEarlierVersion {
             let old = #"[{"prompt":{"id":"\#(sent)","text":"delete it"},"state":{"failed":{"_0":"Not sure whether it arrived."}}}]"#
-            try await store.save(outbox: Data(old.utf8), for: screen.session)
+            try await store.save(draft: "", outbox: Data(old.utf8), for: screen.session)
         }
         for index in 0..<700 { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("later \(index)")]]], to: screen.session) }
         await screen.line.set([])

@@ -319,13 +319,16 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return try await scoped.signed("POST", ["sessions"], session, ifItRan: .again, reason: "Start a session")
     }
 
-    /// `isSigned` for a session in fix mode, where a message alone can change files. `onSending` as with a start.
+    /// `isSigned` for a session in fix mode, where a message alone can change files. `ifCurrent`: asked before the person confirms and before
+    /// it goes out. With false it does not, and the failure is `notConfirmed`. `onSending` as with a start.
     public func send(
-        _ prompt: NewPrompt, to session: String, isSigned: Bool, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+        _ prompt: NewPrompt, to session: String, isSigned: Bool, ifCurrent: (@MainActor @Sendable () -> Bool)? = nil,
+        onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> PromptReceipt {
         let path = ["sessions", session, "prompt"]
         var scoped = self
         scoped.readsReceipt = true
+        scoped.stillReviewed = ifCurrent
         scoped.onSending = onSending
         return isSigned
             ? try await scoped.signed("POST", path, prompt, ifItRan: .again, reason: "Send to a session that changes files by itself")
