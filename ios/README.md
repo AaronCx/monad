@@ -98,10 +98,16 @@ another one before you can start. The phone looks again when you tap a grey harn
 come back to the app, so what you put right at the computer shows here. An older `monadd` names
 no harness, and all of its models are in one list.
 
-Below the message field stands what the next message runs on. Tap it to choose another model or effort. It
-is only text on an older computer and while the computer is away. Each change is a row in the conversation
-with who made it, also when that was on another device. The session ring at the top right opens the sheet that
-names the harness, the program that does the work.
+Below the message field of a conversation stands what the next message runs on: the model, and the effort
+if it is not **Default**. Tap it to choose another one. The harness is the title of that sheet and stays as
+it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
+open and shows what came of it. What the computer did not take is said there, and the phone sends no choice a
+second time by itself. When another model does not have the effort of now, that is **Default** again. The first
+row can be one that you cannot tap: the harness uses its own model, or the model of now is not offered any more.
+
+On an older computer and while the computer is away, the model is only text. Each change is a row in the
+conversation with who made it, also when that was on another device. The harness is also in the sheet that the
+session ring at the top right opens.
 
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.
