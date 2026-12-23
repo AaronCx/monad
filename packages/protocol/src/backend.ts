@@ -46,6 +46,15 @@ export function isLoopbackUrl(url: string): boolean {
   return host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host);
 }
 
+/**
+ * Whether a base URL leads to this computer: to a loopback address, or to one that stands for all of its own, which a
+ * request takes for loopback. What monad says of a server and whether a proxy may get its requests both go by this. An
+ * address that the computer has in a network does not count, because another computer can have it tomorrow.
+ */
+export function isHereUrl(url: string): boolean {
+  return isLoopbackUrl(url) || (safeBaseUrl(url) !== undefined && ["0.0.0.0", "[::]"].includes(new URL(url).hostname));
+}
+
 /** The base URL part of an id starts at the first "@" followed by a scheme, in any case. */
 const BASE_URL_START = /@(?=https?:\/\/)/i;
 

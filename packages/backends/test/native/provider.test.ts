@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { networkInterfaces, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { QueueVerdict, SessionManager } from "@aaroncx/engine";
+import { type QueueVerdict, refuseProxy, type SessionManager } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
 import {
@@ -310,13 +310,15 @@ describe("the native backends a phone may start (decision record 0014)", () => {
       }
     });
 
-    test("a server at an address of this computer is on it, however that is written; one that is known by a name is not", () => {
-      const own = Object.values(networkInterfaces()).flatMap((all = []) => all.map(({ address, family }) => (family === "IPv6" ? `[${address}]` : address)));
-      for (const host of ["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]", ...own]) {
-        expect({ host, ...seen("pc", { baseURL: `http://${host}:9/v1` }) }).toMatchObject({ host, here: true });
-      }
-      for (const host of ["192.0.2.7", "[2001:db8::7]", "pc", "pc.local", "0.0.0.0.example"]) {
-        expect({ host, ...seen("pc", { baseURL: `http://${host}:9/v1` }) }).toMatchObject({ host, here: false });
+    test("a server is on this computer at an address that leads nowhere else, and there no proxy may get its requests", () => {
+      for (const [host, here] of [
+        ...["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"].map((host) => [host, true] as const),
+        ...["192.0.2.7", "[2001:db8::7]", "pc", "pc.local", "0.0.0.0.example"].map((host) => [host, false] as const),
+      ]) {
+        const baseURL = `http://${host}:9/v1`;
+        expect({ host, ...seen("pc", { baseURL }) }).toMatchObject({ host, here });
+        const throughProxy = expect(() => refuseProxy(baseURL, { HTTP_PROXY: "http://proxy.example:3128" }));
+        (here ? throughProxy : throughProxy.not).toThrow(`add ${host} to NO_PROXY`);
       }
     });
 
@@ -989,13 +991,18 @@ describe("a proxy in the environment", () => {
         },
       });
     const [target, forwarder] = [listen("target"), listen("proxy")];
-    const baseURL = `http://127.0.0.1:${target.port}/v1`;
+    const at = (host: string) => `http://${host}:${target.port}/v1`;
     const source = (path: string) => JSON.stringify(import.meta.resolve(`../../src/native/${path}`));
     const code = `
       import { buildNativeModel } from ${source("provider.ts")};
       import { httpChecksCaller } from ${source("tools/checks.ts")};
-      const config = { providers: { "openai-compatible": { baseURL: "${baseURL}", apiKey: "KEY" } } };
+      const config = { providers: { "openai-compatible": { baseURL: "${at("127.0.0.1")}", apiKey: "KEY" }, all: { baseURL: "${at("0.0.0.0")}" } } };
       const id = { kind: "native", provider: "openai-compatible", model: "m" };
+      try {
+        await buildNativeModel({ ...id, provider: "all" }, config, { MONAD_HOME: "none" }, { idBaseUrl: "any" }).model.doStream({ prompt: [] });
+      } catch (error) {
+        console.log(error.message);
+      }
       try {
         // What counts is the environment the process has, not the one it is told to use.
         const { model } = buildNativeModel(id, config, { MONAD_HOME: "none" }, { idBaseUrl: "any" });
@@ -1015,7 +1022,7 @@ describe("a proxy in the environment", () => {
     };
     const HTTP_PROXY = `http://127.0.0.1:${forwarder.port}`;
     try {
-      expect(await run({ HTTP_PROXY })).toMatch(/^HTTP_PROXY is set.*\nlist_checks failed: Error: HTTP_PROXY is set/);
+      expect(await run({ HTTP_PROXY })).toMatch(/^HTTP_PROXY is set.*add 0\.0\.0\.0 to.*\nHTTP_PROXY is set.*\nlist_checks failed: Error: HTTP_PROXY is set/);
       expect(reached).toEqual([]);
       expect(await run({ HTTP_PROXY, NO_PROXY: "127.0.0.1" })).toEndWith("list_checks failed: HTTP 400\n");
       expect(reached).toEqual(["target /v1/chat/completions Bearer KEY", "target /mcp/s Bearer TOKEN"]);

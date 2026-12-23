@@ -171,7 +171,7 @@ loop's own estimate, and smaller things.
   the agreement on, also before the first message there.
 - An agreement cannot be taken back. A provider that is taken out of the file gets no message more. A turn that it is answering
   goes on until it ends or is stopped.
-- A server that is named by the computer's own name counts as one on another computer. An address of the computer's own does not.
+- A server that is named by the computer's own name, or by its address in a network, counts as one on another computer.
 - When the file `token` in monad's state directory is deleted, each chat asks once more for each provider.
 - A chat that is taken away from a busy server waits for the end of the pause before the next request, a minute at most. One
   whose request is out at a server that says nothing has to be stopped first.

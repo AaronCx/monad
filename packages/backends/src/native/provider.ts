@@ -1,7 +1,6 @@
 import { createHmac } from "node:crypto";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
-import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
@@ -9,6 +8,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
   type BackendSpec,
+  isHereUrl,
   isLoopbackUrl,
   NATIVE_PROVIDERS,
   type NativeProvider,
@@ -205,7 +205,7 @@ export interface ProviderPlace {
   company?: string;
   /** Where its requests go. For this computer alone, never for a phone. */
   baseURL: string;
-  /** Whether that is on this computer. */
+  /** Whether that is on this computer (isHereUrl). */
   here: boolean;
   /** Whether each request costs money: one with a real key, or a company at its own address, unless the entry says otherwise. */
   paid: boolean;
@@ -402,17 +402,7 @@ function placeOf(id: string, config: ProvidersConfig, env: Env): ProviderPlace |
   const [key] = keysOf(id, config, env);
   const keyed = key !== undefined && !isPlaceholder(key);
   const paid = entryOf(id, config)?.paid ?? (keyed || company !== undefined);
-  return { id, ...(company === undefined ? {} : { company }), baseURL, here: isHere(baseURL), paid, keyed };
-}
-
-/**
- * Whether a server is on this computer: at a loopback address, at one that stands for all of its own, or at any of those.
- * A name other than localhost is taken for another computer, because nobody was asked whose it is.
- */
-function isHere(baseURL: string): boolean {
-  const host = new URL(baseURL).hostname.replace(/^\[|\]$/g, "");
-  const own = Object.values(networkInterfaces()).flatMap((all = []) => all.map(({ address }) => address));
-  return isLoopbackUrl(baseURL) || ["0.0.0.0", "::", ...own].includes(host);
+  return { id, ...(company === undefined ? {} : { company }), baseURL, here: isHereUrl(baseURL), paid, keyed };
 }
 
 /** Whether requests go to the company itself. A gateway behind its name may know nothing of what is new there. */

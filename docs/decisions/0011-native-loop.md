@@ -113,8 +113,8 @@ cannot read a store that holds a native row: its schema had the literal `claude-
   sends no key, and a compatible key with no configured base URL is never sent.
 - Never over plain http to a host that is not loopback: the backend does not start.
 - Never in the clear through a proxy. With `HTTP_PROXY` set and `NO_PROXY` not naming the host, a
-  session whose base URL is plain http on loopback does not start (Bun reads these variables once, and
-  a request cannot opt out), and a checks call fails the same way.
+  session whose base URL is plain http on this computer (loopback, `0.0.0.0` or `[::]`: what record 0017 calls `here`)
+  does not start (Bun reads these variables once, and a request cannot opt out), and a checks call fails the same way.
 - Never after a redirect: requests are sent with `redirect: "error"`.
 - Never on the record, in an event, in a tool's environment, in argv, on stdout or in the summary
   file. Both `apiKey` and `baseURL` are always passed to the SDK, so it reads neither from the

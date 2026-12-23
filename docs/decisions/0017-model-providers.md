@@ -69,10 +69,12 @@ Each entry of monad's own loop in `GET /app/v1/machine` and `GET /v1/harness` ha
 - **A company is named only at its own address.** Every entry can have an address of its own, and a gateway would else get a
   chat under Anthropic's name. The exact address counts, with or without a slash at its end; `http` in place of `https` is
   another one.
-- `here`: the server is on the computer that monadd runs on: `localhost`, `127.0.0.0/8`, `[::1]`, `0.0.0.0`, `[::]`, and each
-  address that the computer has at that moment. Any other name counts as another computer, also the computer's own: monad
-  asks no name server whose it is, and the sentence then says too much and not too little. A program here can still pass a
-  chat on.
+- `here`: the server is on the computer that monadd runs on: `localhost`, `127.0.0.0/8`, `[::1]`, `0.0.0.0` and `[::]`
+  (`isHereUrl`). Everything else counts as another computer, also this one's own name and its own address in a network.
+  monad asks no name server whose a name is, and such an address can be another computer's tomorrow, when the agreement
+  still counts. The sentence then says too much and not too little. The same function says in front of which servers no
+  proxy may stand (record 0011, "Where a key may go"), so none gets a chat that goes to one "on Mac mini". A program here
+  can still pass a chat on.
 - `mark` stands for the address, which `ask` does not say ("The mark", below). It is never shown, and an app sends it back
   as it is.
 - `paid`: a real key goes there, or it is a company at its own address; `paid` in the entry wins. A plain word such as `ollama`
