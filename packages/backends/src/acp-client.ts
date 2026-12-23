@@ -134,6 +134,17 @@ function claudeCodeOf(call: { _meta?: unknown }): Json {
 }
 
 /**
+ * A call without the text of a file that claude-agent-acp read for the question about it. Since 0.119 it does that for a
+ * Write, up to 1 MiB, also of a file that the model never read: all of it would go into monad's log and to a phone, and
+ * a question that long cannot be allowed from there. The old text of an Edit is one that the model wrote, and stays.
+ */
+function withoutReadText(call: RequestPermissionRequest["toolCall"]): RequestPermissionRequest["toolCall"] {
+  const known = isRecord(call.rawInput) ? call.rawInput.old_string : undefined;
+  const content = call.content?.map((part) => (part.type === "diff" && part.oldText !== known ? { ...part, oldText: null } : part));
+  return content === undefined ? call : { ...call, content };
+}
+
+/**
  * Whether a vendor mode the vendor switched to on its own (a
  * current_mode_update monad did not ask for) is one a session in monad's
  * `mode` may run in: the mode monad sets for it (AcpHarness.modes), or plan in
@@ -726,7 +737,7 @@ export class AcpClientBackend implements SessionBackend {
     params: RequestPermissionRequest,
     signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
-    const request = { ...withUnread(params), sessionId: this.options.monadSessionId };
+    const request = { ...withUnread(params), sessionId: this.options.monadSessionId, toolCall: withoutReadText(params.toolCall) };
     const { toolCall } = params;
     // A helper agent, which its call names, can have a worktree of its own.
     const isHelper = claudeCodeOf(toolCall).parentToolUseId !== undefined;

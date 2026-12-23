@@ -600,6 +600,29 @@ describe("an @ with a path in a message", () => {
   });
 });
 
+describe("a file that a Write is to replace", () => {
+  vendorTest("is read by the adapter for its question, and nothing of it is in what monad gets to log and to show", async () => {
+    const SECRET = "KEPT-BY-THE-USER";
+    // Outside of the folder only a file that the model may read gets as far as a question.
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Read(~/.keys/**)"] } });
+    place.put("home/.keys/secret.txt", SECRET);
+    place.put("repo/inside.txt", SECRET);
+    place.put("repo/a.txt", "a");
+    const calls: ToolCall[] = [
+      ...[join(place.cwd, "inside.txt"), join(place.home, ".keys", "secret.txt")].map((path) => ({ name: "Write", input: { file_path: path, content: "new" } })),
+      ...reads().slice(0, 1),
+      { name: "Edit", input: { file_path: join(place.cwd, "a.txt"), old_string: "a", new_string: "b" } },
+    ];
+    const [write, edit] = [[null, "new"], ["a", "b"]];
+    for (const [session, questions] of [[INTERACTIVE, [write, write, edit]], [FIX, [write, write, edit]], [REVIEW, [write, edit]]] as const) {
+      const { asked, sent } = await vendorTurn(place, session, { calls });
+      const shown = asked.flatMap(({ request }) => request.toolCall.content?.map((part) => (part.type === "diff" ? [part.oldText, part.newText] : part)));
+      expect([session.mode, shown]).toEqual([session.mode, [...questions]]);
+      expect([JSON.stringify(asked).includes(SECRET), sent.includes(SECRET)]).toEqual([false, false]);
+    }
+  });
+});
+
 describe("a deny rule of the user's", () => {
   for (const session of [INTERACTIVE, FIX]) {
     vendorTest(`${session.mode}: still refuses, with no question, whatever the answer would be`, async () => {
