@@ -117,8 +117,9 @@ actor Line {
         }
         #expect(waits == [0.5, 1, 2, 4, 8, 16, 30, 30].map { Duration.seconds($0) })
         try await opens(9)
-        await line.send("data: x\n\n")
-        try await eventually("an event") { await seen.items.last == .event(ServerSentEvent(data: "x")) }
+        // An event with a number is one that does not come again, so it got further.
+        await line.send("id: 1\ndata: x\n\n")
+        try await eventually("an event") { await seen.items.last == .event(ServerSentEvent(id: "1", data: "x")) }
         await line.hangUp()
         try await eventually("a loss") { await seen.items.last == .lost(.unreachable("The connection was closed."), retryIn: .milliseconds(500)) }
         await stream.stop()
@@ -283,7 +284,38 @@ actor Line {
             try await pass(.seconds(40))
         }
         await line.hangUp()
-        try await eventually("another loss") { await seen.items == [.opened, Self.silent, .opened, .lost(.unreachable("The connection was closed."), retryIn: .seconds(1))] }
+        try await eventually("another loss") { await seen.items == [.opened, Self.silent, .opened, Self.closed] }
+        await stream.stop()
+    }
+
+    /// Whatever ends each connection right after its beginning, "hello" came before it. The pause grows all the same, or a phone would ask
+    /// 70 times a minute for as long as that lasts.
+    @Test func aConnectionThatBreaksAfterItsHelloDidNotWork() async throws {
+        let (stream, seen) = await stream()
+        for number in 1...8 {
+            try await opens(number)
+            try await say(.event(Data("event: hello\ndata: {}\n\n".utf8)))
+            try await breaks(seen)
+        }
+        #expect(await waits(seen) == [0.5, 1, 2, 4, 8, 16, 30, 30].map { Duration.seconds($0) })
+        await stream.stop()
+    }
+
+    /// Thirty seconds are two signs of life of the computer. They count from when it has shown who it is.
+    @Test(arguments: [(29, 1), (30, 0.5)]) func aConnectionThatLivedForAWhileDidWork(seconds: Int, wait: Double) async throws {
+        await line.refuse(with: .unreachable(""))
+        await line.begin(with: .sent)
+        let (stream, seen) = await stream()
+        try await eventually("a loss") { await waits(seen).count == 1 }
+        try await eventually("a pause") { clock.sleeping > 0 }
+        clock.advance(by: .milliseconds(500))
+        try await opens(2)
+        try await eventually("sent") { await line.isHeard }
+        try await pass(.seconds(20))
+        try await say(.proven, .event(Data("event: hello\ndata: {}\n\n".utf8)))
+        try await pass(.seconds(seconds))
+        try await breaks(seen)
+        #expect(await waits(seen) == [.seconds(0.5), .seconds(wait)])
         await stream.stop()
     }
 
@@ -513,13 +545,16 @@ actor Line {
         await stream.stop()
     }
 
+    private func waits(_ seen: Collector<StreamItem>) async -> [Duration] {
+        await seen.items.compactMap { if case .lost(_, let wait) = $0 { wait } else { nil } }
+    }
+
     /// Breaks a connection, and lets the time go by until the next one.
     private func breaks(_ seen: Collector<StreamItem>) async throws {
-        func waits() async -> [Duration] { await seen.items.compactMap { if case .lost(_, let wait) = $0 { wait } else { nil } } }
-        let (count, connections) = (await waits().count, await line.opened.count)
+        let (count, connections) = (await waits(seen).count, await line.opened.count)
         await line.hangUp(URLError(.networkConnectionLost))
-        try await eventually("a loss") { await waits().count > count }
-        guard let wait = await waits().last else { return }
+        try await eventually("a loss") { await waits(seen).count > count }
+        guard let wait = await waits(seen).last else { return }
         try await eventually("a pause") { clock.sleeping > 0 }
         clock.advance(by: wait)
         try await opens(connections + 1)
