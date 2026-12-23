@@ -46,11 +46,12 @@ Decision record 0011 has what is sent and why, with the pages that say so.
 
 | Command | Result |
 |---|---|
-| `bun run lint` | ok, 457 files |
+| `bun run lint` | ok, 458 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages` and `apps` but `e2e`, one at a time, Bun 1.3.14 | 3,660 pass, 17 skip, 0 fail (195 files) |
+| every test file of `packages` and `apps` but `e2e`, one at a time, Bun 1.3.14, after the fixes of the review | 3,703 pass, 17 skip (196 files). Two tests of `packages/checks`, which this branch does not touch, first ran into their limit of 5 s beside other work; their file passed in each of nine more runs |
 | a one-shot `monad exec` on a fake local server, the bodies of its requests before the first step and after each one | the same bytes but for the ids of the calls |
 | 54 mutations, each taking one rule out (the ids, one message of the person, the line, the keys, the second shortening, each address and option, each sentence, each reason to drop the thinking, and so on) | 50 caught at first. For three a test was added, and catches them. The last one showed a filter that did nothing, and it is gone |
+| 27 more for the fixes of the review (the count of tokens, calls one by one, half an emoji, words that name a place, and so on) | 25 caught at first; for the other two a test was added, and catches them |
 
 ### What landed
 
