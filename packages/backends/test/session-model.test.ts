@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
-import { type BackendHooks, type SessionBackend, SessionManager, SessionOptionError, SessionStore } from "@aaroncx/engine";
+import { type BackendHooks, type QueueVerdict, type SessionBackend, SessionManager, SessionOptionError, SessionStore } from "@aaroncx/engine";
 import { createBackendFactory, createClaudeBackend } from "../src/index.ts";
 
 /**
@@ -223,6 +223,7 @@ describe("Claude's model and effort", () => {
       refused: "model",
       promptId: "while-it-runs",
       waits: "choice",
+      notSent: store.lastEventOfKind(id, "prompt")?.seq,
     });
     // Another folder may have it still, so the list for starts keeps it.
     expect(listed("claude-acp")).toEqual(["default", "opus", "sonnet", "haiku"]);
@@ -282,7 +283,7 @@ describe("Claude's model and effort", () => {
       if (kind === "error") failed.resolve(payload);
     });
     manager.submit(id, { promptId: "p1", text: "one" });
-    expect(await failed.promise).toEqual({ message: "ACP connection closed" });
+    expect(await failed.promise).toEqual({ message: "ACP connection closed", notSent: store.lastEventOfKind(id, "prompt")?.seq });
     expect(manager.queue(id)).toEqual({ held: false, prompts: [] });
   }, 60_000);
 
@@ -313,6 +314,50 @@ describe("Claude's model and effort", () => {
     expect(calls[1]?.method).toBe("session/cancel");
     expect(calls.some((call) => call.method === "session/prompt")).toBe(false);
   });
+
+  // The model is set right before the message, and the vendor may take its time for that. What the message was judged by as
+  // its turn began is old by then.
+  test.each([
+    ["its phone is revoked", false],
+    ["its phone may not write there any more", true],
+    ["the computer switches the session to fix mode, and it has no signature", true],
+    ["another monadd closes the session", false],
+    ["monadd ends", true],
+  ])("a message does not go out when, while they are set, %s (it waits then: %p)", async (what, waits) => {
+    const dir = tempDir();
+    const store = fileStore(dir);
+    const { manager, log, backends } = setup(dir, store);
+    let verdict: QueueVerdict = "start";
+    manager.gateQueue(() => verdict);
+    // As a session that a phone began: this vendor takes fix mode in place, also while a turn runs.
+    const { id } = await manager.create({ cwd: dir, model: "opus", trust: "untrusted" });
+    await manager.prompt(id, say(id, "one fake-agent:switch-model=haiku fake-agent:hold-next-config"));
+    const setting = Promise.withResolvers<void>();
+    const watch = manager.watch(id, store.newestSeq(id), ({ kind, payload }) => {
+      kind === "update" && (payload as SessionNotification).update.sessionUpdate === "config_option_update" && setting.resolve();
+    });
+    manager.submit(id, { promptId: "p1", text: "two", deviceId: "device-1" });
+    await setting.promise;
+    watch.close();
+
+    if (what.startsWith("its phone")) {
+      verdict = what.endsWith("revoked") ? "withdraw" : "hold";
+    } else if (what.startsWith("the computer")) {
+      expect((await manager.setMode(id, "fix")).mode).toBe("fix");
+    } else if (what.startsWith("another")) {
+      store.setStatus(id, "closed");
+    } else {
+      await manager.shutdown();
+    }
+    writeFileSync(join(dir, "config"), "");
+    while (manager.inTurn(id)) {
+      await Bun.sleep(5);
+    }
+    const prompts = logged(log).filter((call) => call.method === "session/prompt") as Array<Logged & { text: string }>;
+    expect(prompts.map(({ text }) => text)).toEqual([expect.stringContaining("one")]);
+    expect(manager.queue(id)).toMatchObject({ held: waits, prompts: waits ? [{ promptId: "p1" }] : [] });
+    expect(backends).toHaveLength(1);
+  }, 60_000);
 
   test("a vendor that answers a choice and keeps its own value stops the start", async () => {
     const dir = tempDir();

@@ -78,10 +78,11 @@ async function setup() {
         useOptions: (next) => {
           on = next;
         },
-        prompt: async (params: PromptRequest) => {
+        prompt: async (params: PromptRequest, beforeSend) => {
           if (on?.model !== undefined && on.model === vendor.refuses) {
             throw new SessionOptionError("model", `the vendor does not offer model "${on.model}"`);
           }
+          beforeSend();
           const { promise, resolve } = Promise.withResolvers<PromptResponse>();
           const [block] = params.prompt;
           const text = block?.type === "text" ? block.text : undefined;

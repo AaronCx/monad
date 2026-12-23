@@ -3,6 +3,7 @@
 Date: 2026-12-16, with what a phone reads added on 2026-12-17 (milestone 3a, "Reading"), what it writes the same
 day (milestone 3b, "Writing"), on 2026-12-21 the questions it answers (milestone 4, "Questions") and the opt-in
 routes of mixed sessions ("Mixed sessions"), and on 2026-12-22 how both sides prove themselves ("Proof on both sides")
+and the folders that a phone picks by itself ("Folders of an area")
 Status: accepted. monadd's side is built, all of it. The app's side of "Proof on both sides" is not yet: the app in
 `ios/` still speaks what was before it, a token and a link of version 1, and cannot pair with this monadd
 Context: the phone app, milestone 2 ("the door and the keys"). Records 0010, 0012 and 0013 are on other branches;
@@ -42,9 +43,10 @@ Four decisions frame this record. Each is expensive to change later.
   them every answer is signed, and what both sides say is sealed. So nothing that a phone sends opens the door a second
   time, and an answer that monadd did not make counts for nothing. A lost phone is one command per computer.
 - **D4. What can change the computer needs a signature by a key that cannot leave the phone** (the approval key, in the
-  Secure Enclave, behind biometrics): answering a question, starting a session, a message to a session in fix mode. The
-  request key signs without asking the person. It alone can read, and send messages to interactive sessions, which then
-  run only what needs no question. It cannot answer, start, or write to a fix session.
+  Secure Enclave, behind biometrics): answering a question, starting a session, a message to a session in fix mode, or in
+  a picked folder that is no repository ("Folders of an area"). The request key signs without asking the person. It alone
+  can read, and send messages to the other interactive sessions, which then run only what needs no question. It cannot
+  answer, start, or write to a fix session.
 
 ## The door (contract 1, 9)
 
@@ -133,9 +135,10 @@ approval key signs the request too ("Signed requests").
 | `PATCH /app/v1/sessions/:id` | device | Title, pinned, archived (milestone 3a) |
 | `GET /app/v1/sessions/:id/events` | device | A page of a session's log (`before=`), or its stream (`after=`) (milestone 3a) |
 | `POST /app/v1/search` | device | Over titles and what was said (milestone 3a). A POST, because a target is not sealed |
-| `GET /app/v1/projects` | device | The registered folders, without their paths (milestone 3b) |
+| `GET /app/v1/projects` | device | The registered folders, without their paths (milestone 3b); the areas and the folders picked last (`folders-v1`) |
+| `POST /app/v1/folders` | device | The names of the folders on one level of an area (`folders-v1`). A POST like the search |
 | `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b) |
-| `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b) |
+| `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b), or in a picked folder that is no repository |
 | `GET /app/v1/sessions/:id/queue` | device | The messages that wait for the turn to end (milestone 3b) |
 | `GET /app/v1/sessions/:id/queue?signatures=true` | device | The same queue with a signature flag per message (`queue-signatures-v1`) |
 | `DELETE /app/v1/sessions/:id/queue/:promptId` | device | Take a waiting message back (milestone 3b) |
@@ -162,8 +165,8 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `app.json` or the host name, `process.platform`, the version, and strings (`pair-v1`, `challenge-v1`, `machine-v1`,
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
-`mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1` and `options-v1`) so that an app can ask an
-older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
+`mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1` and `folders-v1`) so that an
+app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016). Nothing
 about accounts, paths or sessions. The answer waits for no vendor.
 
@@ -177,9 +180,9 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
 | `GET /v1/app/devices` | The devices paired now |
 | `DELETE /v1/app/devices/:id` | Revokes one |
-| `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b) |
-| `POST /v1/projects` | `{"path", "name"?}`: registers a folder (milestone 3b); 400 `folder_refused` with the reason |
-| `DELETE /v1/projects/:id` | Takes one off the list (milestone 3b) |
+| `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b), and beside them the areas |
+| `POST /v1/projects` | `{"path", "name"?, "area"?}`: registers a folder (milestone 3b), or with `"area":true` names an area; 400 `folder_refused` with the reason |
+| `DELETE /v1/projects/:id` | Takes one off its list, a folder or an area (milestone 3b) |
 | `GET /v1/harness` | The phone's list of backends after a new look at each, with the paths and addresses that its own answer leaves out (record 0016) |
 
 Their errors have the control API's shape plus a code: `{"error":"...","code":"..."}`.
@@ -268,8 +271,8 @@ and "tokens" are of the pairing before "Proof on both sides"; only the app's cod
   another opening of the door is 401 `nonce_refused`, on every route: the phone gets a new nonce and asks the person
   again.
 - `signedRequestRefusal` (`apps/daemon/src/app/signature.ts`) is called by the dispatcher for a route declared
-  `"device+signature"`, and for `"device+signature-in-fix"` when the session is in fix mode, so a handler cannot forget
-  it. An answer to a question has a kind of its own, `"device+signature-on-question"`, checked there by
+  `"device+signature"`, and for `"device+signature-in-fix"` when the session is in fix mode or in a picked folder that is
+  no repository (`SessionManager.signsMessages`), so a handler cannot forget it. An answer to a question has a kind of its own, `"device+signature-on-question"`, checked there by
   `verifySignedAnswer` (section "Questions"). `pair/token` is the one route that asks by itself (`pairing.ts`), because
   it takes a request with this signature and one without.
 
@@ -331,6 +334,7 @@ archived sessions and only they; without it they are left out. A summary holds n
 | `backend`, `model` | the record's backend id; `model` from a native id, otherwise the one that was chosen, null where none was |
 | `effort` | the one that was chosen, null where none was |
 | `project`, `writable` | null and false until milestone 3b registers folders |
+| `signsMessages` | whether a message there needs the approval key's signature (`folders-v1`). An older monadd does not send it: then `mode` decides alone |
 | `pinned`, `archived` | two new columns of `sessions`, set by `PATCH`, never activity |
 
 It reads no log. `packages/engine/src/summary.ts` keeps what a list needs of each log, as the log grows: the
@@ -451,7 +455,8 @@ phone's `Shapes.swift` and `MachineClient.swift` name them (`NewSession`, `NewPr
 `ModelChoice`). Brief D9 and D12 are the rule: a phone writes only where the computer said it may.
 
 **Registered folders.** `monad project add <folder> [--name <text>]`, `list` and `remove <name or id>` call the master
-listener's `/v1/projects`; no route of the app listener registers one (`packages/engine/src/projects.ts`, table
+listener's `/v1/projects`; no route of the app listener registers one, and picking one in an area does not either (section
+"Folders of an area") (`packages/engine/src/projects.ts`, table
 `projects`). A folder is taken by its real path (`realpathSync.native`: a link is its target, a Windows short name
 its long name) and must be a folder with `.git` in it, a directory or a file, so the top of a repository. It is
 refused when it is a file system root, the home folder or a folder that holds it, monad's state directory, a folder
@@ -459,57 +464,72 @@ inside it or one that holds it, and when it is spelled with a `.` or `..` segmen
 the parent of the link's target, but Bun's `realpathSync.native` takes the `..` away first and names the folder
 beside the link (measured on 1.3.10 and 1.3.14), so monad refuses to guess. `monad project add .` sends the
 command line's own working directory. A folder removed and added again gets its id back. Removing one stops
-nothing: its sessions go on, and a phone can no longer write to them.
+nothing: its sessions go on, and a phone can no longer write to them, but for those in a folder that it picked in an
+area ("Folders of an area").
 
 `GET /app/v1/projects` answers the usable ones: id, name, the branch read from the `HEAD` file without running git
 (null when detached), whether git sees changes (`git status` with monad's own git: no hook, fsmonitor, filter or
 driver of the repository or the user runs, no untracked cache, no optional lock, at most 2 seconds, the reading of
 the config before it included; null when git did not answer), and the newest activity of a session in it or in a
-copy of it. No path. Requests that come while a listing runs share it, so git runs once per folder at a time.
+copy of it. No path. Requests that come while a listing runs share it, so git runs once per folder at a time. Since
+`folders-v1` each has its place in an area, `folder`, and beside `projects` stand `areas` and `recent`.
 
 **Who may write.** `Projects.writable(record)` is the one answer, asked at the time of every write and for every
 summary, never read from a stored flag: the session's real folder is a registered one whose real path is still
 itself and which is still the top of a repository; or a copy that monadd made of a folder that is still registered
-(table `session_origins`, by real path); or the folder monadd made for a plain chat. A session of a pull request, a
+(table `session_origins`, by real path); or the folder monadd made for a plain chat; or a folder that a phone picked for
+this very session and could pick now ("Folders of an area"). A session of a pull request, a
 review session and a closed one never are, nor one whose folder is spelled with `.` or `..`. The summary's
 `writable` and `project` come from the same call, and `model` and `effort` from the record.
 
 **A start.** `POST /app/v1/sessions`, declared `device+signature`: the signature covers the whole body, the first
 message included. The body is a strict `NewSession`: an extra field (a path, a command, an environment, an MCP
-server) is refused. `projectId` absent or null is a plain chat in a new empty folder,
+server) is refused. `projectId` names a registered folder, or `folder` one of an area. Without either it is a plain chat
+in a new empty folder,
 `$MONAD_HOME/worktrees/chat/<session>` (under the worktrees root, where a native session's file tools may work and a
 session is untrusted). `backend` must be one the machine offers: `claude-acp`, or `native:<provider>/<model>` for
 each model `providers.json` names and that could run (record 0016), never with a base URL, so a phone never names an
 address. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
 `mode_refused`. A model or effort that the backend is known not to offer is refused next, before anything is made
 (`model_unavailable`, `effort_unavailable`); for a chat with Claude that is known by what it said it offers. What it
-never said, and what is chosen in a registered folder, whose settings decide too, is checked with the same codes when
-its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below) comes after
-these and before the folder is looked at. The start is safe to repeat: `app_starts`
+never said, and what is chosen in a registered or a picked folder, whose settings decide too, is checked with the same
+codes when its vendor starts (below). A first message that monad does not send (`command_refused`, "A message" below)
+comes after these and before the folder is looked at. The start is safe to repeat: `app_starts`
 keeps, by device and first message id, the session it made and the SHA-256 of the body; the same body again gives
 that session (and sends its first message, which never runs twice), another body under the same id is
 `prompt_id_reused`, and a start that failed gives its refusal again. Ten at once wait for the first.
 
-In order: the checks above; the folder (the registered one, its own copy, or a chat's); the device is still paired,
-or the folder made is taken back and nothing more happens; in one transaction the session's record, the start's
-row and the folder's origin; the audit; the backend's start, whose failure closes the session and is kept as the
-start's refusal (`start_failed`, or the option's code); the device once more; the folder, which must still be
-writable, and the session, which must still be open (`not_writable`, `session_closed`, kept as the start's refusal);
-the first message. The answer is the session's summary. A repeat whose first message never went in (monadd stopped
-in between) sends it only where the phone may write now, and answers `not_writable` otherwise.
+In order: the checks above; the folder (the registered one, its own copy, a picked one, or a chat's), where a picked
+one is found first (`project_unavailable`) and then refuses an own copy (`not_registered`); the device is still
+paired, or the folder made is taken back and nothing more happens; in one transaction the session's record, the
+start's row and the folder's origin; the audit; the backend's start, whose failure closes the session and is kept as
+the start's refusal (`start_failed`, the option's code, `session_closed` where somebody closed it while it started, or
+`project_rules_unreadable`, 409, where the project's deny and ask rules cannot be read: once the file is fixed it
+needs a new message id); the device once more; the folder, which must still be writable, and the session, which must
+still be open (`folder_changed`, `session_closed`, kept as the start's refusal); the first message. The answer is the
+session's summary. A repeat whose first message never went in (monadd stopped in between) sends it only where the
+phone may write now, and answers `folder_changed` otherwise. Until 2026-12-22 both said `not_writable`, "A phone can
+read this session but not write to it", to somebody who had asked for a new one.
 
-**Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch
-`monad/<short name>-<six hex digits of the session id>`, the short name from the first line of the first message,
-at the folder's current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are
-checked out as git stores them) and with no install. `monad gc` removes such a copy of a closed session only when
-git sees no uncommitted or untracked work in it and no file the repository ignores (which `git worktree remove`
-without force would delete), it has no commits that no branch or tag has (those made on a detached HEAD would go with it), and no file is
-marked as not to be looked at (skip-worktree, assume-unchanged), with `git worktree remove` without force, and keeps its branch; a review's worktree
-goes by force, as before; a chat's folder stays.
+**Its own copy.** A new git worktree at `$MONAD_HOME/worktrees/<repoKey>/<session>` on a new branch `monad/<short
+name>-<six hex digits of the session id>`, the short name from the first line of the first message, at the folder's
+current HEAD, made with monad's own git (no hook, fsmonitor, filter or driver runs: files are checked out as git stores
+them) and with no install. git waits for good on a pipe that lies where it looks for a file, so each git of a copy has
+a limit: ten seconds to read the config and to make the worktree without its files, ten minutes to write the files,
+because a large repository on a slow disk needs some. Past it, and when monadd stops, that git is killed, what was made
+is taken back, and the start answers `start_failed`. The files get a git of their own, since `git worktree add` starts
+a second one for them that a kill of the first would leave behind (measured). A copy has what is committed, the
+project's `CLAUDE.md` and rules among it, and they count there as in the folder (record 0007, "What a project brings").
+Of what is not committed monad reads the folder's two settings files in `.claude`, for their deny and ask rules. `monad
+gc` removes such a copy of a closed session only when git sees no uncommitted or untracked work in it and no file the
+repository ignores (which `git worktree remove` without force would delete), it has no commits that no branch or tag
+has (those made on a detached HEAD would go with it), and no file is marked as not to be looked at (skip-worktree,
+assume-unchanged), with `git worktree remove` without force, and keeps its branch; a review's worktree goes by force,
+as before; a chat's folder stays.
 
 **A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, declared `device+signature-in-fix`: the dispatcher asks
-the route whether this request must be signed (the session is in fix mode at that moment), right before the
-handler, which runs in the same step, so the mode it was judged by is the mode it is taken in. Without the
+the route whether this request must be signed (the session is in fix mode at that moment, or in a picked folder that was
+no repository), right before the handler, which runs in the same step, so the mode it was judged by is the mode it is taken in. Without the
 signature's headers it is refused with `signature_required` (401), so the phone signs and sends it again; a
 signature over another session, body or nonce is `signature_invalid`. The handler is told whether the dispatcher
 verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB; this route,
@@ -531,17 +551,65 @@ a restart of monadd, hold the queue (`sessions.queue_held`): it does not go on b
 sends something or takes a waiting message back, also after a restart: a phone's message goes behind the queue,
 which starts with its oldest message; a prompt from the command line runs first, and the queue goes on once that
 turn has ended well. One sent or taken back after a cancel, while the cancelled turn still ends, is that decision
-too, and the queue goes on once the turn has ended. In fix mode only a signed act is the person's decision: the
-phone takes a message back without a signature, so there only a signed message lets a held queue go on.
+too, and the queue goes on once the turn has ended. Where messages are signed, in fix mode and in a picked folder that
+is no repository, only a signed act is the person's decision: the phone takes a message back without a signature, so
+there only a signed message lets a held queue go on.
 
-Every waiting message is judged again as it is about to start. One with no signature on record
-never starts while the session is in fix mode (it may have waited while the session was interactive), and one in a
-folder where the phone may no longer write does not start either (`Projects.writable`, asked then). Either holds
-the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for the person,
-who takes them back (in fix mode, and then sends a signed message), or has the folder registered again and sends
-something. A revoked device's waiting messages are taken back in the step of the revocation, before it answers,
-and one that still comes up at its turn is taken back then: the machine stream says each as a change of the queue,
-and a repeat of its id answers `withdrawn`.
+Every message of a phone's is judged again, by one function (`SessionManager.keepsBack`): as it leaves the queue, in the
+very step in which it leaves for the vendor or the model, and before one that nobody got goes back to the queue. It asks
+whether the device is still paired, whether the phone may still write there (`Projects.writable`), and whether the message
+has a signature where one is needed: it may have waited, or been taken, while the session was interactive. A message that
+may not start holds the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for
+the person, who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered
+again and sends something.
+
+**The step in which it leaves.** Between a message's start and its sending a vendor can start, be opened again or take
+another model, and each can need any time. What was checked before that is old by then. So the engine gives the backend the
+question together with the message (`SessionBackend.prompt`, `beforeSend`), and every backend asks it right before it sends,
+with no wait in between: the ACP client once the model and the effort are set, monad's own loop in the call that sends the
+turn's first request to the model. It also asks whether the turn was cancelled or the session closed meanwhile, for a
+prompt of the computer too. monad's own loop asks again before it repeats a request that failed. The later requests of a
+turn are the turn that runs, and are not asked about. One test runs against every backend and says that each asks.
+
+A message stands in the log before it is sent, and monad's own loop makes each conversation from the log. So the event
+that ends a turn names its prompt when that was never let out to an agent or a model, whatever the reason: it was kept
+back, the session was closed, or the vendor could not start (`"notSent"`, the prompt's number in the log, in the `error`
+or the `turn_ended`). That prompt is in no later request. Else a revoked phone's message, or one without a signature,
+would reach the model with the next one, and nobody would have judged it. An app can show by it that a message was not
+sent. A message that was right as it was let out belongs to the conversation from then on, as every one before it, also
+when its request failed or found no server. After a crash nobody knows, so no event names the prompt, and it stays too.
+
+A message that may not go out is not sent, an error event says why, and it goes back to the front of the queue, which is
+held. Where the phone may not write any more, a process that was started or opened again for the message ends, because it
+stands in the folder as it was then. The event names every reason that there can be, because the gate gives none: the
+folder, the list, the mode, and a look that failed. Who cancels or closes the session meanwhile drops the message with its
+turn, and no event says that it waits.
+
+**A switch to fix mode that is under way.** It waits for git, or for the very vendor that the message waits for, and for
+no turn, so it would end in the middle of the one that the message begins. While it runs a message is therefore judged
+as in fix mode: it needs a signature, and a folder where the phone may write in fix mode, which a picked folder that is
+no repository is not. The event of one that would be right in the mode from before says that the switch is under way,
+and that monad sends the message if it fails. So it does: a switch that fails, or is refused, lets the queue go on that
+it held, unless somebody cancelled or another turn failed meanwhile. After one that works the queue stays held, for a
+person. A switch that somebody asks for once the vendor has the message changes the turn that runs, as before: whoever
+does that at the computer sees the message in the log.
+
+**The end of monadd** is no person's decision about a message. It cancels every turn that runs and then ends the vendors
+(`SessionManager.shutdown`). A message that no vendor and no model got by then goes back to the front of its queue, an
+event says so, and the next monadd holds that queue for a person, as after any restart. A message that they can have is
+not sent again; in monad's own loop that is one whose request is under way, not one whose request had failed. A vendor
+that still starts when the wait for it is over (`shutdownStartWaitMs`) is as a crash: the next monadd says that the turn
+was interrupted, and that message does not wait.
+
+Such an event also says what sends the message: as a rule any later message, once a phone may write there again. But
+where messages are signed by then, no later message sends one that has no signature. The person takes it back and sends
+it again, and the event says that too.
+
+A revoked device's waiting messages are taken back in the step of the revocation, before it answers, and one that
+still comes up at its turn is taken back then: the machine stream says each as a change of the queue, and a repeat of
+its id answers `withdrawn`. One whose vendor still starts, ends or takes a model is in no queue at that moment. It is not
+sent and does not go back to the queue either: the gate is asked once more in the step in which it would. Its turn ends as
+`cancelled`, or with the error for which it would have gone back, and what other devices sent goes on.
 
 `GET /app/v1/sessions/:id/queue` answers `{sessionId, held, prompts: [{id, text, queuedAt, deviceId}]}`;
 `DELETE .../queue/:promptId` takes one back (`not_queued` once it started) and answers the queue. The machine stream
@@ -558,8 +626,8 @@ alongside that message. A signed retry of the same id does not change the origin
 there is no signature on record, including for messages stored before the column existed. A true value applies
 only to that send. It grants no other permission and does not say that the message can start.
 
-The check runs when a message reaches the front of the queue. The flag cannot explain why a queue is
-currently held. Even a queue of signed messages can be held after a cancel. Reading never releases a queue.
+The check runs when a message reaches the front of the queue, and again as it is sent. The flag cannot explain why a
+queue is currently held. Even a queue of signed messages can be held after a cancel. Reading never releases a queue.
 The plain GET and successful DELETE keep `QueueSchema`. The snapshot and live `queue` events keep `QueueNewsSchema`.
 A client should repeat the opted-in GET on changes and identify messages by session and prompt id. Without the
 capability, use plain GET and show signature status as unknown.
@@ -586,12 +654,14 @@ answers the summary too.
 closed it, the end of a turn that runs here can still stand behind `closed`.) From its first use to its close a session
 is one `LiveSession` in monadd, and when it is opened again it is another one with the same id. The close marks the old
 one as over in the step that forgets it, and whatever waited meanwhile asks for that mark before it goes on, not for
-the id: a start, a turn, a cancel, a switch of the mode, a call of the vendor, a question that monad still puts
-together, a run of the checks, a review. So nothing that is left of a closed session touches the log, the status, the
-mode, the questions, the queue or the allowed checks of the one that came after it. A switch of the mode that had not
-ended when the session was closed fails, and the session has the mode from before it. A switch to fix that waits for
-the scripts of the pull request's base, from git, gives up after 10 seconds and changes nothing. A start of a phone
-that is answered `session_closed` closes nothing any more, because the computer can have opened the session again.
+the id: a start, a turn, a message that is judged again as it goes to its vendor ("The queue", above), a cancel, a
+switch of the mode, a call of the vendor, a question that monad still puts together, a run of the checks, a review. So
+nothing that is left of a closed session touches the log, the status, the mode, the questions, the queue or the allowed
+checks of the one that came after it. A switch of the mode that had not ended when the session was closed fails, and
+the session has the mode from before it. A switch to fix waits for git, which gives the scripts of the pull request's
+base. Past 10 seconds, and at once when the session is closed, that git is killed, the switch fails and nothing has
+changed. The wait ends then also where no kill ends a git, as on a network drive that is gone. A start of a phone that
+is answered `session_closed` closes nothing any more, because the computer can have opened the session again.
 
 **Model and effort.** Kept on the record (`sessions.model`, `sessions.effort`) and set again at every start and wake
 of the backend, before any prompt. For Claude, through the vendor's own config options: `session/set_config_option`
@@ -612,9 +682,10 @@ folder had taught, a chat's start with another effort was refused. The exception
 registered folder, which the app asks for unless told otherwise. It is not trusted either, but its settings come from the
 person's own project, and monad knows it by what it wrote down when it made the copy (`writing.origin`). An agent works in
 that copy, so it only teaches the efforts of a model, never a name, a model or that one has no effort. Where the project's
-settings leave out an effort, a chat's start with that one is refused until a chat has asked the vendor. A start in
-a registered folder is not refused by the list: the vendor's start there checks the model and the effort. A native
-session runs the model of its id and has no effort; a start that names another is refused.
+settings leave out an effort, a chat's start with that one is refused until a chat has asked the vendor. A session in a
+picked folder is never a copy: what it is offered is only in its own list. A start in a registered folder is not refused
+by the list: the vendor's start there checks the model and the effort. A native session runs the model of its id and has
+no effort; a start that names another is refused.
 
 **Another model or effort in a session** (capability `options-v1`). `GET .../options` answers
 `{"models":[...],"model"?,"effort"?}`: what the session can have, in the shape of the machine's `models`, and what its
@@ -657,16 +728,20 @@ the file anew, so one that the owner has changed there since holds from then on 
   Code does not take the value of the option. That message never reached the vendor, so a phone's message is not lost.
   An error event says the vendor's reason and what to do, and in the same transaction the message goes back to the front
   of the queue, which is held. For an app the event has `"refused":"model"` or `"effort"`, the message's id as
-  `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a signed message too
-  (fix mode). Without `"waits"` another choice was made meanwhile and the message goes on by itself, unless the phone may
-  not write there any more, where it stays held, or was revoked, where it is taken back. `"waits"` says what held at that
-  moment, which can be over at once: a switch of the mode that waited for this very start ends after it, one that fails
-  takes the mode back, and a choice made through another monadd sends nothing. So an app reads the session's `mode`, and
-  whether its queue is `held`, beside it. Choosing another model sends the message, and for
-  a refused effort another effort does too; in fix mode a signed message is needed too, since the change is
-  not signed, and the same goes after a restart or a cancel. The log then has two prompts with one `monad.sh/promptId`,
-  of which the vendor got the second. Until it starts again a repeat of the message answers `queued`, and it can be
-  taken back. When somebody chose another model while the vendor was still starting, the message goes on by itself.
+  `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a message too. That is
+  a signed one where messages are signed (in fix mode, and in a picked folder that is no repository), and any one where
+  the phone may not write at that moment, once it may again. A message that waits without a signature where one is
+  needed is taken back and sent again, as the sentence says. Without `"waits"` another choice was made meanwhile and the
+  message goes on by itself, unless the phone may not write there any more, where it stays held, or was revoked, where
+  it does not go back to the queue. `"waits"` says what held at that moment, a switch to fix mode that is under way
+  counted as done. That can be over at once: another switch of the mode ends after it, one that fails takes the mode
+  back, and a choice made through another monadd sends nothing. So an app reads the summary's `signsMessages`, and
+  whether the queue is `held`, beside it. Choosing another model sends the message, and for a refused effort another
+  effort does too. Where messages are signed a signed one is needed too, since the change is not signed. After a restart
+  or a cancel a message is needed everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the
+  vendor got the second: the event names the first as `"notSent"`. Until it starts again a repeat of the message answers
+  `queued`, and it can be taken back. When somebody chose another model while the vendor was still starting, the message
+  goes on by itself, but not where messages are signed.
 - *Beside a switch of the mode.* A model chosen while the session's mode is being switched is kept at once, and whether
   it sends a message that waits is decided when the switch has ended, by the mode that the session has then: until then
   a switch that fails still takes the mode back (record 0007). A switch that has to open the vendor again fails when the
@@ -754,8 +829,78 @@ could not work as written:
 - Withdrawing a message needs `writable`, as closing does, and since milestone 4 a cancel.
 - A start that fails at the backend closes the session it made, and repeats get the same refusal.
 - The queue goes on when a person sends something or takes a waiting message back; there is no route to release it
-  otherwise. In fix mode a withdrawal, which the phone does not sign, does not release it: a signed message does.
+  otherwise. Where messages are signed a withdrawal, which the phone does not sign, does not release it: a signed message does.
 - A prompt from the command line on a held queue runs first; the queue goes on once its turn has ended well.
+
+## Folders of an area (`folders-v1`)
+
+The owner wants to start a session in any folder that he picks on the phone. Registering each on the computer first is
+what "Registered folders" asks for, and it stays the only way to say that a folder's code is one's own. An area is the
+smaller word: "a phone may pick a folder in here". Nothing is open before the computer names one.
+
+| | registered | picked in an area |
+|---|---|---|
+| Said on the computer | `monad project add <folder>` | `monad project add <folder> --area`, once for all in it |
+| Trust | trusted, in its own copy not | not trusted |
+| Its own copy, fix mode | yes | no (`not_registered`) |
+| The project's `CLAUDE.md` and rules | yes | no; what its settings deny or ask about holds all the same in Claude (record 0007) |
+| monad's checks tool | yes | no: checks run what the folder's own files name |
+| Messages | signed in fix mode | signed where the folder was no repository when the session started |
+
+**An area** is taken like a registered folder, by its real path, and refused where that is (a file system root, the home
+folder or one that holds it, monad's state directory). It need not be a repository. It is refused besides when it belongs
+to another user, is on another disk than the home folder, is hidden or `node_modules` or lies in such a folder, cannot be
+read, and on Windows, which has no user numbers. The disk is compared because another one can be exchanged for one with
+other folders at the same path, and because a server that does not answer would hold monadd up. The folder is read once as
+it is named, so that a question of macOS, about the documents say, comes while the person sits there. Areas have a table
+of their own, `areas`: an older monadd on the same database would take one for a registered folder.
+
+**A place** is `{"areaId", "path": ["github", "monad"]}`: the area's id and the names on the way, at most 32 of at most
+255 characters, `[]` for the area itself. monadd joins them and takes the result only when all of this holds
+(`Projects.place`): the folder's real path is exactly that path, so no link is on the way, no `..`, no other spelling
+and no other case that the disk would take for the same; no name on the way begins with a dot, is `node_modules`, or
+holds a slash, a backslash or a control character; the folder and each on the way to it belong to this user and are on
+the home folder's disk; and it is neither the home folder nor near the state directory. The list and the start ask the
+same function, so what is not shown cannot be started in. Every refusal of it is 404 `project_unavailable`, with one
+sentence, whatever the reason: that a hidden folder is there is not said.
+
+**What a phone gets.** `GET /app/v1/projects` has `areas` (id and name), `recent` (at most ten folders that phones picked
+and can still pick, the newest first, from the sessions themselves) and, for each registered folder, its place as `folder`,
+null outside every area. `POST /app/v1/folders` with a place answers the folders right below it, repositories first, then
+by name: `{"folders":[{"name","repository","projectId"}],"more"}`, at most 5,000 (`FOLDER_LEVEL_MAX`), with the id of those
+that are registered. Names only, never a path, a file or a count of files. It is not signed, as reading is not. Reading
+5,200 folders took 20 to 140 ms on the development Mac. Requests for a level that is being read share it, so one with very
+many folders is in monadd's memory once. Where the area is off the list by the end of the reading, all of them get
+`project_unavailable`.
+
+**A start** names `folder` in the place of `projectId`; both, or the area itself, is `invalid_request`. The signature covers
+the body and so the place. A registered folder named by its place is that project, with all that it may. Any other is a
+picked one: `ownCopy` is `not_registered`, the session is `interactive`, its record is `untrusted`, whatever
+`defaultTrust` would say of the folder, and its origin row says `repository` or `folder`, what it was at that moment, with
+its path and an id. The folder keeps that id: later picks get the same one, and so does a registration. The summary names
+the folder by it in `project`, but `projects` does not list it, so an older app and the mixed sessions never take a picked
+folder for a registered one. The audit's line of a start has `picked`.
+
+**Which sessions a pick opens: its own.** `Projects.writable` asks the session's origin row, never a list of folders. A
+session that a phone started while the folder was registered, or that the computer started there, has no such row, so it
+stays shut when somebody picks the folder later. A picked session is writable while its folder is registered or can still
+be picked, and is still a repository if it was one: another folder in its place can hold anything, and there an unsigned
+message would read it. The area taken away shuts it at once; named again, which gives it its id back, it opens it. It is never writable
+in another mode than `interactive` nor when trusted: a session that somebody at the computer moved to fix mode is the
+computer's.
+
+**A folder that is no repository** can hold many of them, and the agent reads in it without a question. So there every
+message is signed, not only the start (`SessionManager.signsMessages`, `signsMessages` in the summary). What the folder was
+at the start decides, so a `.git` that somebody makes there later changes nothing. A held queue goes on there as in fix
+mode, only by a signed message.
+
+**No checks tool.** monadd gives a picked session no `run_checks`, neither Claude nor its own loop: the tool runs without a
+question, and what it runs and reads follows the repository's own files. Measured: in an untrusted session it ran a
+program that the repository's git config named, and in a folder whose `.git` points elsewhere it reported on that other
+repository.
+
+**An older monadd** on the same database finds no `areas` in its table of registered folders and does not know the two
+kinds of origin, so it lists no picked folder and lets no phone write there (tried with the version before this one).
 
 ## Questions (milestone 4)
 
@@ -1910,6 +2055,16 @@ no `node:http` client, and a test holds it to that.
 
 ## What was rejected
 
+- **Registering a folder by picking it.** The right to run a project's own checks, to follow its `CLAUDE.md` and to edit a
+  copy without a question comes from a person at the computer who says that the code is theirs. A tap on a name does not
+  say that.
+- **An own copy and fix mode in a picked folder.** A copy is made by git from what `.git` holds, and a `.git` can point
+  elsewhere: one made of links to another repository gave a copy with that repository's files in it, while git named the
+  folder itself (measured). In a session that asks about every change a copy adds little.
+- **A path on the wire** for a folder, which shows the user's name, and one string with slashes, which two folders can
+  share. A place is the area's id and a list of names.
+- **A list of picked folders** with rights of its own: a pick would then open every session that somebody shut in the same
+  folder. What a session may do stands with the session.
 - **Publishing the master listener** through `tailscale serve`: shutdown, reviews with trust and any working
   directory would sit behind a token on the tailnet.
 - **Binding the tailnet address:** plain http, so everything in clear on a network that may not be the tailnet when
@@ -1989,12 +2144,39 @@ solve" there.
   close. He answers no question, starts nothing and does not write to a fix session (D4). `monad device revoke` ends it.
 - **A registered folder is the person's own code.** A session a phone starts directly in it is trusted, as `monad run`
   there would be. But since 2026-12-22 the vendor loads the user's settings only there, as in every session (decision
-  record 0007), and nothing of the project's but its deny and ask rules. A session of the computer's in that folder
-  also has the project's `CLAUDE.md` and rules, when it is interactive, and the user's MCP servers of the scope `user`. Which session a phone started is what `app_starts` says, so
-  this holds for older ones too, from their next start on. The cost: no `CLAUDE.md`, rules, skills, agents or commands
-  of the project's in these sessions, and no MCP server but monad's own, the user's included (decision record 0009).
+  record 0007), and of the project's its `CLAUDE.md`, its rules and what its settings deny or ask about. The same goes
+  for a copy of the folder. So whoever registers a repository of somebody else's takes that person's text for their own:
+  the model is told to follow it, also in a fix session in a copy, which reads every file of the user's account without a
+  question. The cost of the rest: no skills, agents or commands of the project's in these sessions, and no MCP server
+  but monad's own. An interactive session of the computer's in that folder has the user's own of the scope `user` as
+  well (decision record 0009). Which session a phone started is what `app_starts` says, so all this holds for older ones
+  too, from their next start on.
   A phone can send messages to such interactive sessions without an approval, and they then run only what needs no
-  question (D4).
+  question (D4). That is why a picked folder is not registered by the picking, and why the answer of `monad project add`
+  says what registering one means.
+- **The names in an area.** Whoever holds the unlocked phone sees the names of the folders there, though none of their
+  files, without an approval. He starts nothing.
+- **What an agent reads in a picked folder.** In the folder of the session Claude and monad's own loop read every file
+  without a question, `.env` too. A rule of the user, or one in the settings of that very folder, keeps Claude from it.
+  A rule of a folder above or below it does not count: pick `app/web`, and what `app/.claude/settings.json` denies is
+  read. monad's own loop knows no rules at all. In a picked repository the first message is signed and the next ones are
+  not, as in a registered folder. And what a stranger wrote there, a README say, can still steer the agent. It asks
+  before every command, change and web page, so the person who answers is the lock.
+- **A yes to git in a picked folder.** A clone brings no git config, but an unpacked archive or a copied folder can, and
+  that can name programs. In the session's own repository monad turns off its hooks, filters and drivers, and everywhere
+  what signs, what checks a signature, and the clean-up that git starts by itself after a commit (record 0009). The rest
+  stays on, since git has no one switch for it: the filters and drivers of a repository further down or of a submodule,
+  and from git 2.54 on the hooks that its config names; what a fetch, a pull or a push runs for the remote; and any other
+  program that a config can name for a command. Record 0009 has examples of those, and no full list. So a yes to a git
+  command there can run a program that the question does not show. The app is to say so under a picked folder.
+- **Two folders with names that look alike.** The app writes out signs that do not show. A letter of another alphabet that
+  looks like a Latin one stays what it is. The start's approval names the folder with the one above it.
+- **A folder that is exchanged at the right moment.** Between monadd's last look and the start of the agent's process a
+  program of the same user can put another one in its place, and a process has started there. The message is not sent
+  when the other one is still there as monadd looks again, which it does after every start of the agent, for the first
+  message and for a later one ("The queue"). When the first one is back by then, the message goes to that process: no
+  agent says which folder it is in. The same holds for a registered folder.
+- **A folder whose content is in iCloud only** can hold monadd up while the system fetches it (not tried).
 - **A paired phone reads everything** (milestone 3a): every session whole, what was said, every command with its output,
   the files the agent read, also of sessions outside the folders a phone may write to. That is D4's line, and why the
   request key does not leave the phone.
@@ -2134,7 +2316,13 @@ solve" there.
   `app-writing-monadd.test.ts` (a real monadd and the fake agent: the idle end and the wake, a crash in a turn with a
   queue), `apps/cli/test/project.test.ts`, `packages/protocol/test/app-writing.test.ts` (the shapes against the
   phone's field names). A close while the vendor starts or is opened again: `packages/engine/test/session-close.test.ts`,
-  `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`.
+  `session-openings.test.ts` (500 random rounds of one session that is closed and opened again, with a gate that holds
+  messages and takes them back, messages without a signature, and phones that are revoked),
+  `app-writing-monadd.test.ts`, and with the pinned Claude Code `packages/backends/test/vendor-close.test.ts`. That each
+  backend asks as it sends: `packages/backends/test/contract.ts` (the ACP client and monad's own loop),
+  `session-model.test.ts` (each reason, while Claude's model is set) and `native/provider.test.ts` (the very step, a
+  request that is repeated). A switch to fix mode that fails, and the end of monadd: `session-writing.test.ts`,
+  `session-close.test.ts` (a git that hangs) and `app-writing-monadd.test.ts` (a real monadd).
 - `options-v1`: `packages/engine/test/session-options.test.ts` (when a change holds: during a turn, while a vendor starts,
   for messages that wait, after the idle end and a restart, with a second monadd; what can never change; a refused model
   and its message, in fix mode, after a cancel, beside a second monadd and beside a switch of the mode too; what a
@@ -2182,8 +2370,22 @@ solve" there.
   waiting, at the digits and at the four, an open pairing kept or replaced, a narrow window, two phones of one name),
   and the endings a real monadd cannot be hurried into on a scripted one.
 
+- `folders-v1`: `packages/engine/test/projects.test.ts` (every refusal of an area in its words, Windows, another user's
+  folder and another disk, what a level shows, what cannot be picked, the id that a folder keeps, which sessions a pick
+  opens, the last picks, one look for a list), `apps/daemon/test/app-folders.test.ts` (through the listener in process:
+  nothing before an area is named, two dozen names that are not there for the list nor for a start, a start in a folder
+  that becomes a link meanwhile, a folder that changes while the agent starts for a later message, a start that
+  outlasts the close of its session, a refusal that leaves the connection to the next request, an area taken away and
+  named again, a session moved to fix mode, signed messages in a folder that is no repository, 5,200 folders; and with
+  a real monadd, the fake agent and a fake model server: no checks tool, and what monad's own loop asks there),
+  `packages/protocol/test/app-writing.test.ts` (the shapes, and `packages/protocol/src/folder-examples.json` for the
+  app's tests), `apps/cli/test/project.test.ts` (`--area` against a real monadd and one that is older, the list, both
+  kinds of removal).
+
 ## Revisit when
 
+- an own copy in a picked folder is wanted: it needs a rule for every part of `.git` that can lead out of the folder;
+- Windows is to have areas: it needs the owner of a folder and what makes one hidden there;
 - the first development build shows what a signature for each request costs on a phone ("Proof on both sides");
 - the app is to ask something while the phone is locked: then the request key has to be usable from the first unlock on;
 - a person wants the model to change within a turn: `set_config_option` was not measured during one;

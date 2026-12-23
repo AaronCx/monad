@@ -80,7 +80,8 @@ async function setup(vendor: Partial<SessionBackend> = {}) {
     createBackend: (_record, given) => {
       hooks = given;
       return {
-        prompt: ({ prompt }) => {
+        prompt: ({ prompt }, beforeSend) => {
+          beforeSend();
           prompts.push(prompt[0]?.type === "text" ? prompt[0].text : "");
           return new Promise((resolve) => turns.push((stopReason) => resolve({ stopReason })));
         },

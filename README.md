@@ -135,25 +135,34 @@ No session loads a project's Claude Code settings, not even one in your own fold
 There they could send your conversation and your login to another server, start programs and open
 files, with no question. What a project still brings:
 
-- In an interactive session you start in your own folder on the computer: its `CLAUDE.md`,
-  `.claude/CLAUDE.md` and `.claude/rules`, with the files of the folder that these import, and those
-  outside it that you allowed for this folder in `claude` itself. Not `CLAUDE.local.md`, not a rule that
-  has `paths:`, and not the `CLAUDE.md` of a folder above or below. None of it in fix mode. None of it
-  either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out of the folder: such a
-  link can put any file of your computer before the model, so monad leaves it out and says so. It
-  looks again before each message.
-- In a session in your own folder, from the phone too: the deny and ask rules of its
-  `.claude/settings.json` and `.claude/settings.local.json`, as they were when the session started.
-  When monad cannot read one of these files, the session does not start. The computer names the file; the
-  phone says only that the session's agent could not start.
+- In a session in your own folder, interactive or fix, and in the copy of it that a session from the phone
+  can have: its `CLAUDE.md`, `.claude/CLAUDE.md` and `.claude/rules`, with the files of the folder that
+  these import, and those outside it that you allowed for this folder in `claude` itself. Not
+  `CLAUDE.local.md`, not a rule that has `paths:`, and not the `CLAUDE.md` of a folder above or below. An
+  `AGENTS.md` counts only when `CLAUDE.md` imports it. None of it in a review or a session of a pull
+  request. None of it either when `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` is a link that leads out
+  of the folder: such a link can put any file of your computer before the model, so monad leaves it out
+  and says so. It looks again before each message.
+- In the same sessions, and in every other with Claude Code that a phone started: the deny and ask rules
+  of its `.claude/settings.json` and `.claude/settings.local.json`, as they were when the session started.
+  Those of a folder above or below do not count, so a session that you start in `app/web` does not have
+  the rules of `app`. monad's own loop knows none of these rules, nor the `CLAUDE.md`. When monad cannot
+  read one of these files, the session does not start. The computer names the file; the phone says that it
+  is one in the project's `.claude` folder.
+
+So register a repository of somebody else's only when you would follow what its `CLAUDE.md` says: the model
+takes it for yours. From a phone you can work in one without that ([an area](#pairing-a-phone)). A copy
+has only what is committed, but for the deny and ask rules, which monad reads in your folder too. They
+hold for the files of both: with `Read(./.env)` in your project, the agent of a copy does not read the
+`.env` of your folder either. A rule with such a relative path in your own `~/.claude/settings.json` holds
+for the copy only.
 
 Its skills, agents and commands, the servers in its `.mcp.json` and its other settings are not there. Only
 `availableModels` in them still decides which models you can choose for a session in that folder.
 Your own `CLAUDE.md` and skills are. So are your own MCP servers in an interactive session you start in
 your own folder on the computer, but only those of the scope `user`: `claude mcp add` without a scope adds
 a server for one folder alone, and monad does not load that one. Add it with `claude mcp add --scope user`.
-A session you start from the phone has no MCP server and none of the project's
-instructions.
+A session you start from the phone has none of your MCP servers.
 
 An agent can ask for permission between turns. If no client is connected, use `monad ls`
 to find the session and `monad attach <id>` to answer. After the last held question,
@@ -378,8 +387,9 @@ in, not installed or not answering, with a sentence about what to do. The app do
 monad needs to know of a program before it offers it.
 
 The computer also lets a paired phone change the model or effort of a session that is there, from its next
-message on. The program and the provider stay as they were, and Claude asks before it acts on every model. A message whose model Claude Code no longer
-offers waits until you choose another one. When the model's server refuses it instead, the turn fails: choose
+message on. The program and the provider stay as they were, and Claude asks before it acts on every model. A message
+whose model Claude Code no longer offers waits until you choose another one. Where messages need your fingerprint,
+send one more after that. When the model's server refuses it instead, the turn fails: choose
 another model and send a new message, and that model sees the first one too. The app's screen for this has run
 on demo data only.
 
@@ -427,15 +437,31 @@ For a lost phone, run `monad device revoke <name or id>` on each computer and re
 your tailnet. To withdraw the app listener from the tailnet, run `monad device unexpose`.
 [Decision record 0014](docs/decisions/0014-app-door.md) describes the boundaries.
 
-The ordinary API lets a paired device read all ordinary sessions. To let it work in a repository
-or in its own worktree, register the folder on the computer. Plain chats need no folder.
+The ordinary API lets a paired device read all ordinary sessions. Where it may work, you say on the
+computer. Plain chats need no folder.
 
 ```
-monad project add .              # the top of a git repository, by its real path
+monad project add .                     # your own code: the top of a git repository, by its real path
+monad project add ~/Developer --area    # a phone may pick any folder in here
 monad project list
 ```
 
-Use `monad project remove <name or id>` to withdraw write access to that folder.
+A registered folder counts as your own code: a session there can have its own copy and fix mode, and it
+follows the folder's `CLAUDE.md`. In an area the phone sees the names of the folders, one level at a
+time, and starts a session in any of them with a fingerprint. monad takes nothing there for yours. Such a
+session works in the folder itself and asks before every command, change and web page. It has no copy, no
+fix mode, no `CLAUDE.md` and no checks. It reads every file in its folder without asking, so in one
+that is not a git repository each message needs the fingerprint too. Hidden folders, links,
+`node_modules`, other disks and other users' folders are left out. Windows has no areas yet, and
+the app has no screen for them yet.
+
+Before you say yes to a git command in such a folder, know where the folder came from. An unpacked archive
+can bring a `.git/config` that names programs of its own. monad turns off those that run with no word about
+them: its hooks, filters and drivers, and what signs. It cannot turn off all: not those of a repository
+further down or of a submodule, nor those that a fetch or a push runs, nor one that the config names for a
+command, as an alias does.
+
+`monad project remove <name or id>` takes either back.
 
 A phone answers questions only in sessions it may write to, once, and never for good: "always" stays at
 the computer, and so does a yes to a question that is too large to show whole or that leaves out what it

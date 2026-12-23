@@ -47,6 +47,9 @@ export {
   LEGACY_BASELINE_PATH,
 } from "./config/allowlist";
 
+// How monad starts a program and waits for it
+export { execFile } from "./exec-file";
+
 // Diff + git helpers
 export { parseAddedLines } from "./diff/parse";
 export {
@@ -57,7 +60,7 @@ export {
   commitsBetween,
   detectDefaultBranch,
 } from "./git/diff";
-export { requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "./git/run";
+export { NO_LAZY_FETCH, NO_REMOTE, requireUntrustedGit, SAFE_GIT_ARGS, safeGitEnv, setGitVersion } from "./git/run";
 
 export { readSmallFile } from "./manifest";
 

@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
+import { ProjectRulesError, type SessionClient, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { SessionMode, SessionPr, TrustLevel } from "@aaroncx/protocol";
 import {
   createClaudeBackend,
   defaultChildEnv,
+  refusingRules,
   vendorMayLoadProjectInstructions,
   vendorSessionMeta,
 } from "../src/index.ts";
@@ -19,10 +20,11 @@ import {
  * `_meta.claudeCode.options`: Remote Control and auto mode off and
  * bypassPermissions out of the session always, the user settings tier only,
  * strict MCP config for every session but a plain interactive one that the
- * computer started in the user's own directory, no plugin, and the settings
- * that make the vendor ask before it acts, in a review with those that take
- * the user's allow rules away (decision record 0007; vendor-asks.test.ts shows
- * what each is for).
+ * computer started in the user's own directory, the project's instructions
+ * where the folder is the user's own or a phone's copy of it, no plugin, and
+ * the settings that make the vendor ask before it acts, in a review with those
+ * that take the user's allow rules away (decision record 0007;
+ * vendor-asks.test.ts shows what each is for).
  *
  * The fake agent records each session/new and session/load as one JSON line
  * in <cwd>/fake-agent-mcp.jsonl, `_meta` included.
@@ -92,7 +94,7 @@ const EVERY = {
   allowDangerouslySkipPermissions: false,
 };
 
-/** The options of a session whose model may be given the project's instructions. */
+/** The options of an interactive session that the computer started in the user's own folder: with the user's own servers. */
 const OWN_FOLDER_META = {
   claudeCode: {
     options: {
@@ -103,7 +105,10 @@ const OWN_FOLDER_META = {
   },
 };
 
-/** The options a trusted session gets otherwise: a fix, one with a PR, or one that a phone started. */
+/** The same without those servers: a fix session, or one that a phone started. */
+const INSTRUCTED_META = { claudeCode: { options: { ...OWN_FOLDER_META.claudeCode.options, strictMcpConfig: true } } };
+
+/** The options where the project's instructions do not count: with a PR, or in a folder that is not the user's own. */
 const USER_TIER_ONLY_META = {
   claudeCode: {
     options: {
@@ -135,7 +140,7 @@ const REVIEW_META = {
  * turn (vendor-startup-git.test.ts), and not for a worktree of its own
  * (vendor-worktrees.test.ts).
  */
-function untrusted(meta: typeof USER_TIER_ONLY_META | typeof REVIEW_META) {
+function untrusted(meta: typeof USER_TIER_ONLY_META | typeof INSTRUCTED_META | typeof REVIEW_META) {
   const { options } = meta.claudeCode;
   return {
     claudeCode: {
@@ -148,6 +153,7 @@ function untrusted(meta: typeof USER_TIER_ONLY_META | typeof REVIEW_META) {
   };
 }
 const UNTRUSTED_META = untrusted(USER_TIER_ONLY_META);
+const COPY_META = untrusted(INSTRUCTED_META);
 const UNTRUSTED_REVIEW_META = untrusted(REVIEW_META);
 
 interface RecordedOpen {
@@ -213,11 +219,24 @@ function managerOver(store: SessionStore, ...flags: string[]): SessionManager {
       command: [process.execPath, FIXTURE, ...flags],
       env: { ...defaultChildEnv({}), HOME: home, USERPROFILE: home },
       startedByPhone: (id) => store.writing.startedByPhone(id),
+      copiedFrom: (id) => store.writing.copiedFrom(id),
     }),
   });
   cleanups.push(() => manager.shutdown());
   return manager;
 }
+
+/** Notes a session as monadd does when a phone starts one, with the folder that its own is a copy of, if it is one. */
+function noteStart(store: SessionStore, sessionId: string, cwd: string, copyOf?: string): void {
+  store.writing.recordStart({ deviceId: "phone", promptId: "first", bodySha256: "", sessionId });
+  if (copyOf !== undefined) {
+    const { id } = store.writing.addProject(copyOf, "app");
+    store.writing.setOrigin({ sessionId, kind: "copy", path: cwd, projectId: id });
+  }
+}
+
+/** A folder's path in a rule: with a slash before the letter of a Windows drive. */
+const asTheVendorWrites = (folder: string) => folder.replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`).replaceAll("\\", "/");
 
 function memoryStore(): SessionStore {
   const store = new SessionStore({ dbPath: ":memory:" });
@@ -231,38 +250,63 @@ async function restore(store: SessionStore, id: string, ...flags: string[]): Pro
   await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "after restart" }] });
 }
 
-describe("vendorMayLoadProjectInstructions (decision record 0009)", () => {
+describe("what counts of the user's and the project's configuration (decision records 0007 and 0009)", () => {
   // Every combination, spelled out rather than recomputed, so the table is
-  // the rule. Only in the first row may the model be given the directory's own
-  // instructions, and not when a phone started the session.
-  const table: Array<[SessionMode, TrustLevel, SessionPr | undefined, boolean]> = [
-    ["interactive", "trusted", undefined, true],
-    ["interactive", "trusted", PR, false],
-    ["interactive", "untrusted", undefined, false],
-    ["interactive", "untrusted", PR, false],
-    ["review", "trusted", undefined, false],
-    ["review", "trusted", PR, false],
-    ["review", "untrusted", undefined, false],
-    ["review", "untrusted", PR, false],
-    ["fix", "trusted", undefined, false],
-    ["fix", "trusted", PR, false],
-    ["fix", "untrusted", undefined, false],
-    ["fix", "untrusted", PR, false],
+  // the rule. Three things, each with a condition of its own: the project's
+  // instructions, the deny and ask rules, and the user's own MCP servers.
+  // monadd makes a copy of a folder for a phone's session only. One of a
+  // phone's that is not trusted and no copy is not in a folder of the user's.
+  type Row = [mode: SessionMode, trust: TrustLevel, pr: SessionPr | undefined, computer: string, phone: string, copy: string];
+  const table: Row[] = [
+    ["interactive", "trusted", undefined, "instructions, project's rules, servers", "instructions, project's rules", "instructions, project's rules"],
+    ["interactive", "trusted", PR, "", "", ""],
+    ["interactive", "untrusted", undefined, "", "project's rules", "instructions, project's rules"],
+    ["interactive", "untrusted", PR, "", "", ""],
+    ["review", "trusted", undefined, "user's rules", "user's rules", "user's rules"],
+    ["review", "trusted", PR, "user's rules", "user's rules", "user's rules"],
+    ["review", "untrusted", undefined, "user's rules", "user's rules", "user's rules"],
+    ["review", "untrusted", PR, "user's rules", "user's rules", "user's rules"],
+    ["fix", "trusted", undefined, "instructions, project's rules", "instructions, project's rules", "instructions, project's rules"],
+    ["fix", "trusted", PR, "", "", ""],
+    ["fix", "untrusted", undefined, "", "project's rules", "instructions, project's rules"],
+    ["fix", "untrusted", PR, "", "", ""],
   ];
-  for (const [mode, trust, pr, expected] of table) {
-    for (const fromPhone of [false, true]) {
-      const may = expected && !fromPhone;
-      const what = `${mode}, ${trust}, ${pr ? "with a PR" : "no PR"}, from the ${fromPhone ? "phone" : "computer"}`;
-      test(`${what}: ${may ? "may" : "may not"}`, () => {
-        const session = { mode, trust, pr, fromPhone };
-        const userTier = mode === "review" ? REVIEW_META : USER_TIER_ONLY_META;
-        expect(vendorMayLoadProjectInstructions(session)).toBe(may);
-        expect(vendorSessionMeta(session)).toEqual(
-          may ? OWN_FOLDER_META : trust === "trusted" ? userTier : untrusted(userTier),
-        );
+  for (const [mode, trust, pr, ...counts] of table) {
+    for (const [index, where] of ["the computer", "a phone", "a phone, in a copy"].entries()) {
+      const what = counts[index] as string;
+      test(`${mode}, ${trust}, ${pr ? "with a PR" : "no PR"}, from ${where}: ${what || "nothing"}`, () => {
+        const [cwd, original] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
+        for (const [dir, file, rule] of [
+          [home, "settings.json", "Read(user)"],
+          [cwd, "settings.json", "Read(project)"],
+          [original, "settings.json", "Read(not committed)"],
+          [original, "settings.local.json", "Read(mine)"],
+        ] as const) {
+          mkdirSync(join(dir, ".claude"), { recursive: true });
+          writeFileSync(join(dir, ".claude", file), JSON.stringify({ permissions: { deny: [rule] } }));
+        }
+        const copiedFrom = index === 2 ? original : undefined;
+        const session = { mode, trust, pr, fromPhone: index > 0, copiedFrom };
+        const instructions = what.includes("instructions");
+        expect(vendorMayLoadProjectInstructions(session)).toBe(instructions);
+        // Those of the registered folder once more for the folder itself, by its whole path.
+        const folders = ["not committed", "mine"].flatMap((name) => [`Read(${name})`, `Read(/${asTheVendorWrites(original)}/**/${name})`]);
+        const rules = what.includes("project's rules") ? ["Read(project)", ...(copiedFrom ? folders : [])] : [];
+        expect(refusingRules(session, cwd, { HOME: home, USERPROFILE: home }).deny).toEqual(what === "user's rules" ? ["Read(user)"] : rules);
+        const own = what.includes("servers") ? OWN_FOLDER_META : instructions ? INSTRUCTED_META : USER_TIER_ONLY_META;
+        const meta = mode === "review" ? REVIEW_META : own;
+        expect(vendorSessionMeta(session)).toEqual(trust === "trusted" ? meta : untrusted(meta as typeof INSTRUCTED_META));
       });
     }
   }
+
+  test("a path that says where it is meant from counts once for a copy, and so does a rule of no file", () => {
+    const [cwd, copiedFrom] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
+    mkdirSync(join(copiedFrom, ".claude"));
+    const permissions = { deny: ["Read(//srv/**)", "Read(~/.ssh/**)", "Read", "Bash(rm /x)", "WebFetch(domain:a.example)"], ask: ["Edit(//srv/a)"] };
+    writeFileSync(join(copiedFrom, ".claude", "settings.json"), JSON.stringify({ permissions }));
+    expect(refusingRules({ mode: "fix", trust: "untrusted", fromPhone: true, copiedFrom }, cwd, {})).toEqual(permissions);
+  });
 });
 
 describe("session options on create and on restore", () => {
@@ -271,17 +315,14 @@ describe("session options on create and on restore", () => {
     mode: SessionMode;
     trust: TrustLevel;
     pr?: SessionPr;
-    fromPhone?: boolean;
+    fromPhone?: "folder" | "copy";
     meta: unknown;
   }> = [
     { label: "interactive", mode: "interactive", trust: "trusted", meta: OWN_FOLDER_META },
-    {
-      label: "interactive, from a phone",
-      mode: "interactive",
-      trust: "trusted",
-      fromPhone: true,
-      meta: USER_TIER_ONLY_META,
-    },
+    { label: "interactive, from a phone", mode: "interactive", trust: "trusted", fromPhone: "folder", meta: INSTRUCTED_META },
+    { label: "interactive, from a phone in a copy", mode: "interactive", trust: "untrusted", fromPhone: "copy", meta: COPY_META },
+    { label: "fix, from a phone in a copy", mode: "fix", trust: "untrusted", fromPhone: "copy", meta: COPY_META },
+    { label: "interactive, from a phone in no folder of the user's", mode: "interactive", trust: "untrusted", fromPhone: "folder", meta: UNTRUSTED_META },
     { label: "review, trusted", mode: "review", trust: "trusted", pr: PR, meta: REVIEW_META },
     {
       label: "review, untrusted",
@@ -290,7 +331,8 @@ describe("session options on create and on restore", () => {
       pr: PR,
       meta: UNTRUSTED_REVIEW_META,
     },
-    { label: "fix", mode: "fix", trust: "untrusted", pr: PR, meta: UNTRUSTED_META },
+    { label: "fix", mode: "fix", trust: "trusted", meta: INSTRUCTED_META },
+    { label: "fix of a PR", mode: "fix", trust: "untrusted", pr: PR, meta: UNTRUSTED_META },
   ];
 
   for (const { label, mode, trust, pr, fromPhone, meta } of cases) {
@@ -300,10 +342,15 @@ describe("session options on create and on restore", () => {
       const first = managerOver(store);
       const record = first.createRecord({ cwd, mode, trust, pr });
       if (fromPhone) {
-        store.writing.recordStart({ deviceId: "phone", promptId: "first", bodySha256: "", sessionId: record.id });
+        noteStart(store, record.id, cwd, fromPhone === "copy" ? tempDir("monad-vendor-options-") : undefined);
       }
       await first.activate(record.id);
       await first.shutdown();
+      // A folder that is taken off the list since leaves its copies what they were.
+      const project = store.writing.projects()[0];
+      if (project) {
+        store.writing.removeProject(project.id);
+      }
       await restore(store, record.id);
 
       const opens = recordedOpens(cwd);
@@ -344,17 +391,18 @@ describe.skipIf(process.platform === "win32")("instructions that a link leads ou
       [".claude/CLAUDE.md", "../../elsewhere/CLAUDE.md"],
       [".claude", "../elsewhere"],
     ] as const;
+    const message = (at: string) => `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): <cwd>/${at} is a link that leads out of the folder, or nowhere`;
     for (const [at, to] of links) {
-      const message = `the model does not get this project's instructions (CLAUDE.md, .claude/CLAUDE.md, .claude/rules): <cwd>/${at} is a link that leads out of the folder, or nowhere`;
-      expect({ at, to, ...(await open(at, to)) }).toEqual({ at, to, meta, errors: [message] });
+      expect({ at, to, ...(await open(at, to)) }).toEqual({ at, to, meta, errors: [message(at)] });
     }
+    expect(await open("CLAUDE.md", "nowhere", "fix")).toEqual({ meta: USER_TIER_ONLY_META, errors: [message("CLAUDE.md")] });
   });
 
   test("are given to the model where the link stays in the folder, and a session without them says nothing", async () => {
     for (const [at, to] of [["CLAUDE.md", "docs/CLAUDE.md"], [".claude", "docs"], [".claude/CLAUDE.md", "<cwd>/docs/CLAUDE.md"]] as const) {
       expect({ at, ...(await open(at, to)) }).toEqual({ at, meta: OWN_FOLDER_META, errors: [] });
     }
-    expect(await open("CLAUDE.md", "../elsewhere/CLAUDE.md", "fix")).toEqual({ meta: USER_TIER_ONLY_META, errors: [] });
+    expect(await open("CLAUDE.md", "../elsewhere/CLAUDE.md", "review")).toEqual({ meta: REVIEW_META, errors: [] });
   });
 });
 
@@ -389,6 +437,7 @@ describe("the user's own rules in a review", () => {
       settings(content);
       const refused = `monad cannot read the permission rules in ${join(home, ".claude", "settings.json")}, and starts no review without the ones that deny. Fix the file and try again.`;
       await expect(open("review")).rejects.toThrow(refused);
+      await expect(open("review")).rejects.not.toBeInstanceOf(ProjectRulesError);
       // The vendor reads them itself there.
       expect(await open("fix")).toEqual(EVERY.managedSettings as never);
     }
@@ -400,16 +449,27 @@ describe("the project's own rules", () => {
     mkdirSync(join(cwd, ".claude"), { recursive: true });
     writeFileSync(join(cwd, ".claude", file), content);
   };
-  const open = async (cwd: string, session: { mode: SessionMode; trust: TrustLevel; pr?: SessionPr }) => {
-    await managerOver(memoryStore()).create({ cwd, ...session });
+  const open = async (cwd: string, session: { mode: SessionMode; trust: TrustLevel; pr?: SessionPr; fromPhone?: boolean }, copyOf?: string) => {
+    const store = memoryStore();
+    const manager = managerOver(store);
+    const { fromPhone, ...fields } = session;
+    const { id } = manager.createRecord({ cwd, ...fields });
+    if (fromPhone) {
+      noteStart(store, id, cwd, copyOf);
+    }
+    await manager.activate(id);
     const { claudeCode } = recordedOpens(cwd)[0]?._meta as typeof REVIEW_META;
     return claudeCode.options.managedSettings.permissions;
   };
 
-  test("those that deny or ask go with a session in the user's own folder, and with no other", async () => {
+  test("those that deny or ask go with a session in the user's own folder and with every one of a phone's, and with no other", async () => {
+    const all = { deny: ["Read(/a)", "Read(b)", ...DENIES], ask: ["Bash(c)"] };
     const asSent: Array<[Parameters<typeof open>[1], unknown]> = [
-      [{ mode: "interactive", trust: "trusted" }, { deny: ["Read(/a)", "Read(b)", ...DENIES], ask: ["Bash(c)"] }],
-      [{ mode: "fix", trust: "trusted" }, { deny: ["Read(/a)", "Read(b)", ...DENIES], ask: ["Bash(c)"] }],
+      [{ mode: "interactive", trust: "trusted" }, all],
+      [{ mode: "fix", trust: "trusted" }, all],
+      [{ mode: "interactive", trust: "trusted", fromPhone: true }, all],
+      [{ mode: "interactive", trust: "untrusted", fromPhone: true }, all],
+      [{ mode: "fix", trust: "untrusted", fromPhone: true }, all],
       // A pull request could keep a file from its reviewer.
       [{ mode: "review", trust: "trusted" }, { deny: DENIES, ask: ASKS }],
       [{ mode: "fix", trust: "trusted", pr: PR }, { deny: DENIES, ask: [] }],
@@ -423,12 +483,30 @@ describe("the project's own rules", () => {
     }
   });
 
+  test("those of the registered folder count in a copy too, where git may not have carried them", async () => {
+    const [cwd, original] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
+    put(cwd, "settings.json", JSON.stringify({ permissions: { deny: ["Read(/a)"] } }));
+    put(original, "settings.json", JSON.stringify({ permissions: { deny: ["Read(not committed)"] } }));
+    put(original, "settings.local.json", JSON.stringify({ permissions: { deny: ["Read(b)"], ask: ["Bash(c)", "Read(d)"] } }));
+    const copy = { mode: "interactive", trust: "untrusted", fromPhone: true } as const;
+    const [first, second, third] = ["not committed", "b", "d"].map((name) => [`Read(${name})`, `Read(/${asTheVendorWrites(original)}/**/${name})`]) as [string[], string[], string[]];
+    expect(await open(cwd, copy, original)).toEqual({ deny: ["Read(/a)", ...first, ...second, ...DENIES], ask: ["Bash(c)", ...third] });
+  });
+
   test("no session starts when they cannot be read", async () => {
+    const unreadable = '{ "env": { "KEY": "secret" }, // a note\n }';
+    const refused = (dir: string, file: string) =>
+      new ProjectRulesError(`monad cannot read the permission rules in ${join(dir, ".claude", file)}, and starts no session without the ones that deny. Fix the file and try again.`);
     for (const file of ["settings.json", "settings.local.json"]) {
       const cwd = tempDir("monad-vendor-options-");
-      put(cwd, file, '{ "env": { "KEY": "secret" }, // a note\n }');
-      const refused = `monad cannot read the permission rules in ${join(cwd, ".claude", file)}, and starts no session without the ones that deny. Fix the file and try again.`;
-      await expect(open(cwd, { mode: "interactive", trust: "trusted" })).rejects.toThrow(refused);
+      put(cwd, file, unreadable);
+      await expect(open(cwd, { mode: "interactive", trust: "trusted" })).rejects.toThrow(refused(cwd, file));
+      await expect(open(cwd, { mode: "interactive", trust: "untrusted", fromPhone: true })).rejects.toBeInstanceOf(ProjectRulesError);
+    }
+    for (const file of ["settings.json", "settings.local.json"]) {
+      const [cwd, original] = [tempDir("monad-vendor-options-"), tempDir("monad-vendor-options-")];
+      put(original, file, unreadable);
+      await expect(open(cwd, { mode: "fix", trust: "untrusted", fromPhone: true }, original)).rejects.toThrow(refused(original, file));
     }
   });
 
@@ -559,7 +637,7 @@ describe("a mode switch that changes the options reopens the vendor session", ()
       from: "interactive",
       to: "fix",
       before: OWN_FOLDER_META,
-      after: USER_TIER_ONLY_META,
+      after: INSTRUCTED_META,
       modes: ["default", "default"],
     },
     {
@@ -579,7 +657,7 @@ describe("a mode switch that changes the options reopens the vendor session", ()
     {
       from: "fix",
       to: "interactive",
-      before: USER_TIER_ONLY_META,
+      before: INSTRUCTED_META,
       after: OWN_FOLDER_META,
       modes: ["default", "default"],
     },

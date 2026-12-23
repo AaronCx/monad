@@ -1,5 +1,4 @@
-import { execFile } from "node:child_process";
-import { diffBetween } from "@aaroncx/checks";
+import { diffBetween, execFile } from "@aaroncx/checks";
 import { SAFE_GIT_ARGS } from "@aaroncx/engine";
 import { methods } from "@agentclientprotocol/sdk";
 import {

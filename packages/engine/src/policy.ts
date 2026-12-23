@@ -2093,6 +2093,9 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
       if (over?.aborted) {
         return CANCELLED;
       }
+      if (this.resolveContext(sessionId)?.mode !== mode) {
+        return await this.request(sessionId, params, client, signal, over); // Switched meanwhile: the new mode decides.
+      }
     }
     this.hooks.persistRequested(sessionId, params, logged);
     const by = byForMode(mode);
@@ -2133,7 +2136,6 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     over?: AbortSignal,
   ): Promise<RequestPermissionResponse> {
     const { rawInput } = params.toolCall;
-    const by = byForMode(context.mode);
     const preparing = { sessionId, cancelled: false };
     this.preparing.add(preparing);
     let plan: ChecksPlan | undefined;
@@ -2148,8 +2150,11 @@ export class ModeAwarePermissionPolicy implements PermissionPolicy {
     if (over?.aborted) {
       return CANCELLED;
     }
+    // As it is now: the look at the commands took a while.
+    const now = this.resolveContext(sessionId) ?? context;
+    const by = byForMode(now.mode);
     let asked = params;
-    if (!plan?.commands.every((command) => isAllowedInFix(command, context))) {
+    if (!plan?.commands.every((command) => isAllowedInFix(command, now))) {
       const text = `in ${context.cwd}:\n${plan?.commands.join("\n") ?? "monad cannot tell which commands"}`;
       asked = {
         ...params,

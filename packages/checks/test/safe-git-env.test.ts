@@ -92,6 +92,83 @@ test("a config git cannot read fails, instead of passing as one that names nothi
   await expect(safeGitEnv(dir, env)).rejects.toThrow("git config failed");
 });
 
+test.skipIf(process.platform === "win32")("a config that never ends fails too, and git ends with it", async () => {
+  rmSync(join(dir, ".git", "config"));
+  execFileSync("mkfifo", [join(dir, ".git", "config")]); // An unpacked archive can bring a pipe.
+  await expect(safeGitEnv(dir, env)).rejects.toThrow("git config failed");
+}, 60_000);
+
+describe("a repository whose own config can be a stranger's", () => {
+  const write = (args: string[]) => ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args, "--allow-empty", "-m", "x"];
+
+  /** Whose programs git runs for `args`: each leaves its name. */
+  function whose(args: string[], extra: Record<string, string> = {}): string[] {
+    const log = join(dir, "ran.log");
+    rmSync(log, { force: true });
+    spawnSync("git", args, { cwd: dir, env: { ...env, ...extra } as NodeJS.ProcessEnv });
+    return existsSync(log) ? [...new Set(readFileSync(log, "utf8").trim().split("\n"))] : [];
+  }
+
+  function program(name: string): string {
+    const at = join(dir, `${name}.sh`).replaceAll("\\", "/");
+    writeFileSync(at, `#!/bin/sh\necho ${name} >> '${dir.replaceAll("\\", "/")}/ran.log'\n`, { mode: 0o755 });
+    return at;
+  }
+
+  test("none of its programs signs or checks a signature, also below it, and the user's own do", async () => {
+    git(write(["commit"]));
+    const signed = git(["cat-file", "commit", "HEAD"]).replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n");
+    writeFileSync(join(dir, "signed"), signed);
+    git(["update-ref", "HEAD", git(["hash-object", "-t", "commit", "-w", "signed"]).trim()]);
+    const theirs = program("theirs");
+    config("log.showSignature", "true");
+    config("gpg.x509.program", theirs);
+    config("gpg.ssh.defaultKeyCommand", theirs);
+    // An included file and the one of a worktree are the repository's as well.
+    config("include.path", "more");
+    git(["config", "-f", ".git/more", "gpg.openpgp.program", theirs]);
+    git(["init", "-q", "below"]);
+    git(["-C", "below", "config", "extensions.worktreeConfig", "true"]);
+    git(["-C", "below", "config", "--worktree", "gpg.program", theirs]);
+    const runs = [
+      ["log", "--oneline"],
+      ["show", "--stat"],
+      ["-c", "log.showSignature=false", "log", "--format=%G?"],
+      write(["commit", "-S"]),
+      write(["-c", "gpg.format=x509", "commit", "-S"]),
+      write(["-c", "gpg.format=ssh", "commit", "-S"]),
+      write(["-C", "below", "commit", "-S"]),
+    ];
+    expect(runs.map((args) => whose(args))).toEqual(runs.map(() => ["theirs"]));
+
+    const mine = program("mine");
+    // gpg.program is another name of the first.
+    for (const key of ["gpg.openpgp.program", "gpg.x509.program", "gpg.ssh.defaultKeyCommand"]) {
+      git(["config", "--global", key, mine]);
+    }
+    const safe = await safeGitEnv(dir, env, { strangersConfig: true });
+    expect(runs.map((args) => whose(args, safe))).toEqual(runs.map(() => ["mine"]));
+    // Without it, as in a review, the repository is the user's own, and so is what its config names.
+    expect(whose(["log"], await safeGitEnv(dir, env))).toEqual(["theirs"]);
+  });
+
+  test("where the user names no program it is git's own, whatever the repository or its worktree says", async () => {
+    config("extensions.worktreeConfig", "true");
+    config("--worktree", "gpg.ssh.program", "./theirs.sh");
+    config("gpg.program", "./theirs.sh");
+    const safe = await safeGitEnv(dir, env, { strangersConfig: true });
+    const value = (key: string) => git(["config", key], safe).trim();
+    expect(["gpg.program", "gpg.x509.program", "gpg.ssh.program", "gpg.ssh.defaultKeyCommand"].map(value)).toEqual(["gpg", "gpgsm", "ssh-keygen", ""]);
+  });
+
+  test("a commit starts no maintenance, which can run a program of its config", async () => {
+    const trace = (extra: Record<string, string>) =>
+      spawnSync("git", write(["commit"]), { cwd: dir, encoding: "utf8", env: { ...env, ...extra, GIT_TRACE: "1" } as NodeJS.ProcessEnv }).stderr;
+    expect(trace({})).toContain("maintenance run");
+    expect(trace(await safeGitEnv(dir, env, { strangersConfig: true }))).not.toContain("maintenance run");
+  });
+});
+
 // Attributes pick a driver by its name: the pull request's .gitattributes, or
 // the user's own .git/info/attributes as here. The command the name stands for
 // can be a file of the worktree: a relative path, or `python -m <module>`.

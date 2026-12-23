@@ -45,14 +45,17 @@ export type SessionState = z.infer<typeof SessionStateSchema>;
 export const ContextUseSchema = z.strictObject({ used: z.int().nonnegative(), size: z.int().nonnegative() });
 export type ContextUse = z.infer<typeof ContextUseSchema>;
 
-/** A registered folder (milestone 3b), as a session names it. */
+/** A registered folder (milestone 3b), or one that a phone picked in an area, as a session names it. */
 export const ProjectNameSchema = z.strictObject({ id: z.string(), name: z.string() });
 
 /** One session in the list, on the machine stream, and as PATCH answers. Nothing in it is a path. */
 export const SessionSummarySchema = z.strictObject({
   id: SessionIdSchema,
   title: z.string().nullable(),
-  /** The registered folder it is in, or that its copy was made from; null for a plain chat and anything else. */
+  /**
+   * The registered folder it is in, or that its copy was made from, or the folder that a phone picked for it, whose id
+   * is in no list of projects; null for a plain chat and anything else.
+   */
   project: ProjectNameSchema.nullable(),
   /** As the session names it: "claude-acp", "native:<provider>/<model>[@<base url>]". */
   backend: z.string(),
@@ -74,6 +77,11 @@ export const SessionSummarySchema = z.strictObject({
   archived: z.boolean(),
   /** Whether this phone may write to it now (Projects.writable, decision record 0014). */
   writable: z.boolean(),
+  /**
+   * folders-v1: whether a message to it needs the approval key's signature: in fix mode, and in a picked folder that was
+   * no repository as the session started. An older monadd does not send it: then the mode decides alone.
+   */
+  signsMessages: z.boolean(),
   /** The number of its newest event. */
   lastSeq: z.int().nonnegative(),
 });

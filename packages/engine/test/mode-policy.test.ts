@@ -559,7 +559,7 @@ function makeModePolicy(context: PolicySessionContext, beforeEditGrant?: () => P
   };
   const policy = new ModeAwarePermissionPolicy({
     hooks,
-    resolveContext: () => context,
+    resolveContext: () => ({ ...context }), // As it is then: a test may change it.
     beforeEditGrant: beforeEditGrant ? () => beforeEditGrant() : undefined,
     checks,
   });
@@ -667,6 +667,47 @@ describe("ModeAwarePermissionPolicy", () => {
     expect((await answer).outcome).toEqual({ outcome: "cancelled" });
     expect(resolved.map(({ meta }) => meta.message)).toEqual(["cancelled"]);
     expect([policy.openCount(SESSION_ID), checks.allowed]).toEqual([0, []]);
+  });
+
+  // Whoever switches the mode while monad waits for something has said what counts for the call from then on.
+  test("a switch away from fix while its branch is prepared: the edit is judged as in the new mode", async () => {
+    for (const [mode, optionId, by] of [["review", "reject", "policy:review"], ["interactive", "reject", "human"]] as const) {
+      const context: PolicySessionContext = { mode: "fix", cwd: "/tmp" };
+      const branch = Promise.withResolvers<void>();
+      const { policy, requested, resolved } = makeModePolicy(context, () => branch.promise);
+      const human = humanAnswering("reject");
+      const answer = policy.request(SESSION_ID, request({ kind: "edit", locations: [{ path: "/tmp/a.ts" }] }), human.client);
+      context.mode = mode;
+      branch.resolve();
+      expect((await answer).outcome).toEqual({ outcome: "selected", optionId });
+      expect([requested.length, resolved.map(({ meta }) => meta.by), human.asked]).toEqual([1, [by], mode === "interactive" ? 1 : 0]);
+    }
+  });
+
+  test("a switch away from fix while monad looks what the checks would start: a person is asked", async () => {
+    const context: PolicySessionContext = { ...trustedFix };
+    const plan = Promise.withResolvers<string[]>();
+    const checks = consent(() => plan.promise);
+    const { policy, requested, resolved } = makeModePolicy(context, undefined, checks);
+    const human = humanAnswering("reject");
+    const answer = policy.request(SESSION_ID, runChecks(), human.client);
+    context.mode = "interactive";
+    plan.resolve(["bun test"]);
+    expect((await answer).outcome).toEqual({ outcome: "selected", optionId: "reject" });
+    expect([requested.length, resolved.map(({ meta }) => meta.by), human.asked, checks.allowed]).toEqual([1, ["human"], 1, []]);
+  });
+
+  test("what decides a command changes while monad looks what the checks would start: a person is asked", async () => {
+    const context: PolicySessionContext = { ...trustedFix };
+    const plan = Promise.withResolvers<string[]>();
+    const checks = consent(() => plan.promise);
+    const { policy } = makeModePolicy(context, undefined, checks);
+    const human = humanAnswering("reject");
+    const answer = policy.request(SESSION_ID, runChecks(), human.client);
+    context.execAllowlistInputsEdited = true;
+    plan.resolve(["bun test"]);
+    expect((await answer).outcome).toEqual({ outcome: "selected", optionId: "reject" });
+    expect([human.asked, checks.allowed]).toEqual([1, []]);
   });
 
   const trustedFix: PolicySessionContext = {

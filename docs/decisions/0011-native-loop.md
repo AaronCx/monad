@@ -298,6 +298,11 @@ reviewed, a reviewer's fuzz run also rebuilt every prefix of 450 generated logs,
 could die, into well-formed requests). For an `openai-compatible` server, calls made at once are then taken apart ("A
 history that every provider takes", below).
 
+- A prompt that was never let out is left out, for good: the event that ends its turn names it
+  (`notSent`, decision record 0014, "The queue"). It may be of a phone that was revoked. So the model
+  knows as much as a vendor's agent would, and after a start that failed the message is sent again, not
+  "try again". A prompt whose request failed, or found no server, stays, so "try again" does there. So
+  does one of a turn that a crash ended.
 - Prompt blocks become text: text as it is, an embedded resource as its URI and text, a resource link
   as `[resource link: <uri>]`, anything else as `[<type> omitted]`.
 - Reasoning text is in no message that the loop builds, live or rebuilt. Within a turn a wrapper around the model gives
@@ -380,8 +385,10 @@ session's private scratch directory.
 - Environment in monadd and in `monad exec` without the sandbox: `HOME`, `PATH`, `USER`, `LOGNAME`,
   `SHELL`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL`, `LC_CTYPE` (on Windows also the system variables the
   vendor gets), with every relative `PATH` entry and every entry inside the session directory
-  removed, plus `PAGER=cat`, `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0` and `TERM=dumb`. In the sandbox:
-  the whole environment less the three key variables and any variable that holds a configured key.
+  removed, plus `PAGER=cat`, `GIT_PAGER=cat`, `GIT_EDITOR=true`, `GIT_TERMINAL_PROMPT=0` and `TERM=dumb`,
+  because nobody types there: git takes a text as it is and opens no editor, also none that a repository's
+  `core.editor` names (MEASURED before: a plain `git commit --amend` ran it). In the sandbox: the whole
+  environment less the three key variables and any variable that holds a configured key, and the same five.
 - The title is the whole command, newlines included, as the vendor titles Bash.
 
 `read_file`: numbered lines, 2,000 by default from `start_line`; a line is cut at 2,000 characters;

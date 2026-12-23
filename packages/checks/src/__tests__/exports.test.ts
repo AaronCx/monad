@@ -73,6 +73,8 @@ describe("Engine public exports", () => {
       "writeBaseline",
       "DEFAULT_BASELINE_PATH",
       "LEGACY_BASELINE_PATH",
+      // The engine and the CLI start git with it too.
+      "execFile",
       "parseAddedLines",
       "diffBetween",
       "getBranchDiff",
@@ -83,6 +85,8 @@ describe("Engine public exports", () => {
       // The engine's git commands and an untrusted vendor's carry them too.
       "SAFE_GIT_ARGS",
       "safeGitEnv",
+      "NO_LAZY_FETCH",
+      "NO_REMOTE",
       // The git those need, and what tests answer for its version.
       "requireUntrustedGit",
       "setGitVersion",

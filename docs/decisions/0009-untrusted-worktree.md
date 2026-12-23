@@ -408,10 +408,12 @@ wrong on 0.70.0 already.
 
 (Since 2026-12-22 stricter: every session has `settingSources: ["user"]`, the user's own in their own
 folder too, because the project's settings there sent the conversation and the login elsewhere, started
-programs and opened files with no question. The function is now vendorMayLoadProjectInstructions, needs
-a session that no phone started, and gives the model the project's `CLAUDE.md` and rules and nothing
-else. The project's deny and ask rules are read by monad and still count. Decision 0007, "What a project
-brings". What follows is the rule as it was, and holds for every other session.)
+programs and opened files with no question. The function is now two. vendorMayLoadProjectInstructions gives
+the model the project's `CLAUDE.md` and rules and nothing else, in a trusted folder and in monadd's copy
+of a registered one, in fix mode and from a phone too, but not in a review or a session of a pull
+request. vendorMayStartUserServers decides about the user's own MCP servers by the rule below, and needs
+a session that no phone started. The project's deny and ask rules are read by monad and still count.
+Decision 0007, "What a project brings". What follows is the rule as it was.)
 
 RULE packages/backends/src/claude.ts. vendorMayLoadProjectConfig(session) is true only for mode
 interactive, trust "trusted" and no pull request. vendorSessionMeta adds
@@ -479,8 +481,9 @@ The cost, for every session that gets these options:
 ### Default trust for a session created without a trust level
 
 RULE packages/engine/src/session.ts, SessionManager.createRecord: a trust level the caller names
-is kept (the review playbook names the one it resolved for its PR). Otherwise defaultTrust
-decides, in this order:
+is kept (the review playbook names the one it resolved for its PR; since 2026-12-22 monadd names
+"untrusted" for a session in a folder that a phone picked in an area, decision record 0014).
+Otherwise defaultTrust decides, in this order:
 
 1. A review or fix session is untrusted.
 2. An interactive session whose cwd is relative, or has a `.` or `..` segment, is untrusted.
@@ -734,6 +737,11 @@ packages/backends/test/vendor-git-env.test.ts):
   npm-merge-driver` takes its code from the checkout. A filter ran during `git worktree add`, a
   textconv on `git log -p`, and with `log.diffMerges=remerge` a merge driver ran on `git show -m`,
   which only reads.
+- In a clone made with `--filter`, git fetches an object that is missing by itself, with the program that
+  the repository's `.git/config` names for the remote (`remote.<name>.uploadpack`). An unpacked archive can
+  bring such a config and miss an object. On git 2.53 and 2.54 a `git status` then ran the program once,
+  `git worktree add` up to three times, and `monad gc` once for a session's own copy
+  (packages/engine/test/projects.test.ts).
 
 RULE packages/checks/src/git/run.ts. SAFE_GIT_CONFIG sets `core.hooksPath` to a path below the
 running program's own file, where no directory can exist on any OS, `core.fsmonitor=false` and
@@ -742,7 +750,15 @@ driver the config has where git is about to run (commandOff): a config hook is d
 emptied and made not required, a diff command or textconv replaced by git's own output, and a
 merge driver replaced by `git merge-file`, git's own three-way merge. It passes all of them as
 `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n`, which git reads at the level of
-its command line.
+its command line. git gets ten seconds to read the config (two for the look at a registered
+folder), and past them it is stopped and nothing starts: MEASURED, a repository with a named pipe
+for its `config`, its `HEAD`, a file that the config includes or the target of a `.git` file, which
+an unpacked archive can bring, kept git waiting for good, and a phone's start without an answer.
+`git --version` has the same ten seconds, since a drive on the `PATH` can be gone. No answer refuses
+the work and is not kept, so the next session asks again. The close of a session, or a shutdown of
+monadd, does not wait for either: it ends the start at once, and the git that reads the config with it,
+which would outlive monadd otherwise. No settings come of a git that was ended, so no agent starts
+without them (packages/backends/test/vendor-git-env.test.ts).
 
 - monad's own git (fetching, `worktree add` and remove, the fix branch, the checks' diffs and
   blob reads) carries SAFE_GIT_ARGS on its command line and safeGitEnv in its environment in
@@ -751,6 +767,31 @@ its command line.
   pass `--no-ext-diff` and `--no-textconv`.
 - The vendor of a session whose trust is not `trusted` gets safeGitEnv in its environment (RULE
   packages/backends/src/claude.ts, vendorGitEnv). A trusted session's vendor gets nothing.
+- Where nothing has to be fetched, monad's own git fetches nothing (2026-12-22; RULE run.ts, NO_REMOTE):
+  the `git status` of a registered folder, the making of a session's own copy, and what `monad gc` asks
+  about one. `GIT_NO_LAZY_FETCH=1` says so to git 2.45 and later. An older git does not know it, so
+  `GIT_ALLOW_PROTOCOL` allows no protocol either. Its value is `no_protocol`: MEASURED, with `none` a remote
+  `none::x` and an `alias.remote-none` of the repository's ran its program, and no alias can be called
+  `remote-no_protocol`. A clone made with `--filter=blob:none` keeps its status and its copies, also a sparse
+  one; where a file of the copied commit is missing the copy fails. Each of these gits has a time limit
+  too, because git waits for good on a pipe in the place of a file (record 0014, "Its own copy"). A git
+  that may fetch, as for a review, has none: it takes as long as the network does. One of these has one: the
+  `git show` that reads the `package.json` of a base for the commands of a fix. A person waits for that
+  switch, so it has ten seconds, a fetch included, and a close of the session ends it too. A git that was
+  ended is no answer here either: no list is frozen, and the switch can be asked for again
+  (packages/engine/test/session-close.test.ts, worktree.test.ts).
+- In an untrusted session without a pull request the repository's own config can be a stranger's: an
+  unpacked archive brings one, which a clone never does. So there the vendor, and the shell of monad's own
+  loop, get more from vendorGitEnv (`strangersConfig`). git signs and checks signatures with the program that
+  the user's own config names or else with its own (`gpg.program`, `gpg.x509.program`, `gpg.ssh.program`,
+  `gpg.ssh.defaultKeyCommand`): MEASURED, with `log.showSignature` a plain `git log --oneline` ran the
+  repository's, and a `git commit` did. `maintenance.auto` is off: MEASURED on git 2.53, the clean-up after a
+  `git commit` ran the repository's `gc.recentObjectsHook`. These hold in every repository that such a git
+  looks into (packages/checks/test/safe-git-env.test.ts).
+- The same sessions get `GIT_NO_LAZY_FETCH=1` alone, because the agent may push after a yes. A session of a
+  pull request does not get it, and it is not in safeGitEnv: MEASURED, the review of a pull request in a clone
+  made with `--filter=blob:none` could then not make its worktree (packages/engine/test/worktree.test.ts holds
+  that).
 
 ### The vendor's own git
 
@@ -852,7 +893,7 @@ A pull request may not decide what the checks see, nor what they keep quiet abou
   human; on 2.34.1 a bare repository the pull request committed was used, and its textconv ran,
   at the git level (the vendor asked before each such command). RULE
   packages/checks/src/git/run.ts, requireUntrustedGit: the git the work will run is asked
-  `git --version` once per PATH, and the version is read from its `git version` line only. Below
+  `git --version` once per PATH until it answers, and the version is read from its `git version` line only. Below
   2.38 an untrusted review stops before it fetches anything (runReviewPlaybook), `monad checks
   --untrusted` stops before any other git (apps/cli/src/checks.ts), every tool of an untrusted
   session's checks mount refuses (packages/checks/src/mcp.ts), and an untrusted session's vendor
@@ -887,9 +928,25 @@ from source with `bun` still loads both.
 
 ### Residuals that remain
 
-- What git runs only to sign or check a signature, or to reach a remote (`gpg.program`,
-  `core.sshCommand`, `credential.helper`) stays on; a hook or driver configured after the vendor
-  started, or brought in by an `includeIf` for another branch or directory, is not covered.
+- What git runs only to reach a remote (`core.sshCommand`, `credential.helper`, an `ext::` address) stays
+  on, and in a session of a pull request, where the config is the user's own, also what signs or checks a
+  signature. A hook or driver configured after the vendor started, or brought in by an `includeIf` for
+  another branch or directory, is not covered.
+- So does any other program that a config can name for a command of git's. There is no one switch for them
+  and no end to them. MEASURED on git 2.53 and 2.54, with the environment of a session in a picked folder,
+  each from the `.git/config` of the session's own repository: an alias; `trailer.<name>.cmd` at a
+  `git commit --trailer`; `sequence.editor` at a `git rebase -i`; `submodule.<name>.update` at a
+  `git submodule update`; `gc.recentObjectsHook` at a `git gc`, since only the clean-up that git starts by
+  itself is off; `tar.tar.gz.command` at a `git archive`; `interactive.diffFilter` at a `git add -p`;
+  `man.<name>.cmd` at a `git log --help`; `difftool.<name>.cmd`. An `exec` line in a `.git/rebase-merge`
+  that came along ran at a `git rebase --continue`. Each needs a yes to its command first.
+- Not covered either, in a submodule or in a repository below the session's folder: its filters, its
+  drivers, and from git 2.54 on the hooks that its config names. monad does not know what they are called.
+  MEASURED: in a folder that holds one, `git -C <it> status` ran its clean filter, and on git 2.54 its
+  `hook.<name>.command`. A plain `git status` ran the clean filter of a submodule. A picked folder can hold
+  such a repository (decision record 0014, "What this does not protect against").
+- On git before 2.45 a git command of the agent's that somebody allowed can still fetch a missing object
+  with the program that the repository's config names. So can monad's checks in a folder, on every git.
 - A shell startup file of the user's that sets `GIT_CONFIG_COUNT`, `XDG_CONFIG_HOME` or
   `GIT_CONFIG_GLOBAL` replaces or moves the settings for every command the vendor's shell runs.
   MEASURED by the last verify round: the pull request's filter and a husky hook ran. It is the
