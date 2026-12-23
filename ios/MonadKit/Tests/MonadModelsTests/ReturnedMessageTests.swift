@@ -210,6 +210,40 @@ extension FakeMachine {
         await screen.app.end()
     }
 
+    /// And the news of that are not here yet. The refusal was known before the tap, so whatever does not wait there now was taken back.
+    @Test func whatSomebodyElseTookBackIsAskedForOnce() async throws {
+        let screen = try await open()
+        await screen.send("go")
+        try await screen.isShown(["refused: model"], ["go: queued"])
+        await screen.host.withhold("queue")
+        try await screen.air.withdraw(prompt: screen.talk.outbox[0].id, from: screen.session)
+        let before = await screen.count("DELETE")
+        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        #expect(await screen.count("DELETE") == before + 1)
+        #expect(screen.talk.draft == "go" && screen.waiting.isEmpty)
+        #expect(screen.talk.problem == nil && screen.talk.takenNotice == nil)
+        await screen.app.end()
+    }
+
+    /// The rows of a refusal come with every connection.
+    @Test func whatIsSurelyNotThereStaysSoWhenTheConversationIsOpenedAgain() async throws {
+        let screen = try await open()
+        await screen.send("go")
+        try await screen.isShown(["refused: model"], ["go: queued"])
+        try await screen.air.withdraw(prompt: screen.talk.outbox[0].id, from: screen.session)
+        try await screen.isShown(["refused: model"], ["go: failed(\"This message does not wait on Studio any more.\")"])
+        await screen.talk.takeBack(screen.talk.outbox[0].id)
+        #expect(screen.talk.draft == "go" && screen.talk.takenNotice == nil)
+        // If it were asked for once more, that would end the notice again.
+        await screen.line.before("DELETE queue", times: .max) { throw URLError(.networkConnectionLost) }
+        await screen.talk.close()
+        await screen.talk.open()
+        try await screen.isLive()
+        try await screen.isShown(["(go)", "refused: model"])
+        #expect(screen.talk.takenNotice == nil)
+        await screen.app.end()
+    }
+
     /// Whether it waits there only the computer can say.
     @Test func untilTheComputerSaysThatItWaitsItIsShownWhereItWas() async throws {
         let screen = try await open()
