@@ -588,7 +588,8 @@ import Testing
         new.model = new.models.first(where: \.isNative)
         #expect(new.placeDetails == [FolderWords.register, FolderWords.readsFiles, FolderWords.gitRunsPrograms] && new.instructionsNotice == FolderWords.noInstructions)
         new.choose(Self.picked("notes", repository: false))
-        #expect(new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll] && new.placeDetails == [FolderWords.register, FolderWords.gitRunsPrograms])
+        // The computer registers repositories only, so nobody is sent there for a refusal.
+        #expect(new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll] && new.placeDetails == [FolderWords.gitRunsPrograms])
         new.choose(.chat)
         #expect(new.instructionsNotice == nil)
         await stage.app.end()

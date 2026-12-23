@@ -86,7 +86,7 @@ extension NewSessionModel {
     /// The same behind "More".
     public var placeDetails: [String] {
         guard let picked = place?.picked else { return [] }
-        return [FolderWords.register] + (picked.repository == true ? [FolderWords.readsFiles] : []) + [FolderWords.gitRunsPrograms]
+        return (picked.repository == true ? [FolderWords.register, FolderWords.readsFiles] : []) + [FolderWords.gitRunsPrograms]
             + (model?.isNative == true ? [] : [FolderWords.whichRules])
     }
 

@@ -81,6 +81,7 @@ public enum FolderWords {
 
     static let asksFirst = "Every command, change and web page asks first. It works on your files, not on a copy."
     static let readsAll = "It can read everything in here without asking, so each message needs your fingerprint."
+    /// Only of a repository, because the computer registers nothing else.
     static let register = "For its CLAUDE.md, a copy and fix mode, register it on the computer: monad project add <folder>"
     static let readsFiles = "It can read every file in here without asking, .env too."
     static let gitRunsPrograms = "A yes to a git command here can run programs that a repository in this folder names."
