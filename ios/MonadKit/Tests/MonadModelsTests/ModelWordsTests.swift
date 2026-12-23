@@ -40,7 +40,7 @@ import Testing
         [false, true].map { ModelWords.queued(.init(rawValue: option), canStartOthers: $0) }
     }
     private static let atAStart = [
-        ModelWords.unchecked("Studio"), ModelWords.ownModel, ModelWords.ownModelOfSeveral, ModelWords.notAvailable("Studio"), ModelWords.noneWorks("Studio"),
+        ModelWords.whatAHarnessIs, ModelWords.unchecked("Studio"), ModelWords.ownModel, ModelWords.ownModelOfSeveral, ModelWords.notAvailable("Studio"), ModelWords.noneWorks("Studio"),
         ModelWords.gone("Opus 5.5", "Studio"), ModelWords.off("Opus 5.5", "Studio"), ModelWords.effortGone("Opus 5.5"),
         ModelWords.changedBeforeTheStart("Studio"), ModelWords.tooLateToStart,
     ]
@@ -194,7 +194,7 @@ import Testing
                 == ["Harness", "Model", "Effort", "Default", "Asking Studio"])
         #expect(
             Self.atAStart == [
-                "Studio cannot say whether this works. You can start all the same.", "Its own model. The others are listed after a chat without a project ran here.",
+                "The program that runs the session.", "Studio cannot say whether this works. You can start all the same.", "Its own model. The others are listed after a chat without a project ran here.",
                 "Its own model.", "Not available on Studio.", "Nothing on Studio can start a session now.",
                 "Opus 5.5 is not offered on Studio now. Choose another one.", "Opus 5.5 cannot start on Studio now. Choose another one.",
                 "Opus 5.5 does not have this effort now. Choose another one or Default.",

@@ -126,6 +126,8 @@ struct NewSessionScreen: View {
                 ForEach(offer.harnesses) { why($0.name, reasons($0)) }
             } else if let one = offer.harnesses.first(where: { $0.id == new.explained }) {
                 why(one.name, reasons(one))
+            } else {
+                QuietLine(text: ModelWords.whatAHarnessIs)
             }
         }
     }

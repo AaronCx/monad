@@ -3,6 +3,8 @@ import MonadKit
 /// What the app says of harnesses, models and efforts. All of it is here, so that a test can read it.
 public enum ModelWords {
     public static let harness = "Harness"
+    /// For those who do not know the word.
+    public static let whatAHarnessIs = "The program that runs the session."
     public static let model = "Model"
     public static let effort = "Effort"
     /// The vendor's own, for which none is sent at a start.
