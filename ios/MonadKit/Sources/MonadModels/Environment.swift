@@ -100,6 +100,13 @@ public enum Words {
         case .refused(_, "door_changed", _): "monadd on \(machine) was started again just now. Try it once more."
         case .refused(_, "signature_invalid", _):
             "\(machine) could not check your confirmation. Try it once more, and pair this phone again if that does not help."
+        // The computer says that they are not offered. The list that the person chose from had them, so these say how that can be.
+        case .refused(_, "model_unavailable", _):
+            "\(machine) does not offer that model here. The list can be old, and the settings of a folder can leave models out. Choose another one."
+        case .refused(_, "effort_unavailable", _):
+            "\(machine) does not offer that effort for this model. Sometimes it knows the efforts of a model only after the first message to it."
+        case .refused(_, "too_many_changes", _):
+            "This phone changed the model or effort on \(machine) too often, so this change was not made. Wait a minute and try again."
         case .refused(_, _, let message): message.isEmpty ? "\(machine) said no." : message
         case .unreadable: "\(machine) answered in a way that this app does not understand. One of the two may need an update."
         case .notConfirmed: "Not confirmed, so nothing was sent. If Face ID or Touch ID was changed on this phone, pair it with \(machine) again."

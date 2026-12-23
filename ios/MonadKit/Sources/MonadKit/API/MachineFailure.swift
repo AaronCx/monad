@@ -63,7 +63,7 @@ public enum MachineFailure: Error, Hashable, Sendable {
     /// Refusals that are about one request or one moment: another try gets another number, or comes when it is over.
     private static let passing: Set<String> = [
         "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "too_many_requests", "too_many_streams",
-        "too_many_cancels", "mixed_preview_limit",
+        "too_many_cancels", "too_many_changes", "mixed_preview_limit",
     ]
 
     /// Trying again gives the same answer. The code says so and not the status, which several codes share. From 500 on it is a

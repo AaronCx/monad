@@ -299,6 +299,28 @@ private final class CountedKey: DeviceKey {
         }
     }
 
+    /// The same model twice is one change, so it goes out again when its answer was lost. A computer that has had enough changes is asked again
+    /// by nobody but the person.
+    @Test func aChangeOfTheModelGoesOutAgainButNotAgainstTheLimit() async throws {
+        let phone = try await Phone()
+        let (route, path) = ("PUT /sessions/*/options", "PUT /app/v1/sessions/\(phone.session)/options")
+        await phone.machine.sayTwice(route)
+        #expect(try await phone.client.choose(model: "sonnet", effort: nil, in: phone.session).model == "sonnet")
+        #expect(phone.between.targets == [path, path])
+        let limit = MachineFailure.refused(status: 429, code: "too_many_changes", message: "The computer says too_many_changes.")
+        await phone.machine.refuse(route, 429, "too_many_changes")
+        await #expect(throws: limit) { try await phone.client.choose(model: "opus", effort: nil, in: phone.session) }
+        #expect(phone.between.targets == [path, path, path])
+        #expect(try await phone.client.options(of: phone.session).model == "sonnet")
+        // When the first one may have been made, the limit of the second one does not say that nothing was.
+        await phone.machine.sayTwice(route)
+        await phone.machine.refuse(route, 429, "too_many_changes")
+        do {
+            _ = try await phone.client.choose(model: "opus", effort: nil, in: phone.session)
+            Issue.record("it went through")
+        } catch { #expect(error.isDoubt) }
+    }
+
     /// These change nothing there, so nobody has to look at a session because of them.
     @Test func whatOnlyReadsIsNeverInDoubt() async throws {
         let phone = try await Phone()

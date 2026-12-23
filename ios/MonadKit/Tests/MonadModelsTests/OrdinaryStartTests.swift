@@ -189,7 +189,8 @@ private actor Replies: Transport {
         await new.load()
         new.text = "Try this"
         #expect(await new.start() == nil)
-        #expect(new.problem == "The computer says \(code)." && new.canStart)
+        // For two of these the app has words of its own.
+        #expect(new.problem == Words.of(.refused(status: status, code: code, message: "The computer says \(code)."), "Studio") && new.canStart)
         #expect(try await studio.starts.count == 1)
 
         #expect(await new.start() != nil)

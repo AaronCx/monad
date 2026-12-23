@@ -64,8 +64,16 @@ import Testing
         Signed(400, "command_refused", "This command works only in Claude's own terminal."),
         Signed(404, "project_unavailable", "That folder is not registered on this computer, or not usable now."),
         Signed(400, "backend_unavailable", "This computer does not offer that agent."),
-        Signed(400, "model_unavailable", "That model is not offered here."),
-        Signed(400, "effort_unavailable", "That effort is not offered for this model."),
+        // Of these the app knows why they can be right although the list had it, and what became of the change.
+        Signed(
+            400, "model_unavailable", "That model is not offered here.",
+            words: "Studio does not offer that model here. The list can be old, and the settings of a folder can leave models out. Choose another one."),
+        Signed(
+            400, "effort_unavailable", "That effort is not offered for this model.",
+            words: "Studio does not offer that effort for this model. Sometimes it knows the efforts of a model only after the first message to it."),
+        Signed(
+            429, "too_many_changes", "This device changed the model or effort too often. Wait a minute and try again.",
+            words: "This phone changed the model or effort on Studio too often, so this change was not made. Wait a minute and try again."),
         Signed(400, "mode_refused", "A phone starts interactive sessions, or fix sessions in their own copy."),
         Signed(502, "start_failed", "The session's agent could not start."),
         Signed(410, "question_gone", "This question does not wait for an answer any more."),
@@ -129,11 +137,11 @@ import Testing
         }
     }
 
-    /// What the computer signed is shown as it is, unless it is about the way and not about what was asked for.
+    /// What the computer signed is shown as it is, unless it is about the way and not about what was asked for, or the app knows more of it.
     @Test func everyFailureHasItsSentence() {
         for failure in Self.all { #expect(Words.of(failure, Self.name) == sentence(failure), "\(failure)") }
         let own = Self.signed.compactMap(\.words)
-        #expect(own.count == 8 && Set(own + Self.unsigned.map(sentence)).count == own.count + 13)
+        #expect(own.count == 11 && Set(own + Self.unsigned.map(sentence)).count == own.count + 13)
         #expect(Words.of(.refused(status: 418, code: "new_code", message: ""), Self.name) == "Studio said no.")
     }
 
