@@ -56,7 +56,7 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
   was not re-checked). RULE packages/backends/src/claude.ts, claudeAgentAt: reads the manifest's
   `bin` (a string, or an object keyed `claude-agent-acp`).
 - Only the pinned version, only from two places. RULE claude.ts: CLAUDE_AGENT_ACP_VERSION is
-  "0.117.1". claudeAgentSearchRoots gives the checkout's backends package (the directory above
+  "0.119.2" ("0.117.1" until 2026-12-23). claudeAgentSearchRoots gives the checkout's backends package (the directory above
   claude.ts) and then `$MONAD_HOME/vendor`; a compiled monadd, whose module directory is under
   `/$bunfs/`, gets the vendor tree alone. (R1 Unit 2: so does one under `B:\~BUN\` or
   `B:/~BUN/`, in any case, the compiled root on Windows.) claudeAgentAt reads only
@@ -64,9 +64,9 @@ builder and monad's own initialize params, and a pong turn ended `end_turn` (pro
   resolution is used, so no ancestor `node_modules`, no Bun install cache and never the daemon's
   working directory. resolveClaudeAgentBin passes over a root holding another version and names
   it in the error, which prints the provisioning command.
-- Consequence: a vendor tree holding 0.70.0 has to be reprovisioned, with the command
+- Consequence: a vendor tree holding another version has to be reprovisioned, with the command
   resolveClaudeAgentBin prints: `mkdir -p <MONAD_HOME>/vendor && cd <MONAD_HOME>/vendor && bun add
-  @agentclientprotocol/claude-agent-acp@0.117.1`. Until then a compiled monadd refuses to start
+  @agentclientprotocol/claude-agent-acp@0.119.2`. Until then a compiled monadd refuses to start
   Claude sessions; a monadd run from a checkout finds the checkout's install first. Decision 0007
   records 0.70.0 in this Mac's vendor tree in August; its current contents were not checked for
   this record.

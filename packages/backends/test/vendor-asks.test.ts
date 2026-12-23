@@ -511,16 +511,13 @@ describe("a page and a search", () => {
 });
 
 describe("what reaches the vendor's cloud", () => {
-  // Calls that only list something: those that change something ask by themselves.
-  const calls: ToolCall[] = [
-    { name: "RemoteTrigger", input: { action: "list" } },
-    { name: "DesignSync", input: { method: "list_projects" } },
-  ];
+  // A call that only lists something: those that change something ask by themselves.
+  const calls: ToolCall[] = [{ name: "RemoteTrigger", input: { action: "list" } }];
 
   vendorTest("is asked about, for a user who is logged in, and is not without monad's rules", async () => {
     const { env, stop } = loggedIn();
     const shut = await vendorTurn(place, INTERACTIVE, { calls, env });
-    expect([tools(shut.asked), lasting(shut.asked)]).toEqual([["RemoteTrigger", "DesignSync"], []]);
+    expect([tools(shut.asked), lasting(shut.asked)]).toEqual([["RemoteTrigger"], []]);
     const open = await vendorTurn(place, INTERACTIVE, {
       calls,
       env,
@@ -1431,8 +1428,9 @@ const TOOLS: Record<string, string> = {
   // Carry out of the computer what the model puts into an address or a search.
   WebFetch: ASKS,
   WebSearch: ASKS,
-  // Reach the vendor's cloud: some of their calls ask by themselves, the ones that list something do not.
+  // Reaches the vendor's cloud: some of its calls ask by themselves, the one that lists something does not.
   RemoteTrigger: ASKS,
+  // The same for DesignSync, up to 2.1.341. It is not offered any more.
   DesignSync: ASKS,
   // Starts a language server. Not offered where no plugin is.
   LSP: ASKS,
@@ -1498,7 +1496,7 @@ describe("the tools of the pinned vendor", () => {
     user.stop();
     expect([...offered].filter((name) => !(name in TOOLS))).toEqual([]);
     // PowerShell is offered on Windows only. Any other rule that names nothing is for a tool with a new name.
-    const notOffered = ["PowerShell", "LSP", "Artifact", "ClaudeDesign", "Projects", "SendFeedback", "SendUserFile", "ShareOnboardingGuide"];
+    const notOffered = ["PowerShell", "DesignSync", "LSP", "Artifact", "ClaudeDesign", "Projects", "SendFeedback", "SendUserFile", "ShareOnboardingGuide"];
     expect(VENDOR_ASKS.filter((name) => !offered.has(name))).toEqual(notOffered);
   });
 

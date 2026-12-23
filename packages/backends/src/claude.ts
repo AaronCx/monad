@@ -209,8 +209,9 @@ export function vendorMayStartUserServers(session: VendorSessionTraits): boolean
  * its `CLAUDE.md`, `.claude` or `.claude/CLAUDE.md` when a link leads it out,
  * or to where monad cannot tell. A repository can bring such a link, and the
  * vendor puts what is there, any file of the computer, into the first message
- * with no question. Measured on 2.1.341: it does not follow a link in
- * `.claude/rules` or behind an import.
+ * with no question. Measured on 2.1.355: a link in `.claude/rules` or behind
+ * an import it follows only where the user has allowed, in Claude Code itself,
+ * that this folder imports from outside.
  */
 export function instructionsLedOut(cwd: string): string | undefined {
   return ["CLAUDE.md", ".claude", join(".claude", "CLAUDE.md")].map((name) => join(cwd, name)).find((path) => !isPathInside(cwd, path));
@@ -224,7 +225,7 @@ export function instructionsLedOut(cwd: string): string | undefined {
  * over every allow rule of the user's, and over what the vendor takes for
  * harmless (`ls`, `git status`).
  *
- * Beyond the plain ones, measured on 2.1.341 to act with no question:
+ * Beyond the plain ones, measured on 2.1.355 to act with no question:
  * - EnterWorktree and Agent make a worktree in the user's checkout, Agent also
  *   where only the agent's own file asks for one, which a rule about the call
  *   does not see; so does a Workflow that an allow rule lets start.
@@ -241,13 +242,14 @@ export function instructionsLedOut(cwd: string): string | undefined {
  * - WebFetch and WebSearch carry what the model puts into an address or a
  *   search out of the computer: with an allow rule, and WebFetch to the hosts
  *   that the vendor knows without one.
- * - RemoteTrigger and DesignSync, offered to a user who is logged in, reach the
- *   vendor's cloud, where a trigger starts an agent; only their calls that
- *   change something ask by themselves.
+ * - RemoteTrigger, offered to a user who is logged in, reaches the vendor's
+ *   cloud, where a trigger starts an agent; only its calls that change
+ *   something ask by themselves.
  *
  * The rest is a precaution: LSP, which starts a language server and is offered
- * only where a plugin has one (vendorSessionMeta keeps plugins out), and, never
- * offered in a test, what goes by its name into the vendor's cloud.
+ * only where a plugin has one (vendorSessionMeta keeps plugins out); DesignSync,
+ * which did in 2.1.341 what RemoteTrigger does and is not offered any more; and,
+ * never offered in a test, what goes by its name into the vendor's cloud.
  *
  * packages/backends/test/vendor-asks.test.ts says of every other tool why it
  * need not ask, and fails for one that is new.
@@ -400,7 +402,7 @@ export function refusingRules(
 /**
  * The `_meta` every vendor session/new and session/load carries, the same on
  * both paths so a restore cannot reopen what a create kept shut.
- * claude-agent-acp 0.117.1 spreads `_meta.claudeCode.options` over its own
+ * claude-agent-acp 0.119.2 spreads `_meta.claudeCode.options` over its own
  * query defaults in createSession (dist/v1/acp-agent.js), and session/load
  * reaches createSession with the request's `_meta` too (loadAndReplay and
  * createSessionWhileReplaying, or getOrCreateSession for a session the
@@ -451,7 +453,7 @@ export function refusingRules(
  *   Code runs git of its own before the first turn, for the git status in its
  *   system prompt (`status --short`, `log --oneline -n 5`, `rev-parse`,
  *   `config --worktree --list`), with a GIT_CONFIG_COUNT of its own in place of
- *   vendorGitEnv's. Measured on 2.1.341, which adapter 0.117.1 carries: those
+ *   vendorGitEnv's. Measured on 2.1.355, which adapter 0.119.2 carries: those
  *   settings keep hooks, the fsmonitor and the repository's own filters off,
  *   and leave the user's global filters on, so `git status` ran the pull
  *   request's code through one (packages/backends/test/vendor-startup-git.test.ts).
@@ -538,7 +540,7 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
  * `git worktree add` of the vendor's own with no permission request:
  * EnterWorktree, an Agent call with `isolation: "worktree"`, and (by the
  * vendor's own description of its workflow scripts, not measured) a Workflow
- * agent with that option. Measured on 2.1.341 (adapter 0.117.1) in the
+ * agent with that option. Measured on 2.1.355 (adapter 0.119.2) in the
  * vendor's `default` mode, which a fix session uses: the first two made
  * `<the user's checkout>/.claude/worktrees/<name>` holding the pull request's
  * tree, on a new branch of the user's repository, with git settings of the
@@ -564,9 +566,9 @@ const CLAUDE_AGENT_ACP_PACKAGE = "@agentclientprotocol/claude-agent-acp";
  * monad controls; claudeAgentSearchRoots is what keeps every other install
  * out.
  */
-export const CLAUDE_AGENT_ACP_VERSION = "0.117.1";
+export const CLAUDE_AGENT_ACP_VERSION = "0.119.2";
 /** The Claude Code that the pinned adapter brings along and runs: what a person knows the version of. */
-export const CLAUDE_CODE_VERSION = "2.1.341";
+export const CLAUDE_CODE_VERSION = "2.1.355";
 
 /**
  * What `root` holds: the pinned adapter's entry, read from the package's own
@@ -868,7 +870,7 @@ export const CLAUDE_HARNESS: AcpHarness = {
    * discipline under monad's review policy); fix and interactive run in
    * default so monad's policy is the thing granting each edit and the
    * transcript shows every grant. Every session gets its mode set explicitly:
-   * left alone, claude-agent-acp 0.117.1 starts a session in "auto", where the
+   * left alone, claude-agent-acp 0.119.2 starts a session in "auto", where the
    * vendor decides file writes and shell commands itself and no permission
    * request reaches monad.
    */
@@ -994,7 +996,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // This runs before the backend is handed back, so no prompt can reach
       // the vendor first, and a failure throws: the vendor process is
       // closed below and the session does not start. No session/new option
-      // can set the mode instead, because claude-agent-acp 0.117.1
+      // can set the mode instead, because claude-agent-acp 0.119.2
       // overrides options.permissionMode with its own resolution (the
       // NewSessionMeta docs, and createSession in dist/v1/acp-agent.js).
       await backend.setSessionMode(record.mode);

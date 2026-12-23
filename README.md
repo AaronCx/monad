@@ -41,12 +41,12 @@ Many tests start a real `monadd`, so `bun test` needs that Bun too. To keep anot
 1.3.14 in front for one command: `PATH="/path/to/bun-1.3.14:$PATH" bun test`.
 
 The default Claude backend requires Node.js 22 or later and a Claude Code login. For a compiled
-daemon, install `@agentclientprotocol/claude-agent-acp@0.117.1` in the daemon's `vendor`
+daemon, install `@agentclientprotocol/claude-agent-acp@0.119.2` in the daemon's `vendor`
 directory. In a POSIX shell, run
 
 ```sh
 vendor="${MONAD_HOME:-$HOME/.monad}/vendor"
-mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/claude-agent-acp@0.117.1)
+mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/claude-agent-acp@0.119.2)
 ```
 
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed

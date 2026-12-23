@@ -26,7 +26,7 @@ const SENT: ReadonlyArray<readonly [why: string, names: string[]]> = [
   [
     "a text of the vendor's for the model, whose tools ask",
     [
-      "deep-research", "design", "design-sync", "dataviz", "update-config", "verify", "debug", "code-review", "review", "simplify", "batch",
+      "deep-research", "design-sync", "dataviz", "update-config", "verify", "debug", "code-review", "review", "simplify", "batch",
       "fewer-permission-prompts", "doctor", "checkup", "schedule", "routines", "claude-api", "workflow-authoring", "run",
       "run-skill-generator", "plugin-authoring", "init", "team-onboarding", "goal",
     ],
@@ -92,7 +92,7 @@ describe(`a message to the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION}`, () =>
       // With those of the adapter's own, and the prompts of a foreign MCP server.
       ...(await vendorTurn(place, INTERACTIVE, {})).commands,
     ];
-    expect(offered).toEqual(expect.arrayContaining(["config", "heapdump", "design-consent", "plugin", "remote-control", "mcp:other:ask"]));
+    expect(offered).toEqual(expect.arrayContaining(["config", "heapdump", "design-sync", "plugin", "remote-control", "mcp:other:ask"]));
     const sent = SENT.flatMap(([, names]) => names);
     const unsorted = offered.filter((name) => !sent.includes(name) && !refusesCommand("claude-acp", [text(`/${name}`)]));
     expect([...new Set(unsorted)]).toEqual([]);
@@ -134,7 +134,8 @@ describe(`a message to the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION}`, () =>
     ],
     ["/autocompact", () => [text("/autocompact 120000")], () => read("home/.claude/settings.json").includes("120000")],
     ["/output-style", () => [text("/output-style Explanatory")], () => made().includes(join(".claude", "settings.local.json")), loadsProject],
-    ["/insights", () => [text("/insights")], () => existsSync(join(place.home, ".claude", "usage-data", "report.html"))],
+    // In 2.1.341 it wrote a report of them as well, also where there was nothing to report.
+    ["/insights, which has the model look at the user's sessions", () => [text("/insights")], (sent) => sent.includes("Analyze this Claude Code usage data")],
     ["/loop, where a link leads its file elsewhere", () => withLinkedLoop("/loop"), (sent) => sent.includes(SECRET)],
     ["/loop with a time", () => withLinkedLoop("/loop 5m"), (sent) => sent.includes(SECRET)],
     ["/proactive, which gives the model a text of the project's", () => withLoop("/proactive"), (sent) => sent.includes(SECRET)],
@@ -160,7 +161,7 @@ describe(`a message to the vendor of adapter ${CLAUDE_AGENT_ACP_VERSION}`, () =>
       // With something behind them, where a word more could make them act.
       ...["/model opus", "/effort high", "/color red", "/goal a goal", "/reload-skills all"],
       // Commands of Claude's own terminal that the vendor does not take from a message, or takes for words.
-      ...["/add-dir /tmp", "/permissions", "/hooks", "/login", "/logout", "/memory", "/PLUGIN", "/Config verbose=true"],
+      ...["/design consent", "/design-consent", "/design-revoke", "/add-dir /tmp", "/permissions", "/hooks", "/login", "/logout", "/memory", "/PLUGIN", "/Config verbose=true"],
       ...["!touch by-bang.txt", "# a note to remember"],
     ];
     const { asked } = await vendorTurn(place, INTERACTIVE, { prompts });

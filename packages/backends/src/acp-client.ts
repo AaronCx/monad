@@ -154,7 +154,7 @@ function withoutReadText(call: RequestPermissionRequest["toolCall"]): RequestPer
  * bypassPermissions, dontAsk, or plan outside interactive) lets the vendor
  * decide requests that monad's policy and a human must see.
  *
- * claude-agent-acp 0.117.1 maps the plan approval's options to modes in
+ * claude-agent-acp 0.119.2 maps the plan approval's options to modes in
  * permissions/effects.js: exit-plan-default to default, exit-plan-auto to
  * auto, exit-plan-accept-edits to acceptEdits, exit-plan-bypass to
  * bypassPermissions.
@@ -496,7 +496,7 @@ export class AcpClientBackend implements SessionBackend {
    * Decision 0007 fact 4: a client-initiated set_mode returns an empty
    * response and emits no current_mode_update when it took; the empty
    * acknowledgment IS success, so nothing here waits for a notification.
-   * claude-agent-acp 0.117.1 sends current_mode_update during the request
+   * claude-agent-acp 0.119.2 sends current_mode_update during the request
    * only when the mode in effect differs from the one asked for
    * (session-mode.js setSessionMode), and over stdio that notification is
    * handled before the response resolves, so it is checked afterwards.

@@ -132,7 +132,7 @@ worktree. Trusted work and plain `monad checks` run on any git.
 The vendor agent is a second boundary. It runs monad's prompt but it is a process monad does not
 control, and whatever monad puts in its `mcpServers` config is handed to that process. (Up to
 adapter 0.70.0 the config also sat in the process table, as a command line argument of the
-`claude` binary; on 0.117.1 it was measured absent from the arguments.) The vendor therefore
+`claude` binary; on 0.119.2 it was measured absent from the arguments.) The vendor therefore
 never holds the daemon token. Each session's checks mount takes a token derived for that session
 alone, so reading it buys running that session's own checks and nothing else. Decision record
 0009 has the derivation and the measurements.
