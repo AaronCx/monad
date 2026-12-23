@@ -313,6 +313,19 @@ describe("which phones may choose it", () => {
     expect(devices.maySkip(phone.id)).toBe(false);
   });
 
+  test("nothing is kept of it once the phone is gone, however it went", async () => {
+    const { devices, phone, pair } = await setup({}, false);
+    const other = pair("Other");
+    devices.allowSkip([other.id]);
+    const { db } = devices as unknown as { db: Database };
+    const rows = () => db.query<{ id: string }, []>("SELECT device_id AS id FROM app_may_skip ORDER BY allowed_at").all().map(({ id }) => id);
+    expect(rows()).toEqual([phone.id, other.id]);
+    devices.revoke(phone.id, "self");
+    expect(rows()).toEqual([other.id]);
+    devices.forgetOtherKeys("new keys of this machine");
+    expect(rows()).toEqual([]);
+  });
+
   test("it is for the key that was there as the computer allowed it", async () => {
     const { devices, phone } = await setup({}, false);
     const db = (devices as unknown as { db: Database }).db;

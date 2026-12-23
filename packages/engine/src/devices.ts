@@ -283,14 +283,19 @@ export class DeviceStore {
     return this.isActive(device.id);
   }
 
-  /** Revokes an active device. Undefined when it is unknown or revoked already. */
+  /** Revokes an active device, and takes with it what the computer allowed it. Undefined when it is unknown or revoked already. */
   revoke(id: string, by: "computer" | "self", now = new Date()): DeviceRecord | undefined {
     const result = this.db
-      .query(
-        `UPDATE app_devices SET revoked_at = $revokedAt, revoked_by = $by, token_hash = $none
-         WHERE id = $id AND revoked_at IS NULL`,
-      )
-      .run({ id, by, none: NO_HASH, revokedAt: now.toISOString() });
+      .transaction(() => {
+        this.db.query("DELETE FROM app_may_skip WHERE device_id = $id").run({ id });
+        return this.db
+          .query(
+            `UPDATE app_devices SET revoked_at = $revokedAt, revoked_by = $by, token_hash = $none
+             WHERE id = $id AND revoked_at IS NULL`,
+          )
+          .run({ id, by, none: NO_HASH, revokedAt: now.toISOString() });
+      })
+      .immediate();
     this.touched.delete(id);
     return result.changes === 1 ? this.get(id) : undefined;
   }
