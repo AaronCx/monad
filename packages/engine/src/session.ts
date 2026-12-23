@@ -2095,20 +2095,22 @@ export class SessionManager {
     const record = this.forMessage(session);
     const choiceSends = refused !== undefined && this.decides(record, false);
     const goesOn = error instanceof NotSentError ? kept === undefined : choiceSends && !isDeepStrictEqual(runOptions(record), runsOn);
+    // What goes on is judged once more as it leaves the queue, in this very step, and waits there if it may not go out, or
+    // where a turn of another monadd that failed meanwhile holds the queue.
+    const isSent = goesOn && now === undefined && !this.store.writing.held(id);
     const writable = now?.why !== "notWritable" && kept?.why !== "notWritable";
     const whatSends = (refused?: SessionOptionError["option"]) => this.whatSends(record, message, writable, now?.why === "notSignedForThis", refused);
     let said = why;
     if (kept) {
       said = `${whyNotSent(kept)} ${whatSends()}${kept.switching ? " If the switch fails, monad sends it." : ""}`;
     } else if (error instanceof NotSentError) {
-      said = `${whyNotSent(error.kept.switching ? { why: "switchFailed" } : error.kept)} It is sent now.`;
+      said = `${whyNotSent(error.kept.switching ? { why: "switchFailed" } : error.kept)} ${isSent ? "It is sent now." : whatSends()}`;
     } else if (!goesOn) {
       said = `${why}. ${refused ? "" : "The message was not sent. "}${whatSends(option)}`;
     }
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: said,
-      // What goes on is judged once more as it leaves the queue, in this very step, and waits there if it may not go out.
-      ...notSentOf(session, goesOn && now === undefined ? "goes_on" : "waits"),
+      ...notSentOf(session, isSent ? "goes_on" : "waits"),
       ...refused,
       ...(refused && !goesOn ? { waits: choiceSends && writable ? "choice" : "message" } : {}),
     };

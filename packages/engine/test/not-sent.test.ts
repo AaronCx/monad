@@ -27,7 +27,8 @@ const NOT_THERE = new BackendSetupError("no such file", "monad cannot read its s
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "monad-not-sent-"));
-  const store = new SessionStore({ dbPath: join(dir, "monad.db"), index: false });
+  const dbPath = join(dir, "monad.db");
+  const store = new SessionStore({ dbPath, index: false });
   const got: string[] = [];
   const closed = Promise.withResolvers<void>();
   const world = {
@@ -107,8 +108,19 @@ function setup() {
   const session = (more: Partial<Parameters<SessionManager["createRecord"]>[0]> = {}) => manager.createRecord({ cwd: "/tmp/repo", ...more }).id;
   const say = (id: string, more: Partial<SubmittedPrompt> = {}) =>
     manager.submit(id, { promptId: "p1", text: "say p1", deviceId: "device-1", signed: false, ...more });
-  const type = (id: string) => void manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "from the computer" }] }).catch(() => {});
-  return { world, manager, store, got, told, session, say, type };
+  const typed = (id: string) => ({ sessionId: id, prompt: [{ type: "text" as const, text: "from the computer" }] });
+  const type = (id: string) => void manager.prompt(id, typed(id)).catch(() => {});
+  /** A second monadd on the same database, whose vendor does not start: the turn that is typed there fails, and holds what waits. */
+  const failsElsewhere = async (id: string) => {
+    const its = new SessionStore({ dbPath, index: false });
+    const other = new SessionManager({ store: its, idleEndMs: 0, createBackend: () => Promise.reject(new Error("no such program")) });
+    cleanups.push(() => {
+      void other.shutdown().catch(() => {});
+      its.close();
+    });
+    await other.prompt(id, typed(id)).catch(() => {});
+  };
+  return { world, manager, store, got, told, session, say, type, failsElsewhere };
 }
 
 type Setup = ReturnType<typeof setup>;
@@ -138,7 +150,7 @@ async function way(run: (s: Setup) => unknown) {
 }
 
 /** A session in which nothing asks, and a message of the other phone's in it, which loses the right on the way. */
-const losesIt = async ({ world, manager, session, say }: Setup, kept?: (id: string) => void) => {
+const losesIt = async ({ world, manager, session, say }: Setup, kept?: (id: string) => unknown) => {
   const id = session({ trust: "trusted" });
   manager.setPermissions(id, "skip", { deviceId: "device-1", name: "Phone" });
   world.sending = () => {
@@ -233,6 +245,33 @@ describe("waits in the queue", () => {
     expect([becomes, s.got]).toEqual(["waits", []]);
     mode.reject(new Error("no such mode"));
     await until(() => s.got.length === 1, "the message");
+  });
+});
+
+describe("would go on by itself, but another monadd holds the queue: it waits, and nothing says that it is sent", () => {
+  const ways: Array<[name: string, run: (s: Setup) => unknown, rest: object, says: string]> = [
+    ["another model was chosen meanwhile", ({ world, manager, session, say, failsElsewhere }) => {
+      const id = session({ backend: SERVER });
+      world.starting = async () => {
+        say(id, { promptId: "p2" });
+        manager.setOptions(id, { backend: OTHER }, phone);
+        await failsElsewhere(id);
+        throw refusedOption();
+      };
+      say(id);
+    }, { refused: "model", promptId: "p1" }, "the vendor does not offer that model"],
+    ["the session asks again before the message is back in the queue", (s) => losesIt(s, async (id) => {
+      s.manager.askAgain(id);
+      s.say(id, { promptId: "p2" });
+      await s.failsElsewhere(id);
+    }), {}, "It waits: send a message, and both are sent."],
+  ];
+  test.each(ways)("%s", async (_name, run, rest, says) => {
+    const { s, kind, becomes, rest: other } = await way(run);
+    expect([kind, becomes, other]).toEqual(["error", "waits", rest]);
+    expect(s.told[0]?.payload.message).toEndWith(says);
+    await Bun.sleep(10);
+    expect(s.got).toEqual([]);
   });
 });
 

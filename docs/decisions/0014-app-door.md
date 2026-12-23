@@ -792,9 +792,10 @@ there holds from the next message on (record 0011, "Another model").
   the phone may not write at that moment, once it may again. A message that waits without a signature where one is
   needed is taken back and sent again, as the sentence says. Without `"waits"` another choice was made meanwhile, or its
   phone was revoked, and `"becomes"` says what comes of the message: it goes on by itself, or it is held all the same because
-  the phone may not write there any more or monadd ends, or it is dropped. `"waits"` says what held at that moment, a switch
-  to fix mode that is under way counted as done. That can be over at once: another switch of the mode ends after it, one that fails takes the mode
-  back, and a choice made through another monadd sends nothing. So an app reads the summary's `signsMessages`, and
+  the phone may not write there any more, monadd ends or a turn that failed at another monadd holds the queue, or it is
+  dropped. `"waits"` says what held at that moment, a switch to fix mode that is under way counted as done. That can be over
+  at once: another switch of the mode ends after it, one that fails takes the mode back, and a choice made through another
+  monadd sends nothing. So an app reads the summary's `signsMessages`, and
   whether the queue is `held`, beside it. Choosing another model sends the message, and for a refused effort another
   effort does too. Where messages are signed a signed one is needed too, since the change is not signed. After a restart
   or a cancel a message is needed everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the
