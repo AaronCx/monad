@@ -305,7 +305,7 @@ public actor MachineStore {
                 } else {
                     found.rows.lastIndex { $0.isPrompt && $0.position == row.notSent }
                 }
-            if let index { (found.rows[index].wentBack, found.rows[index].lastSeq) = (true, row.position) }
+            if let index { (found.rows[index].wentBack, found.rows[index].becomes, found.rows[index].lastSeq) = (true, row.becomes, row.position) }
         }
         if now.builder.newest == nil, let newest = builder.newest { whole.insert(newest) }
         let turn = found.rows.last(where: \.isPrompt)?.position ?? 0

@@ -11,6 +11,8 @@ public struct TranscriptRow: Codable, Hashable, Sendable, Identifiable {
     /// Of a message that the agent did not get, because the model or the effort was refused or its turn ended before. When it goes out after
     /// all, the log has it again.
     public var wentBack: Bool?
+    /// Of that message and of the end of its turn: what the log says that becomes of it. Nil where only the queue knows it.
+    public var becomes: LogEvent.Becomes?
     /// Of the end of such a turn: where the message is.
     var notSent: Int64?
 

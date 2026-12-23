@@ -64,12 +64,12 @@ private struct Story {
             }
             switch Int.random(in: 0...4, using: &dice) {
             case 0 where chance(2):
-                add(.error, ["message": "failed", "refused": "model", "promptId": .string(message), "notSent": .integer(number)])
+                add(.error, ["message": "failed", "refused": "model", "promptId": .string(message), "notSent": .integer(number), "becomes": becomes])
                 // It goes out next, or somebody takes it back.
                 if !chance(3) { back = message }
             case 0: add(.error, ["message": "failed"])
             case 1 where chance(2):
-                if chance(2) { add(.turnEnded, ["stopReason": "cancelled", "notSent": .integer(number)]) } else { add(.error, ["message": "failed", "notSent": .integer(number)]) }
+                if chance(2) { add(.turnEnded, ["stopReason": "cancelled", "notSent": .integer(number)]) } else { add(.error, ["message": "failed", "notSent": .integer(number), "becomes": becomes]) }
                 if !chance(3) { back = message }
             case 1: break
             case 2: add(.turnEnded, ["stopReason": "cancelled"])
@@ -78,6 +78,9 @@ private struct Story {
             if chance(3), let old = calls.randomElement(using: &dice) { end(old) }
         }
     }
+
+    /// One of the words, or none, as from an older computer.
+    private var becomes: JSONValue { mutating get { [.string("waits"), "goes_on", "dropped", .null].randomElement(using: &dice) ?? .null } }
 
     private mutating func chance(_ of: Int) -> Bool { Int.random(in: 1...of, using: &dice) == 1 }
 

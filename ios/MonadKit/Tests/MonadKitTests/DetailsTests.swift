@@ -142,6 +142,8 @@ import Testing
         ("error", #"{"message":"x","notSent":12,"becomes":"goes_on"}"#, 12, .goesOn),
         ("turn_ended", #"{"stopReason":"cancelled","notSent":12,"becomes":"dropped"}"#, 12, .dropped),
         ("turn_ended", #"{"stopReason":"max_tokens","notSent":48,"becomes":"dropped"}"#, 48, .dropped),
+        // An older computer does not say it, and a turn that just ended never left its message in the queue there either.
+        ("turn_ended", #"{"stopReason":"cancelled","notSent":12}"#, 12, .dropped), ("turn_ended", #"{"stopReason":"cancelled","notSent":12,"becomes":"parked"}"#, 12, nil),
         // Of an older computer and of a later one, where only the queue tells.
         ("error", #"{"message":"x","notSent":12}"#, 12, nil), ("error", #"{"message":"x","notSent":12,"becomes":"parked"}"#, 12, nil), ("error", #"{"message":"x","notSent":12,"becomes":true}"#, 12, nil),
         ("error", #"{"message":"x","becomes":"waits"}"#, nil, nil), ("update", #"{"notSent":12,"becomes":"waits"}"#, nil, nil),

@@ -27,8 +27,9 @@ func refuses(_ seq: Int64, _ id: String?, _ refused: String = "model") -> LogEve
 }
 
 /// A turn ends before the vendor has the message with this number.
-func keepsBack(_ seq: Int64, _ prompt: Int64, isCancelled: Bool = false) -> LogEvent {
-    let fields: [String: JSONValue] = isCancelled ? ["stopReason": "cancelled"] : ["message": "monad stopped"]
+func keepsBack(_ seq: Int64, _ prompt: Int64, isCancelled: Bool = false, becomes: String? = nil) -> LogEvent {
+    var fields: [String: JSONValue] = isCancelled ? ["stopReason": "cancelled"] : ["message": "monad stopped"]
+    fields["becomes"] = becomes.map(JSONValue.string)
     return LogEvent(seq: seq, kind: isCancelled ? .turnEnded : .error, payload: .object(fields.merging(["notSent": .integer(prompt)]) { $1 }))
 }
 
@@ -426,6 +427,17 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(rows.map(\.wentBack) == [nil, nil, true, nil, nil, nil])
         #expect(rows[2].lastSeq == 4)
         #expect(rows[3].content == (isCancelled ? .stopped(reason: "cancelled") : .failure(message: "monad stopped")))
+    }
+
+    /// Its row says it for as long as nothing newer is said, and the queue is asked where it does not.
+    @Test func theRowSaysWhatBecomesOfIt() {
+        func becomes(_ end: LogEvent) -> [LogEvent.Becomes?] { build([asks(1, "go", id: "p"), end]).map(\.becomes) }
+        #expect(becomes(keepsBack(2, 1, becomes: "waits")) == [.waits, .waits] && becomes(keepsBack(2, 1, becomes: "goes_on")) == [.goesOn, .goesOn])
+        #expect(becomes(keepsBack(2, 1, becomes: "dropped")) == [.dropped, .dropped] && becomes(keepsBack(2, 1, isCancelled: true)) == [.dropped, .dropped])
+        #expect(becomes(keepsBack(2, 1)) == [nil, nil] && becomes(refuses(2, "p")) == [nil, nil])
+        var refused = refuses(2, "p")
+        refused.payload = .object((refused.payload.object ?? [:]).merging(["notSent": 1, "becomes": "dropped"]) { $1 })
+        #expect(becomes(refused) == [.dropped, .dropped])
     }
 
     /// The number is that of a message, or it says nothing here.

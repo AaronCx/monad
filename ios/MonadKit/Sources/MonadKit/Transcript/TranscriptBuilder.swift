@@ -124,6 +124,7 @@ public struct TranscriptBuilder: Sendable {
                 // Of a message that went out twice this is the newest one: a refusal comes in the turn that its message began.
                 mark(live.values.filter { $0.promptId == refused.promptId }.max { $0.position < $1.position } ?? findPrompt(refused.promptId), event)
                 begin(.refused(refused), event)
+                if let newest { live[newest]?.becomes = event.becomes }
             } else {
                 begin(.failure(message: event.payload["message"]?.string ?? ""), event)
                 keepBack(event)
@@ -246,13 +247,14 @@ public struct TranscriptBuilder: Sendable {
     private mutating func keepBack(_ event: LogEvent) {
         guard let newest, let position = event.notSent else { return }
         live[newest]?.notSent = position
+        live[newest]?.becomes = event.becomes
         if let row = live[position], row.isPrompt { mark(row, event) }
     }
 
     /// The agent did not get this message, as the event says.
     private mutating func mark(_ row: TranscriptRow?, _ event: LogEvent) {
         guard var row else { return }
-        (row.wentBack, row.lastSeq) = (true, event.seq)
+        (row.wentBack, row.becomes, row.lastSeq) = (true, event.becomes, event.seq)
         live[row.position] = row
         changed.insert(row.position)
     }
