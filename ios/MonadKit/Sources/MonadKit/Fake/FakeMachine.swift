@@ -130,6 +130,9 @@ public actor FakeMachine: Transport {
     private var heldQueues: Set<String> = []
     /// Sessions whose first waiting message was refused for its model or effort. Another choice sends it, until something else happens.
     private var optionRefused: Set<String> = []
+    /// Of each turn whose message the vendor does not have yet: where the log has the message, and what goes back into the queue. Nothing does
+    /// for somebody at the computer.
+    private var unsent: [String: (seq: Int64, message: Waiting?)] = [:]
     private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
     /// What each start made, by the id of its first message, and why that failed.
@@ -235,13 +238,22 @@ public actor FakeMachine: Transport {
     }
 
     /// monadd is started again. Its door has another id, and with the old one went the numbers, the streams and an open pairing. It does not
-    /// know any more that a choice alone would send a message, nor how often a phone changed something.
+    /// know any more that a choice alone would send a message, nor how often a phone changed something. A message that the vendor did not have
+    /// waits again.
     public func openDoor() {
         door.openAnew()
         optionRefused = []
         harnesses.forgetChanges()
         (nonces, replies, pairing) = ([:], [:], nil)
         hangUp()
+        for (session, (seq, message)) in unsent where turns[session]?.isCancelled == false {
+            guard let message else { continue }
+            (turns[session], unsent[session]) = (nil, nil)
+            let why = "monad stopped before the message was sent. It waits: send a message, and both are sent."
+            putBack(message, ["message": .string(why), "notSent": .integer(seq)], in: session, isHeld: true)
+            talks[session]?.summary.state = .error
+            announce(session)
+        }
     }
 
     /// The computer's clock less the phone's. More than a minute is too much.
@@ -1120,6 +1132,8 @@ public actor FakeMachine: Transport {
         promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
         if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
         append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
+        let number = seq
+        unsent[session] = (number, isSigned.map { Waiting(prompt: prompt, isSigned: $0, device: device, queuedAt: tick()) })
         if hasWaited {
             _ = queued[session]?.removeFirst()
             queueChanged(session)
@@ -1130,9 +1144,12 @@ public actor FakeMachine: Transport {
         let runsOn = choice(of: session)
         turns[session] = Task {
             if heldVendor != nil { await withCheckedContinuation { heldVendor?.append($0) } }
+            // Closed, or monadd ended meanwhile.
+            guard unsent[session]?.seq == number else { return }
             if let runsOn, let complaint = harnesses.complaint(about: runsOn, in: session, isChat: isChat(session)) {
-                return refuse(prompt, in: session, isSigned: isSigned, by: device, on: runsOn, complaint)
+                return refuse(in: session, on: runsOn, complaint)
             }
+            if !Task.isCancelled { unsent[session] = nil }
             for step in script(prompt.text) {
                 if Task.isCancelled { break }
                 await play(step, in: session, isPast: false)
@@ -1143,16 +1160,16 @@ public actor FakeMachine: Transport {
 
     /// The vendor does not run on what the session has, so the message never reached it. It is the first one in the queue again, unless
     /// somebody cancelled it or sits at the computer. A loop asks its own server, and there the turn fails like any other.
-    private func refuse(
-        _ prompt: NewPrompt, in session: String, isSigned: Bool?, by device: String?, on runsOn: FakeHarnesses.Choice, _ complaint: FakeHarnesses.Complaint
-    ) {
+    private func refuse(in session: String, on runsOn: FakeHarnesses.Choice, _ complaint: FakeHarnesses.Complaint) {
         turns[session] = nil
-        guard let summary = talks[session]?.summary, summary.state != .closed else { return }
+        guard let (seq, message) = unsent.removeValue(forKey: session), let summary = talks[session]?.summary else { return }
+        let isLoop = FakeHarnesses.model(in: runsOn.backend) != nil
         var (fields, goesOn) = (["message": JSONValue.string(complaint.message)], false)
-        if let isSigned, !Task.isCancelled, FakeHarnesses.model(in: runsOn.backend) == nil {
+        if !isLoop { fields["notSent"] = .integer(seq) }
+        if let message, !Task.isCancelled, !isLoop {
             let isOnlySigned = summary.needsSignature, other = complaint.option == .effort ? "another effort or a model" : "another model"
             fields["refused"] = .string(complaint.option.rawValue)
-            fields["promptId"] = .string(prompt.id)
+            fields["promptId"] = .string(message.prompt.id)
             // Somebody chose another one meanwhile.
             goesOn = !isOnlySigned && choice(of: session) != runsOn
             if !goesOn {
@@ -1161,11 +1178,7 @@ public actor FakeMachine: Transport {
                 fields["waits"] = isOnlySigned ? "message" : "choice"
                 optionRefused.insert(session)
             }
-            queued[session, default: []].insert(Waiting(prompt: prompt, isSigned: isSigned, device: device, queuedAt: tick()), at: 0)
-            promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
-            if !goesOn { heldQueues.insert(session) }
-            append(.error, .object(fields), to: session)
-            queueChanged(session)
+            putBack(message, fields, in: session, isHeld: !goesOn)
         } else {
             append(.error, .object(fields), to: session)
             if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) }
@@ -1175,9 +1188,20 @@ public actor FakeMachine: Transport {
         if turns[session] == nil { announce(session) }
     }
 
+    /// In front of all others, and the log says why.
+    private func putBack(_ message: Waiting, _ why: [String: JSONValue], in session: String, isHeld: Bool) {
+        queued[session, default: []].insert(message, at: 0)
+        promptReceipts[session, default: [:]][message.prompt.id] = (message.prompt.text, .queued)
+        if isHeld { heldQueues.insert(session) }
+        append(.error, .object(why), to: session)
+        queueChanged(session)
+    }
+
     private func end(_ session: String, wasCancelled: Bool) {
         turns[session] = nil
-        append(.turnEnded, ["stopReason": wasCancelled ? "cancelled" : "end_turn"], to: session)
+        var fields: [String: JSONValue] = ["stopReason": wasCancelled ? "cancelled" : "end_turn"]
+        fields["notSent"] = unsent.removeValue(forKey: session).map { .integer($0.seq) }
+        append(.turnEnded, .object(fields), to: session)
         // The end of its last turn does not open a closed session again.
         if talks[session]?.summary.state != .closed { talks[session]?.summary.state = .idle }
         startNext(in: session)
@@ -1192,6 +1216,7 @@ public actor FakeMachine: Transport {
             queueChanged(session)
         }
         cancel(session, by: device)
+        if unsent[session] != nil { end(session, wasCancelled: true) }
         append(.closed, .null, to: session)
         talks[session]?.summary.state = .closed
         talks[session]?.summary.writable = false
