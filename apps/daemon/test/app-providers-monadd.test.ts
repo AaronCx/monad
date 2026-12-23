@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,8 +67,9 @@ function configure(pc: string | undefined, more: Record<string, object> = {}, na
   writeFileSync(join(home, "providers.json"), JSON.stringify({ providers, models }), { mode: 0o600 });
 }
 
-async function boot(): Promise<TestDaemon> {
+async function boot(more: Record<string, string> = {}): Promise<TestDaemon> {
   const env = {
+    ...more,
     MONAD_APP_TEST: "1",
     MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT}`,
     BUN_OPTIONS: `--preload=${COMPANIES}`,
@@ -458,6 +459,61 @@ test("a name that leads to another server now: it gets nothing unasked, and afte
   } finally {
     old.stop();
     moved.stop();
+  }
+});
+
+test("a file that is lost sends no chat from the owner's server to the company of that name, until a person agrees", async () => {
+  const own = startFakeOpenAI();
+  const file = join(home, "providers.json");
+  try {
+    const set = (openai: object = {}) => configure(undefined, { openai });
+    const atHome = { apiKey: KEYS.openai, baseURL: own.url };
+    set(atHome);
+    // monadd has the environment of whoever started it, and so the key with which the company would take the chat.
+    const phone = await pairedPhone(await boot({ OPENAI_API_KEY: KEYS.openai }));
+    const id = await chat(phone, MODELS.openai, "one");
+    expect((await providerOf(phone, MODELS.openai)).ask).toStartWith("The server that is set up on Mac mini under the name openai gets this whole chat: ");
+    const intoNowhere = () => {
+      rmSync(file);
+      symlinkSync(join(root, "gone", "providers.json"), file);
+    };
+    const lose = [() => set(), () => rmSync(file), ...(process.platform === "win32" ? [] : [intoNowhere])];
+    for (const [index, lost] of lose.entries()) {
+      lost();
+      await turn(phone, id, `lost-${index}`, "is somebody there?");
+      expect((await eventsOf(phone, id)).at(-1)?.payload).toMatchObject({
+        message:
+          "Nobody has agreed yet that openai gets this chat as it is set up now. To agree, choose its model again. The message waits: choose another model, and it is sent.",
+        promptId: `lost-${index}`,
+        refused: "model",
+        waits: "choice",
+      });
+      expect(refusal(await move(phone, id, MODELS.openai))).toEqual([409, "agreement_needed"]);
+      expect([own.requests.length, servers.openai.requests.length]).toEqual([1 + index, 0]);
+      // Found again: the message goes where it always went, and nobody is asked.
+      rmSync(file, { force: true });
+      set(atHome);
+      expect((await move(phone, id, MODELS.openai)).status).toBe(200);
+      await waitFor(() => own.requests.length === 2 + index, "the message that waited");
+      await idle(phone, id);
+    }
+    expect(changesIn(await eventsOf(phone, id))).toEqual([]);
+
+    // Without the file the model is in no list, but this chat ran on it, so that a person can say yes to the company.
+    rmSync(file);
+    await turn(phone, id, "to-the-company", "and there?");
+    const { own: ran } = SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+    expect(ran?.map(({ id, provider }) => [id, provider?.name, provider?.mark])).toEqual([[MODELS.openai, "OpenAI", "company"]]);
+    expect((await agree(phone, id, MODELS.openai, ran?.[0]?.provider)).status).toBe(200);
+    await waitFor(() => servers.openai.requests.length === 1, "the message that waited");
+    await idle(phone, id);
+    await turn(phone, id, "after", "and now?");
+    expect([own.requests.length, servers.openai.requests.length, servers.openai.refusals]).toEqual([1 + lose.length, 2, []]);
+    expect(servers.openai.requests[0]?.raw).toContain("is somebody there?");
+    expect(changesIn(await eventsOf(phone, id))).toEqual([expect.objectContaining({ backend: MODELS.openai, agreed: ran?.[0]?.provider?.ask })]);
+    expect(shown(JSON.stringify(await eventsOf(phone, id)), [own.url])).toEqual([]);
+  } finally {
+    own.stop();
   }
 });
 

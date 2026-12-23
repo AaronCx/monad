@@ -62,11 +62,14 @@ async function setup() {
   mkdirSync(home);
   repo(folder);
   writeAppConfig({ machineId: crypto.randomUUID(), address: "https://machine.example.ts.net:7443", name: "Mac mini" }, join(home, "app.json"));
-  /** providers.json: a server "pc" at this address, two companies, and a third without a key. It names these models. */
-  const configure = (pc: string | undefined, named = [PC, PC2, PAID, GATEWAY, "native:openai/gpt"]) => {
+  /**
+   * providers.json: a server "pc" at this address, two companies, and a third without a key. It names these models. The
+   * first company's name can lead to a server of the owner's (`gateway`).
+   */
+  const configure = (pc: string | undefined, named = [PC, PC2, PAID, GATEWAY, "native:openai/gpt"], gateway?: string) => {
     const providers = {
       ...(pc === undefined ? {} : { pc: { baseURL: pc } }),
-      anthropic: { apiKey: KEYS.anthropic },
+      anthropic: { apiKey: KEYS.anthropic, baseURL: gateway },
       openrouter: { apiKey: KEYS.openrouter },
     };
     const models = Object.fromEntries(named.map((id) => [id.slice("native:".length), {}]));
@@ -209,7 +212,8 @@ describe("nothing changes", () => {
   test("without a signature that holds over the sentence of this moment", async () => {
     const s = await setup();
     const phone = await pair(s.door);
-    const [anthropic, other] = [await whoGets(phone, PAID), await whoGets(phone, GATEWAY)];
+    // Of a server and not of another company: the mark of every company is the same word, and `ask` says which one it is.
+    const [anthropic, other] = [await whoGets(phone, PAID), await whoGets(phone, PC)];
     const { ask, mark } = anthropic;
     for (const mode of [undefined, "fix"] as const) {
       const id = await s.session(mode && { mode });
@@ -373,6 +377,36 @@ test("a name with another address asks again, and the same address does not", as
   expect(await back()).toEqual([200, undefined]);
 });
 
+test("a company in the place of the server that its name led to is agreed to like another provider, also by an older app", async () => {
+  const s = await setup();
+  const phone = await pair(s.door);
+  const [url, OTHER] = ["http://192.0.2.7:11434/v1", "native:anthropic/claude-y"];
+  s.configure(url, [PC, PAID, OTHER], "https://gateway.example/v1");
+  const id = await s.session({ backend: PAID });
+  const old = await whoGets(phone, PAID);
+  expect(old.ask).toStartWith("The server that is set up on Mac mini under the name anthropic gets this whole chat: ");
+  s.configure(url, [PC, PAID, OTHER]);
+  const before = s.state(id);
+  const refused = [
+    await put(phone, id, { backend: PAID }),
+    await put(phone, id, { backend: OTHER }),
+    await put(phone, id, { model: "claude-y" }), // All that an app with options-v1 alone can say.
+    await agree(phone, id, PAID, old),
+  ];
+  expect(refused.map(({ status, json }) => [status, json.error])).toEqual(refused.map(() => [409, { code: "agreement_needed", message: REFUSED }]));
+  expect(s.state(id)).toEqual(before);
+
+  const now = await whoGets(phone, PAID);
+  expect([now.ask.split(" gets")[0], now.mark]).toEqual(["Anthropic", "company"]);
+  const agreed = await agree(phone, id, PAID, now);
+  expect([agreed.status, agreed.json]).toEqual([200, { models: models("claude-x", "claude-y"), model: "claude-x" }]);
+  const by = { by: "Phone", deviceId: phone.deviceId };
+  expect(s.changes(id)).toEqual([{ backend: PAID, model: "claude-x", agreed: now.ask, ...by }]);
+  expect(s.audited()).toEqual([{ sessionId: id, model: "claude-x", provider: "anthropic", agreed: true }]);
+  expect((await put(phone, id, { model: "claude-y" })).json).toMatchObject({ model: "claude-y" });
+  expect(s.changes(id)).toHaveLength(2);
+});
+
 test("a chat can go back to a model that it ran on, also where the settings never named that", async () => {
   const s = await setup();
   const phone = await pair(s.door);
@@ -460,10 +494,10 @@ test("nothing that a phone gets has a key, an address or a path in it", async ()
     await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`),
   ];
   expect(answers.map(({ status }) => status)).toEqual([200, 409, 200, 200, 400, 200, 200, 200]);
-  // A mark is no secret, but the address must not be found by trying: the plain hash of it is in no answer.
-  const marks = [...s.store.agreed(id).values()];
+  // A mark is no secret, but the address must not be found by trying: the plain hash of it is in no answer. That of a
+  // company is public, and its mark is a word.
   const hashes = ["http://192.0.2.7:11434/v1", "https://api.anthropic.com/v1"].map((url) => createHash("sha256").update(url).digest("hex").slice(0, 16));
-  expect(marks.map((mark) => /^[0-9a-f]{16}$/.test(mark) && !hashes.includes(mark))).toEqual([true, true]);
+  expect(Object.fromEntries(s.store.agreed(id))).toEqual({ pc: expect.stringMatching(/^[0-9a-f]{16}$/), anthropic: "company" });
   const secrets = [...Object.values(KEYS), ...hashes, SECRET, "192.0.2.7", "11434", "/v1/", "api.anthropic.com", "openrouter.ai", "providers.json", "home"];
   expect(answers.map(({ text }) => secrets.filter((secret) => text.includes(secret)))).toEqual(answers.map(() => []));
 });

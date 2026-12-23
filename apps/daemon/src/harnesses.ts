@@ -18,7 +18,8 @@ export interface Computer {
  * Who gets a chat, as a phone reads it and a person agrees to it (decision record 0017). The company is named only where
  * requests go to its own address: a gateway can stand behind its name.
  */
-function providerOf({ id, company, here, paid, keyed, baseURL }: ProviderPlace, { machine, secret }: Computer): ModelProvider {
+function providerOf(place: ProviderPlace, { machine, secret }: Computer): ModelProvider {
+  const { id, company, here, paid, keyed } = place;
   const who =
     company ??
     (id === "openai-compatible"
@@ -31,7 +32,7 @@ function providerOf({ id, company, here, paid, keyed, baseURL }: ProviderPlace, 
     ? `You pay by use${keyed ? `, with the API key on ${machine}` : ""}. The whole chat is sent again with every message, often several times for one.`
     : "No price is known for it.";
   const ask = `${who} ${gets}: your messages, the answers, and what the tools read and wrote, files included. ${price}`;
-  return { id, name: company ?? id, here, paid, ask, mark: addressMark(baseURL, secret) };
+  return { id, name: company ?? id, here, paid, ask, mark: addressMark(place, secret) };
 }
 
 /**

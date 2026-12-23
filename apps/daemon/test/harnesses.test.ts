@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AcpHarness, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
 import { type NativeSetup, nativeSetup, type ProviderPlace } from "@aaroncx/backends/native";
-import { SessionManager, SessionStore } from "@aaroncx/engine";
+import { COMPANY_MARK, SessionManager, SessionStore } from "@aaroncx/engine";
 import { type MachineResponse, MachineResponseSchema, type ModelProvider } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -223,8 +223,13 @@ test("whom the engine is told of: the sentence of the list with a mark, and nobo
     const env = { MONAD_HOME: home };
     const write = (text: string) => writeFileSync(join(home, "providers.json"), text, { mode: 0o600 });
     const at = (backend: string, secret = "one") => receiverOf(backend, env, { machine: "Mac mini", secret });
-    // A company has an address without a file; whether there is a key is for the list to say.
-    expect(at("native:anthropic/m")?.ask).toStartWith("Anthropic gets this whole chat: ");
+    // A company has an address without a file; whether there is a key is for the list to say. That address is public, so
+    // its mark is a word, the same one for every monadd, and no server that the file names has it.
+    expect(at("native:anthropic/m")).toEqual({ mark: COMPANY_MARK, ask: expect.stringMatching(/^Anthropic gets this whole chat: /) });
+    expect(at("native:anthropic/m", "two")?.mark).toBe(COMPANY_MARK);
+    write(JSON.stringify({ providers: { anthropic: { baseURL: "https://api.anthropic.com/v1/" }, openai: { baseURL: "https://api.anthropic.com/v1" }, pc: { baseURL: "https://api.anthropic.com/v1" } } }));
+    expect(at("native:anthropic/m")?.mark).toBe(COMPANY_MARK);
+    expect([at("native:openai/m")?.mark, at("native:pc/m")?.mark]).toEqual(Array(2).fill(expect.stringMatching(/^[0-9a-f]{16}$/)));
     write(JSON.stringify({ providers: { pc: { baseURL: "http://192.0.2.7:11434/v1", apiKey: "sk-test-0123456789" } }, models: { "pc/m": {} } }));
     const { mark, ask } = at("native:pc/m") ?? {};
     expect(mark).toMatch(/^[0-9a-f]{16}$/);

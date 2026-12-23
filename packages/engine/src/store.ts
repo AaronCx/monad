@@ -773,16 +773,16 @@ export class SessionStore {
     }
   }
 
-  /** Inserts a new session record. Throws if the id already exists. */
-  create(record: SessionRecord): SessionRecord {
+  /** Inserts a new session record, with what it has agreed to by its start (agreed). Throws if the id already exists. */
+  create(record: SessionRecord, agreed: Array<[string, string]> = []): SessionRecord {
     const parsed = SessionRecordSchema.parse(record);
     if ((parsed.backend === MIXED_BACKEND) !== this.mixed) {
       throw new SessionStoreModeError("wrong database for this session");
     }
     this.db
       .query(
-        `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, model, effort, created_at, updated_at)
-         VALUES ($id, $cwd, $backend, $agentSessionId, $mode, $status, $trust, $base, $head, $pr, $execAllowlist, $title, $titleSource, $parentId, $spawnDepth, $model, $effort, $createdAt, $updatedAt)`,
+        `INSERT INTO sessions (id, cwd, backend, agent_session_id, mode, status, trust, base, head, pr, exec_allowlist, title, title_source, parent_id, spawn_depth, model, effort, agreed, created_at, updated_at)
+         VALUES ($id, $cwd, $backend, $agentSessionId, $mode, $status, $trust, $base, $head, $pr, $execAllowlist, $title, $titleSource, $parentId, $spawnDepth, $model, $effort, $agreed, $createdAt, $updatedAt)`,
       )
       .run({
         id: parsed.id,
@@ -803,6 +803,7 @@ export class SessionStore {
         spawnDepth: parsed.spawnDepth ?? null,
         model: parsed.model ?? null,
         effort: parsed.effort ?? null,
+        agreed: agreed.length === 0 ? null : JSON.stringify(Object.fromEntries(agreed)),
         createdAt: parsed.createdAt,
         updatedAt: parsed.updatedAt,
       });

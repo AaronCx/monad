@@ -75,7 +75,7 @@
               "here": false,
               "paid": true,
               "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
-              "mark": "39916d7857b830a2"
+              "mark": "company"
             },
             "models": [{ "id": "gpt-x", "name": "gpt-x" }]
           }
@@ -150,7 +150,7 @@
               "here": false,
               "paid": true,
               "ask": "OpenAI gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use. The whole chat is sent again with every message, often several times for one.",
-              "mark": "39916d7857b830a2"
+              "mark": "company"
             },
             "hint": "A model of openai is not set up for monad. On the computer run: monad harness"
           },
@@ -259,7 +259,7 @@
               "here": false,
               "paid": true,
               "ask": "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
-              "mark": "58b5466de9dfd028"
+              "mark": "company"
             },
             "models": [{ "id": "claude-x", "name": "claude-x" }]
           },
@@ -274,7 +274,7 @@
               "here": false,
               "paid": true,
               "ask": "OpenRouter gets this whole chat and passes it on to whoever runs the model: your messages, the answers, and what the tools read and wrote, files included. You pay by use, with the API key on Build box. The whole chat is sent again with every message, often several times for one.",
-              "mark": "96f6ee45c6c6393b"
+              "mark": "company"
             },
             "models": [{ "id": "anthropic/claude-x", "name": "anthropic/claude-x" }]
           },

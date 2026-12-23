@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { checkOwnFile, monadStateDir, refuseProxy } from "@aaroncx/engine";
+import { checkOwnFile, COMPANY_MARK, monadStateDir, refuseProxy } from "@aaroncx/engine";
 import {
   type BackendSpec,
   isHereUrl,
@@ -384,12 +384,15 @@ export function providerPlace(id: string, env: Env): ProviderPlace | undefined {
 }
 
 /**
- * Stands for the server behind a base URL without saying where it is (decision record 0017): the same one with or without
- * a slash at its end, and another one with another protocol, host, port or path. There are few addresses in a home, so
- * whoever sees a plain hash could try them all: `secret` is this monadd's own.
+ * Stands for the server of a provider without saying where it is (decision record 0017): the same one with or without a
+ * slash at its end, and another one with another protocol, host, port or path. There are few addresses in a home, so
+ * whoever sees a plain hash could try them all: `secret` is this monadd's own. A company's own address is public. Its mark
+ * is a word, which tells it from every address of the settings and stays the same with another secret.
  */
-export const addressMark = (baseURL: string, secret: string): string =>
-  createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16);
+export const addressMark = ({ company, baseURL }: Pick<ProviderPlace, "company" | "baseURL">, secret: string): string =>
+  company === undefined
+    ? createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16)
+    : COMPANY_MARK;
 
 const withoutSlash = (baseURL: string) => baseURL.replace(/\/$/, "");
 
