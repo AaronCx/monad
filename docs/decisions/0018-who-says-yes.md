@@ -304,9 +304,9 @@ The audit has `skip_allowed` and `skip_forbidden` for each phone, and `permissio
 
 `packages/engine/test/permissions.test.ts` (which sessions, which phones, when monad says yes, every message, every end, two
 monadds with real locks and one that is killed; what waits, what it says and what lets it go; a database that is locked),
-`apps/daemon/test/app-permissions.test.ts` (the door: the computer's requests; the phone's, with every refusal, repeats, a
-start that somebody has ask or stops meanwhile, the one-time numbers, those of another monadd, the queue, the audit; a phone that
-does not know of it; the words of a denial; an hour that passed in sleep; a database that is locked; and every request of
+`apps/daemon/test/app-permissions.test.ts` (the door: the computer's requests; the phone's, with every refusal, repeats, a start that
+somebody has ask or stops meanwhile, the one-time numbers, those of another monadd, the queue, the audit; a phone that does not know of
+it; the words of a denial; a session that is archived; an hour that passed in sleep; a database that is locked; and every request of
 `modes-examples.json` against its answer),
 `app-permissions-monadd.test.ts` (a real monadd: a program that pairs itself, one that writes into the database, a kill and a new
 start; and a phone that begins a session in monad's own loop, whose files are real ones, another phone that has it ask in the

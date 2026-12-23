@@ -447,12 +447,12 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   harness. With `backend` alone (capability `providers-v1`) the `PUT` takes a chat of monad's own loop to a model of any
   provider that it is on or agreed to, and `POST /app/v1/sessions/<id>/provider` (`backend`, `ask`, `mark`), always signed, is a
   person's agreement to a new one, which gets the whole chat (decision record 0017). With the `queue-signatures-v1` capability, only the queue GET accepts
-  `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events still
-  carry only the session id, hold flag, message ids and times. A phone writes only where `Projects.writable` permits it
-  at the time of each write, and once more when a vendor was started for its message, in a registered folder, a copy
-  monadd made of one, a chat's folder, or the folder that a phone picked for this session
-  (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not
-  trusted, asks before every command and change, and has no copy, no fix mode, no project's instructions and no checks
+  `?signatures=true` to include each waiting message's stored signature flag. The machine stream's queue events carry
+  only the session id, hold flag with what it waits for, message ids and times. A phone writes only where
+  `Projects.writable` permits it at the time of each write, and once more when a vendor was started for its message, in
+  a registered folder, a copy monadd made of one, a chat's folder, or the folder that a phone picked for this session
+  (`packages/engine/src/projects.ts`). That last one works in the folder itself, is not trusted, asks before every
+  command and change, and has no copy, no fix mode, no project's instructions and no checks
   tool (decision record 0014, "Folders of an area"). A cancel too, and ten a minute for one device;
 - who says yes in a session (capability `modes-v1`, decision record 0018): `?permissions=skip` in the address of a start and of a
   message, and `POST /app/v1/sessions/<id>/asking?permissions=skip`, each always signed, so that the signature covers it;
@@ -463,7 +463,9 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 - small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person
   saw as they signed it, which refuses the start when it is not so any more (`AppWriting.changedSince`); `becomes` beside
   every `notSent` in the log (`waits`, `goes_on` or `dropped`); `folder` and `picked` in a summary; `backend` in a session's
-  options;
+  options; `sessionId` in the `prompt_id_reused` of a start; `heldFor` beside `held`, what a held queue waits for (`message`,
+  `choice`, `asking` or `switch`, from `LiveSession.heldFor`), and with `promptId` in the two events of a message that waits;
+  `withDenial` at a waiting message; and a session in which nothing asks asks again as it is archived (`AppSessions.update`);
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a

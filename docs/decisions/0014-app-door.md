@@ -840,11 +840,12 @@ there holds from the next message on (record 0011, "Another model").
   at once: another switch of the mode ends after it, one that fails takes the mode back, and a choice made through another
   monadd sends nothing. So an app reads the summary's `signsMessages`, and
   whether the queue is `held`, beside it. With `details-v1` the queue's `heldFor` says it as it is now. Choosing another
-  model sends the message, and for a refused effort another effort does too. Where messages are signed a signed one is needed too, since the change is not signed. After a restart
-  or a cancel a message is needed everywhere. The log then has two prompts with one `monad.sh/promptId`, of which the
-  vendor got the second: the event names the first as `"notSent"`. Until it starts again a repeat of the message answers
-  `queued`, and it can be taken back. When somebody chose another model while the vendor was still starting, the message
-  goes on by itself, but not where messages are signed.
+  model sends the message, and for a refused effort another effort does too. Where messages are signed a signed one is
+  needed too, since the change is not signed. After a restart or a cancel a message is needed everywhere. The log then
+  has two prompts with one `monad.sh/promptId`, of which the vendor got the second: the event names the first as
+  `"notSent"`. Until it starts again a repeat of the message answers `queued`, and it can be taken back. When somebody
+  chose another model while the vendor was still starting, the message goes on by itself, but not where messages are
+  signed.
 - *Beside a switch of the mode.* A model chosen while the session's mode is being switched is kept at once, and whether
   it sends a message that waits is decided when the switch has ended, by the mode that the session has then: until then
   a switch that fails still takes the mode back (record 0007). A switch that has to open the vendor again fails when the
@@ -1210,9 +1211,10 @@ denial (`claude-agent-acp` does for a plan), and a turn that ends so holds the q
 which are the person's decision about how to go on, for as long as the words of any denial of that turn wait: once all
 are taken back, the end of the turn holds the rest as any other. A cancel after it still holds. While they wait, each answer with
 the queue says of them `"withDenial": true` (`details-v1`), and of no other message anything; those that waited before monad kept
-it look like any other. When its words could not go, the whole
-answer is refused (step 6), so that the person knows before anything is denied, and can deny without them. If monad
-fails to write them down after the denial, the answer is 500, and the audit has both.
+it look like any other.
+
+When its words could not go, the whole answer is refused (step 6), so that the person knows before anything is denied, and
+can deny without them. If monad fails to write them down after the denial, the answer is 500, and the audit has both.
 
 **The machine stream** says `question` with a `Question` as one is asked, `question-settled` with `{"key", "by"}` as it is
 settled, and every open question when a stream opens, after `hello`, the sessions and the queues. Those that were
@@ -2551,13 +2553,15 @@ solve" there.
   the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart,
   a model that loses its efforts, and a folder with fewer models than the others).
 - `modes-v1`: record 0018, "Tests".
-- `details-v1`: `packages/engine/test/not-sent.test.ts` (what becomes of a message that was not sent, for every way that leads
-  there, held against the queue and the log of the same step, also with a second monadd),
-  `apps/daemon/test/app-providers.test.ts` and `app-folders.test.ts` (a start with what was shown, right and wrong in each
-  part, with settings or a folder that change while a copy is made, and sent again after monadd was stopped before its first
-  message; the news of the lists, also from a real monadd, and how often they are read; the summary's `folder` and `picked`),
-  `harnesses.test.ts` (the options in `machine-examples.json`), and `packages/protocol/test/app-writing.test.ts` and
-  `app-sessions.test.ts` (the shapes).
+- `details-v1`: `packages/engine/test/not-sent.test.ts` (what becomes of a message that was not sent, for every way that
+  leads there, held against the queue and the log of the same step, also with a second monadd; what the held queue waits for
+  then, and after each stop, switch, change of who says yes and restart, with its news), `session-writing.test.ts` (the words
+  of a denial in the queue, also in a database from before), `apps/daemon/test/app-writing.test.ts` (the session of a used
+  start id, and what a held queue says in each answer and on the stream), `app-providers.test.ts` and `app-folders.test.ts`
+  (a start with what was shown, right and wrong in each part, with settings or a folder that change while a copy is made, and
+  sent again after monadd was stopped before its first message; the news of the lists, also from a real monadd, and how often
+  they are read; the summary's `folder` and `picked`), `harnesses.test.ts` (the options in `machine-examples.json`), and
+  `packages/protocol/test/app-writing.test.ts` and `app-sessions.test.ts` (the shapes).
 - `providers-v1`: `packages/engine/test/session-options.test.ts` (what is asked and written, what is never written, two
   monadds, a database from before, a provider that cannot be used, the company in the place of a server of the owner's),
   `apps/daemon/test/app-providers.test.ts` (both routes:
