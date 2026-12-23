@@ -105,6 +105,18 @@ public final class ConversationModel: Identifiable {
         var seq: Int64
     }
 
+    /// What came of the last tap on a model or an effort.
+    private enum Outcome {
+        /// Why, in words.
+        case refused(String)
+        /// No answer came.
+        case unsure(ChangeOptions, before: RunsOn?)
+        /// The new model is not known to have the effort of before.
+        case effortLost
+        /// It is as it was.
+        case same
+    }
+
     /// What the phone keeps of messages that are not in the log yet.
     private struct Kept: Codable {
         var outbox: [Outgoing]
@@ -192,6 +204,11 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var optionsOrder = AnswerOrder()
     /// The last read of them brought nothing.
     private var hasMissedOptions = false
+    /// There was a reason to read them while another one was being chosen.
+    @ObservationIgnored private var isReadDue = false
+    /// Another model or effort was tapped, and it is not known yet what came of it.
+    public private(set) var isChoosing = false
+    private var outcome: Outcome?
     /// Goes up with every connection of the feed.
     private var connections = 0
     /// Of each message the newest refusal that came. They are kept apart, because the window can be elsewhere.
@@ -1143,13 +1160,28 @@ public final class ConversationModel: Identifiable {
     /// There is no answer yet, and one is on its way.
     public var isAskingOptions: Bool { canChoose && options == nil && !hasMissedOptions }
     /// What went wrong, for where the model is chosen.
-    public var optionsProblem: String? { options == nil && hasMissedOptions ? ModelWords.noOptions(machine.name) : nil }
+    public var optionsProblem: String? {
+        switch outcome {
+        case .refused(let why): return why
+        // A later answer can show that it did.
+        case .unsure(let change, let before) where options.map({ !$0.has(change) || $0.runsOn == before }) ?? true: return ModelWords.unsure(machine.name)
+        default: return options == nil && hasMissedOptions ? ModelWords.noOptions(machine.name) : nil
+        }
+    }
+    /// What else came of the last tap there. Only for as long as it is so.
+    public var optionsNotice: String? {
+        switch outcome {
+        case .effortLost where markedEffort == nil: ModelWords.effortLost
+        case .same where waitsFor != nil: ModelWords.nothingChanged
+        default: nil
+        }
+    }
 
     /// What the options depend on, as far as this phone hears of it.
     private struct Occasion: Equatable {
         var connection: Int
         var backend: String
-        var model, effort: String?
+        var runsOn: RunsOn
         /// The newest row that says that one was chosen, or was not accepted.
         var row: Int64
         /// The newest event while no turn runs. The vendor names the efforts of a model only once that ran.
@@ -1159,7 +1191,7 @@ public final class ConversationModel: Identifiable {
     private var occasion: Occasion? {
         guard canChoose, link == .live, let summary else { return nil }
         return Occasion(
-            connection: connections, backend: summary.backend, model: summary.model, effort: summary.effort,
+            connection: connections, backend: summary.backend, runsOn: summary.runsOn,
             row: max(lastChoice, refusals.values.map(\.seq).max() ?? 0), rest: isWorking ? nil : summary.lastSeq)
     }
 
@@ -1186,13 +1218,56 @@ public final class ConversationModel: Identifiable {
     /// The person can ask for it too, where nothing came.
     public func loadOptions() async {
         guard canChoose else { return }
+        // The answer could be from before the change that is under way, and nobody would know.
+        if isChoosing { isReadDue = true } else { await readOptions() }
+    }
+
+    private func readOptions() async {
+        isReadDue = false
         let asked = optionsOrder.ask()
         hasMissedOptions = false
         guard let found = try? await machine.client.options(of: session) else { return hasMissedOptions = true }
         if optionsOrder.takes(asked) { options = found }
     }
 
-    public func choose(model: String? = nil, effort: String? = nil) async {
-        do { options = try await machine.client.choose(model: model, effort: effort, in: session) } catch { problem = machine.words(for: error) }
+    /// From the next message on. Only what was tapped is asked for, once, and what the computer says of it is shown. While one is under way no
+    /// other begins. False when it did not count, as far as this phone knows: `optionsProblem` says why, unless nothing could be asked for.
+    @discardableResult
+    public func choose(model: String? = nil, effort: String? = nil) async -> Bool {
+        guard canChoose, !isChoosing else { return false }
+        // The news can have it already where the list is an old one.
+        let (change, before, known, refusal) = (ChangeOptions(model: model, effort: effort), options, summary?.runsOn, heldRefusal)
+        // The present model once more drops an effort that it has lost. Whatever else holds already would change nothing there.
+        if before?.has(change) == true, model == nil || waitsFor?.refusal.refused != .effort {
+            outcome = .same
+            return true
+        }
+        (isChoosing, outcome) = (true, nil)
+        optionsOrder.drop()
+        do {
+            options = try await machine.client.choose(model: model, effort: effort, in: session)
+        } catch {
+            if !error.mayHaveRun { outcome = .refused(machine.words(for: error)) }
+            // The list that it was chosen from can be old, or it counted without an answer.
+            await readOptions()
+            if error.mayHaveRun { outcome = .unsure(change, before: before?.runsOn) }
+        }
+        let isDone = optionsProblem == nil
+        if isDone, let now = options {
+            if [before?.runsOn, known].contains(now.runsOn) {
+                outcome = .same
+            } else {
+                // The log has it behind that refusal, wherever. Its row can take a while, and until then nobody has to choose once more.
+                if let refusal { lastChoice = max(lastChoice, refusal.seq + 1) }
+                let isLost = model != nil && ModelItem.unlessOwn(before?.effort) != nil && ModelItem.unlessOwn(now.effort) == nil
+                outcome = isLost ? .effortLost : nil
+            }
+        }
+        isChoosing = false
+        if isReadDue { Task { await loadOptions() } }
+        return isDone
     }
+
+    /// For the sheet, when it goes: the problem and the notice were read by then. What comes of a tap after that stays for the next time.
+    public func forgetOptionsProblem() { outcome = nil }
 }

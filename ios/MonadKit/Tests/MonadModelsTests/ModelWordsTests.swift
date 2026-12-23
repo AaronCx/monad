@@ -31,7 +31,15 @@ import Testing
     private static let captions = ["model", "effort", "speed"].flatMap { option in
         [false, true].map { ModelWords.queued(.init(rawValue: option), canStartOthers: $0) }
     }
-    private static let all = changes + refusals + notices + captions + [ModelWords.didNotArrive]
+    private static let atAStart = [
+        ModelWords.unchecked("Studio"), ModelWords.ownModel, ModelWords.ownModelOfSeveral, ModelWords.notAvailable("Studio"), ModelWords.noneWorks("Studio"),
+        ModelWords.gone("Opus 5.5", "Studio"), ModelWords.off("Opus 5.5", "Studio"), ModelWords.effortGone("Opus 5.5"),
+    ]
+    private static let inASession = [
+        ModelWords.runsItsOwn("Claude Code"), ModelWords.notOffered, ModelWords.effortsNotKnown, ModelWords.noOptions("Studio"), ModelWords.fromTheNextOn,
+        ModelWords.effortLost, ModelWords.nothingChanged, ModelWords.unsure("Studio"),
+    ]
+    private static let all = changes + refusals + notices + captions + [ModelWords.didNotArrive] + atAStart + inASession
 
     @Test func noWordIsOnlyForPeopleWhoReadTheContract() {
         for text in Self.all {
@@ -98,6 +106,16 @@ import Testing
             words(1) == "1 message waits here. The model was not accepted. Choose another one, then send a message. If this one was signed, that can start it first.")
         #expect(
             words(3) == "3 messages wait here. The model was not accepted. Choose another one, then send a message. If they were signed, that can start them first.")
+    }
+
+    @Test func whatIsSaidWhereTheModelOfASessionIsChosen() {
+        #expect(
+            Self.inASession == [
+                "Claude Code uses its own model.", "Not offered here now. Choose another one if a message is not accepted.",
+                "Its efforts are known once it answered here.", "Studio did not say what can be chosen.", "This counts from the next message on.",
+                "Effort is Default again.", "That holds already, so nothing changed. Choose another one.",
+                "Not sure whether that counted. The mark shows what Studio said last.",
+            ])
     }
 
     @Test func whatTakingItBackDoesIsSaid() {

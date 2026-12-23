@@ -726,7 +726,9 @@ private struct ConfirmedKey: DeviceKey {
             case .rename: return await machine.rename(screen.session, to: "b")
             case .pin: return await machine.mark(screen.session, pinned: true)
             case .stop: await talk.stop()
-            case .choose: await talk.choose(model: "sonnet")
+            case .choose:
+                await talk.choose(model: "sonnet")
+                return talk.optionsProblem
             case .takeBack: await talk.takeBack(waits.id)
             case .older: await talk.loadOlder()
             case .changes, .file:

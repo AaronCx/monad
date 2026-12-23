@@ -123,6 +123,12 @@ import Testing
                 return since == 60
             }
         }
+        /// What this phone asked for.
+        var changes: [JSONValue] {
+            get async throws {
+                try await host.bodies.filter { $0.request == "PUT /sessions/\(session)/options" }.map { try JSONDecoder().decode(JSONValue.self, from: $0.body) }
+            }
+        }
         func isMarked(_ words: String) async throws {
             try await eventually("\(words) and not \(marked)") { marked == words }
         }
@@ -133,10 +139,10 @@ import Testing
     }
 
     /// "first" waits for an answer, and everything else is over at once.
-    private func screen(_ capabilities: [String]? = nil) async throws -> Screen {
+    private func screen(_ capabilities: [String]? = nil, mode: SessionSummary.Mode = .interactive) async throws -> Screen {
         let host = FakeMachine(name: "Studio") { text in text == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok")] }
         if let capabilities { await host.set(harnessCapabilities: capabilities) }
-        return try await Screen(host, session: await host.tell("a"))
+        return try await Screen(host, session: await host.tell("a", mode: mode))
     }
 
     // MARK: What is read, and when
@@ -152,6 +158,7 @@ import Testing
         await screen.send("go")
         try await eventually("answered") { screen.talk.items.contains { if case .agent("ok", _) = $0.row.content { true } else { false } } }
         try await screen.rests()
+        #expect(await !screen.talk.choose(model: "sonnet"))
         #expect(await !screen.host.requests.contains { $0.contains("options") })
         #expect(!screen.talk.canChoose && !screen.talk.isAskingOptions && screen.talk.optionsProblem == nil)
         #expect(screen.talk.modelGroups.isEmpty && screen.talk.markedModel == nil && !screen.talk.showsEfforts)
@@ -305,6 +312,348 @@ import Testing
         await gate.open()
         await first.value
         #expect(screen.marked == "sonnet, high")
+        await screen.app.end()
+    }
+
+    // MARK: Another one
+
+    @Test func onlyWhatWasTappedIsAskedForAndTheAnswerIsShown() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        let gate = Gate()
+        await screen.line.after("PUT options") { await gate.wait() }
+        let first = Task { await screen.talk.choose(model: "sonnet") }
+        try await eventually("asked") { await gate.isWaitedFor }
+        // The others wait for it.
+        #expect(screen.talk.isChoosing && screen.marked == "opus, high")
+        #expect(await !screen.talk.choose(effort: "medium"))
+        await gate.open()
+        #expect(await first.value)
+        #expect(!screen.talk.isChoosing && screen.marked == "sonnet, high")
+        #expect(await screen.talk.choose(effort: "medium"))
+        #expect(screen.marked == "sonnet, medium")
+        #expect(try await screen.changes == [["model": "sonnet"], ["effort": "medium"]])
+        #expect(screen.talk.optionsProblem == nil && screen.talk.optionsNotice == nil && screen.talk.problem == nil)
+        try await eventually("the chip") { screen.talk.model == "Sonnet 5.5" && screen.talk.effort == "Medium" }
+        await screen.app.end()
+    }
+
+    /// Also where it is the vendor's own and has no name.
+    @Test func aTapOnWhatIsMarkedAsksForNothing() async throws {
+        let screen = try await screen()
+        await screen.host.set(models: [Entry.model("opus", "Opus", ["default", "high"]), Entry.model("sonnet", "Sonnet")], of: screen.session)
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        #expect(await screen.talk.choose(model: "opus"))
+        #expect(await screen.talk.choose(effort: "high"))
+        await screen.host.chooseAtTheComputer(model: "opus", in: screen.session)
+        try await screen.isMarked("opus, Default")
+        #expect(await screen.talk.choose(effort: ModelItem.vendorsOwn))
+        #expect(await screen.count("PUT") == 0)
+        #expect(screen.talk.optionsNotice == nil && screen.talk.optionsProblem == nil)
+        await screen.app.end()
+    }
+
+    /// Nobody knows yet whether the new model has it.
+    @Test func anEffortThatIsLostIsSaid() async throws {
+        let screen = try await screen()
+        await screen.host.hideEfforts(of: "sonnet")
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.marked == "sonnet, Default" && screen.talk.optionsNotice == "Effort is Default again.")
+        // Somebody chose one since, so it is not.
+        await screen.host.chooseAtTheComputer(model: "sonnet", effort: "high", in: screen.session)
+        try await screen.isMarked("sonnet, high")
+        #expect(screen.talk.optionsNotice == nil)
+        await screen.app.end()
+    }
+
+    /// "Default" by its name, or by none.
+    @Test func theVendorsOwnEffortIsNotLost() async throws {
+        let screen = try await screen()
+        await screen.host.set(models: [Entry.model("opus", "Opus", ["default", "high"]), Entry.model("haiku", "Haiku", [])], of: screen.session)
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        #expect(await screen.talk.choose(effort: ModelItem.vendorsOwn))
+        #expect(screen.marked == "opus, Default" && screen.talk.optionsNotice == nil && screen.talk.options?.effort == "default")
+        #expect(await screen.talk.choose(model: "haiku"))
+        #expect(screen.marked == "haiku, Default" && screen.talk.optionsNotice == nil && screen.talk.options?.effort == nil)
+        await screen.app.end()
+    }
+
+    @Test func whereNobodyChoseAModelAnEffortCanBeChosen() async throws {
+        let host = FakeMachine(name: "Studio")
+        let screen = try await Screen(host, session: await host.tell("a", backend: "claude-acp", model: nil))
+        try await screen.open()
+        try await eventually("its own") { screen.talk.modelGroups.first?.items.first?.name == "Claude Code uses its own model." }
+        #expect(await screen.talk.choose(effort: "medium"))
+        #expect(screen.talk.markedModel == screen.talk.modelGroups.first?.items.first?.id && screen.talk.markedEffort == "medium")
+        await screen.app.end()
+    }
+
+    /// Its id moves with the model.
+    @Test func anotherModelOfTheLoop() async throws {
+        let host = FakeMachine(name: "Studio")
+        await host.set(backends: [Entry.loop("qwen"), Entry.loop("gemma"), Entry.loop("gpt-x", provider: "openai")])
+        let screen = try await Screen(host, session: await host.tell("a", model: "qwen"))
+        try await screen.open()
+        try await screen.isMarked("qwen, Default")
+        let rows = screen.talk.modelGroups
+        // Another provider would get the whole conversation.
+        #expect(rows.flatMap(\.items).map(\.name) == ["qwen", "gemma"] && screen.talk.harness == "monad" && !screen.talk.showsEfforts)
+        #expect(await screen.talk.choose(model: "gemma"))
+        #expect(screen.marked == "gemma, Default" && screen.talk.optionsNotice == nil)
+        try await eventually("the news") { screen.talk.summary?.backend == "native:openai-compatible/gemma" }
+        #expect(screen.talk.modelGroups == rows && screen.talk.harness == "monad" && screen.talk.model == "gemma")
+        await screen.app.end()
+    }
+
+    // MARK: What did not work
+
+    /// It is said where the model is chosen, and the list that it was chosen from is read again.
+    @Test(arguments: [
+        (400, "model_unavailable", "Studio does not offer that model here."), (400, "effort_unavailable", "Studio does not offer that effort for this model."),
+        (429, "too_many_changes", "This phone changed the model or effort on Studio too often"), (403, "not_writable", nil), (409, "session_closed", nil),
+        (404, "not_found", nil), (400, "invalid_request", nil),
+    ] as [(Int, String, String?)])
+    func aRefusalIsSaidAndNothingIsSentAgain(status: Int, code: String, words: String?) async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await screen.rests()
+        let before = await screen.count("GET")
+        await screen.host.refuse("PUT /sessions/*/options", status, code)
+        #expect(await !screen.talk.choose(model: "sonnet"))
+        let said = try #require(screen.talk.optionsProblem)
+        #expect(!said.isEmpty && said.hasPrefix(words ?? ""), "\(said)")
+        #expect(screen.marked == "opus, high" && screen.talk.problem == nil && screen.talk.optionsNotice == nil && !screen.talk.isChoosing)
+        #expect(await screen.count("GET") == before + 1)
+        #expect(await screen.count("PUT") == 1)
+        // It was read by the time that the sheet goes.
+        screen.talk.forgetOptionsProblem()
+        #expect(screen.talk.optionsProblem == nil)
+        await screen.app.end()
+    }
+
+    /// The list was old, and by now the computer has another one.
+    @Test func whatIsNotOfferedAnyMoreGoesOffTheList() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        await screen.host.set(models: [Entry.model("opus", "Opus", ["high"]), Entry.model("haiku", "Haiku", ["high"])], of: screen.session)
+        #expect(await !screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.modelGroups.flatMap(\.items).map(\.name) == ["Opus", "Haiku"])
+        #expect(screen.talk.optionsProblem != nil)
+        // The next one says how that went, and nothing of this one.
+        #expect(await screen.talk.choose(model: "haiku"))
+        #expect(screen.marked == "haiku, high" && screen.talk.optionsProblem == nil && screen.talk.optionsNotice == nil)
+        await screen.app.end()
+    }
+
+    /// Only the answer was lost.
+    @Test func whatCountedWithoutAnAnswerIsNoProblem() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        await screen.line.after("PUT options") { throw URLError(.networkConnectionLost) }
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.marked == "sonnet, high" && screen.talk.optionsProblem == nil && screen.talk.problem == nil)
+        #expect(await screen.count("PUT") == 1)
+        await screen.app.end()
+    }
+
+    /// It is all the same as with one, for the effort and for what waits.
+    @Test func whatCountedWithoutAnAnswerCounts() async throws {
+        let screen = try await screen()
+        await screen.host.hideEfforts(of: "sonnet")
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await refuse("model", in: screen)
+        await screen.host.withhold("event")
+        await screen.line.after("PUT options") { throw URLError(.networkConnectionLost) }
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == nil)
+        #expect(screen.talk.optionsNotice == "Effort is Default again.")
+        await screen.app.end()
+    }
+
+    /// `isGone`: the list cannot be read either.
+    @Test(arguments: [false, true]) func withoutAnAnswerNobodyKnows(isGone: Bool) async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await screen.rests()
+        await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) }
+        if isGone { await screen.line.before("GET options") { throw URLError(.networkConnectionLost) } }
+        #expect(await !screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.optionsProblem == "Not sure whether that counted. The mark shows what Studio said last." && screen.marked == "opus, high")
+        #expect(!screen.talk.isChoosing && screen.talk.problem == nil)
+        #expect(await screen.count("PUT") == 0)
+        // By now it is so, whoever did it.
+        _ = try await screen.air.choose(model: "sonnet", effort: nil, in: screen.session)
+        try await screen.isMarked("sonnet, high")
+        #expect(screen.talk.optionsProblem == nil)
+        await screen.app.end()
+    }
+
+    // MARK: Two at once
+
+    /// It was asked before the change, and says how it was then.
+    @Test func anAnswerOfBeforeTheChangeIsThrownAway() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await screen.rests()
+        let (list, change) = (Gate(), Gate())
+        await screen.line.after("GET options") { await list.wait() }
+        await screen.line.after("PUT options") { await change.wait() }
+        let read = Task { await screen.talk.loadOptions() }
+        try await eventually("asked") { await list.isWaitedFor }
+        let choice = Task { await screen.talk.choose(model: "sonnet") }
+        try await eventually("changed") { await change.isWaitedFor }
+        await screen.host.withhold("event")
+        await change.open()
+        _ = await choice.value
+        #expect(screen.marked == "sonnet, high")
+        await list.open()
+        await read.value
+        #expect(screen.marked == "sonnet, high")
+        await screen.app.end()
+    }
+
+    /// The later one holds, also when the answer to this one is the last thing that comes.
+    @Test func anotherPhoneChoosesWhileThisOneDoes() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await screen.rests()
+        let gate = Gate()
+        await screen.line.after("PUT options") { await gate.wait() }
+        let choice = Task { await screen.talk.choose(model: "sonnet") }
+        try await eventually("changed") { await gate.isWaitedFor }
+        _ = try await screen.air.choose(model: "opus", effort: "medium", in: screen.session)
+        try await eventually("the news") { screen.talk.model == "Opus 5.5" && screen.talk.effort == "Medium" }
+        try await screen.rests()
+        await gate.open()
+        _ = await choice.value
+        try await screen.isMarked("opus, medium")
+        await screen.app.end()
+    }
+
+    // MARK: While a message waits for a choice
+
+    /// Its model has the effort no more. Naming that model once more is what drops it, and there can be no other one to name.
+    @Test func thePresentModelOnceMoreDropsAnEffortThatItLost() async throws {
+        let screen = try await screen()
+        await screen.host.set(models: [Entry.model("opus", "Opus", ["high"])], of: screen.session)
+        await screen.host.set(refusedModels: [], refusedEfforts: ["high"])
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        await screen.send("go")
+        try await eventually("it waits") { screen.talk.waitsFor?.refusal.refused == .effort }
+        try await eventually("lost") { screen.talk.efforts.isEmpty && !screen.talk.showsEfforts }
+        #expect(await screen.talk.choose(model: "opus"))
+        #expect(screen.marked == "opus, Default" && screen.talk.optionsNotice == "Effort is Default again.")
+        #expect(try await screen.changes == [["model": "opus"]])
+        try await eventually("it went out") { await screen.host.log(of: screen.session).count { $0.kind == .prompt } == 2 }
+        try await eventually("nothing waits") { screen.talk.waitsFor == nil && screen.talk.outbox.isEmpty }
+        await screen.app.end()
+    }
+
+    /// A message with this id that was refused and waits, as the computer writes it. Nothing here makes it go on by itself.
+    private func refuse(_ option: String, in screen: Screen) async throws {
+        let isSigned = screen.talk.isSigned
+        let prompt: JSONValue = ["prompt": [["type": "text", "text": "go"]], "_meta": ["monad.sh/promptId": "p"]]
+        await screen.host.add(.prompt, prompt, to: screen.session)
+        await screen.host.add(.error, ["message": "no", "refused": .string(option), "promptId": "p", "waits": .string(isSigned ? "message" : "choice")], to: screen.session)
+        await screen.host.setQueueSample(in: screen.session, signatures: true, held: true, rows: [("p", "go", true)])
+        try await eventually("it waits") { screen.talk.waitsFor != nil }
+    }
+
+    /// The tap would seem to do nothing. For a refused effort the computer is asked, and it can say that nothing is to be dropped.
+    @Test(arguments: ["model", "effort"]) func whatHoldsAlreadySendsNothing(option: String) async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await refuse(option, in: screen)
+        #expect(await screen.talk.choose(model: "opus"))
+        #expect(await screen.count("PUT") == (option == "effort" ? 1 : 0))
+        #expect(screen.talk.optionsNotice == "That holds already, so nothing changed. Choose another one." && screen.talk.optionsProblem == nil)
+        #expect(screen.talk.waitsFor != nil)
+        // Naming the present effort again is of no use there.
+        #expect(await screen.talk.choose(effort: "high"))
+        #expect(await screen.count("PUT") == (option == "effort" ? 1 : 0))
+        #expect(screen.talk.optionsNotice != nil)
+        // Somebody chose another one, so nothing waits for that any more.
+        _ = try await screen.air.choose(model: "sonnet", effort: nil, in: screen.session)
+        try await eventually("chosen") { screen.talk.waitsFor == nil }
+        #expect(screen.talk.optionsNotice == nil)
+        await screen.app.end()
+    }
+
+    /// Another phone chose it, and that was refused, before this one could read the list again. The tap changes nothing, so the message still
+    /// waits for another choice.
+    @Test func aTapOnAnOldListIsNoChoice() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await screen.rests()
+        await screen.line.before("GET options", times: .max) { throw URLError(.networkConnectionLost) }
+        _ = try await screen.air.choose(model: "sonnet", effort: nil, in: screen.session)
+        try await eventually("the news") { screen.talk.model == "Sonnet 5.5" }
+        try await screen.rests()
+        try await refuse("model", in: screen)
+        #expect(screen.marked == "opus, high")
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.marked == "sonnet, high" && screen.talk.waitsFor?.refusal.refused == .model)
+        #expect(screen.talk.optionsNotice == "That holds already, so nothing changed. Choose another one.")
+        await screen.app.end()
+    }
+
+    /// Whether an effort was dropped the model does not say, and it was the present one before.
+    @Test func thePresentModelOnceMoreWithoutAnAnswer() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await refuse("effort", in: screen)
+        await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) }
+        #expect(await !screen.talk.choose(model: "opus"))
+        #expect(screen.talk.optionsProblem == "Not sure whether that counted. The mark shows what Studio said last." && screen.talk.optionsNotice == nil)
+        await screen.app.end()
+    }
+
+    /// Its row can take a while, and until then nobody has to choose once more. What the queue does now only the computer knows.
+    @Test(arguments: [SessionSummary.Mode.interactive, .fix]) func afterTheChoiceNoOtherOneIsAskedFor(mode: SessionSummary.Mode) async throws {
+        let screen = try await screen(mode: mode)
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await refuse("model", in: screen)
+        #expect(screen.talk.heldNotice?.contains("hoose another one") == true, "\(screen.talk.heldNotice ?? "")")
+        await screen.host.withhold("event")
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == nil && screen.talk.optionsNotice == nil)
+        try await screen.rests()
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == nil)
+        // The row comes, and nothing went out.
+        await screen.host.withhold(nil)
+        await screen.host.hangUp()
+        await screen.app.networkChanged()
+        try await eventually("a message is needed") { screen.talk.heldNotice == "1 message waits here. \(mode == .fix ? "If it was signed, sending starts it first." : "Sending can start it first.")" }
+        await screen.app.end()
+    }
+
+    /// One that is refused after the choice went out was not meant by it.
+    @Test func aRefusalThatComesWithTheAnswerIsNotOver() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        await screen.line.after("PUT options") {
+            try await refuse("model", in: screen)
+        }
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.waitsFor?.refusal.refused == .model)
         await screen.app.end()
     }
 }

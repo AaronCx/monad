@@ -29,6 +29,13 @@ public enum ModelWords {
     static let notOffered = "Not offered here now. Choose another one if a message is not accepted."
     static let effortsNotKnown = "Its efforts are known once it answered here."
     static func noOptions(_ machine: String) -> String { "\(machine) did not say what can be chosen." }
+    /// While a turn runs, or it would seem to change that one.
+    public static let fromTheNextOn = "This counts from the next message on."
+    static let effortLost = "Effort is \(defaultEffort) again."
+    /// While a message waits for another choice: the tap would seem to do nothing.
+    static let nothingChanged = "That holds already, so nothing changed. Choose another one."
+    /// No answer came.
+    static func unsure(_ machine: String) -> String { "Not sure whether that counted. The mark shows what \(machine) said last." }
 
     // MARK: A change, in the conversation
 

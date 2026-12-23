@@ -43,3 +43,21 @@ struct SessionOffer: Equatable {
         effortsNote = listed == nil && !marked.isNative ? ModelWords.effortsNotKnown : nil
     }
 }
+
+/// The model and effort of the next message, as the computer goes by them: for it no effort is another one than the vendor's own by its name.
+struct RunsOn: Equatable {
+    var model, effort: String?
+}
+
+extension SessionSummary {
+    var runsOn: RunsOn { RunsOn(model: model, effort: effort) }
+}
+
+extension SessionOptions {
+    var runsOn: RunsOn { RunsOn(model: model, effort: effort) }
+
+    /// Whether the next message runs on that already.
+    func has(_ change: ChangeOptions) -> Bool {
+        (change.model ?? model) == model && ModelItem.unlessOwn(change.effort ?? effort) == ModelItem.unlessOwn(effort)
+    }
+}
