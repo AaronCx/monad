@@ -230,7 +230,7 @@ extension NewSessionModel {
         if place.project == nil { (isFix, inItsOwnCopy) = (false, true) }
         if place != .chat {
             // The same folder keeps its row. One that has none is chosen on another page, so nothing moves under a finger.
-            if let index = order.firstIndex(where: { $0.id == place.id || row($0).place.id == place.id }) { order[index] = self.place ?? place } else { order.insert(self.place ?? place, at: 0) }
+            if let index = order.firstIndex(where: place.isSameFolder) { order[index] = self.place ?? place } else { order.insert(self.place ?? place, at: 0) }
         }
         guard let known else { return }
         switch known.standing(of: place) {

@@ -214,6 +214,24 @@ import Testing
         await stage.app.end()
     }
 
+    /// It was used as it is since then, so the list of those has it too. Two rows for one folder would both be marked.
+    @Test func theSameFolderHasOneRow() async throws {
+        let stage = try await Stage()
+        await stage.star(.project(Stage.monad))
+        await stage.host.set(projects: [Stage.harbor])
+        await stage.host.set(areas: [(Stage.developer, Stage.tree)], used: [(Stage.ref("github", "monad"), "2026-12-23T00:00:00Z")])
+        let new = await stage.sheet()
+        #expect(new.rows.map(\.name) == ["monad", "harbor"] && new.rows[0].isStarred && !new.canStart)
+        new.tap(new.rows[0])
+        #expect(new.rows.map(\.id) == [.folder(Stage.ref("github", "monad")), .project(Stage.harbor.id)] && new.rows.map(\.isChosen) == [true, false])
+        // By now it is registered again, and the page of the picker knows that first.
+        await stage.host.set(projects: [Stage.harbor, Stage.monad])
+        new.use(FolderStep(folder: Stage.ref("github", "monad"), repository: true, projectId: Stage.monad.id))
+        try await eventually("the project is known") { new.canStart }
+        #expect(new.rows.map(\.id) == [.project(Stage.monad.id), .project(Stage.harbor.id)] && new.rows.map(\.isChosen) == [true, false])
+        await stage.app.end()
+    }
+
     /// Outside of every area there is no other way to it.
     @Test func aStarWithoutAPlaceStaysMarked() async throws {
         let stage = try await Stage(projects: [Project(id: "old", name: "elsewhere")])

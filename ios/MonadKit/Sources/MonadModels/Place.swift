@@ -22,6 +22,8 @@ public enum Place: Equatable, Sendable {
     public var project: Project? { if case .project(let project) = self { project } else { nil } }
     public var picked: PickedFolder? { if case .folder(let picked) = self { picked } else { nil } }
     var ref: FolderRef? { project?.folder ?? picked?.ref }
+    /// Also as another kind: a registered folder can have been picked before that, or since it is not registered any more.
+    func isSameFolder(as other: Place) -> Bool { id == other.id || ref != nil && ref == other.ref }
 }
 
 public struct PickedFolder: Equatable, Sendable {
@@ -143,7 +145,7 @@ struct KnownFolders {
     func rows(_ star: Star?, chosen: Place, all: Bool) -> [Place] {
         let starred = star.map(place(of:))
         let used = projects.map { ($0.lastSessionAt ?? "", Place.project($0)) } + recent.map { ($0.lastSessionAt, .folder(PickedFolder(ref: $0.folder, repository: $0.repository))) }
-        let others = used.sorted { $0.0 > $1.0 }.map(\.1).filter { $0.id != starred?.id }
+        let others = used.sorted { $0.0 > $1.0 }.map(\.1).filter { starred?.isSameFolder(as: $0) != true }
         let rows = ([starred].compactMap(\.self) + (all ? others : Array(others.prefix(5)))).filter { $0 != .chat }
         return chosen == .chat || rows.contains { $0.id == chosen.id } ? rows : [chosen] + rows
     }
