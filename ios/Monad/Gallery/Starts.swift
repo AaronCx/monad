@@ -1,0 +1,92 @@
+#if DEBUG
+import MonadKit
+import MonadModels
+import SwiftUI
+
+/// What a computer can run sessions on, each entry as monadd lists it.
+enum Offered {
+    static let opus: JSONValue = ["id": "opus", "name": "Opus 5.5", "description": "Most capable for complex work", "efforts": ["default", "low", "medium", "high", "max"]]
+    static let sonnet: JSONValue = ["id": "sonnet", "name": "Sonnet 5.5", "description": "Best for everyday tasks", "efforts": ["default", "low", "medium", "high"]]
+    static let haiku: JSONValue = ["id": "haiku", "name": "Haiku 5", "description": "Fastest for quick answers", "efforts": []]
+
+    static func claude(_ state: String = "ready", models: [JSONValue]? = [opus, sonnet, haiku], hint: String? = nil) -> JSONValue {
+        entry("claude-acp", "Claude", ["id": "claude-code", "name": "Claude Code"], state, models, hint)
+    }
+
+    static func qwen(_ state: String = "ready", hint: String? = nil) -> JSONValue {
+        entry("native:openai-compatible/qwen", "Qwen3.8 27B", monad, state, [["id": "qwen", "name": "Qwen3.8 27B"]], hint)
+    }
+
+    /// The server that has it was not started.
+    static let silentQwen = qwen("unreachable", hint: "The model server on the computer does not answer. Start it there.")
+    static let noKey = entry("native:openai", "openai", monad, "not_installed", nil, "A model of openai is not set up for monad. On the computer run: monad harness")
+    /// So it is on most computers.
+    static let noModel = entry("native", "monad", monad, "not_installed", nil, "No model is set up for monad's own loop on this computer. Name one in providers.json.")
+    static let unreadable = entry("native", "monad", monad, "not_installed", nil, "monad cannot read its providers.json. On the computer run: monad harness")
+
+    private static let monad: JSONValue = ["id": "monad", "name": "monad"]
+
+    private static func entry(_ id: String, _ name: String, _ harness: JSONValue, _ state: String, _ models: [JSONValue]?, _ hint: String?) -> JSONValue {
+        var fields: [String: JSONValue] = ["id": .string(id), "name": .string(name), "harness": harness, "state": .string(state)]
+        fields["models"] = models.map(JSONValue.array)
+        fields["hint"] = hint.map(JSONValue.string)
+        return .object(fields)
+    }
+}
+
+/// The sheet of a new session, on one computer that stands in different ways.
+@MainActor
+enum StartStep: String, CaseIterable {
+    /// The second of two is chosen. Its server was not looked at yet, and another model has no key.
+    case otherHarness = "38-new-session-other-harness"
+    /// As on most computers, after a tap on the one that is not set up.
+    case whyNot = "39-new-session-why-not"
+    case noneWorks = "40-new-session-none-works"
+    /// The computer does not offer the chosen one any more.
+    case modelGone = "41-new-session-model-gone"
+    case unfolded = "42-new-session-unfolded"
+    case large = "43-new-session-large"
+
+    private var offered: [JSONValue] {
+        switch self {
+        case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
+        case .whyNot, .modelGone, .large: [Offered.claude(), Offered.noModel]
+        case .noneWorks: [Offered.claude("not_installed", models: nil, hint: "Claude Code is not set up for monad. On the computer run: monad harness"), Offered.unreadable]
+        case .unfolded: [Offered.claude(), Offered.qwen()]
+        }
+    }
+
+    func stage() async throws -> Gallery.Stage {
+        let demo = Demo(pace: .milliseconds(1))
+        await demo.studio.set(backends: offered)
+        await demo.start(only: ["Studio"])
+        // Open it is a sheet, which is less wide than the phone.
+        if self == .unfolded { return Gallery.Stage(view: AnyView(RootView(app: demo.app, sheet: .new))) }
+        let new = NewSessionModel(demo.app)
+        new.text = "The map flickers when I zoom out quickly. Find out why, and fix it."
+        await new.load()
+        switch self {
+        case .otherHarness: new.choose(harness: "monad")
+        case .whyNot, .large:
+            new.effort = "high"
+            new.choose(harness: "monad")
+        case .modelGone:
+            await demo.studio.set(backends: [Offered.claude(models: [Offered.sonnet, Offered.haiku]), Offered.noModel])
+            await demo.app.machines.first?.refresh()
+        case .noneWorks, .unfolded: break
+        }
+        guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
+        return Gallery.Stage(view: AnyView(NavigationStack { NewSessionScreen(new: new) { _ in } }))
+    }
+
+    private func isReached(_ new: NewSessionModel) -> Bool {
+        switch self {
+        case .otherHarness: new.harness == "monad" && new.canStart
+        case .whyNot, .large: new.harness == "claude-code" && new.explained == "monad" && new.canStart
+        case .noneWorks: new.shown.noneWorks && new.model == nil
+        case .modelGone: new.modelNotice != nil && !new.canStart
+        case .unfolded: true
+        }
+    }
+}
+#endif

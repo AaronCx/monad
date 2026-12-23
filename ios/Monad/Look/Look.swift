@@ -245,9 +245,14 @@ struct BigRing: View {
 
 /// A small label that can be chosen.
 struct Chip: View {
+    /// As far above and below it a finger still finds it. It is drawn less than 30 points high, and 44 can be tapped, also with the smallest letters.
+    nonisolated static let reach = Look.Gap.small
+
     var text: String
     var symbol: String?
     var isOn = false
+    /// It cannot be chosen now.
+    var isOff = false
 
     var body: some View {
         HStack(spacing: Look.Gap.hair) {
@@ -255,12 +260,33 @@ struct Chip: View {
             Text(text)
         }
         .font(.footnote.weight(isOn ? .semibold : .medium))
-        .foregroundStyle(isOn ? Look.act : Look.ink)
+        .foregroundStyle(isOff ? Look.quiet : isOn ? Look.act : Look.ink)
         .padding(.horizontal, Look.Gap.medium)
         .padding(.vertical, 7)
-        .background(isOn ? Look.actWash : Look.raised, in: .capsule)
+        .background(isOn ? Look.actWash : isOff ? Look.sunken : Look.raised, in: .capsule)
         .overlay { Capsule().strokeBorder(isOn ? Look.act : Look.line, lineWidth: isOn ? 1.5 : 1) }
+        .contentShape([.interaction, .accessibility], Reach())
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private struct Reach: Shape {
+        func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: -Look.Gap.hair, dy: -Chip.reach)) }
+    }
+}
+
+/// A part of a page under its title.
+struct Titled<Content: View>: View {
+    var title: String
+    @ViewBuilder var content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) { (self.title, self.content) = (title, content()) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Look.Gap.small) {
+            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Look.quiet).padding(.leading, Look.Gap.hair)
+                .accessibilityAddTraits(.isHeader)
+            content
+        }
     }
 }
 

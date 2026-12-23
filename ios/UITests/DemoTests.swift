@@ -259,13 +259,22 @@ final class DemoTests: XCTestCase {
         XCTAssert(view.showsMessage && view.viewport.contains(message.frame), "sent message is covered: \(view)")
     }
 
-    func testANewSession() {
-        start()
+    /// Into the sheet of a new session.
+    private func write(_ text: String) {
         app.buttons["New session"].tap()
         let field = app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"]
         XCTAssert(field.waitForExistence(timeout: 10))
-        field.tap()
-        field.typeText("Look around")
+        // The first tap can be lost while the sheet is still on its way.
+        for _ in 0..<3 where !app.keyboards.firstMatch.exists {
+            field.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        }
+        field.typeText(text)
+    }
+
+    func testANewSession() {
+        start()
+        write("Look around")
         // With a text in it, a swipe does not close it.
         app.swipeDown()
         XCTAssert(sees("Look around", timeout: 5) || app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Look around'")).firstMatch.exists, "a swipe took the text away")
@@ -273,6 +282,45 @@ final class DemoTests: XCTestCase {
         app.buttons["Start"].tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
         XCTAssert(sees("Look around"))
+    }
+
+    /// On the first computer two harnesses work. On the second one does not, and says why.
+    func testANewSessionOnAnotherModel() {
+        start()
+        write("Look around")
+        /// The bar with "Start" covers what is below it, and the page fades above it.
+        func choose(_ name: String) -> XCUIElement {
+            let wanted = app.buttons[name].firstMatch
+            XCTAssert(wanted.waitForExistence(timeout: 10), name)
+            reach(wanted, name, above: "Start")
+            XCTAssertGreaterThanOrEqual(wanted.frame.height, 44, "\(name) is hard to tap")
+            // Near its edge, where a chip is not drawn any more.
+            wanted.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            return wanted
+        }
+        XCTAssert(choose("monad").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let qwen = app.buttons["Qwen3.8 27B"].firstMatch
+        XCTAssert(qwen.waitForExistence(timeout: 5) && qwen.isSelected, "the first model of the other harness is not chosen")
+        XCTAssertFalse(app.buttons["Opus 5.5"].exists, "a model of the harness before is still there")
+
+        // Another computer, so all of it is chosen anew.
+        let tower = app.buttons["Tower"].firstMatch
+        for _ in 0..<6 where !tower.isHittable { app.swipeDown(velocity: .slow) }
+        tower.tap()
+        XCTAssert(app.buttons["Opus 5.5"].firstMatch.waitForExistence(timeout: 10))
+        let grey = choose("monad")
+        XCTAssert(sees("The model server on the computer does not answer. Start it there."), "it does not say why")
+        XCTAssert(!grey.isSelected && app.buttons["Claude Code"].firstMatch.isSelected, "the tap chose what does not work")
+
+        XCTAssert(choose("Sonnet 5.5").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["Opus 5.5"].firstMatch.isSelected)
+        XCTAssert(app.buttons["Effort, Default"].firstMatch.isSelected, "an effort is chosen that nobody asked for")
+        XCTAssert(choose("Effort, High").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        app.buttons["Start"].firstMatch.tap()
+        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
+        XCTAssert(sees("Look around"))
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Sonnet 5.5, High'")).firstMatch
+        XCTAssert(chip.waitForExistence(timeout: 10), "it runs on something else")
     }
 
     /// Rows that were not there come above those on screen, and nothing jumps.
@@ -545,8 +593,8 @@ final class DemoTests: XCTestCase {
         return wanted
     }
 
-    private func reach(_ wanted: XCUIElement, _ id: String) {
-        let bar = app.buttons["Continue"].firstMatch
+    private func reach(_ wanted: XCUIElement, _ id: String, above button: String = "Continue") {
+        let bar = app.buttons[button].firstMatch
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar.exists ? bar.frame.minY : app.frame.maxY - 40) }
         // From above the middle: below it can be the keyboard.
         for _ in 0..<12 where !isThere {

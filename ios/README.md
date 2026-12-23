@@ -78,7 +78,7 @@ that `monadd` does not answer there.
 
 Open **Sessions** to follow or search work across computers. Tap **New session** and enter a
 first message in **What should it do?** Choose the computer and a registered project or
-**No project**, then check the model, backend and permissions before tapping **Start**.
+**No project**, then check the harness, model, effort and permissions before tapping **Start**.
 Ordinary providers can receive conversation context and use workspace tools. A `native:`
 backend can be hosted. Its name alone says nothing about where it runs. The computer
 advertises its ordinary models separately from mixed destinations.
@@ -88,6 +88,15 @@ named, are among them by themselves, and they come and go with that server. A se
 for monad is nothing to choose, however it stands: the computer says what to do there. No event says that
 the list changed, so `MonadKit` reads it for a screen that opens it or pulls it down, and once more 2 s
 later, because the computer looks meanwhile.
+
+**Harness** is the program that runs the session, such as Claude Code or monad's own loop. The
+sheet names them where the computer has more than one, or one on which nothing can be started.
+That one is grey, and a tap on it says why in the computer's words. The first that is not grey
+is chosen, with its first model and the effort **Default**, which is the vendor's own. What you
+chose stays. When the computer does not offer it any more, the sheet says so, and you choose
+another one before you can start. The phone looks again when you tap a grey harness and when you
+come back to the app, so what you put right at the computer shows here. An older `monadd` names
+no harness, and all of its models are in one list.
 
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.

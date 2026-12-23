@@ -71,7 +71,7 @@ enum Gallery {
             Shot("04-needs-you", size: tall(1100)) { busy in NavigationStack { NeedsYouScreen(app: busy.app) { _ in } } },
             Shot("05-long-command") { busy in pushed { ChatScreen(talk: busy.demo.talk("clean")) } },
             Shot("06-cut-card") { busy in pushed { ChatScreen(talk: busy.demo.talk("notes")) } },
-            Shot("07-new-session", size: tall(1180)) { busy in NavigationStack { NewSessionScreen(new: busy.idea) { _ in } } },
+            Shot("07-new-session", size: tall(1260)) { busy in NavigationStack { NewSessionScreen(new: busy.idea) { _ in } } },
             Shot("08-usage", size: tall(1400)) { busy in NavigationStack { UsageScreen(usage: UsageModel(busy.app)) } },
             Shot("09-no-computer", stage: {
                 let demo = Demo()
@@ -96,7 +96,17 @@ enum Gallery {
             notice("36-notice-key-void", before: { $0.phone.loseApprovalKeys() }),
             notice("37-notice-key-gone") { $0.phone.loseRequestKeys() },
         ]
-        return (screens + notices + PairingStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
+        return (screens + notices + PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
+    }
+
+    private static func pictures(of step: StartStep) -> [Shot] {
+        func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Shot { Shot(step.rawValue + end, size: size, type: type) { try await step.stage() } }
+        return switch step {
+        case .unfolded: [shot("", unfolded)]
+        // As much as the phone shows at once, and the whole page.
+        case .large: [shot("", folded, .accessibility3), shot("-whole", tall(2600), .accessibility3)]
+        default: [shot("", tall(1180))]
+        }
     }
 
     private static func pictures(of step: PairingStep) -> [Shot] {
