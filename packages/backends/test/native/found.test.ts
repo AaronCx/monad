@@ -280,11 +280,12 @@ describe("nobody is waited for", () => {
   });
 
   test("whoever waits longer than a question may take hears of silence, and not of another program or a broken model", async () => {
-    const [noList, noShow] = [ollama(), ollama()];
+    const [noVersion, noList, noShow] = [ollama(), ollama(), ollama()];
+    noVersion.state.silent = ["/api/version"];
     noList.state.silent = ["/api/tags"];
     noShow.state.silent = ["/api/show"];
-    const [first, second] = await Promise.all([noList, noShow].map(async ({ url }) => await lookAtServer(url, { limitMs: 8000 })(running)));
-    expect([first, second]).toEqual([{ is: "silent" }, { is: "ollama", models: [{ name: "qwen3:8b" }] }]);
+    const seen = await Promise.all([noVersion, noList, noShow].map(async ({ url }) => await lookAtServer(url, { limitMs: 8000 })(running)));
+    expect(seen).toEqual([{ is: "silent" }, { is: "silent" }, { is: "ollama", models: [{ name: "qwen3:8b" }] }]);
   });
 
   test("a server that goes in the middle of an answer has no broken model", async () => {

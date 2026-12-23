@@ -439,11 +439,11 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     pages = silent;
     expect(await failed(run.prompt("three"))).toBe(`pc ${BUSY}`);
     expect(server.paths.filter((path) => path.startsWith("/v1"))).toEqual(["/v1/chat/completions"]);
-    // Under Ollama's own name nothing else is ever taken for one.
+    // Under Ollama's own name such a one gets nothing, and is still said to be another program.
     const stranger = other((path) => (stranger.paths.length === 1 ? new Response("no", { status: 404 }) : new Promise(() => void path)));
     const named = await on(stranger.port);
     expect(await failed(named.prompt("one"))).toBe(STRANGER);
-    expect(await failed(named.prompt("two"))).toBe(`ollama ${BUSY}`);
+    expect(await failed(named.prompt("two"))).toBe(STRANGER);
     expect(stranger.paths).toEqual(["/api/version", "/api/version"]);
   });
 

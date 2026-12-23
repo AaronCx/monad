@@ -478,6 +478,7 @@ describe("remove", () => {
     expect(said).toEndWith("Done. A chat that is on it goes on.\n");
     write({ models: { "ollama/a": { contextWindow: 9000 } } });
     expect((await monad(["remove", "ollama/a"], [""])).said).toStartWith("The model stays in monad's list as long as ollama has it, and only its settings go.");
+    expect((await monad(["remove", "ollama"], ["y"])).said).toEndWith("Done. A chat that is on it goes on.\n");
     // These are asked for no models, so what the file says is all that there is.
     const baseURL = "http://127.0.0.1:1/v1";
     write({ providers: { keyed: { baseURL, apiKey: KEY }, "openai-compatible": { baseURL } }, models: { "keyed/m": {}, "openai-compatible/m": {} } });

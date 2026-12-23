@@ -264,7 +264,7 @@ called after, and an Ollama behind it has the size that it was started with.
 its source). So monadd remembers, as long as it runs, at which addresses another program was the last that said what it is. If one of these takes
 the connection and lets the 5 seconds of the first question pass, the chat goes there all the same and waits for its turn. An
 Ollama that came into its place and is silent as well would get that chat in the other form, in which it can be cut or passed on (above); its first answer to a question ends that. Under the name
-`ollama` nothing is ever taken for another program.
+`ollama` it gets nothing, and the sentence for another program.
 
 **The address** of `ollama` is `http://127.0.0.1:11434/`, unless the file has another one under `ollama`; that may end in the `/v1` of the other
 interface. In the file an address without a path needs no slash at its end, whatever the provider (`http://my-pc:11434`).

@@ -14,6 +14,7 @@ setDefaultTimeout(60_000);
 
 const PC = "native:pc/qwen";
 const SILENT = "pc does not answer. It may be off or asleep. Try again later or choose another model.";
+const BUSY = "pc takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.";
 const fake = startFakeOpenAI();
 let requests: ReturnType<typeof divert>;
 /** Where a connection was tried, and what became of it: no test leaves this computer. */
@@ -62,6 +63,18 @@ test("a silent one ends the turn after about five seconds: the message stays, an
   becomes = "open";
   await run.prompt("two");
   expect(fake.requests.at(-1)?.messages.slice(1).map(({ content }) => content).join("\n")).toBe("one\n\ntwo");
+});
+
+test("one that takes the connection and says nothing is there, and gets no chat before it said what it is", async () => {
+  const quiet = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, fetch: () => new Promise<Response>(() => {}) });
+  requests.mockRestore();
+  // At the other address another program answers in this file, and that is remembered.
+  requests = divert({ "http://192.0.2.9:8080": { url: quiet.url.origin } });
+  becomes = "open";
+  const run = await on(config({}, "http://192.0.2.9:8080/v1"));
+  expect(await failed(run.prompt("one"))).toBe(BUSY);
+  expect(requests).toHaveBeenCalledTimes(1);
+  quiet.stop(true);
 });
 
 test("a stop ends that wait", async () => {
@@ -143,6 +156,6 @@ describe("no connection is tried", () => {
     const child = Bun.spawn([process.execPath, "-e", code], { env, stdin: "ignore", stdout: "pipe" });
     const words = (await new Response(child.stdout).text()).trim().split("\n");
     quiet.stop(true);
-    expect(words).toEqual([SILENT, "pc takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model."]);
+    expect(words).toEqual([SILENT, BUSY]);
   });
 });

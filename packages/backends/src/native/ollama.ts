@@ -261,7 +261,7 @@ export async function shownBy(server: OllamaServer, modelId: string, signal: Abo
  */
 export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, isNamedSo: boolean) {
   const version = await versionOf(server, signal).catch(async (error) => {
-    if (!isNamedSo && error instanceof BusyServerError && wasOther(server)) {
+    if (error instanceof BusyServerError && wasOther(server)) {
       return undefined;
     }
     if (signal.aborted || isNamedSo || isSilence(error) || (await saysItIsOllama(server, signal))) {
@@ -283,8 +283,8 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
         });
   // One that can show the model is as good as an Ollama. Any other has to say that it is one.
   if (!shown && (version === undefined || !(await saysItIsOllama(server, signal)))) {
+    isNow(server, "other");
     if (!isNamedSo) {
-      isNow(server, "other");
       return undefined;
     }
     throw new UnfitServerError(
