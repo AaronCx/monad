@@ -136,13 +136,58 @@ import Testing
         let studio = FakeMachine(name: "Studio")
         let client = try await phone(studio)
         await #expect(throws: Self.noEffort) { try await client.start(new("claude-acp", nil, "max")) }
-        let made = try await client.sessions().sessions
-        #expect(made.map(\.state) == [.closed])
-        #expect(await studio.log(of: made[0].id)[1].payload == ["message": "the vendor does not offer effort \"max\" (offered: medium, high)"])
+        #expect(try await failed(on: studio, client) == ["the vendor does not offer effort \"max\" (offered: medium, high)"])
         #expect(try await client.start(new("claude-acp", nil, "high", id: "q")).effort == "high")
         // Where no effort is known, there is nothing to say against any.
         await studio.set(backends: [["id": "claude-acp", "name": "Claude", "state": "unknown"]])
         #expect(try await client.start(new("claude-acp", nil, "max", id: "r")).effort == "max")
+    }
+
+    /// The sessions that nothing ran in, because Claude Code said no as it started, and what it said.
+    private func failed(on studio: FakeMachine, _ client: MachineClient) async throws -> [String] {
+        var lines: [String] = []
+        for session in try await client.sessions().sessions where session.state == .closed {
+            let log = await studio.log(of: session.id)
+            #expect(log.map(\.kind) == [.sessionCreated, .error, .closed])
+            lines += log.compactMap { $0.payload["message"]?.string }
+        }
+        return lines
+    }
+
+    /// As in the first minute of monadd. Nothing is refused then because it is not on a list, and Claude Code itself decides.
+    @Test func whatNobodyKnowsYetIsForClaudeToDecide() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        await studio.set(backends: [["id": "claude-acp", "name": "Claude", "state": "unknown"]])
+        await studio.set(refusedModels: ["gone"])
+        #expect(try await client.start(new("claude-acp", "opus", "high")).model == "opus")
+        await #expect(throws: Self.noModel) { try await client.start(new("claude-acp", "gone", id: "q")) }
+        #expect(try await failed(on: studio, client) == ["the vendor does not offer model \"gone\" (offered: none)"])
+    }
+
+    @Test func anEffortThatNobodyKnowsYetIsForClaudeToDecide() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        await studio.hideEfforts(of: "opus")
+        #expect(try await client.start(new("claude-acp", "opus", "high")).effort == "high")
+        await studio.hideEfforts(of: "opus")
+        await #expect(throws: Self.noEffort) { try await client.start(new("claude-acp", "opus", "max", id: "q")) }
+        // It named them, so the next one is refused at once and no session is made for it.
+        await #expect(throws: Self.noEffort) { try await client.start(new("claude-acp", "opus", "max", id: "r")) }
+        #expect(try await failed(on: studio, client) == ["the vendor does not offer effort \"max\" (offered: medium, high)"])
+    }
+
+    /// How it stands is found out by the start itself. The loop asks its server only as a message runs, so there a session is made.
+    @Test(arguments: ["not_signed_in", "not_installed", "unreachable"]) func aHarnessThatCannotRunFailsAsItStarts(state: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        await studio.set(backends: [
+            ["id": "claude-acp", "name": "Claude", "state": .string(state), "models": [["id": "opus", "name": "Opus"]]],
+            ["id": "native:openai-compatible/qwen", "name": "qwen", "state": .string(state), "models": [["id": "qwen", "name": "qwen"]]],
+        ])
+        await #expect(throws: Self.refused(502, "start_failed", "The session's agent could not start.")) { try await client.start(new("claude-acp", "opus")) }
+        #expect(try await failed(on: studio, client) == ["Claude Code did not start (\(state))"])
+        #expect(try await client.start(new("native:openai-compatible/qwen", "qwen", id: "q")).model == "qwen")
     }
 
     // MARK: The options of a session
@@ -247,6 +292,23 @@ import Testing
         // A session that nobody chose a model for takes any effort that one of them has.
         let own = await studio.tell("b", model: nil)
         #expect(try await client.choose(model: nil, effort: "medium", in: own) == SessionOptions(models: [Self.opus, Self.sonnet], effort: "medium"))
+    }
+
+    /// Where nobody knows what a model has, the session's own keeps the effort that it runs with. Any other could have lost it.
+    @Test func thePresentModelKeepsAnEffortThatNobodyKnows() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        let session = await studio.tell("a")
+        await studio.hideEfforts(of: "opus")
+        #expect(try await client.choose(model: "opus", effort: nil, in: session).effort == "high")
+        #expect(await studio.log(of: session).allSatisfy { $0.kind != .optionsChanged })
+    }
+
+    /// The client of the app sends none of these today. One that did would hear it from monadd.
+    @Test(arguments: [["model": .null], ["model": "opus", "effort": .null], ["effort": "low", "mode": "fix"], ["model": 5], [:], [], .null] as [JSONValue])
+    func aBodyNamesAModelAnEffortOrBothAndNothingElse(body: JSONValue) {
+        let refusal = #expect(throws: FakeHarnesses.Refusal.self) { try FakeHarnesses.change(in: body) }
+        #expect(refusal?.status == 400 && refusal?.body == FakeHarnesses.Refusal.invalid.body)
     }
 
     /// The log first, and then every phone that listens. The same again is no change.
@@ -527,6 +589,22 @@ import Testing
         #expect(try await one.waiting() == ["held", "p2 not signed"])
         #expect(await one.studio.summary(of: one.session)?.state == .error)
         #expect(try await one.send("p1") == .started)
+    }
+
+    /// The close was the last word: nothing waits there, and nobody is told of a refusal.
+    @Test func aRefusalThatComesAfterTheCloseSaysNothing() async throws {
+        var other = try await refused()
+        let studio = other.studio, closed = await studio.tell("b")
+        await studio.holdVendor()
+        _ = try await other.client.send(NewPrompt(id: "p1", text: "say p1"), to: closed, isSigned: false)
+        _ = try await other.send("p1")
+        try await other.client.close(closed)
+        await studio.letVendorGo()
+        // This one was let go after the other.
+        _ = try await other.events(until: .error)
+        #expect(await studio.log(of: closed).map(\.kind) == [.sessionCreated, .prompt, .closed])
+        #expect(await studio.summary(of: closed)?.state == .closed)
+        #expect(try await other.client.queue(in: closed, signatures: true).prompts.isEmpty)
     }
 
     /// The vendor looks at the model first, and tells what efforts that one has. Without an effort left any model helps.
