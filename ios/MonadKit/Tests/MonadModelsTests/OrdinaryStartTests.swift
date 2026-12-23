@@ -99,7 +99,7 @@ private actor Replies: Transport {
     @Test(arguments: ["its models", "the efforts of this one"]) func whatTheComputerLearnedChangesNoStart(what: String) async throws {
         let studio = FakeMachine(name: "Studio")
         let knowsModels = what != "its models"
-        await studio.set(models: knowsModels ? [["id": "haiku", "name": "Haiku 5.5"]] : [], of: "claude-acp")
+        await studio.set(models: knowsModels ? [["id": "haiku", "name": "Haiku 5.5"]] : [], ofBackend: "claude-acp")
         let app = try await pairedApp([studio])
         let new = NewSessionModel(app)
         await new.load()
@@ -107,7 +107,7 @@ private actor Replies: Transport {
         #expect(chosen.backend == "claude-acp" && chosen.choice?.id == (knowsModels ? "haiku" : nil))
         new.text = "Try this"
         #expect(await new.start() == nil && new.problem != nil)
-        await studio.set(models: [["id": "default", "name": "Default"], ["id": "haiku", "name": "Haiku 5.5", "efforts": ["medium", "high"]]], of: "claude-acp")
+        await studio.set(models: [["id": "default", "name": "Default"], ["id": "haiku", "name": "Haiku 5.5", "efforts": ["medium", "high"]]], ofBackend: "claude-acp")
         await app.machines[0].refresh()
         #expect(!new.models.contains(chosen))
         #expect(new.canStart && !new.modelUnavailable)
@@ -128,7 +128,7 @@ private actor Replies: Transport {
         await new.load()
         new.text = "Try this"
         #expect(new.model?.choice?.id == "opus" && new.canStart && !new.modelUnavailable)
-        await studio.set(models: [["id": .string(id), "name": "Another"]], state: state, of: "claude-acp")
+        await studio.set(models: [["id": .string(id), "name": "Another"]], state: state, ofBackend: "claude-acp")
         await app.machines[0].refresh()
         #expect(new.modelUnavailable && !new.canStart)
         #expect(await new.start() == nil)

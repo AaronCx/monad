@@ -361,13 +361,15 @@ public actor FakeMachine: Transport {
         devices[device]?.isRevoked = true
     }
 
-    /// A session with a past.
+    /// A session with a past. Without `backend` it is on the first one that has the model, and without `effort` it has a high one where there is
+    /// one. A model that is nil is the vendor's own.
     @discardableResult
     public func tell(
-        _ title: String?, project: String? = nil, model: String = "opus", mode: SessionSummary.Mode = .interactive, context: Double? = nil,
+        _ title: String?, project: String? = nil, backend: String? = nil, model: String? = "opus", effort: String? = nil, mode: SessionSummary.Mode = .interactive, context: Double? = nil,
         pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
     ) async -> String {
-        let id = make(title: title, project: project, backend: harnesses.backend(with: model) ?? "claude-acp", model: model, effort: nil, mode: mode)
+        let backend = backend ?? harnesses.backend(with: model) ?? "claude-acp"
+        let id = make(title: title, project: project, backend: backend, model: model, effort: effort ?? harnesses.usualEffort(of: model, on: backend), mode: mode)
         for (prompt, steps) in turns {
             append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
@@ -458,7 +460,7 @@ public actor FakeMachine: Transport {
     public func add(backend: JSONValue) { harnesses.backends.append(backend) }
 
     /// What it knows of the models there by now. Of Claude's it knows none before the first session, and the efforts of one only once that ran.
-    public func set(models: JSONValue, state: String = "ready", of backend: String) {
+    public func set(models: JSONValue, state: String = "ready", ofBackend backend: String) {
         harnesses.backends = harnesses.backends.map { known in
             guard known["id"]?.string == backend, let fields = known.object else { return known }
             return .object(fields.merging(["models": models, "state": .string(state)]) { $1 })
@@ -470,6 +472,21 @@ public actor FakeMachine: Transport {
 
     /// An older computer has neither "harness-v1" nor "options-v1".
     public func set(harnessCapabilities: [String]) { harnesses.capabilities = harnessCapabilities }
+
+    /// What Claude Code told this session itself, as the settings of its folder have it. Nil for the list of the computer.
+    public func set(models: [JSONValue]?, of session: String) { harnesses.own[session] = models }
+
+    /// Nobody knows the efforts of this model until a message ran on it. Then they are in every list, and no event says so.
+    public func hideEfforts(of model: String) { harnesses.hideEfforts(of: model) }
+
+    /// For how long a change counts among the ten that a phone can make. In monadd it is a minute.
+    public func set(changeWindow: Duration) { harnesses.changeWindow = changeWindow.components.seconds * 1000 }
+
+    /// Someone at the computer chooses what runs from the next message on. Nil is the vendor's own.
+    public func chooseAtTheComputer(model: String?, effort: String? = nil, in session: String) {
+        guard let now = choice(of: session) else { return }
+        choose(FakeHarnesses.Choice(backend: now.backend, model: model, effort: effort), in: session, by: ["by": "human"])
+    }
 
     /// Claude Code takes none of these from now on, whatever the list of the computer says.
     public func set(refusedModels: Set<String>, refusedEfforts: Set<String> = []) {
@@ -837,17 +854,19 @@ public actor FakeMachine: Transport {
             case ("POST", "close", 3):
                 close(id, by: device)
                 return (200, [:])
-            case ("GET", "options", 3), ("PUT", "options", 3):
-                if method == "PUT" {
-                    if let model = body["model"]?.string { talks[id]?.summary.model = model }
-                    if let effort = body["effort"]?.string { talks[id]?.summary.effort = effort }
-                    announce(id)
-                }
-                let now = talks[id]!.summary
-                let models = harnesses.backends.first { $0["id"]?.string == now.backend }?["models"]?.array ?? []
-                let model = models.first { $0["id"]?.string == now.model } ?? models.first
-                let effort = model?["efforts"] == nil ? JSONValue.null : .string(now.effort ?? "high")
-                return (200, ["models": .array(models), "model": model?["id"] ?? .null, "effort": effort])
+            case ("GET", "options", 3): return harnesses.capabilities.contains("options-v1") ? (200, value(options(of: id))) : nothing
+            case ("PUT", "options", 3):
+                guard harnesses.capabilities.contains("options-v1"), let now = choice(of: id) else { return nothing }
+                do {
+                    let change = try FakeHarnesses.change(in: body)
+                    // One that is closed is called closed, although nobody can write to it either.
+                    if talk.summary.state == .closed { return (409, Self.refusal("session_closed", "This session is closed.")) }
+                    guard talk.summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
+                    if let next = try harnesses.change(id, on: now, to: change, by: device, at: self.now) {
+                        choose(next, in: id, by: ["by": .string(devices[device]?.name ?? ""), "deviceId": .string(device)])
+                    }
+                } catch { return (error.status, error.body) }
+                return (200, value(options(of: id)))
             case ("POST", "permissions", 4):
                 guard settled[path[3]] != nil || questions.contains(where: { $0.key == path[3] && $0.sessionId == id }) else { return Self.gone }
                 if let last = replies[asking.approval?.nonce ?? ""], last.asking.target == asking.target, last.asking.data == asking.data,
@@ -937,6 +956,31 @@ public actor FakeMachine: Transport {
         return builder.takeChanges().compactMap(\.call).filter { $0.status == .completed }.flatMap(\.changes)
     }
 
+    // MARK: What a session runs on
+
+    private func choice(of session: String) -> FakeHarnesses.Choice? {
+        talks[session].map { FakeHarnesses.Choice(backend: $0.summary.backend, model: $0.summary.model, effort: $0.summary.effort) }
+    }
+
+    private func options(of session: String) -> SessionOptions {
+        let now = talks[session]?.summary
+        return SessionOptions(models: harnesses.models(of: session, on: now?.backend ?? ""), model: now?.model, effort: now?.effort)
+    }
+
+    /// From the next message on. The log has it first, and then the news.
+    private func choose(_ choice: FakeHarnesses.Choice, in session: String, by who: [String: JSONValue]) {
+        guard talks[session] != nil else { return }
+        var next = choice
+        next.follow()
+        (talks[session]!.summary.backend, talks[session]!.summary.model, talks[session]!.summary.effort) = (next.backend, next.model, next.effort)
+        var payload = who
+        payload["backend"] = .string(next.backend)
+        payload["model"] = next.model.map(JSONValue.string)
+        payload["effort"] = next.effort.map(JSONValue.string)
+        append(.optionsChanged, .object(payload), to: session)
+        announce(session)
+    }
+
     // MARK: Sessions
 
     private func make(title: String?, project: String?, backend: String, model: String?, effort: String?, mode: SessionSummary.Mode) -> String {
@@ -945,8 +989,7 @@ public actor FakeMachine: Transport {
         talks[id] = Talk(
             summary: SessionSummary(
                 id: id, title: title, project: project.map { .init(id: $0, name: $0) }, backend: backend, model: model ?? FakeHarnesses.model(in: backend),
-                effort: effort, mode: mode, state: .idle,
-                openQuestions: 0, createdAt: time, lastActiveAt: time, pinned: false, archived: false, writable: true, lastSeq: 0))
+                effort: effort, mode: mode, state: .idle, openQuestions: 0, createdAt: time, lastActiveAt: time, pinned: false, archived: false, writable: true, lastSeq: 0))
         order.append(id)
         append(.sessionCreated, .null, to: id)
         return id
@@ -1036,6 +1079,7 @@ public actor FakeMachine: Transport {
     }
 
     private func start(_ prompt: NewPrompt, in session: String) {
+        harnesses.showEfforts(of: talks[session]?.summary.model)
         promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
         if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
         append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
