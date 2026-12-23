@@ -468,6 +468,26 @@ import Testing
         #expect(try await one.events(until: .turnEnded, times: 2) == ["p1", "turn_ended", "p2", "turn_ended"])
     }
 
+    /// monadd judges a message again as it starts. The event does not say that this one stays, because no choice sends it: the queue does.
+    @Test func aChoiceMadeMeanwhileSendsNothingWhereAPhoneMayNotWrite() async throws {
+        var one = try await refused()
+        await one.studio.holdVendor()
+        #expect(try await one.send("p1") == .started)
+        _ = try await one.client.choose(model: "sonnet", effort: nil, in: one.session)
+        await one.studio.set(isWritable: false, of: one.session)
+        await one.studio.letVendorGo()
+        #expect(try await one.events(until: .error) == ["p1", "options_changed", "error"])
+        #expect(await one.refusals() == [["message": .string(Self.noOpus), "refused": "model", "promptId": "p1"]])
+        #expect(try await one.waiting() == ["held", "p1 not signed"])
+        #expect(try await one.told(until: "idle") == ["running", "free 1", "held 1", "idle"])
+        // Once it may write there again a message is needed, and another choice sends nothing.
+        await one.studio.set(isWritable: true, of: one.session)
+        _ = try await one.client.choose(model: nil, effort: "medium", in: one.session)
+        #expect(try await one.waiting() == ["held", "p1 not signed"])
+        #expect(try await one.send("p2") == .queued)
+        #expect(try await one.events(until: .turnEnded, times: 2) == ["options_changed", "p1", "turn_ended", "p2", "turn_ended"])
+    }
+
     /// What was cancelled before the vendor said no is over, and what is behind it waits for a person.
     @Test func aMessageThatWasCancelledMeanwhileDoesNotWait() async throws {
         var one = try await refused()

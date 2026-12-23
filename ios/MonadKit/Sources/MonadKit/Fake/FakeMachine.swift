@@ -1091,8 +1091,8 @@ public actor FakeMachine: Transport {
 
     private func startNext(in session: String) {
         guard turns[session] == nil, !heldQueues.contains(session), let next = queued[session]?.first else { return }
-        // It may have waited since the session asked for each step.
-        if talks[session]?.summary.mode == .fix, !next.isSigned {
+        // It may have waited since the session asked for each step, or since phones could write there.
+        guard let summary = talks[session]?.summary, summary.writable, summary.mode != .fix || next.isSigned else {
             heldQueues.insert(session)
             queueChanged(session)
             return
