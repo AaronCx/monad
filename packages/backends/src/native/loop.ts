@@ -109,6 +109,11 @@ export class Turn {
     this.timeLeft = agent.limits.wallClockMs;
   }
 
+  /** Whether its first answer is still to come, or the calls that this asked for still run. */
+  get inFirstStep(): boolean {
+    return this.stats.steps <= 1;
+  }
+
   /** Stops the model, a running tool and any wait for an answer. The first reason counts. */
   abort(ending: Ending, message?: string): void {
     this.stopped ??= { ending, message };
