@@ -88,6 +88,9 @@ extension MachineModel {
         }
     }
 
+    /// Before its name, wherever computers stand beside each other.
+    public var symbol: String { trouble?.symbol ?? "desktopcomputer" }
+
     /// For the list of computers.
     public var stateLine: String {
         if reach == .connecting { return "Connecting" }

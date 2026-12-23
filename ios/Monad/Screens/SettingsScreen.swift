@@ -78,7 +78,7 @@ struct SettingsScreen: View {
 
     private func computer(_ machine: MachineModel) -> some View {
         HStack(spacing: Look.Gap.medium) {
-            Image(systemName: machine.reach.isOnline ? "desktopcomputer" : "moon.zzz").foregroundStyle(Look.quiet).frame(width: 22)
+            Image(systemName: machine.symbol).foregroundStyle(Look.quiet).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(machine.name).foregroundStyle(Look.ink)
                 Text(machine.stateLine).font(.footnote).foregroundStyle(Look.quiet)

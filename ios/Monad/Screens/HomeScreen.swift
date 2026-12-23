@@ -94,7 +94,7 @@ struct HomeScreen: View {
                 Button { app.filter = nil } label: { Chip(text: "All", isOn: app.filter == nil) }
                 ForEach(app.machines) { machine in
                     Button { app.filter = machine.id } label: {
-                        Chip(text: machine.name, symbol: machine.reach.isHopeful ? "desktopcomputer" : "moon.zzz", isOn: app.filter == machine.id)
+                        Chip(text: machine.name, symbol: machine.symbol, isOn: app.filter == machine.id)
                     }
                 }
             }

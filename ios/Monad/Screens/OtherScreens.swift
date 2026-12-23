@@ -34,7 +34,7 @@ struct NewSessionScreen: View {
                     section("Computer") {
                         Flow {
                             ForEach(new.machines) { machine in
-                                Button { new.machine = machine } label: { Chip(text: machine.name, symbol: machine.reach.isOnline ? "desktopcomputer" : "moon.zzz", isOn: new.machine?.id == machine.id) }
+                                Button { new.machine = machine } label: { Chip(text: machine.name, symbol: machine.symbol, isOn: new.machine?.id == machine.id) }
                             }
                         }
                     }

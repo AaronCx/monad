@@ -142,6 +142,8 @@ import Testing
             #expect(says == [failure.isOutOfReach, false, failure.isOutOfReach, false, failure.isOutOfReach], "\(failure)")
             #expect((MachineTrouble(failure, Self.name).symbol == "moon.zzz") == failure.isOutOfReach, "\(failure)")
         }
+        // The ring of a session has the same words for all of these.
+        #expect(Words.nothingComes == "Nothing comes from this computer")
     }
 
     /// When the only phone is taken off a computer, its door closes, and nobody there can say so any more. A phone that hears nothing of it
@@ -219,7 +221,7 @@ import Testing
     @Test(arguments: Reason.allCases) private func aComputerThatIsNotThereSaysWhyEverywhere(_ reason: Reason) async throws {
         let studio = FakeMachine(name: "Studio")
         let (app, machine, between) = try await appWithSomethingBetween(studio)
-        #expect(machine.trouble == nil && machine.absence == nil && machine.stateLine.hasPrefix("Online"))
+        #expect(machine.trouble == nil && machine.absence == nil && machine.stateLine.hasPrefix("Online") && machine.symbol == "desktopcomputer")
         let (failure, reply): (MachineFailure, Between.Reply?) =
             switch reason {
             case .away: (.unreachable(""), nil)
@@ -241,7 +243,7 @@ import Testing
         await studio.hangUp()
         let trouble = MachineTrouble(failure, "Studio")
         try await eventually("it says why") { machine.trouble == trouble }
-        #expect(machine.stateLine == trouble.line && machine.absence == Words.of(failure, "Studio"))
+        #expect(machine.stateLine == trouble.line && machine.absence == Words.of(failure, "Studio") && machine.symbol == trouble.symbol)
         #expect(app.nothingWaits == "Studio \(reason == .away ? "cannot be reached" : "sends nothing"), so a question can still wait there.")
         // Nobody taps anything when it is over.
         if [.somebodyElse, .noMonadd].contains(reason) {
@@ -315,11 +317,11 @@ import Testing
         let key = SoftwareKey()
         try await app.add(studio.device(named: "Duo", key: key), name: "Studio", key: key)
         let machine = app.machines[0]
-        #expect(machine.stateLine == "Connecting" && machine.absence == "Connecting to Studio")
+        #expect(machine.stateLine == "Connecting" && machine.absence == "Connecting to Studio" && machine.symbol == "key.slash")
         await app.becomeActive()
         try await eventually("online") { machine.reach == .online }
         #expect(machine.trouble?.title == "This phone can only look at Studio" && machine.stateLine == "Can only be read: pair it again")
-        #expect(machine.trouble?.canPairAgain == true && machine.trouble?.canTryAgain == false && machine.absence == nil)
+        #expect(machine.symbol == "key.slash" && machine.trouble?.canPairAgain == true && machine.trouble?.canTryAgain == false && machine.absence == nil)
         await studio.revokeAll()
         try await eventually("removed") { machine.reach == .unpaired }
         #expect(machine.trouble == MachineTrouble(.removed, "Studio") && machine.absence == Words.of(.removed, "Studio"))

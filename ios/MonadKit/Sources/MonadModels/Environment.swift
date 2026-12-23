@@ -66,6 +66,9 @@ struct VoidKey: DeviceKey {
 public enum Words {
     static let isItAwake = "Is it awake, and is Tailscale on here and there?"
     static let isItBusy = "It can be busy, or the connection is too slow."
+    /// What VoiceOver says of a session's ring, whatever the reason is. The reason stands with its computer, and only one of them is that this
+    /// is out of reach.
+    public static let nothingComes = "Nothing comes from this computer"
     static let notShown = "Nothing that it says is shown here. If monad was set up anew there, pair this phone again."
 
     public static func of(_ failure: MachineFailure, _ machine: String) -> String {

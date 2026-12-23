@@ -1,3 +1,4 @@
+import MonadModels
 import SwiftUI
 import UIKit
 
@@ -191,7 +192,7 @@ struct StateRing: View {
             case .working: "Working"
             case .waiting: "Waits for you"
             case .failed: "Failed"
-            case .off: "Computer not reachable"
+            case .off: LocalizedStringKey(Words.nothingComes)
             }
         guard let context else { return Text(state) }
         return Text("\(Text(state)), context \(context.formatted(.percent.precision(.fractionLength(0)))) full")
