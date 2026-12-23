@@ -196,6 +196,7 @@ test("a model that has no effort any more: the message waits, and naming the mod
     promptId: "third",
     waits: "choice",
     notSent: events.findLast((event: { kind: string }) => event.kind === "prompt").seq,
+    becomes: "waits",
   });
   // No effort is offered any more, so none can be chosen that would be refused again.
   expect(await effortsOf("opus")).toEqual([]);

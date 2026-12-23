@@ -27,6 +27,7 @@ import type {
   SessionPr,
   SessionRecord,
   TrustLevel,
+  Unsent,
 } from "@aaroncx/protocol";
 import { changedSince, plannedCommands, type ProjectState, projectState, type RefusalOf } from "@aaroncx/checks";
 import {
@@ -2106,7 +2107,8 @@ export class SessionManager {
     }
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: said,
-      ...notSentOf(session),
+      // What goes on is judged once more as it leaves the queue, in this very step, and waits there if it may not go out.
+      ...notSentOf(session, goesOn && now === undefined ? "goes_on" : "waits"),
       ...refused,
       ...(refused && !goesOn ? { waits: choiceSends && writable ? "choice" : "message" } : {}),
     };
@@ -3248,9 +3250,12 @@ export class SessionManager {
   }
 }
 
-/** For the event that ends a turn: its prompt, when that was never let out, for whatever reason (ErrorPayload). */
-function notSentOf({ sent, promptSeq }: LiveSession): { notSent?: number } {
-  return sent ? {} : { notSent: promptSeq };
+/**
+ * For the event that ends a turn: its prompt, when that was never let out, for whatever reason, and what becomes of it
+ * (ErrorPayload). Only putBack has one that is not over with its turn.
+ */
+function notSentOf({ sent, promptSeq }: LiveSession, becomes: Unsent = "dropped"): { notSent?: number; becomes?: Unsent } {
+  return sent ? {} : { notSent: promptSeq, becomes };
 }
 
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */

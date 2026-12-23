@@ -612,7 +612,14 @@ that ends a turn names its prompt when that was never let out to an agent or a m
 back, the session was closed, or the vendor could not start (`"notSent"`, the prompt's number in the log, in the `error`
 or the `turn_ended`). That prompt is in no later request. Else a revoked phone's message, or one without a signature,
 would reach the model with the next one, and nobody would have judged it. An app can show by it that a message was not
-sent. A message that was right as it was let out belongs to the conversation from then on, as every one before it, also
+sent. Since `details-v1` the same event says in `"becomes"` what comes of it, decided in the step that writes both: `waits`,
+it is in the queue again and held, for a person or for what the sentence names; `goes_on`, monad sends it now, without
+anybody; `dropped`, it is out for good and in no queue. Only a phone's message ever waits or goes on. It is dropped when its
+turn was cancelled or its session closed, when its phone was revoked, when its vendor could not start or failed by itself,
+when the chat is too long for the model, and when another monadd has the session by then; a prompt of the computer's always is.
+`waits` is so at that moment: a switch of the mode that fails, another model or the session asking again can send it later
+without a person, and its prompt then comes in the log anew. An event of an older monadd has no `becomes`, and there the
+queue says it. A message that was right as it was let out belongs to the conversation from then on, as every one before it, also
 when its request failed or found no server. After a crash nobody knows, so no event names the prompt, and it stays too.
 
 A message that may not go out is not sent, an error event says why, and it goes back to the front of the queue, which is
@@ -781,10 +788,10 @@ there holds from the next message on (record 0011, "Another model").
   `"promptId"`, and in `"waits"` what sends it: `"choice"`, another choice alone, or `"message"`, a message too. That is
   a signed one where messages are signed (in fix mode, and in a picked folder that is no repository), and any one where
   the phone may not write at that moment, once it may again. A message that waits without a signature where one is
-  needed is taken back and sent again, as the sentence says. Without `"waits"` another choice was made meanwhile and the
-  message goes on by itself, unless the phone may not write there any more, where it stays held, or was revoked, where
-  it does not go back to the queue. `"waits"` says what held at that moment, a switch to fix mode that is under way
-  counted as done. That can be over at once: another switch of the mode ends after it, one that fails takes the mode
+  needed is taken back and sent again, as the sentence says. Without `"waits"` another choice was made meanwhile, or its
+  phone was revoked, and `"becomes"` says what comes of the message: it goes on by itself, or it is held all the same because
+  the phone may not write there any more or monadd ends, or it is dropped. `"waits"` says what held at that moment, a switch
+  to fix mode that is under way counted as done. That can be over at once: another switch of the mode ends after it, one that fails takes the mode
   back, and a choice made through another monadd sends nothing. So an app reads the summary's `signsMessages`, and
   whether the queue is `held`, beside it. Choosing another model sends the message, and for a refused effort another
   effort does too. Where messages are signed a signed one is needed too, since the change is not signed. After a restart

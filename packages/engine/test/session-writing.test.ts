@@ -673,7 +673,7 @@ describe("a waiting message, judged again as it starts", () => {
     gone();
     await acted;
     await until(() => !manager.inTurn(id), "the end of the turn");
-    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq }]);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq, becomes: "dropped" }]);
     expect([manager.queue(id), backends[1]?.turns]).toEqual([{ held: false, prompts: [] }, []]);
   });
 
@@ -751,7 +751,7 @@ describe("a waiting message, judged again as it starts", () => {
     leave();
     await until(() => backends[2]?.turns.length === 1 || manager.queue(id).held, "the other device's message");
     expect(backends[2]?.turns.map(({ params }) => params.prompt)).toEqual([[{ type: "text", text: "say p2" }]]);
-    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq }]);
+    expect(store.replayKinds(id, ["error"]).map(({ payload }) => payload)).toEqual([{ message: NOT_SENT, notSent: store.replayKinds(id, ["prompt"])[0]?.seq, becomes: "dropped" }]);
     expect(queued).toEqual([["p2"], []]);
   });
 
@@ -1340,7 +1340,7 @@ describe("a close under way", () => {
     await manager.close(id);
     expect(backends[0]?.turns.length).toBe(sent ? 2 : 1);
     const { seq } = store.lastEventOfKind(id, "prompt") ?? {};
-    expect(store.lastEventOfKind(id, "turn_ended")?.payload).toEqual({ stopReason: "cancelled", ...(sent ? {} : { notSent: seq }) });
+    expect(store.lastEventOfKind(id, "turn_ended")?.payload).toEqual({ stopReason: "cancelled", ...(sent ? {} : { notSent: seq, becomes: "dropped" }) });
   });
 
   test("refuses a message that arrives while the vendor exits, and the session stays closed", async () => {
@@ -1990,6 +1990,7 @@ describe("the idle end", () => {
     expect(store.lastEventOfKind(record.id, "turn_ended")?.payload).toEqual({
       stopReason: "cancelled",
       notSent: store.lastEventOfKind(record.id, "prompt")?.seq,
+      becomes: "dropped",
     });
     await Bun.sleep(60);
     expect(backends.flatMap((backend) => backend.turns)).toEqual([]);

@@ -50,7 +50,8 @@ export const APP_CAPABILITIES = [
   // Who says yes in a session (decision record 0018): what a session and a backend can have, a signed start, change and
   // message that name it in their address, and the way back to asking.
   "modes-v1",
-  // What a start says that the person saw as they signed it (`shown`).
+  // What a start says that the person saw as they signed it (`shown`). In the event of a message that was not sent, what
+  // becomes of it (`becomes`).
   "details-v1",
 ] as const;
 

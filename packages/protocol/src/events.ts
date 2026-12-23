@@ -23,8 +23,8 @@ import { PermissionsSchema, SessionIdSchema, TimestampSchema } from "./session.t
  * - worktree_ready: review playbook step 1 (WorktreeReadyPayload)
  * - checks: review playbook step 2, the full CheckRunResults
  * - review_report: the parsed ReviewReport, or { structured: false, raw }
- * - turn_ended: { stopReason, notSent? }
- * - error: { message, ...context }
+ * - turn_ended: { stopReason, notSent?, becomes? }
+ * - error: { message, notSent?, becomes?, ...context }
  * - options_changed: what runs from the next prompt on, and who chose it (OptionsChangedPayload)
  * - permissions_changed: who says yes from here on, who chose it, and why (PermissionsChangedPayload)
  * - mixed_cancelled: null, invalidates pending mixed previews across daemons
@@ -125,10 +125,20 @@ export type PermissionResolutionMeta = z.infer<typeof PermissionResolutionMetaSc
  */
 const notSent = z.number().int().positive().optional();
 
+/**
+ * Beside every notSent since details-v1: what becomes of that message, as it was decided in the step that wrote the event.
+ * `waits`: it is in the queue again, for a person or for what the event says. `goes_on`: monad sends it now, without anybody.
+ * `dropped`: it is out for good, and nothing sends it.
+ */
+export const UnsentSchema = z.enum(["waits", "goes_on", "dropped"]);
+export type Unsent = z.infer<typeof UnsentSchema>;
+const becomes = UnsentSchema.optional();
+
 /** Payload of a turn_ended event. */
 export const TurnEndedPayloadSchema = z.object({
   stopReason: z.string(),
   notSent,
+  becomes,
 });
 export type TurnEndedPayload = z.infer<typeof TurnEndedPayloadSchema>;
 
@@ -177,6 +187,7 @@ export type PermissionsChangedPayload = z.infer<typeof PermissionsChangedPayload
 export const ErrorPayloadSchema = z.looseObject({
   message: z.string(),
   notSent,
+  becomes,
 });
 export type ErrorPayload = z.infer<typeof ErrorPayloadSchema>;
 
@@ -192,7 +203,7 @@ export const OptionRefusedPayloadSchema = ErrorPayloadSchema.extend({
   /**
    * What sends it, as it was at that moment: another choice alone, or a message too, signed where messages are signed. One
    * that waits there without a signature is taken back and sent again. Absent when another choice was made already, and
-   * when nothing waits. An app reads the summary's signsMessages, and whether the queue is held, beside it.
+   * when nothing waits: `becomes` says which. An app reads the summary's signsMessages, and whether the queue is held, beside it.
    */
   waits: z.enum(["choice", "message"]).optional(),
 });
