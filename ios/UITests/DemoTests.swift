@@ -182,6 +182,9 @@ final class DemoTests: XCTestCase {
         app.buttons["Deny"].tap()
         XCTAssert(sees("Denied by you"))
         XCTAssertFalse(app.buttons["Allow once"].exists)
+        // The agent of the demo does not go on as if it had been a yes.
+        XCTAssert(sees("The tests did not run"))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'All 14 tests pass'")).firstMatch.exists)
     }
 
     /// The last words stand right above what is below them, and not moved to the side.

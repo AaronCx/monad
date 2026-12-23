@@ -12,8 +12,8 @@ public actor FakeMachine: Transport {
     /// What an agent does when it gets a message.
     public enum Step: Sendable {
         case think(String)
-        /// In pieces, word by word.
-        case say(String)
+        /// In pieces, word by word. Something else where the last question of the session got a no.
+        case say(String, afterNo: String? = nil)
         /// A call that is over at once.
         case call(title: String, kind: String, command: String? = nil, output: String? = nil, change: FileChange? = nil, purpose: String? = nil)
         /// A call that waits for an answer, and then runs or not.
@@ -121,6 +121,8 @@ public actor FakeMachine: Transport {
     /// Who settled those that are over, and with which device. Nobody did when the agent took one back.
     private var settled: [String: (by: String?, device: String?)] = [:]
     private var answers: [String: CheckedContinuation<Bool, Never>] = [:]
+    /// Sessions whose last question got a no.
+    private var denied: Set<String> = []
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [Waiting]] = [:]
     private var heldQueues: Set<String> = []
@@ -1081,7 +1083,8 @@ public actor FakeMachine: Transport {
         case .think(let text):
             update(["sessionUpdate": "agent_thought_chunk", "messageId": .string(call), "content": ["type": "text", "text": .string(text)]], session)
             await pause(4)
-        case .say(let text):
+        case .say(let words, let afterNo):
+            let text = denied.contains(session) ? afterNo ?? words : words
             var rest = text[...]
             while !rest.isEmpty, !Task.isCancelled {
                 let end = isPast ? rest.endIndex : rest.dropFirst().firstIndex { $0 == " " || $0 == "\n" } ?? rest.endIndex
@@ -1113,6 +1116,7 @@ public actor FakeMachine: Transport {
             tell(frame("question", value(question)))
             if isPast { return }
             let isAllowed = await withCheckedContinuation { answers[call] = $0 }
+            if isAllowed { denied.remove(session) } else { denied.insert(session) }
             if isAllowed { await pause(6) }
             finish(isAllowed ? "completed" : "failed", isAllowed ? output : nil)
         case .plan(let entries):
