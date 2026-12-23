@@ -183,6 +183,29 @@ import Testing
         await stage.app.end()
     }
 
+    /// While its area was off the list nobody could look, so what the agent reads there is asked before anything starts.
+    @Test(arguments: [true, false], [true, false]) func aStarWhoseAreaComesBackIsLookedForFirst(isRepository: Bool, isTapped: Bool) async throws {
+        let stage = try await Stage()
+        await stage.star(Self.picked("github", "loglens"))
+        await stage.host.set(areas: [(Stage.work, [.init("app")])])
+        let new = await stage.sheet()
+        if isTapped {
+            new.tap(new.rows[0])
+            try await eventually("the lists were read again") { new.placeNotice != "Looking for it" }
+        }
+        #expect(new.placeNotice == "github/loglens cannot be used on Studio now. Choose again." && !new.canStart)
+        await stage.host.set(areas: [(Stage.developer, [.init("github", [.init("loglens", isRepository: isRepository)])])])
+        await stage.host.hold("/folders")
+        await new.load()
+        try await eventually("the level is read") { await stage.host.isHolding }
+        #expect(new.placeNotice == "Looking for it" && !new.canStart)
+        await stage.host.letGo()
+        try await eventually("it is there") { new.canStart }
+        #expect(new.place == Self.picked("github", "loglens", repository: isRepository) && new.placeFacts.count == (isRepository ? 1 : 2))
+        #expect(await stage.asked("POST /folders") == 1)
+        await stage.app.end()
+    }
+
     /// The same folder, and more careful: with its own copy.
     @Test func aPickedStarThatIsRegisteredByNowIsTheProject() async throws {
         let stage = try await Stage(projects: [])

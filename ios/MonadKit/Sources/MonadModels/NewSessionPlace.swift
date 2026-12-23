@@ -308,10 +308,9 @@ extension NewSessionModel {
         } else {
             place = place.map(new.renewed)
             order = order.map(new.renewed)
-            if doubt == .looking || doubt == .silent {
-                doubt = nil
-                findIfUnknown()
-            }
+            if doubt == .looking || doubt == .silent { doubt = nil }
+            // Also one whose area is back, and in which nobody could look before. A refused one waits for the person.
+            if doubt == nil { findIfUnknown() }
         }
         if let place, place.project != nil, standing(of: place) == .unusable { (isFix, inItsOwnCopy) = (false, true) }
     }
