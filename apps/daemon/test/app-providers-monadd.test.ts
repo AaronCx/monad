@@ -540,12 +540,15 @@ test("Ollama with one line in the file: it reads a file, the chat goes to a paid
       ask: "The server ollama, on Mac mini, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
       mark: "6f6c6c616d610000",
     });
-    // The list asks for a connection alone. Not one request goes to it before a person has chosen its model.
-    expect(ollama.requests).toEqual([]);
+    // It is asked for its lists only, before a person has chosen one of its models.
+    expect([...new Set(ollama.paths())]).toEqual(["GET /api/version", "GET /api/tags", "POST /api/show"]);
+    expect(ollama.requests.map(({ body }) => body).filter((body) => Object.keys(body).length > 0)).toEqual([{ model: "qwen3:8b" }]);
 
     const projectId = await project(monadd);
+    ollama.requests.length = 0;
     const id = await start(phone, projectId, OLLAMA, "interactive", "read it");
-    expect(ollama.paths()).toEqual(["GET /api/version", "POST /api/show", "POST /api/chat", "POST /api/chat"]);
+    // The list can be due for a look at any time.
+    expect(ollama.paths().filter((path) => path !== "GET /api/tags").slice(-4)).toEqual(["GET /api/version", "POST /api/show", "POST /api/chat", "POST /api/chat"]);
     expect(ollama.chats()[1]?.body.messages.at(-1)).toMatchObject({ role: "tool", tool_name: "read_file", content: expect.stringContaining("the readme") });
     expect(ollama.chats()[1]?.body).toMatchObject({ truncate: false, shift: false, options: { num_ctx: 32_768, num_predict: 8192 } });
 
@@ -622,9 +625,9 @@ test("a file that is lost sends no chat from an Ollama elsewhere to the one on t
       waits: "choice",
     });
     expect(refusal(await move(phone, id, OLLAMA))).toEqual([409, "agreement_needed"]);
-    expect([elsewhere.chats().length, here.requests]).toEqual([1, []]);
-    const { own } = SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
-    expect((await agree(phone, id, OLLAMA, own?.[0]?.provider)).status).toBe(200);
+    // The one here was asked what it has, since it is in the list now.
+    expect([elsewhere.chats().length, here.chats()]).toEqual([1, []]);
+    expect((await agree(phone, id, OLLAMA)).status).toBe(200);
     await waitFor(() => here.chats().length === 1, "the message that waited");
     await idle(phone, id);
     expect(here.chats()[0]?.body.messages.at(-1)).toEqual({ role: "user", content: "is somebody there?" });

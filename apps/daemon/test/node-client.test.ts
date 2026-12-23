@@ -66,6 +66,7 @@ beforeAll(async () => {
       MONAD_HOME: home,
       MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT}`,
       MONAD_SSE_GRACE_MS: String(SSE_GRACE_MS),
+      MONAD_OLLAMA_PORT: "1", // As in bootDaemon.
     },
     stdin: "ignore",
     stdout: "pipe",

@@ -1294,7 +1294,7 @@ test("an Ollama on another computer needs https for a mixed turn, as any endpoin
 async function expectPrimaryRefused(dbPath: string) {
   const run = Bun.spawn([process.execPath, DAEMON_MAIN, "--port", "0", "--app-port", "0", "--db", dbPath], {
     cwd: dir,
-    env: { MONAD_HOME: dir, PATH: process.env.PATH },
+    env: { MONAD_HOME: dir, PATH: process.env.PATH, MONAD_OLLAMA_PORT: "1" },
     stdout: "ignore",
     stderr: "pipe",
   });
