@@ -54,6 +54,14 @@ import Testing
         }
     }
 
+    /// With the link changed on its way the right six digits do not fit either, and the computer only says that they were wrong.
+    @Test func theRightSixCanBeWrong() {
+        let words = PairingWords.of(.failed)
+        for part in ["somebody cancelled", "typed the six digits right", "may have been changed on its way", "the computer's own screen"] {
+            #expect(words.contains(part), "\(part)")
+        }
+    }
+
     /// The computer keeps the old entry beside the new one, and both have the same name. One that has other keys now has taken off all of
     /// before by itself.
     @Test func whatIsLeftOfTheOldPairingIsSaid() {

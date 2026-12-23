@@ -45,7 +45,9 @@ public enum PairingWords {
             "Nothing was paired. That answer did not come from your computer, and the link may have been changed on its way. "
                 + "Scan the code on the computer's own screen."
         case .over, .expired: "This code is too old. A code works for five minutes. \(anew)"
-        case .failed: "The computer ended this pairing. The six digits were wrong three times, or somebody cancelled it. \(anew)"
+        case .failed:
+            "The computer ended this pairing. The six digits were wrong three times, or somebody cancelled it. \(anew) If you typed the six digits "
+                + "right, the link may have been changed on its way. \(ownScreen)"
         case .used:
             "Another device used this code first, or this phone did in an earlier try. Look at the computer before you make a new code: a new "
                 + "one ends what the other device began."
