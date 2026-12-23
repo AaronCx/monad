@@ -47,7 +47,12 @@ struct RootView: View {
             if .now - chosenAt < .seconds(1) { column = .detail } else { selection = nil }
         }
         // The next one with this id can have other keys, and what was open is none of its sessions.
-        .onAppear { app.onLeave = { if selection?.hasPrefix($0 + " ") == true { selection = nil } } }
+        .onAppear {
+            app.onLeave = {
+                if selection?.hasPrefix($0 + " ") == true { selection = nil }
+                if renaming?.machineId == $0 { renaming = nil }
+            }
+        }
         // One that began before the app was ended goes on by itself, and the person has to see it.
         .onChange(of: app.pairing.goesOn, initial: true) { if app.pairing.goesOn, sheet == nil { sheet = .pair } }
         .sheet(item: $sheet) { sheet in

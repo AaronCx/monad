@@ -761,7 +761,7 @@ public final class MachineModel: Identifiable {
     func model(of session: SessionSummary) -> String? { info?.model(session.model, of: session.backend) ?? session.model }
 
     func item(_ session: SessionSummary) -> SessionItem {
-        SessionItem(summary: session, model: model(of: session), machineId: id, machine: name, isReachable: reach.isHopeful)
+        SessionItem(summary: session, model: model(of: session), machineId: id, computerKeys: computerKeys, machine: name, isReachable: reach.isHopeful)
     }
 
     /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing

@@ -8,6 +8,8 @@ public struct SessionItem: Identifiable, Equatable, Sendable {
     /// By its name, where the computer said it.
     public var model: String?
     public var machineId: String
+    /// Which computer that is, where the id is not enough.
+    let computerKeys: String
     public var machine: String
     public var isReachable: Bool
 
@@ -296,6 +298,8 @@ public final class AppModel {
     public func forgetNotice() { machines.forEach { $0.forgetNotice() } }
 
     public func machine(_ id: String) -> MachineModel? { machines.first { $0.id == id } }
+    /// The computer of a session that was on the list. Nil when one with other keys has its id by now.
+    public func machine(of item: SessionItem) -> MachineModel? { machines.first { $0.id == item.machineId && $0.computerKeys == item.computerKeys } }
 
     private func clearSearch() {
         searching?.cancel()

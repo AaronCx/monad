@@ -180,7 +180,7 @@ struct HomeScreen: View {
     }
 
     private func act(on item: SessionItem, _ what: @escaping (MachineModel) async -> String?) {
-        guard let machine = app.machine(item.machineId) else { return }
+        guard let machine = app.machine(of: item) else { return }
         Task { problem = await what(machine) }
     }
 }

@@ -233,6 +233,26 @@ private final class CountingSecrets: SecretStore, @unchecked Sendable {
         await app.end()
     }
 
+    /// A menu of a row, or the question for a new title, can be open when its computer goes. What is tapped then is not for one with other
+    /// keys, and it is for the same computer that was paired anew.
+    @Test func aRowIsOfItsOwnComputer() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let other = FakeMachine(name: "Studio", address: "studio-2", id: studio.id)
+        await studio.tell("a")
+        let app = AppModel(environment([studio, other]))
+        let keys = [SoftwareKey(), SoftwareKey(), SoftwareKey()]
+        try await app.add(studio.device(named: "Duo", key: keys[0]), name: "Studio", key: keys[0])
+        await app.becomeActive()
+        try await eventually("its session") { app.sessions.count == 1 }
+        let row = app.sessions[0]
+        #expect(app.machine(of: row) === app.machines[0])
+        try await app.add(studio.device(named: "Duo", key: keys[1]), name: "Studio", key: keys[1])
+        #expect(app.machine(of: row) === app.machines[0])
+        try await app.add(other.device(named: "Duo", key: keys[2]), name: "Studio", key: keys[2])
+        #expect(app.machines.map(\.id) == [row.machineId] && app.machine(of: row) == nil)
+        await app.end()
+    }
+
     /// An earlier version had a pairing of its own for the mixed sessions. Nothing opens it any more, and it still holds a secret.
     @Test func theOldMixedItemIsDeletedOnce() async throws {
         let studio = FakeMachine(name: "Studio")
