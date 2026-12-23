@@ -201,6 +201,40 @@ extension MachineStore {
         await screen.end()
     }
 
+    /// The store takes what is urgent first, and a write that began earlier does not have what left the field after that. As the last one it
+    /// would take that message away.
+    @Test func theNewestWriteIsTheLast() async throws {
+        let screen = try await open()
+        await screen.line.hang()
+        let stall = Mutex((begun: false, over: false))
+        let store = screen.app.machines[0].store
+        let stalling = Task.detached {
+            await store.stall { stall.withLock { $0.begun = true; return $0.over } }
+        }
+        try await eventually("the disk is busy") { stall.withLock(\.begun) }
+        var sending: [Task<Void, Never>] = []
+        for (text, priority) in [("one", TaskPriority.background), ("two", .high)] {
+            sending.append(Task(priority: priority) {
+                screen.talk.draft = text
+                await screen.talk.send()
+            })
+            try await eventually("sent") { screen.talk.outbox.last?.prompt.text == text }
+            // Its write stands in line at the store by then.
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        stall.withLock { $0.over = true }
+        await stalling.value
+        // The first one goes out when the older write is over.
+        try await eventually("on its way") { await screen.line.isHanging }
+        try await eventually("both are kept") {
+            let kept = try await store.kept(for: screen.session).outbox
+            return kept.contains(#""one""#) && kept.contains(#""two""#)
+        }
+        await screen.line.letGo()
+        for one in sending { await one.value }
+        await screen.end()
+    }
+
     /// The computer said that it did not take it, and nothing that comes later changes that.
     @Test func aMessageThatIsNotThereIsNotInDoubtAfterANewStart() async throws {
         let screen = try await open()
