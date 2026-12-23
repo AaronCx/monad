@@ -16,7 +16,7 @@ public final class NewSessionModel {
             lookup?.cancel()
             listOrder.drop()
             (place, doubt, known, held, order, isSilent, trail) = (nil, nil, nil, nil, [], false, [])
-            (star, keptStar, knowsStar) = (nil, nil, false)
+            (star, keptStar, knowsStar, pickerLists) = (nil, nil, false, nil)
             model = nil
             quiet?.cancel()
             (quiet, frozen, tapped, isSeen) = (nil, nil, nil, false)
@@ -53,6 +53,8 @@ public final class NewSessionModel {
     @ObservationIgnored var listOrder = AnswerOrder()
     /// The way through the picker, for the stack of the sheet. A choice ends it.
     public var trail: [FolderPage] = []
+    /// What the computer had said when the picker was opened.
+    var pickerLists: KnownFolders?
 
     /// The last call of `load` and the last computer. What was asked for before that ends there.
     @ObservationIgnored private var loading = UUID()

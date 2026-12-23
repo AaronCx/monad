@@ -65,6 +65,22 @@ public enum FolderPage: Hashable, Sendable {
     case level(FolderStep)
 }
 
+/// "Other folder": what can be chosen without a look into an area, and the areas.
+public struct FirstPage: Equatable, Sendable {
+    public struct Row: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let step: FolderStep
+    }
+
+    public var used: [FolderRow] = []
+    /// Empty when the sheet shows them all.
+    public var registered: [FolderRow] = []
+    public var areas: [Row] = []
+    /// What to do on the computer where no area is named.
+    public var hint: String?
+}
+
 /// What a computer said last of where a session can start.
 struct KnownFolders {
     /// The one used last first, and those that never were by name.

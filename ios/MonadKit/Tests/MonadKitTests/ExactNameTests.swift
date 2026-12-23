@@ -46,6 +46,7 @@ import Testing
     @Test func oneLongNameIsCutLikeACommand() {
         let long = String(repeating: "n", count: 255)
         #expect(Exact.path([long], onMac: true) == long && Exact.name(long, onMac: true) == long)
+        #expect(Exact.name("a/\(long)", onMac: true, atMost: 90) == "a/" + String(repeating: "n", count: 88) + "...")
         #expect(Exact.path([long], onMac: true, atMost: 90) == String(repeating: "n", count: 90) + "...")
         #expect(Exact.path(["github", long], onMac: true, atMost: 90) == "\u{2026}/" + String(repeating: "n", count: 90) + "...")
         // Not within a character that is written out: the half of one reads as other letters.

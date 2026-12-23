@@ -51,7 +51,7 @@ public enum Exact {
     /// The name of a folder, a project or an area, which stands for itself: also a blank that nobody would see is written out, at either end
     /// and behind another one. `onMac`: Finder stores an accent apart from its letter. The disk of a Mac cannot hold both spellings, so
     /// there it is put on its letter before that, for showing only. Elsewhere the two can be two folders, and the parts are written out.
-    public static func name(_ name: String, onMac: Bool) -> String { inOneLine(blanksShown(plainItem(name, onMac: onMac))) }
+    public static func name(_ name: String, onMac: Bool, atMost limit: Int = .max) -> String { inOneLine(cut(blanksShown(plainItem(name, onMac: onMac)), to: limit)) }
 
     /// The names on the way to a folder. A name of a folder never has a slash, so each one here is between two of them. Over `limit`
     /// characters it loses its beginning at the border of a name: the sign for that is written out where a name has it. The last name stays,
@@ -69,7 +69,7 @@ public enum Exact {
     }
 
     /// Not within a character that is written out: the half of one reads as other letters.
-    public static func cut(_ text: String, to count: Int) -> String {
+    static func cut(_ text: String, to count: Int) -> String {
         guard text.count > count else { return text }
         let end = text.index(text.startIndex, offsetBy: count)
         // One can begin with the last two of them.

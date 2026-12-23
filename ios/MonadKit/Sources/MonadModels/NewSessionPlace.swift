@@ -58,7 +58,7 @@ extension NewSessionModel {
     /// Whether there is a way to folders that have no row.
     public var hasOtherFolders: Bool { known != nil && machine?.info?.supportsFolders == true }
     /// Beside "Other folder". Nil without an area.
-    public var otherFoldersDetail: String? { known.flatMap { $0.areas.isEmpty ? nil : FolderWords.within($0.areas.map { area($0.id) }) } }
+    public var otherFoldersDetail: String? { known.flatMap { $0.areas.isEmpty ? nil : FolderWords.within($0.areas.compactMap { area($0.id) }) } }
     /// Below "No folder", where that is all there is.
     public var nothingToChoose: String? { known.map { $0.projects.isEmpty && $0.recent.isEmpty && $0.areas.isEmpty } == true ? FolderWords.nothingRegistered : nil }
 
@@ -99,11 +99,17 @@ extension NewSessionModel {
 
     private func path(_ folder: FolderRef, atMost limit: Int? = nil) -> String { Exact.path(folder.path, onMac: isMac, atMost: limit) }
 
-    /// Two with one name are told apart by the end of the id, as two computers are.
-    func area(_ id: String) -> String {
-        let areas = known?.areas ?? []
-        func name(_ area: Area) -> String { Exact.name(area.name, onMac: isMac) }
-        guard let own = areas.first(where: { $0.id == id }).map(name) else { return "" }
+    /// Also one that went off the list while the picker shows it.
+    private var namedAreas: [Area] {
+        let now = known?.areas ?? []
+        return now + (pickerLists?.areas ?? []).filter { old in !now.contains { $0.id == old.id } }
+    }
+
+    /// Two with one name are told apart by the end of the id, as two computers are. Nil when nobody knows its name.
+    func area(_ id: String) -> String? {
+        let areas = namedAreas
+        func name(_ area: Area) -> String { Exact.name(area.name, onMac: isMac, atMost: 90) }
+        guard let own = areas.first(where: { $0.id == id }).map(name) else { return nil }
         return areas.count { name($0) == own } > 1 ? "\(own) \u{B7} \(id.suffix(8))" : own
     }
 
@@ -112,7 +118,7 @@ extension NewSessionModel {
         return (own, known?.isTwin(project, own) == true)
     }
 
-    private func areaIfSeveral(_ folder: FolderRef) -> String? { (known?.areas.count ?? 0) > 1 ? area(folder.areaId) : nil }
+    private func areaIfSeveral(_ folder: FolderRef) -> String? { namedAreas.count > 1 ? area(folder.areaId) : nil }
 
     /// As one line has room for it.
     private func name(_ place: Place) -> NamedPlace? {
@@ -121,8 +127,8 @@ extension NewSessionModel {
         switch place {
         case .chat: break
         case .project(let project):
-            let (own, isTwin) = name(project)
-            named.name = Exact.cut(own, to: 90)
+            let isTwin = name(project).isTwin
+            named.name = Exact.name(project.name, onMac: isMac, atMost: 90)
             if isTwin, let folder = project.folder {
                 (named.path, named.area) = (path(folder, atMost: 90), areaIfSeveral(folder))
             } else if isTwin {
@@ -166,6 +172,44 @@ extension NewSessionModel {
             path: isLong ? place.ref.map { path($0, atMost: 120) } : whole, area: place.ref.flatMap(areaIfSeveral),
             branch: place.project?.branch.map(Exact.shown), note: note, isStarred: star?.isAt(place) == true, isChosen: place.id == self.place?.id,
             page: isLong ? place.ref.map { FolderStep(folder: $0, repository: next.picked?.repository, projectId: next.project?.id) } : nil)
+    }
+
+    // MARK: The picker
+
+    /// "Other folder". Where that is one area and nothing else, the area opens at once.
+    public func openPicker() {
+        guard hasOtherFolders else { return }
+        pickerLists = known
+        let page = firstPage
+        trail = [page.areas.count == 1 && page.used.isEmpty && page.registered.isEmpty ? .level(page.areas[0].step) : .first]
+    }
+
+    /// Its first page. What stands there stays as it was when it was opened.
+    public var firstPage: FirstPage {
+        guard let lists = pickerLists else { return FirstPage() }
+        let isWhole = lists.projects.allSatisfy { project in order.contains { $0.id == .project(project.id) } }
+        return FirstPage(
+            used: lists.recent.map { row(.folder(PickedFolder(ref: $0.folder, repository: $0.repository))) }, registered: isWhole ? [] : lists.projects.map { row(.project($0)) },
+            areas: lists.areas.compactMap { one in area(one.id).map { FirstPage.Row(id: one.id, name: $0, step: FolderStep(folder: FolderRef(areaId: one.id, path: []))) } },
+            hint: lists.areas.isEmpty ? machine.map { $0.info?.platform == "win32" ? FolderWords.noAreas($0.name) : FolderWords.nameAnArea } : nil)
+    }
+
+    /// The model of a page. The screen keeps it for as long as the page is there.
+    public func page(_ step: FolderStep) -> FolderModel? { machine.map { FolderModel(machine: $0, step: step, area: area(step.folder.areaId)) } }
+
+    /// From a page whose folder a phone cannot use any more. What else there is can have changed too.
+    public func backToTheStart() {
+        trail = [.first]
+        Task {
+            await readFolders()
+            pickerLists = known
+        }
+    }
+
+    /// "Use this folder", on the page where its path was read. A registered one is the project, with its copy and fix mode.
+    public func use(_ step: FolderStep) {
+        guard let name = step.folder.path.last else { return }
+        choose(step.projectId.map { .project(Project(id: $0, name: name, folder: step.folder)) } ?? .folder(PickedFolder(ref: step.folder, repository: step.repository)))
     }
 
     // MARK: Choosing

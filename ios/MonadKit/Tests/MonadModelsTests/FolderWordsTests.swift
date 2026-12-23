@@ -17,16 +17,20 @@ import Testing
     private static let sentences = [
         FolderWords.registeredByNow, FolderWords.unusable(starts[6]), FolderWords.unusable(starts[8]), FolderWords.unanswered(starts[6]), FolderWords.noLists("Studio"),
         FolderWords.cannotBeUsed, FolderWords.notKnown, FolderWords.onlyWithoutCopy, FolderWords.asksFirst, FolderWords.readsAll, FolderWords.readsFiles, FolderWords.gitRunsPrograms, FolderWords.whichRules,
-        FolderWords.noInstructions, FolderWords.noRepository,
-    ]
+        FolderWords.noInstructions, FolderWords.noRepository, FolderWords.noAnswer("Studio"), FolderWords.isEmpty, FolderWords.onlyTheFirst(5_000), FolderWords.unreadable(1),
+        FolderWords.unreadable(3), FolderWords.noHit("Developer", isAll: true), FolderWords.noHit("Developer", isAll: false), FolderWords.noDeeper,
+    ] + [1, 58].flatMap { count in [true, false].compactMap { FolderWords.repositories(count, isAll: $0) } }
     /// These end with what one types.
     private static let commands = [FolderWords.register, FolderWords.nothingRegistered, FolderWords.nameAnArea, FolderWords.noAreas("Studio")]
-    private static let labels = [FolderWords.folder, FolderWords.otherFolder, FolderWords.noFolder, FolderWords.startHereFirst, FolderWords.looking, FolderWords.within(["Developer", "Private"])]
+    private static let labels = [
+        FolderWords.folder, FolderWords.otherFolder, FolderWords.noFolder, FolderWords.startHereFirst, FolderWords.looking, FolderWords.within(["Developer", "Private"]),
+        FolderWords.usedLast, FolderWords.registered, FolderWords.areas, FolderWords.useThisFolder, FolderWords.backToTheStart, FolderWords.reading("github"), FolderWords.use("github/loglens"),
+    ]
 
     @Test func noWordIsOnlyForPeopleWhoReadTheContract() {
         for text in Self.sentences + Self.commands + Self.labels + Self.starts.flatMap({ [FolderWords.line($0), FolderWords.reason($0)] }) {
             #expect(!text.isEmpty && !text.contains("\u{2013}") && !text.contains("\u{2014}") && !text.contains("  "), "\(text)")
-            #expect(text.first?.isUppercase == true || text.hasPrefix("github/") || text.hasPrefix("monad"), "\(text)")
+            #expect(text.first?.isUppercase == true || text.first?.isNumber == true || text.hasPrefix("github/") || text.hasPrefix("monad"), "\(text)")
             let words = Set(text.lowercased().split { !$0.isLetter }.map(String.init))
             #expect(words.isDisjoint(with: ["backend", "worktree", "trusted", "untrusted", "picked", "ref", "null", "endpoint", "id", "cwd"]), "\(text)")
         }

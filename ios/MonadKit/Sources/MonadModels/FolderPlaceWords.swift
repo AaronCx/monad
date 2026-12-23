@@ -1,3 +1,4 @@
+import Foundation
 import MonadKit
 
 /// What the app says of the folders in which a session starts. All of it is here, so that a test can read it.
@@ -43,6 +44,39 @@ extension FolderWords {
     static let cannotBeUsed = "Cannot be used now."
     static let notKnown = "Not known whether it is still there."
     static let onlyWithoutCopy = "Not offered as a registered folder now. A tap uses it as it is, without a copy."
+
+    // MARK: The picker
+
+    public static let usedLast = "Used last"
+    public static let registered = "Registered"
+    public static let areas = "Areas"
+    public static let useThisFolder = "Use this folder"
+    public static let backToTheStart = "Back to the start"
+    /// Beside the name of one.
+    static let isRegistered = "registered"
+    static let isRepository = "repository"
+
+    private static func number(_ count: Int) -> String { count.formatted(.number.locale(Locale(identifier: "en_US"))) }
+
+    static func reading(_ folder: String) -> String { "Looking into \(folder)" }
+    static func noAnswer(_ machine: String) -> String { "\(machine) did not answer." }
+    static let isEmpty = "No folders to show in here."
+    static func onlyTheFirst(_ count: Int) -> String { "Only the first \(number(count)) folders are shown." }
+    static func unreadable(_ count: Int) -> String {
+        "\(count == 1 ? "1 folder is" : "\(number(count)) folders are") not shown, because this app does not understand what the computer says of \(count == 1 ? "it" : "them")."
+    }
+    /// `isAll`: no other one can be there.
+    static func repositories(_ count: Int, isAll: Bool) -> String? {
+        if count == 0 { return nil }
+        return "\(isAll ? "" : "At least ")\(count == 1 ? "1 repository is" : "\(number(count)) repositories are") in here."
+    }
+    static func noHit(_ folder: String, isAll: Bool) -> String { isAll ? "Nothing in \(folder). Look in one of its folders." : "Nothing among the folders that are shown." }
+    static let noDeeper = "monad goes no deeper than this."
+
+    /// For VoiceOver, name by name.
+    static func spoken(_ names: [String]) -> String { names.reversed().joined(separator: " in ") }
+    static func use(_ path: String) -> String { "Use \(path)" }
+    static func folders(_ count: Int) -> String { count == 1 ? "1 folder" : "\(number(count)) folders" }
 
     // MARK: What a session in a picked folder is
 
