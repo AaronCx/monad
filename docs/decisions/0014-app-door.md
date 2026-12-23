@@ -706,15 +706,18 @@ first two words are those of `waits` ("Model and effort"), and mean the same:
 A message lets the queue try whatever the word is, signed where messages are signed. It does not help a first message that may never
 go out as it is, one without a signature in fix mode for one: `signatureRecorded` says that, and it is taken back. A choice sends
 nothing where messages are signed, so there a refused model is `message` too, and `choice` again as soon as the session has left
-that. The news come also when only the word changes: as somebody stops the session, as a switch of the mode begins and ends, and as
-the session asks again or stops asking. Whether a phone may write there at all is not in it, and the summary's `writable` is read
-beside it: `waits` in the event of a refused model counts that too, and is `message` where a phone may not.
+that. One that is made while the mode is being switched counts when that has ended, by the mode that the session has then
+("Beside a switch of the mode" below), whatever the word was meanwhile. The news come also when only the word changes: as somebody
+stops the session, as a switch of the mode begins, changes the mode and ends, and as the session asks again or stops asking.
+Whether a phone may write there at all is not in it, and the summary's `writable` is read beside it: `waits` in the event of a
+refused model counts that too, and is `message` where a phone may not.
 
 The word is computed from what the monadd that serves the session keeps in memory (`LiveSession.heldFor`), and it is not written
 down, because nothing would act on it: after a restart every queue with messages waits for a person's message, neither a choice nor
 the session asking again sends one, and it says `message`. So does another monadd on the same database, whose own choices and "ask
-again" send nothing there either. When that other one has the session ask again, the first one says `message` from then on too, but
-with no news of it. A monadd from before has no `heldFor`: a held queue then waits for something that is not known.
+again" send nothing there either. When that other one switches the mode or has the session ask again, the first one gives the word
+that holds from then on, but no news of it. A monadd from before has no `heldFor`: a held queue then waits for something that is
+not known.
 
 **Reading signature records.** A paired client that sees `queue-signatures-v1` in the machine's capabilities
 can request `GET /app/v1/sessions/:id/queue?signatures=true`. This returns the same fields, oldest first, with

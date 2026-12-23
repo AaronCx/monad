@@ -1165,6 +1165,7 @@ export class SessionManager {
     const store = (to: SessionMode) => {
       this.store.setMode(id, to);
       this.changed({ sessionId: id, kind: "mode" });
+      this.waitsAnew(session); // A choice sends nothing in fix mode.
     };
     try {
       const { mode: before } = this.mustGet(id);

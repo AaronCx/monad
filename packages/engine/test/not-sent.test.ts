@@ -492,6 +492,25 @@ describe("what a held queue waits for, and the news of each change", () => {
     await until(() => s.got.length === 1, "the message");
   });
 
+  test.each([["interactive", true], ["review", true], ["interactive", false]] as const)("the choice as soon as a switch from fix mode to %s has the mode, and what is chosen then counts as it ends; it works: %p", async (to, works) => {
+    const s = setup();
+    const id = s.session({ backend: SERVER, mode: "fix" });
+    s.world.sending = () => Promise.reject(refusedOption());
+    s.say(id, { signed: true });
+    await until(() => s.told.length === 1 && !s.manager.inTurn(id), "the refusal");
+    const mode = Promise.withResolvers<undefined>();
+    s.world.switching = mode.promise;
+    const over = s.manager.setMode(id, to).catch(() => {});
+    await until(() => s.store.get(id)?.mode === to, "the vendor's turn to take the mode");
+    expect([s.manager.queue(id).heldFor, s.news.at(-1)]).toEqual(["choice", "choice"]);
+    await choose(s, id);
+    expect([s.manager.queue(id).held, s.got]).toEqual([true, []]);
+    works ? mode.resolve(undefined) : mode.reject(new Error("no such mode"));
+    await over;
+    await Bun.sleep(10);
+    expect([s.news, s.got]).toEqual(works ? [["message", "choice", "goes on"], ["say p1"]] : [["message", "choice", "message"], []]);
+  });
+
   test("a message while a switch to fix mode runs, and the choice again when the switch fails", async () => {
     const s = setup();
     const id = await refused(s);
