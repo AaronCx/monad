@@ -29,7 +29,7 @@ export function deviceUsage(): string {
   ].join("\n");
 }
 
-function localTime(iso: string | undefined): string {
+export function localTime(iso: string | undefined): string {
   if (iso === undefined) {
     return "never";
   }
@@ -40,10 +40,14 @@ function localTime(iso: string | undefined): string {
 
 /** The devices as a table: name, key, paired, last seen, id. */
 export function deviceTable(devices: readonly DeviceSummary[]): string[] {
-  const rows = [
+  return aligned([
     ["NAME", "KEY", "PAIRED", "LAST SEEN", "ID"],
     ...devices.map((d) => [displayText(d.name), d.keyKind, localTime(d.pairedAt), localTime(d.lastSeenAt), d.id]),
-  ];
+  ]);
+}
+
+/** Rows with one width per column. */
+export function aligned(rows: string[][]): string[] {
   const widths = rows[0]?.map((_, column) => Math.max(...rows.map((row) => Array.from(row[column] ?? "").length))) ?? [];
   return rows.map((row) =>
     row
