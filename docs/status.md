@@ -125,21 +125,32 @@ goes there and back. Decision record 0017 has the rules, 0014 the requests ("Ano
 |---|---|
 | `bun run lint` | ok, 465 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,311 pass, 17 skip, 0 fail (219 files), after `bun run typecheck`: `gate-bypass-regression.test.ts` runs that command, and without its cache it takes longer than the test's five seconds on a busy Mac |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,327 pass, 17 skip, 0 fail (219 files), after `bun run typecheck`: `gate-bypass-regression.test.ts` runs that command, and without its cache it takes longer than the test's five seconds on a busy Mac |
 | 46 mutations of the mark, the check, both routes, the message on its way and the errors, each taking one rule out | 40 caught at first; for four a test was added, and catches them. The other two change nothing that can be seen: each has a second check behind it |
+| 59 mutations of what the two readers led to (below) | 51 caught at first. For five a test was added, and catches them. Two were caught by tests beside the ones that had been run first. One took out a check that a second one makes too, and it is gone |
+
+Two readers who had not written it went over the branch on 2026-12-23. What they found is settled in the commits from
+`ac17764` on: a yes to one server counted for another one when the address changed while the sheet was open, a server whose
+entry was gone went on getting the chat, a key that was put right did not help, a message to a provider without its key was
+lost, a chat did not find the way back to a model that the settings do not name, Claude's thinking counted as text in the
+loop's own estimate, and smaller things.
 
 ### What landed
 
 - **A provider is a short name** (`782e23e`): `anthropic`, `openai` and `openrouter` with a key alone, and any other name with
   an address. Each server gets its own key and no other. The machine's list says of each model who gets the chat, whether
   that is on the computer, and whether it is paid by use.
-- **One agreement for each chat and provider,** signed, over the sentence itself. The engine judges it in the step that writes
-  the change: `sessions.agreed` has the names with a mark of the address behind each, so a name that leads to another server
-  is asked again, and the same one is not, also after a restart.
+- **One agreement for each chat and provider,** signed, over the sentence itself and a mark that stands for the address. The
+  engine judges it in the step that writes the change: `sessions.agreed` has the names with the mark of each, so a name that
+  leads to another server is asked again, and the same one is not, also after a restart.
 - **`PUT .../options` with `backend`** for each provider that the chat agreed to, `POST .../provider` for a new one, the code
   `agreement_needed` and the capability `providers-v1`. An app that knows only `options-v1` is offered what it was before.
+  `own` in the options has the models of this chat that the machine's list does not have.
 - **A message goes where the chat is as it is sent,** also one that waited, one whose loop was still starting, and one that a
-  busy server did not take: that server gets no second request.
+  busy server did not take: that server gets no second request. The loop reads `providers.json` before every message, so the
+  address and the key are those of that moment too.
+- **A phone's message is not lost** when its provider cannot be used as it is set up, or the file cannot be read. It waits, and
+  the event says what sends it.
 - **A session that cannot run tells the phone no path and no address.** The path of `providers.json`, or the address to which no
   key goes in the clear, stood in the session's log until now. monadd's own log has them, and `monad harness` says them.
 
@@ -147,6 +158,9 @@ goes there and back. Decision record 0017 has the rules, 0014 the requests ("Ano
 
 - A session of the loop whose key is missing, or whose `providers.json` cannot be read, says in its log what to do and no longer
   why. `monad harness` has the reason, and `monad run` and `monad exec` still say it when the start fails.
+- A new address or key in `providers.json` counts from the next message on, for the sessions that are there too. Before, it
+  took a change of the model or a new start of monadd.
+- While `providers.json` has a mistake, no session of the loop gets a message, also one that ran before.
 - A `providers.json` with new names is refused as a whole by an older monad.
 
 ### Limits that remain
@@ -154,9 +168,12 @@ goes there and back. Decision record 0017 has the rules, 0014 the requests ("Ano
 - **No real paid model was tried, and nothing was sent to OpenRouter.** The fake servers refuse what the companies' pages say
   is refused.
 - **The app has no screen for this,** and there is no command for it at the computer.
-- **A new address for the provider that a chat is on asks nothing:** the file is the owner's word (record 0011). It is also
-  what counts as agreed when the chat leaves.
-- An agreement cannot be taken back. A provider that is taken out of the file gets nothing more.
+- **A new address for the provider that a chat is on asks nothing:** the file is the owner's word (record 0011). That holds from
+  the agreement on, also before the first message there.
+- An agreement cannot be taken back. A provider that is taken out of the file gets no message more. A turn that it is answering
+  goes on until it ends or is stopped.
+- A server that is named by the computer's own name counts as one on another computer. An address of the computer's own does not.
+- When the file `token` in monad's state directory is deleted, each chat asks once more for each provider.
 - A chat that is taken away from a busy server waits for the end of the pause before the next request, a minute at most. One
   whose request is out at a server that says nothing has to be stopped first.
 - The session's own folder is in its log and in the calls of its tools, as ever. A Claude session that does not start because

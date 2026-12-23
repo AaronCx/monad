@@ -131,8 +131,8 @@ helps at once. A turn that a model has begun to answer ends with that model, at 
 began: record 0014, "Another provider in a session".
 
 **The way back to a model that the file does not name.** At the computer a session can be started on any model of a provider,
-not only on those under `models`. Its options have such a model as an entry of their own (`own`), with who gets the chat there,
-so that a phone can bring the chat back to it.
+not only on those under `models`, and one can be taken out there while a chat runs on it. The options of such a session have
+the model as an entry of their own (`own`), with who gets the chat there, so that a phone can bring the chat back to it.
 
 **Where it is judged.** In `SessionManager.setOptions`, in the same step that writes the event, the backend id and the list.
 monadd gives the engine `receiverOf`: the mark and the sentence of where an id leads at this moment, or nothing when it leads
