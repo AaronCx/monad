@@ -3,20 +3,39 @@ import Foundation
 // The bodies of the app API (`/app/v1`). Names that the app does not know yet stay readable: see OpenEnum.
 
 public struct MachineInfo: Codable, Hashable, Sendable {
+    /// The program that does the work: "claude-code", or "monad" for monad's own loop. Several backends can share one.
+    public struct Harness: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var name: String
+    }
+
     public struct Backend: Codable, Hashable, Sendable, Identifiable {
         public struct State: OpenEnum {
             public let rawValue: String
             public init(rawValue: String) { self.rawValue = rawValue }
             public static let ready = State(rawValue: "ready")
             public static let notSignedIn = State(rawValue: "not_signed_in")
+            public static let notInstalled = State(rawValue: "not_installed")
             public static let unreachable = State(rawValue: "unreachable")
+            /// The computer has not looked yet, or got no clear answer.
             public static let unknown = State(rawValue: "unknown")
+
+            /// Whether a session can be started with it. Not with one in a state that this version does not know.
+            public var canBeChosen: Bool { self == .ready || self == .unknown }
         }
 
-        /// As a session names it: "claude-acp", "native:openai-compatible/qwen".
+        /// As a session names it: "claude-acp", "native:openai-compatible/qwen". Two kinds that no session can name say what is wrong with
+        /// the settings of monad's own loop: "native:openai" for the models of one provider, and "native".
         public var id: String
         public var name: String
         public var state: State
+        /// Nil from a computer without harness-v1, like the two below.
+        public var harness: Harness?
+        /// Why it is not ready and what to do, in the computer's words. They are plain text for `Exact.shown`, with nothing to tap.
+        public var hint: String?
+        /// Of the harness. Nil where the computer does not know which one it would start.
+        public var version: String?
+        /// Nil where they are not known before it runs, and where none can run.
         public var models: [ModelChoice]?
     }
 
@@ -27,6 +46,11 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     /// What this monadd can do, so that an app can talk to an older one.
     public var capabilities: [String]
     public var backends: [Backend]?
+
+    /// Its backends say to which harness they belong, and why one is not ready.
+    public var supportsHarnesses: Bool { capabilities.contains("harness-v1") }
+    /// It says what a session can run on, and takes another model or effort for it.
+    public var supportsSessionOptions: Bool { capabilities.contains("options-v1") }
 
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
@@ -40,7 +64,7 @@ public struct ModelChoice: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String
     public var description: String?
-    /// The efforts this model has; empty or missing when there is nothing to choose.
+    /// Nil when nobody knows them yet: Claude tells those of a model only once it ran. Empty when it has none.
     public var efforts: [String]?
 }
 

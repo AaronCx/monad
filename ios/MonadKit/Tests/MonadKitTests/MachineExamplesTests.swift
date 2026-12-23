@@ -1,0 +1,99 @@
+import Foundation
+import Testing
+
+@testable import MonadKit
+
+/// What a computer can run sessions on, as `GET /app/v1/machine` says it. The examples are a copy of
+/// packages/protocol/src/machine-examples.json, which monadd is tested with.
+@Suite struct MachineExamplesTests {
+    private struct Examples: Decodable {
+        struct Example: Decodable { var name: String; var answer: JSONValue }
+        var examples: [Example]
+    }
+
+    private static func read(_ answer: JSONValue) throws -> MachineInfo { try JSONText.read(MachineInfo.self, from: JSONEncoder().encode(answer)) }
+
+    private static func read(backends: JSONValue, capabilities: JSONValue = ["machine-v1"]) throws -> MachineInfo {
+        try read(["id": "m", "name": "Studio", "platform": "darwin", "version": "1", "capabilities": capabilities, "backends": backends])
+    }
+
+    /// One line for each model that can be chosen, and one for each entry of which nothing can.
+    private static func lines(_ info: MachineInfo) -> [String] {
+        (info.backends ?? []).flatMap { one -> [String] in
+            let harness = one.harness.map { "\($0.name) (\($0.id))" } ?? "no harness"
+            guard one.state.canBeChosen else { return ["\(harness): not \(one.name), \(one.state.rawValue). \(one.hint ?? "No hint")"] }
+            guard let models = one.models else { return ["\(harness): \(one.name), of which no model is known"] }
+            return models.map { model in
+                let efforts = model.efforts.map { $0.isEmpty ? "without efforts" : "with \($0.joined(separator: ", "))" } ?? "and its efforts are not known"
+                return "\(harness): \(model.name) \(efforts)"
+            }
+        }
+    }
+
+    /// Every answer, and what of it a person can choose.
+    private static let choices: [String: [String]] = [
+        "Claude is ready, and monad's own loop has no model": [
+            "Claude Code (claude-code): Opus with low, high", "Claude Code (claude-code): Sonnet and its efforts are not known",
+            "monad (monad): not monad, not_installed. No model is set up for monad's own loop on this computer. Name one in providers.json.",
+        ],
+        "Claude is not signed in, and one of two models has a server that does not answer": [
+            "Claude Code (claude-code): not Claude, not_signed_in. Claude Code is not signed in. On the computer run: monad harness",
+            "monad (monad): not qwen, unreachable. The model server on the computer does not answer. Start it there.",
+            "monad (monad): gpt-x and its efforts are not known",
+        ],
+        "Claude is not installed, and providers.json cannot be used": [
+            "Claude Code (claude-code): not Claude, not_installed. Claude Code is not set up for monad. On the computer run: monad harness",
+            "monad (monad): not monad, not_installed. monad cannot read its providers.json. On the computer run: monad harness",
+        ],
+        "a model without its key and a name that is none, beside a model that works": [
+            "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen and its efforts are not known",
+            "monad (monad): not openai, not_installed. A model of openai is not set up for monad. On the computer run: monad harness",
+            "monad (monad): not monad, not_installed. providers.json names a model in a way that monad does not know. On the computer run: monad harness",
+        ],
+        "Claude Code does not start": [
+            "Claude Code (claude-code): not Claude, unreachable. Claude Code does not start. On the computer run: monad harness",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "nothing is known yet, as in the first answer after monadd started": [
+            "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen and its efforts are not known",
+        ],
+    ]
+
+    @Test func whatCanBeChosenOfEachAnswer() throws {
+        let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
+        #expect(examples.count == 6 && Set(examples.map(\.name)) == Set(Self.choices.keys))
+        for example in examples {
+            let info = try Self.read(example.answer)
+            #expect(Self.lines(info) == Self.choices[example.name], "\(example.name)")
+            #expect(info.supportsHarnesses && !info.supportsSessionOptions, "\(example.name)")
+            // Nothing of it is lost: what was read says the same again.
+            #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(info)) == example.answer, "\(example.name)")
+        }
+        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == ["2.1.341", "2.1.341", "2.1.341", "2.1.341"])
+    }
+
+    /// monadd before harness-v1 says neither what a backend belongs to nor why it is not ready.
+    @Test func anOlderComputerIsReadAsBefore() throws {
+        let info = try Self.read(backends: [
+            ["id": "claude-acp", "name": "Claude", "state": "unknown", "models": [["id": "opus", "name": "Opus", "efforts": ["low"]]]],
+            ["id": "native:openai-compatible/qwen", "name": "qwen", "state": "ready", "models": [["id": "qwen", "name": "qwen"]]],
+        ])
+        #expect(Self.lines(info) == ["no harness: Opus with low", "no harness: qwen and its efforts are not known"])
+        #expect(info.backends?.allSatisfy { $0.harness == nil && $0.hint == nil && $0.version == nil } == true)
+        #expect(!info.supportsHarnesses && !info.supportsSessionOptions)
+        #expect(try Self.read(backends: .null).backends == nil)
+    }
+
+    /// Nobody chooses what this version does not know, and it takes nothing else away.
+    @Test func aLaterComputerIsReadToo() throws {
+        let info = try Self.read(
+            backends: [
+                ["id": "codex-acp", "name": "Codex", "state": "updating", "harness": ["id": "codex", "name": "Codex", "icon": "c"], "hint": "Wait.", "since": 7],
+                ["id": "claude-acp", "name": "Claude", "state": "ready", "harness": ["id": "claude-code", "name": "Claude Code"], "models": [["id": "opus", "name": "Opus", "efforts": [], "speed": 2]]],
+            ],
+            capabilities: ["harness-v1", "harness-v2", "options-v1"])
+        #expect(Self.lines(info) == ["Codex (codex): not Codex, updating. Wait.", "Claude Code (claude-code): Opus without efforts"])
+        #expect(info.supportsHarnesses && info.supportsSessionOptions)
+        #expect(try !Self.read(backends: [], capabilities: ["harness-v2", "options-v2"]).supportsHarnesses)
+    }
+}

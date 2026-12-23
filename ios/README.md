@@ -259,7 +259,8 @@ and with `-only 2` those pictures whose names begin with "2".
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
-the phone signs, seals and checks the same bytes as monadd, two conversations as claude-agent-acp 0.117.1 sent
+the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
+whole answers about what a computer can run sessions on, two conversations as claude-agent-acp 0.117.1 sent
 them, and the permission cards that monadd makes for each tool, with neutral names and paths.
 
 ## Security and design rules
