@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
@@ -191,10 +191,50 @@ export function changeProviders(env: Env, change: (text: string, config: Provide
   if (isLink && !existsSync(path)) {
     throw new Error(`${path} is a link to a file that is not there`);
   }
-  const { text, config } = readProviders(env);
-  const changed = change(text, config);
-  parseProviders(changed, path);
-  replaceOwnFile(isLink ? realpathSync(path) : path, changed);
+  oneAtATime(`${path}.lock`, () => {
+    const { text, config } = readProviders(env);
+    const changed = change(text, config);
+    parseProviders(changed, path);
+    replaceOwnFile(isLink ? realpathSync(path) : path, changed);
+  });
+}
+
+/** Each change takes milliseconds, so a lock of this age was left by a program that is gone. */
+const LOCK_COUNTS_MS = 2000;
+
+/** Two commands at the same moment would both begin with the text that is there, and the later one would undo the other. */
+function oneAtATime(lock: string, work: () => void): void {
+  const start = Date.now();
+  const madeAt = () => {
+    try {
+      return Math.min(statSync(lock).mtimeMs, start);
+    } catch {
+      return start; // It is gone by now.
+    }
+  };
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx", 0o600));
+      break;
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      const isOld = Date.now() - madeAt() > LOCK_COUNTS_MS;
+      // Windows says EPERM of a file that is just being removed, and of a folder that nobody may write in.
+      if (code !== "EEXIST" && (code !== "EPERM" || process.platform !== "win32" || isOld)) {
+        throw error;
+      }
+      if (isOld) {
+        rmSync(lock, { force: true });
+      } else {
+        Bun.sleepSync(5);
+      }
+    }
+  }
+  try {
+    work();
+  } finally {
+    rmSync(lock, { force: true });
+  }
 }
 
 function parseJson(text: string, path: string): unknown {

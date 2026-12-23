@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type QueueVerdict, refuseProxy, type SessionManager } from "@aaroncx/engine";
@@ -483,6 +483,51 @@ describe("a change of providers.json", () => {
     if (!WINDOWS) expect(mode()).toBe(0o600);
     expect(readdirSync(home)).toEqual(["providers.json"]);
   });
+
+  test("two commands at the same moment both have what they changed in the file", async () => {
+    write(PLAIN);
+    const code = `
+      import { changeProviders } from ${JSON.stringify(import.meta.resolve("../../src/native/provider.ts"))};
+      import { setMember } from ${JSON.stringify(import.meta.resolve("../../src/native/json-edit.ts"))};
+      const [name] = process.argv.slice(-1);
+      console.log("ready");
+      for await (const _ of Bun.stdin.stream()) break;
+      for (let index = 0; index < 60; index += 1) {
+        changeProviders(process.env, (text) => setMember(text, ["models", \`studio/\${name}\${index}\`], {}));
+      }
+      process.exit(0);`;
+    const { PATH, SystemRoot } = process.env;
+    const both = ["a", "b"].map((name) =>
+      Bun.spawn([process.execPath, "-e", code, name], { env: { PATH, SystemRoot, MONAD_HOME: home }, stdin: "pipe", stdout: "pipe", stderr: "inherit" }),
+    );
+    await Promise.all(both.map(async ({ stdout }) => await stdout.getReader().read()));
+    for (const { stdin } of both) {
+      stdin.write("go");
+      stdin.end();
+    }
+    expect(await Promise.all(both.map(({ exited }) => exited))).toEqual([0, 0]);
+    expect(Object.keys(loadProvidersConfig(env).models ?? {})).toHaveLength(120);
+    expect(readdirSync(home)).toEqual(["providers.json"]);
+  }, 30_000);
+
+  test("a command that was killed in the middle holds nobody up for long, and an old one nobody at all", () => {
+    write(PLAIN);
+    const lock = `${file()}.lock`;
+    const took = () => {
+      const start = performance.now();
+      changeProviders(env, add);
+      return performance.now() - start;
+    };
+    writeFileSync(lock, "");
+    const long = took();
+    expect([long > 1000, long < 10_000]).toEqual([true, true]);
+    writeFileSync(lock, "");
+    utimesSync(lock, new Date(0), new Date(0));
+    expect(took()).toBeLessThan(1000);
+    // One that fails leaves none.
+    expect(thrown(() => changeProviders(env, () => "{"))).toContain("is not valid JSON");
+    expect(readdirSync(home)).toEqual(["providers.json"]);
+  }, 30_000);
 
   test("makes the file, and monad's folder, where there is none", () => {
     env = { MONAD_HOME: join(home, "new", "folder") };
