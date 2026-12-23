@@ -769,6 +769,12 @@ extension MachineStore {
         return (queue.held ? ["held"] : []) + queue.prompts.map(\.preview)
     }
 
+    /// Another phone of the person.
+    private func tablet(_ screen: Screen) async throws -> MachineClient {
+        let key = SoftwareKey()
+        return try #require(MachineClient(await screen.host.device(named: "Tablet", key: key), key: key, transport: screen.host))
+    }
+
     /// Sent by itself after that, it would start again what the person stopped. The one before it can be on the computer already.
     @Test func whatWaitsHereDoesNotOutliveAStop() async throws {
         let screen = try await open()
@@ -835,9 +841,7 @@ extension MachineStore {
     @Test func whatWaitsHereDoesNotOutliveTheStopOfSomebodyElse() async throws {
         let screen = try await open()
         let sending = try await sendBehindATurn(in: screen)
-        let key = SoftwareKey()
-        let other = try #require(MachineClient(await screen.host.device(named: "Tablet", key: key), key: key, transport: screen.host))
-        try await other.cancel(screen.session)
+        try await tablet(screen).cancel(screen.session)
         try await eventually("the news of it") { screen.talk.heldNotice != nil }
         await screen.line.letGo(arrives: false)
         for one in sending { await one.value }
@@ -867,6 +871,112 @@ extension MachineStore {
         await one.value
         await two.value
         try await eventually("all of them") { await screen.prompts() == ["wait", "one", "two"] }
+        await screen.end()
+    }
+
+    /// The turn waits for an answer, and "a" of another phone is behind it on the computer. So is "one", whose answer was lost, and it was
+    /// taken back in vain: it can still run. `front`: hangs at the front of the line, and is on the computer too.
+    private func takeBackInVain(before front: String? = nil, in screen: Screen) async throws -> [Task<Void, Never>] {
+        try await tap("wait", in: screen).value
+        try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
+        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, isSigned: false)
+        await screen.line.hang(.answer)
+        let lost = try await tap("one", in: screen)
+        try await eventually("it waits there") { await screen.line.isHanging }
+        await screen.line.letGo(arrives: false)
+        await lost.value
+        var hanging: [Task<Void, Never>] = []
+        if let front {
+            await screen.line.hang(.answer)
+            hanging.append(try await tap(front, in: screen))
+            try await eventually("it hangs") { await screen.line.isHanging }
+        }
+        await screen.line.hangWithdrawals()
+        let one = try sent("one", in: screen).id
+        let back = Task { await screen.talk.takeBack(one) }
+        try await eventually("it is asked for") { await screen.line.isWithdrawing }
+        await screen.line.letWithdrawalsGo(arrive: false)
+        await back.value
+        #expect(screen.talk.draft == "one" && screen.talk.takenNotice != nil)
+        return hanging
+    }
+
+    /// The line is new, so the computer is asked for it once more, and that request hangs.
+    private func askAgain(in screen: Screen) async throws {
+        await screen.line.hangWithdrawals()
+        await screen.host.hangUp()
+        try await eventually("it is asked for again") { await screen.line.isWithdrawing }
+    }
+
+    /// Before its turn a message asks for what was taken back. When that request is lost it asks once more, but not when somebody stopped the
+    /// turn meanwhile.
+    @Test(arguments: [true, false]) func whatWasStoppedDoesNotAskForWhatWasTakenBack(isStoppedHere: Bool) async throws {
+        let screen = try await open()
+        let two = try await takeBackInVain(before: "two", in: screen)
+        try await askAgain(in: screen)
+        let sending = try await tap("another", in: screen)
+        #expect(screen.states == [.sending, .waiting(isUnsure: false)])
+        if isStoppedHere { await screen.talk.stop() } else { try await tablet(screen).cancel(screen.session) }
+        try await eventually("the news of it") { screen.talk.heldNotice != nil }
+        await screen.line.letWithdrawalsGo(arrive: false)
+        await sending.value
+        #expect(screen.states == [.sending, Self.notSent])
+        #expect(try await queue(of: screen) == ["held", "a", "one", "two"])
+        await screen.line.letGo(arrives: false)
+        await two[0].value
+        #expect(try await queue(of: screen) == ["held", "a", "one", "two"])
+        await screen.end()
+    }
+
+    /// The same of a message that the person takes back, when the stop comes after that.
+    @Test func whatIsTakenBackIsNotAskedForAgainAfterAStop() async throws {
+        let screen = try await open()
+        let two = try await takeBackInVain(before: "two", in: screen)
+        try await askAgain(in: screen)
+        let sending = try await tap("one", in: screen)
+        let one = try sent("one", in: screen).id
+        let back = Task { await screen.talk.takeBack(one) }
+        try await eventually("it waits no more") { screen.states == [.sending, Self.inDoubt] }
+        await screen.talk.stop()
+        await screen.line.letWithdrawalsGo(arrive: false)
+        await back.value
+        await sending.value
+        #expect(try await queue(of: screen) == ["held", "a", "one", "two"])
+        // It is said that it can still run.
+        #expect(screen.talk.draft == "one" && screen.talk.takenNotice != nil && screen.states == [.sending])
+        await screen.line.letGo(arrives: false)
+        await two[0].value
+        await screen.end()
+    }
+
+    /// The app looked at the queue before the person stopped the turn, and hears only after it that nothing was on hold.
+    @Test func theAppAsksForNothingThatItSawBeforeAStop() async throws {
+        let screen = try await open()
+        _ = try await takeBackInVain(in: screen)
+        await screen.host.hold("/queue")
+        await screen.host.hangUp()
+        try await eventually("the queue is looked at") { await screen.host.isHolding }
+        await screen.talk.stop()
+        await screen.host.letGo()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await queue(of: screen) == ["held", "a", "one"])
+        #expect(screen.talk.takenNotice != nil)
+        await screen.end()
+    }
+
+    /// Its first try can be on the computer. At its turn it is asked for, which would let the queue go on just as sending does.
+    @Test func aRepeatThatWaitsDoesNotOutliveTheStopOfSomebodyElse() async throws {
+        let screen = try await open()
+        let two = try await takeBackInVain(before: "two", in: screen)
+        let one = try await tap("one", in: screen)
+        #expect(screen.states == [.sending, .waiting(isUnsure: true)] && screen.talk.heldNotice == nil)
+        try await tablet(screen).cancel(screen.session)
+        try await eventually("the news of it") { screen.talk.heldNotice != nil }
+        await screen.line.letGo(arrives: false)
+        for one in two + [one] { await one.value }
+        #expect(try sent("one", in: screen).state == Self.inDoubt)
+        try await staysAt(3, screen)
+        #expect(try await queue(of: screen) == ["held", "a", "one", "two"])
         await screen.end()
     }
 

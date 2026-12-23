@@ -468,7 +468,10 @@ public final class ConversationModel: Identifiable {
         taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
         draft = ""
         // What was taken back must not run beside what is said instead of it.
-        for other in taken where taken.contains(other) { await settle(other) }
+        for other in taken where taken.contains(other) {
+            guard goesOn(place) else { return }
+            await settle(other) { goesOn(place) }
+        }
         await goOut(from: place)
     }
 
@@ -500,22 +503,35 @@ public final class ConversationModel: Identifiable {
     }
 
     private func queueUp(_ id: String, isUnsure: Bool, wasTakenBack: Bool) -> Place {
-        let knowsHold = machine.heldMessages(in: session) > 0 || stopped != nil && stopped == turn
-        let place = Place(message: id, since: machine.now, knowsHold: knowsHold, isUnsure: isUnsure, wasTakenBack: wasTakenBack)
+        let place = Place(message: id, since: machine.now, knowsHold: isOnHold, isUnsure: isUnsure, wasTakenBack: wasTakenBack)
         line.append(place)
         return place
     }
 
-    /// Waits for its turn. Nothing goes out when the message was taken back meanwhile, or is in the conversation by an earlier try.
+    /// What is on the computer waits for a person, as far as this phone knows.
+    private var isOnHold: Bool { machine.heldMessages(in: session) > 0 || stopped != nil && stopped == turn }
+
+    /// Asked before each request of a message, because each can let a queue go on that waits for a person: also the one that asks for
+    /// something back. False when it has no place in the line any more: it was stopped or taken back, or is in the conversation by an earlier
+    /// try. Also when the turn failed since the tap, or somebody else stopped it. Then the message stays here, and its row says so.
+    private func goesOn(_ place: Place) -> Bool {
+        guard line.contains(where: { $0 === place }) else { return false }
+        guard !place.knowsHold, machine.heldMessages(in: session) > 0 else { return true }
+        set(place.isUnsure ? .unsure(Self.unsure) : .failed(notSent), of: place.message)
+        leave(place)
+        return false
+    }
+
+    /// Waits for its turn, and sends it then.
     private func goOut(from place: Place) async {
         if line.first !== place, line.contains(where: { $0 === place }) { await withCheckedContinuation { place.turn = $0 } }
         // What was taken back and sent again after this one can still wait on the computer from its first try, and would run before this one.
         // So that is asked for as well, each once, whatever comes of it.
         var asked: [Place] = []
-        while line.first === place, let other = line.first(where: { other in other.isUnsure && other.wasTakenBack && !asked.contains { $0 === other } }) {
+        while goesOn(place), let other = line.first(where: { other in other.isUnsure && other.wasTakenBack && !asked.contains { $0 === other } }) {
             asked.append(other)
             let id = other.message
-            let answer = await askBack(id, after: outbox.first { $0.id == id }?.after)
+            let answer = await askBack(id, after: outbox.first { $0.id == id }?.after) { goesOn(place) }
             guard other === place else { continue }
             switch answer {
             case .started(let seq): return startedBefore(id, at: seq)
@@ -523,7 +539,7 @@ public final class ConversationModel: Identifiable {
             case .back, .unknown: break
             }
         }
-        guard line.first === place, let one = outbox.first(where: { $0.id == place.message }) else { return }
+        guard let one = outbox.first(where: { $0.id == place.message }) else { return }
         await deliver(one, from: place)
     }
 
@@ -566,7 +582,8 @@ public final class ConversationModel: Identifiable {
         case .failed: if draft.isEmpty { giveBack(one, mayRun: false) }
         case .queued, .unsure:
             guard one.state == .queued || draft.isEmpty else { return }
-            switch await askBack(id, after: one.after) {
+            let knewHold = isOnHold
+            switch await askBack(id, after: one.after, onceMoreIf: { knewHold || !isOnHold }) {
             case .back: restore(one)
             case .started(let seq):
                 // In the conversation it can be seen.
@@ -584,6 +601,7 @@ public final class ConversationModel: Identifiable {
     /// The computer is back, and can be asked for what was taken back without it.
     private func askForTaken() async {
         for one in taken where one.mayRun {
+            let knewHold = isOnHold
             // In a queue that waits for a person, taking one back can start the others, and nobody does anything now. In fix mode
             // it starts none. The computer says which it is, and without its answer nothing is done.
             do {
@@ -595,8 +613,10 @@ public final class ConversationModel: Identifiable {
                 // An older computer cannot say what waits.
             } catch { continue }
             // By now it can have been sent again, or be asked for already. Who asks for it deals with the answer. To wait for that one
-            // and ask once more would go by a queue as it was before.
-            if asks[one.prompt.id] == nil, taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }) { await settle(one) }
+            // and ask once more would go by a queue as it was before. So would asking at all, when the turn was stopped since.
+            if asks[one.prompt.id] == nil, taken.contains(where: { $0.prompt.id == one.prompt.id && $0.mayRun }), knewHold || !isOnHold {
+                await settle(one) { false }
+            }
         }
     }
 
@@ -625,8 +645,8 @@ public final class ConversationModel: Identifiable {
         }
     }
 
-    private func settle(_ one: Taken) async {
-        let answer = await askBack(one.prompt.id, after: one.after)
+    private func settle(_ one: Taken, onceMoreIf mayAsk: () -> Bool) async {
+        let answer = await askBack(one.prompt.id, after: one.after, onceMoreIf: mayAsk)
         guard let index = taken.firstIndex(where: { $0.prompt.id == one.prompt.id }) else { return }
         switch answer {
         case .back: taken.remove(at: index)
@@ -640,11 +660,11 @@ public final class ConversationModel: Identifiable {
     }
 
     /// Asks the computer to give a message back. Who asks while that is under way gets the same answer. When that one leaves it
-    /// open, it says only how things were when the other one asked, so who joined asks once more.
-    private func askBack(_ id: String, after: Int64?) async -> Answer {
+    /// open, it says only how things were when the other one asked, so who joined asks once more, unless the turn was stopped meanwhile.
+    private func askBack(_ id: String, after: Int64?, onceMoreIf mayAsk: () -> Bool) async -> Answer {
         if let other = asks[id] {
             let answer = await other.value
-            guard case .unknown = answer else { return answer }
+            guard case .unknown = answer, mayAsk() else { return answer }
             if let next = asks[id], next != other { return await next.value }
         }
         let ask = Task {
@@ -743,11 +763,10 @@ public final class ConversationModel: Identifiable {
         var isSent = false
         // The app can end at any moment. Whoever starts it then must not find this text in the field, as if it had never gone out.
         await writing?.value
+        guard goesOn(place) else { return }
         let isTooOld = machine.now.timeIntervalSince(place.since) > Self.longestWait
-        // Since the tap the turn failed, or somebody else stopped it. This message would start again what waits for a person there now.
-        let startsOthers = !place.knowsHold && machine.heldMessages(in: session) > 0
-        guard !isEnded, !isTooOld, !startsOthers else {
-            let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : startsOthers ? notSent : notThere
+        guard !isEnded, !isTooOld else {
+            let why = isTooOld ? "\(notThere) It waited here for more than 5 minutes." : notThere
             return set(place.isUnsure ? .unsure(Self.unsure) : .failed(why), of: one.id)
         }
         do {

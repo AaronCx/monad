@@ -126,7 +126,8 @@ it stays there and goes out only when you tap **Again**.
 Each of these messages stays in the conversation and goes out only when you tap **Again**. It says that it
 was not sent, or that an earlier try may have arrived. The message in front of them goes on, because it can
 be on the computer already. When the turn was stopped elsewhere, or failed, the phone keeps back a message
-whose turn comes, if it knows by then that the messages on the computer are on hold.
+whose turn comes, if it knows by then that the messages on the computer are on hold. After a stop it also
+asks for nothing more that was taken back, because that can let them go on too.
 
 The words that go with a no do not wait in this line. They go out with the no, ahead of messages that still
 wait on the phone, because a no must never wait behind a message.
