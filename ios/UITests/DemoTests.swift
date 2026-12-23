@@ -620,6 +620,10 @@ final class DemoTests: XCTestCase {
         XCTAssert(link.hasPrefix("monad-pair://v2?"), link)
         let paste = app.buttons["Paste the link instead"].firstMatch
         for _ in 0..<6 where !paste.isHittable { app.swipeDown(velocity: .slow) }
+        paste.tap()
+        XCTAssert(app.alerts.firstMatch.waitForExistence(timeout: 10))
+        app.alerts.firstMatch.buttons["Cancel"].tap()
+        checkThatTheAlertStaysAway()
         for text in ["https://example.com", link] {
             paste.tap()
             let field = app.alerts.firstMatch.secureTextFields.firstMatch
@@ -745,6 +749,31 @@ final class DemoTests: XCTestCase {
     /// The digits are away between two codes, so an element is looked for and none is asked.
     private func comes(_ id: String, unlike label: String) -> Bool {
         app.descendants(matching: .any).matching(identifier: id).matching(NSPredicate(format: "label != %@", label)).firstMatch.waitForExistence(timeout: 15)
+    }
+
+    /// An alert with a field comes back when the phone is folded, and only its buttons end it.
+    private func checkThatTheAlertStaysAway() {
+        XCTAssert(app.alerts.firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 2), "the alert came back")
+    }
+
+    func testASessionGetsAnotherName() {
+        start()
+        for button in ["Cancel", "Save"] {
+            let row = app.buttons.containing(.staticText, identifier: "Warm the tile cache").firstMatch
+            XCTAssert(row.waitForExistence(timeout: 10))
+            row.press(forDuration: 1.5)
+            let rename = app.buttons["Rename"].firstMatch
+            XCTAssert(rename.waitForExistence(timeout: 10))
+            rename.tap()
+            let field = app.alerts.firstMatch.textFields.firstMatch
+            XCTAssert(field.waitForExistence(timeout: 10))
+            XCTAssertEqual(field.value as? String, "Warm the tile cache")
+            field.typeText(" twice")
+            app.alerts.firstMatch.buttons[button].tap()
+            checkThatTheAlertStaysAway()
+            XCTAssertEqual(app.staticTexts["Warm the tile cache twice"].exists, button == "Save")
+        }
     }
 
     func testEverySheetClosesAgain() {

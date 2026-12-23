@@ -101,9 +101,28 @@ private struct CloseButton: ViewModifier {
     }
 }
 
+private struct ComesBack: ViewModifier {
+    @Binding var isShown: Bool
+    var isOpen: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isOpen, initial: true) { isShown = isOpen }
+            .task(id: isOpen && !isShown) {
+                // The other display is on its way, and nothing can be shown until it is there.
+                guard isOpen, !isShown, (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+                isShown = true
+            }
+    }
+}
+
 extension View {
     /// Every sheet is closed in the same way.
     func closeButton() -> some View { modifier(CloseButton()) }
+
+    /// For an alert with a field. iOS takes it away when the phone is folded shut, as if somebody had tapped "Cancel". Only its buttons
+    /// end it, and until then it comes back with what was typed.
+    func comesBack(_ isShown: Binding<Bool>, while isOpen: Bool) -> some View { modifier(ComesBack(isShown: isShown, isOpen: isOpen)) }
 }
 
 /// The paint. It is behind no text, no code and no question. Scripts/marble.swift makes it.

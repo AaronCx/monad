@@ -15,6 +15,7 @@ struct RootView: View {
     @State var sheet: Sheet?
     /// The session that gets another name, while the question for it is open.
     @State private var renaming: SessionItem?
+    @State private var problem: String?
     @State private var column = NavigationSplitViewColumn.sidebar
     @State private var chosenAt = ContinuousClock.now
     @Environment(\.horizontalSizeClass) private var width
@@ -22,7 +23,7 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: $column) {
-            HomeScreen(app: app, selection: $selection, sheet: $sheet, renaming: $renaming)
+            HomeScreen(app: app, selection: $selection, sheet: $sheet, renaming: $renaming, problem: $problem)
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 380)
         } detail: {
             NavigationStack {
@@ -34,6 +35,10 @@ struct RootView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .asksForName($renaming) { item, name in
+            guard let machine = app.machine(of: item) else { return }
+            Task { problem = await machine.rename(item.summary.id, to: name) }
+        }
         .environment(\.isUnderSomething, isUnder || sheet != nil || renaming != nil)
         .tint(Look.act)
         .onChange(of: selection, initial: true) {

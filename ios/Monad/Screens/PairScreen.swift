@@ -8,6 +8,7 @@ struct PairScreen: View {
     @State private var isAllowed = CodeCamera.isAllowed
     @State private var link = ""
     @State private var isPasting = false
+    @State private var showsField = false
     /// How many links were pasted. The same wrong one is refused with the same words, and those are to be seen again.
     @State private var pasted = 0
     @State private var room: CGFloat = 0
@@ -63,18 +64,19 @@ struct PairScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close", systemImage: "xmark") { dismiss() } } }
         .modifier(SnapshotPrivacy())
-        .alert("The link from the computer", isPresented: $isPasting) {
+        .alert("The link from the computer", isPresented: $showsField) {
             SecureField("monad-pair://", text: $link)
                 .textContentType(.none)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             Button("Continue") {
                 pairing.take(link)
-                link = ""
+                (isPasting, link) = (false, "")
                 pasted += 1
             }
-            Button("Cancel", role: .cancel) { link = "" }
+            Button("Cancel", role: .cancel) { (isPasting, link) = (false, "") }
         }
+        .comesBack($showsField, while: isPasting)
         // The system asks for a finger now, and nothing may wait behind that.
         .onChange(of: pairing.isLooking) { if !pairing.isLooking { (isPasting, link) = (false, "") } }
         .onAppear { pairing.opened() }
