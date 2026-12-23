@@ -533,7 +533,9 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   characters per streamed part. Every delta is a row in the log and a server need not honor
   `maxOutputTokens`. A step over it fails the turn, and none of its calls run.
 - Retries: the SDK retries a failed request twice (408, 409, 429, 5xx, and a connection that fails
-  before any answer; a 410 or 400 is final). A stream that fails after it started is not retried. Each
+  before any answer; a 410 or 400 is final), also when such an error is the first thing in an answer with
+  status 200. A stream that fails after the model has begun to answer is not retried. Each request of a
+  turn's first step asks whether the message may go out (decision record 0014, "The queue"). Each
   model call has a connection of its own (`keepalive: false` in `nativeProviderFetch`): on one kept
   open from an earlier call, the fetch of Bun 1.3.10 sends the POST again by itself when it drops,
   also after the answer began, and the loop glued both answers together. Bun 1.3.14 no longer does

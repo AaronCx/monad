@@ -671,12 +671,13 @@ describe("ModeAwarePermissionPolicy", () => {
 
   // Whoever switches the mode while monad waits for something has said what counts for the call from then on.
   test("a switch away from fix while its branch is prepared: the edit is judged as in the new mode", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "monad-fix-switched-"));
     for (const [mode, optionId, by] of [["review", "reject", "policy:review"], ["interactive", "reject", "human"]] as const) {
-      const context: PolicySessionContext = { mode: "fix", cwd: "/tmp" };
+      const context: PolicySessionContext = { mode: "fix", cwd };
       const branch = Promise.withResolvers<void>();
       const { policy, requested, resolved } = makeModePolicy(context, () => branch.promise);
       const human = humanAnswering("reject");
-      const answer = policy.request(SESSION_ID, request({ kind: "edit", locations: [{ path: "/tmp/a.ts" }] }), human.client);
+      const answer = policy.request(SESSION_ID, request({ kind: "edit", locations: [{ path: join(cwd, "a.ts") }] }), human.client);
       context.mode = mode;
       branch.resolve();
       expect((await answer).outcome).toEqual({ outcome: "selected", optionId });

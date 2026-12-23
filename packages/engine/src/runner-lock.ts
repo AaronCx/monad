@@ -112,7 +112,9 @@ export class RunnerLock {
     }
   }
 
+  /** For good: a lock that a late turn took afterwards would stay open, and on Windows its folder with it. */
   close(): void {
+    this.disabled = true;
     for (const db of this.held?.files ?? []) db.close();
     this.held = undefined;
   }

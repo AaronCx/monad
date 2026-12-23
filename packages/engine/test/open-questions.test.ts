@@ -406,6 +406,13 @@ describe("a question that nobody waits for any more", () => {
     expect(manager.recoverStates()).toBe(0);
   });
 
+  test("asked between turns: the end of monadd leaves no turn that did not finish", async () => {
+    const { manager, id, question } = await setup();
+    const answer = question(ask("one"));
+    await manager.shutdown();
+    expect([await answer, manager.get(id)?.status, manager.recoverStates()]).toEqual([CANCELLED, "idle", 0]);
+  });
+
   test("asked in a turn: the session is not idle before the turn whose agent monad stopped has ended", async () => {
     const { manager, id, question, turns } = await setup({ setSessionMode: () => Promise.reject(new Error("no such mode")) });
     const turn = manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "go" }] });
