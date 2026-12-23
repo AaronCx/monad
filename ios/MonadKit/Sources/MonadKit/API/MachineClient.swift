@@ -239,6 +239,17 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         return list.projects
     }
 
+    /// With where a phone may look, and where it was last.
+    public func projectList() async throws(MachineFailure) -> ProjectList {
+        try await get(["projects"])
+    }
+
+    /// The folders right in this one. `refused` with "project_unavailable" when a phone cannot use it, or something on the way to it, now.
+    public func folders(in folder: FolderRef) async throws(MachineFailure) -> FolderLevel {
+        // The names are in the body, because a target is not sealed.
+        try await plain("POST", ["folders"], folder, ifItRan: .nothing)
+    }
+
     public func sessions(after cursor: String? = nil, limit: Int = 50) async throws(MachineFailure) -> SessionPage {
         try await get(["sessions"], ["cursor": cursor, "limit": String(limit)])
     }
@@ -310,14 +321,15 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
 
     // MARK: Writing
 
-    /// Unless the last call of `onSending` was with true, nothing can have started, whatever went wrong.
+    /// `reason`: what the person confirms, with the folder and the computer. Unless the last call of `onSending` was with true, nothing can have
+    /// started, whatever went wrong.
     public func start(
-        _ session: NewSession, onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
+        _ session: NewSession, reason: String = "Start a session", onSending: (@MainActor @Sendable (_ isOut: Bool) -> Void)? = nil
     ) async throws(MachineFailure) -> SessionSummary {
         var scoped = self
         scoped.readsReceipt = true
         scoped.onSending = onSending
-        return try await scoped.signed("POST", ["sessions"], session, ifItRan: .again, reason: "Start a session")
+        return try await scoped.signed("POST", ["sessions"], session, ifItRan: .again, reason: reason)
     }
 
     /// `isSigned` for a session in fix mode, where a message alone can change files. `ifCurrent`: asked before the person confirms and before
@@ -421,17 +433,7 @@ public struct MachineClient: Sendable, CustomStringConvertible, CustomReflectabl
         }.joined(separator: #"\u{A}"#)
         let others = card.changedFiles - (card.command == nil ? 1 : 0)
         let more = others > 0 ? " and \(others) \(card.command == nil ? "more" : "changed") \(others == 1 ? "file" : "files")" : ""
-        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(Exact.quoted(cut(subject)))\(more)"
-    }
-
-    /// Not within a character that is written out: the half of one reads as other letters.
-    private static func cut(_ subject: String) -> String {
-        guard subject.count > 90 else { return subject }
-        let end = subject.index(subject.startIndex, offsetBy: 90)
-        // One can begin with the last two of them.
-        if let open = subject.prefix(92).range(of: #"\u{"#, options: [.backwards, .literal])?.lowerBound,
-            open < end, !subject.unicodeScalars[open..<end].contains("}") { return subject[..<open] + "..." }
-        return subject[..<end] + "..."
+        return "\(isYes ? "Allow once" : "Deny")\(machine.map { " on \($0)" } ?? ""): \(Exact.quoted(Exact.cut(subject, to: 90)))\(more)"
     }
 
     /// Forgets this phone on the machine. Not signed: a phone whose key is void must still be able to leave.

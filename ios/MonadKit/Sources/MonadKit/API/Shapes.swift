@@ -51,6 +51,8 @@ public struct MachineInfo: Codable, Hashable, Sendable {
     public var supportsHarnesses: Bool { capabilities.contains("harness-v1") }
     /// It says what a session can run on, and takes another model or effort for it.
     public var supportsSessionOptions: Bool { capabilities.contains("options-v1") }
+    /// It can name areas, whose folders a phone looks into and starts sessions in.
+    public var supportsFolders: Bool { capabilities.contains("folders-v1") }
 
     /// What a model is called. A session has only its id, and the same id can be another model at another backend.
     public func model(_ id: String?, of backend: String) -> String? {
@@ -113,13 +115,27 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     public var branch: String?
     public var hasChanges: Bool?
     public var lastSessionAt: String?
+    /// Nil when it is in no area, or is one itself, and from a computer without folders-v1.
+    public var folder: FolderRef?
 
-    public init(id: String, name: String, branch: String? = nil, hasChanges: Bool? = nil, lastSessionAt: String? = nil) {
+    public init(id: String, name: String, branch: String? = nil, hasChanges: Bool? = nil, lastSessionAt: String? = nil, folder: FolderRef? = nil) {
         self.id = id
         self.name = name
         self.branch = branch
         self.hasChanges = hasChanges
         self.lastSessionAt = lastSessionAt
+        self.folder = folder
+    }
+}
+
+extension Project {
+    /// Where it is says more of a project that is good without it, so in a form that this version does not know it is missing.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try fields.decode(String.self, forKey: .id), name: try fields.decode(String.self, forKey: .name),
+            branch: try fields.decodeIfPresent(String.self, forKey: .branch), hasChanges: try fields.decodeIfPresent(Bool.self, forKey: .hasChanges),
+            lastSessionAt: try fields.decodeIfPresent(String.self, forKey: .lastSessionAt), folder: try? fields.decodeIfPresent(FolderRef.self, forKey: .folder))
     }
 }
 
@@ -160,7 +176,7 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
 
     public var id: String
     public var title: String?
-    /// Nil for a plain chat, and for a session in a folder that is not registered.
+    /// Nil for a plain chat, and for one that a phone cannot write to. Of a folder that is not registered it has the last name.
     public var project: ProjectName?
     public var backend: String
     public var model: String?
@@ -233,8 +249,10 @@ public struct EventPage: Decodable, Hashable, Sendable {
 }
 
 public struct NewSession: Codable, Hashable, Sendable {
-    /// Nil for a plain chat in a folder of its own.
+    /// A registered folder. Without it and without `folder` it is a plain chat in a folder of its own.
     public var projectId: String?
+    /// Another one, in an area. Only for a computer with folders-v1, and never together with `projectId`.
+    public var folder: FolderRef?
     public var backend: String
     public var model: String?
     public var effort: String?
@@ -244,10 +262,11 @@ public struct NewSession: Codable, Hashable, Sendable {
     public var prompt: NewPrompt
 
     public init(
-        projectId: String?, backend: String, model: String? = nil, effort: String? = nil, mode: SessionSummary.Mode = .interactive,
-        ownCopy: Bool = false, prompt: NewPrompt
+        projectId: String?, folder: FolderRef? = nil, backend: String, model: String? = nil, effort: String? = nil,
+        mode: SessionSummary.Mode = .interactive, ownCopy: Bool = false, prompt: NewPrompt
     ) {
         self.projectId = projectId
+        self.folder = folder
         self.backend = backend
         self.model = model
         self.effort = effort

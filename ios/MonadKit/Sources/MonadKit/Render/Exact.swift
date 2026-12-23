@@ -48,6 +48,54 @@ public enum Exact {
         forApproval(text).replacingOccurrences(of: "\n", with: #"\u{A}"#, options: .literal)
     }
 
+    /// The name of a folder, a project or an area, which stands for itself: also a blank that nobody would see is written out, at either end
+    /// and behind another one. `onMac`: Finder stores an accent apart from its letter. The disk of a Mac cannot hold both spellings, so
+    /// there it is put on its letter before that, for showing only. Elsewhere the two can be two folders, and the parts are written out.
+    public static func name(_ name: String, onMac: Bool) -> String { inOneLine(blanksShown(plainItem(name, onMac: onMac))) }
+
+    /// The names on the way to a folder. A name of a folder never has a slash, so each one here is between two of them. Over `limit`
+    /// characters it loses its beginning at the border of a name: the sign for that is written out where a name has it. The last name stays,
+    /// cut if it has to be.
+    public static func path(_ names: [String], onMac: Bool, atMost limit: Int? = nil) -> String {
+        let all = plainItem(names.joined(separator: "/"), onMac: onMac).split(separator: "/", omittingEmptySubsequences: false).map { blanksShown(String($0)) }
+        let whole = all.joined(separator: "/")
+        guard let limit, whole.count > limit, let last = all.last else { return inOneLine(whole) }
+        var end = cut(last, to: limit)
+        for name in all.dropLast().reversed() {
+            guard name.count + 1 + end.count + 2 <= limit else { break }
+            end = "\(name)/\(end)"
+        }
+        return inOneLine(all.count > 1 ? "\u{2026}/\(end)" : end)
+    }
+
+    /// Not within a character that is written out: the half of one reads as other letters.
+    static func cut(_ text: String, to count: Int) -> String {
+        guard text.count > count else { return text }
+        let end = text.index(text.startIndex, offsetBy: count)
+        // One can begin with the last two of them.
+        if let open = text.prefix(count + 2).range(of: #"\u{"#, options: [.backwards, .literal])?.lowerBound,
+            open < end, !text.unicodeScalars[open..<end].contains("}") { return text[..<open] + "..." }
+        return text[..<end] + "..."
+    }
+
+    /// Without the signs that lay it out from the left, so that something can be put to it. Of the text itself they are written out.
+    private static func plainItem(_ text: String, onMac: Bool) -> String {
+        let item = item(onMac ? text.precomposedStringWithCanonicalMapping : text)
+        return String(String.UnicodeScalarView(item.unicodeScalars.filter { $0 != "\u{202D}" && $0 != "\u{202C}" }))
+    }
+
+    private static func inOneLine(_ text: String) -> String { text.unicodeScalars.contains(where: isFromTheRight) ? "\u{202D}\(text)\u{202C}" : text }
+
+    private static func blanksShown(_ name: String) -> String {
+        var out = String.UnicodeScalarView()
+        let scalars = name.unicodeScalars
+        for index in scalars.indices {
+            let isAlone = index > scalars.startIndex && scalars[scalars.index(before: index)] != " " && scalars.index(after: index) < scalars.endIndex
+            if scalars[index] == " ", !isAlone { out.append(contentsOf: escape(" ")) } else { out.append(scalars[index]) }
+        }
+        return String(out)
+    }
+
     /// The real lines of a command, each one an item. A long one goes on below when it is drawn, and that must not look like the
     /// next one.
     public static func lines(_ text: String) -> [String] {
