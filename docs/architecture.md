@@ -320,13 +320,15 @@ Two more `_meta` keys on `session/new` (decision record 0011):
 - `monad.sh/policy` is refused, whatever its value: every session monadd serves gets the
   mode-aware policy. No control API route takes a policy either.
 
-A native session's model, keys and limits come from `$MONAD_HOME/providers.json`, which the user
-writes and monad only reads, at every backend start and before every message: `providers.<provider>`,
+A native session's model, keys and limits come from `$MONAD_HOME/providers.json`, which the user writes, by hand or with `monad model`
+(an entry changes in the text and the rest stays, record 0017), and which monadd only reads, at every backend start and before
+every message: `providers.<provider>`,
 any number of them, each under a short name of the user's (`apiKey`, `baseURL`, `paid`; decision record 0017), `models["<provider>/<model>"]` (`contextWindow`, `maxOutputTokens`,
 `providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). The name `ollama` needs no address: it leads to port 11434 on this
 computer (another port with `MONAD_OLLAMA_PORT`, for tests) and speaks Ollama's own interface, with a look at its version and
 at what the model holds before every turn (decision record 0011, "Ollama"). So does an Ollama under any other name without a
-key, but for `openai-compatible`. On POSIX it is refused when another
+key, but for `openai-compatible`. Such servers are also asked for their models, so these are in the list without a line in the file
+(`packages/backends/src/native/found.ts`, `apps/daemon/src/harnesses.ts`; decision record 0017, "Servers that are found"). On POSIX the file is refused when another
 user owns it or can write it, or can read it while it holds a key. A key also comes from
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`, which win over the
 file; monadd has the environment of the CLI that first started it. A key goes only to the base

@@ -169,7 +169,8 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1` and
 `providers-v1`) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016). Nothing
-about accounts, paths or sessions. The answer waits for no vendor.
+about accounts, paths or sessions. The answer waits for no vendor, and half a second at most for model servers that answered
+the last time or were not asked yet (record 0017, "Servers that are found").
 
 The master listener's new routes, behind its daemon token and its loopback check, and not on the app listener:
 
@@ -489,7 +490,8 @@ in a new empty folder,
 `$MONAD_HOME/worktrees/chat/<session>` (under the worktrees root, where a native session's file tools may work and a
 session is untrusted). `backend` must be one the machine offers: `claude-acp`, or `native:<provider>/<model>` for
 each model `providers.json` names and that could run (record 0016), never with a base URL, so a phone never names an
-address. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
+address. Since 2026-12-23 a model that a server of the owner's has is offered too; where the list does not have the one that is named,
+the start waits for a look at its server, two seconds at most, and is judged then. `mode` is `interactive`, or `fix` together with `ownCopy` in a registered folder; anything else is
 `mode_refused`. A model or effort that the backend is known not to offer is refused next, before anything is made
 (`model_unavailable`, `effort_unavailable`); for a chat with Claude that is known by what it said it offers. What it
 never said, and what is chosen in a registered or a picked folder, whose settings decide too, is checked with the same
@@ -806,6 +808,9 @@ POST /app/v1/sessions/<id>/provider
 - *Both have to be those of this moment.* The settings can have changed while the sheet was open, also only the address, of
   which the sentence says nothing. Then the answer is `agreement_needed` too: load the list again and show the sheet again. An
   app sends nothing by itself.
+- *A model that the list does not have yet.* Its server can have it since a moment ago. This request, and both forms of the `PUT`, wait for
+  a look at that server that begins after they came, two seconds at most, and everything is judged after that, also whether the phone is still paired. An app
+  that got `model_unavailable` loads the list again.
 - *Twice is once.* The same request again, signed anew, as after an answer that got lost, changes nothing and gets 200.
 - *Refusals.* 400 `model_unavailable`: neither in the list nor in `own`, or without `models` there, not a model of monad's own loop, a
   session on Claude Code, or one whose id has an address of its own. 400 `invalid_request`: a field that is missing or one

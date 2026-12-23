@@ -25,6 +25,8 @@ somebody who sits far from the computer, and how does that person learn that one
   `monad harness`. A harness that is not ready stays in the list, with a sentence about what to do. One that vanished would
   leave a person on the road guessing.
 - **Nobody waits for a vendor.** The state is asked for in the background and kept.
+- **What a server of the owner's has is in the list by itself,** since 2026-12-23: record 0017, "Servers that are found", has which servers
+  are asked and what is taken from them. This record has what the list says of them.
 - **What is wrong is said twice.** The phone gets a `hint`, the computer's own person also a `detail`, with the paths,
   addresses and commands that this list never gives a phone. The errors of a session are another matter: they are in
   its log, which the phone reads. Since 2026-12-22 that of a model call that failed leaves out words that look like either,
@@ -52,11 +54,11 @@ version is its version.
 
 | `state` | Claude Code | monad's own loop | Can be chosen |
 |---|---|---|---|
-| `ready` | Signed in, or needs no login | The model is in `providers.json`, and the server, where it is on this computer, listens | yes |
+| `ready` | Signed in, or needs no login | The model is in `providers.json` or on a server that was asked. That server answers, has it, and it can use tools. One that is not asked listens, where it is on this computer | yes |
 | `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet | yes |
 | `not_signed_in` | It says so | never | no |
-| `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named, or in a way that is none, or by what looks like a key; `providers.json` cannot be used | no |
-| `unreachable` | It does not start, or ends before it answers | Nothing listens at the server's address on this computer | no |
+| `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named or found, or in a way that is none, or by what looks like a key; `providers.json` cannot be used; the server is an Ollama that is too old, or has the model not or not for monad | no |
+| `unreachable` | It does not start, or ends before it answers | Nobody answers at the server's address, or under the name `ollama` another program does | no |
 
 **Each model that `providers.json` names and that can run is in the list,** by its name. A session's own start judges
 that, so the reason why one cannot is the same: a missing key or address, a subscription's token, a key that would go out in
@@ -66,8 +68,8 @@ that id.
 
 **A model that holds little text says so,** since 2026-12-23: with a `contextWindow` under 16,384 tokens in `providers.json` it has
 `"description": "Holds little text. Good for short tasks."` in its entry of `models`, the field that the models of Claude have
-for theirs. It can be chosen like any other. Where the file has no size there are no such words, because the list asks no
-server what its models hold.
+for theirs. It can be chosen like any other. An Ollama says itself what a model holds, and the smaller of the two sizes counts.
+Where neither has one there are no such words.
 
 **What is typed in the place of a name can be anything,** a key, an address or a path. So the phone gets no word of it that
 it cannot use:
@@ -123,14 +125,16 @@ The answer also names the account, and the adapter sends the same in a notificat
 thrown away, because it can name the account too. When it does not start, the detail says which command that was, not what
 the program said.
 
-**A model server** gets a TCP connection that is closed at once: no request, no key, no question for a model. Only servers
-on this computer are looked at, each by itself since record 0017, and under any name. One elsewhere, a hosted one among them, would learn each time that somebody opened an app, so
-its models are `ready` once they are configured.
+**A model server** without a key is asked for its models, here and elsewhere, but for `openai-compatible` (record 0017, "Servers that are
+found"). It is the owner's own, so it may learn that somebody opened an app. One with a key, a hosted one among them, may not: its
+models are `ready` once they are configured. On this computer such a one, and `openai-compatible`, gets a TCP connection that is
+closed at once: no request, no key, no question for a model.
 
 **When.** The first look begins with the app listener, so a computer that nobody paired asks nothing. After that a request
 of a phone starts a new look when the last is too old, and gets the old answer: after 30 seconds when something was wrong,
 because somebody may be putting it right just then, and after 5 minutes when it was good or said nothing clear. One look
-runs at a time. `monad harness` waits for a new one.
+runs at a time. `monad harness` waits for a new one. What a server has counts for 15 seconds, since a model that was fetched just now is
+wanted just now, and a phone's request waits for that look half a second at most.
 
 **How it ends.** The adapter starts Claude Code for the answer, and that starts the keychain's program, which can wait for
 somebody at the computer. So a look, and the end of monadd during one, ends the adapter and everything it started: outside
@@ -163,7 +167,8 @@ tests are to read them too, with the app's own pull request for this list; until
 - **A small prompt to see if the login works.** It costs the person's limit each time, and says no more than the vendor's
   own answer does.
 - **Reading the vendor's login files.** monad never opens them (record 0005), and their form is the vendor's business.
-- **A look in the request itself.** Half a second at best, and 30 when the vendor hangs, for a phone that only opens a sheet.
+- **A look at the vendor in the request itself.** Half a second at best, and 30 when it hangs, for a phone that only opens a sheet. An
+  Ollama answers in a few milliseconds, and one that was off is not waited for.
 - **A timer that keeps the state fresh.** It would start a vendor's program all day for nobody.
 - **Hiding a harness that is not ready.** Then nobody learns that one command is missing.
 - **Refusing a start by the state.** See above: it is old by nature.
@@ -172,7 +177,7 @@ tests are to read them too, with the app's own pull request for this list; until
 ## What this does not cover
 
 - That a login exists does not say that the plan has something left, or that the vendor's servers answer.
-- A server that listens can still lack the model, or be another program.
+- A server with a key, and `openai-compatible`, can listen and still lack the model, or be another program.
 - What makes Claude Code ask before it acts is not in its row: `vendorSessionMeta` and `VENDOR_ASKS` in
   `packages/backends/src/claude.ts`, the lists of tools in `acp-client.ts` (`WORKTREE_TOOLS`, `MAY_LAST`) and in the
   engine's policy, and the refused commands in `packages/engine/src/vendor-commands.ts`. A second vendor needs its own of each, measured on its own program, before it gets a row.

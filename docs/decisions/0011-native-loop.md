@@ -112,7 +112,7 @@ cannot read a store that holds a native row: its schema had the literal `claude-
 ## Where a key may go
 
 - From the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`,
-  `MONAD_OPENAI_COMPATIBLE_API_KEY`) or, for these and for every other name, from `$MONAD_HOME/providers.json`. A non-empty variable wins over the file. Keys are trimmed. The
+  `MONAD_OPENAI_COMPATIBLE_API_KEY`) or, for these and for every other name, from `$MONAD_HOME/providers.json`, which `monad model add` writes too (record 0017). A non-empty variable wins over the file. Keys are trimmed. The
   daemon has the environment of the CLI that first started it, so for daemon sessions the file is
   the place.
 - Only to the base URL it is configured for: `providers.<provider>.baseURL`, or the provider's
@@ -238,11 +238,12 @@ phone's list of models only goes empty.
 
 ### Ollama
 
-Since 2026-12-23 the name `ollama` is asked through Ollama's own `POST /api/chat` (`packages/backends/src/native/ollama.ts`). One
-line is enough, and nobody has to set anything in Ollama:
+Since 2026-12-23 the name `ollama` is asked through Ollama's own `POST /api/chat` (`packages/backends/src/native/ollama.ts`). The owner
+does not have to set anything in it, and in monad only what is to be another way than usual. Its models are found (record 0017,
+"Servers that are found"); a line is for a size or an option:
 
 ```json
-{ "models": { "ollama/qwen3:8b": {} } }
+{ "models": { "ollama/qwen3:8b": { "contextWindow": 65536 } } }
 ```
 
 **Why not the OpenAI-compatible address.** Ollama loads a model with the size of text that a request asks for. Its
@@ -752,8 +753,6 @@ calibration request, and the checks tools in `monad exec`.
 - No request has gone to a real Anthropic or OpenAI endpoint; the 600 s silence limit rests on reading Ollama's source. A
   real provider can have a rule that its pages do not name. A trial of `POST /api/chat` ran on a real Ollama 0.21.2 before it
   was built: what is here has been run against the fake one only.
-- A model that Ollama lists but another company runs (its cloud models) gets a chat like any other that the file names: monad
-  does not look for that yet.
 
 ## Revisit when
 
