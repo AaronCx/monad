@@ -122,7 +122,7 @@ async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, p
     return;
   }
   if (pathname === "/v1/app/permissions" && method === "GET") {
-    const body: AppPermissions = { phones: door.devices.maySkipNow().map(summary), sessions: door.notAsking() };
+    const body: AppPermissions = { phones: door.devices.maySkipNow().map(summary), sessions: door.notAsking(), database: door.database };
     send(res, { status: 200, body });
     return;
   }

@@ -112,7 +112,7 @@ test("a program with the daemon token pairs itself and gets nothing by it; one t
   const start = { projectId: added.json.project.id, backend: "claude-acp", mode: "interactive", ownCopy: false, prompt: { id: "one", text: "hello" } };
   expect(refusal(await signed(program, "/app/v1/sessions?permissions=skip", start))).toEqual(NOT_ALLOWED);
   expect(refusal(await signed(program, `/app/v1/sessions/${sessionId}/asking?permissions=skip`, {}))).toEqual(NOT_ALLOWED);
-  expect(await list()).toEqual({ phones: [], sessions: [] });
+  expect(await list()).toEqual({ phones: [], sessions: [], database: join(home, "monad.db") });
 
   // What no request does, monad's own database does: whoever writes there is monad.
   const write = (pid: number) => {

@@ -1,6 +1,4 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { DeviceStore, monadStateDir, PermissionsRefusedError } from "@aaroncx/engine";
+import { DeviceStore, PermissionsRefusedError } from "@aaroncx/engine";
 import {
   type AppPermissions,
   AppPermissionsSchema,
@@ -12,15 +10,15 @@ import {
   SetPermissionsResponseSchema,
 } from "@aaroncx/protocol";
 import { call, daemonPairingControl } from "./app-control.ts";
-import { type DaemonHandle, ensureDaemon } from "./daemon.ts";
+import { type DaemonHandle, ensureDaemon, fetchSessions } from "./daemon.ts";
 import { aligned, deviceTable, localTime } from "./device.ts";
 import { displayText } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
 
 /**
  * `monad permissions`: which phones may choose that nothing asks in a session, and where nothing asks now (decision record
- * 0018). Such a session is made on a phone only. Here a person allows it, for the phones that are paired at that moment,
- * takes it back, and has one session ask again.
+ * 0018). Such a session is made on a phone only. Here a person allows it, for phones that are paired at that moment and that
+ * they name, takes it back, and has one session ask again.
  */
 
 export function permissionsUsage(): string {
@@ -29,16 +27,20 @@ export function permissionsUsage(): string {
     "",
     "  (none)               the phones that may choose that nothing asks in a session, and the",
     "                       sessions in which nothing asks now",
-    "  allow skip           lets the phones that are paired now choose it, each time with a",
-    "                       fingerprint. Asks for a typed word first",
-    "  forbid skip          takes it from every phone, and every session asks again at once",
+    "  allow skip           lets paired phones choose it, each time with a fingerprint. Asks which",
+    "                       ones, and for a typed word",
+    "  forbid skip          takes it from every phone, and the sessions in which nothing asks ask",
+    "                       again at once",
     "  ask <session>        one session asks again",
   ].join("\n");
 }
 
+/** Any program with the daemon's token can pair itself, and says of its key and its name what it likes. */
 const MEANS =
-  "A paired phone with your approval key can then start sessions in which nothing asks. Such a session can do everything " +
-  "your account can do on this computer, and it can also change monad's own files and its log. Type ALLOW to go on.";
+  "A phone that you allow can then start sessions in which nothing asks, each time with the approval key that it showed when it " +
+  "was paired. Such a session can do everything your account can do on this computer, and it can also change monad's own files " +
+  "and its log.\nAllow only a phone that you know: a row that you do not can be a program on this computer that paired itself. " +
+  "To remove one: monad device revoke <id>\nType ALLOW to go on.";
 const STAYS = (one: boolean) => `What ${one ? "it" : "they"} changed stays, and commands that ${one ? "it" : "they"} started can go on.`;
 const NOTHING = "Nothing was changed";
 
@@ -46,14 +48,15 @@ const NOTHING = "Nothing was changed";
 export interface PermissionsControl {
   paired(): Promise<DeviceSummary[]>;
   list(): Promise<AppPermissions>;
-  /** Writes into monad's database itself: monadd has no request for it, because every program can read its token. */
-  allow(ids: string[]): void;
+  sessions(): Promise<SessionRecord[]>;
+  /** Writes into monadd's database itself: monadd has no request for it, because every program can read its token. */
+  allow(ids: string[]): Promise<void>;
   forbid(): Promise<ForbidSkipResponse>;
   /** False when the session asked already. */
   ask(id: string): Promise<boolean>;
 }
 
-export function daemonPermissionsControl(handle: DaemonHandle, dbPath: string): PermissionsControl {
+export function daemonPermissionsControl(handle: DaemonHandle): PermissionsControl {
   const request = async <T>(
     schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
     method: string,
@@ -71,14 +74,13 @@ export function daemonPermissionsControl(handle: DaemonHandle, dbPath: string): 
         : `${path} answered HTTP ${status}`,
     );
   };
+  const list = () => request(AppPermissionsSchema, "GET", "/v1/app/permissions");
   return {
     paired: () => daemonPairingControl(handle).devices(),
-    list: () => request(AppPermissionsSchema, "GET", "/v1/app/permissions"),
-    allow(ids) {
-      if (!existsSync(dbPath)) {
-        return; // monadd has its phones elsewhere, which the list after this says.
-      }
-      const devices = new DeviceStore({ dbPath });
+    list,
+    sessions: () => fetchSessions(handle),
+    async allow(ids) {
+      const devices = new DeviceStore({ dbPath: (await list()).database });
       try {
         devices.allowSkip(ids);
       } finally {
@@ -100,6 +102,23 @@ function sessionTable(sessions: readonly NotAsking[]): string[] {
   ]);
 }
 
+/** Which of the phones the person means: undefined for none, or for what is no list of their numbers. */
+async function choosePhones(phones: DeviceSummary[], terminal: Terminal): Promise<DeviceSummary[] | undefined | "cancelled"> {
+  const [head, ...rows] = deviceTable(phones);
+  if (phones.length === 1) {
+    terminal.write(`${head}\n${rows[0]}\n\n`);
+    return phones;
+  }
+  const lines = rows.map((row, at) => `  ${String(at + 1).padStart(2)} ${row}\n`);
+  terminal.write(`     ${head}\n${lines.join("")}\n`);
+  const answer = await terminal.ask("Which phones may choose it? Their numbers, such as 1 or 1,2, or Enter for none: ");
+  if (answer === undefined) {
+    return "cancelled";
+  }
+  const chosen = answer.split(/[\s,]+/).filter((each) => each !== "").map((each) => (/^\d+$/.test(each) ? phones[Number(each) - 1] : undefined));
+  return chosen.length > 0 && chosen.every((each) => each !== undefined) ? chosen : undefined;
+}
+
 async function allowSkip(control: PermissionsControl, terminal: Terminal): Promise<number> {
   await control.list(); // An older monadd says here that it is one, before anybody reads on.
   if (!terminal.interactive) {
@@ -111,18 +130,23 @@ async function allowSkip(control: PermissionsControl, terminal: Terminal): Promi
     terminal.write("No phone is paired. Pair one first: monad device pair\n");
     return 1;
   }
-  terminal.write(`${deviceTable(phones).join("\n")}\n\n${MEANS}\n`);
+  const chosen = await choosePhones(phones, terminal);
+  if (chosen === undefined || chosen === "cancelled") {
+    terminal.write(`${NOTHING}.\n`);
+    return chosen === undefined ? 1 : 130;
+  }
+  terminal.write(`${MEANS}\n`);
   const word = await terminal.ask("> ");
   if (word !== "ALLOW") {
     terminal.write(`${NOTHING}.\n`);
     return word === undefined ? 130 : 1;
   }
-  const shown = new Set(phones.map(({ id }) => id));
-  control.allow([...shown]);
+  const ids = chosen.map(({ id }) => id);
+  await control.allow(ids);
   // As monadd has it, which decides.
-  const allowed = (await control.list()).phones.filter(({ id }) => shown.has(id));
-  if (allowed.length === 0) {
-    terminal.write(`${NOTHING}: the running monadd keeps its phones in another database (--db), or the phone was removed meanwhile.\n`);
+  const allowed = (await control.list()).phones;
+  if (!allowed.some(({ id }) => ids.includes(id))) {
+    terminal.write(`${NOTHING}: monadd does not say that it may. It can have been removed meanwhile, which this shows: monad device list\n`);
     return 1;
   }
   terminal.write(
@@ -142,7 +166,14 @@ export async function runPermissions(argv: string[], control: PermissionsControl
           ? "No phone may choose that nothing asks in a session.\n"
           : `Phones that may choose that nothing asks in a session:\n${indented(deviceTable(phones))}`,
       );
-      terminal.write(sessions.length === 0 ? "Every session asks.\n" : `Sessions in which nothing asks:\n${indented(sessionTable(sessions))}`);
+      terminal.write(
+        sessions.length === 0 ? "There is no session in which nothing asks.\n" : `Sessions in which nothing asks:\n${indented(sessionTable(sessions))}`,
+      );
+      const fixing = (await control.sessions()).filter(({ mode, status }) => mode === "fix" && status !== "closed").length;
+      if (fixing > 0) {
+        const are = fixing === 1 ? "1 session is" : `${fixing} sessions are`;
+        terminal.write(`${are} in fix mode, which has rules of its own for what it does without a question: monad ls\n`);
+      }
       return 0;
     }
     case "allow":
@@ -167,9 +198,16 @@ export async function runPermissions(argv: string[], control: PermissionsControl
       if (id === undefined || id.startsWith("-") || extra.length > 0) {
         throw new Error("monad permissions ask needs a session id (see monad ls)");
       }
-      terminal.write(
-        (await control.ask(id)) ? `Session ${id} asks again from the next question on. ${STAYS(true)}\n` : `Session ${id} asks already.\n`,
-      );
+      if (await control.ask(id)) {
+        terminal.write(`Session ${id} asks again from the next question on. ${STAYS(true)}\n`);
+        return 0;
+      }
+      const mode = (await control.sessions()).find((session) => session.id === id)?.mode ?? "interactive";
+      if (mode !== "interactive") {
+        terminal.write(`${new PermissionsRefusedError(mode).message}\n`);
+        return 1;
+      }
+      terminal.write(`Session ${id} asks already.\n`);
       return 0;
     }
     case "--help":
@@ -192,5 +230,5 @@ export async function cmdPermissions(argv: string[], resolve: (handle: DaemonHan
   }
   const handle = await ensureDaemon();
   const named = sub === "ask" && target !== undefined && !target.startsWith("-") ? [sub, (await resolve(handle, target)).id, ...extra] : argv;
-  return await runPermissions(named, daemonPermissionsControl(handle, join(monadStateDir(), "monad.db")), terminal);
+  return await runPermissions(named, daemonPermissionsControl(handle), terminal);
 }

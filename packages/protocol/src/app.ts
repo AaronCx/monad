@@ -457,8 +457,11 @@ export const NotAskingSchema = z.object({
 });
 export type NotAsking = z.infer<typeof NotAskingSchema>;
 
-/** Answer of GET /v1/app/permissions: the phones that may choose that nothing asks, and the sessions where that is so. */
-export const AppPermissionsSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.array(NotAskingSchema) });
+/**
+ * Answer of GET /v1/app/permissions: the phones that may choose that nothing asks, and the sessions where that is so.
+ * `database` is the file that monadd has it from: the command line writes there which phones may, because no request does.
+ */
+export const AppPermissionsSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.array(NotAskingSchema), database: z.string() });
 export type AppPermissions = z.infer<typeof AppPermissionsSchema>;
 
 /** Answer of DELETE /v1/app/permissions/skip: the phones that could choose it, and how many sessions ask again. */

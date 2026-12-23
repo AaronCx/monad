@@ -190,14 +190,16 @@ const questions = async (phone: TestPhone): Promise<Question[]> => QuestionListS
 const soon = (answer: Promise<unknown>) => Promise.race([answer, Bun.sleep(40).then(() => "still open")]);
 
 test("the computer sees which phones may and where nothing asks, and can only have a session ask again", async () => {
-  const { master, id, phone, raise, door, reasons, audit } = await setup();
+  const { root, master, id, phone, raise, door, reasons, audit } = await setup();
+  const database = join(root, "home", "monad.db");
   const list = async () => AppPermissionsSchema.parse((await master("GET", "/v1/app/permissions")).json);
-  expect(await list()).toEqual({ phones: [], sessions: [] });
+  expect(await list()).toEqual({ phones: [], sessions: [], database });
   raise();
   const later = await pair(door, "Later");
   expect(await list()).toEqual({
     phones: [{ id: phone.deviceId as string, name: "Pocket", keyKind: "secure-enclave", pairedAt: expect.any(String) }],
     sessions: [{ id, title: null, permissions: "skip", by: "Pocket", until: expect.any(String) }],
+    database,
   });
 
   const path = `/v1/sessions/${id}/permissions`;

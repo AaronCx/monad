@@ -1,5 +1,5 @@
 import { hostname } from "node:os";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   type Answerer,
   type AppKeys,
@@ -183,6 +183,11 @@ export class AppDoor {
   refresh(): Promise<void> {
     this.queue = this.queue.then(() => this.apply()).catch(() => {});
     return this.queue;
+  }
+
+  /** Where the phones and what they may are written down. */
+  get database(): string {
+    return resolve(this.options.dbPath);
   }
 
   /** What a phone calls this computer. */
