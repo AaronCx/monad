@@ -485,6 +485,65 @@ import Testing
         #expect(try await one.events(until: .turnEnded) == ["options_changed", "p1", "turn_ended"])
     }
 
+    /// The vendor tells what it offers before it says no. The session still names its model, and nobody can choose that one any more.
+    @Test func aRefusedModelIsNotOfferedAnyMore() async throws {
+        var one = try await refused()
+        _ = try await one.send("p1")
+        _ = try await one.events(until: .error)
+        #expect(try await one.client.options(of: one.session) == SessionOptions(models: [Self.sonnet], model: "opus", effort: "high"))
+        for (model, effort) in [("opus", nil), (nil, "medium"), ("opus", "medium")] as [(String?, String?)] {
+            await #expect(throws: Self.noModel, "\(model ?? "") \(effort ?? "")") { try await one.client.choose(model: model, effort: effort, in: one.session) }
+        }
+        #expect(try await one.waiting() == ["held", "p1 not signed"])
+        // Nothing in the folder of a chat can have taken it away, so it is gone for every start.
+        #expect(try await one.client.machine().backends?.first?.models == [Self.sonnet])
+        await #expect(throws: Self.noModel) { try await one.client.start(new("claude-acp", "opus")) }
+        #expect(try await one.client.sessions().sessions.map(\.id) == [one.session])
+
+        // Once the vendor has it again, it says so to the next message.
+        await one.studio.set(refusedModels: [])
+        _ = try await one.send("p2")
+        #expect(try await one.events(until: .turnEnded, times: 2) == ["p1", "turn_ended", "p2", "turn_ended"])
+        #expect(try await one.client.options(of: one.session).models == [Self.opus, Self.sonnet])
+        #expect(try await one.client.machine().backends?.first?.models == [Self.opus, Self.sonnet])
+    }
+
+    /// The settings there can have left it out, so any other folder may have it still.
+    @Test func whatAFolderDoesNotOfferIsThereElsewhere() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", project: "monad"), other = await studio.tell("b")
+        let team: JSONValue = ["id": "team", "name": "Team", "efforts": ["low"]]
+        await studio.set(models: [["id": "opus", "name": "Opus 5.5"], team], of: session)
+        await studio.set(refusedModels: ["opus"])
+        var one = try await Refused(studio, phone(studio), session)
+        _ = try await one.send("p1")
+        _ = try await one.events(until: .error)
+        let own = ModelChoice(id: "team", name: "Team", efforts: ["low"])
+        #expect(try await one.client.options(of: session) == SessionOptions(models: [own], model: "opus", effort: "high"))
+        #expect(try await one.client.options(of: other).models == [Self.opus, Self.sonnet, own])
+        #expect(try await one.client.machine().backends?.first?.models == [Self.opus, Self.sonnet, own])
+    }
+
+    /// There may be no other model to name, so the same one again is what helps then.
+    @Test(arguments: [nil, "monad"]) func theSameModelAgainSendsAMessageWhoseEffortIsGone(project: String?) async throws {
+        let studio = FakeMachine(name: "Studio")
+        let session = await studio.tell("a", project: project)
+        await studio.set(refusedModels: [], refusedEfforts: ["medium", "high"])
+        var one = try await Refused(studio, phone(studio), session)
+        _ = try await one.send("p1")
+        _ = try await one.events(until: .error)
+        let message = "the vendor does not offer effort \"high\" (offered: none). The message waits: choose another effort or a model, and it is sent."
+        #expect(await one.refusals() == [["message": .string(message), "refused": "effort", "promptId": "p1", "waits": "choice"]])
+        // It names those of the model that runs, and of no other.
+        let models = [ModelChoice(id: "opus", name: "Opus 5.5", efforts: []), Self.sonnet]
+        #expect(try await one.client.options(of: session) == SessionOptions(models: models, model: "opus", effort: "high"))
+        #expect(try await one.client.machine().backends?.first?.models == models)
+        await #expect(throws: Self.noEffort) { try await one.client.choose(model: nil, effort: "medium", in: session) }
+        #expect(try await one.client.choose(model: "opus", effort: nil, in: session) == SessionOptions(models: models, model: "opus"))
+        #expect(try await one.events(until: .turnEnded) == ["options_changed", "p1", "turn_ended"])
+        #expect(try await one.waiting() == ["free"])
+    }
+
     @Test func aRefusedMessageCanBeTakenBack() async throws {
         var one = try await refused()
         _ = try await one.send("p1")

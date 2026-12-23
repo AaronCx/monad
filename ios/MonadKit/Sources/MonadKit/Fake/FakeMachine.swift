@@ -464,24 +464,24 @@ public actor FakeMachine: Transport {
     }
 
     /// Another thing that a new session can run on.
-    public func add(backend: JSONValue) { harnesses.backends.append(backend) }
+    public func add(backend: JSONValue) { harnesses.add(backend) }
 
     /// What it knows of the models there by now. Of Claude's it knows none before the first session, and the efforts of one only once that ran.
     public func set(models: JSONValue, state: String = "ready", ofBackend backend: String) {
-        harnesses.backends = harnesses.backends.map { known in
+        harnesses.set(harnesses.backends.map { known in
             guard known["id"]?.string == backend, let fields = known.object else { return known }
             return .object(fields.merging(["models": models, "state": .string(state)]) { $1 })
-        }
+        })
     }
 
-    /// All that a new session can run on, each as the computer says it.
-    public func set(backends: [JSONValue]) { harnesses.backends = backends }
+    /// All that a new session can run on, each as the computer says it. What Claude Code told before is forgotten.
+    public func set(backends: [JSONValue]) { harnesses.set(backends) }
 
     /// An older computer has neither "harness-v1" nor "options-v1".
     public func set(harnessCapabilities: [String]) { harnesses.capabilities = harnessCapabilities }
 
     /// What Claude Code told this session itself, as the settings of its folder have it. Nil for the list of the computer.
-    public func set(models: [JSONValue]?, of session: String) { harnesses.own[session] = models }
+    public func set(models: [JSONValue]?, of session: String) { harnesses.set(models: models, of: session) }
 
     /// Nobody knows the efforts of this model until a message ran on it. Then they are in every list, and no event says so.
     public func hideEfforts(of model: String) { harnesses.hideEfforts(of: model) }
@@ -495,7 +495,7 @@ public actor FakeMachine: Transport {
         choose(FakeHarnesses.Choice(backend: now.backend, model: model, effort: effort), in: session, by: ["by": "human"])
     }
 
-    /// Claude Code takes none of these from now on, whatever the list of the computer says.
+    /// Claude Code takes none of these from now on. The lists still have them until it tells, which it does as a message starts.
     public func set(refusedModels: Set<String>, refusedEfforts: Set<String> = []) {
         (harnesses.refusedModels, harnesses.refusedEfforts) = (refusedModels, refusedEfforts)
     }
@@ -796,10 +796,11 @@ public actor FakeMachine: Transport {
                 let project = projects.first { $0.id == body["projectId"]?.string }
                 let choice = FakeHarnesses.Choice(backend: body["backend"]?.string ?? "", model: body["model"]?.string, effort: body["effort"]?.string)
                 if let refusal = harnesses.refusal(of: choice, inFolder: body["projectId"]?.string != nil) { return (refusal.status, refusal.body) }
+                // A folder that no test named is one all the same, and no chat.
                 let id = make(
-                    title: nil, project: project?.name, backend: choice.backend, model: choice.model, effort: choice.effort,
+                    title: nil, project: project?.name ?? body["projectId"]?.string, backend: choice.backend, model: choice.model, effort: choice.effort,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
-                let failure = harnesses.failure(ofStarting: choice, in: id)
+                let failure = harnesses.failure(ofStarting: choice, in: id, isChat: isChat(id))
                 if !first.isEmpty { starts[first] = (asking.data, id, failure?.refusal) }
                 if let (refusal, message) = failure {
                     append(.error, ["message": .string(message)], to: id)
@@ -978,6 +979,8 @@ public actor FakeMachine: Transport {
         talks[session].map { FakeHarnesses.Choice(backend: $0.summary.backend, model: $0.summary.model, effort: $0.summary.effort) }
     }
 
+    private func isChat(_ session: String) -> Bool { talks[session]?.summary.project == nil }
+
     private func options(of session: String) -> SessionOptions {
         let now = talks[session]?.summary
         return SessionOptions(models: harnesses.models(of: session, on: now?.backend ?? ""), model: now?.model, effort: now?.effort)
@@ -1113,7 +1116,7 @@ public actor FakeMachine: Transport {
         let runsOn = choice(of: session)
         turns[session] = Task {
             if heldVendor != nil { await withCheckedContinuation { heldVendor?.append($0) } }
-            if let runsOn, let complaint = harnesses.complaint(about: runsOn, in: session) {
+            if let runsOn, let complaint = harnesses.complaint(about: runsOn, in: session, isChat: isChat(session)) {
                 return refuse(prompt, in: session, isSigned: isSigned, on: runsOn, complaint)
             }
             for step in script(prompt.text) {
