@@ -122,6 +122,24 @@ private struct InterruptedKey: DeviceKey {
         await app.end()
     }
 
+    /// A page of before does not come to life again when the computer has mixed sessions once more.
+    @Test func aPageIsOverWhenTheComputerHadNoMixedSessionsInBetween() async throws {
+        let studio = FakeMachine(name: "Studio", mixedDemo: true)
+        let (app, machine, between) = try await appWithSomethingBetween(studio)
+        let before = try #require(app.mixedAccess(to: machine))
+        #expect(before.isCurrent)
+        await between.next(
+            "GET /machine",
+            .computer(200, #"{"id":"\#(studio.id)","name":"Studio","platform":"darwin","version":"0.1.0","capabilities":["sessions"],"backends":[]}"#))
+        await machine.refresh()
+        #expect(machine.info?.supportsMixedSessions == false && !before.isCurrent && app.mixedAccess(to: machine) == nil)
+        await machine.refresh()
+        let after = try #require(app.mixedAccess(to: machine))
+        #expect(after.isCurrent && !before.isCurrent && after.id != before.id)
+        await #expect(throws: MachineFailure.unpaired) { try await before.client.mixedSessions() }
+        await app.end()
+    }
+
     /// What was chosen and written is right in most of these cases, and nobody should change it because of the clock.
     @Test func aPreviewSaysWhyThereIsNone() async throws {
         let studio = FakeMachine(name: "Studio", mixedDemo: true)

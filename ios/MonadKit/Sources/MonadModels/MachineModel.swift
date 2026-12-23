@@ -293,7 +293,6 @@ public final class MachineModel: Identifiable {
             losing?.cancel()
             losing = nil
             accessGeneration = UUID()
-            mixedGeneration = UUID()
             reach = .unpaired
             (questions, unreadableQuestions) = ([], [])
             lastSettlement = nil

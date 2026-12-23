@@ -545,6 +545,24 @@ private struct ConfirmedKey: DeviceKey {
 
     // MARK: Stopping
 
+    /// Whoever opens a conversation with a past and stops it means the turn that runs, and not one of those that are over.
+    @Test func stopRightAfterOpeningNamesTheLastTurn() async throws {
+        let screen = try await screen()
+        let studio = screen.studio
+        let session = await studio.tell("with a past", turns: [("one", [.say("1")]), ("two", [.say("2")])])
+        await studio.work(on: "first", in: session)
+        let talk = screen.machine.conversation(session)
+        await talk.open()
+        try await eventually("it runs") { talk.link == .live && talk.isWorking }
+        let prompts = await studio.log(of: session).filter { $0.kind == .prompt }.map(\.seq)
+        try #require(prompts.count == 3)
+        await talk.stop()
+        #expect(await screen.bodies("POST /sessions/\(session)/cancel") == [["promptSeq": .integer(prompts[2])]])
+        #expect(await studio.summary(of: session)?.state == .idle && talk.problem == nil)
+        await talk.close()
+        await leave(screen)
+    }
+
     /// The turn that is on the screen, and no other one that began meanwhile.
     @Test func stopEndsTheTurnThatIsOnTheScreen() async throws {
         let screen = try await screen()
