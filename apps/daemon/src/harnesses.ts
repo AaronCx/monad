@@ -198,14 +198,15 @@ export class Harnesses {
 }
 
 /** How a server on this computer stands, with what to do about it under the name that it has in the settings. */
-function lookAt({ id, baseURL }: ProviderPlace, seen: Map<string, HarnessLook>): HarnessLook {
+function lookAt({ id, baseURL, builtIn }: ProviderPlace, seen: Map<string, HarnessLook>): HarnessLook {
   const look = seen.get(baseURL) ?? { state: "unknown" };
   const [which, whose] = id === "openai-compatible" ? ["model server", ""] : [`server ${id}`, ` of ${id}`];
+  const where = builtIn ? "where Ollama is unless providers.json has another address for it" : `the base URL${whose} in providers.json`;
   return look.state !== "unreachable"
     ? look
     : {
         state: "unreachable",
         hint: `The ${which} on the computer does not answer. Start it there.`,
-        detail: `nothing listens at ${baseURL}, the base URL${whose} in providers.json`,
+        detail: `nothing listens at ${baseURL}, ${where}`,
       };
 }

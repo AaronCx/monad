@@ -1,8 +1,23 @@
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { ollamaModel } from "../../src/native/ollama.ts";
-import { nativeProviderFetch } from "../../src/native/provider.ts";
+import {
+  addressMark,
+  buildNativeModel,
+  loadProvidersConfig,
+  nativeProviderFetch,
+  type NativeSpec,
+  nativeSetup,
+  type ProviderPlace,
+  providerPlace,
+  secretKeys,
+} from "../../src/native/provider.ts";
 import { type FakeModel, startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { removeDir } from "../fixtures/remove-dir.ts";
 
 /** Ollama through its own interface (decision record 0011, "Ollama"), against fake servers on ports of their own. */
 
@@ -52,6 +67,7 @@ async function partsOf(asked: ReturnType<Model["doStream"]>): Promise<Part[]> {
   }
   return parts;
 }
+const failure = async (asked: PromiseLike<unknown>) => await Promise.resolve(asked).then(() => undefined, (error: unknown) => error as APICallError);
 const usage = (input?: number, output?: number, raw?: Record<string, number>) => ({
   inputTokens: { total: input, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: output, text: undefined, reasoning: undefined },
@@ -198,7 +214,6 @@ describe("the model for POST /api/chat", () => {
     expect(sent).toBeLessThan(20);
   });
 
-  const failure = async (asked: PromiseLike<unknown>) => await Promise.resolve(asked).then(() => undefined, (error: unknown) => error as APICallError);
   test("a refusal has the server's words and its status, and says whether to ask again", async () => {
     const at = other(
       () => Response.json({ error: "the input length exceeds the context length" }, { status: 400 }),
@@ -267,5 +282,134 @@ describe("the model for POST /api/chat", () => {
     for (const _ of [1, 2]) {
       expect(String(await failure(model(strange.url).doGenerate({ prompt: says("hi") })))).toBe("Error: the server sent something that is no answer of Ollama's");
     }
+  });
+});
+
+describe("the name ollama", () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "monad-ollama-"));
+  });
+  afterEach(async () => {
+    await removeDir(home);
+  });
+  const write = (content: object) => writeFileSync(join(home, "providers.json"), JSON.stringify(content), { mode: 0o600 });
+  const env = (more: Record<string, string> = {}) => ({ MONAD_HOME: home, ...more });
+  const place = (more: Record<string, string> = {}) => providerPlace("ollama", env(more)) as ProviderPlace;
+  const build = (id: string, more: Record<string, string> = {}, fetch?: typeof globalThis.fetch) =>
+    buildNativeModel(parseBackendId(id) as NativeSpec, loadProvidersConfig(env(more)), env(more), { idBaseUrl: "loopback-or-configured", fetch });
+
+  test("it needs no address: it leads to Ollama's own port on this computer, and a test can name another port", () => {
+    const own: ProviderPlace = { id: "ollama", baseURL: "http://127.0.0.1:11434/", builtIn: true, here: true, paid: false, keyed: false };
+    expect(place()).toEqual(own);
+    write({ models: { "ollama/qwen3:8b": {}, "ollama/hf.co/someone/some-GGUF:Q4_K_M": {} } });
+    expect(place()).toEqual(own);
+    expect(nativeSetup(env())).toEqual({
+      models: [
+        { id: "native:ollama/qwen3:8b", model: "qwen3:8b" },
+        { id: "native:ollama/hf.co/someone/some-GGUF:Q4_K_M", model: "hf.co/someone/some-GGUF:Q4_K_M" },
+      ],
+      providers: [own],
+    });
+    expect(place({ MONAD_OLLAMA_PORT: "4711" })).toEqual({ ...own, baseURL: "http://127.0.0.1:4711/" });
+    // No other computer can be named that way.
+    for (const port of ["", "1@models.example", "80/../x", " 9"]) {
+      expect(place({ MONAD_OLLAMA_PORT: port })).toEqual(own);
+    }
+  });
+
+  test("an address in the file wins, and is the same with the end that the other interface has", () => {
+    const at = (baseURL: string, entry = {}) => {
+      write({ providers: { ollama: { baseURL, ...entry } } });
+      return place();
+    };
+    const pc = { id: "ollama", baseURL: "http://192.0.2.7:11434/", here: false, paid: false, keyed: false };
+    expect(["", "v1", "v1/"].map((end) => at(`http://192.0.2.7:11434/${end}`))).toEqual([pc, pc, pc]);
+    expect(at("https://gateway.example/ollama/v1", { apiKey: "sk-0123456789abcdef" })).toEqual({
+      id: "ollama", baseURL: "https://gateway.example/ollama/", here: false, paid: true, keyed: true,
+    });
+    expect(at("http://127.0.0.1:11434/v1", { apiKey: "ollama" })).toMatchObject({ builtIn: true, paid: false, keyed: false });
+  });
+
+  test("its own address has one mark, which stays when monadd has another token; any other address has a keyed one", () => {
+    const marks = () => ["one", "two"].map((secret) => addressMark(place(), secret));
+    const [own, again] = marks();
+    expect(own).toMatch(/^[0-9a-f]{16}$/);
+    expect(again).toBe(own as string);
+    write({ providers: { ollama: { baseURL: "http://127.0.0.1:11434/v1" } } });
+    expect(marks()).toEqual([own as string, own as string]);
+    write({ providers: { ollama: { baseURL: "http://192.0.2.7:11434/v1" } } });
+    const [pc, other] = marks();
+    expect(new Set([own, pc, other]).size).toBe(3);
+    // The same address under another name is one of the owner's servers.
+    write({ providers: { mine: { baseURL: "http://127.0.0.1:11434/v1" } } });
+    expect(addressMark(providerPlace("mine", env()) as ProviderPlace, "one")).not.toBe(own as string);
+  });
+
+  test("a request goes to Ollama's own interface, with nine tenths of the size for the loop and a quarter for the answer", async () => {
+    const server = ollama();
+    const sizes = (model: string) => build(`native:ollama/${model}`, { MONAD_OLLAMA_PORT: server.port }).settings;
+    expect(sizes("qwen3:8b")).toEqual({ contextWindow: 29_491, maxOutputTokens: 8192, providerOptions: { ollama: { num_ctx: 32_768 } } });
+    write({
+      models: {
+        "ollama/qwen3:8b": { contextWindow: 20_480, providerOptions: { temperature: 0.6, think: false } },
+        "ollama/long": { contextWindow: 20_480, maxOutputTokens: 9000 },
+        "ollama/longer": { contextWindow: 20_480, maxOutputTokens: 20_000 },
+      },
+    });
+    const { model, settings, oneCallEach } = build("native:ollama/qwen3:8b", { MONAD_OLLAMA_PORT: server.port, OLLAMA_API_KEY: "sk-0123456789abcdef" });
+    expect(settings).toEqual({ contextWindow: 18_432, maxOutputTokens: 5120, providerOptions: { ollama: { num_ctx: 20_480, temperature: 0.6, think: false } } });
+    expect(oneCallEach).toBe(true);
+    // The person's own number for the answer counts, up to half of the size: no question would fit beside more.
+    expect([sizes("long").maxOutputTokens, sizes("longer").maxOutputTokens]).toEqual([9000, 10_240]);
+    await partsOf((model as Model).doStream({ prompt: says("hi"), maxOutputTokens: settings.maxOutputTokens, providerOptions: settings.providerOptions as Asked["providerOptions"] }));
+    expect(server.paths()).toEqual(["POST /api/chat"]);
+    expect(server.requests[0]).toMatchObject({
+      authorization: null, // A key for Ollama's paid service in the environment is not for the one here.
+      body: { model: "qwen3:8b", truncate: false, shift: false, think: false, options: { num_ctx: 20_480, num_predict: 5120, temperature: 0.6 } },
+    });
+  });
+
+  test("a key of its entry goes along, and is one that nobody sees; a word is none", async () => {
+    const KEY = "sk-0123456789abcdef";
+    const server = ollama({ key: KEY });
+    write({ providers: { ollama: { baseURL: `${server.url}v1`, apiKey: KEY } } });
+    await partsOf((build("native:ollama/qwen3:8b").model as Model).doStream({ prompt: says("hi") }));
+    expect(server.requests.map(({ path, authorization }) => [path, authorization])).toEqual([["/api/chat", `Bearer ${KEY}`]]);
+    expect(secretKeys(loadProvidersConfig(env()), env())).toEqual([KEY]);
+    write({ providers: { ollama: { apiKey: "ollama" } } });
+    expect(secretKeys(loadProvidersConfig(env()), env())).toEqual([]);
+    write({ providers: { ollama: { baseURL: "http://192.0.2.7:11434/", apiKey: KEY } } });
+    expect(() => build("native:ollama/qwen3:8b")).toThrow("refusing to send the native:ollama API key over plain http");
+  });
+
+  test("the size and the length of an answer are settings of monad's own: under Ollama's names they are refused, for Ollama alone", () => {
+    const refusal = (provider: string, name: string) => {
+      write({ models: { [`${provider}/m`]: { providerOptions: { top_k: 20, [name]: 4096 } } } });
+      try {
+        loadProvidersConfig(env());
+        return undefined;
+      } catch (error) {
+        return (error as Error).message.replace(/^.* does not understand: /, "");
+      }
+    };
+    expect(refusal("ollama", "num_ctx")).toBe("models.<name>.providerOptions.num_ctx (use the model's contextWindow)");
+    expect(refusal("ollama", "numCtx")).toBe("models.<name>.providerOptions.numCtx (use the model's contextWindow)");
+    expect(refusal("ollama", "num_predict")).toBe("models.<name>.providerOptions.num_predict (use the model's maxOutputTokens)");
+    // Another server can have a use for them, and an old file goes on.
+    expect([refusal("openai-compatible", "num_ctx"), refusal("pc", "num_predict")]).toEqual([undefined, undefined]);
+  });
+
+  test("an entry of another name that leads to an Ollama is asked as before", async () => {
+    write({ providers: { pc: { baseURL: "http://127.0.0.1:9/v1" } } });
+    const asked: string[] = [];
+    const fetch = (async (url: string) => {
+      asked.push(url);
+      return new Response("no", { status: 400 });
+    }) as unknown as typeof globalThis.fetch;
+    for (const id of ["native:pc/qwen3:8b", "native:openai-compatible/qwen3:8b@http://127.0.0.1:9/v1"]) {
+      await failure((build(id, {}, fetch).model as Model).doStream({ prompt: says("hi") }));
+    }
+    expect(asked).toEqual(Array(2).fill("http://127.0.0.1:9/v1/chat/completions"));
   });
 });

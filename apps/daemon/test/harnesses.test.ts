@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AcpHarness, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
 import { type NativeSetup, nativeSetup, type ProviderPlace } from "@aaroncx/backends/native";
-import { COMPANY_MARK, SessionManager, SessionStore } from "@aaroncx/engine";
+import { COMPANY_MARK, OLLAMA_MARK, SessionManager, SessionStore } from "@aaroncx/engine";
 import { type MachineResponse, MachineResponseSchema, type ModelProvider } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -212,6 +212,10 @@ describe("who gets a chat, in the words that a person agrees to", () => {
     );
     expect(said({ id: "pc" })?.ask).toBe(`The server pc, on another computer, ${rest} No price is known for it.`);
     expect(said({ id: "studio", here: true })?.ask).toBe(`The server studio, on Mac mini, ${rest} No price is known for it.`);
+    // Ollama's own name is one of these, whether the file names its address or not.
+    for (const here of [true, false]) {
+      expect(said({ id: "ollama", here })).toMatchObject({ name: "ollama", here, paid: false, ask: `The server ollama, on ${here ? "Mac mini" : "another computer"}, ${rest} No price is known for it.` });
+    }
     // The entry says that it is paid, and has no key.
     expect(said({ id: "pc", paid: true })?.ask).toBe(`The server pc, on another computer, ${rest} You pay by use. ${again}`);
   });
@@ -230,6 +234,9 @@ test("whom the engine is told of: the sentence of the list with a mark, and nobo
     write(JSON.stringify({ providers: { anthropic: { baseURL: "https://api.anthropic.com/v1/" }, openai: { baseURL: "https://api.anthropic.com/v1" }, pc: { baseURL: "https://api.anthropic.com/v1" } } }));
     expect(at("native:anthropic/m")?.mark).toBe(COMPANY_MARK);
     expect([at("native:openai/m")?.mark, at("native:pc/m")?.mark]).toEqual(Array(2).fill(expect.stringMatching(/^[0-9a-f]{16}$/)));
+    // Nor has Ollama, which has an address without a file too: a fixed mark that looks like that of any server of the owner's.
+    expect(at("native:ollama/m")).toEqual({ mark: OLLAMA_MARK, ask: expect.stringMatching(/^The server ollama, on Mac mini, gets this whole chat: /) });
+    expect(at("native:ollama/m", "two")?.mark).toMatch(/^[0-9a-f]{16}$/);
     write(JSON.stringify({ providers: { pc: { baseURL: "http://192.0.2.7:11434/v1", apiKey: "sk-test-0123456789" } }, models: { "pc/m": {} } }));
     const { mark, ask } = at("native:pc/m") ?? {};
     expect(mark).toMatch(/^[0-9a-f]{16}$/);
@@ -339,27 +346,27 @@ describe("what was seen is kept", () => {
     const studio = { ...at("http://127.0.0.1:1234/v1"), id: "studio" };
     // Two names for one server are one look.
     const twin = { ...studio, id: "twin" };
-    const models = [QWEN, { id: "native:studio/llama", model: "llama" }, { id: "native:twin/llama", model: "llama" }];
+    const ollama: ProviderPlace = { ...at("http://127.0.0.1:11434/"), id: "ollama", builtIn: true };
+    const models = [QWEN, ...["studio", "twin", "ollama"].map((name) => ({ id: `native:${name}/llama`, model: "llama" }))];
     const asked: string[] = [];
     const harnesses = new Harnesses({
       lookAtClaude: async () => ({ state: "ready" }),
-      native: () => ({ models, providers: [at(localServer), studio, twin] }),
+      native: () => ({ models, providers: [at(localServer), studio, twin, ollama] }),
       isListening: async (baseURL) => {
         asked.push(baseURL);
         return baseURL === localServer;
       },
     });
     const list = await harnesses.look(BOX);
-    expect(list.map(({ state }) => state)).toEqual(["ready", "ready", "unreachable", "unreachable"]);
-    expect(list.slice(2).map(({ hint, detail }) => [hint, detail])).toEqual(
-      ["studio", "twin"].map((name) => [
-        `The server ${name} on the computer does not answer. Start it there.`,
-        `nothing listens at http://127.0.0.1:1234/v1, the base URL of ${name} in providers.json`,
-      ]),
-    );
-    expect(asked.sort()).toEqual(["http://127.0.0.1:1234/v1", localServer]);
-    expect(states(harnesses)).toEqual(["ready", "ready", "unreachable", "unreachable"]);
-    expect(asked).toHaveLength(2);
+    expect(list.map(({ state }) => state)).toEqual(["ready", "ready", "unreachable", "unreachable", "unreachable"]);
+    const hint = (name: string) => `The server ${name} on the computer does not answer. Start it there.`;
+    expect(list.slice(2).map(({ hint, detail }) => [hint, detail])).toEqual([
+      ...["studio", "twin"].map((name) => [hint(name), `nothing listens at http://127.0.0.1:1234/v1, the base URL of ${name} in providers.json`]),
+      [hint("ollama"), "nothing listens at http://127.0.0.1:11434/, where Ollama is unless providers.json has another address for it"],
+    ]);
+    expect(asked.sort()).toEqual(["http://127.0.0.1:11434/", "http://127.0.0.1:1234/v1", localServer]);
+    expect(states(harnesses)).toEqual(["ready", "ready", "unreachable", "unreachable", "unreachable"]);
+    expect(asked).toHaveLength(3);
   });
 
   test("the end of monadd ends the look, and waits until its program is gone", async () => {

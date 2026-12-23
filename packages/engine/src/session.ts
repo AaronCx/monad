@@ -262,10 +262,15 @@ export interface SessionWatch {
  * tell it from every address that somebody put into the settings.
  */
 export const COMPANY_MARK = "company";
+/**
+ * The same for the address that Ollama has on every computer by itself. In the form of the owner's servers, because that is
+ * what an app expects of any that is no company.
+ */
+export const OLLAMA_MARK = "6f6c6c616d610000";
 
 /** Who gets a chat on one backend id, as it is set up at this moment (decision record 0017). */
 export interface Receiver {
-  /** Stands for the address: the same for the same server, also after a restart. COMPANY_MARK for a company's own. */
+  /** Stands for the address: the same for the same server, also after a restart. A company's own and Ollama's have fixed ones. */
   mark: string;
   /** What a person is told of it, and agrees to word for word. */
   ask: string;

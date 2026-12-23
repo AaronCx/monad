@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { checkOwnFile, COMPANY_MARK, monadStateDir, refuseProxy } from "@aaroncx/engine";
+import { checkOwnFile, COMPANY_MARK, monadStateDir, OLLAMA_MARK, refuseProxy } from "@aaroncx/engine";
 import {
   type BackendSpec,
   isHereUrl,
@@ -16,6 +16,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
+import { ollamaModel } from "./ollama.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
@@ -24,7 +25,7 @@ import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
 type Env = Record<string, string | undefined>;
 export type NativeSpec = Extract<BackendSpec, { kind: "native" }>;
 
-/** The companies that monad knows by name, each with its own address. Any other provider needs one in providers.json. */
+/** The companies that monad knows by name, each with its own address. Any other provider but Ollama needs one in providers.json. */
 const COMPANIES = {
   anthropic: { name: "Anthropic", baseURL: "https://api.anthropic.com/v1", contextWindow: 200_000 },
   openai: { name: "OpenAI", baseURL: "https://api.openai.com/v1", contextWindow: 128_000 },
@@ -34,6 +35,8 @@ const COMPANIES = {
 type Company = keyof typeof COMPANIES;
 /** Whatever the owner typed as a name can be one that every object has, like "constructor". */
 const isCompany = (provider: string): provider is Company => Object.hasOwn(COMPANIES, provider);
+/** The one name of a server on this computer that has an address without the file, and that speaks Ollama's own interface. */
+const OLLAMA = "ollama";
 const DEFAULT_CONTEXT_WINDOW = 32_768;
 
 const ProviderEntry = z.strictObject({
@@ -95,6 +98,8 @@ const ModelEntry = z.strictObject({
     }
   }).optional(),
 });
+/** What a request to Ollama has for the size of the text and the length of the answer. Another server can have a use for them. */
+const OLLAMA_SIZES: Record<string, string> = { numctx: "use the model's contextWindow", numpredict: "use the model's maxOutputTokens" };
 const LoopEntry = z.strictObject({
   maxSteps: z.int().min(1).max(1000).optional(),
   wallClockMs: z.int().min(1000).max(2 ** 31 - 1).optional(), // The most a timer takes.
@@ -108,7 +113,13 @@ const ProvidersFileSchema = z.strictObject({
     }
   }).optional(),
   /** By "<provider>/<model>". */
-  models: z.record(z.string(), ModelEntry).optional(),
+  models: z.record(z.string(), ModelEntry).superRefine((models, ctx) => {
+    for (const [id, { providerOptions = {} }] of Object.entries(models).filter(([id]) => id.startsWith(`${OLLAMA}/`))) {
+      for (const name of Object.keys(providerOptions).filter((each) => Object.hasOwn(OLLAMA_SIZES, optionName(each)))) {
+        ctx.addIssue({ code: "custom", path: [id, "providerOptions", name], params: { why: OLLAMA_SIZES[optionName(name)] } });
+      }
+    }
+  }).optional(),
   loop: LoopEntry.optional(),
   /** Judged alias by alias in mixed.ts: a mistake there never stops an ordinary session. */
   mixedModels: z.unknown().optional(),
@@ -116,7 +127,7 @@ const ProvidersFileSchema = z.strictObject({
 export type ProvidersConfig = z.infer<typeof ProvidersFileSchema>;
 /** The names an error may quote. Any other was typed by the user, who may have put a key there. */
 const SETTINGS = [ProvidersFileSchema, ProviderEntry, ModelEntry, LoopEntry].flatMap(({ shape }) => Object.keys(shape));
-const QUOTABLE = new Set<PropertyKey>([...NATIVE_PROVIDERS, ...SETTINGS]);
+const QUOTABLE = new Set<PropertyKey>([...NATIVE_PROVIDERS, OLLAMA, ...SETTINGS]);
 
 const providersPath = (env: Env) => join(monadStateDir(env), "providers.json");
 
@@ -136,7 +147,8 @@ export function loadProvidersConfig(env: Env, fstat: typeof fstatSync = fstatSyn
     const posix = process.platform !== "win32"; // win32 has no mode bits: the user profile is the boundary.
     const { data, error } = ProvidersFileSchema.safeParse(parseJson(readFileSync(fd, "utf8"), path));
     if (error) {
-      const quotable = (name: PropertyKey) => QUOTABLE.has(name) || isOwnField(name);
+      const quotable = (name: PropertyKey) =>
+        QUOTABLE.has(name) || isOwnField(name) || (typeof name === "string" && Object.hasOwn(OLLAMA_SIZES, optionName(name)));
       const where = (at: PropertyKey[]) => at.map((name) => (quotable(name) ? name : "<name>")).join(".");
       const why = (issue: (typeof error.issues)[number]) => (issue.code === "custom" && issue.params?.why) || issue.code;
       const issues = error.issues.map((issue) => `${where(issue.path) || "the top level"} (${why(issue)})`);
@@ -186,7 +198,7 @@ export function providersNotes(env: Env): string[] {
   }
   const notes = Object.entries(config.models ?? {}).flatMap(([id, { providerOptions }]) => {
     const provider = NativeProviderSchema.safeParse(id.split("/", 1)[0]).data;
-    const responses = provider === "openai" && isOwnAddress(provider, baseUrlOf(provider, config));
+    const responses = provider === "openai" && isOwnAddress(provider, baseUrlOf(provider, config, env));
     return (provider && leftOutOptions(provider, providerOptions, responses)) ?? [];
   });
   return [...new Set(notes)].map((note) => `${providersPath(env)}: ${note}`);
@@ -205,6 +217,8 @@ export interface ProviderPlace {
   company?: string;
   /** Where its requests go. For this computer alone, never for a phone. */
   baseURL: string;
+  /** Whether that is the address that Ollama has by itself, which needs nothing in the file. */
+  builtIn?: true;
   /** Whether that is on this computer (isHereUrl). */
   here: boolean;
   /** Whether each request costs money: one with a real key, or a company at its own address, unless the entry says otherwise. */
@@ -303,7 +317,7 @@ export function nativeSetup(env: Env, more: string[] = []): NativeSetup {
     },
   }));
   const form =
-    '"<provider>/<model>", without an address. The provider is anthropic, openai or openrouter, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
+    '"<provider>/<model>", without an address. The provider is anthropic, openai, openrouter or ollama, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
   const under = `of the names under "models" in ${path}`;
   const [looks, it] = keys === 1 ? ["looks", "it"] : ["look", "them"];
   const details = [
@@ -366,9 +380,22 @@ export async function isListening(baseURL: string): Promise<boolean> {
 const entryOf = (provider: string, { providers = {} }: ProvidersConfig) =>
   Object.hasOwn(providers, provider) ? providers[provider] : undefined;
 
-/** Where a provider's key goes; undefined for one that is no company of ours and has no address in the file. */
-function baseUrlOf(provider: string, config: ProvidersConfig): string | undefined {
-  return entryOf(provider, config)?.baseURL ?? (isCompany(provider) ? COMPANIES[provider].baseURL : undefined);
+/**
+ * Where an Ollama listens that nobody told otherwise, on this computer alone. MONAD_OLLAMA_PORT is for tests, which must not
+ * ask the one of whoever runs them.
+ */
+const ollamaAddress = ({ MONAD_OLLAMA_PORT: port = "" }: Env) => `http://127.0.0.1:${/^\d+$/.test(port) ? port : 11434}/`;
+
+/**
+ * Where a provider's key goes; undefined for a name that monad does not know and that has no address in the file. Ollama's
+ * can be written with the end that its other interface has.
+ */
+export function baseUrlOf(provider: string, config: ProvidersConfig, env: Env): string | undefined {
+  const configured = entryOf(provider, config)?.baseURL;
+  if (provider === OLLAMA) {
+    return configured?.replace(/\/v1\/?$/, "/") ?? ollamaAddress(env);
+  }
+  return configured ?? (isCompany(provider) ? COMPANIES[provider].baseURL : undefined);
 }
 
 /**
@@ -386,26 +413,30 @@ export function providerPlace(id: string, env: Env): ProviderPlace | undefined {
 /**
  * Stands for the server of a provider without saying where it is (decision record 0017): the same one with or without a
  * slash at its end, and another one with another protocol, host, port or path. There are few addresses in a home, so
- * whoever sees a plain hash could try them all: `secret` is this monadd's own. A company's own address is public. Its mark
- * is a word, which tells it from every address of the settings and stays the same with another secret.
+ * whoever sees a plain hash could try them all: `secret` is this monadd's own. A company's own address is public, and so is
+ * the one that Ollama has by itself. Their marks are fixed: they stay the same with another secret, and the engine can tell
+ * them from every address of the settings.
  */
-export const addressMark = ({ company, baseURL }: Pick<ProviderPlace, "company" | "baseURL">, secret: string): string =>
-  company === undefined
-    ? createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16)
-    : COMPANY_MARK;
+export function addressMark({ company, builtIn, baseURL }: Pick<ProviderPlace, "company" | "builtIn" | "baseURL">, secret: string): string {
+  if (company !== undefined || builtIn) {
+    return builtIn ? OLLAMA_MARK : COMPANY_MARK;
+  }
+  return createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16);
+}
 
 const withoutSlash = (baseURL: string) => baseURL.replace(/\/$/, "");
 
 function placeOf(id: string, config: ProvidersConfig, env: Env): ProviderPlace | undefined {
-  const baseURL = baseUrlOf(id, config);
+  const baseURL = baseUrlOf(id, config, env);
   if (baseURL === undefined) {
     return undefined;
   }
+  const builtIn = id === OLLAMA && baseURL === ollamaAddress(env);
   const company = isCompany(id) && isOwnAddress(id, baseURL) ? COMPANIES[id].name : undefined;
   const [key] = keysOf(id, config, env);
   const keyed = key !== undefined && !isPlaceholder(key);
   const paid = entryOf(id, config)?.paid ?? (keyed || company !== undefined);
-  return { id, ...(company === undefined ? {} : { company }), baseURL, here: isHereUrl(baseURL), paid, keyed };
+  return { id, ...(company === undefined ? {} : { company }), baseURL, ...(builtIn ? { builtIn } : {}), here: isHereUrl(baseURL), paid, keyed };
 }
 
 /** Whether requests go to the company itself. A gateway behind its name may know nothing of what is new there. */
@@ -439,7 +470,7 @@ const isPlaceholder = (key: string) =>
  */
 export const secretKeys = (config: ProvidersConfig, env: Env): string[] =>
   providersOf(config).flatMap((name) => {
-    const address = baseUrlOf(name, config);
+    const address = baseUrlOf(name, config, env);
     const local = address === undefined || isLoopbackUrl(address);
     return keysOf(name, config, env).filter((key) => !(local && isPlaceholder(key)));
   });
@@ -501,8 +532,8 @@ export function buildNativeModel(
   const { provider } = spec;
   const path = providersPath(env);
   /** Whose own interface it speaks. All others speak the one that is OpenAI's older one, whoever they are. */
-  const dialect = provider === "anthropic" || provider === "openai" ? provider : "local";
-  const configured = baseUrlOf(provider, config);
+  const dialect = provider === "anthropic" || provider === "openai" || provider === OLLAMA ? provider : "local";
+  const configured = baseUrlOf(provider, config, env);
   const baseURL = spec.baseURL ?? configured;
   const apiKey = baseURL === configured ? keysOf(provider, config, env)[0] : undefined;
   const refusal = options.idBaseUrl === "any" ? undefined : idBaseUrlRefusal(spec, env, config);
@@ -515,7 +546,7 @@ export function buildNativeModel(
       `native:${provider} needs a base URL: ${
         provider === "openai-compatible"
           ? `append @http://host:port/v1 to the backend id or ${set}`
-          : `${set}. Only anthropic, openai and openrouter have one of their own`
+          : `${set}. Only anthropic, openai, openrouter and ollama have one of their own`
       }`,
     );
   }
@@ -544,19 +575,34 @@ export function buildNativeModel(
     local: () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel,
     anthropic: () => createAnthropic(common).languageModel,
     openai: () => (asCompany ? createOpenAI(common).responses : createOpenAI(common).chat),
+    ollama: () => (id: string) => ollamaModel(id, common),
   };
   const usual = isCompany(provider) ? COMPANIES[provider].contextWindow : DEFAULT_CONTEXT_WINDOW;
-  const { contextWindow = usual, ...set } = config.models?.[`${provider}/${spec.model}`] ?? {};
+  const entry = config.models?.[`${provider}/${spec.model}`] ?? {};
+  const { contextWindow = usual, ...set } = entry;
   const model = models[dialect]()(spec.model);
   return {
     ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
-    settings: {
+    settings: dialect === OLLAMA ? ollamaSettings(entry) : {
       contextWindow,
       maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
       providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
     },
-    oneCallEach: dialect === "local",
+    oneCallEach: dialect === "local" || dialect === OLLAMA,
     baseURL,
+  };
+}
+
+/**
+ * What an Ollama is asked for, and what the loop goes by. The size is the file's, or the usual one. The loop is told nine
+ * tenths of it, because its count is an estimate and Ollama refuses a chat that is over. A quarter is the longest answer,
+ * so that whole files fit beside it into a small one. The person's own number for that counts up to half of the size.
+ */
+function ollamaSettings({ contextWindow: size = DEFAULT_CONTEXT_WINDOW, maxOutputTokens, providerOptions }: z.infer<typeof ModelEntry>): NativeModel["settings"] {
+  return {
+    contextWindow: Math.floor(size * 0.9),
+    maxOutputTokens: Math.min(maxOutputTokens ?? Math.floor(size / 4), Math.floor(size / 2)),
+    providerOptions: { [OLLAMA]: { ...providerOptions, num_ctx: size } },
   };
 }
 
