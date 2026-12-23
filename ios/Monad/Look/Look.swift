@@ -266,8 +266,9 @@ struct Chip: View {
         .foregroundStyle(isOff ? Look.quiet : isOn ? Look.act : Look.ink)
         .padding(.horizontal, Look.Gap.medium)
         .padding(.vertical, 7)
-        .background(isOn ? Look.actWash : isOff ? Look.sunken : Look.raised, in: .capsule)
-        .overlay { Capsule().strokeBorder(isOn ? Look.act : Look.line, lineWidth: isOn ? 1.5 : 1) }
+        // As round as its height allows, but the ends of two lines of large letters would stand outside of a capsule.
+        .background(isOn ? Look.actWash : isOff ? Look.sunken : Look.raised, in: .rect(cornerRadius: Look.corner, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Look.corner, style: .continuous).strokeBorder(isOn ? Look.act : Look.line, lineWidth: isOn ? 1.5 : 1) }
         .contentShape([.interaction, .accessibility], Reach())
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
