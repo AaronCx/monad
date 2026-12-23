@@ -31,8 +31,91 @@ private actor SlowOffer: Transport {
     func open(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await host.open(request) }
 }
 
+/// The pauses of a sheet. Each lasts until the test ends it.
+private final class Pauses: Sendable {
+    private struct One: Sendable { let id: UUID, time: Duration, go: CheckedContinuation<Void, Never> }
+    private let all = Mutex<[One]>([])
+    /// In seconds.
+    var waiting: [Int64] { all.withLock { $0.map(\.time.components.seconds) } }
+
+    func wait(_ time: Duration) async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { go in
+                let isOver = all.withLock { all in
+                    if !Task.isCancelled { all.append(One(id: id, time: time, go: go)) }
+                    return Task.isCancelled
+                }
+                if isOver { go.resume() }
+            }
+        } onCancel: {
+            end { $0.id == id }
+        }
+    }
+
+    func end(_ seconds: Int) { end { $0.time == .seconds(seconds) } }
+
+    private func end(_ isOver: (One) -> Bool) {
+        let over = all.withLock { all in
+            defer { all.removeAll(where: isOver) }
+            return all.filter(isOver)
+        }
+        over.forEach { $0.go.resume() }
+    }
+}
+
+/// A sheet that is open.
+@MainActor private struct Sheet {
+    let app: AppModel
+    let new: NewSessionModel
+    let pauses = Pauses()
+    let watching: Task<Void, Never>
+
+    /// Its computers were read once before.
+    init(_ machines: FakeMachine..., transport: (any Transport)? = nil, opens: Bool = true) async throws {
+        var phone = environment(machines)
+        phone.pause = { [pauses] in await pauses.wait($0) }
+        if let transport { phone.transport = { transport } }
+        app = AppModel(phone)
+        await app.load()
+        for machine in machines {
+            let key = SoftwareKey()
+            try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
+        }
+        for machine in app.machines { await machine.refresh() }
+        let new = NewSessionModel(app)
+        self.new = new
+        new.text = "Try this"
+        if opens { await new.load() }
+        watching = Task { if opens { await new.watch() } }
+    }
+
+    /// Nothing is read until this long is over.
+    func rests(_ seconds: Int64...) async throws { try await eventually("a pause of \(seconds) and not of \(pauses.waiting)") { pauses.waiting == seconds } }
+
+    func close() async {
+        watching.cancel()
+        await watching.value
+        await app.end()
+    }
+}
+
+extension FakeMachine {
+    /// How often it was asked what it offers.
+    fileprivate var looks: Int { requests.count { $0 == "GET /machine" } }
+    fileprivate var started: [NewSession] { get throws { try bodies.filter { $0.request == "POST /sessions" }.map { try JSONDecoder().decode(NewSession.self, from: $0.body) } } }
+}
+
 /// What a computer offers can be old, so it is asked again while somebody starts a session.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct StartOfferTests {
+    private static let ready: [JSONValue] = [Entry.claude(), Entry.loop("qwen")]
+    /// One of a later computer, with a model that has the same name as one of Claude's.
+    private static let codex: JSONValue = [
+        "id": "codex-acp", "name": "Codex", "state": "ready", "harness": ["id": "codex", "name": "Codex"],
+        "models": [Entry.model("opus", "Opus", ["low", "high"]), Entry.model("other", "Other")],
+    ]
+    private static let silent: [JSONValue] = [Entry.claude("unreachable", nil, hint: "Claude Code does not start."), Entry.loop("qwen")]
+
     // MARK: One read
 
     /// Nothing but the one request, and what was checked of the queues stays.
@@ -78,5 +161,488 @@ private actor SlowOffer: Transport {
         // The rest of what was read with it is as new as ever.
         #expect(machine.reach == (isRefresh ? .online : .connecting))
         await app.end()
+    }
+
+    // MARK: The first choice
+
+    /// Nothing is said against it, and the next one can be of another provider, perhaps a paid one.
+    @Test func oneThatWasNotCheckedIsAsGoodAsAReadyOne() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude("unknown"), Entry.loop("qwen")])
+        let sheet = try await Sheet(studio)
+        #expect(sheet.new.harness == "claude-code" && sheet.new.model?.name == "Opus" && sheet.new.canStart && sheet.new.modelNotice == nil)
+        #expect(sheet.new.modelGroups.flatMap(\.items).map(\.name) == ["Opus", "Sonnet"] && sheet.new.isUnchecked)
+        sheet.new.choose(harness: "monad")
+        #expect(!sheet.new.isUnchecked)
+        await sheet.close()
+    }
+
+    /// It is made once. What becomes ready later is not taken in its place.
+    @Test func aLaterAnswerDoesNotChooseAnew() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.silent)
+        let sheet = try await Sheet(studio)
+        #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad")
+        await studio.set(backends: Self.ready)
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await eventually("Claude is there") { sheet.new.shown.harnesses.first?.state == .ready }
+        #expect(sheet.new.model?.name == "qwen" && sheet.new.harness == "monad" && sheet.new.canStart)
+        await sheet.close()
+    }
+
+    /// The computer was away, or had nothing. Whatever brings its answer, the sheet has a choice at once.
+    @Test func theFirstAnswerWithSomethingInItChooses() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude("not_signed_in", nil, hint: "Sign in."), Entry.noModel])
+        let sheet = try await Sheet(studio)
+        #expect(sheet.new.model == nil && sheet.new.harness == nil && sheet.new.shown.noneWorks && !sheet.new.canStart && sheet.new.modelNotice == nil)
+        #expect(sheet.new.modelGroups.isEmpty && !sheet.new.showsEfforts)
+        try await sheet.rests(2)
+        await studio.set(backends: Self.ready)
+        await sheet.app.machines[0].refresh()
+        try await eventually("a choice") { sheet.new.model != nil }
+        #expect(sheet.new.model?.name == "Opus" && sheet.new.harness == "claude-code" && sheet.new.canStart)
+        #expect(sheet.pauses.waiting == [2])
+        await sheet.close()
+    }
+
+    @Test func whileNothingWasSaid() async throws {
+        let studio = FakeMachine(name: "Studio")
+        var phone = environment([studio])
+        phone.patience = .zero
+        let app = AppModel(phone)
+        await app.load()
+        let key = SoftwareKey()
+        try await app.add(studio.device(named: "Duo", key: key), name: studio.name, key: key)
+        let new = NewSessionModel(app)
+        #expect(new.isAsking && new.shown.harnesses.isEmpty && !new.shown.noneWorks)
+        await studio.set(isReachable: false)
+        await new.load()
+        try await eventually("out of reach") { !app.machines[0].reach.isHopeful }
+        // The sheet says why elsewhere.
+        #expect(!new.isAsking && new.model == nil)
+        await studio.set(isReachable: true)
+        await new.load()
+        #expect(!new.isAsking && new.model != nil)
+        await app.end()
+    }
+
+    // MARK: Reading again
+
+    /// monadd answers with what it saw last, and looks only then.
+    @Test func theSecondReadOfAPairHasWhatIsSoNow() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio, opens: false)
+        await sheet.new.load()
+        await studio.look(finds: Self.silent)
+        let (before, watching) = (await studio.looks, Task { await sheet.new.watch() })
+        try await sheet.rests(2)
+        #expect(await studio.looks == before + 1)
+        #expect(sheet.new.canStart && sheet.new.modelNotice == nil)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(await studio.looks == before + 2)
+        #expect(!sheet.new.canStart && sheet.new.modelNotice == "Claude Code does not start.")
+        watching.cancel()
+        await watching.value
+        #expect(sheet.pauses.waiting.isEmpty)
+        await sheet.close()
+    }
+
+    /// Also with "monad" grey, as it is for good on most computers.
+    @Test func nothingIsReadWhileAllIsWell() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.noModel])
+        let sheet = try await Sheet(studio)
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        let looks = await studio.looks
+        for pause in [5, 15, 30, 30] {
+            try await sheet.rests(Int64(pause))
+            sheet.pauses.end(pause)
+            try await sheet.rests(pause == 5 ? 15 : 30)
+        }
+        #expect(await studio.looks == looks)
+        // Once the chosen one is in doubt, whoever said so, it is read again.
+        await studio.set(backends: Self.silent)
+        await sheet.app.machines[0].refresh()
+        #expect(await studio.looks == looks + 1)
+        sheet.pauses.end(30)
+        try await eventually("a read") { await studio.looks == looks + 2 }
+        await sheet.close()
+    }
+
+    /// One that is off, one that nobody can say anything of, and none at all.
+    @Test(arguments: [[Entry.claude("unreachable", nil)], [Entry.claude("unknown")], [Entry.noModel], []] as [[JSONValue]])
+    func whileTheChosenOneIsInDoubtItIsReadAgain(backends: [JSONValue]) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude()])
+        let sheet = try await Sheet(studio, opens: false)
+        if backends.contains(Entry.claude("unreachable", nil)) { await sheet.new.load() }
+        await studio.set(backends: backends)
+        await sheet.app.machines[0].refresh()
+        await sheet.new.load()
+        let (before, watching) = (await studio.looks, Task { await sheet.new.watch() })
+        for (count, pause) in [2, 5, 15, 30, 30].enumerated() {
+            try await sheet.rests(Int64(pause))
+            #expect(await studio.looks == before + count + 1)
+            sheet.pauses.end(pause)
+        }
+        watching.cancel()
+        await watching.value
+        await sheet.close()
+    }
+
+    /// A read without an answer is none of the two.
+    @Test func aComputerThatDoesNotAnswerIsAskedAgain() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio, opens: false)
+        await sheet.new.load()
+        await studio.refuse("GET /machine", 500, "internal", times: 2)
+        let (before, watching) = (await studio.looks, Task { await sheet.new.watch() })
+        for (count, pause) in [5, 15, 2, 30].enumerated() {
+            try await sheet.rests(Int64(pause))
+            #expect(await studio.looks == before + count + 1)
+            sheet.pauses.end(pause)
+        }
+        try await sheet.rests(30)
+        #expect(await studio.looks == before + 4)
+        watching.cancel()
+        await watching.value
+        await sheet.close()
+    }
+
+    /// The list that the person chose from was old, or the settings of a folder leave something out.
+    @Test(arguments: [("model_unavailable", true), ("effort_unavailable", true), ("backend_unavailable", true), ("start_failed", false)])
+    func aRefusedStartReadsAgain(code: String, reads: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        let looks = await studio.looks
+        await studio.refuse("POST /sessions", 400, code)
+        #expect(await sheet.new.start() == nil)
+        try await sheet.rests(reads ? 2 : 5)
+        #expect(await studio.looks == looks + (reads ? 1 : 0))
+        #expect(sheet.new.problem != nil)
+        await sheet.close()
+    }
+
+    /// Nothing is asked beside a start. What was to be read then is read after it.
+    @Test func nothingIsReadWhileAStartIsUnderWay() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        try await sheet.rests(2)
+        let looks = await studio.looks
+        await studio.refuse("POST /sessions", 502, "start_failed")
+        await studio.hold("/sessions")
+        let starting = Task { await sheet.new.start() }
+        try await eventually("the start is out") { await studio.isHolding }
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        #expect(await studio.looks == looks)
+        await studio.letGo()
+        #expect(await starting.value == nil)
+        try await sheet.rests(2)
+        #expect(await studio.looks == looks + 1)
+        await sheet.close()
+    }
+
+    /// It names no harness, and says "unknown" of Claude always. So nothing is said of that, and there is nothing to wait for.
+    @Test func anOlderComputerIsAskedOnce() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(harnessCapabilities: [])
+        await studio.set(backends: [Entry.claude("unknown"), Entry.loop("qwen")])
+        let sheet = try await Sheet(studio, opens: false)
+        await sheet.new.load()
+        let (before, watching) = (await studio.looks, Task { await sheet.new.watch() })
+        for pause in [2, 5, 15] {
+            try await sheet.rests(Int64(pause))
+            sheet.pauses.end(pause)
+        }
+        try await sheet.rests(30)
+        #expect(await studio.looks == before + 1)
+        #expect(!sheet.new.shown.showsHarnesses && sheet.new.modelGroups.map { $0.items.map(\.name) } == [["Opus", "Sonnet", "qwen"]])
+        #expect(sheet.new.modelGroups[0].items.allSatisfy { !$0.isUnchecked } && sheet.new.canStart)
+        sheet.new.model = sheet.new.models.last
+        #expect(sheet.new.modelGroups[0].items.count == 3 && sheet.new.canStart)
+        watching.cancel()
+        await watching.value
+        await sheet.close()
+    }
+
+    // MARK: While the person chooses
+
+    /// No row moves away from under a finger, and what the sheet says of the choice is still what is so now.
+    @Test func nothingMovesWhileThePersonChooses() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        try await sheet.rests(2)
+        let looks = await studio.looks
+        let shown = new.shown
+        new.touched()
+        try await sheet.rests(2, 5)
+        // Another touch begins the time anew.
+        new.touched()
+        try await sheet.rests(2, 5)
+        sheet.pauses.end(2)
+        // The one of the reads goes on, and the one of the choosing.
+        try await sheet.rests(5, 5)
+        #expect(await studio.looks == looks)
+        // An answer that comes in another way.
+        await studio.set(backends: Self.silent)
+        await sheet.app.machines[0].refresh()
+        #expect(new.shown == shown && new.modelGroups.flatMap(\.items).map(\.name) == ["Opus", "Sonnet"] && new.efforts == ["low", "high"])
+        #expect(!new.canStart && new.modelNotice == "Claude Code does not start.")
+        #expect(await new.start() == nil)
+        #expect(try await studio.started.isEmpty)
+        // It is over, and the read that was due comes now.
+        sheet.pauses.end(5)
+        try await sheet.rests(2)
+        #expect(await studio.looks == looks + 2)
+        #expect(new.shown.harnesses.map(\.state) == [.off, .ready] && new.modelGroups.isEmpty)
+        // That it does not work any more is said once, by the notice.
+        #expect(new.explained == nil)
+        await sheet.close()
+    }
+
+    /// VoiceOver is on a row for as long as somebody listens. The time counts from when it left.
+    @Test func whatStaysOnARowHoldsIt() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        try await sheet.rests(2)
+        new.touched()
+        try await sheet.rests(2, 5)
+        new.touched(stays: true)
+        try await sheet.rests(2)
+        await studio.set(backends: Self.silent)
+        await sheet.app.machines[0].refresh()
+        #expect(new.shown.harnesses.map(\.state) == [.ready, .ready] && sheet.pauses.waiting == [2])
+        new.touched()
+        try await sheet.rests(2, 5)
+        #expect(new.shown.harnesses.map(\.state) == [.ready, .ready])
+        // Whoever writes has chosen.
+        new.choosingEnded()
+        #expect(new.shown.harnesses.map(\.state) == [.off, .ready])
+        try await sheet.rests(2)
+        await sheet.close()
+    }
+
+    /// What nobody saw is not chosen for anybody.
+    @Test func theFirstChoiceWaitsForThePersonToo() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude("not_signed_in", nil), Entry.noModel])
+        let sheet = try await Sheet(studio)
+        sheet.new.touched()
+        await studio.set(backends: Self.ready)
+        await sheet.app.machines[0].refresh()
+        await sheet.new.load()
+        #expect(sheet.new.model == nil && sheet.new.shown.noneWorks && !sheet.new.canStart)
+        sheet.new.choosingEnded()
+        #expect(sheet.new.model?.name == "Opus" && !sheet.new.shown.noneWorks && sheet.new.canStart)
+        await sheet.close()
+    }
+
+    /// It chooses nothing, says why, and looks: the person may have put it right just now.
+    @Test func aTapOnAGreyHarness() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Entry.noModel])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        let looks = await studio.looks
+        new.touched()
+        await studio.look(finds: Self.ready)
+        new.choose(harness: "monad")
+        #expect(new.explained == "monad" && new.harness == "claude-code" && new.model?.name == "Opus" && new.canStart)
+        try await sheet.rests(2)
+        #expect(await studio.looks == looks + 1)
+        #expect(new.explained == "monad")
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        // It works now, so there is nothing to say, and nothing was chosen by it.
+        #expect(new.shown.harnesses.map(\.state) == [.ready, .ready] && new.explained == nil && new.harness == "claude-code")
+        new.choose(harness: "monad")
+        #expect(new.harness == "monad" && new.model?.name == "qwen" && new.explained == nil)
+        await sheet.close()
+    }
+
+    // MARK: What becomes of the choice
+
+    /// It stays chosen, whatever the computer says, and no other one is taken in its place.
+    @Test func aModelThatIsGoneOrOffAndBack() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        let (new, machine) = (sheet.new, sheet.app.machines[0])
+        for (backends, notice) in [
+            ([Entry.claude("ready", [Entry.model("sonnet", "Sonnet")])], "Opus is not offered on Studio now. Choose another one."),
+            ([Entry.loop("qwen")], "Opus is not offered on Studio now. Choose another one."),
+            ([Entry.claude("unreachable", nil)], "Opus cannot start on Studio now. Choose another one."),
+            ([Entry.claude("not_signed_in", nil, hint: "Sign in\u{202E}.")], #"Sign in\u{202E}."#),
+        ] {
+            await studio.set(backends: backends)
+            await machine.refresh()
+            #expect(new.model?.name == "Opus" && new.harness == "claude-code" && new.modelNotice == notice && new.modelUnavailable && !new.canStart)
+            await studio.set(backends: Self.ready)
+            await machine.refresh()
+            #expect(new.modelNotice == nil && !new.modelUnavailable && new.canStart)
+        }
+        await sheet.close()
+    }
+
+    @Test func anEffortThatItsModelHasNoMore() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        let (new, machine) = (sheet.new, sheet.app.machines[0])
+        new.effort = "low"
+        #expect(new.showsEfforts && new.efforts == ["low", "high"] && new.canStart)
+        for efforts in [["default", "high"], ["default"], []] as [[JSONValue]] {
+            await studio.set(backends: [Entry.claude("ready", [Entry.model("opus", "Opus", efforts)])])
+            await machine.refresh()
+            #expect(new.effort == "low" && new.modelNotice == "Opus does not have this effort now. Choose another one or Default." && !new.canStart)
+            // Even where nothing else can be chosen, "Default" stands there.
+            #expect(new.showsEfforts && new.efforts == (efforts.count == 2 ? ["high"] : []))
+        }
+        new.effort = nil
+        #expect(new.modelNotice == nil && new.canStart && !new.showsEfforts)
+        // Not known is no reason against it.
+        new.effort = "low"
+        await studio.set(backends: [Entry.claude("ready", [Entry.model("opus", "Opus")])])
+        await machine.refresh()
+        #expect(new.effort == "low" && new.modelNotice == nil && new.canStart && new.showsEfforts)
+        // Nor does a tap on what is chosen already.
+        new.model = new.models[0]
+        #expect(new.effort == "low")
+        await sheet.close()
+    }
+
+    /// The first session taught the computer the names, and its reply was lost. The same start goes out again.
+    @Test func itsOwnModelStaysTheSameRequest() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude("ready", nil), Entry.loop("qwen")])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        #expect(new.modelGroups.map { $0.items.map(\.name) } == [["Claude"]] && new.modelGroups[0].items[0].note == "Its own model. Others are listed once it ran here.")
+        await studio.refuse("POST /sessions", 500, "internal", ran: true)
+        #expect(await new.start() == nil)
+        await studio.set(backends: Self.ready)
+        await sheet.app.machines[0].refresh()
+        #expect(new.modelGroups.map { $0.items.map(\.name) } == [["Claude", "Opus", "Sonnet"]] && new.modelGroups[0].items.map(\.id).first == new.model?.id)
+        #expect(new.modelGroups[0].items[0].note == "Its own model." && new.canStart && new.modelNotice == nil && !new.showsEfforts)
+        #expect(await new.start() != nil)
+        let starts = try await studio.started
+        #expect(starts.count == 2 && starts[0] == starts[1] && starts[0].model == nil && starts[0].effort == nil)
+        // Once another one is chosen, it stands there no more.
+        new.model = new.modelGroups[0].items[1]
+        #expect(new.modelGroups.map { $0.items.map(\.name) } == [["Opus", "Sonnet"]])
+        await sheet.close()
+    }
+
+    /// The effort stays where the new model has it too. Otherwise it is what it would be at first.
+    @Test func anotherModel() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let models = [("opus", ["low", "high"]), ("sonnet", ["default", "low", "max"]), ("haiku", ["default"]), ("own", nil), ("fable", ["default", "high", "max"])] as [(String, [JSONValue]?)]
+        await studio.set(backends: [Entry.claude("ready", models.map { Entry.model($0.0, $0.0, $0.1) })])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        #expect(new.effort == "high" && new.efforts == ["low", "high"])
+        new.effort = "low"
+        new.model = new.models[1]
+        #expect(new.effort == "low" && new.efforts == ["low", "max"])
+        // The same one once more changes nothing.
+        new.model = new.models[1]
+        #expect(new.effort == "low")
+        new.model = new.models[4]
+        #expect(new.effort == "max")
+        for index in [2, 3] {
+            new.model = new.models[index]
+            #expect(new.effort == nil && new.efforts.isEmpty && !new.showsEfforts)
+        }
+        // Whoever wanted the vendor's own still does.
+        new.model = new.models[1]
+        new.effort = nil
+        new.model = new.models[4]
+        #expect(new.effort == nil && new.efforts == ["high", "max"])
+        await sheet.close()
+    }
+
+    /// "default" on the list of a model and no effort at all are the same, so one of them is enough.
+    @Test func theVendorsOwnEffortIsNotSent() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude("ready", [Entry.model("opus", "Opus", ["default", "low"])])])
+        let sheet = try await Sheet(studio)
+        sheet.new.effort = "low"
+        sheet.new.effort = "default"
+        #expect(sheet.new.effort == nil && sheet.new.efforts == ["low"] && sheet.new.canStart)
+        #expect(await sheet.new.start()?.summary.effort == nil)
+        #expect(try await studio.started.map(\.effort) == [nil])
+        await sheet.close()
+    }
+
+    @Test func anotherHarness() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: [Entry.claude(), Self.codex, Entry.noModel])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        new.effort = "low"
+        // The one that is chosen already stays as it is.
+        new.choose(harness: "claude-code")
+        #expect(new.effort == "low")
+        // Its first model, and nothing of the old choice, although both have the same.
+        new.choose(harness: "codex")
+        #expect(new.harness == "codex" && new.model?.backend == "codex-acp" && new.model?.name == "Opus" && new.effort == "high")
+        new.model = new.modelGroups[0].items[1]
+        new.choose(harness: "codex")
+        #expect(new.model?.name == "Other" && new.harness == "codex")
+        new.choose(harness: "gone")
+        #expect(new.model?.name == "Other" && new.harness == "codex" && new.explained == nil)
+        // A model says to which harness it belongs.
+        new.model = new.models[0]
+        #expect(new.harness == "claude-code")
+        // Whoever chooses one that works has read why another one does not.
+        new.choose(harness: "monad")
+        #expect(new.explained == "monad")
+        new.choose(harness: "codex")
+        #expect(new.explained == nil)
+        await sheet.close()
+    }
+
+    /// All of it is chosen anew, no hint stays open, and the new one is read from the beginning.
+    @Test func anotherComputer() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        await studio.set(backends: [Entry.claude(), Entry.noModel])
+        await tower.set(backends: [Entry.claude("not_signed_in", nil), Self.codex, Entry.noModel])
+        let sheet = try await Sheet(studio, tower)
+        let new = sheet.new
+        try await sheet.rests(2)
+        new.effort = "low"
+        new.choose(harness: "monad")
+        try await sheet.rests(2)
+        new.touched()
+        let (before, others) = (await tower.looks, await studio.looks)
+        new.machine = sheet.app.machine(tower.id)
+        #expect(new.model == nil && new.harness == nil && new.effort == nil && new.explained == nil && !new.canStart)
+        #expect(new.shown.harnesses.map(\.state) == [.off, .ready, .off])
+        try await eventually("a choice") { new.canStart }
+        #expect(new.model?.backend == "codex-acp" && new.harness == "codex" && new.effort == "high")
+        try await sheet.rests(2)
+        #expect(await tower.looks == before + 1)
+        #expect(await studio.looks == others)
+        await sheet.close()
     }
 }

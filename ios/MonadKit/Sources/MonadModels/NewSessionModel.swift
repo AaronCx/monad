@@ -15,6 +15,9 @@ public final class NewSessionModel {
             project = nil
             choseProject = false
             model = nil
+            quiet?.cancel()
+            (quiet, frozen, tapped) = (nil, nil, nil)
+            lookAgain()
             isFix = false
             inItsOwnCopy = true
             loading = UUID()
@@ -33,15 +36,38 @@ public final class NewSessionModel {
     /// Choosing "No project" is a choice, even while the list is still loading.
     @ObservationIgnored private var choseProject = false
     private var loading: UUID? = UUID()
+    /// Stays as it was chosen, whatever the computer says of it later. The next one is chosen by the person.
     public var model: ModelItem? {
-        didSet { if let efforts = model?.choice?.efforts, !efforts.contains(effort ?? "") { effort = efforts.last } else if model?.choice?.efforts?.isEmpty ?? true { effort = nil } }
+        didSet {
+            guard model?.id != oldValue?.id else { return }
+            let before = harness
+            harness = model.flatMap { shown.harness(of: $0.backend)?.id }
+            // It stays only where the new one has it too, and never for another harness.
+            if harness != before || model?.choice?.efforts?.contains(effort ?? ModelItem.vendorsOwn) != true { effort = efforts.last }
+        }
     }
-    public var effort: String?
+    /// That of the model, by its id. It stays too when the computer does not name it any more.
+    public private(set) var harness: String?
+    /// Nil is the vendor's own, and then none is sent.
+    public var effort: String? {
+        didSet { if effort == ModelItem.vendorsOwn { effort = nil } }
+    }
     /// It changes files by itself, always in a copy.
     public var isFix = false
     public var inItsOwnCopy = true
     public private(set) var problem: String?
     public private(set) var isBusy = false
+
+    /// What stood there when the person began to choose. It stands there until that is over, so that no row moves away from under a finger.
+    private var frozen: ModelOffer?
+    /// Ends the choosing.
+    @ObservationIgnored private var quiet: Task<Void, Never>?
+    /// The harness that was tapped although it cannot be chosen.
+    private var tapped: String?
+    /// The reads, for as long as `watch` runs. The next round of them begins when this one is cancelled.
+    @ObservationIgnored private var round: Task<Void, Never>?
+    /// There is a read to do once the person is not choosing and no start is under way.
+    @ObservationIgnored private var isDue = false
 
     private let app: AppModel
     /// Only an identical request on the same pairing can reuse an id after a lost reply.
@@ -65,15 +91,138 @@ public final class NewSessionModel {
         return !projects.contains { $0.id == project.id }
     }
 
+    // MARK: What it can run on
+
+    /// By the newest answer. What can be started is judged by this one, and never by what stands there from before.
+    private var offer: ModelOffer { ModelOffer(machine?.info) }
+    /// What stands on the sheet.
+    public var shown: ModelOffer { frozen ?? offer }
+    /// All of the newest answer in one list, also what cannot be chosen.
     public var models: [ModelItem] { ModelItem.all(in: machine?.info) }
+    /// There is no answer yet, and one can come. Why a computer is away is said elsewhere.
+    public var isAsking: Bool { machine.map { $0.info == nil && $0.reach.isHopeful } ?? false }
+
+    /// The models of the chosen harness.
+    public var modelGroups: [ModelGroup] {
+        var groups = shown.harnesses.first { $0.id == harness }?.groups ?? []
+        // A harness that named no model when it was chosen can name some by now. What was chosen is none of them, so it stands above them.
+        if let model, model.choice == nil, let own = shown.find(model), let index = groups.firstIndex(where: { $0.items.contains { $0.backend == own.backend } }),
+            !groups[index].items.contains(where: { $0.id == own.id }) {
+            groups[index].items.insert(own, at: 0)
+        }
+        return groups
+    }
+
+    /// The computer cannot say whether the chosen one works, which is said beside it.
+    public var isUnchecked: Bool { model.flatMap(shown.find)?.isUnchecked == true }
+
+    /// Those of the chosen model beside "Default".
+    public var efforts: [String] { model.map { shown.find($0) ?? $0 }?.efforts ?? [] }
+    /// With one that its model has no more, there has to be a "Default" to tap, or nothing could be started for good.
+    public var showsEfforts: Bool { !efforts.isEmpty || effort != nil }
+
+    /// The harness of which the sheet says why it cannot be chosen, by its id.
+    public var explained: String? { shown.harnesses.first { $0.id == tapped && $0.state == .off }?.id }
 
     /// The chosen one as the computer has it now. While the sheet is open it can learn the models of a backend that named none, or what else
     /// one of them offers, as from the first session. `model` stays as it was chosen, or the same start would be another request.
-    private var chosen: ModelItem? {
-        guard let model else { return nil }
-        return models.first { $0.id == model.id } ?? (model.choice == nil ? models.first { $0.backend == model.backend } : nil)
+    private var chosen: ModelItem? { model.flatMap(offer.find) }
+    public var modelUnavailable: Bool { model != nil && chosen == nil }
+    /// Where nobody knows what the model has, nothing speaks against an effort.
+    private var effortUnavailable: Bool { effort.map { chosen?.choice?.efforts?.contains($0) == false } ?? false }
+
+    /// Why nothing can be started with what is chosen. The app takes no other one by itself: that can be one of another provider.
+    public var modelNotice: String? {
+        guard let model, let machine else { return nil }
+        let name = Exact.shown(chosen?.name ?? model.name)
+        if modelUnavailable {
+            guard let off = offer.off(model.backend) else { return ModelWords.gone(name, machine.name) }
+            return off.hint.map(Exact.shown) ?? ModelWords.off(name, machine.name)
+        }
+        return effortUnavailable ? ModelWords.effortGone(name) : nil
     }
-    public var modelUnavailable: Bool { model != nil && chosen?.isReady != true }
+
+    /// The first of the computer that can be chosen. One that was not checked is as good as a ready one: the next can be of another provider,
+    /// and perhaps a paid one.
+    private var firstChoice: ModelItem? { model == nil && frozen == nil ? offer.harnesses.first { $0.state != .off }?.items.first : nil }
+    private func chooseFirst() { if let firstChoice { model = firstChoice } }
+
+    /// One that cannot be chosen says why, and is looked at: the person may have put it right just now.
+    public func choose(harness id: String) {
+        guard let one = shown.harnesses.first(where: { $0.id == id }) else { return }
+        tapped = one.state == .off ? id : nil
+        if one.state == .off {
+            choosingEnded()
+            lookAgain()
+        } else if id != harness {
+            model = one.items.first
+        }
+    }
+
+    /// The person is choosing: a touch, a scroll, or VoiceOver on something that can be chosen. It is over 5 s after the last of these.
+    /// `stays`: it goes on until the next call, as while VoiceOver is there.
+    public func touched(stays: Bool = false) {
+        // A scroll says it again and again, and nothing is drawn anew for that.
+        if frozen == nil { frozen = offer }
+        quiet?.cancel()
+        quiet = stays ? nil : Task { [weak self, pause = app.environment.pause] in
+            await pause(.seconds(5))
+            if !Task.isCancelled { self?.choosingEnded() }
+        }
+    }
+
+    /// At once, as when the person goes on to write.
+    public func choosingEnded() {
+        quiet?.cancel()
+        (quiet, frozen) = (nil, nil)
+        chooseFirst()
+        lookIfDue()
+    }
+
+    // MARK: Reading again
+
+    /// Reads what the computer offers, as long as the sheet is on screen: whoever calls this ends it. What is wrong there is often being put
+    /// right while somebody waits for it.
+    public func watch() async {
+        async let first: Void = chooseWhenItCan()
+        while !Task.isCancelled {
+            let round = Task { await look() }
+            self.round = round
+            await withTaskCancellationHandler { await round.value } onCancel: { round.cancel() }
+        }
+        await first
+    }
+
+    /// The first answer with something in it can also come with everything else that is read of a computer.
+    private func chooseWhenItCan() async {
+        for await _ in Observations({ self.firstChoice }) { chooseFirst() }
+    }
+
+    /// Now and 2 s later: monadd answers with what it saw last, and looks only then. After that only while nobody can say that the chosen one
+    /// can be started.
+    private func look() async {
+        isDue = false
+        var answers = 0
+        var pauses: [Duration] = [.seconds(5), .seconds(15)]
+        while !Task.isCancelled {
+            var isFirst = false
+            // An older computer does not say how its harnesses stand, so there is nothing to wait for.
+            let isOlder = machine?.info?.supportsHarnesses == false
+            if isOlder ? answers == 0 : answers < 2 || chosen?.isUnchecked != false {
+                if frozen != nil || isBusy {
+                    isDue = true
+                } else if await machine?.readOffer() == true {
+                    answers += 1
+                    isFirst = answers == 1
+                }
+            }
+            await app.environment.pause(isFirst ? .seconds(2) : pauses.isEmpty ? .seconds(30) : pauses.removeFirst())
+        }
+    }
+
+    /// Where nobody watches there is no round, and nothing is read.
+    private func lookAgain() { round?.cancel() }
+    private func lookIfDue() { if isDue { lookAgain() } }
 
     public func load() async {
         guard let selected = machine else { return }
@@ -87,13 +236,13 @@ public final class NewSessionModel {
             isFix = false
             inItsOwnCopy = true
         }
-        if model == nil { model = models.first { $0.isReady } }
+        chooseFirst()
         loading = nil
     }
 
     public var canStart: Bool {
         guard loading == nil, let machine, app.machine(machine.id) === machine, !machine.isKeyGone, model != nil,
-            !modelUnavailable, !projectUnavailable else { return false }
+            !modelUnavailable, !effortUnavailable, !projectUnavailable else { return false }
         return !isBusy && machine.reach.isOnline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (!isFix || project != nil)
     }
@@ -102,7 +251,10 @@ public final class NewSessionModel {
     public func start() async -> SessionItem? {
         guard canStart, let machine, let model else { return nil }
         (isBusy, problem) = (true, nil)
-        defer { isBusy = false }
+        defer {
+            isBusy = false
+            lookIfDue()
+        }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var new = NewSession(
             projectId: project?.id, backend: model.backend, model: model.choice?.id, effort: effort, mode: isFix ? .fix : .interactive,
@@ -123,6 +275,8 @@ public final class NewSessionModel {
                 ["start_failed", "project_rules_unreadable", "folder_changed", "model_unavailable", "effort_unavailable", "not_writable", "session_closed", "queue_full"].contains(code)
             } else { false }
             let isUnsure = failure.mayHaveRun && isSent && !isRecorded
+            // What stands on the sheet was not so any more.
+            if case .refused(_, let code, _) = failure, ["model_unavailable", "effort_unavailable", "backend_unavailable"].contains(code) { isDue = true }
             if isRecorded {
                 // The computer records these refusals against this id. A deliberate new Start can try again.
                 attempt = nil

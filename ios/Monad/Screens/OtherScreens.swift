@@ -54,7 +54,9 @@ struct NewSessionScreen: View {
                     .card()
                 }
                 section("Model") {
-                    if new.modelUnavailable { ProblemLine(text: "This model is unavailable. Choose another one.") }
+                    if new.modelUnavailable {
+                        ProblemLine(text: "This model is unavailable. Choose another one.")
+                    } else if let notice = new.modelNotice { ProblemLine(text: notice) }
                     Flow {
                         ForEach(new.models) { model in
                             Button { new.model = model } label: { Chip(text: Exact.shown(model.name), isOn: new.model?.id == model.id) }
@@ -68,7 +70,7 @@ struct NewSessionScreen: View {
                     if let efforts = new.model?.choice?.efforts, !efforts.isEmpty {
                         Flow {
                             Text("Effort").font(.footnote).foregroundStyle(Look.quiet).padding(.vertical, 7)
-                            ForEach(efforts, id: \.self) { effort in Button { new.effort = effort } label: { Chip(text: effort.capitalized, isOn: new.effort == effort) } }
+                            ForEach(efforts, id: \.self) { effort in Button { new.effort = effort } label: { Chip(text: effort.capitalized, isOn: (new.effort ?? "default") == effort) } }
                         }
                     }
                 }
