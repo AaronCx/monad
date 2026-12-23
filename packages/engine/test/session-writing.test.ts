@@ -2081,7 +2081,7 @@ test("what is offered in a picked folder is that session's own, and never in the
   const { manager, store, backends } = open(join(newDir(), "monad.db"));
   const offer = async (kind: "repository" | "folder" | "chat" | undefined, ...offered: Array<[name: string, ...efforts: string[]]>) => {
     // As a phone's start makes it: a picked folder is not trusted, whatever the folder is.
-    const record = manager.createRecord({ cwd: "/tmp/repo", ...(kind === undefined || kind === "chat" ? {} : { trust: "untrusted" }) });
+    const record = manager.createRecord({ cwd: "/tmp/repo", trust: kind === undefined || kind === "chat" ? "trusted" : "untrusted" });
     if (kind) {
       store.writing.setOrigin({ sessionId: record.id, kind, path: "/tmp/repo" });
     }
