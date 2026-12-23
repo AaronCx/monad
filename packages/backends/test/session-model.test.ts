@@ -283,7 +283,7 @@ describe("Claude's model and effort", () => {
       if (kind === "error") failed.resolve(payload);
     });
     manager.submit(id, { promptId: "p1", text: "one" });
-    expect(await failed.promise).toEqual({ message: "ACP connection closed" });
+    expect(await failed.promise).toEqual({ message: "ACP connection closed", notSent: store.lastEventOfKind(id, "prompt")?.seq });
     expect(manager.queue(id)).toEqual({ held: false, prompts: [] });
   }, 60_000);
 

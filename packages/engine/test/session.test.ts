@@ -68,7 +68,8 @@ class FakeBackend implements SessionBackend {
     this.hooks = hooks;
   }
 
-  prompt(_params: PromptRequest): Promise<PromptResponse> {
+  prompt(_params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    beforeSend();
     const turn = deferred<PromptResponse>();
     this.pendingTurns.push(turn);
     return turn.promise;

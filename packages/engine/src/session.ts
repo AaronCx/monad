@@ -322,7 +322,7 @@ export interface BackendHooks {
   onVendorModeChange(reportedModeId: string): void;
   /**
    * The session's prompt and update events in seq order, but no prompt that
-   * nobody got (`notSent` of the event that ended its turn). A backend that keeps
+   * was never let out (`notSent` of the event that ended its turn). A backend that keeps
    * no state of its own (the native loop) rebuilds its conversation from this
    * at the start of every turn, which is what makes it survive a daemon restart
    * or a dropped backend.
@@ -437,7 +437,7 @@ interface LiveSession {
    * monadd is neither.
    */
   cancelled?: boolean;
-  /** Whether the message of the running turn went out: its backend asked, and nothing kept it back (runTurn). */
+  /** Whether the message of the running turn was let out: its backend asked as it sent it, and nothing kept it back. */
   sent?: boolean;
   /** ...unless a person sent or took back a message after the cancel. */
   actedAfterCancel?: boolean;
@@ -1530,10 +1530,10 @@ export class SessionManager {
       // Another monadd can have closed the session too.
       const over = session.cancelled || this.mustGet(id).status === "closed" || (this.shuttingDown && !message);
       kept = over ? { why: "over" } : message && this.keepsBack(session, message);
+      session.sent = !kept;
       if (kept) {
         throw new NotSentError(kept);
       }
-      session.sent = true;
     };
     try {
       let backend = await this.ensureBackend(session, runsOn);
@@ -1561,7 +1561,7 @@ export class SessionManager {
         return response; // The close said how this turn ended.
       }
       options?.beforeTurnEnded?.(response.stopReason);
-      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason, ...(kept ? { notSent: session.promptSeq } : {}) });
+      this.appendAndPublish(id, "turn_ended", { stopReason: response.stopReason, ...notSentOf(session) });
       this.turnOver(id);
       // A message that the gate took back is no end that a person waits for: what other devices sent goes on. A cancel
       // and a close hold it all the same (finishTurn).
@@ -1583,7 +1583,7 @@ export class SessionManager {
       } else {
         this.appendAndPublish(id, "error", {
           message: error instanceof Error ? error.message : String(error),
-          ...(notSent ? { notSent: session.promptSeq } : {}),
+          ...notSentOf(session),
         });
       }
       this.turnOver(id);
@@ -1602,10 +1602,9 @@ export class SessionManager {
   private putBack(session: LiveSession, message: SubmittedPrompt, error: SessionOptionError | NotSentError, runsOn: RunOptions): boolean {
     const { id } = session;
     const refused = error instanceof SessionOptionError ? { refused: error.option, promptId: message.promptId } : undefined;
-    const notSent = session.promptSeq;
     const now = this.keepsBack(session, message);
     if (now?.why === "over") {
-      this.appendAndPublish(id, "error", { message: error.message, notSent, ...refused });
+      this.appendAndPublish(id, "error", { message: error.message, ...notSentOf(session), ...refused });
       return true;
     }
     // A switch that ran as the message was kept back can have ended since.
@@ -1624,7 +1623,7 @@ export class SessionManager {
     }
     const payload: ErrorPayload | OptionRefusedPayload = {
       message: said,
-      notSent,
+      ...notSentOf(session),
       ...refused,
       ...(refused && !goesOn ? { waits: choiceSends && writable ? "choice" : "message" } : {}),
     };
@@ -1940,7 +1939,7 @@ export class SessionManager {
       session.switching?.undo?.();
       session.checksAllowed = [];
       if (session.promptLock.inTurn) {
-        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled", ...(session.sent ? {} : { notSent: session.promptSeq }) });
+        this.appendAndPublish(id, "turn_ended", { stopReason: "cancelled", ...notSentOf(session) });
       }
       session.over.abort(new SessionWriteError("session_closed", CLOSED_MEANWHILE));
     }
@@ -2659,6 +2658,11 @@ export class SessionManager {
     }
     return record;
   }
+}
+
+/** For the event that ends a turn: its prompt, when that was never let out, for whatever reason (ErrorPayload). */
+function notSentOf({ sent, promptSeq }: LiveSession): { notSent?: number } {
+  return sent ? {} : { notSent: promptSeq };
 }
 
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */

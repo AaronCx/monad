@@ -114,9 +114,9 @@ export const PermissionResolutionMetaSchema = z.object({
 export type PermissionResolutionMeta = z.infer<typeof PermissionResolutionMetaSchema>;
 
 /**
- * In the event that ends a turn (turn_ended or error): the seq of its prompt, when monad knows that no agent and no model
- * got it. It stands in the log, and is in nothing that is sent later. A message that waits again gets a prompt of its own
- * as it goes out.
+ * In the event that ends a turn (turn_ended or error): the seq of its prompt, when monad never let that out to an agent or
+ * a model, whatever the reason. It stands in the log, and is in nothing that is sent later. A message that waits again
+ * gets a prompt of its own as it goes out. One that was let out is not named, also when no server took its request.
  */
 const notSent = z.number().int().positive().optional();
 

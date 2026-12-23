@@ -17,7 +17,7 @@ import {
   type ProvidersConfig,
 } from "../../src/native/provider.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
-import { cleanUpDaemons, errors, results, session, shape } from "./scripted.ts";
+import { cleanUpDaemons, daemon, errors, results, session, shape } from "./scripted.ts";
 
 let home: string;
 let env: Record<string, string | undefined>;
@@ -770,6 +770,21 @@ describe("over HTTP, against a local server", () => {
     }
   };
 
+  /** Sends a message whose first request fails, and waits until the loop has heard of that and waits to ask again. */
+  const failsAtFirst = async ({ manager, id }: { manager: SessionManager; id: string }, text: string) => {
+    const sends = spyOn(globalThis, "fetch");
+    try {
+      manager.submit(id, { promptId: "p1", text, deviceId: "device-1" });
+      while (sends.mock.results.length === 0) {
+        await Bun.sleep(1);
+      }
+      expect((await (sends.mock.results[0]?.value as Promise<Response>)).status).toBe(503);
+      await Bun.sleep(1);
+    } finally {
+      sends.mockRestore();
+    }
+  };
+
   // The conversation is made from the log, where a message stands before it is sent.
   test("a message that was kept back is in no later request, and one that goes out after all is there once", async () => {
     const run = await over([answers("one"), answers("two"), answers("three")]);
@@ -791,37 +806,53 @@ describe("over HTTP, against a local server", () => {
     expect(asked(run.bodies)).toEqual([["at the computer"], ["at the computer", "waits"], ["at the computer", "waits", "last"]]);
   });
 
+  // Nobody was asked about it, and its phone can be revoked at any time after that.
+  test("a message whose loop could not even start is in no later request", async () => {
+    const first = await over([answers("one")]);
+    await first.manager.shutdown();
+    const { manager, home } = daemon([], { store: first.store, root: first.root, options: { model: undefined } });
+    const settings = join(home, "providers.json");
+    writeFileSync(settings, "{", { mode: 0o600 });
+    manager.submit(first.id, { promptId: "p1", text: "of a phone", deviceId: "device-1" });
+    await turnOver({ manager, id: first.id });
+    expect(first.log().at(-1)?.kind).toBe("error");
+    rmSync(settings);
+    await manager.prompt(first.id, { sessionId: first.id, prompt: [{ type: "text", text: "at the computer" }] });
+    expect(asked(first.bodies)).toEqual([["at the computer"]]);
+  });
+
+  // It was judged as it was let out, so it belongs to the conversation like every message before it.
+  test("a message whose request failed for good stays in the conversation", async () => {
+    const run = await over([() => new Response("no", { status: 400 }), answers("one")]);
+    run.manager.submit(run.id, { promptId: "p1", text: "of a phone", deviceId: "device-1" });
+    await turnOver(run);
+    expect(run.log().at(-1)?.kind).toBe("error");
+    expect(run.log().at(-1)?.payload).not.toHaveProperty("notSent");
+    await run.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "try again" }] });
+    expect(asked(run.bodies)).toEqual([["of a phone"], ["of a phone", "try again"]]);
+  });
+
   test("a close drops a message that was not sent from what a later request says too", async () => {
     const run = await over([over503(60_000), answers("one")]);
-    run.manager.submit(run.id, { promptId: "p1", text: "before the close", deviceId: "device-1" });
-    while (run.bodies.length === 0) {
-      await Bun.sleep(5);
-    }
+    await failsAtFirst(run, "before the close");
     await run.manager.close(run.id);
     await run.manager.prompt(run.id, { sessionId: run.id, prompt: [{ type: "text", text: "at the computer" }] });
     expect(asked(run.bodies).at(-1)).toEqual(["at the computer"]);
   });
 
-  test("the end of monadd leaves a message whose request had failed to the next monadd, and none that a model can have", async () => {
-    for (const [first, waits] of [[over503(60_000), true], [() => new Promise<Response>(() => {}), false]] as const) {
-      const run = await over([first]);
-      run.manager.submit(run.id, { promptId: "p1", text: "hi", deviceId: "device-1" });
-      while (run.bodies.length === 0) {
-        await Bun.sleep(5);
-      }
-      await Bun.sleep(20); // The loop has the answer, and waits to ask again.
-      await run.manager.shutdown();
-      await turnOver(run);
-      expect(run.manager.queue(run.id)).toMatchObject({ held: waits, prompts: waits ? [{ promptId: "p1" }] : [] });
-      expect(run.log().at(-1)).toMatchObject(
-        waits
-          ? { kind: "error", payload: { message: "monad stopped before the message was sent. It waits: send a message, and both are sent." } }
-          : { kind: "turn_ended", payload: { stopReason: "cancelled" } },
-      );
-    }
+  test("the end of monadd leaves a message whose request had failed to the next monadd", async () => {
+    const run = await over([over503(60_000)]);
+    await failsAtFirst(run, "hi");
+    await run.manager.shutdown();
+    await turnOver(run);
+    expect(run.manager.queue(run.id)).toMatchObject({ held: true, prompts: [{ promptId: "p1" }] });
+    expect(run.log().at(-1)).toMatchObject({
+      kind: "error",
+      payload: { message: "monad stopped before the message was sent. It waits: send a message, and both are sent." },
+    });
   });
 
-  test("nor one whose request is stopped before the loop has heard of it", async () => {
+  test("the end of monadd does not send again what a model can have: its request was under way", async () => {
     const run = await over([]);
     const asked = Promise.withResolvers<void>();
     const sends = spyOn(globalThis, "fetch").mockImplementation(((_url: string, init: RequestInit) => {
@@ -839,6 +870,8 @@ describe("over HTTP, against a local server", () => {
       sends.mockRestore();
     }
     expect(run.manager.queue(run.id)).toEqual({ held: false, prompts: [] });
+    expect(run.log().at(-1)).toMatchObject({ kind: "turn_ended", payload: { stopReason: "cancelled" } });
+    expect(run.log().at(-1)?.payload).not.toHaveProperty("notSent");
   });
 
   test("cancel reaches the server", async () => {

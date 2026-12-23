@@ -1167,6 +1167,17 @@ describe("the end of monadd", () => {
 });
 
 describe("a close under way", () => {
+  test("says of the message whose vendor still started that it was not sent", async () => {
+    const { store, manager, backends } = open(join(newDir(), "monad.db"), { idleEndMs: 30, laterStartMs: 60_000, heedsAbort: true });
+    const { id } = await manager.create({ cwd: "/tmp/repo" });
+    await until(() => backends[0]?.closed === true, "the idle end");
+    manager.submit(id, message("p1"));
+    await Bun.sleep(5);
+    await manager.close(id);
+    const told = store.replay(id).filter(({ payload }) => (payload as { notSent?: number } | null)?.notSent !== undefined);
+    expect(told.map(({ payload }) => (payload as { notSent: number }).notSent)).toEqual([store.lastEventOfKind(id, "prompt")?.seq as number]);
+  });
+
   // Its vendor does not say how the turn ended, so the close does.
   test.each([true, false])("says of the message of the turn that it ends whether that was sent: %p", async (sent) => {
     const { store, manager, backends } = open(join(newDir(), "monad.db"));
