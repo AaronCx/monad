@@ -77,8 +77,8 @@ that `monadd` does not answer there.
 ## Ordinary coding sessions
 
 Open **Sessions** to follow or search work across computers. Tap **New session** and enter a
-first message in **What should it do?** Choose the computer and a registered project or
-**No project**, then check the harness, model, effort and permissions before tapping **Start**.
+first message in **What should it do?** Choose the computer and [the folder](#the-folder-of-a-session),
+then check the harness, model, effort and permissions before tapping **Start**.
 Ordinary providers can receive conversation context and use workspace tools. A `native:`
 backend can be hosted. Its name alone says nothing about where it runs. The computer
 advertises its ordinary models separately from mixed destinations.
@@ -126,6 +126,28 @@ Check the conversation before retrying an uncertain send.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
 The host has the routes for permission questions. In a test the app's code answered some of a real
 `monadd`, with a stand-in for the agent; no iPhone has yet. The routes for the others are still pending.
+
+## The folder of a session
+
+**Folder** in a new session has the folders that were used last, and **No folder** for a chat. The one with
+the check mark is where the session starts, and it is on screen above **Start** too, with what the agent can
+read or change there. A tap on that line goes to the folders.
+
+- **A registered folder** gets a copy of its own on a new branch, unless you switch that off. Only there is fix mode.
+- **Other folder** leads to what else there is, on a computer with `folders-v1` that names an area:
+  `monad project add ~/Developer --area`. In an area a tap on a row only opens it. **Use this folder** takes the one
+  whose whole path stands on the page, and only once all of it was on screen. **Read on** shows the rest of a long one.
+  The search looks at the names on the page and not into the folders.
+- In a folder that is not registered every command, change and web page asks first, and the agent works on your
+  files and not on a copy. **More** says what else is so there. When it is no repository, the agent can read all of
+  it without asking, so each message to such a session [is signed](#waiting-messages).
+
+**Start here first** chooses the marked place in each new session with this computer, also a chat. Only this phone
+knows it. Without it the registered folder that was used last is chosen, and never one that is not registered.
+
+A page is read once, and again when the computer says that its folders changed or when you pull it down. When a
+folder cannot be used any more it stays marked, the line above **Start** says so, and nothing starts until you tap a
+place. The phone takes no other one by itself. An older `monadd` has only the registered folders.
 
 ## Waiting messages
 
@@ -306,8 +328,9 @@ of the [mixed text walkthrough](#try-a-mixed-text-session) and choose **Studio**
 at **No project**: the demo has none for mixed sessions. It offers
 `synthetic-local` and `synthetic-hosted` without pairing, account access or provider calls.
 The instruction `Wait for synthetic cancellation.` keeps a demo
-turn open until you stop it. With `-pairs YES` as well, **Add a computer** has the terminal of a
-computer that is not paired below it, to go through a pairing. `-gallery export` renders the screen gallery,
+turn open until you stop it. **Studio** also names an area with made up folders, for **Other folder** in
+a new session. With `-pairs YES` as well, **Add a computer** has the terminal of a computer that is not
+paired below it, to go through a pairing. `-gallery export` renders the screen gallery,
 and with `-only 2` those pictures whose names begin with "2".
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
