@@ -258,12 +258,21 @@ public final class NewSessionModel {
     public func touched(stays: Bool = false) {
         // Whoever watches would hear of it each time.
         if isOpen { isOpen = false }
-        scrolled(stays: stays)
+        hold(stays: stays)
     }
 
     /// The page moves under a finger. No row there goes or comes then either, but the choices can be out of sight, so what the app chose is not
     /// the person's yet.
     public func scrolled(stays: Bool = false) {
+        let wasPull = isPull
+        (isScrolling, isPull) = (stays, isPull && stays)
+        if !wasPull { hold(stays: stays) }
+    }
+    @ObservationIgnored private var isScrolling = false
+    /// The page moves because the person pulls it. What they pull for is seen at once, also when the finger lets go only after that.
+    @ObservationIgnored private var isPull = false
+
+    private func hold(stays: Bool) {
         // Nothing stands there before the first answer, and what comes with it is not held back.
         guard machine?.info != nil else { return }
         choosing.touched(offer, stays: stays) { [weak self] in self?.choosingEnded() }
@@ -335,6 +344,7 @@ public final class NewSessionModel {
     public func lookAgain() async {
         guard !isBusy, page == nil, let machine else { return }
         isDue = false
+        isPull = isScrolling
         choosingEnded()
         _ = await machine.readOffer()
         // Of a slow computer that was left meanwhile. The next one can have been asked by now.

@@ -698,6 +698,33 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// The finger that pulls moves the page as well, and lets go of it only after the reading has begun. What it pulled for is seen at once.
+    @Test func theScrollOfAPullHoldsNothing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio), new = sheet.new
+        func states() -> [ModelOffer.State] { new.shown.harnesses.map(\.state) }
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        new.scrolled(stays: true)
+        await studio.set(backends: Self.silent)
+        await new.lookAgain()
+        #expect(states() == [.off, .ready])
+        new.scrolled()
+        await studio.set(backends: Self.ready)
+        try await sheet.rests(5, 2)
+        sheet.pauses.end(2)
+        try await eventually("what the second look found") { states() == [.ready, .ready] }
+        // The next finger only moves the page.
+        new.scrolled(stays: true)
+        new.scrolled()
+        await studio.set(backends: Self.silent)
+        await sheet.app.machines[0].refresh()
+        #expect(states() == [.ready, .ready])
+        await sheet.close()
+    }
+
     /// The second one of a pull asks for nothing at a moment that is not for it, and is made up for after that.
     @Test(arguments: ["a row", "a start", "the page"]) func theSecondLookOfAPullWaitsForItsMoment(what: String) async throws {
         let studio = FakeMachine(name: "Studio")
