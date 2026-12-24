@@ -82,7 +82,7 @@ monad's memory. It counts once, and only until the answer ends.
   and nothing else. From source the file starts Bun. It leaves the session's folder first, because Bun reads a `bunfig.toml` and a
   `.env` where it starts.
 - **It goes back into the folder of the question** before the command, in the same shell. A login shell reads the person's start files first, and one
-  of these can go to another folder. It uses the shell's own `cd`, whatever the person made of that word. Start files take time, in which another approved
+  of these can go to another folder. It uses the shell's own words for that, whatever the person made of `cd` or `exit`. Start files take time, in which another approved
   command can put a link in the folder's place: so the shell looks where it has come to. Where that is not the folder of the question, nothing runs.
 - **It stays until the command has ended**, and is the head of the group of all that the command starts. Then the whole group is ended:
   after the command, when its time is up, at a stop, at the end of the answer, and when monad is gone.
@@ -198,10 +198,10 @@ says so.
   program into the gate's file, commands that opencode does not ask about can run until the answer ends. monad sees the first one only after it is done,
   and ends opencode then.
 - **A program that leaves its group** (`setsid`, `launchctl`, `docker`) outlives its command and the session. So it does in every session of monad's.
-- **The moment between monad's look and what opencode does.** It is a few thousandths of a second. A change of the file in it is lost, and a link that
+- **The moment between monad's look and what opencode does.** It is a few thousandths of a second. The same holds for the shell as it goes to the folder. A change of the file in it is lost, and a link that
   changes in it leads to where nobody was asked about.
 - **What a start file of the person's shell does.** It runs before each approved command, as in a terminal. It can set what it wants for the command. The folder
-  it could change only with a trap that runs before each command.
+  it could change only with a trap that runs before each command, or with a `PWD` that it makes read-only and a link that turns at the same moment.
 - **A change of a very large file.** opencode shows a change with the whole text of before and of after, and monad takes 32 MB in one message. A file
   of about 16 MB is too large for that. Nothing of it happens, opencode ends, and the log says why.
 - **Reads inside the folder.** They pass, as in every session of monad's, also of a file that holds a secret.

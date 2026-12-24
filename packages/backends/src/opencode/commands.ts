@@ -54,17 +54,21 @@ export function shellOf(env: Env, platform: NodeJS.Platform = process.platform):
   return [shell, ...(basename(shell) === "zsh" ? ["+o", "nomatch"] : []), "-l", "-c"];
 }
 
-/** How each shell changes the folder by itself, whatever a file of the person's makes of `cd`, and calls nothing of theirs for it. */
-const CHANGE: Record<string, string> = { zsh: "builtin cd -q -P", bash: "builtin cd -P" };
+/** How each shell is asked for a word of its own, whatever a file of the person's makes of it. The backslash is for an alias. */
+const OWN: Record<string, string> = { zsh: "\\builtin", bash: "\\builtin" };
 
 /**
  * What the shell does before the command: it goes to the folder that the card named. A login shell starts there and reads the
  * person's files first, and one of these can go to another folder. That takes time, in which another command can put a link in the
- * folder's place: so it looks where it has come to.
+ * folder's place: so it looks where it has come to. A line of its own, because a shell shows the whole line that it cannot read.
  */
 function backTo(shell: string, folder: string): string {
-  const change = `${CHANGE[basename(shell)] ?? "command cd -P"} -- ${quoted(folder)}`;
-  return `${change} && [ "$PWD" = ${quoted(folder)} ] || { echo ${quoted(FOLDER_MOVED)}; exit ${NOT_STARTED}; }; `;
+  const name = basename(shell);
+  const own = OWN[name] ?? "\\command";
+  // `command exit` ends some of the other shells and not all. None of them lets a function take the name `exit`.
+  const exit = name in OWN ? `${own} exit` : "\\exit";
+  const there = `${own} cd ${name === "zsh" ? "-q " : ""}-P -- ${quoted(folder)} && ${own} [ "$PWD" = ${quoted(folder)} ]`;
+  return `${there} || { ${own} echo ${quoted(FOLDER_MOVED)}; ${exit} ${NOT_STARTED}; }\n`;
 }
 
 /**

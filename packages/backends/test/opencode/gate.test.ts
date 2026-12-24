@@ -149,20 +149,41 @@ describe.skipIf(process.platform === "win32")("monad's gate for opencode", () =>
     mkdirSync(elsewhere);
     // In place of another command that turns the folder while the start files run.
     const turns = `if [ ! -e "${repo}-away" ]; then mv "${repo}" "${repo}-away"; ln -s "${elsewhere}" "${repo}"; fi\n`;
-    const files = [["/bin/zsh", ".zprofile"], ["/bin/bash", ".bash_profile"], ["/bin/sh", ".profile"], ["/bin/dash", ".profile"]] as const;
-    for (const [shell, file] of files.filter(([shell]) => existsSync(shell))) {
+    // Words of the person's own that do not do what the shell's do: an `exit` that asks first, for one.
+    const words = ["", "alias builtin=true\nalias command=true\n", "alias exit='echo stay'\n", "alias '[=true ['\n"];
+    const shells = [["/bin/zsh", ".zprofile"], ["/bin/bash", ".bash_profile"], ["/bin/sh", ".profile"], ["/bin/dash", ".profile"]] as const;
+    const files = shells.filter(([shell]) => existsSync(shell)).flatMap(([shell, file]) => {
+      // The others take no function with the name of a word like this one, and end where they read it.
+      const more = /(bash|zsh)$/.test(shell) ? ["exit() { echo stay; }\n"] : [];
+      return [...words, ...more].map((word) => [shell, file, word] as const);
+    });
+    for (const [shell, file, word] of files) {
       const theirs = await AllowedCommands.open({ ...own(), SHELL: shell });
       try {
-        writeFileSync(join(root, file), turns);
+        writeFileSync(join(root, file), `${shell === "/bin/bash" ? "shopt -s expand_aliases\n" : ""}${turns}${word}`);
         writeGate(join(root, "gate's folder"), theirs.address);
         theirs.allow({ command: "touch made", folder: repo, limitMs: HOUR });
-        expect([shell, await run("touch made")]).toEqual([shell, { code: 126, output: `${FOLDER_MOVED}\n` }]);
-        expect([shell, readdirSync(elsewhere)]).toEqual([shell, []]);
+        expect([shell, word, await run("touch made")]).toEqual([shell, word, { code: 126, output: `${FOLDER_MOVED}\n` }]);
+        expect([shell, word, readdirSync(elsewhere)]).toEqual([shell, word, []]);
       } finally {
         theirs.close();
         rmSync(join(root, file));
         rmSync(repo);
         renameSync(`${repo}-away`, repo);
+      }
+    }
+  }, LIMIT);
+
+  test("what a shell says about a command that it cannot read has only the command in it", async () => {
+    for (const shell of ["/bin/zsh", "/bin/bash", "/bin/sh"].filter((path) => existsSync(path))) {
+      const theirs = await AllowedCommands.open({ ...own(), SHELL: shell });
+      try {
+        writeGate(join(root, "gate's folder"), theirs.address);
+        theirs.allow({ command: "echo a (b)", folder: repo, limitMs: HOUR });
+        const { code, output } = await run("echo a (b)");
+        expect([shell, code !== 0, output.length > 0, output.includes("monad"), output.includes(" cd ")]).toEqual([shell, true, true, false, false]);
+      } finally {
+        theirs.close();
       }
     }
   }, LIMIT);
