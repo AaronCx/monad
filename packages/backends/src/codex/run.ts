@@ -24,16 +24,21 @@ export interface GateFile {
   testServer?: string;
 }
 
-/** A line of the gate's report, which is in a file beside its own: a conversation that Codex asks in, or why it ended. */
-export type ReportLine = { proved: string } | { ended: string };
+/**
+ * A line of the gate's report, which is in a file beside its own: which process a gate is, a conversation that Codex asks in,
+ * or why it ended.
+ */
+export type ReportLine = { gate: number } | { proved: string } | { ended: string };
 const REPORT = "report";
 
 /** How long Codex has to end by itself. The adapter ends the gate after two seconds. */
 const END_LIMIT_MS = 1_500;
 
+type Env = Record<string, string | undefined>;
+
 /** Codex gets the environment that monad made for it, without what was for monad or for the adapter. */
-function codexEnv(home: string): Record<string, string> {
-  const kept = Object.entries(process.env).filter(([name, value]) => value !== undefined && !/^(MONAD|CODEX)_/i.test(name));
+function codexEnv(home: string, made: Env = process.env): Record<string, string> {
+  const kept = Object.entries(made).filter(([name, value]) => value !== undefined && !/^(MONAD|CODEX)_/i.test(name));
   return { ...(Object.fromEntries(kept) as Record<string, string>), ...NO_REPOSITORY, CODEX_HOME: home };
 }
 
@@ -55,10 +60,13 @@ async function factsOf(codex: string[], empty: string): Promise<CodexFacts> {
   return { catalog, featuresOn };
 }
 
-/** Linux can forbid the sandbox, and then a yes to a command gives only an error. A Mac always has it. */
-async function requireSandbox(codex: string[], empty: string): Promise<void> {
+/**
+ * Linux can forbid the sandbox, and then a yes to a command gives only an error. A Mac always has it. `made` is the environment
+ * that monad made for Codex: a gate has nothing else.
+ */
+export async function requireSandbox(codex: string[], empty: string, made?: Env): Promise<void> {
   if (process.platform === "linux") {
-    await say(codex, ["sandbox", "--", "true"], codexEnv(empty), empty).catch((error) => {
+    await say(codex, ["sandbox", "--", "true"], codexEnv(empty, made), empty).catch((error) => {
       console.error(error);
       throw new GateError(
         "This computer does not let programs make the sandbox that Codex runs commands in (user namespaces are off), so monad does not start it.",
@@ -168,6 +176,7 @@ export async function runCodexGate(path: string, words: string[]): Promise<never
   if (words[0] !== "app-server" || endedIn(readReport(path)) !== undefined) {
     process.exit(1);
   }
+  report({ gate: process.pid });
   try {
     await serve(JSON.parse(readFileSync(path, "utf8")) as GateFile, dirname(path), report);
   } catch (error) {

@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
-import { defaultChildEnv, findNode, isCompiled, vendorGitEnv } from "../claude.ts";
+import { defaultChildEnv, isCompiled, vendorGitEnv } from "../claude.ts";
 import { GateError } from "./gate.ts";
+import { requireNode } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
 import { type CodexPair, codexUnavailable, resolveCodexPair } from "./pair.ts";
 import { CODEX_GATE_ENV, endedIn, type GateFile, readReport } from "./run.ts";
@@ -41,8 +42,15 @@ export interface CodexStart {
    * may go out: a Codex without the gate starts and answers just as well.
    */
   confirm(session: string): void;
+  /** Whether Codex has opened this conversation behind the gate. The adapter calls one loaded of which only the name is left. */
+  opened(session: string): boolean;
   /** Why the gate ended Codex, in a sentence for a person, or undefined when it did not. */
   ended(): string | undefined;
+  /**
+   * After the adapter has ended: waits for the gate, which ends Codex and its commands, because until then the conversation is
+   * that Codex's and another one cannot go on with it. As long as the gate may take, and a little.
+   */
+  gone(): Promise<void>;
   /** Takes the files of the start away. After the adapter has ended. */
   dispose(): void;
 }
@@ -56,6 +64,22 @@ const LAUNCHER = {
   posix: '#!/bin/sh\ncd "${MONAD_CODEX_GATE%/*}" && exec "$MONAD_BUN" "$MONAD_GATE_SOURCE" "$1"\n',
   win32: '@cd /d "%~dp0"\r\n@"%MONAD_BUN%" "%MONAD_GATE_SOURCE%" %1\r\n',
 };
+
+/** The gate gives Codex a second and a half to end by itself (run.ts). */
+const GONE_LIMIT_MS = 3_000;
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Where a test has a server of its own, no program of Codex's reaches another one: that server is no proxy. */
+export const nowhereElse = (testServer: string | undefined): Env =>
+  testServer === undefined ? {} : { HTTPS_PROXY: testServer, ALL_PROXY: testServer, NO_PROXY: "127.0.0.1" };
 
 /** What the adapter starts in Codex's place: a compiled monad itself, and from source a launcher in the start's folder. */
 function gateProgram(folder: string): { path: string; env: Env } {
@@ -97,10 +121,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
     );
   }
   const { adapter, codex } = options.pair ?? resolveCodexPair(env);
-  const { node, searched } = findNode(env, options.nodeDir);
-  if (node === null) {
-    throw new Error(`codex-acp needs node >= 22 and none was found ${searched}; install node`);
-  }
+  const node = requireNode(env, options.nodeDir);
   const base = defaultChildEnv({ nodeDir: options.nodeDir }, process.platform, env);
   const git = await vendorGitEnv(options.trust ?? "untrusted", cwd, base, options.strangersConfig ?? true, signal);
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));
@@ -122,14 +143,21 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
     const path = join(folder, "gate.json");
     writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
     const ended = () => endedIn(readReport(path));
+    const opened = (session: string) => readReport(path).some((line) => "proved" in line && line.proved === session);
     return {
       command: [node, adapter],
-      env: { ...base, ...git, ...gate.env, NO_BROWSER: "1", CODEX_PATH: gate.path, [CODEX_GATE_ENV]: path },
+      env: { ...base, ...git, ...gate.env, ...nowhereElse(options.testServer), NO_BROWSER: "1", CODEX_PATH: gate.path, [CODEX_GATE_ENV]: path },
       ended,
+      opened,
       confirm(session) {
-        const isProved = readReport(path).some((line) => "proved" in line && line.proved === session);
-        if (!isProved || ended() !== undefined) {
+        if (!opened(session) || ended() !== undefined) {
           throw new GateError(ended() ?? "monad's gate for Codex did not report, so monad does not go on with this Codex.");
+        }
+      },
+      async gone() {
+        const gates = readReport(path).flatMap((line) => ("gate" in line ? [line.gate] : []));
+        for (let waited = 0; waited < GONE_LIMIT_MS && gates.some(isRunning); waited += 10) {
+          await Bun.sleep(10);
         }
       },
       dispose,
