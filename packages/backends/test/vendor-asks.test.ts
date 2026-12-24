@@ -689,6 +689,25 @@ describe("in a review", () => {
     expect([tools(open.asked), place.made()]).toEqual([[], ["by-bash.txt"]]);
   });
 
+  // New with adapter 0.119.2: the older one ran the second four too. A review has fewer commands to look with since then.
+  vendorTest("a command that looks asks, and so does not run, where it has a variable, a bracket or a here-document in it", async () => {
+    place.put("repo/src/id.ts", "x\n");
+    const plain = ["cat a.txt | head", "wc -l src/*.ts", "grep -c x 'src/[id].ts'", "git diff HEAD | head -20"];
+    const shell = ['cat "$PWD/kept.txt"', "ls src/[a-z]*", "[ -f kept.txt ] && echo y", "cat <<'X'\nhi\nX"];
+    const { asked, results } = await vendorTurn(place, REVIEW, { calls: [...plain, ...shell].map(bash) });
+    expect(asked.map(({ request }) => (request.toolCall.rawInput as { command: string }).command)).toEqual(shell);
+    expect(results.map((result) => result === "User refused permission to run tool")).toEqual([...plain.map(() => false), ...shell.map(() => true)]);
+  });
+
+  // New with adapter 0.119.2: the older one asked about the first call too. A review's policy lets no plan file be written.
+  vendorTest("a plan that is in no file is an error with no question, and the review stays in plan mode", async () => {
+    const calls: ToolCall[] = [{ plan: "1. change it" }, {}].map((input) => ({ name: "ExitPlanMode", input }));
+    const { asked, results } = await vendorTurn(place, REVIEW, { calls });
+    expect(results).toEqual([expect.stringContaining("The user was not shown your plan")]);
+    // The second is still answered as one that would leave the mode. The no to it ends the turn.
+    expect(asked.map(({ tool, request }) => [tool, request.toolCall.title])).toEqual([["ExitPlanMode", "Approve Plan"]]);
+  });
+
   vendorTest("nor do the tools that a command of the user's allows itself", async () => {
     const shut = await vendorTurn(place, REVIEW, { prompt: "/inline" });
     expect([tools(shut.asked), place.made()]).toEqual([[], []]);
