@@ -27,6 +27,17 @@ extension XCUIApplication {
         }
         XCTFail("The demo never entered the background", file: file, line: line)
     }
+
+    /// Takes a page of the folded phone on, above the keyboard and what stands on that. Where there is none, the field of a search can be that high.
+    func scrollOn() {
+        let isWriting = keyboards.firstMatch.exists, start = isWriting ? 0.31 : 0.45
+        let end = coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start - 0.21))
+        // It leaves nothing in motion. A page that goes on by itself takes the row on to the upper edge, where a tap is for the system.
+        coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start)).press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        // The simulator of a busy Mac can lose the end of a touch that puts the keyboard away. For iOS the finger still moves the page then, until
+        // the next touch, and nothing can be chosen. This one is beside everything.
+        if isWriting { coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.75)).tap() }
+    }
 }
 
 @MainActor

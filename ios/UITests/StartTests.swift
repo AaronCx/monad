@@ -30,18 +30,12 @@ final class StartTests: XCTestCase {
         field.typeText("Look around")
     }
 
-    /// It begins above the keyboard and what stands on it, and leaves nothing in motion.
-    private func scroll() {
-        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.31))
-        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.1)), withVelocity: .slow, thenHoldForDuration: 0.3)
-    }
-
     /// What is under the bar below, or fades before it, is out of reach.
     private func press(_ name: String) {
         let wanted = app.buttons[name].firstMatch
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (place.exists && place.isHittable ? place.frame.minY - 22 : app.frame.maxY - 40) }
-        for _ in 0..<20 where !isThere { scroll() }
+        for _ in 0..<20 where !isThere { app.scrollOn() }
         XCTAssert(isThere, "\(name) is out of reach")
         XCTAssertGreaterThanOrEqual(wanted.frame.height, 44 - 0.001, "\(name) is hard to tap")
         wanted.tap()
@@ -92,7 +86,7 @@ final class StartTests: XCTestCase {
             XCTAssert(app.buttons["claude-sonnet-5-5"].firstMatch.isSelected && app.buttons["monad"].firstMatch.isSelected, "the choice is gone")
         }
         start.tap()
-        // The session comes under the page and the sheet, and those go one after the other. A Mac with much to do took 40 s for that.
+        // The session comes under the sheet, which goes then. A Mac with much to do took 40 s for that.
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")
         XCTAssert(notNow.waitForNonExistence(timeout: 10) && place.waitForNonExistence(timeout: 10), "the sheet stays")
         XCTAssert(app.descendants(matching: .any)["chat.model"].firstMatch.label.contains("claude-sonnet-5-5"), "it runs on something else")
@@ -114,7 +108,7 @@ final class StartTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch, folders = app.buttons["No folder"].firstMatch
         XCTAssert(keyboard.exists)
         picture("the keyboard is up")
-        scroll()
+        app.scrollOn()
         XCTAssert(keyboard.waitForNonExistence(timeout: 5), "the keyboard stays")
         picture("after a scroll")
         XCTAssert(folders.isHittable && folders.isEnabled && folders.frame.maxY <= place.frame.minY, "no folder can be tapped")

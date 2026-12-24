@@ -28,13 +28,7 @@ final class FolderTests: XCTestCase {
     private func reach(_ wanted: XCUIElement, _ name: String, above bar: XCUIElement?) {
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar?.exists == true ? bar!.frame.minY - 22 : app.frame.maxY - 40) }
-        for _ in 0..<12 where !isThere {
-            // On the keyboard stand the place and "Start". Where there is none, the field of the search can be that high.
-            let start = app.keyboards.firstMatch.exists ? 0.31 : 0.45
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start - 0.21))
-            // It leaves nothing in motion. A page that goes on by itself takes the row on to the upper edge, where a tap is for the system.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start)).press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-        }
+        for _ in 0..<12 where !isThere { app.scrollOn() }
         XCTAssert(isThere, "\(name) is out of reach")
     }
 
