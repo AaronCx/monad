@@ -48,7 +48,7 @@ enum AgreementStep: String, CaseIterable {
         try await wait { talk.link == .live && talk.canChoose && talk.modelGroups.contains { $0.items.contains { $0.backend == Self.wanted } } }
         guard let item = talk.modelGroups.flatMap(\.items).first(where: { $0.backend == Self.wanted }), await talk.choose(item) == .asks else { throw Gallery.NotReached(name: rawValue) }
         // With large letters a part of it is out of sight, and without a key nobody has to read it.
-        if [.large, .noKey].contains(self) { return }
+        if [.large, .noKey].contains(self) { return try await comeUp() }
         try await wait { talk.agreement?.canSign == true }
         switch self {
         case .underWay:
@@ -71,9 +71,12 @@ enum AgreementStep: String, CaseIterable {
         guard new.canStart, new.needsPage else { throw Gallery.NotReached(name: rawValue) }
         return Gallery.Stage(view: AnyView(BeforeAStart(new: new)), act: {
             new.next()
-            if self == .start { try await wait { new.page?.canSign == true } }
+            if self == .start { try await wait { new.page?.canSign == true } } else { try await comeUp() }
         })
     }
+
+    /// Nothing says when a sheet is all the way up. Where a page is read to its end, that takes longer.
+    private func comeUp() async throws { try await Task.sleep(for: .seconds(2)) }
 
     private func wait(_ isSo: () async -> Bool) async throws {
         guard await Demo.comes(isSo) else { throw Gallery.NotReached(name: rawValue) }
