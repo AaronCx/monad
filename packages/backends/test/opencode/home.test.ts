@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { machinePlaces, machineSettings, OPENCODE_PROVIDERS, OPENCODE_TOOLS, opencodeHome, opencodeSettings } from "../../src/opencode/home.ts";
 
 let root: string;
@@ -20,7 +20,7 @@ const effectOf = (action: string, resource: string, all = settings()): string =>
   )?.effect ?? "none";
 
 test("opencode's home is in monad's own folder", () => {
-  expect(opencodeHome({ MONAD_HOME: "/state" })).toBe(join("/state", "opencode"));
+  expect(opencodeHome({ MONAD_HOME: "/state" })).toBe(resolve("/state", "opencode"));
 });
 
 test("only the seven tools are on, and each of them asks", () => {

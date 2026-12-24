@@ -28,7 +28,7 @@ export const OPENCODE_PROGRAMS: Record<string, { name: string; sha256: string }>
  * the shell that it starts and the places of its files differ, and that it asks on one system says nothing about
  * another. CI runs them on more kinds than these; one is added here when somebody has seen them pass on it.
  */
-export const OPENCODE_PASSED_ON: readonly string[] = ["darwin-arm64"];
+export const OPENCODE_PASSED_ON: readonly string[] = ["darwin-arm64", "linux-arm64", "linux-x64"];
 
 /** Why opencode is not available on this kind of computer, for a person; undefined where it is. */
 export function opencodeUnavailable(

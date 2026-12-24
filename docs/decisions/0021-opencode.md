@@ -218,12 +218,11 @@ says so.
 
 ## Where opencode is available
 
-`OPENCODE_PASSED_ON` names the kinds of computer on which every test has passed: a Mac with Apple's chip. Anywhere else monad says `opencode is not
-available here: on this kind of computer, monad's tests have not shown yet that opencode asks before everything it does.`
+`OPENCODE_PASSED_ON` names the kinds of computer on which every test has passed: a Mac with Apple's chip, and Linux on Intel's chips and on
+ARM. Anywhere else monad says `opencode is not available here: on this kind of computer, monad's tests have not shown yet that opencode asks before everything it does.`
 
-- **Linux.** On 2026-12-24 every test of `packages/backends/test/opencode` passed on arm64, in a container with Ubuntu 24.04, as an ordinary user and with no
-  network. Those of the start passed there without `ps` too, which a small Linux does not have. CI runs all of them on Intel's Linux with the pinned program, and
-  nobody has seen that yet. A kind is added when CI has shown it. No other Linux was tried, and none with musl.
+- **Linux.** On 2026-12-24 every test of `packages/backends/test/opencode` passed on arm64, in a container with Ubuntu 24.04 as an ordinary user, and on
+  Intel's Linux in CI. Those of the start passed without `ps` too, which a small Linux does not have. No other Linux was tried, and none with musl.
 - **Intel's Mac.** Not run.
 - **Windows stays out.** opencode takes PowerShell, Git Bash or `cmd` there. The gate is a script that Windows does not start, there is no group of
   processes that ends as a whole, none of those shells has a second lock, and the settings of an administrator can be in the registry, where monad

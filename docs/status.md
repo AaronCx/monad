@@ -269,15 +269,16 @@ cards, and the conversation as a backend. Decision record 0021 has the design, w
 
 | Command | Result |
 |---|---|
-| `bun run lint` | ok, 555 files |
+| `bun run lint` | ok, 574 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages, and the types and lint of each commit by itself |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,591 pass, 19 skip, 0 fail (261 files) |
-| of these, the tests of opencode with the pinned program and made-up servers on loopback | 239 pass, and 65 of the compiled programs |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip, with Codex from the phone (#94) in it | 5,798 pass, 19 skip, 0 fail (272 files) |
+| of these, the tests of opencode with the pinned program and made-up servers on loopback | 241 pass, and 65 of the compiled programs |
 | 28 mutations, each taking one rule out | 24 caught, three more after a test for each was written. One is not: other settings hold the same (the record, "Tests") |
 | the sign-in, with made-up keys and a proxy that refuses | measured as far as the first address, and written down in the record |
 | after the two readers, 34 more mutations, each taking one of the new rules out | all caught |
-| Linux on arm64, in a container with Ubuntu 24.04, no network, as an ordinary user | the 239 tests of opencode pass, and those of the start also without `ps` |
-| Intel's Linux, Windows, a real account, a real model | not tried. CI runs the tests on Intel's Linux, and those without the program on Windows |
+| after a last look and one more reader, 13 more | 11 caught, the other two after the tests were sharpened |
+| Linux on arm64, in a container with Ubuntu 24.04, as an ordinary user, and Intel's Linux in CI | all 241 tests of opencode pass, and those of the start also without `ps` |
+| Windows, a real account, a real model | not tried. CI runs the tests that need no opencode on Windows |
 
 ### What landed
 
@@ -318,7 +319,7 @@ All of it was checked first, and nothing was put off. For each there is a test t
 
 - Nobody can pick it yet. The row in the list, `monad harness login opencode` and the phone are the next part. How the sign-in goes is measured and
   in the record.
-- It is available on a Mac with Apple's chip only, until CI has shown the tests elsewhere. Windows stays out, and the record says why.
+- It is available on a Mac with Apple's chip and on Linux. Windows stays out, and the record says why.
 - opencode has no sandbox, so a yes to a command is a yes to all that it does. Each card says so.
 - A no ends opencode's answer, and so does everything that monad refuses by itself, such as an edit whose old text is not in the file.
 - A file of about 16 MB or more cannot be changed by opencode's tools under monad.
