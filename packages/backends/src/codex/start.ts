@@ -55,8 +55,8 @@ export interface CodexStart {
    * that Codex's and another one cannot go on with it. One that takes longer than it may hangs, and is ended.
    */
   gone(): Promise<void>;
-  /** Takes the files of the start away. After the adapter has ended. */
-  dispose(): void;
+  /** Takes the files of the start away. After the adapter has ended. What the system does not let go of in time stays. */
+  dispose(): Promise<void>;
 }
 
 /**
@@ -78,6 +78,22 @@ function isRunning(pid: number): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Takes a folder away. On Windows it is in use for a moment after the last program in it has ended, and no session fails for that. */
+async function takeAway(folder: string): Promise<void> {
+  for (let waited = 0; ; waited += 50) {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (waited >= GONE_LIMIT_MS) {
+        console.error(`monadd: the folder of a start of Codex is left behind: ${(error as Error).message}`);
+        return;
+      }
+      await Bun.sleep(50);
+    }
   }
 }
 
@@ -167,7 +183,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
   const base = defaultChildEnv({ nodeDir: options.nodeDir }, process.platform, env);
   const git = await vendorGitEnv(options.trust ?? "untrusted", cwd, base, options.strangersConfig ?? true, signal);
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));
-  const dispose = () => rmSync(folder, { recursive: true, force: true });
+  const dispose = () => takeAway(folder);
   try {
     const gate = options.program === undefined ? gateProgram(folder) : { path: options.program, env: {} };
     // The adapter starts a Codex of its own, without the gate, when it is given no path. A path that leads nowhere it
@@ -214,7 +230,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
       dispose,
     };
   } catch (error) {
-    dispose();
+    await dispose();
     throw error;
   }
 }

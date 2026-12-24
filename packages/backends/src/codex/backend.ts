@@ -139,7 +139,7 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
       await acp?.close().catch(() => {});
       const why = failed(error);
       await start?.gone();
-      start?.dispose();
+      await start?.dispose();
       throw why;
     }
   };
@@ -254,7 +254,7 @@ class CodexBackend implements SessionBackend {
     this.closing ??= (async () => {
       await this.acp.close();
       await this.start.gone();
-      this.start.dispose();
+      await this.start.dispose();
     })();
     return this.closing;
   }

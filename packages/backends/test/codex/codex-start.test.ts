@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replaceOwnFile } from "@aaroncx/engine";
@@ -55,8 +55,32 @@ test.skipIf(WINDOWS)("the end of a start that waited in vain ends no other progr
   } finally {
     other.kill("SIGKILL");
     await other.exited;
-    start.dispose();
+    await start.dispose();
   }
+}, LIMIT);
+
+// On Windows a folder is in use for a moment after the last program in it has ended. Here a folder without the right to write does.
+test.skipIf(WINDOWS)("the folder of a start goes as soon as the system lets go of it, and one that stays fails nothing", async () => {
+  const heldOne = async () => {
+    const start = await prepareCodexStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND] });
+    const folder = dirname(start.env[CODEX_GATE_ENV] as string);
+    const held = join(folder, "held");
+    mkdirSync(join(held, "in it"), { recursive: true });
+    chmodSync(held, 0o500);
+    return { start, folder, letGo: () => chmodSync(held, 0o700) };
+  };
+  const [late, never] = [await heldOne(), await heldOne()];
+  const [gone, stays] = [late.start.dispose(), never.start.dispose()];
+  await Bun.sleep(200);
+  expect(existsSync(late.folder)).toBe(true);
+  late.letGo();
+  await gone;
+  expect(existsSync(late.folder)).toBe(false);
+  await stays;
+  expect(existsSync(never.folder)).toBe(true);
+  never.letGo();
+  await never.start.dispose();
+  expect(existsSync(never.folder)).toBe(false);
 }, LIMIT);
 
 /** In its sandbox a command may write in the whole folder of the session. */
@@ -409,7 +433,7 @@ test.skipIf(WINDOWS)("a gate that writes to a Codex that is gone does not say th
     const input = [{ type: "text", text: "go" }];
     expect((await ask("turn/start", { threadId: result.thread.id, input })).error).toEqual({ code: 0, message: "the program ended" });
     expect([await child.exited, start.ended(), start.given()]).toEqual([0, undefined, 0]);
-    start.dispose();
+    await start.dispose();
   } finally {
     await own.close();
   }
@@ -451,7 +475,7 @@ describe("a command that still runs", () => {
         end(child);
         await within("the end of the gate", child.exited);
         await waitFor("the end of the command", async () => !(await runs(own.repo)));
-        start.dispose();
+        await start.dispose();
       } finally {
         await own.close();
       }
