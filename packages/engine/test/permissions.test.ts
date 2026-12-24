@@ -233,6 +233,9 @@ describe("what can leave asking", () => {
     }
     // What the session is comes before what the phone may: allowing it on the computer would not help there.
     expect(whyItAsks("skip", { ...PLAIN, origin: "copy", allowed: false })).toBe("own_copy");
+    // Codex asks before everything, and that cannot be turned off (decision record 0020). Before what a person could change.
+    expect(whyItAsks("skip", { ...PLAIN, backend: "codex-acp", registered: false, allowed: false })).toBe("harness_cannot");
+    expect(whyItAsks("skip", { ...PLAIN, backend: "codex-acp", trust: "untrusted" })).toBe("not_trusted");
     // The others are about a judge, which nothing asks here (permissions-auto.test.ts).
     const judge = ["not_available", "harness_cannot", "model_cannot", "changed_address", "version_too_old"];
     expect(new Set([...cases.map(([reason]) => reason as string), ...judge])).toEqual(new Set(PermissionsRefusalSchema.options));
@@ -248,6 +251,10 @@ describe("what can leave asking", () => {
   test("each reason has a sentence of its own", () => {
     const said = PermissionsRefusalSchema.options.map((reason) => new PermissionsRefusedError(reason, "skip").message);
     expect(new Set(said).size).toBe(said.length);
+    expect([new PermissionsRefusedError("harness_cannot", "auto").message, new PermissionsRefusedError("harness_cannot", "skip").message]).toEqual([
+      "This agent has no judge that could decide by itself. Only Claude Code has one.",
+      "With Codex every session asks before each command and each change. That cannot be turned off yet.",
+    ]);
     // One ends with the command to type, without a stop behind it.
     expect(said.filter((sentence) => !/^[A-Z].*(\.|: monad permissions allow skip)$/.test(sentence))).toEqual([]);
   });

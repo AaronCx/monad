@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readFileSync, readlinkSync, readSync, 
 import { basename, delimiter, dirname, join, parse } from "node:path";
 import type { TrustLevel } from "./config/loader";
 import { execFile } from "./exec-file";
+import { withoutIgnorable } from "./ignorable";
 
 /** What one command did. */
 export interface RunResult {
@@ -199,7 +200,7 @@ function plainAbsolute(path: string): boolean {
  * import: the engine imports it).
  */
 export function fold(path: string): string {
-  return Array.from(path.normalize("NFD").replace(/\p{Default_Ignorable_Code_Point}/gu, ""), (char) =>
+  return Array.from(withoutIgnorable(path.normalize("NFD")), (char) =>
     char.toLowerCase().toUpperCase().toLowerCase(),
   )
     .join("")

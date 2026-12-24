@@ -32,7 +32,6 @@ import {
   FOLDER_LEVEL_MAX,
   type FolderLevel,
   type FolderRef,
-  type HarnessEntry,
   type MachineBackend,
   type ModelChoice,
   type NewPrompt,
@@ -57,17 +56,18 @@ import {
   sha256Hex,
   type Unasked,
 } from "@aaroncx/protocol";
+import type { ListedHarness } from "../harnesses.ts";
 import { SharedReadings } from "../shared-readings.ts";
 import { DeviceLimiter } from "./limiter.ts";
 import type { AppSessions } from "./sessions.ts";
 
 /** What an action gives: its answer, or the app API's code for why not and what else its refusal says (AppErrorSchema). */
 export type Outcome<T> = { ok: true; value: T } | Refused;
-export type Refused = { ok: false; code: AppErrorCode; why?: PermissionsRefusedError; sessionId?: SessionId };
+export type Refused = { ok: false; code: AppErrorCode; why?: Error; sessionId?: SessionId };
 
 export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
-/** `why`: with permissions_refused. */
-export const no = <T>(code: AppErrorCode, why?: PermissionsRefusedError): Outcome<T> => ({ ok: false, code, ...(why === undefined ? {} : { why }) });
+/** `why`: where the sentence of the code is not the one to say. */
+export const no = <T>(code: AppErrorCode, why?: Error): Outcome<T> => ({ ok: false, code, ...(why === undefined ? {} : { why }) });
 
 /** Rows of one device within a minute about what it may not: a request whose signature does not hold costs it nothing. */
 const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
@@ -79,9 +79,9 @@ export interface AppWritingOptions {
   devices: DeviceStore;
   sessions: AppSessions;
   /** The list of harnesses as far as it is known now. It is asked in every start, so it never waits. */
-  harnesses: () => HarnessEntry[];
+  harnesses: () => ListedHarness[];
   /** The same for models that the list does not have. */
-  unlisted: (ids: string[]) => HarnessEntry[];
+  unlisted: (ids: string[]) => ListedHarness[];
   /** Waits, half a second at most, until the list has what the servers have now that are asked for their models. */
   catchUp: () => Promise<void>;
   /** Waits, 2 s at most, for a new look at the server of a model that somebody names and that the list does not have. */
@@ -211,7 +211,7 @@ export class AppWriting {
     }));
   }
 
-  private forPhone({ id, name, state, harness, hint, version, provider, models }: HarnessEntry): MachineBackend {
+  private forPhone({ id, name, state, harness, hint, version, provider, models }: ListedHarness): MachineBackend {
     const known = models ?? choices(this.options.store.writing.catalog(id));
     return { id, name, state, harness, hint, version, provider, models: known };
   }
@@ -265,7 +265,7 @@ export class AppWriting {
       if (error.code === "permissions_changed") {
         this.refused(device, permissions, error.code, sessionId);
       }
-      return { ok: false, code: error.code };
+      return { ok: false, code: error.code, ...(error.code === "command_refused" ? { why: error } : {}) };
     }
     throw error;
   }
@@ -457,7 +457,7 @@ export class AppWriting {
     const { manager, store } = this.options;
     const refusal: Refused = typeof why === "string" ? { ok: false, code: why } : why;
     const { code, why: kept } = refusal;
-    store.writing.failStart(device.id, body.prompt.id, kept === undefined ? code : `${code} ${kept.reason}`);
+    store.writing.failStart(device.id, body.prompt.id, kept instanceof PermissionsRefusedError ? `${code} ${kept.reason}` : code);
     // "session_closed" is for the session as it was started: the computer can have opened it again since.
     if (code !== "session_closed" && manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
@@ -495,7 +495,7 @@ export class AppWriting {
    * A model that nobody can choose from the list as it is known: its server can have it since a moment ago, or was not asked
    * yet because monadd has just started. What holds is judged after this, since anything can have changed meanwhile.
    */
-  private async lookFor(backend: string, own: HarnessEntry[]): Promise<void> {
+  private async lookFor(backend: string, own: ListedHarness[]): Promise<void> {
     if (![...this.options.harnesses(), ...own].some((entry) => entry.id === backend && entry.models !== undefined)) {
       await this.options.lookFor(backend);
     }
@@ -679,7 +679,7 @@ export class AppWriting {
    * The models of monad's own loop that the session runs or ran on and that the machine's list does not have. A person can
    * begin at the computer on a model that providers.json does not name, and has to find the way back to it.
    */
-  private ownModels({ id }: SessionRecord): HarnessEntry[] {
+  private ownModels({ id }: SessionRecord): ListedHarness[] {
     const listed = new Set(this.options.harnesses().map((entry) => entry.id));
     const events = this.options.store.replayKinds(id, ["session_created", "options_changed"]);
     const ran = events.map(({ payload }) => (payload as { backend: string }).backend);
@@ -693,7 +693,7 @@ export class AppWriting {
    * that providers.json names or that are its `ownOnes`: another provider would get the whole conversation, and so would
    * the server of providers.json for a session whose id names an address of its own, which keeps its model.
    */
-  private modelsOf({ id, backend }: SessionRecord, ownOnes: HarnessEntry[]): ModelChoice[] {
+  private modelsOf({ id, backend }: SessionRecord, ownOnes: ListedHarness[]): ModelChoice[] {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       const { writing } = this.options.store;

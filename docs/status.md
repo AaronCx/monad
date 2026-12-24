@@ -9,7 +9,9 @@ named; the app has no picker for it yet. A chat on monad's own loop can go on at
 one, once a person agreed that this provider gets it; what an Ollama has is in that list by itself, and `monad model` sets up the
 rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
-nothing, or that Claude decides there by itself; the app has no screen for that yet. The phone's general screens, the one for
+nothing, or that Claude decides there by itself; the app has no screen for that yet. A person can pick Codex at the computer for a session, with a
+sign-in of its own (`monad harness login codex`); everything asks there, a phone reads and answers it but does not start one yet, and no
+real account was tried. The phone's general screens, the one for
 questions among them, are in this source tree, and
 were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what
 landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
@@ -39,18 +41,104 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side is not there: see below |
-| Sessions in which Claude decides by itself | `app/auto-mode` | built on the computer's side (`auto-v1`), attacked and settled; its own pull request: see below. Never tried with Anthropic's real judge. The app's side is not there |
+| Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is not there |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
-| Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled. Nothing offers Codex yet: see below |
+| Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
+| Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8 |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## Codex as a harness
+
+Built 2026-12-23 and 24 on `app/codex-harness`, from `e26aa6d7`. A person picks Codex at the computer for a session, and OpenAI's own
+program does the work there, behind the gate of the next section. Decision record 0020 has what a person sees and answers, and what it
+does not cover.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 526 files |
+| `bun run typecheck` | ok, 6 of 6 packages, also for each commit by itself |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip, with main of 2026-12-24 in it | 5,300 pass, 19 skip (251 files; one test, a list of exports, only after it was corrected) |
+| the tests of Codex, of the list and of the command line, on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | all pass |
+| the login and the look on a Linux that forbids the sandbox | one sentence that says why, and no sign-in |
+| 26 mutations, each taking one rule out | 22 caught. Three more after a test for each was written: the look at the gate's report before the first message, the keys of the shell at the login, the place of the sign-in. One has no test (record 0020, "Tests") |
+| 57 more, each taking out one rule, or a part of one, that the two readers' findings brought (below) | all caught |
+| the login against a made-up issuer on loopback | a link and a code, then signed in; a logout; a login that is refused |
+| a real account, a real model, Windows | not tried |
+
+### What landed
+
+- **`codex-acp`**, an id like `claude-acp`: `monad run --backend codex-acp`. Only for a session that a person talks with; a review, a fix, a
+  session of a pull request and a mixed one say what to take instead. `skip` and `auto` cannot be chosen there.
+- **Cards** with the command as it is without its shell, or the change of each file, the folder, and that a yes can count outside
+  Codex's sandbox. A second question for a command that failed in the sandbox says that.
+- **`monad harness`** has Codex right after Claude Code, with its state and one next step. **`monad harness login codex`** and
+  **`logout codex`** run Codex's own sign-in for monad's own home, with a link and a code.
+- **Stop, idle end, restart and crash**: each leaves a session that goes on with the next message, in the same conversation.
+- **The model and the effort** from Codex's own list, also in a session that runs.
+- **Linux on Intel** is one of the kinds of computer where Codex is available. Windows is not yet (record 0020 says what is missing).
+
+### Found on the way, and closed
+
+- The gate read Codex's version from an answer that begins with the name of the client. Without a name of monad's it read the adapter's.
+- When Codex has nothing left of a conversation but its name, the adapter says that it is loaded. The gate's report shows that it is not.
+- Codex's login takes the old sign-in away before it begins. A login that does not finish says that nobody is signed in now.
+- Where Linux forbids Codex's sandbox, the login printed a whole error beside its sentence.
+- After a run in which nobody could answer, the command line told people to use fix mode and the phone, which Codex has not. It names `monad attach`.
+
+### Found by two readers, and closed
+
+Two readers attacked the branch, one the questions and the cards, one the life of a session and the sign-in. Each finding was tried
+again on the pinned pair before it was settled, and each has a test that failed before.
+
+- **A yes could count for another command.** A model can give two calls one name, and Codex then keeps one question for both: a yes to `ls` ran
+  the other one outside the sandbox. The gate ends Codex when it asks about two things under one name.
+- **A patch could delete a file while its card said "Change".** A file that moves onto itself is gone, and so is one of two that go to one place.
+  A patch that names one place twice gets a no by itself.
+- **"Add" for a file that is there** writes over it. The card says "Replace" and shows the text that goes away, and after a yes monad looks
+  once more: what changed meanwhile is asked about again.
+- **A Codex or a gate that died before the first message** lost every message after it. The gate now reports each message that it lets
+  through, and one that Codex never had waits. The adapter gets no second Codex by itself.
+- **A conversation that Codex cannot open** made a session that nobody could go on with. A new one begins, and the log says so.
+- **A gate that hangs** kept its conversation for good. It is ended after three seconds.
+- **A command that goes on after an answer** could not be stopped from anywhere. The log says that one runs and how to end it.
+- **A login that somebody stops** said nothing, or went on alone. It ends with the command and says that nobody is signed in.
+- **"Not set up"** was said for things that nobody can set up, and a broken sign-in had no next step.
+- Found while settling: where Codex died in the moment of a message, the log said that monad had ended it.
+
+### Found in the last look and on GitHub's Windows, and closed
+
+- **A Mac takes more for one name than capitals and small letters**, for example a sharp s for ss. A patch that used two such names for one
+  file got a whole card, and after the yes a text was gone. It gets a no by itself now, and the log says so.
+- **Bun 1.3.14 overlooks an invisible letter behind a ligature** in a compiled regular expression with `u`. Five places that drop such letters from
+  a name had it, the gate's look at a patch among them. They go letter by letter now.
+- The log told people at the computer to close a session, which nothing there does. The README fetched Codex after the sign-in. The login said
+  "signed out" where the pinned Codex was missing and nobody was.
+- **On Windows a folder is in use for a moment** after the last program in it has ended, and the end of a session failed for that. It waits now.
+- On Windows the card shows a command with PowerShell around it. Codex is not offered there yet, and this is one of the things to settle first.
+
+### What a user of monad will notice
+
+- One more line in `monad harness`, and one more id for `--backend`. Nothing else changes, and Claude Code stays the default.
+
+### Limits that remain
+
+- **No real account and no real model.** Everything ran against a server on loopback with a made-up sign-in. The first real sign-in is
+  the owner's, and shows what the tests cannot.
+- The new tests of this section have run on a Mac with Apple's chip and on Linux on ARM. On Linux with Intel's chip and on Windows they run in
+  CI, with the pull request.
+- A Codex that crashes leaves a command that got a yes running (record 0019).
+- monad's own checks are not there in such a session, and a folder's `AGENTS.md` is not read.
+- No phone starts one yet, and the app has no picture or word of its own for Codex.
 
 ## Codex behind a gate
 
 Built 2026-12-23 on `app/codex-gate`, from `dc217db8`. After Claude Code, Codex is to be the second program that a person can pick
 for a session. This is what has to stand before that: OpenAI's own Codex, unmodified, that does nothing without a person's yes.
-No command starts it, no list names it, and no phone hears of it. Decision record 0019 has the design, what goes through the
+Decision record 0019 has the design, what goes through the
 gate, what it cannot hold, and what a new version has to pass.
 
 ### Gates
@@ -88,19 +176,16 @@ gate, what it cannot hold, and what a new version has to pass.
 
 ### What a user of monad will notice
 
-- Nothing yet but the size: a checkout gets Codex with `bun install`, 385 to 509 MB for each kind of computer.
+- The size: a checkout gets Codex with `bun install`, 385 to 509 MB for each kind of computer.
 
 ### Limits that remain
 
-- Codex is available only where every test has passed (`CODEX_PASSED_ON`): so far a Mac with Apple's chip and Linux on ARM. Windows and
-  Linux on Intel have passed in CI since, and are added with the next step.
+- Codex is available only where every test has passed (`CODEX_PASSED_ON`), which was a Mac with Apple's chip and Linux on ARM.
 - On Windows Codex has no sandbox without a setup of its own. What the tests expect there was read in Codex's source, and
   holds on GitHub's Windows. No person has used it on one.
-- No real account and no real model was tried. What an account brings has to be looked at before Codex is offered.
-- A command that got a yes can run outside the sandbox when Codex asks for that. The card of the next step has to say so each time, and
-  name the folder when it is not the session's: the title does not.
+- No real account and no real model was tried.
+- A command that got a yes can run outside the sandbox when Codex asks for that.
 - When Codex itself crashes, a command that got a yes and still runs goes on, also after the session.
-- monad sets no mode for Codex, since the gate refuses each. The next step needs a row in the table of harnesses that can have none.
 
 ## Claude Code 2.1.355: the pinned adapter raised
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   type AnswerResult,
+  commandRefusal,
   type DeviceRecord,
   type DeviceStore,
   type MadeCard,
@@ -136,9 +137,9 @@ export class AppQuestions {
   answer(device: DeviceRecord, sessionId: SessionId, key: string, answer: Answer): Outcome<AnswerReceipt> {
     const { manager, projects, devices } = this.options;
     const note = answer.note ?? undefined;
-    const refuse = (why: AppErrorCode) => {
+    const refuse = (why: AppErrorCode, sentence?: string) => {
       devices.audit("answer_refused", { deviceId: device.id, detail: { sessionId, question: key, why } });
-      return no<AnswerReceipt>(why);
+      return no<AnswerReceipt>(why, sentence === undefined ? undefined : new Error(sentence));
     };
     const late = (settled: SettledQuestion) => {
       const mine = settled.by?.kind === "device" && settled.by.deviceId === device.id;
@@ -192,7 +193,7 @@ export class AppQuestions {
       return refuse("queue_full");
     }
     if (note !== undefined && refusesCommand(record.backend, [{ type: "text", text: note }])) {
-      return refuse("command_refused");
+      return refuse("command_refused", commandRefusal(record.backend));
     }
 
     // On record before it counts: an answer that no audit has is not given.

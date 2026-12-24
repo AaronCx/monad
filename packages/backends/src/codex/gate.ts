@@ -1,4 +1,7 @@
-import { realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname } from "node:path";
+import { foldLoosely } from "@aaroncx/engine";
 import { CODEX_FEATURES } from "./home.ts";
 import { CODEX_VERSION } from "./pair.ts";
 import { TRIAL_PROVIDER, type TrialModel } from "./trial.ts";
@@ -13,7 +16,8 @@ import { TRIAL_PROVIDER, type TrialModel } from "./trial.ts";
  *    person. What the adapter asks for, its modes above all, counts for nothing.
  * 3. Before a conversation starts or goes on, it lets Codex show that it holds the folder for untrusted, that nothing is
  *    on that monad does not know, that the model is offered no tool that monad does not know, and that a command asks.
- * 4. It lets an answer be a yes to one action or a no, and ends Codex when Codex does something without having asked.
+ * 4. It lets an answer be a yes to one action or a no, and ends Codex when Codex does something without having asked, or
+ *    asks about two things in a way in which a yes to one could count for the other.
  *
  * It decides nothing about an action and keeps nothing of what is said.
  */
@@ -107,8 +111,55 @@ export interface GateOptions {
   toAdapter(message: Message): void;
   /** Codex showed for this conversation that it asks. Called before the adapter hears of the conversation. */
   proved(thread: string): void;
+  /** Codex gets a message of the person's in this conversation. Called before it does. */
+  given(thread: string): void;
+  /** The gate said no to a change of Codex's by itself, and nobody was asked. Codex takes that for a no of the person's. */
+  refused(): void;
   /** Codex may not go on. Called before the adapter hears of it, and then the message fails. */
   ended(sentence: string): void;
+}
+
+/** A patch as Codex reports it before it asks: what it is, and each place that it reads, writes or takes away. */
+interface Patch {
+  about: string;
+  paths: string[];
+}
+
+/** What something is about, short enough to keep for as long as Codex runs. */
+const markOf = (about: unknown): string => createHash("sha256").update(JSON.stringify(about)).digest("base64");
+
+/** Whether the system takes capitals and small letters for the same name. */
+const FOLDS_NAMES = process.platform === "darwin" || process.platform === "win32";
+
+/** Whether something is at a path: also a link that leads nowhere, through which a program can still write. */
+export function isThere(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The same for every name of one file: through a link, by a second name of it, in capitals where those do not count. Undefined
+ * where that is not to be known.
+ */
+function placeOf(path: string): string | undefined {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    const [folder, name] = [dirname(path), basename(path).normalize("NFC")];
+    const place = folder === path || name === ".." || isThere(path) ? undefined : placeOf(folder);
+    return place && `${place}/${FOLDS_NAMES ? foldLoosely(name) : name}`;
+  }
+}
+
+/** Whether a patch names one place twice, or could: what is there after it then depends on the order in which Codex goes through it. */
+function namesOneTwice({ paths }: Patch): boolean {
+  const places = paths.map(placeOf);
+  return places.length > 1 && (places.includes(undefined) || new Set(places).size < places.length);
 }
 
 export class Gate {
@@ -120,6 +171,9 @@ export class Gate {
   private allowed = new Set<string>();
   /** The questions that wait for the person, with the command or change each is about. */
   private questions = new Map<number | string, string>();
+  /** What Codex has asked about under each name of a command or change (markOf). */
+  private asked = new Map<string, string>();
+  private patches = new Map<string, Patch>();
   /** The gate's own requests that wait for Codex. */
   private own = new Map<string, (message: Message) => void>();
   private ownCount = 0;
@@ -217,6 +271,9 @@ export class Gate {
     }
     this.threads.set(threadId, model);
     const kept = { threadId, input, clientUserMessageId, effort, summary, serviceTier, model };
+    // A Codex that is gone does not answer, and the message counts as one that it never had.
+    await this.ask("configRequirements/read", {});
+    this.options.given(threadId);
     this.options.toCodex({ id, method: "turn/start", params: { ...kept, ...TURN } });
   }
 
@@ -272,7 +329,21 @@ export class Gate {
       this.options.toCodex({ id, result: { decision: "decline" } });
       return;
     }
-    this.questions.set(id, params.itemId);
+    const { itemId, command, cwd } = params;
+    const patch = isCommand ? undefined : this.patches.get(itemId);
+    // Codex keeps one waiting question for each name, so of two a yes to the first runs the second.
+    const about = markOf([method, command, cwd, patch?.about]);
+    if ([...this.questions.values()].includes(itemId) || (this.asked.get(itemId) ?? about) !== about) {
+      throw new GateError("Codex asked about two things under one name, and a yes to one could count for the other. So monad ended it.");
+    }
+    // One that moves onto itself is gone, and of two that move to one place the first is.
+    if (patch !== undefined && namesOneTwice(patch)) {
+      this.options.refused();
+      this.options.toCodex({ id, result: { decision: "decline" } });
+      return;
+    }
+    this.asked.set(itemId, about);
+    this.questions.set(id, itemId);
     const choices = isCommand ? { availableDecisions: ["accept", "decline"] } : {};
     this.options.toAdapter({ id, method, params: { ...rest, ...choices } });
   }
@@ -282,7 +353,14 @@ export class Gate {
     if (method === "thread/settings/updated" && this.threads.has(params.threadId)) {
       this.checkPolicy(params.threadSettings, params.threadSettings.sandboxPolicy);
     }
-    const { type, id, tool, status, exitCode } = params.item ?? {};
+    const { type, id, tool, status, exitCode, changes } = params.item ?? {};
+    if (method === "item/started") {
+      this.allowed.delete(id); // The yes was to another one with this name.
+    }
+    if (method === "item/started" && type === "fileChange") {
+      const paths = (changes as Json[]).flatMap(({ path, kind }) => [path, ...(kind.move_path == null ? [] : [kind.move_path])]);
+      this.patches.set(id, { about: markOf(changes), paths });
+    }
     const isKnown = ITEMS.has(type) || (type === "mcpToolCall" && RESOURCES.includes(tool));
     if (params.item !== undefined && !isKnown) {
       throw new GateError(`Codex used something that monad does not know (${type}), so monad ended it.`);

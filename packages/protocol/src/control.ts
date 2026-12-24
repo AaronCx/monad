@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MachineBackendSchema } from "./app-writing.ts";
+import { BackendStateSchema, MachineBackendSchema } from "./app-writing.ts";
 import { StoredBackendIdSchema } from "./backend.ts";
 import { EventRecordSchema } from "./events.ts";
 import {
@@ -39,11 +39,15 @@ export const DaemonStatusSchema = z.object({
 });
 export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
 
+/** How a harness stands. No phone hears of one that this computer cannot have at all (`not_available`). */
+export const HarnessStateSchema = z.enum([...BackendStateSchema.options, "not_available"]);
+export type HarnessState = z.infer<typeof HarnessStateSchema>;
+
 /**
  * An entry of the list of harnesses as the computer's own person sees it: `detail` says why a harness is not ready with
  * the paths, addresses and commands that the phone's list leaves out.
  */
-export const HarnessEntrySchema = z.object({ ...MachineBackendSchema.shape, detail: z.string().optional() });
+export const HarnessEntrySchema = z.object({ ...MachineBackendSchema.shape, state: HarnessStateSchema, detail: z.string().optional() });
 export type HarnessEntry = z.infer<typeof HarnessEntrySchema>;
 
 /** Response of GET /v1/harness, which looks at every harness before it answers. */
@@ -106,8 +110,8 @@ export const ReviewRequestSchema = z.object({
   trust: TrustLevelSchema.optional(),
   /** --install: install an untrusted PR's dependencies anyway. */
   install: z.boolean().optional(),
-  /** The only value in M2; the field exists so M4 does not change the API. */
-  backend: z.literal("claude-acp").optional(),
+  /** A review runs only with Claude. Codex is read here too, so that the refusal can say what to take instead. */
+  backend: z.enum(["claude-acp", "codex-acp"]).optional(),
 });
 export type ReviewRequest = z.infer<typeof ReviewRequestSchema>;
 

@@ -1149,6 +1149,7 @@ export const CLAUDE_HARNESS: AcpHarness = {
   id: "claude-code",
   name: "Claude Code",
   version: CLAUDE_CODE_VERSION,
+  commandEnv: BACKEND_CMD_ENV,
   command: resolveBackendCommand,
   /**
    * Decision record 0007: review runs in plan mode (the vendor's own read-only

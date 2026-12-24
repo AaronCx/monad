@@ -9,9 +9,10 @@ export const NATIVE_PROVIDERS = ["openai-compatible", "anthropic", "openai", "op
 export type NativeProvider = (typeof NATIVE_PROVIDERS)[number];
 export const NativeProviderSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
 
-/** A parsed id: `claude-acp`, or `native:<provider>/<model>[@<base url>]`. The string is what is stored. */
+/** A parsed id: `claude-acp`, `codex-acp`, or `native:<provider>/<model>[@<base url>]`. The string is what is stored. */
 export const BackendSpecSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("claude-acp") }),
+  z.object({ kind: z.literal("codex-acp") }),
   z.object({
     kind: z.literal("native"),
     provider: NativeProviderSchema,
@@ -61,8 +62,8 @@ const BASE_URL_START = /@(?=https?:\/\/)/i;
 
 /** Pure, never throws; undefined for anything that is not a valid id. */
 export function parseBackendId(id: string): BackendSpec | undefined {
-  if (id === "claude-acp") {
-    return { kind: "claude-acp" };
+  if (id === "claude-acp" || id === "codex-acp") {
+    return { kind: id };
   }
   const match = /^native:([^/]+)\/(.*)$/su.exec(id);
   if (!match) {
@@ -83,7 +84,7 @@ function backendIdMessage(id: unknown): string {
   const raw = typeof id === "string" ? id.split(BASE_URL_START).slice(1).join("@") : "";
   const href = parseUrl(raw)?.href;
   const hint = href && href !== raw && safeBaseUrl(href) ? `; write the base URL as ${href}` : "";
-  return `expected "claude-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)${hint}`;
+  return `expected "claude-acp", "codex-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)${hint}`;
 }
 
 /** Strict: what a caller may ask for (session/new, CLI flags, createRecord). */

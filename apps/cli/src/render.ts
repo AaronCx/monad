@@ -117,7 +117,8 @@ export class Renderer {
   constructor(options: RendererOptions = {}) {
     this.thoughts = options.thoughts ?? false;
     this.divider = options.divider ?? false;
-    this.agentLabel = parseBackendId(options.backend ?? "")?.kind === "native" ? "agent" : "claude";
+    const kind = parseBackendId(options.backend ?? "")?.kind;
+    this.agentLabel = kind === "native" ? "agent" : kind === "codex-acp" ? "codex" : "claude";
     this.useColor = Boolean(process.stdout.isTTY) && allowsColor(process.env);
     this.live = new Promise((resolve) => {
       this.wentLive = resolve;

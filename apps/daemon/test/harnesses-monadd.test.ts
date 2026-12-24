@@ -127,7 +127,10 @@ test("a phone learns what is wrong, and only the computer learns where", async (
   expect(asked()[0]?.cwd).toBe(home);
   const looks = asked().length;
 
-  const here = ListHarnessesResponseSchema.parse(await control(running, "/v1/harness"));
+  const list = ListHarnessesResponseSchema.parse(await control(running, "/v1/harness")).backends;
+  // Codex is for the person at the computer only, right after Claude, and how it stands is codex-monadd.test.ts's.
+  expect(list.findIndex(({ id }) => id === "codex-acp")).toBe(1);
+  const here = { backends: list.filter(({ id }) => id !== "codex-acp") };
   const told = (await machine()).backends?.map(({ permissions: _, ...entry }) => entry);
   expect(here.backends.map(({ detail: _, ...entry }) => entry)).toEqual(told as typeof here.backends);
   expect(here.backends[1]?.detail).toBe(`nothing listens at ${baseURL}, the base URL in providers.json`);

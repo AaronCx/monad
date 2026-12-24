@@ -1,4 +1,5 @@
 import type { ChangedFile, CheckResult, FilePatternCheckConfig } from "../types";
+import { withoutIgnorable } from "../ignorable";
 import { statusFromFindings } from "./status";
 
 // Directory artifact patterns are prefixed with `**/` so they match at ANY
@@ -79,10 +80,7 @@ function globToRegex(pattern: string, flags: string): RegExp {
  * without the code points HFS+ leaves out.
  */
 function foldPath(path: string): string {
-  return path
-    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
-    .toUpperCase()
-    .toLowerCase();
+  return withoutIgnorable(path).toUpperCase().toLowerCase();
 }
 
 type Matches = (path: string) => boolean;

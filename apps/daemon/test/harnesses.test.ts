@@ -28,6 +28,11 @@ const LOCAL: NativeSetup = { models: [QWEN], providers: [at(localServer)] };
 const BOX = { machine: "Build box", secret: "the token of the examples" };
 const NONE: NativeSetup = { models: [], wrong: { hint: "", detail: "" } };
 
+/** Codex, which only the list for the computer has, right after Claude (its own tests are below). */
+const CODEX: Pick<HarnessesOptions, "lookAtCodex"> = { lookAtCodex: async () => ({ state: "ready" }) };
+/** The list for the computer after a new look, without that entry. */
+const looked = async (harnesses: Harnesses) => (await harnesses.look(BOX)).filter(({ id }) => id !== "codex-acp") as ReturnType<Harnesses["list"]>;
+
 /** For a list in which no server is asked for its models. */
 const NO_SERVERS: Pick<HarnessesOptions, "lookAtServer" | "used"> = {
   lookAtServer: () => () => Promise.reject(new Error("no server is asked here")),
@@ -263,8 +268,8 @@ describe("what a phone gets", () => {
   });
 
   async function unreachableServer(): Promise<HarnessLook> {
-    const harnesses = new Harnesses({ lookAtClaude: () => claude("authenticated"), native: () => LOCAL, isListening: async () => false, ...NO_SERVERS });
-    const [, loop] = await harnesses.look(BOX);
+    const harnesses = new Harnesses({ ...CODEX, lookAtClaude: () => claude("authenticated"), native: () => LOCAL, isListening: async () => false, ...NO_SERVERS });
+    const [, loop] = await looked(harnesses);
     expect(loop?.detail).toBe(`nothing listens at ${localServer}, the base URL in providers.json`);
     return { state: loop?.state ?? "unknown", hint: loop?.hint, detail: loop?.detail };
   }
@@ -359,7 +364,7 @@ describe("what was seen is kept", () => {
 
   test("a request is answered at once with what is known, and one look runs at a time", async () => {
     const { look, begun, end } = looks();
-    const harnesses = new Harnesses({ lookAtClaude: look, native: () => NONE, isListening: async () => true, ...NO_SERVERS });
+    const harnesses = new Harnesses({ ...CODEX, lookAtClaude: look, native: () => NONE, isListening: async () => true, ...NO_SERVERS });
     expect([states(harnesses), states(harnesses)]).toEqual([
       ["unknown", "not_installed"],
       ["unknown", "not_installed"],
@@ -389,7 +394,7 @@ describe("what was seen is kept", () => {
 
   test("the computer's own person gets a new look, which phones see too", async () => {
     const { look, begun, end } = looks();
-    const harnesses = new Harnesses({ lookAtClaude: look, native: () => NONE, isListening: async () => true, ...NO_SERVERS });
+    const harnesses = new Harnesses({ ...CODEX, lookAtClaude: look, native: () => NONE, isListening: async () => true, ...NO_SERVERS });
     harnesses.list(BOX);
     await end({ state: "not_signed_in" });
     const looking = harnesses.look(BOX);
@@ -405,6 +410,7 @@ describe("what was seen is kept", () => {
     const listening = new Set<string>();
     const asked: string[] = [];
     const harnesses = new Harnesses({
+      ...CODEX,
       lookAtClaude: async () => ({ state: "ready" }),
       native: () => native,
       isListening: async (baseURL) => {
@@ -439,6 +445,7 @@ describe("what was seen is kept", () => {
     const models = [QWEN, ...["studio", "twin", "ollama"].map((name) => ({ id: `native:${name}/llama`, model: "llama" }))];
     const asked: string[] = [];
     const harnesses = new Harnesses({
+      ...CODEX,
       lookAtClaude: async () => ({ state: "ready" }),
       native: () => ({ models, providers: [at(localServer), studio, twin, ollama] }),
       isListening: async (baseURL) => {
@@ -447,7 +454,7 @@ describe("what was seen is kept", () => {
       },
       ...NO_SERVERS,
     });
-    const list = await harnesses.look(BOX);
+    const list = await looked(harnesses);
     expect(list.map(({ state }) => state)).toEqual(["ready", "ready", "unreachable", "unreachable", "unreachable"]);
     const hint = (name: string) => `The server ${name} on the computer does not answer. Start it there.`;
     expect(list.slice(2).map(({ hint, detail }) => [hint, detail])).toEqual([
@@ -460,24 +467,29 @@ describe("what was seen is kept", () => {
     expect(asked.filter((baseURL) => baseURL === localServer)).toHaveLength(1);
   });
 
+  test("Codex is in the list for the computer only, right after Claude, with all that was seen of it", async () => {
+    const detail = "Codex is not available here: for a reason.";
+    const harnesses = new Harnesses({ ...NO_SERVERS, lookAtClaude: () => claude("authenticated"), lookAtCodex: async () => ({ state: "not_available", detail }), native: () => LOCAL, isListening: async () => true });
+    const list = await harnesses.look(BOX);
+    expect(list.map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", QWEN.id]);
+    expect(list[1]).toEqual({ id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, state: "not_available", detail });
+    expect(harnesses.list(BOX).map(({ id }) => id)).toEqual(["claude-acp", QWEN.id]);
+  });
+
   test("the end of monadd ends the look, and waits until its program is gone", async () => {
-    let ended = false;
-    const harnesses = new Harnesses({
-      lookAtClaude: (signal) =>
-        new Promise((resolve) => {
-          signal.addEventListener("abort", async () => {
-            await Bun.sleep(20);
-            ended = true;
-            resolve({ state: "unknown" });
-          });
-        }),
-      native: () => NONE,
-      isListening: async () => true,
-      ...NO_SERVERS,
-    });
-    harnesses.list(BOX);
+    let ended = 0;
+    const slow = (signal: AbortSignal) =>
+      new Promise<HarnessLook>((resolve) => {
+        signal.addEventListener("abort", async () => {
+          await Bun.sleep(20);
+          ended += 1;
+          resolve({ state: "unknown" });
+        });
+      });
+    const harnesses = new Harnesses({ ...NO_SERVERS, lookAtClaude: slow, lookAtCodex: slow, native: () => NONE, isListening: async () => true });
+    void harnesses.look(BOX);
     await harnesses.close();
-    expect(ended).toBe(true);
+    expect(ended).toBe(2);
   });
 });
 
@@ -506,6 +518,7 @@ describe("servers that are asked for their models", () => {
   });
   const asking = (env: Record<string, string>) =>
     new Harnesses({
+      ...CODEX,
       lookAtClaude: async () => ({ state: "ready" }),
       native: (found) => nativeSetup(env, [], found),
       isListening: async (baseURL) => {
@@ -617,7 +630,7 @@ describe("servers that are asked for their models", () => {
   test("a server that has not said yet what its models can do is one to ask again, and has no broken model and none too few", async () => {
     ollama.state.silent = ["/api/show"];
     const unsaid = "Open the list again in a moment.";
-    expect(said(await harnesses.look(BOX))).toEqual([`ollama unknown: ollama has not said yet what 1 of its models can do. ${unsaid}`]);
+    expect(said(await looked(harnesses))).toEqual([`ollama unknown: ollama has not said yet what 1 of its models can do. ${unsaid}`]);
     const place = { id: "pc", baseURL: "http://192.0.2.7:11434/v1", here: false, paid: false, keyed: false };
     const list = (look: ServerLook, model?: string) =>
       harnessList({ state: "ready" }, { models: model === undefined ? [] : [{ id: `native:pc/${model}`, model }], servers: [{ provider: "pc", look }], providers: [place] }, BOX);
@@ -757,6 +770,7 @@ describe("servers that are asked for their models", () => {
     const HERE = "127.0.0.1";
     const seen: Record<string, ServerLook> = { [PC]: { is: "off" }, [HERE]: { is: "off" } };
     harnesses = new Harnesses({
+      ...CODEX,
       lookAtClaude: async () => ({ state: "ready" }),
       native: (found) => nativeSetup({ MONAD_HOME: home, MONAD_OLLAMA_PORT: ollama.port }, [], found),
       isListening: async () => true,
@@ -817,6 +831,7 @@ describe("servers that are asked for their models", () => {
     await harnesses.close();
     const ends: ((look: ServerLook) => void)[] = [];
     harnesses = new Harnesses({
+      ...CODEX,
       lookAtClaude: async () => ({ state: "ready" }),
       native: (found) => nativeSetup({ MONAD_HOME: home }, [], found),
       isListening: async () => true,
@@ -838,12 +853,12 @@ describe("servers that are asked for their models", () => {
   });
 
   test("the person at the computer waits for a new look, and a slow server is no reason for an error", async () => {
-    expect(said(await harnesses.look(BOX))).toEqual(["ollama/qwen3:8b ready"]);
+    expect(said(await looked(harnesses))).toEqual(["ollama/qwen3:8b ready"]);
     ollama.state.models = { new: { context: 40_960 } };
-    expect(said(await harnesses.look(BOX))).toEqual(["ollama/new ready"]);
+    expect(said(await looked(harnesses))).toEqual(["ollama/new ready"]);
     ollama.state.silent = ["/api/show"];
     ollama.state.models = { new: { context: 40_960 }, slow: { context: 40_960 } };
-    expect(said(await harnesses.look(BOX))).toEqual(["ollama/new ready", "ollama unknown: ollama has not said yet what 1 of its models can do. Open the list again in a moment."]);
+    expect(said(await looked(harnesses))).toEqual(["ollama/new ready", "ollama unknown: ollama has not said yet what 1 of its models can do. Open the list again in a moment."]);
     // The look ended before it had them all, so the next one is due, and the question goes on or is asked again.
     ollama.state.silent = [];
     await until(["ollama/new ready", "ollama/slow ready"]);

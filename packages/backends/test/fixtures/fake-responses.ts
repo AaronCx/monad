@@ -4,21 +4,25 @@
  * of a turn gets the next item that the test put into `next`, and a plain "done" when there is none.
  */
 
-/** One item of a model's answer. A function gets what the last tool call gave back. */
+/** One item of a model's answer. A function gets what the last tool call gave back. Several in one answer are called at once. */
 export type Item = Record<string, unknown>;
-export type NextItem = Item | ((lastOutput: string) => Item);
+export type NextItem = Item | Item[] | ((lastOutput: string) => Item);
 
 export interface FakeResponses {
   url: string;
   next: NextItem[];
   /** Every request to a model, as it came. */
   requests: Array<{ model: string; tools: string[]; input: Array<Record<string, unknown>> }>;
+  /** The effort that each of them asked for. */
+  efforts: Array<string | undefined>;
   /** Every other request, as "METHOD /path". */
   others: string[];
   /** The names of the connector tools that were called at the account's server. */
   connectorCalls: string[];
   /** The settings of the account's organization, as its server gives them to a plan that can have some. */
   bundle: Record<string, unknown>;
+  /** What the model's server answers instead of the next item. */
+  refuse?: { status: number; body: unknown };
   /** How long the model takes for each answer. */
   delayMs: number;
   stop(): void;
@@ -92,11 +96,12 @@ function connectorAnswer(message: { id?: unknown; method?: string; params?: { na
 
 export function startFakeResponses(): FakeResponses {
   const requests: FakeResponses["requests"] = [];
+  const efforts: FakeResponses["efforts"] = [];
   const next: NextItem[] = [];
   const others: string[] = [];
   const connectorCalls: string[] = [];
   let count = 0;
-  const fake = { next, requests, others, connectorCalls, bundle: {}, delayMs: 0 };
+  const fake: Omit<FakeResponses, "url" | "stop"> = { next, requests, efforts, others, connectorCalls, bundle: {}, delayMs: 0 };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -122,20 +127,24 @@ export function startFakeResponses(): FakeResponses {
           ? connectorAnswer(JSON.parse(text), connectorCalls)
           : new Response("no", { status: 404 });
       }
-      const body = JSON.parse(text) as { model: string; tools?: unknown; input: Array<Record<string, unknown>> };
+      const body = JSON.parse(text) as { model: string; tools?: unknown; input: Array<Record<string, unknown>>; reasoning?: { effort?: string } };
       const tools = [body.tools, ...body.input.map((item) => item.tools)].flatMap(namesIn);
       requests.push({ model: body.model, tools, input: body.input });
+      efforts.push(body.reasoning?.effort);
       await Bun.sleep(fake.delayMs);
+      if (fake.refuse) {
+        return Response.json(fake.refuse.body, { status: fake.refuse.status });
+      }
       // Codex wants the conversation made shorter, which is no part of a turn.
       const isCompaction = body.input.at(-1)?.type === "compaction_trigger";
       const planned = isCompaction ? { type: "compaction", encrypted_content: "shorter" } : next.shift();
-      const item = typeof planned === "function" ? planned(lastOutput(body.input)) : (planned ?? said("done"));
+      const items = [typeof planned === "function" ? planned(lastOutput(body.input)) : (planned ?? said("done"))].flat();
       count += 1;
       const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
       const usage = { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 };
       return new Response(
         event("response.created", { response: { id: `answer_${count}` } }) +
-          event("response.output_item.done", { output_index: 0, item: { id: `item_${count}`, call_id: `call_${count}`, ...item } }) +
+          items.map((item, at) => event("response.output_item.done", { output_index: at, item: { id: `item_${count}_${at}`, call_id: `call_${count}_${at}`, ...item } })).join("") +
           event("response.completed", { response: { id: `answer_${count}`, usage } }),
         { headers: { "content-type": "text/event-stream" } },
       );

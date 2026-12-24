@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
-import { refusesCommand, withoutRefusedCommands } from "../src/vendor-commands.ts";
+import { commandRefusal, refusesCommand, withoutRefusedCommands } from "../src/vendor-commands.ts";
 
 /** What each of these does when it is sent: packages/backends/test/vendor-commands.test.ts. */
 
@@ -39,6 +39,19 @@ test("only for Claude: to another agent it is a text like any other", () => {
   expect(refusesCommand("native:openai-compatible/qwen", [text("/plugin")])).toBe(false);
 });
 
+test("for Codex those that monad's gate refuses, each with Codex's name in the sentence", () => {
+  const codex = (...prompt: ContentBlock[]) => refusesCommand("codex-acp", prompt);
+  for (const name of ["plan", "rename", "compact", "mcp", "review", "review-branch", "review-commit", "goal", "logout"]) {
+    expect([name, codex(text(`/${name}`)), codex(text(` /${name.toUpperCase()} it`)), codex(text("so"), text(`/${name}`))]).toEqual([name, true, true, true]);
+  }
+  for (const words of ["/status", "/skills", "$skill", "/plugin", "/config a=b", "/reviews", "/mine", "review it", "go\n/review"]) {
+    expect([words, codex(text(words))]).toEqual([words, false]);
+  }
+  expect(refused(text("/review"))).toBe(false);
+  expect(commandRefusal("codex-acp")).toBe("This command works only in Codex's own terminal.");
+  expect([commandRefusal("claude-acp"), commandRefusal(undefined)]).toEqual(Array(2).fill("This command works only in Claude's own terminal."));
+});
+
 test("a refused command is not in the list that clients offer, and nothing else of an update changes", () => {
   const offer = (...names: string[]): SessionNotification => ({
     sessionId: "s",
@@ -47,6 +60,7 @@ test("a refused command is not in the list that clients offer, and nothing else 
   const offered = offer("compact", "config", "mcp:server:prompt", "plugin", "mine");
   expect(withoutRefusedCommands("claude-acp", offered)).toEqual(offer("compact", "mine"));
   expect(withoutRefusedCommands("native:openai-compatible/qwen", offered)).toEqual(offered);
+  expect(withoutRefusedCommands("codex-acp", offer("status", "review", "compact", "skills"))).toEqual(offer("status", "skills"));
   const said: SessionNotification = {
     sessionId: "s",
     update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "/plugin" } },

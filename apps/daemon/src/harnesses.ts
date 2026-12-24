@@ -1,4 +1,4 @@
-import { type HarnessLook, HARNESSES } from "@aaroncx/backends";
+import { type CodexLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
@@ -63,6 +63,9 @@ export function receiverOf(backend: string, env: Record<string, string | undefin
   return { mark, ask };
 }
 
+/** An entry that a phone can get too. Its `detail` is for the computer alone. */
+export type ListedHarness = MachineBackend & Pick<HarnessEntry, "detail">;
+
 /**
  * The list, from what was seen. Claude is always first, and monad's own loop is in it without a model too. `seen` says
  * how a server on this computer stands.
@@ -72,7 +75,7 @@ export function harnessList(
   native: NativeSetup,
   computer: Computer,
   seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
-): HarnessEntry[] {
+): ListedHarness[] {
   const { id, name } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { ...HARNESSES.native };
   const places = new Map((native.providers ?? []).map((place) => [place.id, place]));
@@ -81,7 +84,7 @@ export function harnessList(
     return place && { provider: providerOf(place, computer) };
   };
   const asked = new Map((native.servers ?? []).map(({ provider, look }) => [provider, look]));
-  const list: HarnessEntry[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
+  const list: ListedHarness[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
   for (const { id, model, holdsLittle } of native.models) {
     const place = places.get(providerName(id));
     const look = !place
@@ -119,7 +122,7 @@ export function harnessList(
  * What the list would have of these ids, where providers.json does not name their models: a session can run on one all the
  * same, as one that was started at the computer. No server is asked whether it is there. One that cannot run is left out.
  */
-export function unlisted(ids: string[], env: Record<string, string | undefined>, computer: Computer): HarnessEntry[] {
+export function unlisted(ids: string[], env: Record<string, string | undefined>, computer: Computer): ListedHarness[] {
   return harnessList({ state: "unknown" }, nativeSetup(env, ids), computer).filter(({ id }) => ids.includes(id));
 }
 
@@ -135,7 +138,7 @@ function providerName(id: string): string {
  */
 const LOOK_COUNTS_MS = 5 * 60_000;
 const WRONG_COUNTS_MS = 30_000;
-const lookCounts = ({ state }: HarnessLook) => (state !== "ready" && state !== "unknown" ? WRONG_COUNTS_MS : LOOK_COUNTS_MS);
+const lookCounts = ({ state }: CodexLook) => (state !== "ready" && state !== "unknown" ? WRONG_COUNTS_MS : LOOK_COUNTS_MS);
 /**
  * A server and its models come and go while somebody is at it. Where a look ended before it had them all, the next one is due,
  * and so it is where nobody was found on this computer: who reads "Start it there" does that, and asks for the list again.
@@ -205,6 +208,8 @@ const UNKNOWN: HarnessLook = { state: "unknown" };
 export interface HarnessesOptions {
   /** Looks whether Claude Code could run a session now. Never throws, and ends its program when the signal aborts. */
   lookAtClaude: (signal: AbortSignal) => Promise<HarnessLook>;
+  /** The same for Codex (lookAtCodex). */
+  lookAtCodex: (signal: AbortSignal) => Promise<CodexLook>;
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
   native: (found: Found) => NativeSetup;
   isListening: (baseURL: string) => Promise<boolean>;
@@ -218,6 +223,8 @@ export interface HarnessesOptions {
 export class Harnesses {
   private readonly stopping = new AbortController();
   private readonly claude: Kept<HarnessLook>;
+  /** Only looked at for the computer: no phone hears of Codex yet (decision record 0020). */
+  private readonly codex: Kept<CodexLook>;
   /** The servers on this computer that are only knocked at, by their address: two names can be one server. */
   private readonly servers = new Map<string, Kept<HarnessLook>>();
   /** Those that are asked for their models. */
@@ -225,22 +232,26 @@ export class Harnesses {
 
   constructor(private readonly options: HarnessesOptions) {
     this.claude = new Kept(() => options.lookAtClaude(this.stopping.signal), lookCounts);
+    this.codex = new Kept(() => options.lookAtCodex(this.stopping.signal), lookCounts);
   }
 
   /** The list as far as it is known now, in the words for this computer. */
-  list(computer: Computer): HarnessEntry[] {
+  list(computer: Computer): ListedHarness[] {
     return this.listed(this.native((server) => server.now()), computer);
   }
 
-  /** The list after a new look at everything. */
+  /** The list for the computer's own person, after a new look at everything: Codex is in it, right after Claude. */
   async look(computer: Computer): Promise<HarnessEntry[]> {
     const asked: Promise<unknown>[] = [this.claude.fresh()];
+    const codex = this.codex.fresh();
     const native = this.native((server) => {
       asked.push(server.fresh());
       return server.seen;
     });
     await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh())]);
-    return this.listed(this.native((server) => server.seen), computer);
+    const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer) as [ListedHarness, ...ListedHarness[]];
+    const { id, name } = HARNESSES["codex-acp"];
+    return [claude, { id: "codex-acp", name, harness: { id, name }, ...(await codex) }, ...rest];
   }
 
   /**
@@ -277,13 +288,13 @@ export class Harnesses {
     await atMost(LOOK_FOR_MS, looking);
   }
 
-  /** monadd stops: the vendor's program that is being asked ends first. A question to a server is let go. */
+  /** monadd stops: a vendor's program that is being asked ends first. A question to a server is let go. */
   async close(): Promise<void> {
     this.stopping.abort();
-    await this.claude.idle();
+    await Promise.all([this.claude.idle(), this.codex.idle()]);
   }
 
-  private listed(native: NativeSetup, computer: Computer): HarnessEntry[] {
+  private listed(native: NativeSetup, computer: Computer): ListedHarness[] {
     const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, kept.now() ?? UNKNOWN]));
     return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen));
   }

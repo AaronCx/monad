@@ -235,7 +235,7 @@ describe("vendorModeAllowed", () => {
       ["fix", "acceptEdits", false],
     ];
     for (const [mode, vendorMode, allowed] of table) {
-      expect([mode, vendorMode, vendorModeAllowed(CLAUDE_HARNESS.modes, mode, vendorMode)]).toEqual([
+      expect([mode, vendorMode, vendorModeAllowed(CLAUDE_HARNESS.modes as Record<SessionMode, string>, mode, vendorMode)]).toEqual([
         mode,
         vendorMode,
         allowed,

@@ -1,7 +1,7 @@
 # 0019: Codex behind a gate that makes it ask
 
 Date: 2026-12-23
-Status: accepted. The gate is built and tested. Nothing offers Codex to anybody yet: no command, no entry in a list, no phone.
+Status: accepted. The gate is built and tested. Record 0020 has the harness that uses it.
 Context: a person is to pick the harness of a session, and the vendor's own program does the work (record 0016). After Claude
 Code comes Codex. Every session of monad's asks a person before each command, each change of a file and each foreign tool
 (records 0007, 0009 and 0018), so Codex has to do that too, or it is not there.
@@ -38,7 +38,7 @@ goes through the gate. It is `packages/backends/src/codex`:
 | `gate.ts` | what goes through, what is written into it, what Codex has to show, what an answer can be |
 | `trial.ts` | the model server that the gate itself plays for the trial |
 | `run.ts` | the gate as a program: starts Codex, reads both sides, reports |
-| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `ended`, `dispose` |
+| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `opened`, `ended`, `isRunning`, `given`, `refused`, `gone`, `dispose` |
 
 ### The pair
 
@@ -65,7 +65,12 @@ starts Bun.
 - The gate writes a report into a file of the start's own: that Codex asks in this conversation, or why it ended. `confirm(session)`
   fails without that line, and the caller sends no message before it. So a Codex that the adapter started without the gate gets
   no message, however well it answers. There is a test that starts one.
-- When Codex ends, the adapter would start it again. After the gate ended it, a second gate ends at once.
+- When Codex or the gate is gone, the adapter would start both again by itself. A start has one gate: a second one ends at once. So each
+  Codex is one that the caller started, and `isRunning()` says when it is gone.
+- The gate also reports each message before Codex gets it, after Codex has answered a request just before. `given()` counts them, so the
+  caller knows whether Codex had a message when something ends.
+- And it reports each change that it refuses by itself. `refused()` counts them, so the caller can say it: Codex hears "rejected by user" then,
+  though nobody was asked.
 - `prepareCodexStart` itself refuses where the tests have not passed (below), whoever calls it.
 - It also refuses a folder that holds monad's state folder, as the home folder does, or that is in it, but for the worktrees and
   folders that monad makes for sessions. In the sandbox a command may write in the whole folder of the session, so one yes to a
@@ -152,6 +157,18 @@ else is a no. A question about more than one action (rights that stay, input for
 no by itself, and so does every question of a kind that monad does not know. The gate remembers what got a yes. When Codex reports
 a command or a change that got none, or uses a tool that is not on the list, the gate ends it at once.
 
+**One name is one thing.** The model gives each call its name, and can give two calls the same one. Codex keeps one waiting question for each
+name, so with two at once a yes to `ls` ran the other one. The gate ends Codex when it asks under a name whose question still waits, or
+about something else than it asked before under that name. The sentence is `Codex asked about two things under one name, and a yes to one
+could count for the other. So monad ended it.` The same command once more after its answer is Codex's second question, to run
+it outside the sandbox, and goes on to the person. A new start under a name that had a yes needs one of its own.
+
+**One place is there once in a patch.** Codex goes through a patch file by file. A file that "moves" onto itself is gone after it, and
+where two files move to one place, or one moves to where a new one comes, one of them is lost without a word. A patch that names one
+place twice gets a no by itself, and the answer goes on. Places are compared as the file system has them: through links, by a
+second name of the same file, and on a Mac and on Windows in capitals and in the other letters that the Mac takes for the same, such as a sharp s
+for ss. Some names that are two files get a no too, above all on Windows, which takes fewer letters for the same. That loses nothing.
+
 ## What a yes means
 
 A command that asks for nothing special runs in Codex's sandbox after a yes: it writes in the folder and reaches no network. When
@@ -173,6 +190,10 @@ is a yes to all that the command does.
   Codex knew it, and it goes on after the session too. The next message works.
 - **Codex's own word, where nothing else shows it.** The gate reads what Codex reports. A Codex that did something and said nothing
   would not be ended. That is why the version is pinned, and why the tests look at the disk and at the servers.
+- **A second question under one name that comes within moments of a yes to the first.** Both come from one answer of the model, a few
+  thousandths of a second apart, and a person needs longer than that. A yes that was given in between could count for the second one.
+- **The moment between a message and its report.** A Codex that is killed in less than a thousandth of a second after it answered the gate has a
+  message by the report that it may not have read. It is not sent again.
 - **Settings that come between the look and the start.** The time is short, and it is there: a tool server that comes into the file
   just then would run with the conversation, and only then the gate would end Codex. Tried at 24 moments of a start, none ran. What
   comes and goes between two looks is not seen. Whoever writes into the user's own folders at that moment has the user's rights
@@ -190,33 +211,41 @@ is a yes to all that the command does.
 - **A new model of OpenAI's.** It is there only with the next pinned Codex.
 - **The real account.** All of this ran with OpenAI's provider inside Codex, as in a real session, but against a made-up sign-in and one
   made-up server on loopback. That server refuses the lasting connection (websocket) that Codex asks for first, so Codex used plain
-  requests. What the owner's account brings has to be looked at once with a real sign-in before Codex is offered.
+  requests. What a real account brings still has to be looked at once with a real sign-in. Nobody has made one yet (record 0020).
 
 ## What a caller has to do
 
-This is for the next step, which makes a harness out of it.
+`packages/backends/src/codex/backend.ts` does it (record 0020).
 
 - `prepareCodexStart`, start its command with its environment as the whole one, `initialize`, `session/new` or `session/load`, then
   `confirm(session)` before the first message. When a request fails or the program ends, the reason is in `ended()`.
+- **Give a name in `initialize`** (`clientInfo`), without a slash. Codex puts it before its own version, where the gate reads that.
+- **Wait for `gone()`** after the adapter has ended and before the same conversation is opened again: until then it is the old Codex's. A gate
+  or a Codex that has not ended after three seconds hangs, and `gone()` ends it, after a look that the number is still that program's.
+- **Start another one when `isRunning()` says no.** This start gets no second Codex.
+- **Keep a message that `given()` does not count.** Codex never had it.
+- **Take a load for done only when `opened(session)` says so.** Where Codex has nothing left of a conversation but its name, the adapter
+  answers a load as if it were there.
 - **Set no mode.** Every `session/set_mode` is refused, also to the mode that the session is in. The way in which Claude Code is started
-  sets a mode each time and ends the start when that fails, so the row of Codex in the table of harnesses needs a way to have none.
+  sets a mode each time and ends the start when that fails. So the row of Codex in the table of harnesses has none.
 - **Say on the card where a command runs.** The title is the command alone. When `rawInput.cwd` is not the session's folder, the card has
   to show it: `rm -rf build` can be meant for any folder.
 - **Say on the card that a command may run outside the sandbox**, from the first question on.
 - **Leave "always" out.** The adapter offers it for a change of a file, and the gate makes it a no.
 - **Give no tool servers, pictures or instructions.** They are dropped or refused.
 - **Without a sign-in** `session/new` fails with `Authentication required`. A sign-in through the adapter is refused. It is the pinned
-  Codex's own `login` with `CODEX_HOME` set to `codexHome()`, which nobody has tried yet.
+  Codex's own `login` with `CODEX_HOME` set to `codexHome()`: `monad harness login codex`.
 - **Keep paths off a phone.** Some sentences of `ended()` hold a folder of the computer.
 
 ## Where Codex is available
 
-`CODEX_PASSED_ON` names the kinds of computer on which every test has passed: a Mac with Apple's chip and Linux on ARM. Anywhere else
+`CODEX_PASSED_ON` names the kinds of computer on which every test has passed: a Mac with Apple's chip, and Linux on ARM and on Intel. Anywhere else
 the sentence, also from `prepareCodexStart`, is `Codex is not available here: on this kind of computer, monad's tests have not shown
 yet that Codex asks before everything it does.` CI runs the tests on Linux, Windows and the Mac, with a made-up server and no
-account. A kind is added when somebody has seen them pass on it. Windows and Linux on Intel passed in CI on
-2026-12-23, and are added when Codex is first offered. On Windows three tests are left out: a folder that cannot be read, a sandbox that
-Linux forbids, and an end by a kill of both programs. Intel's Mac was not run.
+account. A kind is added when somebody has seen them pass on it. Linux on Intel passed in CI on
+2026-12-23. So did Windows, but for three tests that are left out there: a folder that cannot be read, a sandbox that
+Linux forbids, and an end by a kill of both programs. A session rests on the last one, so Windows is not on the list (record 0020).
+Intel's Mac was not run.
 
 ## A new version
 

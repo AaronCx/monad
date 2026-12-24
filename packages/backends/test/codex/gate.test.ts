@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { Gate, GateError, type Message, REFUSED } from "../../src/codex/gate.ts";
 import { CODEX_FEATURES } from "../../src/codex/home.ts";
 import { CODEX_VERSION, resolveCodexPair } from "../../src/codex/pair.ts";
@@ -41,11 +41,17 @@ let codex: {
   refuses?: { code: number; message: string };
   /** Happens when a request comes in, before its answer. */
   meanwhile?: (message: Message) => void;
+  /** It answers nothing any more. */
+  isGone?: boolean;
 };
 let sent: Message[];
 let answers: Message[];
 let proved: string[];
 let ended: string[];
+/** How many changes the gate refused by itself, as it reports them. */
+let refused: number;
+/** The conversations that a message went to, each with how many messages Codex had got from the gate by then. */
+let given: Array<[thread: string, before: number]>;
 let gate: Gate;
 
 const SANDBOX = { type: "workspaceWrite", writableRoots: [], networkAccess: false };
@@ -65,10 +71,15 @@ beforeEach(() => {
   answers = [];
   proved = [];
   ended = [];
+  given = [];
+  refused = 0;
   let threads = 0;
   const reply = ({ id, method, params = {} }: Message) => {
     const give = (result: unknown) => gate.fromCodex({ id, result });
     codex.meanwhile?.({ id, method, params });
+    if (codex.isGone) {
+      return;
+    }
     switch (method) {
       case "initialize":
         return give(codex.initialize);
@@ -116,6 +127,10 @@ beforeEach(() => {
     },
     toAdapter: (message) => void answers.push(message),
     proved: (thread) => void proved.push(thread),
+    given: (thread) => void given.push([thread, sent.filter(({ method, id }) => method === "turn/start" && typeof id === "number").length]),
+    refused: () => {
+      refused += 1;
+    },
     ended: (sentence) => void ended.push(sentence),
   });
 });
@@ -235,6 +250,24 @@ describe("the requests of the adapter's", () => {
         sandboxPolicy: { ...SANDBOX, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
       },
     });
+  });
+
+  test("a message is reported before Codex has it, and one that Codex does not get never", async () => {
+    const threadId = await start();
+    const input = [{ type: "text", text: "go" }];
+    await ask("turn/start", { threadId: "another", input });
+    codex.tools = ["launch_rocket"];
+    await endedBy(() => ask("turn/start", { threadId, input, model: "second" }));
+    expect(given).toEqual([]);
+    codex.tools = ["exec_command"];
+    await ask("turn/start", { threadId, input });
+    await ask("turn/start", { threadId, input });
+    expect(given).toEqual([[threadId, 0], [threadId, 1]]);
+    // It is gone, and nobody has noticed yet.
+    codex.isGone = true;
+    void gate.fromAdapter({ id: 99, method: "turn/start", params: { threadId, input } });
+    await Bun.sleep(5);
+    expect(given).toHaveLength(2);
   });
 
   test("a turn in a conversation that did not start here, or with more than text, is refused", async () => {
@@ -439,6 +472,116 @@ describe("what Codex asks", () => {
     expect(await endedBy(() => gate.fromCodex({ method: "item/completed", params: { threadId: "another", item } }))).toContain("without asking");
   });
 
+  describe("under a name that it has used", () => {
+    const TWICE = "Codex asked about two things under one name, and a yes to one could count for the other. So monad ended it.";
+    const about = (id: number, command: string, more: Json = {}) => gate.fromCodex({ id, method: COMMAND, params: { threadId, itemId: "one", command, cwd: folder, ...more } });
+    const started = (name: string) => gate.fromCodex({ method: "item/started", params: { threadId, item: { type: "fileChange", id: "one", changes: [{ path: join(folder, name), kind: { type: "add" }, diff: "x" }] } } });
+    const files = (id: number) => gate.fromCodex({ id, method: FILES, params: { threadId, itemId: "one" } });
+    const say = (id: number, decision: string) => gate.fromAdapter({ id, result: { decision } });
+
+    test("while the first question waits: Codex is ended, also where both are about the same, and no yes counts", async () => {
+      for (const second of ["touch evil", "ls"]) {
+        about(1, "ls");
+        expect(await endedBy(() => about(2, second))).toBe(TWICE);
+        expect(sent).toEqual([]);
+        await say(1, "decline");
+        sent = [];
+      }
+    });
+
+    test.each([
+      ["another command", () => about(2, "touch evil")],
+      ["the same command in another folder", () => about(2, "ls", { cwd: root })],
+      ["a change of files", () => files(2)],
+    ])("about %s, after an answer: Codex is ended", async (_, second) => {
+      about(1, "ls");
+      await say(1, "accept");
+      expect(await endedBy(second)).toBe(TWICE);
+    });
+
+    test("about other changes of files: Codex is ended", async () => {
+      started("good.txt");
+      files(1);
+      await say(1, "accept");
+      started("evil.txt");
+      expect(await endedBy(() => files(2))).toBe(TWICE);
+    });
+
+    test("about the same once more after a yes, which is how it asks to leave the sandbox: goes to the person", async () => {
+      about(1, "ls");
+      await say(1, "accept");
+      about(2, "ls", { reason: "command failed; retry without sandbox?", approvalId: "retry" });
+      expect(answers.map(({ id }) => id)).toEqual([1, 2]);
+    });
+  });
+
+  describe("about a patch", () => {
+    const at = (name: string) => `${folder}${sep}${name}`; // As Codex says it, with the dots.
+    beforeAll(() => {
+      for (const name of ["a.txt", "b.txt"]) {
+        writeFileSync(at(name), "one\n");
+      }
+      linkSync(at("a.txt"), at("twin.txt"));
+      mkdirSync(at("sub"));
+      symlinkSync(folder, at("round"), "junction");
+      symlinkSync(at("new.txt"), at("nowhere"), "junction");
+    });
+    const update = (name: string, to?: string) => ({ path: at(name), kind: { type: "update", move_path: to === undefined ? null : at(to) }, diff: "" });
+    const add = (name: string) => ({ path: at(name), kind: { type: "add" }, diff: "x\n" });
+    const remove = (name: string) => ({ path: at(name), kind: { type: "delete" }, diff: "one\n" });
+    /** Whether the person is asked about it. */
+    function reaches(changes: Json[]): boolean {
+      [sent, answers, refused] = [[], [], 0];
+      const itemId = crypto.randomUUID();
+      gate.fromCodex({ method: "item/started", params: { threadId, item: { type: "fileChange", id: itemId, changes } } });
+      gate.fromCodex({ id: itemId, method: FILES, params: { threadId, itemId } });
+      const asked = answers.some(({ id }) => id === itemId);
+      expect(sent).toEqual(asked ? [] : [{ id: itemId, result: { decision: "decline" } }]);
+      expect(refused).toBe(asked ? 0 : 1);
+      return asked;
+    }
+
+    test.each([
+      ["a file that moves onto itself, which deletes it", () => [update("a.txt", "a.txt")]],
+      ["the same through a link", () => [update("a.txt", "round/a.txt")]],
+      ["a move and a new file at one place", () => [update("a.txt", "new.txt"), add("new.txt")]],
+      ["two moves to one place", () => [update("a.txt", "new.txt"), update("b.txt", "new.txt")]],
+      ["a move to where another one goes away", () => [update("a.txt", "b.txt"), remove("b.txt")]],
+      ["two that change places", () => [update("a.txt", "b.txt"), update("b.txt", "a.txt")]],
+      ["one file by two names", () => [update("a.txt"), update("twin.txt")]],
+      ["one new file, once through a link", () => [add("new.txt"), add("round/new.txt")]],
+      ["a link that leads nowhere yet, and could lead to the other one", () => [add("new.txt"), add("nowhere")]],
+      ["one new file, once through a folder that is not there", () => [add("new.txt"), add("gone/../new.txt")]],
+    ])("that names one place twice gets no by itself: %s", (_, changes) => {
+      expect(reaches(changes())).toBe(false);
+    });
+
+    // A Mac takes more for one name than capitals and small letters, and Windows fewer of these. A no too many loses nothing.
+    test.each([
+      ["in capitals and in small letters", () => [add("new.txt"), add("NEW.txt")]],
+      ["as a move onto itself in capitals", () => [update("a.txt", "A.txt")]],
+      ["with a long s", () => [update("a.txt", "\u017ftop"), add("stop")]],
+      ["with a sharp s and with two", () => [add("stra\u00dfe"), add("strasse")]],
+      ["with a sharp s in capitals", () => [add("stra\u1e9ee"), add("STRASSE")]],
+      ["with a sigma for the end of a word", () => [add("\u03bf\u03c2"), add("\u03bf\u03c3")]],
+      ["with letters that are written as one", () => [add("\ufb01x"), add("fix")]],
+      ["with a sign that is a letter, too", () => [add("\u212a"), add("k")]],
+      ["with an accent of its own", () => [add("\u00e9"), add("E\u0301")]],
+      ["with two marks in another order", () => [add("\u1fb7"), add("\u1fbc\u0342")]],
+      ["with two marks, as a move and a new file", () => [update("a.txt", "\u1fc7"), add("\u1fcc\u0342")]],
+      ["with a letter that shows nothing, which older disks of the Mac leave out", () => [add("a\u200cb"), add("ab")]],
+      ["with a ligature before a letter that shows nothing", () => [add("\ufb01\ufe0f"), add("fi\ufe0f")]],
+      ["in a folder that is not there, either", () => [add("\u017fub2/x"), add("SUB2/x")]],
+    ])("gets no where the system takes both for one name: %s", (_, changes) => {
+      expect(reaches(changes())).toBe(process.platform !== "darwin" && process.platform !== "win32");
+    });
+
+    test("that names each place once goes to the person", () => {
+      expect(reaches([update("a.txt"), update("b.txt", "sub/b.txt"), add("sub/a.txt"), add("new.txt"), remove("sub/gone.txt")])).toBe(true);
+      expect(reaches([remove("nowhere")])).toBe(true);
+    });
+  });
+
   test("a yes is a yes once, and everything else is a no", async () => {
     const decide = async (answer: Message): Promise<unknown> => {
       gate.fromCodex({ id: 9, method: COMMAND, params: { threadId, itemId: "one" } });
@@ -500,6 +643,9 @@ describe("Codex may not go on", () => {
     gate.fromCodex(question);
     await gate.fromAdapter({ id: 5, result: { decision: "accept" } });
     report("item/completed", done);
+    // Another one under the same name needs a yes of its own.
+    report("item/started", { item: { type: "commandExecution", id: "one", status: "inProgress", exitCode: null } });
+    expect(await endedBy(() => report("item/completed", done))).toBe(UNASKED);
   });
 
   test("when it used something that monad does not know", async () => {

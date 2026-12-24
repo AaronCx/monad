@@ -73,8 +73,12 @@ export function whyItAsks(to: Unasked, about: WhatAsks): PermissionsRefusal | un
   if (about.trust !== "trusted") {
     return "not_trusted";
   }
+  const kind = parseBackendId(about.backend)?.kind;
+  if (kind === "codex-acp") {
+    return "harness_cannot"; // monad's gate has Codex ask before everything, whatever the session is (decision record 0019).
+  }
   if (to === "auto") {
-    if (parseBackendId(about.backend)?.kind !== "claude-acp") {
+    if (kind !== "claude-acp") {
       return "harness_cannot";
     }
     if (canDecide !== true) {
@@ -105,6 +109,9 @@ const REFUSALS: Record<PermissionsRefusal, string> = {
   version_too_old: "The Claude Code that runs here is no version of which monad knows that it can decide by itself.",
 };
 
+/** `harness_cannot` where nothing is to ask: monad's own loop and Claude Code can do that, and only Codex cannot. */
+const CODEX_ASKS = "With Codex every session asks before each command and each change. That cannot be turned off yet.";
+
 /** Somebody wanted a session to stop asking, or to write to one that did, and may not. The message is for that person. */
 export class PermissionsRefusedError extends Error {
   /** `wanted` is the word that they wanted. The computer allows each of the two by itself. */
@@ -112,7 +119,8 @@ export class PermissionsRefusedError extends Error {
     readonly reason: PermissionsRefusal,
     readonly wanted: Unasked,
   ) {
-    super(reason === "allow_on_computer" ? `${REFUSALS[reason]} ${wanted}` : REFUSALS[reason]);
+    const said = reason === "harness_cannot" && wanted === "skip" ? CODEX_ASKS : REFUSALS[reason];
+    super(reason === "allow_on_computer" ? `${said} ${wanted}` : said);
     this.name = "PermissionsRefusedError";
   }
 }
