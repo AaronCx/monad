@@ -143,7 +143,7 @@ line.
   the question waits, monad asks you again after your yes.
 - A command can go on after Codex's answer, and the session's log says so. To end it, stop Codex's next answer (Ctrl-C at the computer), close the
   session in the app, or run `monad daemon stop`, which ends every session. Leaving the terminal does not end it.
-- monad refuses a change by itself when it names one file twice, because a text could get lost. The log says so.
+- monad refuses a change by itself when it names one file twice, or could, because then a text can get lost. The log says so.
 - When monad cannot tell all that a change does, for example because it is too large, the question names what is missing, and a phone
   cannot say yes to it.
 

@@ -150,7 +150,7 @@ describe("the cards", () => {
   }, LIMIT);
 
   test("a patch with one place for two things does nothing and asks nobody, the log says so, and the answer goes on", async () => {
-    const NOT_ASKED = "error: monad refused a change of Codex's by itself, without asking you: it names one file twice, and a text could get lost. Codex was told that you refused.";
+    const NOT_ASKED = "error: monad refused a change of Codex's by itself, without asking you: it names one file twice, or could, and then a text can get lost. Codex was told that you refused.";
     const files = ["m1.txt", "m2.txt"];
     for (const name of files) {
       writeFileSync(join(bench.repo, name), `${name}\n`);

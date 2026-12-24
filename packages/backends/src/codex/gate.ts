@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { foldLoosely } from "@aaroncx/engine";
 import { CODEX_FEATURES } from "./home.ts";
 import { CODEX_VERSION } from "./pair.ts";
 import { TRIAL_PROVIDER, type TrialModel } from "./trial.ts";
@@ -130,9 +131,6 @@ const markOf = (about: unknown): string => createHash("sha256").update(JSON.stri
 /** Whether the system takes capitals and small letters for the same name. */
 const FOLDS_NAMES = process.platform === "darwin" || process.platform === "win32";
 
-/** The same for all that such a system takes for one name, and for a few more: a Mac also takes a sharp s for ss. */
-const foldedName = (name: string): string => name.toLowerCase().toUpperCase().normalize("NFC");
-
 /** Whether something is at a path: also a link that leads nowhere, through which a program can still write. */
 export function isThere(path: string): boolean {
   try {
@@ -154,7 +152,7 @@ function placeOf(path: string): string | undefined {
   } catch {
     const [folder, name] = [dirname(path), basename(path).normalize("NFC")];
     const place = folder === path || name === ".." || isThere(path) ? undefined : placeOf(folder);
-    return place && `${place}/${FOLDS_NAMES ? foldedName(name) : name}`;
+    return place && `${place}/${FOLDS_NAMES ? foldLoosely(name) : name}`;
   }
 }
 

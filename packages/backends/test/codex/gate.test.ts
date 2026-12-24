@@ -567,6 +567,9 @@ describe("what Codex asks", () => {
       ["with letters that are written as one", () => [add("\ufb01x"), add("fix")]],
       ["with a sign that is a letter, too", () => [add("\u212a"), add("k")]],
       ["with an accent of its own", () => [add("\u00e9"), add("E\u0301")]],
+      ["with two marks in another order", () => [add("\u1fb7"), add("\u1fbc\u0342")]],
+      ["with two marks, as a move and a new file", () => [update("a.txt", "\u1fc7"), add("\u1fcc\u0342")]],
+      ["with a letter that shows nothing, which older disks of the Mac leave out", () => [add("a\u200cb"), add("ab")]],
       ["in a folder that is not there, either", () => [add("\u017fub2/x"), add("SUB2/x")]],
     ])("gets no where the system takes both for one name: %s", (_, changes) => {
       expect(reaches(changes())).toBe(process.platform !== "darwin" && process.platform !== "win32");

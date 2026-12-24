@@ -311,10 +311,12 @@ function upperDrive(path: string): string {
  * point lower-, upper- then lower-cased, so ß, ẞ and ss, ſ and s, the Kelvin
  * sign and k, σ and ς each fold together. Per code point, so the result
  * does not depend on the letters around one (toLowerCase picks ς or σ by
- * position). Only for the unsure band (containmentOf), where folding too
- * much turns an outside into unsure and never anything into inside.
+ * position). Only where folding too much is the safe side: for the unsure
+ * band (containmentOf), where it turns an outside into unsure and never
+ * anything into inside, and for a patch that may name one file twice, which
+ * Codex's gate then refuses.
  */
-function foldLoosely(path: string): string {
+export function foldLoosely(path: string): string {
   return Array.from(path.normalize("NFD").replace(IGNORABLE_CODE_POINTS, ""), (char) =>
     char.toLowerCase().toUpperCase().toLowerCase(),
   )
