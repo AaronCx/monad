@@ -258,7 +258,7 @@ export async function runPermissions(argv: string[], control: PermissionsControl
       }
       const mode = (await control.sessions()).find((session) => session.id === id)?.mode ?? "interactive";
       if (mode !== "interactive") {
-        terminal.write(`${new PermissionsRefusedError(mode).message}\n`);
+        terminal.write(`${new PermissionsRefusedError(mode, "skip").message}\n`);
         return 1;
       }
       terminal.write(`Session ${id} asks already.\n`);

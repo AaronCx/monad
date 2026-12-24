@@ -939,7 +939,7 @@ test("a phone reads who says yes in every list, on its stream, and what it can c
   const says = (skip?: string): PermissionsOffer[] =>
     (["ask", "auto", "skip"] as Permissions[]).map((mode) => {
       const reason = PermissionsRefusalSchema.optional().parse(mode === "auto" ? "not_available" : mode === "skip" ? skip : undefined);
-      return { id: mode, offered: reason === undefined, ...(reason === undefined ? {} : { reason, message: new PermissionsRefusedError(reason).message }) };
+      return { id: mode, offered: reason === undefined, ...(reason === undefined ? {} : { reason, message: new PermissionsRefusedError(reason, "skip").message }) };
     });
   const later = await pair(door, "Later");
   const chat = (await start(null)).json.id as string;
@@ -1107,6 +1107,19 @@ test("a phone hears of each word by itself what it can choose, and why Claude ca
   expect(APP_CAPABILITIES).toContain("auto-v1");
 });
 
+test("a start whose right the computer took in that moment hears its own word, and so does its repeat", async () => {
+  const { door, phone, project, manager } = await setup({ canDecide: true });
+  door.devices.allow("auto", [phone.deviceId as string]);
+  const { activate } = manager;
+  manager.activate = (id) => {
+    door.devices.forbid("auto");
+    return activate.call(manager, id);
+  };
+  for (const time of ["first", "repeat"]) {
+    expect([time, whole(await calls(phone).start(project.id, "auto", {}, "same"))]).toEqual([time, because("allow_on_computer", "auto")]);
+  }
+});
+
 test("a model that turned out to have no automatic mode is refused before anything is made", async () => {
   const s = await setup({ canDecide: true, notWith: "small" });
   const { door, phone, project, manager, backends } = s;
@@ -1194,7 +1207,7 @@ test("the shared examples are what this monadd answers", async () => {
     inAChat: await offers(phone, `/app/v1/sessions/${chat}/options`),
   }).toEqual(examples.offers);
   expect(examples.reasons).toEqual(
-    PermissionsRefusalSchema.options.slice(0, 11).map((reason) => ({ reason, message: new PermissionsRefusedError(reason).message })),
+    PermissionsRefusalSchema.options.slice(0, 11).map((reason) => ({ reason, message: new PermissionsRefusedError(reason, "skip").message })),
   );
   expect(examples.events).toEqual([
     { from: "ask", to: "skip", by: "Pocket", deviceId: examples.deviceId, reason: "person", message: STOPS_ASKING.skip },

@@ -110,7 +110,7 @@ export class PermissionsRefusedError extends Error {
   /** `wanted` is the word that they wanted. The computer allows each of the two by itself. */
   constructor(
     readonly reason: PermissionsRefusal,
-    readonly wanted: Unasked = "skip",
+    readonly wanted: Unasked,
   ) {
     super(reason === "allow_on_computer" ? `${REFUSALS[reason]} ${wanted}` : REFUSALS[reason]);
     this.name = "PermissionsRefusedError";

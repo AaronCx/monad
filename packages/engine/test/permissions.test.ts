@@ -241,12 +241,12 @@ describe("what can leave asking", () => {
   test("the automatic mode is not available where nobody says that the harness can do it", async () => {
     expect(whyItAsks("auto", PLAIN)).toBe("not_available");
     const s = await setup({}, false);
-    expect(() => s.manager.setPermissions(s.id, "auto", s.by1)).toThrow(new PermissionsRefusedError("not_available"));
+    expect(() => s.manager.setPermissions(s.id, "auto", s.by1)).toThrow(new PermissionsRefusedError("not_available", "auto"));
     expect(s.manager.permissionsOf(s.id)).toEqual({ permissions: "ask" });
   });
 
   test("each reason has a sentence of its own", () => {
-    const said = PermissionsRefusalSchema.options.map((reason) => new PermissionsRefusedError(reason).message);
+    const said = PermissionsRefusalSchema.options.map((reason) => new PermissionsRefusedError(reason, "skip").message);
     expect(new Set(said).size).toBe(said.length);
     // One ends with the command to type, without a stop behind it.
     expect(said.filter((sentence) => !/^[A-Z].*(\.|: monad permissions allow skip)$/.test(sentence))).toEqual([]);
@@ -275,7 +275,7 @@ describe("what can leave asking", () => {
       ["not_registered", await make({ cwd: at.other })],
     ];
     for (const [reason, id] of ids) {
-      expect(() => manager.setPermissions(id, "skip", by1), reason).toThrow(new PermissionsRefusedError(reason));
+      expect(() => manager.setPermissions(id, "skip", by1), reason).toThrow(new PermissionsRefusedError(reason, "skip"));
       expect(store.replayKinds(id, ["permissions_changed"]), reason).toEqual([]);
       expect(manager.get(id)?.permissions, reason).toBeUndefined();
     }
@@ -305,7 +305,7 @@ describe("what can leave asking", () => {
     cleanups.push(() => store.close());
     const manager = new SessionManager({ store, env: { MONAD_HOME: at.home }, createBackend: (_record, hooks) => new Backend(hooks) });
     const { id } = await manager.create({ cwd: at.repo });
-    expect(() => manager.setPermissions(id, "skip", { deviceId: "d", name: "n" })).toThrow(new PermissionsRefusedError("not_registered"));
+    expect(() => manager.setPermissions(id, "skip", { deviceId: "d", name: "n" })).toThrow(new PermissionsRefusedError("not_registered", "skip"));
   });
 });
 
@@ -314,7 +314,7 @@ describe("which phones may choose it", () => {
     const { devices, manager, id, pair, phone } = await setup({}, false);
     const later = pair("Later");
     expect([phone.id, later.id, "nobody"].map((each) => devices.may("skip", each))).toEqual([true, false, false]);
-    expect(() => manager.setPermissions(id, "skip", { deviceId: later.id, name: later.name })).toThrow(new PermissionsRefusedError("allow_on_computer"));
+    expect(() => manager.setPermissions(id, "skip", { deviceId: later.id, name: later.name })).toThrow(new PermissionsRefusedError("allow_on_computer", "skip"));
     expect(devices.allow("skip", [later.id]).map(({ id }) => id)).toEqual([later.id]);
     expect(manager.setPermissions(id, "skip", { deviceId: later.id, name: later.name })).toBe("changed");
   });
@@ -1060,7 +1060,7 @@ describe("choosing it", () => {
     expect(() => s.manager.setPermissions(s.id, "skip", s.by1)).toThrow(SessionWriteError);
     taking.resolve(undefined);
     await switched;
-    expect(() => s.manager.setPermissions(s.id, "skip", s.by1)).toThrow(new PermissionsRefusedError("review"));
+    expect(() => s.manager.setPermissions(s.id, "skip", s.by1)).toThrow(new PermissionsRefusedError("review", "skip"));
   });
 });
 

@@ -63,15 +63,11 @@ import type { AppSessions } from "./sessions.ts";
 
 /** What an action gives: its answer, or the app API's code for why not and what else its refusal says (AppErrorSchema). */
 export type Outcome<T> = { ok: true; value: T } | Refused;
-export type Refused = { ok: false; code: AppErrorCode; reason?: PermissionsRefusal; wanted?: Unasked; sessionId?: SessionId };
+export type Refused = { ok: false; code: AppErrorCode; why?: PermissionsRefusedError; sessionId?: SessionId };
 
 export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
-/** `reason` and the word that was `wanted`: with permissions_refused, whose sentence can name it. */
-export const no = <T>(code: AppErrorCode, reason?: PermissionsRefusal, wanted?: Unasked): Outcome<T> => ({
-  ok: false,
-  code,
-  ...(reason === undefined ? {} : { reason, wanted }),
-});
+/** `why`: with permissions_refused. */
+export const no = <T>(code: AppErrorCode, why?: PermissionsRefusedError): Outcome<T> => ({ ok: false, code, ...(why === undefined ? {} : { why }) });
 
 /** Rows of one device within a minute about what it may not: a request whose signature does not hold costs it nothing. */
 const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
@@ -122,7 +118,7 @@ function choices(offer: unknown): ModelChoice[] | undefined {
 function offers(whyNot: (to: Unasked) => PermissionsRefusal | undefined): PermissionsOffer[] {
   return PermissionsSchema.options.map((id) => {
     const reason = id === "ask" ? undefined : whyNot(id);
-    return reason === undefined ? { id, offered: true } : { id, offered: false, reason, message: new PermissionsRefusedError(reason, id === "ask" ? undefined : id).message };
+    return id === "ask" || reason === undefined ? { id, offered: true } : { id, offered: false, reason, message: new PermissionsRefusedError(reason, id).message };
   });
 }
 
@@ -263,7 +259,7 @@ export class AppWriting {
   private refusalOf(error: unknown, device: DeviceRecord, permissions: Permissions, sessionId: SessionId): Refused {
     if (error instanceof PermissionsRefusedError) {
       this.refused(device, permissions, error.reason, sessionId);
-      return { ok: false, code: "permissions_refused", reason: error.reason, wanted: error.wanted };
+      return { ok: false, code: "permissions_refused", why: error };
     }
     if (error instanceof SessionWriteError) {
       if (error.code === "permissions_changed") {
@@ -305,7 +301,7 @@ export class AppWriting {
       }
       if (row.failed !== undefined) {
         const [code, reason] = row.failed.split(" ");
-        return no(code as AppErrorCode, reason as PermissionsRefusal | undefined);
+        return no(code as AppErrorCode, reason && permissions !== "ask" ? new PermissionsRefusedError(reason as PermissionsRefusal, permissions) : undefined);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
       // went in is a new write, however long after: it needs the folder to be writable, and what was shown to be so, now.
@@ -386,7 +382,7 @@ export class AppWriting {
       });
       if (why !== undefined) {
         this.refused(device, permissions, why);
-        return no("permissions_refused", why, permissions);
+        return no("permissions_refused", new PermissionsRefusedError(why, permissions));
       }
     }
     const sessionId = Bun.randomUUIDv7();
@@ -460,8 +456,8 @@ export class AppWriting {
   private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, why: AppErrorCode | Refused): Promise<Outcome<SessionSummary>> {
     const { manager, store } = this.options;
     const refusal: Refused = typeof why === "string" ? { ok: false, code: why } : why;
-    const { code, reason } = refusal;
-    store.writing.failStart(device.id, body.prompt.id, reason === undefined ? code : `${code} ${reason}`);
+    const { code, why: kept } = refusal;
+    store.writing.failStart(device.id, body.prompt.id, kept === undefined ? code : `${code} ${kept.reason}`);
     // "session_closed" is for the session as it was started: the computer can have opened it again since.
     if (code !== "session_closed" && manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.

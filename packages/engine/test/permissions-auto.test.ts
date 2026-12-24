@@ -362,7 +362,7 @@ describe("a vendor that cannot", () => {
     s.world.refuses = ({ model }) => (model === "small" ? new CannotDecideError("model", "it took acceptEdits") : undefined);
     (await s.turn()).end();
     await s.idle();
-    expect(() => s.manager.setPermissions(s.id, "auto", s.by1)).toThrow(new PermissionsRefusedError("model_cannot"));
+    expect(() => s.manager.setPermissions(s.id, "auto", s.by1)).toThrow(new PermissionsRefusedError("model_cannot", "auto"));
     s.manager.setOptions(s.id, { backend: "claude-acp", model: "large" });
     expect(s.manager.setPermissions(s.id, "auto", s.by1)).toBe("changed");
     // Back on the small one, the session asks at once, and an answer that runs on the large one goes on.
