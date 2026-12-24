@@ -149,6 +149,7 @@ import Testing
     /// monad's own sentences have the name, and a server can say its own.
     @Test(arguments: [
         ("pc does not answer. It may be off or asleep. Try again later or choose another model.", nil), ("A request to pc failed (HTTP 502).", nil), ("PC: busy", nil),
+        ("pc answers again only now. Send your message again.", nil),
         ("rpc error: Unavailable", "pc"), ("Service Unavailable", "pc"), ("", "pc"),
     ] as [(String, String?)]) func aNameThatIsThereIsNotAdded(message: String, provider: String?) {
         let rows = Self.rows([Self.go, .failure(message: message)])

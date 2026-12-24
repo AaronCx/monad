@@ -253,6 +253,18 @@ extension MachineStore {
         await screen.end()
     }
 
+    /// Such as one that works only in the agent's own terminal. It is no message of the conversation, and its text comes back into the field.
+    @Test func aCommandThatTheComputerRefusesIsNotLost() async throws {
+        let screen = try await open()
+        await screen.host.refuse("POST /sessions/*/prompt", 400, "command_refused")
+        screen.talk.draft = "/review the last change"
+        await screen.talk.send()
+        #expect(screen.states == [.failed("The computer says command_refused.")] && screen.talk.draft.isEmpty)
+        await screen.talk.takeBack(try #require(screen.talk.outbox.first).id)
+        #expect(screen.talk.draft == "/review the last change" && screen.talk.outbox.isEmpty)
+        await screen.end()
+    }
+
     /// The computer said that it did not take it, and nothing that comes later changes that.
     @Test func aMessageThatIsNotThereIsNotInDoubtAfterANewStart() async throws {
         let screen = try await open()
