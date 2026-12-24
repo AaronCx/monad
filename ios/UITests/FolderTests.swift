@@ -16,21 +16,35 @@ final class FolderTests: XCTestCase {
         XCTAssert(app.buttons["No folder"].firstMatch.waitForExistence(timeout: 10), "no folders")
     }
 
-    /// What is under the bar below, or fades before it, is out of reach.
     private func press(_ name: String, above bar: XCUIElement? = nil) { press(app.buttons[name].firstMatch, name, above: bar) }
 
     private func press(_ wanted: XCUIElement, _ name: String, above bar: XCUIElement? = nil) {
+        reach(wanted, name, above: bar)
+        XCTAssertGreaterThanOrEqual(wanted.frame.height, 44 - 0.001, "\(name) is hard to tap")
+        wanted.tap()
+    }
+
+    /// What is under the bar below, or fades before it, is out of reach.
+    private func reach(_ wanted: XCUIElement, _ name: String, above bar: XCUIElement?) {
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar?.exists == true ? bar!.frame.minY - 22 : app.frame.maxY - 40) }
         for _ in 0..<12 where !isThere {
             // On the keyboard stand the place and "Start". Where there is none, the field of the search can be that high.
             let start = app.keyboards.firstMatch.exists ? 0.31 : 0.45
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start - 0.21)))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start - 0.21))
+            // It leaves nothing in motion. A page that goes on by itself takes the row on to the upper edge, where a tap is for the system.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start)).press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         }
         XCTAssert(isThere, "\(name) is out of reach")
-        XCTAssertGreaterThanOrEqual(wanted.frame.height, 44 - 0.001, "\(name) is hard to tap")
-        wanted.tap()
+    }
+
+    /// On a busy Mac the keyboard does not come with the first tap.
+    private func write(_ text: String, in field: XCUIElement) {
+        for _ in 0..<3 where !app.keyboards.firstMatch.exists {
+            field.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        }
+        field.typeText(text)
     }
 
     private func checkThePath(_ path: String) {
@@ -53,12 +67,7 @@ final class FolderTests: XCTestCase {
         openTheSheet()
         XCTAssert(place.wait(for: \.label, toEqual: "In atlas on Studio, in a copy", timeout: 10), place.label)
         XCTAssert(app.buttons["atlas"].firstMatch.isSelected)
-        let field = app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"]
-        for _ in 0..<3 where !app.keyboards.firstMatch.exists {
-            field.tap()
-            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
-        }
-        field.typeText("Look around")
+        write("Look around", in: app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"])
 
         press("Other folder", above: place)
         press("code")
@@ -72,8 +81,7 @@ final class FolderTests: XCTestCase {
         // Down once more from what the search found, and back to it.
         let search = app.searchFields.firstMatch
         XCTAssert(search.waitForExistence(timeout: 10))
-        search.tap()
-        search.typeText("TIDE")
+        write("TIDE", in: search)
         XCTAssertFalse(search.frame.intersects(element("folder.use").frame), "what is looked for covers the button")
         XCTAssert(app.buttons["letters"].firstMatch.waitForNonExistence(timeout: 10), "the search finds everything")
         press("tide-tables")
@@ -105,7 +113,7 @@ final class FolderTests: XCTestCase {
         let star = app.switches["Start here first"].firstMatch
         XCTAssert(star.waitForExistence(timeout: 5))
         XCTAssertEqual(star.value as? String, "0")
-        for _ in 0..<6 where !star.isHittable || star.frame.maxY > place.frame.minY - 22 { app.swipeUp(velocity: .slow) }
+        reach(star, "Start here first", above: place)
         star.switches.firstMatch.exists ? star.switches.firstMatch.tap() : star.tap()
         XCTAssert(star.waitForValue("1"), "it is not kept")
         app.buttons["Close"].firstMatch.tap()
@@ -153,8 +161,7 @@ final class FolderTests: XCTestCase {
         press("tools")
         checkThePath("tools in code")
         let search = app.searchFields.firstMatch
-        search.tap()
-        search.typeText("ember")
+        write("ember", in: search)
         XCTAssert(app.buttons["amber-api"].firstMatch.waitForNonExistence(timeout: 10))
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {

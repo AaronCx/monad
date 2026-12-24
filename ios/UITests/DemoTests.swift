@@ -273,7 +273,9 @@ final class DemoTests: XCTestCase {
         app.buttons["Send"].tap()
         let notice = app.buttons["chat.waiting"].firstMatch
         XCTAssert(notice.waitForExistence(timeout: 15), "nothing says that it waits")
-        XCTAssertEqual(notice.label, "1 message waits here. The model was not accepted. Choose another one, then it can go out.")
+        // That something was not accepted can be known before what it was.
+        let words = "1 message waits here. The model was not accepted. Choose another one, then it can go out."
+        XCTAssert(notice.wait(for: \.label, toEqual: words, timeout: 10), notice.label)
         return notice
     }
 
