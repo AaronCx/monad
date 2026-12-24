@@ -2,45 +2,7 @@ import MonadKit
 import MonadModels
 import SwiftUI
 
-extension EnvironmentValues {
-    /// The part of the screen between the bars and above the keyboard, in global coordinates. Null until it is measured, and
-    /// then nothing counts as seen.
-    @Entry var visibleArea = CGRect.null
-    /// A sheet or the cover of the lock is above this.
-    @Entry var isUnderSomething = false
-}
-
-extension CGRect {
-    /// To whole points: a half one more or less is no news, and one that comes and goes would never end.
-    fileprivate var rounded: CGRect { CGRect(x: minX.rounded(), y: minY.rounded(), width: width.rounded(), height: height.rounded()) }
-}
-
-private struct MeasuredArea: ViewModifier {
-    @State private var area = CGRect.null
-    @Environment(\.isUnderSomething) private var isUnder
-    @Environment(\.scenePhase) private var phase
-    var isCovered: Bool
-    var changed: (CGRect) -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.visibleArea, isCovered || isUnder || phase != .active ? .null : area)
-            .background {
-                Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .global).rounded } action: {
-                    area = $0
-                    changed($0)
-                }
-            }
-    }
-}
-
 extension View {
-    /// For a screen that shows questions: goes around everything on it, also its bar below.
-    /// `isCovered` while this screen has a sheet above it.
-    func measuresVisibleArea(isCovered: Bool = false, _ changed: @escaping (CGRect) -> Void = { _ in }) -> some View {
-        modifier(MeasuredArea(isCovered: isCovered, changed: changed))
-    }
-
     /// Asks for the words that go with a no. Not on the card: the keyboard for them can take its place.
     func asksForNote(_ item: Binding<QuestionItem?>, deny: @escaping (QuestionItem, String?) -> Void) -> some View { modifier(NoteAlert(item: item, deny: deny)) }
 }
@@ -100,13 +62,12 @@ struct PermissionCard: View {
     var note: () -> Void
     /// Says yes or no. What goes wrong is said outside, because the card can be gone by then.
     var answer: (_ yes: Bool) async -> Void
-    @State private var reading = Reading()
+    @State private var seen = Seen()
     /// Nothing that appears or moves can be tapped at once: the finger may have been on its way to something else.
     @State private var settledAmong: [QuestionItem.ID]?
     @State private var ready: Sight?
     @State private var isBusy = false
     @State private var position = ScrollPosition()
-    @State private var sight: Sight?
     @Environment(\.visibleArea) private var area
     @Environment(\.dynamicTypeSize) private var type
 
@@ -122,8 +83,8 @@ struct PermissionCard: View {
 
     private var machine: String { item.machine }
     private var isSettled: Bool { settledAmong == among }
-    private var isRead: Bool { reading.isComplete && !area.isNull && sight?.area == area && sight?.type == type }
-    private var isReady: Bool { isRead && sight == ready }
+    private var isRead: Bool { seen.isRead(in: area, type) }
+    private var isReady: Bool { isRead && seen.sight == ready }
 
     var body: some View {
         #if DEBUG
@@ -156,9 +117,9 @@ struct PermissionCard: View {
         }
         // Where the strip took its place it comes back with what it knew, and has to wait again.
         .onDisappear { settledAmong = nil }
-        .task(id: isRead ? sight : nil) {
+        .task(id: isRead ? seen.sight : nil) {
             ready = nil
-            guard isRead, let sight else { return }
+            guard isRead, let sight = seen.sight else { return }
             try? await Task.sleep(for: Self.pause)
             if !Task.isCancelled { ready = sight }
         }
@@ -186,60 +147,29 @@ struct PermissionCard: View {
 
     private func subject(_ card: QuestionCard) -> some View {
         ScrollView(.vertical) {
-            CardSubject(item: item, card: card).equatable()
-                .anchorPreference(key: SubjectBounds.self, value: .bounds) { $0 }
+            CardSubject(item: item, card: card).equatable().isToBeRead()
         }
         .scrollPosition($position)
         .scrollBounceBehavior(.basedOnSize)
         .scrollDisabled(tallest == nil)
         .frame(maxHeight: tallest.map { min($0, max(90, area.isNull ? $0 : area.height * 0.5)) }).fixedSize(horizontal: false, vertical: true)
-        // Resolve both frames together. Two independent callbacks can combine a new box with an old line break.
-        .overlayPreferenceValue(SubjectBounds.self) { anchor in
-            GeometryReader { proxy in
-                let box = proxy.frame(in: .global)
-                let text = anchor.map { proxy[$0].offsetBy(dx: box.minX, dy: box.minY) } ?? .null
-                let frame = Sight(text: text.isNull ? .null : text.rounded, box: box.rounded, area: area, type: type)
-                Color.clear.onChange(of: frame, initial: true) { _, frame in look(frame) }
-            }
-            .allowsHitTesting(false)
-        }
+        .saysWhatIsSeen(look)
         .background { Look.sunken }
         .overlay(alignment: .bottom) {
-            if sight?.goesOn == true { LinearGradient(colors: [Look.sunken.opacity(0), Look.sunken], startPoint: .top, endPoint: .bottom).frame(height: Self.fade).allowsHitTesting(false) }
+            if seen.sight?.goesOn == true { LinearGradient(colors: [Look.sunken.opacity(0), Look.sunken], startPoint: .top, endPoint: .bottom).frame(height: Self.fade).allowsHitTesting(false) }
         }
         .clipShape(.rect(cornerRadius: Look.smallCorner, style: .continuous))
     }
 
-    private struct SubjectBounds: PreferenceKey {
-        static var defaultValue: Anchor<CGRect>? { nil }
-        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = nextValue() ?? value }
-    }
-
-    private struct Sight: Equatable {
-        let text, box, area: CGRect
-        let type: DynamicTypeSize
-        var goesOn: Bool { !text.isNull && text.maxY > box.maxY + 2 }
-    }
-
-    /// What of the text is between the edges of its box and on the screen now.
     private func look(_ frame: Sight) {
-        guard sight != frame else { return }
-        var now = sight?.type == frame.type ? reading : Reading()
-        now.saw(text: frame.text, box: frame.box, in: frame.area, inline: tallest != nil, fade: frame.goesOn ? Self.fade : 0)
-        sight = frame
+        guard seen.sight != frame else { return }
+        seen.look(frame, inline: tallest != nil, fade: Self.fade)
         ready = nil
-        if now != reading { reading = now }
     }
 
-    /// To the first part that was not seen, with a line of what was: mostly a page further, and after folding the phone also
-    /// back up.
     private func readOn() {
-        guard let sight, !sight.text.isNull, !sight.box.isNull else { return show() }
-        let (text, box) = (sight.text, sight.box)
-        let now = box.minY - text.minY
-        let target = min(max(0, (reading.firstUnseen ?? 0) - 20), max(0, text.height - box.height))
         // It is in its box, so the box is what is out of sight.
-        if abs(target - now) < 2 { return show() }
+        guard let target = seen.next else { return show() }
         withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(y: target) }
     }
 
