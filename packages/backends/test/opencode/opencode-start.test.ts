@@ -36,7 +36,7 @@ async function prepare(bench: OpencodeBench, more: Partial<OpencodeStartOptions>
     passedOn: [THIS_KIND],
     machine: [],
     testProviders: { fake: providerAt(bench.model.url) },
-    testProxy: "http://127.0.0.1:9",
+    proxy: "http://127.0.0.1:9",
     ...more,
   });
   closers.push(() => start.dispose());
@@ -47,7 +47,7 @@ describe.skipIf(NOT_HERE)("what opencode gets", () => {
   test("is its environment, all of it, and nothing of monad's own", async () => {
     const bench = setUp();
     Object.assign(bench.env, { OPENAI_API_KEY: "sk-made-up", OPENCODE_CONFIG: "/nowhere", XDG_DATA_HOME: "/nowhere", NODE_OPTIONS: "--inspect", HTTPS_PROXY: "http://proxy.invalid" });
-    const { env, startIn, command } = await prepare(bench, { testProxy: undefined, testProviders: {} });
+    const { env, startIn, command } = await prepare(bench, { proxy: undefined, testProviders: {} });
     expect(Object.keys(env).toSorted()).toEqual([
       "BASH_ENV",
       "GIT_DIR",

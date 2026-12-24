@@ -1,8 +1,5 @@
-import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { MessageTooLargeError, type PromptRequest, type PromptResponse, RequestError, type RequestPermissionRequest, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import { ENGINE_VERSION } from "@aaroncx/checks";
 import {
   type BackendFactory,
   type BackendHooks,
@@ -13,23 +10,21 @@ import {
   type SessionBackend,
   SessionOptionError,
 } from "@aaroncx/engine";
-import { AcpClientBackend } from "../acp-client.ts";
+import type { AcpClientBackend } from "../acp-client.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
-import { OPENCODE_HARNESS } from "./harness.ts";
-import { OPENCODE_PROVIDERS, opencodeHome, PROVIDER_NAMES } from "./home.ts";
-import { endServer, serverOf } from "./server.ts";
+import { OPENCODE_PROVIDERS, PROVIDER_NAMES } from "./home.ts";
+import { startTried } from "./run.ts";
+import { endServer } from "./server.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
-import { type Heard, tryOpencode } from "./trial.ts";
+import type { Heard } from "./trial.ts";
 
 export interface OpencodeBackendOptions
-  extends Pick<OpencodeStartOptions, "env" | "nodeDir" | "passedOn" | "gateProgram" | "machine" | "testProviders" | "testProxy"> {
+  extends Pick<OpencodeStartOptions, "env" | "nodeDir" | "passedOn" | "gateProgram" | "machine" | "testProviders" | "proxy"> {
   /** Where opencode's own words for monadd's log go. */
   stderr?: "inherit" | "ignore";
 }
-
-const CLIENT = { name: "monad", version: ENGINE_VERSION };
 
 /** ACP's codes for an error of the agent's, for "nobody is signed in" and for "there is no such conversation". */
 const INTERNAL = -32603;
@@ -52,8 +47,6 @@ const TOO_LARGE =
 const SHORTEN_ALONE =
   "opencode takes a message that begins with /compact for its command to shorten the conversation, and drops all else in it. So monad did not send it. Send /compact by itself, or begin the message with another word.";
 
-/** How long the start of another session waits for one. It takes about a second. */
-const START_LIMIT_MS = 20_000;
 /** So many models stand in the sentence for one that is not offered. */
 const NAMED = 5;
 /** How long a stop waits for opencode to end its answer. It takes a moment, and one that hangs is ended. */
@@ -76,36 +69,6 @@ function no({ options }: RequestPermissionRequest): RequestPermissionResponse {
 /** The kind of the choice that an answer names. */
 const chosen = ({ options }: RequestPermissionRequest, { outcome }: RequestPermissionResponse): string | undefined =>
   outcome.outcome === "selected" ? options.find(({ optionId }) => optionId === outcome.optionId)?.kind : undefined;
-
-/**
- * One start in this home after the other, also of another program of monad's: opencode makes its database with the first one, and two
- * at once break it for one of them. The turn is a lock of SQLite's, which goes with the program that has it. A start that hangs
- * holds the others up only for so long.
- */
-async function inTurn<T>(home: string, signal: AbortSignal, start: () => Promise<T>): Promise<T> {
-  const turn = new Database(join(home, "starting"));
-  try {
-    for (const end = performance.now() + START_LIMIT_MS; !takes(turn) && performance.now() < end; ) {
-      await Bun.sleep(20);
-      signal.throwIfAborted();
-    }
-    return await start();
-  } finally {
-    turn.close();
-  }
-}
-
-function takes(turn: Database): boolean {
-  try {
-    turn.run("BEGIN EXCLUSIVE");
-    return true;
-  } catch (error) {
-    if ((error as { code?: string }).code !== "SQLITE_BUSY") {
-      throw error;
-    }
-    return false;
-  }
-}
 
 /** Whether opencode would take a message for its command `/compact` and drop what else is in it. It reads the texts as one, without the blanks around them. */
 function losesWords(prompt: PromptRequest["prompt"]): boolean {
@@ -132,7 +95,6 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
       throw new SessionOptionError("model", `monad does not let opencode use the model "${record.model}"`);
     }
     let start: OpencodeStart | undefined;
-    let acp: AcpClientBackend | undefined;
     let backend: OpencodeBackend | undefined;
     /** What opencode says before the session has it. */
     const heard: Heard = { updates: [], questions: [] };
@@ -159,23 +121,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
           }
         },
       };
-      acp = await inTurn(opencodeHome(options.env), signal, () =>
-        AcpClientBackend.start({
-          harness: OPENCODE_HARNESS,
-          command: ready.command,
-          cwd: ready.folder,
-          startIn: ready.startIn,
-          env: ready.env,
-          monadSessionId: record.id,
-          hooks: ours,
-          clientInfo: CLIENT,
-          stderr,
-          sessionMeta: {},
-          signal,
-        }),
-      );
-      const server = await serverOf(acp.pid, ready.command);
-      await tryOpencode({ acp, model: ready.trial, commands: ready.commands, bait: ready.bait, heard });
+      const { acp, server } = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });
       backend = new OpencodeBackend(acp, server, ready, hooks, provider, () => offered);
       await converse(acp, record.agentSessionId, hooks);
       acp.noteOffer();
@@ -185,7 +131,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
       await backend.begin({ model: record.model, effort: record.effort });
       return backend;
     } catch (error) {
-      await (backend ?? acp)?.close().catch(() => {});
+      await backend?.close().catch(() => {});
       start?.dispose();
       if (signal.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
         throw error;

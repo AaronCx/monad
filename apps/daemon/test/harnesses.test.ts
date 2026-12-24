@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } f
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AcpHarness, CODEX_HINTS, CODEX_UNKNOWN, type CodexLook, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
+import { type AcpHarness, CODEX_HINTS, CODEX_UNKNOWN, type GatedLook, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
 import { isListening, lookAtServer, type NativeSetup, nativeSetup, type ProviderPlace, type ServerLook } from "@aaroncx/backends/native";
 import { COMPANY_MARK, OLLAMA_MARK, SessionManager, SessionStore } from "@aaroncx/engine";
 import { type MachineResponse, MachineResponseSchema, type ModelProvider, type SessionOptions, SessionOptionsSchema } from "@aaroncx/protocol";
@@ -102,7 +102,7 @@ describe("what a phone gets", () => {
       return nativeSetup({ MONAD_HOME: dir }, [], { look: ({ id }) => looks[id] ?? { is: "off" }, used: () => used });
     };
     const server = (look: HarnessLook) => () => look;
-    const codex = async (look: CodexLook): Promise<Parameters<typeof harnessList>> => [await claude("authenticated"), QWEN_ALONE, BOX, undefined, look];
+    const codex = async (look: GatedLook): Promise<Parameters<typeof harnessList>> => [await claude("authenticated"), QWEN_ALONE, BOX, undefined, look];
     const made: Record<string, Parameters<typeof harnessList>> = {
       "Claude is ready, and monad's own loop has no model": [await claude("authenticated"), from("{}"), BOX],
       "a model without its key and a name that is none, beside a model that works": [

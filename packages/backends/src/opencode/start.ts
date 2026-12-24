@@ -26,13 +26,14 @@ export interface OpencodeStartOptions extends Pick<SettingsOptions, "provider" |
   strangersConfig?: boolean;
   signal?: AbortSignal;
   /**
-   * For tests: the kinds of computer that count as passed, what starts the gate, the places of the computer's settings, and a
-   * server on this computer in place of a proxy, so that opencode reaches no other one.
+   * A server on this computer in place of a proxy, so that opencode reaches no other one: for what monad asks opencode itself
+   * (ask.ts), and for tests.
    */
+  proxy?: string;
+  /** For tests: the kinds of computer that count as passed, what starts the gate, and the places of the computer's settings. */
   passedOn?: readonly string[];
   gateProgram?: string[];
   machine?: string[];
-  testProxy?: string;
 }
 
 /** All that starts opencode for one session, and what monad has to ask it for as long as it runs. */
@@ -90,7 +91,7 @@ async function programOf(env: Env): Promise<string> {
  * not there. It starts nothing itself.
  */
 export async function prepareOpencodeStart(options: OpencodeStartOptions): Promise<OpencodeStart> {
-  const { cwd, env = process.env, signal, machine = machinePlaces(), provider, connect, testProviders, testProxy } = options;
+  const { cwd, env = process.env, signal, machine = machinePlaces(), provider, connect, testProviders, proxy } = options;
   const unavailable = opencodeUnavailable(process.platform, process.arch, options.passedOn);
   if (unavailable !== undefined) {
     throw new GateError(unavailable);
@@ -168,7 +169,7 @@ export async function prepareOpencodeStart(options: OpencodeStartOptions): Promi
         OPENCODE_DISABLE_MODELS_FETCH: "1",
         OPENCODE_DISABLE_FREE_MODELS: "1",
         OPENCODE_DISABLE_AUTOUPDATE: "1",
-        ...(testProxy === undefined ? {} : { HTTP_PROXY: testProxy, HTTPS_PROXY: testProxy, ALL_PROXY: testProxy, NO_PROXY: "127.0.0.1" }),
+        ...(proxy === undefined ? {} : { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: "127.0.0.1" }),
       },
       strange() {
         const changed = notAsWritten(wrote);

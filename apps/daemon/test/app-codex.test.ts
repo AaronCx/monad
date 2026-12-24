@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CodexLook } from "@aaroncx/backends";
+import type { GatedLook } from "@aaroncx/backends";
 import { BackendSetupError, onlyTalks, Projects, type RunOptions, SessionManager, SessionOptionError, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import { MachineResponseSchema, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionOptionsSchema, SessionSummarySchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -25,7 +25,7 @@ const MODELS = [
   { id: "gpt-a", name: "A", efforts: ["low", "high"] },
   { id: "gpt-b", name: "B", efforts: ["low"] },
 ];
-const READY: CodexLook = { state: "ready", version: "1", models: MODELS };
+const READY: GatedLook = { state: "ready", version: "1", models: MODELS };
 const STAYS = "A chat stays with the agent that it began with. For another agent start a new chat.";
 
 const cleanups: Array<() => unknown> = [];
@@ -45,7 +45,7 @@ function repository(at: string): string {
   return at;
 }
 
-async function setup(before: CodexLook | undefined = READY) {
+async function setup(before: GatedLook | undefined = READY) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-codex-")));
   cleanups.push(() => removeDir(root));
   const home = join(root, "home");
@@ -89,7 +89,7 @@ async function setup(before: CodexLook | undefined = READY) {
   });
   const started: Array<{ trust?: string; cwd: string }> = [];
   /** What a look sees now, what the list has, and how often somebody waited for a look. */
-  const codex: { now?: CodexLook; listed?: CodexLook; looks: number } = { now: before, listed: before, looks: 0 };
+  const codex: { now?: GatedLook; listed?: GatedLook; looks: number } = { now: before, listed: before, looks: 0 };
   const native = { models: [{ id: LOCAL, model: "qwen" }], providers: [{ id: "pc", baseURL: "http://192.0.2.7:11434/v1", here: false, paid: false, keyed: false }] };
   const projects = new Projects(store, { env, home: join(root, "somebody") });
   const door = new AppDoor({

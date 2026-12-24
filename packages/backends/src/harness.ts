@@ -1,4 +1,4 @@
-import type { BackendSpec, BackendState, SessionMode } from "@aaroncx/protocol";
+import type { BackendSpec, BackendState, HarnessState, ModelChoice, SessionMode } from "@aaroncx/protocol";
 import { CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
 import { CODEX_HARNESS } from "./codex/harness.ts";
 import { OPENCODE_HARNESS } from "./opencode/harness.ts";
@@ -74,6 +74,17 @@ export interface HarnessLook {
   detail?: string;
   version?: string;
 }
+
+/**
+ * How Codex or opencode stands, which monad starts behind a gate of its own. `not_available` is for the person at the computer: monad
+ * does not start it here, whatever they set up in monad. With a `hint` it is about this one computer, and without one nobody can
+ * change it.
+ */
+export type GatedLook = Omit<HarnessLook, "state"> & {
+  state: HarnessState;
+  /** What a session can run on, when it is ready. */
+  models?: ModelChoice[];
+};
 
 /** The real adapter took 0.5 to 1 s on a Mac mini, and it gives Claude Code 5 s to answer. */
 const LOOK_LIMIT_MS = 30_000;

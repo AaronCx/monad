@@ -1,4 +1,4 @@
-import { CODEX_HINTS, CODEX_UNKNOWN, type CodexLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
+import { CODEX_HINTS, CODEX_UNKNOWN, type GatedLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
@@ -70,7 +70,7 @@ export function receiverOf(backend: string, env: Record<string, string | undefin
 export type ListedHarness = MachineBackend & Pick<HarnessEntry, "detail">;
 
 /** The entry of Codex, in the states that a list has: one that monad does not start here is as good as not set up. */
-function codexEntry(look: CodexLook): ListedHarness {
+function codexEntry(look: GatedLook): ListedHarness {
   const { id, name } = HARNESSES["codex-acp"];
   return { id: "codex-acp", name, harness: { id, name }, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
 }
@@ -84,7 +84,7 @@ export function harnessList(
   native: NativeSetup,
   computer: Computer,
   seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
-  codex?: CodexLook,
+  codex?: GatedLook,
 ): ListedHarness[] {
   const { id, name } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { ...HARNESSES.native };
@@ -153,7 +153,7 @@ function providerName(id: string): string {
  */
 const LOOK_COUNTS_MS = 5 * 60_000;
 const WRONG_COUNTS_MS = 30_000;
-const lookCounts = ({ state }: CodexLook) => (state !== "ready" && state !== "unknown" ? WRONG_COUNTS_MS : LOOK_COUNTS_MS);
+const lookCounts = ({ state }: GatedLook) => (state !== "ready" && state !== "unknown" ? WRONG_COUNTS_MS : LOOK_COUNTS_MS);
 /**
  * A server and its models come and go while somebody is at it. Where a look ended before it had them all, the next one is due,
  * and so it is where nobody was found on this computer: who reads "Start it there" does that, and asks for the list again.
@@ -232,7 +232,7 @@ export interface HarnessesOptions {
   /** Looks whether Claude Code could run a session now. Never throws, and ends its program when the signal aborts. */
   lookAtClaude: (signal: AbortSignal) => Promise<HarnessLook>;
   /** The same for Codex (codexLooks). With `again` it goes by nothing that a look saw before. */
-  lookAtCodex: (signal: AbortSignal, again: boolean) => Promise<CodexLook>;
+  lookAtCodex: (signal: AbortSignal, again: boolean) => Promise<GatedLook>;
   /** Whether Codex is available on this kind of computer. Where it is not, no phone hears of it: nobody can change that. */
   hasCodex: boolean;
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
@@ -248,7 +248,7 @@ export interface HarnessesOptions {
 export class Harnesses {
   private readonly stopping = new AbortController();
   private readonly claude: Kept<HarnessLook>;
-  private readonly codex: Kept<CodexLook>;
+  private readonly codex: Kept<GatedLook>;
   /** The next look at Codex starts it. */
   private again = false;
   /** The servers on this computer that are only knocked at, by their address: two names can be one server. */
@@ -266,7 +266,7 @@ export class Harnesses {
   }
 
   /** After a look that begins from now on and starts Codex, whatever another one saw before. */
-  private tryCodex(): Promise<CodexLook> {
+  private tryCodex(): Promise<GatedLook> {
     this.again = true;
     return this.codex.anew();
   }

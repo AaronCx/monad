@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
 import type { QuestionCard, SessionRecord } from "@aaroncx/protocol";
 import { createOpencodeBackend, type OpencodeBackendOptions } from "../../src/index.ts";
+import { noteSignIn } from "../../src/opencode/sign-in.ts";
 import { prepareOpencodeStart } from "../../src/opencode/start.ts";
 import { type Answer, THIS_KIND, within } from "./codex.ts";
 import { type CodexMonad, monadWith } from "./codex-monad.ts";
@@ -44,6 +45,8 @@ export interface OpencodeBench {
   /** What opencode or a command wanted of any other computer. It got nothing. */
   outside: string[];
   env: Record<string, string | undefined>;
+  /** The proxy that wrote that down. */
+  proxy: string;
   /** Writes a file by its path below the bench. */
   put(path: string, text: string, mode?: number): string;
   /** The text of a file below the bench, or undefined. */
@@ -101,6 +104,7 @@ export function opencodeBench(): OpencodeBench {
     repo,
     model: fake,
     outside,
+    proxy: `http://127.0.0.1:${proxy.port}`,
     env,
     put(path, text, mode) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -120,7 +124,7 @@ export function opencodeBench(): OpencodeBench {
         passedOn: [THIS_KIND],
         machine: [join(root, "machine")],
         testProviders: { fake: providerAt(fake.url) },
-        testProxy: `http://127.0.0.1:${proxy.port}`,
+        proxy: `http://127.0.0.1:${proxy.port}`,
         stderr: "ignore",
         ...options,
       });
@@ -158,7 +162,7 @@ export type MadeUpSignIn = keyof typeof SIGN_INS;
 export async function signedIn(bench: Pick<OpencodeBench, "root" | "env" | "repo">, ...names: MadeUpSignIn[]): Promise<void> {
   const list = names.map((name) => ({ id: `cred_${crypto.randomUUID().replaceAll("-", "")}`, label: "Made up", active: true, ...SIGN_INS[name] }));
   const connect = [...new Set(list.map(({ integrationID }) => integrationID))];
-  const start = await prepareOpencodeStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND], machine: [], connect, testProxy: "http://127.0.0.1:9" });
+  const start = await prepareOpencodeStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND], machine: [], connect, proxy: "http://127.0.0.1:9" });
   const file = join(bench.root, `sign-ins-${crypto.randomUUID()}.json`);
   writeFileSync(file, JSON.stringify(list), { mode: 0o600 });
   try {
@@ -168,6 +172,7 @@ export async function signedIn(bench: Pick<OpencodeBench, "root" | "env" | "repo
     if ((await run.exited) !== 0) {
       throw new Error(`the made-up sign-in did not come to opencode: ${said.join("")}`);
     }
+    noteSignIn(bench.env);
   } finally {
     start.dispose();
   }
