@@ -137,7 +137,7 @@ private struct LevelScreen: View {
         }
         .task(id: phase == .active) { if phase == .active { await folder.watch() } }
         .onChange(of: folder.state == .level ? folder.countNotice : nil) { _, count in
-            if let count { AccessibilityNotification.Announcement(count).post() }
+            if let count { announce(count) }
         }
     }
 

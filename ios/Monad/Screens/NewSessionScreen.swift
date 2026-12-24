@@ -82,7 +82,7 @@ struct NewSessionScreen: View {
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .onChange(of: new.placeNotice, initial: true) { if let notice = new.placeNotice { AccessibilityNotification.Announcement(notice).post() } }
+        .onChange(of: new.placeNotice, initial: true) { if let notice = new.placeNotice { announce(notice) } }
         // What is left of a refusal once another model is chosen was heard with it.
         .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(now) } }
         .onChange(of: new.modelNotice) { if let notice = new.modelNotice, !new.isNoticeKnown { announce(notice) } }
