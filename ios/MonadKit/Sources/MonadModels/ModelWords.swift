@@ -94,6 +94,8 @@ public enum ModelWords {
 
     // MARK: The page before a start
 
+    /// Leads to a list for which the sheet has no room.
+    public static func all(_ models: Int) -> String { "All \(models) models" }
     public static let next = "Next"
     public static let start = "Start"
     /// The sentence can read as before: perhaps only the address is another one.

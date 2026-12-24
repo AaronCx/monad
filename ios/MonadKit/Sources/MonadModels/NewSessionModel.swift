@@ -54,7 +54,7 @@ public final class NewSessionModel {
     @ObservationIgnored var listOrder = AnswerOrder()
     /// Of the folders, that are under way.
     var reads = 0
-    /// The way through the picker, for the stack of the sheet. A choice ends it.
+    /// The way through the pages, for the stack of the sheet. A choice ends it.
     public var trail: [FolderPage] = []
     /// What the computer had said when the picker was opened.
     var pickerLists: KnownFolders?
@@ -194,6 +194,23 @@ public final class NewSessionModel {
         }
         return groups
     }
+
+    /// The words that lead to the page with all of them. Nil while the sheet has room for them.
+    public var allModels: String? {
+        let count = modelGroups.reduce(0) { $0 + $1.items.count }
+        return count > 8 ? ModelWords.all(count) : nil
+    }
+
+    /// What of them stands on the sheet: of a long list only the chosen one, under who gets a chat there. What does not work is on the page.
+    public var groupsOnSheet: [ModelGroup] {
+        guard allModels != nil else { return modelGroups }
+        return modelGroups.compactMap { group in
+            group.items.first { $0.id == model?.id }.map { ModelGroup(id: group.id, title: group.title, items: [$0]) }
+        }
+    }
+
+    /// From that page back to the sheet, also with the one that was marked already.
+    public func take(_ model: ModelItem) { (self.model, trail) = (model, []) }
 
     /// The computer cannot say whether the chosen one works, which is said beside it.
     public var isUnchecked: Bool { model.flatMap(shown.find)?.isUnchecked == true }
@@ -409,6 +426,9 @@ public final class NewSessionModel {
     public var needsPage: Bool { entry?.provider?.needsPage(isCompared: machine?.info?.supportsDetails == true) == true }
     /// Under the chosen model, whole, where there is no page for it. Nil also where the computer does not say it, and for Claude Code.
     public var whoGetsIt: String? { needsPage ? nil : (entry?.provider?.ask).map(Exact.shown) }
+
+    /// What the computer calls the entry that it runs on, where it does not say who gets the chat. The id of one is for no person.
+    public var runsOn: String? { entry.flatMap { $0.provider == nil ? Exact.shown($0.name) : nil } }
 
     /// Opens the page. Nothing is sent.
     public func next() {

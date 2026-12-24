@@ -63,7 +63,7 @@ import Testing
     ]
     /// What is no sentence.
     private static let parts = titles + [
-        ModelWords.messageHeld, ModelWords.refusedAsSaid, ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid,
+        ModelWords.messageHeld, ModelWords.refusedAsSaid, ModelWords.all(30), ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid,
         ModelWords.spokenModel("claude-x", effort: nil, isPaid: true),
         ModelWords.chosen("claude-x", under: "Anthropic, paid by use"), agreed(by: "Duo", deviceId: "duo"),
         ModelWords.spoken(ModelItem(ModelChoice(id: "claude-x", name: "claude-x"), on: "native:anthropic/claude-x"), under: "Anthropic, paid by use", isMarked: true),

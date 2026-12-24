@@ -92,6 +92,20 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// Where the computer does not say who gets a chat, the sheet has what it calls the entry. Its id is for no person.
+    @Test func whatNobodyIsNamedForHasItsName() async throws {
+        let (stage, new) = try await open("native:studio/qwen")
+        #expect(new.runsOn == nil)
+        new.model = new.models.first { $0.backend == "native:pc/llama" }
+        #expect(new.needsPage && new.runsOn == nil)
+        new.model = new.models.first { $0.backend == "claude-acp" }
+        #expect(!new.needsPage && new.whoGetsIt == nil && new.runsOn == "Claude")
+        await stage.app.end()
+        let (older, sheet) = try await open("native:pc/llama", capabilities: ["harness-v1", "options-v1"])
+        #expect(!sheet.needsPage && sheet.whoGetsIt == nil && sheet.runsOn == "llama")
+        await older.app.end()
+    }
+
     @Test(arguments: [
         ("native:anthropic/claude-x", "Start a session in \u{201C}monad\u{201D} on Studio, with Anthropic, paid by use"),
         ("native:pc/llama", "Start a session in \u{201C}monad\u{201D} on Studio, with pc, on another computer"),

@@ -65,10 +65,13 @@ public struct FolderStep: Hashable, Sendable {
     }
 }
 
-/// A page of the picker.
+/// A page behind the sheet of a new session.
 public enum FolderPage: Hashable, Sendable {
+    /// The two of the picker.
     case first
     case level(FolderStep)
+    /// All models of the chosen harness.
+    case models
 }
 
 /// "Other folder": what can be chosen without a look into an area, and the areas.

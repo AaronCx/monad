@@ -1105,6 +1105,51 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    // MARK: A long list
+
+    /// Eight stand on the sheet. Of more only the chosen one does, under who gets the chat, and the others have a page.
+    @Test func aLongListHasAPage() async throws {
+        let studio = FakeMachine(name: "Studio")
+        func pc(_ count: Int) -> FakeMachine.Provider { .init("pc", (1...count).map { "m\($0)" }, address: "one") }
+        let anthropic = FakeMachine.Provider("anthropic", ["claude-x"], hasKey: true), lab = FakeMachine.Provider("lab", ["far"], address: "two", isRunning: false)
+        await studio.set(providers: [pc(7), anthropic, lab])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        #expect(new.allModels == nil && new.groupsOnSheet == new.modelGroups)
+        new.choose(harness: "monad")
+        #expect(new.allModels == nil && new.groupsOnSheet == new.modelGroups && new.modelGroups.map(\.items.count) == [7, 1, 0])
+        await studio.set(providers: [pc(8), anthropic, lab])
+        await new.lookAgain()
+        #expect(new.allModels == "All 9 models" && new.groupsOnSheet.map(\.title) == ["pc, on another computer"] && new.groupsOnSheet.map { $0.items.map(\.name) } == [["m1"]])
+        // What does not work stands with the others.
+        #expect(new.groupsOnSheet.allSatisfy(\.off.isEmpty) && new.modelGroups.map(\.off.count) == [0, 0, 1])
+        await sheet.close()
+    }
+
+    /// A tap there goes back to the sheet, also one on what is marked already.
+    @Test func aTapOnThatPageGoesBack() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        await studio.set(providers: [.init("pc", (1...30).map { "m\($0)" }, address: "one")])
+        let sheet = try await Sheet(studio, tower)
+        let new = sheet.new
+        new.choose(harness: "monad")
+        for index in [16, 16, 0] {
+            new.trail = [.models]
+            let item = new.modelGroups[0].items[index]
+            new.take(item)
+            #expect(new.trail.isEmpty && new.model?.id == item.id && new.groupsOnSheet.map { $0.items.map(\.id) } == [[item.id]] && new.allModels == "All 30 models")
+        }
+        // One that is gone has no row, and the way to the others stays.
+        await studio.set(providers: [.init("pc", (2...30).map { "m\($0)" }, address: "one")])
+        await new.lookAgain()
+        #expect(new.modelUnavailable && new.groupsOnSheet.isEmpty && new.allModels == "All 29 models")
+        // It is the list of this computer.
+        new.trail = [.models]
+        new.machine = sheet.app.machine(tower.id)
+        #expect(new.trail.isEmpty)
+        await sheet.close()
+    }
+
     /// All of it is chosen anew, no hint stays open, and the new one is read from the beginning.
     @Test func anotherComputer() async throws {
         let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
