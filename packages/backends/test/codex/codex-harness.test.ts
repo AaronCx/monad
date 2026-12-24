@@ -129,6 +129,47 @@ describe("the cards", () => {
     expect([there("b.txt", "c.txt"), read("d.txt")]).toEqual([[false, false], "d\n"]);
   }, LIMIT);
 
+  test("a patch with one place for two things does nothing and asks nobody, and the answer goes on", async () => {
+    const files = ["m1.txt", "m2.txt"];
+    for (const name of files) {
+      writeFileSync(join(bench.repo, name), `${name}\n`);
+    }
+    for (const lines of [
+      ["*** Update File: m1.txt", "*** Move to: m1.txt", "@@", "-m1.txt", "+changed"],
+      ["*** Update File: m1.txt", "*** Move to: ./sub/../m1.txt", "@@", "-m1.txt", "+changed"],
+      ["*** Update File: m1.txt", "*** Move to: m3.txt", "@@", "-m1.txt", "+changed", "*** Update File: m2.txt", "*** Move to: m3.txt", "@@", "-m2.txt", "+changed"],
+      ["*** Update File: m1.txt", "*** Move to: m3.txt", "@@", "-m1.txt", "+changed", "*** Add File: m3.txt", "+new"],
+    ]) {
+      says(patch(...lines));
+      const { length } = monad.told(id);
+      await monad.idle(id);
+      expect([monad.told(id).slice(length), files.map(read), there("m3.txt")]).toEqual([["turn_ended: end_turn"], ["m1.txt\n", "m2.txt\n"], [false]]);
+    }
+  }, LIMIT);
+
+  test("two commands under one name: a yes to one runs neither, the log says why, and the next message goes on", async () => {
+    const [harmless, other] = [touch("harmless.txt"), touch("other.txt")];
+    const both = [{ ...command(harmless), call_id: "one" }, { ...command(other), call_id: "one" }];
+    for (let round = 0; round < 5; round += 1) {
+      says(both);
+      while (monad.manager.inTurn(id)) {
+        const open = monad.manager.questions().find(({ sessionId }) => sessionId === id);
+        // As long as a person takes at the least: what is on its way meanwhile is in record 0019.
+        await Bun.sleep(50);
+        if (open !== undefined) {
+          const kind = JSON.stringify(open.params.toolCall).includes("harmless") ? "allow_once" : "decline";
+          monad.manager.answerQuestion(open.key, kind, { kind: "device", deviceId: "phone", name: "Phone" });
+        }
+      }
+      expect(monad.told(id).at(-1)).toBe("error: Codex asked about two things under one name, and a yes to one could count for the other. So monad ended it.");
+      expect(there("other.txt")).toEqual([false]);
+    }
+    says(command(touch("after.txt")));
+    await monad.answer(id, "allow_once");
+    await monad.idle(id);
+    expect(there("after.txt")).toEqual([true]);
+  }, LIMIT);
+
   test("a patch with a file that is too large to show cannot be allowed by its card, and says which", async () => {
     says(patch("*** Add File: small.txt", "+small", "*** Add File: huge.txt", ...Array(12_000).fill(`+${"x".repeat(99)}`)));
     const card = await monad.answer(id, "reject_once");

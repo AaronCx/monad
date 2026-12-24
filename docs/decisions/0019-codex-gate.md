@@ -152,6 +152,17 @@ else is a no. A question about more than one action (rights that stay, input for
 no by itself, and so does every question of a kind that monad does not know. The gate remembers what got a yes. When Codex reports
 a command or a change that got none, or uses a tool that is not on the list, the gate ends it at once.
 
+**One name is one thing.** The model gives each call its name, and can give two calls the same one. Codex keeps one waiting question for each
+name, so with two at once a yes to `ls` ran the other one. The gate ends Codex when it asks under a name whose question still waits, or
+about something else than it asked before under that name. The sentence is `Codex asked about two things under one name, and a yes to one
+could count for the other. So monad ended it.` The same command once more after its answer is Codex's second question, to run
+it outside the sandbox, and goes on to the person. A new start under a name that had a yes needs one of its own.
+
+**One place is there once in a patch.** Codex goes through a patch file by file. A file that "moves" onto itself is gone after it, and
+where two files move to one place, or one moves to where a new one comes, one of them is lost without a word. A patch that names one
+place twice gets a no by itself, and the answer goes on. Places are compared as the file system has them: through links, by a
+second name of the same file, and in capitals on a Mac and on Windows.
+
 ## What a yes means
 
 A command that asks for nothing special runs in Codex's sandbox after a yes: it writes in the folder and reaches no network. When
@@ -173,6 +184,10 @@ is a yes to all that the command does.
   Codex knew it, and it goes on after the session too. The next message works.
 - **Codex's own word, where nothing else shows it.** The gate reads what Codex reports. A Codex that did something and said nothing
   would not be ended. That is why the version is pinned, and why the tests look at the disk and at the servers.
+- **A second question under one name that comes within moments of a yes to the first.** Both come from one answer of the model, a few
+  thousandths of a second apart, and a person needs longer than that. A yes that was given in between could count for the second one.
+- **The moment between a message and its report.** A Codex that is killed in less than a thousandth of a second after it answered the gate has a
+  message by the report that it may not have read. It is not sent again.
 - **Settings that come between the look and the start.** The time is short, and it is there: a tool server that comes into the file
   just then would run with the conversation, and only then the gate would end Codex. Tried at 24 moments of a start, none ran. What
   comes and goes between two looks is not seen. Whoever writes into the user's own folders at that moment has the user's rights

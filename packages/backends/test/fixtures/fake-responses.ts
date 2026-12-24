@@ -4,9 +4,9 @@
  * of a turn gets the next item that the test put into `next`, and a plain "done" when there is none.
  */
 
-/** One item of a model's answer. A function gets what the last tool call gave back. */
+/** One item of a model's answer. A function gets what the last tool call gave back. Several in one answer are called at once. */
 export type Item = Record<string, unknown>;
-export type NextItem = Item | ((lastOutput: string) => Item);
+export type NextItem = Item | Item[] | ((lastOutput: string) => Item);
 
 export interface FakeResponses {
   url: string;
@@ -138,13 +138,13 @@ export function startFakeResponses(): FakeResponses {
       // Codex wants the conversation made shorter, which is no part of a turn.
       const isCompaction = body.input.at(-1)?.type === "compaction_trigger";
       const planned = isCompaction ? { type: "compaction", encrypted_content: "shorter" } : next.shift();
-      const item = typeof planned === "function" ? planned(lastOutput(body.input)) : (planned ?? said("done"));
+      const items = [typeof planned === "function" ? planned(lastOutput(body.input)) : (planned ?? said("done"))].flat();
       count += 1;
       const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
       const usage = { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 };
       return new Response(
         event("response.created", { response: { id: `answer_${count}` } }) +
-          event("response.output_item.done", { output_index: 0, item: { id: `item_${count}`, call_id: `call_${count}`, ...item } }) +
+          items.map((item, at) => event("response.output_item.done", { output_index: at, item: { id: `item_${count}_${at}`, call_id: `call_${count}_${at}`, ...item } })).join("") +
           event("response.completed", { response: { id: `answer_${count}`, usage } }),
         { headers: { "content-type": "text/event-stream" } },
       );
