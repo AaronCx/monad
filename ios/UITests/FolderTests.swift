@@ -77,6 +77,7 @@ final class FolderTests: XCTestCase {
         back()
         checkThePath("lighthouse in clients in code")
         XCTAssert(app.buttons["tide-tables"].firstMatch.waitForExistence(timeout: 5) && !app.buttons["letters"].firstMatch.exists, "the search is gone")
+        XCTAssert(search.waitForValue("TIDE"), "rows are left out, and nothing says why")
 
         press("Use clients/lighthouse")
         XCTAssert(place.wait(for: \.label, toEqual: "In clients/lighthouse on Studio. The agent can read all of it.", timeout: 10), place.label)
@@ -153,6 +154,7 @@ final class FolderTests: XCTestCase {
             XCUIDevice.shared.orientation = orientation
             checkThePath("tools in code")
             XCTAssert(app.buttons["ember-api"].firstMatch.waitForExistence(timeout: 10) && !app.buttons["amber-api"].firstMatch.exists, "the search is gone")
+            XCTAssert(search.waitForValue("ember"), "rows are left out, and nothing says why")
         }
         XCTAssert(app.buttons["Use tools"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10))
     }

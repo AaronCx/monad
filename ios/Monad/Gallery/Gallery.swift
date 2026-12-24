@@ -144,7 +144,9 @@ enum Gallery {
         return switch picture {
         // As much as the phone shows at once, and the whole page.
         case .star, .picked, .marked: [shot("", tall(1300)), shot("-folded", folded)]
-        case .more, .looking, .noLists, .nothing: [shot("", tall(1300))]
+        // The longest that can stand under a folder.
+        case .more: [shot("", tall(1300)), shot("-large", folded, .accessibility3), shot("-large-whole", tall(3000), .accessibility3)]
+        case .looking, .noLists, .nothing: [shot("", tall(1300))]
         case .unfolded: [shot("", unfolded)]
         case .large: [shot("", folded, .accessibility3)]
         case .first, .strange, .deepest: [shot("", folded), shot("-large", folded, .accessibility3)]

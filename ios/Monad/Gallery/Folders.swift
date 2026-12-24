@@ -106,7 +106,7 @@ enum FolderPicture: String, CaseIterable {
         return Gallery.Stage(view: view(of: new)) {
             guard self == .notAgain else { return }
             try await reach { await studio.requests.contains("POST /folders") }
-            await studio.refuse("POST /folders", 500, "internal")
+            await loseAnswers(of: studio)
             await DemoFolders.fill(studio)
         }
     }
@@ -136,7 +136,7 @@ enum FolderPicture: String, CaseIterable {
         case .level, .notAgain, .noHit, .unfolded, .large: open(["tools"])
         case .noAnswer:
             open(["tools"])
-            await studio.refuse("POST /folders", 500, "internal")
+            await loseAnswers(of: studio)
         case .strange: open(Self.oddWay)
         case .deepest: open(Self.deep)
         case .gone:
@@ -144,6 +144,9 @@ enum FolderPicture: String, CaseIterable {
             await studio.set(areas: [])
         }
     }
+
+    /// The app asks more than once.
+    private func loseAnswers(of studio: FakeMachine) async { for _ in 0..<4 { await studio.loseAnswer(to: "POST /folders") } }
 
     private func isReached(_ new: NewSessionModel) -> Bool {
         switch self {
