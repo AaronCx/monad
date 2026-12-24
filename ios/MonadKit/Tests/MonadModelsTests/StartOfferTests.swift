@@ -973,6 +973,43 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// The chips of the new one can be out of sight, and a session with less effort than was tapped would begin.
+    @Test func anEffortThatIsLostIsSaid() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let models = [("opus", ["low", "max"]), ("sonnet", ["low"]), ("haiku", [])] as [(String, [JSONValue])]
+        await studio.set(backends: [Entry.claude("ready", models.map { Entry.model($0.0, $0.0, $0.1) }), Self.codex])
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        #expect(new.effortNotice == nil)
+        // "Default" cannot be lost, and what the new one has too is not.
+        new.model = new.models[1]
+        new.effort = "low"
+        new.model = new.models[0]
+        #expect(new.effort == "low" && new.effortNotice == nil)
+        new.effort = "max"
+        new.model = new.models[1]
+        #expect(new.effort == nil && new.effortNotice == "Effort is Default again.")
+        // The same row once more says nothing new, and it is still so.
+        new.model = new.models[1]
+        #expect(new.effortNotice != nil)
+        new.model = new.models[2]
+        #expect(new.effortNotice == nil)
+        new.model = new.models[0]
+        for tap in ["default", "low"] {
+            new.effort = "max"
+            new.choose(harness: "codex")
+            #expect(new.effortNotice != nil)
+            new.effort = tap
+            #expect(new.effortNotice == nil)
+            new.model = new.models[0]
+        }
+        // All of it is chosen anew.
+        new.effort = "max"
+        new.machine = nil
+        #expect(new.effort == nil && new.effortNotice == nil)
+        await sheet.close()
+    }
+
     /// "default" on the list of a model and no effort at all are the same, so one of them is enough.
     @Test func theVendorsOwnEffortIsNotSent() async throws {
         let studio = FakeMachine(name: "Studio")

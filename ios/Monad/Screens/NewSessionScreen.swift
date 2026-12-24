@@ -212,6 +212,7 @@ struct NewSessionScreen: View {
             if let problem = new.problem { ProblemLine(text: problem) }
             if let notice = new.modelNotice { ProblemLine(text: notice) }
             if let absence = new.machine?.absence { QuietLine(text: absence) }
+            if let notice = new.effortNotice { QuietLine(text: notice) }
         }
     }
 

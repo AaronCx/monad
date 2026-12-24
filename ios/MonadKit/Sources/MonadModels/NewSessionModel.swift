@@ -73,7 +73,10 @@ public final class NewSessionModel {
             let before = harness(of: oldValue)
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
-            if lastHarness != before || !efforts.contains(effort ?? "") { effort = nil }
+            guard lastHarness != before || !efforts.contains(effort ?? "") else { return }
+            let isLost = model != nil && effort != nil
+            effort = nil
+            isEffortLost = isLost
         }
     }
     /// That of the model, by its id. A computer that was updated can name another one by now.
@@ -86,9 +89,14 @@ public final class NewSessionModel {
         didSet {
             isOpen = false
             if effort == ModelItem.vendorsOwn { effort = nil }
+            isEffortLost = false
             if effort != ModelItem.unlessOwn(oldValue) { forget(.choice) }
         }
     }
+    /// The last tap was on another model, and that does not have the effort of before.
+    private var isEffortLost = false
+    /// The chips say it too, but they can be out of sight below a long list.
+    public var effortNotice: String? { isEffortLost ? ModelWords.effortLost : nil }
     /// The app chose from an answer that can be from long ago, and an earlier harness is off there. What comes after that one can be of another
     /// provider, and perhaps a paid one. So the choice is made again from each answer, until the person touches any of it, or the computer has
     /// said how things are now.
@@ -443,7 +451,7 @@ public final class NewSessionModel {
         // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
         guard canStart, page?.canSign != false, let machine, let model, let named else { return nil }
         let provider = page.map(\.entry.provider) ?? entry?.provider
-        (isBusy, isOpen, outcome) = (true, false, nil)
+        (isBusy, isOpen, isEffortLost, outcome) = (true, false, false, nil)
         page?.isBusy = true
         defer {
             isBusy = false
