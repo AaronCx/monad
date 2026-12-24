@@ -64,7 +64,7 @@ record 0021, from "Picking it" to "The sign-in", has the design and what was mea
 |---|---|
 | `bun run lint` | ok, 598 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip that others used too | 5,893 pass, 19 skip, 0 fail (282 files). Two tests failed now and then before, each by the speed of the Mac: one gave a Codex that hangs too little time to be there, and one took a quick start of opencode for a mistake |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip that others used too | 5,898 pass, 19 skip, 0 fail (282 files). Two tests failed now and then before, each by the speed of the Mac: one gave a Codex that hangs too little time to be there, and one took a quick start of opencode for a mistake |
 | the opencode that is pinned, with made-up sign-ins and servers on loopback | in those numbers: the look, the sign-in at a real terminal up to the first address, sessions from the command line, and from a paired phone through a real monadd |
 | 18 mutations, each taking one rule out | 17 caught, and the last one after its test was sharpened |
 | 51 more, for what the two readers found and what lay beside it | all caught |
