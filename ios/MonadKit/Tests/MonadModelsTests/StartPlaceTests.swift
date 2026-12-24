@@ -122,7 +122,7 @@ import Testing
         let stage = try await Stage(projects: [Project(id: "one", name: "one", lastSessionAt: "2026-12-22"), Project(id: "two", name: "two")], areas: nil)
         await stage.star(.project(Project(id: "two", name: "two")))
         let new = await stage.sheet()
-        #expect(new.project?.id == "two" && new.rows.map(\.name) == ["two", "one"] && new.rows.allSatisfy { $0.path == nil } && !new.hasOtherFolders && new.canStart)
+        #expect(new.place?.project?.id == "two" && new.rows.map(\.name) == ["two", "one"] && new.rows.allSatisfy { $0.path == nil } && !new.hasOtherFolders && new.canStart)
         await stage.app.end()
     }
 
@@ -392,7 +392,7 @@ import Testing
         try await eventually("its own folder") { new.canStart }
         await stage.host.letGo()
         await late?.value
-        #expect(new.project?.id == "t" && new.rows.map(\.name) == ["tower"] && !new.isStarred && new.canStart && new.placeNotice == nil)
+        #expect(new.place?.project?.id == "t" && new.rows.map(\.name) == ["tower"] && !new.isStarred && new.canStart && new.placeNotice == nil)
         // The star is that of the other computer.
         new.star(true)
         await new.saving?.value

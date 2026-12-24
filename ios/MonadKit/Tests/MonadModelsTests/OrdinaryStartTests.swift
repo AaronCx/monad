@@ -157,7 +157,7 @@ private actor Replies: Transport {
         case .mode: new.isFix = true
         case .model: new.model = try #require(new.models.first { $0.choice?.id == "sonnet" })
         case .backend: new.model = try #require(new.models.first { $0.backend == "native:alternate" && $0.choice?.id == "opus" })
-        case .project: new.project = harbor
+        case .project: new.choose(.project(harbor))
         case .effort: new.effort = "medium"
         case .prompt: new.text = "Cafe\u{0301}"
         }
@@ -356,14 +356,14 @@ private actor Replies: Transport {
         let loading = Task { await new.load() }
         try await eventually("projects held") { await studio.isHolding }
         new.text = "An empty chat"
-        new.project = nil
+        new.choose(.chat)
         new.model = new.models.first
         // It needs no list, so it need not wait for one.
         #expect(new.canStart)
         await studio.letGo()
         await loading.value
         #expect(await studio.requests.count { $0 == "GET /projects" } == 1)
-        #expect(new.projects.count == 1 && new.project == nil && new.canStart)
+        #expect(new.rows.count == 1 && new.place == .chat && new.canStart)
         _ = await new.start()
         let request = try #require(try await studio.starts.first?.start)
         #expect(request.projectId == nil && !request.ownCopy && request.mode == .interactive)
@@ -379,15 +379,15 @@ private actor Replies: Transport {
         let new = NewSessionModel(app)
         await new.load()
         new.text = "Make a change"
-        new.project = folder
+        new.choose(.project(folder))
         new.isFix = true
         #expect(new.canStart)
         await studio.set(projects: [other])
         await new.load()
-        #expect(new.projectUnavailable && !new.isFix && !new.canStart)
+        #expect(new.place?.project?.id == "old" && new.placeNotice == "Old cannot be used on Studio now. Choose again." && !new.isFix && !new.canStart)
         #expect(await new.start() == nil)
         #expect(try await studio.starts.isEmpty)
-        new.project = other
+        new.choose(.project(other))
         #expect(new.canStart && !new.isFix && new.inItsOwnCopy)
         await app.end()
     }

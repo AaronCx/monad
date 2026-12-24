@@ -412,13 +412,13 @@ extension FakeMachine {
         new.model = new.models[0]
         new.effort = "default"
         new.choose(harness: "claude-code")
-        new.project = new.project
+        new.choose(try #require(new.place))
         #expect(new.problem == said)
         switch other {
         case .model: new.model = new.models[1]
         case .effort: new.effort = "high"
         case .harness: new.choose(harness: "monad")
-        case .project: new.project = nil
+        case .project: new.choose(.chat)
         }
         #expect(new.problem == nil && new.canStart)
         await sheet.close()

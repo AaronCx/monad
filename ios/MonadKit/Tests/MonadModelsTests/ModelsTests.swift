@@ -2000,8 +2000,8 @@ private struct SlowKey: DeviceKey {
         let app = try await app(with: studio)
         let new = NewSessionModel(app)
         await new.load()
-        #expect(new.projects.map(\.name) == ["harbor", "atlas"])
-        #expect(new.project?.name == "harbor")
+        #expect(new.rows.map(\.name) == ["harbor", "atlas"])
+        #expect(new.place?.project?.name == "harbor")
         #expect(new.models.map(\.name) == ["Opus 5.5", "Sonnet 5.5", "Qwen3.8 27B"])
         #expect(new.models.map(\.isNative) == [false, false, true])
         #expect(new.models.map(\.backend) == ["claude-acp", "claude-acp", "native:openai-compatible/qwen"])
@@ -2015,10 +2015,10 @@ private struct SlowKey: DeviceKey {
         new.text = "Make it faster"
         new.isFix = true
         #expect(new.canStart)
-        new.project = nil
+        new.choose(.chat)
         // It was to change the files of that folder by itself. A chat has none, and another folder does not inherit it.
         #expect(!new.isFix && new.canStart)
-        new.project = new.projects[1]
+        new.choose(new.rows[1].place)
         #expect(!new.isFix)
         new.isFix = true
         let item = try #require(await new.start())

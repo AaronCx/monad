@@ -205,7 +205,7 @@ public final class ConversationModel: Identifiable {
             if !changed.isEmpty, window.rows.contains(where: { $0.wentBack == true && !changed.isDisjoint(with: Self.names($0)) }) { show() }
         }
     }
-    public private(set) var options: SessionOptions?
+    private(set) var options: SessionOptions?
     /// What the news had said when the computer was asked for these.
     @ObservationIgnored private var newsBeforeOptions: SessionSummary?
     public private(set) var problem: String?

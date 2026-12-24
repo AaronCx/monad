@@ -44,7 +44,7 @@ import Testing
         try await eventually("all news came") { stage.machine.folderNews == heard + 4 }
         #expect(await stage.asked("GET /projects") == before + 1)
         await stage.host.letGo()
-        try await eventually("the last word") { await stage.asked("GET /projects") == before + 2 && new.projects.map(\.name) == ["harbor"] }
+        try await eventually("the last word") { await stage.asked("GET /projects") == before + 2 && new.known?.projects.map(\.name) == ["harbor"] }
         // Nothing more comes. What would is asked for before this.
         await stage.machine.refresh()
         #expect(await stage.asked("GET /projects") == before + 2)
@@ -62,9 +62,9 @@ import Testing
         await stage.host.withhold("folders-changed")
         await stage.host.set(projects: [Stage.harbor])
         await stage.host.withhold(nil)
-        #expect(new.projects.count == 2)
+        #expect(new.known?.projects.count == 2)
         await stage.host.hangUp()
-        try await eventually("read anew") { new.projects.map(\.name) == ["harbor"] }
+        try await eventually("read anew") { new.known?.projects.map(\.name) == ["harbor"] }
         watching.cancel()
         await watching.value
         await stage.app.end()

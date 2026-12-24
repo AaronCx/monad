@@ -157,15 +157,6 @@ public final class NewSessionModel {
 
     public var machines: [MachineModel] { app.machines }
 
-    // For the screens that know no place yet. They go with these.
-    public var projects: [Project] { known?.projects ?? [] }
-    /// Nil for a chat, and while nothing is chosen.
-    public var project: Project? {
-        get { place?.project }
-        set { choose(newValue.map(Place.project) ?? .chat) }
-    }
-    public var projectUnavailable: Bool { project != nil && named == nil }
-
     /// Why nothing can be started on a computer that is there: a finger confirms each start, and the key for that is void.
     public var keyNotice: String? {
         guard let machine, machine.isKeyGone, machine.absence == nil else { return nil }
@@ -226,7 +217,7 @@ public final class NewSessionModel {
     /// The chosen one as the computer has it now. While the sheet is open it can learn the models of a backend that named none, or what else
     /// one of them offers, as from the first session. `model` stays as it was chosen, or the same start would be another request.
     private var chosen: ModelItem? { model.flatMap(offer.find) }
-    public var modelUnavailable: Bool { model != nil && chosen == nil }
+    var modelUnavailable: Bool { model != nil && chosen == nil }
     /// Where nobody knows what the model has, nothing speaks against an effort.
     private var effortUnavailable: Bool { effort.map { chosen?.choice?.efforts?.contains($0) == false } ?? false }
 

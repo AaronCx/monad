@@ -150,7 +150,7 @@ enum FolderPicture: String, CaseIterable {
 
     private func isReached(_ new: NewSessionModel) -> Bool {
         switch self {
-        case .star: new.isStarred && new.project?.name == "monad" && new.canStart
+        case .star: new.isStarred && new.place?.project?.name == "monad" && new.canStart
         case .picked, .wasNone: new.placeFacts.count == 1 && new.canStart
         case .more: new.placeFacts.count == 2 && new.canStart
         case .marked, .looking: new.placeNotice != nil && !new.canStart

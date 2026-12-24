@@ -178,7 +178,7 @@ import Testing
         seeAll(page)
         #expect(page.title == "Developer" && page.path.isEmpty && !page.hasButton && !page.canUse && page.rows.map(\.name) == ["github", "notes"])
         new.use(page.step)
-        #expect(new.project?.id == "whole")
+        #expect(new.place?.project?.id == "whole")
         await stage.app.end()
     }
 
@@ -276,7 +276,7 @@ import Testing
         let first = new.firstPage
         #expect(first.used.map(\.name) == (12...21).reversed().map { "f\($0)" } && first.registered.map(\.name) == ["p6", "p5", "p4", "p3", "p2", "p1"] && first.areas.map(\.name) == ["Developer"] && first.hint == nil)
         new.tap(first.registered[5])
-        #expect(new.trail.isEmpty && new.project?.id == "p1" && new.rows.map(\.name) == ["p1", "p6", "p5", "p4", "p3", "p2"] && new.canStart)
+        #expect(new.trail.isEmpty && new.place?.project?.id == "p1" && new.rows.map(\.name) == ["p1", "p6", "p5", "p4", "p3", "p2"] && new.canStart)
         // Now the sheet has all of them.
         new.openPicker()
         #expect(new.firstPage.registered.isEmpty)
