@@ -370,31 +370,38 @@ describe("a program of the person's that Claude starts", () => {
     }
   });
 
-  vendorTest("has the person's own value, whether their shell gives it or the file that they have Claude Code read first", async () => {
-    const show = bash('echo "$ANTHROPIC_BASE_URL $MINE $CLAUDE_ENV_FILE"');
-    // zsh reads the first of these at its start, and bash the one that the variable names.
-    const [shell, file] = [join(place.home, ".zshenv"), join(place.home, "it's mine.sh")];
-    place.put("home/.zshenv", "export ANTHROPIC_BASE_URL=http://127.0.0.1:9/of-the-shell\n");
-    place.put("home/it's mine.sh", "export MINE=$ANTHROPIC_BASE_URL ANTHROPIC_BASE_URL=http://127.0.0.1:9/of-the-file\n");
-    for (const [env, says] of [
-      [{ BASH_ENV: shell }, "http://127.0.0.1:9/of-the-shell"],
-      [{ BASH_ENV: shell, CLAUDE_ENV_FILE: file }, `http://127.0.0.1:9/of-the-file http://127.0.0.1:9/of-the-shell ${file}`],
-      [{ BASH_ENV: shell, CLAUDE_ENV_FILE: join(place.home, "gone.sh") }, `http://127.0.0.1:9/of-the-shell  ${join(place.home, "gone.sh")}`],
-    ] as const) {
-      place.put("home/.claude/settings.json", { env });
-      const calls = [show];
-      const session = await deciding(calls, { answer: "allow_once" });
-      try {
-        await session.send("go", { permissions: "ask" });
-        session.choose();
-        calls.push(show);
-        await session.send();
-        expect(session.api.results.map((result) => result.trim())).toEqual([says, says]);
-      } finally {
-        await session.close();
+  // Each shell that is here: Claude Code takes the one that SHELL names. On Linux in CI that is bash alone.
+  for (const SHELL of ["/bin/zsh", "/bin/bash"].filter((shell) => existsSync(shell))) {
+    vendorTest(`has the person's own value, whether ${SHELL} gives it or the file that they have Claude Code read first`, async () => {
+      const show = bash('echo "$ANTHROPIC_BASE_URL $MINE $CLAUDE_ENV_FILE"');
+      // zsh reads the first of these at its start, and bash the one that BASH_ENV names. But a bash that no other shell started
+      // (no SHLVL, as under a monadd that the system started) takes the socket at its input for a login from afar, and reads the
+      // second one in its place.
+      const [shell, file] = [join(place.home, ".zshenv"), join(place.home, "it's mine.sh")];
+      for (const name of [".zshenv", ".bashrc"]) {
+        place.put(`home/${name}`, "export ANTHROPIC_BASE_URL=http://127.0.0.1:9/of-the-shell\n");
       }
-    }
-  });
+      place.put("home/it's mine.sh", "export MINE=$ANTHROPIC_BASE_URL ANTHROPIC_BASE_URL=http://127.0.0.1:9/of-the-file\n");
+      for (const [env, says] of [
+        [{ BASH_ENV: shell }, "http://127.0.0.1:9/of-the-shell"],
+        [{ BASH_ENV: shell, CLAUDE_ENV_FILE: file }, `http://127.0.0.1:9/of-the-file http://127.0.0.1:9/of-the-shell ${file}`],
+        [{ BASH_ENV: shell, CLAUDE_ENV_FILE: join(place.home, "gone.sh") }, `http://127.0.0.1:9/of-the-shell  ${join(place.home, "gone.sh")}`],
+      ] as const) {
+        place.put("home/.claude/settings.json", { env });
+        const calls = [show];
+        const session = await deciding(calls, { answer: "allow_once", env: { SHELL } });
+        try {
+          await session.send("go", { permissions: "ask" });
+          session.choose();
+          calls.push(show);
+          await session.send();
+          expect(session.api.results.map((result) => result.trim())).toEqual([says, says]);
+        } finally {
+          await session.close();
+        }
+      }
+    });
+  }
 });
 
 describe("what a later session reads again", () => {
