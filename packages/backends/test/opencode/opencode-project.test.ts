@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { patch, shell, tool } from "../fixtures/fake-chat.ts";
 import { everyFile, NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN } from "../fixtures/opencode.ts";
@@ -204,6 +204,29 @@ describe.skipIf(NOT_HERE)("the instructions of a folder", () => {
     const { asked } = await chat.turn([tool("read", { path: "way/a.ts" })], "no");
     expect(asked).toMatchObject([{ title: `Read way/a.ts -> ${join(bench.root, "outside/a.ts")}`, reason: expect.stringContaining(`${join(bench.root, "outside/AGENTS.md")}, as instructions`) }]);
     expect(heard("RULES-OUTSIDE")).toBe(false);
+  }, LIMIT);
+
+  test("a read of a path outside brings none, and its card promises none", async () => {
+    const { asked, output, requests } = await chat.turn([tool("read", { path: "../../outside/a.ts" })], "yes");
+    expect(asked.map(({ title, reason }) => [title, reason])).toEqual([[`Read ${join(bench.root, "outside/a.ts")}`, undefined]]);
+    expect(output).toContain("// out");
+    expect(JSON.stringify(requests)).not.toContain("RULES-OUTSIDE");
+  }, LIMIT);
+
+  test("a Mercurial repository around the folder is opencode's project: a read in it brings its own, and the card says so", async () => {
+    const other = newBench();
+    other.put("work/repo/pkg/a.ts", "// a\n");
+    other.put("work/repo/lib/a.ts", "// lib\n");
+    other.put("work/repo/lib/AGENTS.md", "RULES-OF-LIB\n");
+    const told = async (cwd: string) => {
+      const one = await OpencodeChat.open(other, { cwd });
+      const { asked, requests } = await one.turn([tool("read", { path: "../lib/a.ts" })], "yes");
+      return [asked.map(({ reason }) => reason), JSON.stringify(requests).includes("RULES-OF-LIB")];
+    };
+    // opencode finds no git, so of one of git's only the session's folder is its project.
+    expect(await told(join(other.repo, "pkg"))).toEqual([[undefined], false]);
+    renameSync(join(other.repo, ".git"), join(other.repo, ".hg"));
+    expect(await told(join(other.repo, "pkg"))).toEqual([[`With a yes opencode also gives its model ${join(other.repo, "lib/AGENTS.md")}, as instructions that it follows.`], true]);
   }, LIMIT);
 
   test("a search finds nothing outside the folder without a question", async () => {

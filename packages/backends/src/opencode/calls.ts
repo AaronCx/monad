@@ -1,5 +1,5 @@
-import { lstatSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { RequestPermissionRequest, SessionNotification, ToolCallContent } from "@agentclientprotocol/sdk";
 import { containmentOf, foldLoosely, pathWithin, resolvePhysicalPath } from "@aaroncx/engine";
@@ -130,14 +130,31 @@ export function changedPart(before: string, after: string): { before: string; af
   return first === old.length && first === now.length ? { before: "", after: "" } : { before: part(old), after: part(now) };
 }
 
+/**
+ * What opencode holds for its project: the session's folder, or all of the Mercurial repository around it. It finds no git, so a
+ * repository of git's ends the look for one.
+ */
+function projectOf(folder: string): string {
+  for (let at = folder; dirname(at) !== at && !existsSync(join(at, ".git")); at = dirname(at)) {
+    if (existsSync(join(at, ".hg"))) {
+      return at;
+    }
+  }
+  return folder;
+}
+
 export class OpencodeCalls {
   /** The calls that were asked about and have not ended. */
   private readonly asked = new Set<string>();
   /** The AGENTS.md files that a person let go to the model, as they were then. */
   private readonly given = new Set<string>();
 
+  private readonly project: string;
+
   /** `folder` is the real path of the session's folder. */
-  constructor(private readonly folder: string) {}
+  constructor(private readonly folder: string) {
+    this.project = projectOf(folder);
+  }
 
   /** A new message goes out: what was before it says nothing about the calls of its answer. */
   begin(): void {
@@ -291,7 +308,8 @@ export class OpencodeCalls {
 
   /**
    * The AGENTS.md files that a read brings along. opencode gives its model the one in each folder from the file's real place
-   * upwards, until it meets the session's folder or one above that. No setting stops it, and its question does not say it.
+   * upwards, until it meets the session's folder or one above that. No setting stops it, and its question does not say it. It does
+   * so for a path that begins in its project, also where a link in it leads out, and for no other.
    * It follows a link, so one that leads out of the session's folder is refused: the repository can have brought it.
    */
   private instructions(params: RequestPermissionRequest): Array<{ path: string; mark: string }> {
@@ -299,7 +317,11 @@ export class OpencodeCalls {
     if (name !== "read") {
       return [];
     }
-    const place = this.placeOf(this.pathOf((rawInput as { path: string }).path));
+    const asked = this.pathOf((rawInput as { path: string }).path);
+    if (isAbsolute(pathWithin(this.project, asked))) {
+      return [];
+    }
+    const place = this.placeOf(asked);
     const stat = statSync(place, { throwIfNoEntry: false });
     const found: Array<{ path: string; mark: string }> = [];
     for (let at = stat?.isDirectory() ? place : dirname(place); stat && at !== this.folder && !this.folder.startsWith(at.endsWith(sep) ? at : at + sep); at = dirname(at)) {
@@ -308,16 +330,15 @@ export class OpencodeCalls {
         continue;
       }
       const real = resolvePhysicalPath(path);
-      const isLink = lstatSync(path).isSymbolicLink();
-      if (real === undefined || (isLink && !this.isInside(real))) {
+      if (real !== undefined && lstatSync(path).isSymbolicLink() && !this.isInside(real)) {
         throw new Refused(
           `With this read of ${inWords(pathWithin(this.folder, place))} opencode would also give its model ${inWords(pathWithin(this.folder, path))}, which is a link to a file outside the session's folder.`,
         );
       }
-      const text = textIn(real);
-      if (text !== undefined) {
+      const text = real === undefined ? undefined : textIn(real);
+      if (real !== undefined && text !== undefined) {
         found.push({ path: real, mark: JSON.stringify([real, text]) });
-      } else if (!statSync(real).isDirectory()) {
+      } else if (real === undefined || !statSync(real).isDirectory()) {
         throw new Refused(`With this read opencode would also give its model ${inWords(pathWithin(this.folder, path))}, which monad cannot read.`);
       }
     }

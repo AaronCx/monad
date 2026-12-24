@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
@@ -202,14 +202,37 @@ describe.skipIf(process.platform === "win32")("the questions of opencode", () =>
     symlinkSync(join(folder, "lib"), join(folder, "way"));
     expect(refusal(calls.decide(question("read", { path: "way/a.ts" })))).toBe(refused);
     expect(refusal(calls.decide(question("read", { path: "lib" })))).toContain("which is a link to a file outside");
-    // One that leads nowhere can lead somewhere a moment later.
+    // One that leads nowhere can lead somewhere a moment later, and one that nobody may read is no link.
+    const unread = `With this read opencode would also give its model lib/AGENTS.md, which monad cannot read.${END}`;
     rmSync(join(folder, "lib/AGENTS.md"));
     symlinkSync(join(root, "nowhere"), join(folder, "lib/AGENTS.md"));
-    expect(refusal(calls.decide(question("read", { path: "lib/a.ts" })))).toContain("which is a link to a file outside");
+    expect(refusal(calls.decide(question("read", { path: "lib/a.ts" })))).toBe(unread);
+    rmSync(join(folder, "lib/AGENTS.md"));
+    put("repo/lib/AGENTS.md");
+    chmodSync(join(folder, "lib/AGENTS.md"), 0);
+    expect(refusal(calls.decide(question("read", { path: "lib/a.ts" })))).toBe(unread);
     rmSync(join(folder, "lib/AGENTS.md"));
     put("repo/RULES.md");
     symlinkSync("../RULES.md", join(folder, "lib/AGENTS.md"));
     expect(cardOf(calls.decide(question("read", { path: "lib/a.ts" }))).reason).toBe("With a yes opencode also gives its model RULES.md, as instructions that it follows.");
+  });
+
+  test("a read of a path outside brings no AGENTS.md, so its card names none and none stops it", () => {
+    put("outside/CLAUDE.md");
+    put("outside/a.ts");
+    symlinkSync("CLAUDE.md", join(root, "outside/AGENTS.md"));
+    expect(cardOf(calls.decide(question("read", { path: "../outside/a.ts" }))).reason).toBeUndefined();
+    // Where a Mercurial repository is around the session's folder, all of it is opencode's project, and its files bring theirs.
+    put("lib/AGENTS.md");
+    put("lib/a.ts");
+    mkdirSync(join(root, ".hg"));
+    calls = new OpencodeCalls(folder);
+    const reason = `With a yes opencode also gives its model ${join(root, "lib/AGENTS.md")}, as instructions that it follows.`;
+    expect(cardOf(calls.decide(question("read", { path: "../lib/a.ts" }))).reason).toBe(reason);
+    // Of two repositories the nearer one counts, and opencode finds no git.
+    mkdirSync(join(folder, ".git"));
+    calls = new OpencodeCalls(folder);
+    expect(cardOf(calls.decide(question("read", { path: "../lib/a.ts" }))).reason).toBeUndefined();
   });
 
   test("a second question within one call is refused: opencode opens a file with nearly the same name then", () => {
