@@ -39,19 +39,47 @@ import Testing
         ModelWords.runsItsOwn("Claude Code"), ModelWords.notOffered, ModelWords.effortsNotKnown, ModelWords.noOptions("Studio"), ModelWords.fromTheNextOn,
         ModelWords.effortLost, ModelWords.nothingChanged, ModelWords.unsure("Studio"),
     ]
-    private static let all = changes + refusals + notices + captions + [ModelWords.didNotArrive] + atAStart + inASession
+    private static let anthropic = MachineInfo.Provider(id: "anthropic", name: "Anthropic", here: false, paid: true, ask: "", mark: "")
+    private static let titles = [
+        ModelWords.title(anthropic, on: "Studio", isAlone: true),
+        ModelWords.title(.init(id: "pc", name: "pc", here: false, paid: false, ask: "", mark: ""), on: "Studio", isAlone: true),
+        ModelWords.title(.init(id: "studio", name: "studio", here: true, paid: false, ask: "", mark: ""), on: "Studio", isAlone: true),
+        ModelWords.title(.init(id: "studio", name: "studio", here: true, paid: true, ask: "", mark: ""), on: "Studio", isAlone: false),
+    ]
+    private static let whereAProviderIsChosen = [
+        ModelWords.keepsItsModel, ModelWords.runsOnlyThese("Claude Code", other: "monad"), ModelWords.nextUsesTheNewOne, ModelWords.notOfferedNow("Studio"),
+        ModelWords.unsureAgain, ModelWords.noKey, ModelWords.nobodyNamed("Studio"), ModelWords.settingsChanged("Studio"), ModelWords.tooLate, ModelWords.unsureYes("Studio"),
+    ]
+    /// What is no sentence.
+    private static let parts = titles + [
+        ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid, ModelWords.spokenModel("claude-x", effort: nil, isPaid: true),
+        ModelWords.chosen("claude-x", under: "Anthropic, paid by use"), agreed(by: "Duo", deviceId: "duo"),
+        ModelWords.spoken(ModelItem(ModelChoice(id: "claude-x", name: "claude-x"), on: "native:anthropic/claude-x"), under: "Anthropic, paid by use", isMarked: true),
+    ]
+    private static let all = changes + refusals + notices + captions + [ModelWords.didNotArrive] + atAStart + inASession + whereAProviderIsChosen
+        + [switched("native:pc/qwen", by: "Duo", deviceId: "duo")]
+
+    /// On a computer that says who gets a chat.
+    private static let provider = MachineInfo(id: "m", name: "Studio", platform: "darwin", version: "0.4.0", capabilities: ["options-v1", "providers-v1"], backends: [])
+    private static func switched(_ backend: String, by: String?, deviceId: String?, agreed: String? = nil, info: MachineInfo? = provider) -> String {
+        let model = LoopModel(backend)?.model
+        return ModelWords.changed(OptionsChanged(backend: backend, model: model, by: by, deviceId: deviceId, agreed: agreed), info, mine: "duo")
+    }
+    private static func agreed(by: String?, deviceId: String?) -> String { switched("native:anthropic/claude-x", by: by, deviceId: deviceId, agreed: "Anthropic gets this whole chat.") }
 
     @Test func noWordIsOnlyForPeopleWhoReadTheContract() {
-        for text in Self.all {
+        for text in Self.all + Self.parts {
             #expect(!text.isEmpty && !text.contains("\u{2013}") && !text.contains("\u{2014}") && !text.contains("  "), "\(text)")
             let words = Set(text.lowercased().split { !$0.isLetter }.map(String.init))
-            #expect(words.isDisjoint(with: ["backend", "option", "options", "refused", "queue", "held", "prompt", "vendor", "unsigned"]), "\(text)")
+            #expect(words.isDisjoint(with: ["backend", "option", "options", "refused", "queue", "held", "prompt", "vendor", "unsigned", "native", "mark"]) || text == ModelWords.unsure("Studio"), "\(text)")
+            // That nothing is paid means only that no price is known.
+            #expect(words.isDisjoint(with: ["free", "costs"]), "\(text)")
         }
     }
 
     /// Two that need different things never sound the same.
     @Test func everyStateHasWordsOfItsOwn() {
-        #expect(Set(Self.all).count == Self.all.count)
+        #expect(Set(Self.all + Self.parts).count == Self.all.count + Self.parts.count)
         for text in Self.all { #expect(text.first.map { $0.isUppercase || $0.isNumber } == true && text.hasSuffix("."), "\(text)") }
     }
 
@@ -59,6 +87,46 @@ import Testing
         #expect(Self.change("claude-acp", "sonnet", "low", by: "Duo", deviceId: "duo") == "From the next message on: Sonnet 5.5, effort Low. Chosen by you.")
         #expect(Self.change("claude-acp", "sonnet", "low", by: "Air", deviceId: "air") == "From the next message on: Sonnet 5.5, effort Low. Chosen by Air.")
         #expect(Self.change("claude-acp", "sonnet", "low") == "From the next message on: Sonnet 5.5, effort Low. Chosen on the computer.")
+    }
+
+    /// Not from the next message on: one whose answer had not begun can have gone along. The provider is the name in the id, because nobody knows today
+    /// what it was called then.
+    @Test func whoHasTheChatNowAndWhoChoseIt() {
+        #expect(Self.switched("native:anthropic/claude-x", by: "Duo", deviceId: "duo") == "Changed to claude-x (anthropic). Chosen by you.")
+        #expect(Self.switched("native:pc/qwen", by: "Air", deviceId: "air") == "Changed to qwen (pc). Chosen by Air.")
+        #expect(Self.switched("native:pc/qwen", by: "human", deviceId: nil) == "Changed to qwen (pc). Chosen on the computer.")
+        // Before the computer has said what it can do, this is true all the same.
+        #expect(Self.switched("native:pc/qwen", by: "human", deviceId: nil, info: nil) == "Changed to qwen (pc). Chosen on the computer.")
+    }
+
+    @Test func whoAgreed() {
+        #expect(Self.agreed(by: "Duo", deviceId: "duo") == "claude-x (anthropic). Agreed by you, for this chat:")
+        #expect(Self.agreed(by: "Tablet", deviceId: "air") == "claude-x (anthropic). Agreed by Tablet, for this chat:")
+    }
+
+    @Test func whatIsHeardOfAModel() {
+        #expect(
+            Self.parts.suffix(4) == [
+                "Model, claude-x, paid by use", "claude-x is chosen, Anthropic, paid by use", "claude-x (anthropic). Agreed by you, for this chat:",
+                "claude-x, Anthropic, paid by use, selected",
+            ])
+        let qwen = ModelItem(ModelChoice(id: "qwen", name: "qwen", description: "Only in this chat"), on: "native:pc/qwen")
+        #expect(ModelWords.spoken(qwen, under: nil, isMarked: false) == "qwen, Only in this chat")
+        #expect(ModelWords.spokenModel("a\u{202E}b", effort: "High", isPaid: false).hasSuffix("b, effort High") && ModelWords.paid == ", paid")
+        #expect(!ModelWords.spokenModel("a\u{202E}b", effort: nil, isPaid: false).contains("\u{202E}"))
+    }
+
+    @Test func whatIsSaidWhereAProviderIsChosen() {
+        #expect(
+            Self.whereAProviderIsChosen == [
+                "This session keeps its model.", "Claude Code runs only these. For another model start a session on monad.",
+                "The answer under way can still come from the model of before. The next message uses the new one.", "Not offered on Studio now. Nothing changed.",
+                "Not sure whether that counted. Choose it again.", "This phone has no key any more. Pair it again to agree.",
+                "Studio did not say who would get this chat. Nothing changed.",
+                "The settings on Studio changed, perhaps only the address. Nothing changed for this chat.", "That did not count: it came too late. Agree once more.",
+                "Not sure whether Studio got your yes. Choose the model again. If it asks once more, the yes did not count.",
+            ])
+        #expect([ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow] == ["Only in this chat", "Agree for this chat", "Read on", "Not now"])
     }
 
     /// Without it, a change of the effort alone would read like one of the model.

@@ -451,6 +451,53 @@ import Testing
         await screen.end()
     }
 
+    // MARK: What the chat says of it
+
+    /// The chip and the sheet of the session. That a chat is not paid is not said, because only that no price is known is.
+    @Test func whoHasTheChatIsSaid() async throws {
+        let screen = try await S(on: S.claude), talk = screen.talk
+        #expect(talk.isPaid && talk.provider == "Anthropic, paid by use" && talk.spokenModel == "Model, claude-x, paid by use")
+        #expect(talk.spokenChoice == "claude-x is chosen, Anthropic, paid by use")
+        try await screen.opens(S.qwen)
+        #expect(await screen.talk.agree())
+        try await eventually("the news") { talk.model == "qwen" }
+        #expect(!talk.isPaid && talk.provider == "pc, on another computer" && talk.spokenModel == "Model, qwen")
+        #expect(talk.spokenChoice == "qwen is chosen, pc, on another computer")
+        await screen.end()
+    }
+
+    /// The model is not in the list any more. Another one of the same provider says whether it is paid, and without one only the name in the id is left.
+    @Test func whoHasTheChatWithoutItsEntry() async throws {
+        let screen = try await S(on: S.claude), talk = screen.talk
+        await screen.host.set(backends: [Entry.loop("qwen")])
+        await screen.machine.refresh()
+        #expect(!talk.isPaid && talk.provider == "anthropic" && talk.spokenModel == "Model, claude-x")
+        await screen.host.set(providers: [S.Provider("anthropic", ["claude-y"], hasKey: true)])
+        await screen.machine.refresh()
+        #expect(talk.isPaid && talk.provider == "Anthropic, paid by use")
+        await screen.end()
+    }
+
+    @Test func whatIsOnTheComputerItselfAndWhatHasAnAddressOfItsOwn() async throws {
+        let studio = S.Provider("studio", ["gemma"], address: "here", isHere: true)
+        let here = try await S(on: "native:studio/gemma", [studio] + S.settings())
+        #expect(here.talk.provider == "On Studio" && here.talk.spokenModel == "Model, gemma" && here.talk.spokenChoice == "gemma is chosen, On Studio")
+        await here.end()
+        // The entry of the same name leads elsewhere.
+        let own = try await S(on: "native:anthropic/qwen@http://127.0.0.1:1234/v1")
+        #expect(own.talk.provider == "anthropic" && !own.talk.isPaid)
+        await own.end()
+    }
+
+    /// What a plan costs is not known, and an older computer names nobody.
+    @Test(arguments: zip(["claude-acp", "native:anthropic/claude-x"], [[], ["providers-v1", "details-v1"]] as [Set<String>]))
+    func whereNobodyIsNamed(backend: String, lacks: Set<String>) async throws {
+        let screen = try await S(on: backend, lacks: lacks), talk = screen.talk
+        #expect(!talk.isPaid && talk.provider == nil)
+        #expect(talk.spokenModel == (lacks.isEmpty ? "Model, Opus 5.5, effort High" : "Model, claude-x") && talk.turnNote == nil)
+        await screen.end()
+    }
+
     /// One whose answer has not begun goes along, so only the next message is sure to use the new one.
     @Test(arguments: [true, false]) func whatAChoiceCountsForWhileATurnRuns(isOlder: Bool) async throws {
         let screen = try await S(lacks: isOlder ? ["providers-v1", "details-v1"] : [])

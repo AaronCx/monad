@@ -24,7 +24,8 @@ public struct RowNote: Equatable, Sendable {
             default: self.init(words: "Something this app does not show:", said: kind)
             }
         case .refused(let refused): self.init(words: ModelWords.refused(refused.refused))
-        case .options(let change): self.init(words: ModelWords.changed(change, info, mine: mine))
+        // The sentence is the computer's, and somebody agreed to it.
+        case .options(let change): self.init(words: ModelWords.changed(change, info, mine: mine), said: change.agreed)
         case .prompt, .agent, .thought, .tool, .plan: return nil
         }
     }

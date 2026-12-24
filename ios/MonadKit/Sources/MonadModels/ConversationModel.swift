@@ -1260,6 +1260,28 @@ public final class ConversationModel: Identifiable {
     public var harness: String? { summary.flatMap { machine.info?.harness(of: $0.backend)?.name } }
     /// That of the next message, as `model` is. Nil for the vendor's own.
     public var effort: String? { ModelItem.unlessOwn(summary?.effort).map(ModelWords.name(ofEffort:)) }
+    /// Who has the chat, as the title above its model says it: the name in the id where nobody says more. Nil for Claude Code, and from a computer
+    /// without providers-v1.
+    public var provider: String? {
+        guard let summary, machine.info?.supportsProviders == true, let loop = LoopModel(summary.backend) else { return nil }
+        return provided(summary.backend).map { ModelWords.title($0, on: machine.name, isAlone: entries.hasOneProviderHere) } ?? Exact.shown(loop.provider)
+    }
+    /// Paid by use, as far as the computer knows. When not, nothing is said of it.
+    public var isPaid: Bool { summary.flatMap { provided($0.backend) }?.paid == true }
+    /// `model` and what stands beside it, to VoiceOver.
+    public var spokenModel: String? { model.map { ModelWords.spokenModel($0, effort: effort, isPaid: isPaid) } }
+    /// What is marked, to VoiceOver after a tap that changed it: the sheet only moves the mark.
+    public var spokenChoice: String? {
+        guard let offer else { return nil }
+        for group in offer.groups { if let item = group.items.first(where: { $0.id == offer.markedModel }) { return ModelWords.chosen(item.name, under: group.title) } }
+        return nil
+    }
+    private var entries: [MachineInfo.Backend] { (machine.info?.backends ?? []) + (options?.own ?? []) }
+    /// By the entry of the model, or by another one of the same provider when that is gone. A chat on an address of its own shares only the name with those.
+    private func provided(_ backend: String) -> MachineInfo.Provider? {
+        guard let loop = LoopModel(backend) else { return nil }
+        return entries.first { $0.id == backend }?.provider ?? (loop.hasAddress ? nil : entries.lazy.compactMap(\.provider).first { $0.id == loop.provider })
+    }
     /// Whether the computer can be asked for another model or effort. An older one knows nothing of that.
     public var canChoose: Bool { machine.info?.supportsSessionOptions == true && machine.reach.isHopeful && summary?.writable == true }
 

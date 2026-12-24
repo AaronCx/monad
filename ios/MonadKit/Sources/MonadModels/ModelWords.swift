@@ -33,6 +33,17 @@ public enum ModelWords {
     }
     /// At a model that is not in the list of the computer.
     static let onlyHere = "Only in this chat"
+    /// At the name of the model of a chat, where that has a price.
+    public static let paid = ", paid"
+    /// The same to VoiceOver.
+    static func spokenModel(_ model: String, effort: String?, isPaid: Bool) -> String {
+        "\(self.model), \(Exact.shown(model))\(effort.map { ", effort \($0)" } ?? "")\(isPaid ? ", paid by use" : "")"
+    }
+    /// A row to VoiceOver, which does not see the title above it. `title` is that of its group.
+    public static func spoken(_ item: ModelItem, under title: String?, isMarked: Bool) -> String {
+        [Exact.shown(item.name), title, item.note.map(Exact.shown), isMarked ? "selected" : nil].compactMap(\.self).joined(separator: ", ")
+    }
+    static func chosen(_ model: String, under title: String?) -> String { "\(Exact.shown(model)) is chosen\(title.map { ", \($0)" } ?? "")" }
     static let keepsItsModel = "This session keeps its model."
     static func runsOnlyThese(_ harness: String, other: String) -> String {
         "\(Exact.shown(harness)) runs only these. For another model start a session on \(Exact.shown(other))."
@@ -79,9 +90,17 @@ public enum ModelWords {
 
     /// `mine` is the id that the computer has for this phone.
     static func changed(_ change: OptionsChanged, _ info: MachineInfo?, mine: String) -> String {
+        let who = Words.who(change.by, device: change.deviceId, mine: mine)
+        // Where the provider can change it is not from the next message on: one whose answer had not begun can have gone along. Before the computer
+        // has said what it can do, these words are true of an older one too.
+        if let loop = LoopModel(change.backend), info?.supportsProviders != false {
+            // What the provider was called then, nobody knows now.
+            let model = Exact.shown("\(info?.model(loop.model, of: change.backend) ?? loop.model) (\(loop.provider))")
+            return change.agreed == nil ? "Changed to \(model). Chosen \(who)." : "\(model). Agreed \(who), for this chat:"
+        }
         // The list is that of now: a model that is gone from it has only its id.
         let model = (info?.model(change.model, of: change.backend) ?? change.model).map(Exact.shown) ?? "the agent's own model"
-        return "From the next message on: \(model)\(effort(of: change)). Chosen \(Words.who(change.by, device: change.deviceId, mine: mine))."
+        return "From the next message on: \(model)\(effort(of: change)). Chosen \(who)."
     }
 
     /// Always named where there is one, or a change of the effort alone would read like one of the model.

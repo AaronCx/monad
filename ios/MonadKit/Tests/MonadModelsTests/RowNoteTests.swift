@@ -82,6 +82,15 @@ import Testing
         await app.end()
     }
 
+    /// The words of the computer to which somebody agreed stand there whole, and as its words.
+    @Test func anAgreementHasTheSentence() {
+        let ask = "Anthropic gets this whole chat: your messages, the answers, and what the tools read and wrote, files included."
+        #expect(
+            RowNote(.options(OptionsChanged(backend: "native:anthropic/claude-x", model: "claude-x", by: "Duo", deviceId: "duo", agreed: ask)), mine: "duo")
+                == RowNote(words: "claude-x (anthropic). Agreed by you, for this chat:", said: ask))
+        #expect(RowNote(.options(OptionsChanged(backend: "native:pc/qwen", model: "qwen", by: "Duo", deviceId: "duo")), mine: "duo")?.said == nil)
+    }
+
     /// Kept by an earlier version of the app, which knew only that there was something, or written by a later monadd.
     @Test func aChangeOfWhichNothingIsKnownIsNamed() {
         #expect(RowNote(.other(kind: "options_changed")) == RowNote(words: "The model or effort was changed."))

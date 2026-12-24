@@ -75,12 +75,17 @@ public struct ModelGroup: Identifiable, Equatable, Sendable {
     public var off: [ModelOffer.Off] = []
 }
 
+extension [MachineInfo.Backend] {
+    /// Then the computer names it well enough.
+    var hasOneProviderHere: Bool { Set(compactMap(\.provider).filter(\.here).map(\.id)).count == 1 }
+}
+
 extension ModelGroup {
     /// The models of monad's own loop under who gets a chat there, in the computer's order. What names nobody comes last, without a title. For a
     /// chat: `own` are those that only it can choose, and `present` is what it is on, which has its row however that stands.
     static func byProvider(_ entries: [MachineInfo.Backend], own: [MachineInfo.Backend] = [], present: String? = nil, on machine: String) -> [ModelGroup] {
         let own = own.filter { one in !entries.contains { $0.id == one.id } }
-        let isAlone = Set((entries + own).compactMap(\.provider).filter(\.here).map(\.id)).count == 1
+        let isAlone = (entries + own).hasOneProviderHere
         var groups: [ModelGroup] = [], nobody = ModelGroup(id: "", items: [])
         /// The first group of each provider, by the name in the ids of its models.
         var first: [String: Int] = [:]
