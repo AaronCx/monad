@@ -488,10 +488,10 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
     @Test func aLongReplyInManyPiecesIsFast() {
         var builder = TranscriptBuilder()
         builder.apply(asks(1, "go"))
-        let started = ContinuousClock.now
+        let started = ThreadTime.now
         for seq in 2...60_000 { builder.apply(says(Int64(seq), "word ")) }
         #expect(builder.takeChanges().count == 2)
-        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(ThreadTime.now - started < .seconds(10))
     }
 }
 
