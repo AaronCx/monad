@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CodexBench, codexBench, within } from "../fixtures/codex.ts";
@@ -242,11 +242,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
   test("leaves nothing behind", async () => {
     const { bench, monad } = setUp();
-    const starts = () => readdirSync(tmpdir()).filter((name) => name.startsWith("monad-codex-start-"));
-    const before = starts();
+    const homeOf = (start: string): unknown => {
+      try {
+        return JSON.parse(readFileSync(join(tmpdir(), start, "gate.json"), "utf8")).home;
+      } catch {
+        return undefined; // Other tests start Codex at the same time, and one of theirs comes or goes just now.
+      }
+    };
+    const starts = () => readdirSync(tmpdir()).filter((name) => name.startsWith("monad-codex-start-") && homeOf(name) === realpathSync.native(bench.codexHome));
+    const id = await monad.open();
+    expect(starts()).toHaveLength(1);
+    await monad.manager.close(id);
     mkdirSync(join(bench.codexHome, "hooks"), { recursive: true });
     expect((await refusal(monad)).shown).toContain("is something that monad does not know: hooks");
-    expect(starts().filter((name) => !before.includes(name))).toEqual([]);
+    expect(starts()).toEqual([]);
     expect(monad.manager.activeBackends()).toEqual([]);
   }, LIMIT);
 });
