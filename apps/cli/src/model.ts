@@ -1,8 +1,10 @@
 import {
   askForModels,
   changeProviders,
+  FOUND_HERE,
   GET_A_MODEL,
   isCompany,
+  isFoundHere,
   isOpenToRead,
   isProviderName,
   loadProvidersConfig,
@@ -17,6 +19,8 @@ import {
   providersPath,
   refuseKey,
   removeMember,
+  SERVER_NAMES,
+  type ServerKind,
   type ServerLook,
   type ServerModel,
   setMember,
@@ -38,12 +42,14 @@ export function modelUsage(): string {
     "  add anthropic|openai|openrouter  asks for your API key, without showing it, and lets you choose",
     "                                   the models. Again later: other models, or another key",
     "  add <name> --url <address>       a model server of yours on this computer or another one, under",
-    "                                   a short name that you choose. What an Ollama has is then in",
-    "                                   monad's list by itself; of any other server you choose models",
+    "                                   a short name that you choose. What an Ollama, LM Studio,",
+    "                                   llama.cpp or vLLM has is then in monad's list by itself; of any",
+    "                                   other server you choose models",
     "  remove <name>                    takes a provider, its key and its models out again",
     "  remove <name>/<model>            takes one model out",
     "",
-    "Ollama on this computer needs none of this. monad harness shows what is set up, and what is wrong.",
+    "On this computer Ollama, LM Studio, llama.cpp's server and vLLM need none of this: monad finds them",
+    "where they are by themselves. monad harness shows what there is, and what is wrong.",
   ].join("\n");
 }
 
@@ -52,19 +58,22 @@ export interface ModelOptions {
   env: Record<string, string | undefined>;
   /** For tests: in place of the requests for a list, and of the look at a server. */
   fetch?: typeof globalThis.fetch;
-  look?: (baseURL: string) => Promise<ServerLook>;
+  look?: (baseURL: string, only?: ServerKind) => Promise<ServerLook>;
 }
 
 /** Ctrl-C at a question. */
 class Interrupted extends Error {}
 
 const UNCHANGED = "Nothing was changed.";
+const START_WITH = "Start it there with one for a chat.";
 const KEY_ASKED = "A key is asked for, and is never part of a command.";
 /** Many hold more, and a chat that grows that far makes every step dear. */
 const LONGEST_CONTEXT = 200_000;
 const LONGEST_ANSWER = 32_000;
 /** For the look at a server, which here has a person waiting for the whole of it. */
 const LOOK_LIMIT_MS = 15_000;
+/** What a server is, in a sentence. */
+const kindOf = (is: ServerKind | "ollama") => (is === "ollama" ? "an Ollama" : SERVER_NAMES[is]);
 /** So many models are shown at a time. */
 const SHOWN = 30;
 
@@ -118,7 +127,8 @@ class Adding {
     const { env } = options;
     this.config = loadProvidersConfig(env); // Says what is wrong with the file before anything is asked.
     this.place = providerPlace(name, env);
-    if (url !== undefined && (name === "ollama" || NATIVE_PROVIDERS.some((known) => known === name))) {
+    const isTaken = name === "ollama" || NATIVE_PROVIDERS.some((known) => known === name) || (isFoundHere(name) && !this.config.providers?.[name]?.baseURL);
+    if (url !== undefined && isTaken) {
       throw new Error(`${name} is a name that monad knows, for something else. Give your server another one, such as pc`);
     }
     if (url === undefined && !this.place) {
@@ -183,8 +193,17 @@ class Adding {
   /** What there is at an address. */
   private async look(baseURL: string): Promise<ServerLook> {
     this.say(`Asking ${this.name}.`);
-    const look = this.options.look ?? ((at) => lookAtServer(at, { limitMs: LOOK_LIMIT_MS })(new AbortController().signal));
-    return this.heard(await this.options.terminal.quietly(look(baseURL)));
+    const look = this.options.look ?? ((at, only) => lookAtServer(at, { limitMs: LOOK_LIMIT_MS, only })(new AbortController().signal));
+    return this.heard(await this.options.terminal.quietly(look(baseURL, this.place?.kind)));
+  }
+
+  /** The name under which monad finds a server of this kind at this address by itself. */
+  private foundAs(baseURL: string, is: ServerKind | "ollama"): string | undefined {
+    const isIt = (name: string) => {
+      const { builtIn, kind, baseURL: at } = providerPlace(name, this.options.env) ?? {};
+      return builtIn && kind === is && at !== undefined && new URL(at).port === new URL(baseURL).port;
+    };
+    return isHereUrl(baseURL) ? FOUND_HERE.find(isIt) : undefined;
   }
 
   private async server(baseURL: string): Promise<number> {
@@ -197,16 +216,31 @@ class Adding {
       case "off":
       case "silent":
         return await this.absent(address);
-      case "old":
+      case "locked":
+        throw new Error(`${name} wants a key. Give it a name of its own: monad model add <name> --url ${baseURL}`);
+      case "old": {
         this.write(address, undefined, []);
-        this.say(`The Ollama there is version ${look.version}, and monad needs ${OLDEST_OLLAMA} or later. Update it there; then its models are in monad's list by themselves.`);
+        const { kind, version } = look;
+        const old = kind ? `The ${SERVER_NAMES[kind]} there${version === "" ? "" : ` is ${version}, which`} is too old for monad.` : `The Ollama there is version ${version}, and monad needs ${OLDEST_OLLAMA} or later.`;
+        this.say(`${old} Update it there; then its models are in monad's list by themselves.`);
         this.warnOfNetwork(baseURL);
         return 0;
-      case "ollama":
+      }
+      case "other":
+        break;
+      default: {
+        const found = address && this.foundAs(baseURL, look.is);
+        if (found) {
+          throw new Error(`That is the ${SERVER_NAMES[look.is]} on this computer. monad finds it by itself, under the name ${found}.`);
+        }
         this.write(address, undefined, []);
-        this.ollama(look.models, isHereUrl(baseURL));
+        this.served(look, isHereUrl(baseURL));
         this.warnOfNetwork(baseURL);
         return 0;
+      }
+    }
+    if (place?.kind) {
+      throw new Error(`another program answers in the place of ${SERVER_NAMES[place.kind]} on this computer. If that is a server of yours, give it a name of its own: monad model add <name> --url <address>`);
     }
     if (name === "ollama") {
       throw new Error(`another program answers in the place of Ollama${place?.builtIn ? " on this computer" : ""}. Stop it there, and start Ollama`);
@@ -230,25 +264,36 @@ class Adding {
     }
     if (offer.is !== "models") {
       throw offer.is === "strange" && offer.status === undefined
-        ? new Error(`what answers there is no Ollama and gives no list of models. The address of such a server often ends in /v1. ${UNCHANGED}`)
+        ? new Error(`what answers there is no model server that monad knows, and it gives no list of models. The address of such a server often ends in /v1. ${UNCHANGED}`)
         : this.refusal(offer, name, key === undefined);
     }
     return await this.finish({ who: name, offer, key });
   }
 
-  /** What an Ollama has: there is nothing to choose. */
-  private ollama(seen: ServerModel[], here: boolean): void {
-    const models = seen.filter(({ fits }) => fits === "yes").map(({ name }) => name);
+  /** What a server has that says it by itself: there is nothing to choose. */
+  private served({ is, models: seen, loading }: Extract<ServerLook, { models: unknown }>, here: boolean): void {
+    if (loading) {
+      this.say(`${this.name} still loads its model. That comes into monad's list as soon as it is loaded.`);
+      return;
+    }
+    const onlyTalks = ({ fits }: ServerModel) => fits === "no-tools";
+    const models = seen.filter((model) => model.fits === "yes" || onlyTalks(model));
     const open = seen.filter(({ fits }) => fits === undefined).length;
     const unsaid = `${this.name} has not said yet what ${open} of its models can do. They come into monad's list as soon as it has.`;
     if (models.length === 0) {
-      this.say(open > 0 ? unsaid : `${this.name} has no model yet that monad can work with. On ${here ? "this" : "that"} computer ${GET_A_MODEL}`);
+      const get = { ollama: `On ${here ? "this" : "that"} computer ${GET_A_MODEL}`, "lm-studio": "Get one for a chat there in LM Studio.", "llama-cpp": START_WITH, vllm: START_WITH }[is];
+      this.say(open > 0 ? unsaid : `${this.name} has no model yet that monad can work with. ${get}`);
       return;
     }
-    this.say(`${this.name} is an Ollama, and its models are in monad's list. One that is fetched or removed there comes or goes by itself.`);
+    this.say(`${this.name} is ${kindOf(is)}, and its models are in monad's list. ${is === "ollama" ? "One that is fetched or removed there comes or goes by itself." : "What comes or goes there comes or goes in the list by itself."}`);
+    const shown = models.slice(0, SHOWN);
     const more = models.length - SHOWN;
-    this.say([...models.slice(0, SHOWN).map((model) => `  ${displayText(model)}`), ...(more > 0 ? [`  and ${more} more`] : [])].join("\n"));
-    this.say(`Try one: monad run --backend native:${this.name}/${displayText(models[0] as string)}`);
+    this.say([...shown.map((model) => `  ${displayText(model.name)}${onlyTalks(model) ? " (only talks)" : ""}`), ...(more > 0 ? [`  and ${more} more`] : [])].join("\n"));
+    if (shown.some(onlyTalks)) {
+      this.say("One that only talks cannot read files or run commands.");
+    }
+    const first = (models.find((model) => !onlyTalks(model)) ?? models[0]) as ServerModel;
+    this.say(`Try one: monad run --backend native:${this.name}/${displayText(first.name)}`);
     if (open > 0) {
       this.say(unsaid);
     }
@@ -257,7 +302,9 @@ class Adding {
   private async absent(address: { baseURL: string } | undefined): Promise<number> {
     const { name } = this;
     if (this.place?.builtIn) {
-      throw new Error("ollama does not answer. Install Ollama on this computer, or start it. Nothing has to be set up in monad for it.");
+      const { kind } = this.place;
+      const start = kind === undefined ? "Install Ollama on this computer, or start it" : kind === "lm-studio" ? "Start LM Studio on this computer, and its server on the page Developer" : `Start ${SERVER_NAMES[kind]} on this computer`;
+      throw new Error(`${name} does not answer. ${start}. Nothing has to be set up in monad for it.`);
     }
     if (!address) {
       throw new Error(`${name} does not answer. It may be off or asleep. ${UNCHANGED}`);
@@ -267,7 +314,7 @@ class Adding {
       return 1;
     }
     this.write(address, undefined, []);
-    this.say(`Written down. If it is an Ollama, its models are in monad's list as soon as it answers. For any other server, run this again then: monad model add ${name}`);
+    this.say(`Written down. If it is an Ollama, LM Studio, llama.cpp or vLLM, its models are in monad's list as soon as it answers. For any other server, run this again then: monad model add ${name}`);
     this.warnOfNetwork(address.baseURL);
     return 0;
   }
@@ -464,8 +511,11 @@ async function remove(argv: string[], { terminal, env }: ModelOptions): Promise<
   const what = model === undefined ? [name, ...parts].join(", ").replace(/, ([^,]*)$/, " and $1") : `the model ${displayText(target)}`;
   const place = providerPlace(name, env);
   if (model !== undefined && place && !place.keyed && !isCompany(name) && name !== "openai-compatible") {
-    const stays = name === "ollama" ? "The model stays in monad's list as long as ollama has it" : `If ${name} is an Ollama, the model stays in monad's list as long as it is there`;
-    terminal.write(`${stays}, and only its settings go. To take the model away: ollama rm ${displayText(model)}, on the computer that it is on.\n`);
+    const isFound = name === "ollama" || place.kind !== undefined;
+    const stays = isFound ? `The model stays in monad's list as long as ${name} has it` : `If ${name} is a server whose models monad finds by itself, the model stays in monad's list as long as it is there`;
+    const rm = `ollama rm ${displayText(model)}, on the computer that it is on.`;
+    const away = name === "ollama" ? ` To take the model away: ${rm}` : place.kind ? "" : ` From an Ollama it goes with: ${rm}`;
+    terminal.write(`${stays}, and only its settings go.${away}\n`);
   }
   const answer = await terminal.ask(`Take ${what} out of providers.json? (y/N) `);
   if (answer === undefined) {

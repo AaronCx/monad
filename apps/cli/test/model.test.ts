@@ -7,6 +7,7 @@ import type { ServerLook } from "@aaroncx/backends/native";
 import type { HarnessEntry } from "@aaroncx/protocol";
 import { bootDaemon, control, type TestDaemon, waitFor } from "../../daemon/test/helpers.ts";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
+import { startFakeLlama, startFakeLmStudio, startFakeVllm } from "../../../packages/backends/test/fixtures/fake-servers.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { runModel } from "../src/model.ts";
 import { type Answer, FakeTerminal } from "./fixtures/fake-terminal.ts";
@@ -243,7 +244,7 @@ describe("a server of the owner's", () => {
     expect([code, questions]).toEqual([0, []]);
     expect(JSON.parse(read() as string)).toEqual({ providers: { pc: { baseURL: pc.url } } });
     expect(said).toContain("  qwen3:8b\n");
-    expect(said).not.toContain("gemma3");
+    expect(said).toContain("  gemma3:4b (only talks)\n");
     expect(said).toContain("monad run --backend native:pc/qwen3:8b");
     expect(pc.chats()).toEqual([]);
     // Again, by its name alone or with the same address, it only says how it stands.
@@ -301,10 +302,13 @@ describe("a server of the owner's", () => {
     const { said } = await monad(["add", "pc", "--url", `http://127.0.0.1:${slow.port}`]);
     expect(said).toStartWith("Asking pc.\npc is an Ollama, and its models are in monad's list.");
     expect(said).toContain("  qwen3:8b\n");
-    const seeing = async (...models: Extract<ServerLook, { is: "ollama" }>["models"]) => (await monad(["add", "pc"], [], undefined, { is: "ollama", models })).said;
+    const seeing = async (...models: Extract<ServerLook, { models: unknown }>["models"]) => (await monad(["add", "pc"], [], undefined, { is: "ollama", models })).said;
     expect(await seeing({ name: "one" }, { name: "two" })).toBe("Asking pc.\npc has not said yet what 2 of its models can do. They come into monad's list as soon as it has.\n");
     expect(await seeing({ name: "one", fits: "yes" }, { name: "two" })).toContain("  one\nTry one: monad run --backend native:pc/one\npc has not said yet what 1 of its models can do.");
-    expect(await seeing({ name: "one", fits: "no-tools" })).toBe("Asking pc.\npc has no model yet that monad can work with. On this computer run: ollama pull qwen3:8b\n");
+    expect(await seeing({ name: "one", fits: "no-chat" })).toBe("Asking pc.\npc has no model yet that monad can work with. On this computer run: ollama pull qwen3:8b\n");
+    expect(await seeing({ name: "one", fits: "no-tools" }, { name: "two", fits: "yes" })).toContain(
+      "  one (only talks)\n  two\nOne that only talks cannot read files or run commands.\nTry one: monad run --backend native:pc/two\n",
+    );
     // Ctrl-C ends the wait, and nothing is written.
     const before = read();
     const terminal = new FakeTerminal();
@@ -319,7 +323,7 @@ describe("a server of the owner's", () => {
     const { code, said, hidden } = await monad(["add", "studio", "--url", url], ["1 2"]);
     expect([code, hidden]).toEqual([0, []]);
     expect(JSON.parse(read() as string)).toEqual({ providers: { studio: { baseURL: `${url}v1` } }, models: { "studio/local": { contextWindow: 32_768 }, "studio/other": {} } });
-    expect(asked.map(({ path }) => path)).toEqual(["GET /api/version", "GET /v1/models"]);
+    expect(asked.map(({ path }) => path)).toEqual(["GET /api/version", "GET /lmstudio-greeting", "GET /props", "GET /v1/models", "GET /v1/models"]);
     expect(said).toContain('its "contextWindow" in providers.json has to be the size that the server was started with');
     expect(said).not.toContain("spending limit");
     // Later another one of its models.
@@ -345,7 +349,7 @@ describe("a server of the owner's", () => {
   test("a program that is neither, and Ollama on this computer, which needs nothing", async () => {
     const page = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("<html>") });
     stops.push(() => page.stop(true));
-    expect((await monad(["add", "web", "--url", `http://127.0.0.1:${page.port}/`])).error).toContain("is no Ollama and gives no list of models");
+    expect((await monad(["add", "web", "--url", `http://127.0.0.1:${page.port}/`])).error).toContain("is no model server that monad knows, and it gives no list of models");
     const here = ollama();
     env.MONAD_OLLAMA_PORT = here.port;
     const { code, said } = await monad(["add", "ollama"]);
@@ -382,6 +386,78 @@ describe("a server of the owner's", () => {
     expect((await add(KEY, "", "n")).code).toBe(0);
     expect(JSON.parse(read() as string).providers).toEqual({ gateway: { baseURL: "https://gateway.example/v1", apiKey: KEY, paid: false } });
     expect(asked.map(({ key }) => key)).toEqual([null, KEY]);
+  });
+});
+
+describe("the other servers that monad knows", () => {
+  const started = <S extends { stop: () => unknown }>(server: S): S => {
+    stops.push(() => server.stop());
+    return server;
+  };
+
+  test("on another computer: the address is all that is written, and the models are there by themselves", async () => {
+    for (const [server, name, model] of [
+      [started(startFakeLmStudio()), "LM Studio", "qwen3-0.6b"],
+      [started(startFakeLlama()), "llama.cpp", "Qwen3-0.6B-Q4_K_M.gguf"],
+      [started(startFakeVllm()), "vLLM", "ibm-granite/granite-4.0-350m"],
+    ] as const) {
+      write({});
+      const { code, said, questions } = await monad(["add", "pc", "--url", server.url]);
+      expect([code, questions]).toEqual([0, []]);
+      expect(said).toBe(
+        `Asking pc.\npc is ${name}, and its models are in monad's list. What comes or goes there comes or goes in the list by itself.\n  ${model}\nTry one: monad run --backend native:pc/${model}\n`,
+      );
+      expect(JSON.parse(read() as string)).toEqual({ providers: { pc: { baseURL: server.url } } });
+    }
+  });
+
+  test("on this computer they need nothing, and their names and ports are taken", async () => {
+    const lm = started(startFakeLmStudio({ models: {} }));
+    const vllm = started(startFakeVllm());
+    Object.assign(env, { MONAD_LM_STUDIO_PORT: lm.port, MONAD_VLLM_PORT: vllm.port });
+    expect((await monad(["add", "vllm"])).said).toContain("Try one: monad run --backend native:vllm/ibm-granite/granite-4.0-350m\n");
+    expect((await monad(["add", "lm-studio"])).said).toBe("Asking lm-studio.\nlm-studio has no model yet that monad can work with. Get one for a chat there in LM Studio.\n");
+    expect((await monad(["add", "mine", "--url", `http://localhost:${vllm.port}`])).error).toBe("That is the vLLM on this computer. monad finds it by itself, under the name vllm.");
+    expect((await monad(["add", "vllm", "--url", "http://192.0.2.7/v1"])).error).toContain("is a name that monad knows");
+    // Any other program on such a port can have a name.
+    const strange = serve({ key: false });
+    env.MONAD_VLLM_PORT = new URL(strange.url).port;
+    expect((await monad(["add", "vllm"])).error).toBe("another program answers in the place of vLLM on this computer. If that is a server of yours, give it a name of its own: monad model add <name> --url <address>");
+    expect((await monad(["add", "mine", "--url", strange.url], ["1"])).code).toBe(0);
+    vllm.stop();
+    env.MONAD_VLLM_PORT = vllm.port;
+    expect((await monad(["add", "vllm"])).error).toBe("vllm does not answer. Start vLLM on this computer. Nothing has to be set up in monad for it.");
+  });
+
+  test("one with a key gets a name of its own and the key", async () => {
+    const vllm = started(startFakeVllm({ key: KEY }));
+    const llama = started(startFakeLlama());
+    llama.state.key = KEY;
+    env.MONAD_LLAMA_CPP_PORT = llama.port;
+    expect((await monad(["add", "llama-cpp"])).error).toBe(`llama-cpp wants a key. Give it a name of its own: monad model add <name> --url http://127.0.0.1:${llama.port}/v1`);
+    for (const { url } of [vllm, llama]) {
+      write({});
+      expect((await monad(["add", "pc", "--url", url], [KEY, "1", "n"])).code).toBe(0);
+      expect(JSON.parse(read() as string).providers).toEqual({ pc: { baseURL: url, apiKey: KEY, paid: false } });
+    }
+  });
+
+  test("one that loads or is too old is written down, and says so", async () => {
+    const llama = started(startFakeLlama());
+    llama.state.loading = true;
+    expect((await monad(["add", "pc", "--url", llama.url])).said).toBe("Asking pc.\npc still loads its model. That comes into monad's list as soon as it is loaded.\n");
+    Object.assign(llama.state, { loading: false, caps: false, build: "b6100-65c797c4" });
+    write({});
+    expect((await monad(["add", "pc", "--url", llama.url])).said).toBe("Asking pc.\nThe llama.cpp there is b6100-65c797c4, which is too old for monad. Update it there; then its models are in monad's list by themselves.\n");
+    expect(JSON.parse(read() as string)).toEqual({ providers: { pc: { baseURL: llama.url } } });
+  });
+
+  test("a name of these that the file has with an address is a server of the owner's as before", async () => {
+    const mine = serve({ key: false });
+    write({ providers: { vllm: { baseURL: `${mine.url}v1` } } });
+    expect((await monad(["add", "vllm"], ["1"])).code).toBe(0);
+    expect(JSON.parse(read() as string).models).toEqual({ "vllm/m-one": {} });
+    expect((await monad(["add", "vllm", "--url", mine.url], ["2"])).code).toBe(0);
   });
 });
 
@@ -473,7 +549,7 @@ describe("remove", () => {
     // An Ollama's model is there because the Ollama has it.
     expect((await monad(["remove", "pc/other"])).error).toContain("ollama rm");
     const { said } = await monad(["remove", "pc/b"], ["y"]);
-    expect(said).toStartWith("If pc is an Ollama, the model stays in monad's list as long as it is there, and only its settings go. To take the model away: ollama rm b, on the computer that it is on.\nTake the model pc/b out");
+    expect(said).toStartWith("If pc is a server whose models monad finds by itself, the model stays in monad's list as long as it is there, and only its settings go. From an Ollama it goes with: ollama rm b, on the computer that it is on.\nTake the model pc/b out");
     // The provider is still there, and a chat needs no line for its model.
     expect(said).toEndWith("Done. A chat that is on it goes on.\n");
     write({ models: { "ollama/a": { contextWindow: 9000 } } });
