@@ -195,9 +195,34 @@ private struct BeginsAtARow: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    /// A finger moves the page.
+    @Entry fileprivate var isDragged = false
+}
+
+extension View {
+    /// For a scroll view with choices in it. In a sheet iOS lets a button go off when the finger that moved the page comes up over it, and the
+    /// button goes with the finger. Nobody has tapped it then.
+    func choosesOnlyByTaps() -> some View { modifier(ChoosesOnlyByTaps()) }
+}
+
+private struct ChoosesOnlyByTaps: ViewModifier {
+    @State private var isDragged = false
+
+    func body(content: Content) -> some View {
+        content.environment(\.isDragged, isDragged).onScrollPhaseChange { _, phase in isDragged = phase == .interacting }
+    }
+}
+
 /// What cannot be tapped says so by its own colour, and is not made pale as well.
-struct ChoiceButton: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.6 : 1) }
+struct ChoiceButton: PrimitiveButtonStyle {
+    @Environment(\.isDragged) private var isDragged
+
+    func makeBody(configuration: Configuration) -> some View { Button(configuration).buttonStyle(Pressed()).disabled(isDragged) }
+
+    private struct Pressed: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { configuration.label.opacity(configuration.isPressed ? 0.6 : 1) }
+    }
 }
 
 /// In the place of the list, until the computer has said what it offers.

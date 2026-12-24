@@ -62,6 +62,7 @@ private struct FirstScreen: View {
             .frame(maxWidth: Look.readingWidth).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .buttonStyle(ChoiceButton())
+        .choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         .navigationTitle(FolderWords.otherFolder).navigationBarTitleDisplayMode(.inline)
     }
@@ -112,6 +113,7 @@ private struct LevelScreen: View {
         }
         .scrollPosition($position)
         .scrollDismissesKeyboard(.immediately)
+        .choosesOnlyByTaps()
         .refreshable { await folder.again() }
         .background { Look.page.ignoresSafeArea() }
         // Without the bar below, which covers what scrolls under it.

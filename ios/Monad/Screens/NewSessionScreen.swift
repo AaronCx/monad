@@ -63,13 +63,14 @@ struct NewSessionScreen: View {
                 }
             }
             .scrollTargetLayout()
-            .buttonStyle(.plain)
+            .buttonStyle(ChoiceButton())
             .frame(maxWidth: Look.readingWidth)
             .onGeometryChange(for: Bool.self) { $0.size.width >= 480 } action: { isWide = $0 }
             .padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .scrollPosition($position)
         .scrollDismissesKeyboard(.interactively)
+        .choosesOnlyByTaps()
         // Only by a finger. The page also moves by itself, for the keyboard.
         .onScrollPhaseChange { _, phase in isScrolling = phase == .interacting || phase == .decelerating }
         .onChange(of: isScrolling) { new.scrolled(stays: stays) }
@@ -229,6 +230,6 @@ struct NewSessionScreen: View {
             }
             .padding(Look.Gap.large).contentShape(.rect)
         }
-        .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

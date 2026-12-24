@@ -25,6 +25,27 @@ final class ModelListTests: XCTestCase {
         return marked
     }
 
+    /// The row goes with the finger, so that is still on it at the end.
+    func testAScrollChoosesNothing() {
+        let marked = open()
+        for way in [60, 60, -60, -60, 60] as [CGFloat] {
+            scroll(by: way)
+            XCTAssertFalse(marked.wait(for: \.isSelected, toEqual: false, timeout: 1), "a scroll chose another model")
+        }
+    }
+
+    func testAScrollOfANewSessionChoosesNothing() {
+        app.launchArguments = ["-gallery", "42-new-session-unfolded"]
+        app.launch()
+        XCTAssert(row("Opus 5.5").waitForExistence(timeout: 60) && row("Opus 5.5").wait(for: \.isSelected, toEqual: true, timeout: 10), "the sheet did not come")
+        func chosen() -> [String] { app.buttons.matching(NSPredicate(format: "selected == YES")).allElementsBoundByIndex.map(\.label) }
+        let before = chosen()
+        for way in [60, 60, 60, 60, 60, -60, -60, 60] as [CGFloat] {
+            scroll(by: way)
+            XCTAssertEqual(chosen(), before, "a scroll chose something else")
+        }
+    }
+
     func testARowIsNeverSeenWithoutItsProvider() {
         let marked = open(), title = app.staticTexts["pc, on another computer"].firstMatch
         XCTAssertEqual(marked.label, "qwen3.8-coder-30b, pc, on another computer")

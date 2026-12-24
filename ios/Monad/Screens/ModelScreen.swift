@@ -28,7 +28,7 @@ struct ModelScreen: View {
             }
             .frame(maxWidth: Look.readingWidth, alignment: .leading).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
-        .begins(at: talk.markedModel, hasRows: !talk.modelGroups.isEmpty)
+        .begins(at: talk.markedModel, hasRows: !talk.modelGroups.isEmpty).choosesOnlyByTaps()
         .background { Look.page.ignoresSafeArea() }
         // Below, where they move no row and are in sight wherever the tap was.
         .bottomBar(isShown: isChangingUnseen || problem != nil || !notices.isEmpty) {
