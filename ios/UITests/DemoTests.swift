@@ -259,13 +259,154 @@ final class DemoTests: XCTestCase {
         XCTAssert(view.showsMessage && view.viewport.contains(message.frame), "sent message is covered: \(view)")
     }
 
-    func testANewSession() {
+    private var sent: XCUIElementQuery {
+        app.scrollViews["conversation"].firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "You: Make it shorter"))
+    }
+
+    /// The vendor does not have the model any more, so the agent does not get it. Gives the notice above the message field.
+    private func sendWhatIsNotAccepted() -> XCUIElement {
+        start(["-refuses", "YES"])
+        open("Names for a sourdough starter")
+        XCTAssert(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("Make it shorter")
+        app.buttons["Send"].tap()
+        let notice = app.buttons["chat.waiting"].firstMatch
+        XCTAssert(notice.waitForExistence(timeout: 15), "nothing says that it waits")
+        // That something was not accepted can be known before what it was.
+        let words = "1 message waits here. The model was not accepted. Choose another one, then it can go out."
+        XCTAssert(notice.wait(for: \.label, toEqual: words, timeout: 10), notice.label)
+        return notice
+    }
+
+    /// The sheet of the models, which has the name of what runs the session.
+    private var models: XCUIElement { app.navigationBars["Claude Code"].firstMatch }
+
+    /// It is said where the message stands and where one writes, and the message is not lost.
+    func testAMessageThatWasNotAcceptedIsTakenBack() {
+        let notice = sendWhatIsNotAccepted()
+        XCTAssert(sees("The agent did not get a message: the model was not accepted."))
+        XCTAssert(sees("Queued. The model was not accepted."))
+        XCTAssertEqual(sent.count, 1, "it stands there more than once")
+
+        let choose = app.buttons["chat.choose"].firstMatch
+        XCTAssert(choose.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        choose.tap()
+        XCTAssert(models.waitForExistence(timeout: 10), "another model cannot be chosen")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(models.waitForNonExistence(timeout: 10))
+
+        let back = app.buttons["Take back"].firstMatch
+        XCTAssert(back.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        back.tap()
+        XCTAssert(composer.waitForValue("Make it shorter"), "the text is not in the field again")
+        XCTAssert(notice.waitForNonExistence(timeout: 10), "nothing waits any more")
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.firstMatch.value as? String, "The agent did not get this.")
+    }
+
+    /// The notice says that it can go out after another choice, and it does.
+    func testAMessageThatWasNotAcceptedGoesOutOnAnotherModel() {
+        let notice = sendWhatIsNotAccepted()
+        let choose = app.buttons["chat.choose"].firstMatch
+        XCTAssert(choose.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        choose.tap()
+        XCTAssert(models.waitForExistence(timeout: 10), "another model cannot be chosen")
+        let sonnet = app.buttons["Sonnet 5.5"].firstMatch
+        XCTAssert(sonnet.waitForExistence(timeout: 10) && sonnet.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        // For half a second after the list has changed no tap counts.
+        for _ in 0..<3 where !sonnet.isSelected {
+            sonnet.tap()
+            _ = sonnet.wait(for: \.isSelected, toEqual: true, timeout: 5)
+        }
+        XCTAssert(sonnet.isSelected, "the tap did not count")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(models.waitForNonExistence(timeout: 10))
+
+        XCTAssert(notice.waitForNonExistence(timeout: 15), "it still waits")
+        XCTAssertFalse(choose.exists || app.buttons["Take back"].exists)
+        XCTAssertEqual(element("chat.model").label, "Model: Sonnet 5.5, High")
+        // The agent works on by now, and its question can cover the lower half.
+        let change = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "From the next message on: Sonnet 5.5, effort High. Chosen by you.")).firstMatch
+        for _ in 0..<8 where !change.exists || !sent.firstMatch.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4)))
+        }
+        XCTAssert(change.exists, "the conversation does not say what was chosen")
+        XCTAssertEqual(sent.count, 1, "it stands there more than once, or not at all")
+        XCTAssertNotEqual(sent.firstMatch.value as? String, "The agent did not get this.")
+    }
+
+    /// The list behind the notice says the same, and leads to the models too.
+    func testTheWaitingMessagesSayWhyOneWasNotAccepted() {
+        let notice = sendWhatIsNotAccepted()
+        let words = notice.label
+        notice.tap()
+        XCTAssert(app.navigationBars["Waiting messages"].waitForExistence(timeout: 10))
+        let why = element("waiting.why")
+        XCTAssert(why.waitForExistence(timeout: 10))
+        XCTAssertEqual(why.label, words)
+        let choose = app.buttons["waiting.choose"].firstMatch
+        XCTAssert(choose.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        // Its place on the screen is calculated, and 44 can come out as 43.99999999999994.
+        XCTAssertGreaterThanOrEqual(choose.frame.height, 44 - 0.001, "it is hard to tap")
+        choose.tap()
+        XCTAssert(models.waitForExistence(timeout: 10), "another model cannot be chosen")
+        XCTAssert(app.buttons["Sonnet 5.5"].firstMatch.waitForExistence(timeout: 10))
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(models.waitForNonExistence(timeout: 10))
+        XCTAssert(notice.exists, "nothing was chosen, and it does not wait any more")
+    }
+
+    /// While a turn runs. The sheet stays open, so that one sees what came of each tap.
+    func testAnotherModelIsChosenInAConversation() {
         start()
+        open("Why is the map slow on first load?")
+        let chip = element("chat.model")
+        XCTAssert(chip.waitForExistence(timeout: 10))
+        XCTAssertEqual(chip.label, "Model: Sonnet 5.5, High")
+        chip.tap()
+        let sheet = app.navigationBars["Claude Code"].firstMatch
+        XCTAssert(sheet.waitForExistence(timeout: 10), "it does not say what runs the session")
+        let opus = app.buttons["Opus 5.5"].firstMatch, sonnet = app.buttons["Sonnet 5.5"].firstMatch
+        XCTAssert(opus.waitForExistence(timeout: 10) && sonnet.isSelected && !opus.isSelected)
+        XCTAssert(sees("This counts from the next message on."))
+        XCTAssert(opus.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        opus.tap()
+        XCTAssert(opus.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap did not count")
+        XCTAssertFalse(sonnet.isSelected)
+
+        let medium = app.buttons["Effort, Medium"].firstMatch
+        XCTAssert(app.buttons["Effort, High"].firstMatch.isSelected, "the effort was lost, and the model has it")
+        for _ in 0..<4 where !medium.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertGreaterThanOrEqual(medium.frame.height, 44 - 0.001, "it is hard to tap")
+        XCTAssert(medium.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        medium.tap()
+        XCTAssert(medium.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap did not count")
+        XCTAssert(sheet.exists)
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssert(sheet.waitForNonExistence(timeout: 10))
+        XCTAssert(chip.wait(for: \.label, toEqual: "Model: Opus 5.5, Medium", timeout: 10), chip.label)
+        XCTAssert(sees("From the next message on: Opus 5.5, effort High. Chosen by you."))
+        XCTAssert(sees("From the next message on: Opus 5.5, effort Medium. Chosen by you."))
+    }
+
+    /// Into the sheet of a new session.
+    private func write(_ text: String) {
         app.buttons["New session"].tap()
         let field = app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"]
         XCTAssert(field.waitForExistence(timeout: 10))
-        field.tap()
-        field.typeText("Look around")
+        // The first tap can be lost while the sheet is still on its way.
+        for _ in 0..<3 where !app.keyboards.firstMatch.exists {
+            field.tap()
+            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        }
+        field.typeText(text)
+    }
+
+    func testANewSession() {
+        start()
+        write("Look around")
         // With a text in it, a swipe does not close it.
         app.swipeDown()
         XCTAssert(sees("Look around", timeout: 5) || app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Look around'")).firstMatch.exists, "a swipe took the text away")
@@ -273,6 +414,44 @@ final class DemoTests: XCTestCase {
         app.buttons["Start"].tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
         XCTAssert(sees("Look around"))
+    }
+
+    /// On the first computer two harnesses work. On the second one does not, and says why.
+    func testANewSessionOnAnotherModel() {
+        start()
+        write("Look around")
+        /// The bar with the place and "Start" covers what is below it, and the page fades above it.
+        func choose(_ name: String) -> XCUIElement {
+            let wanted = app.buttons[name].firstMatch
+            XCTAssert(wanted.waitForExistence(timeout: 10), name)
+            reach(wanted, name, above: "start.place")
+            XCTAssertGreaterThanOrEqual(wanted.frame.height, 44 - 0.001, "\(name) is hard to tap")
+            // Near its edge, where a chip is not drawn any more.
+            wanted.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            return wanted
+        }
+        XCTAssert(choose("monad").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let qwen = app.buttons["Qwen3.8 27B"].firstMatch
+        XCTAssert(qwen.waitForExistence(timeout: 5) && qwen.isSelected, "the first model of the other harness is not chosen")
+        XCTAssertFalse(app.buttons["Opus 5.5"].exists, "a model of the harness before is still there")
+
+        // Another computer, so all of it is chosen anew.
+        let tower = app.buttons["Tower"].firstMatch
+        for _ in 0..<6 where !tower.isHittable { app.swipeDown(velocity: .slow) }
+        tower.tap()
+        XCTAssert(app.buttons["Opus 5.5"].firstMatch.waitForExistence(timeout: 10))
+        let grey = choose("monad")
+        XCTAssert(sees("The model server on the computer does not answer. Start it there."), "it does not say why")
+        XCTAssert(!grey.isSelected && app.buttons["Claude Code"].firstMatch.isSelected, "the tap chose what does not work")
+
+        XCTAssert(choose("Sonnet 5.5").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["Opus 5.5"].firstMatch.isSelected)
+        XCTAssert(app.buttons["Effort, Default"].firstMatch.isSelected, "an effort is chosen that nobody asked for")
+        XCTAssert(choose("Effort, High").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        app.buttons["Start"].firstMatch.tap()
+        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
+        XCTAssert(sees("Look around"))
+        XCTAssert(element("chat.model").wait(for: \.label, toEqual: "Model: Sonnet 5.5, High", timeout: 10), "it runs on something else")
     }
 
     /// Rows that were not there come above those on screen, and nothing jumps.
@@ -545,13 +724,13 @@ final class DemoTests: XCTestCase {
         return wanted
     }
 
-    private func reach(_ wanted: XCUIElement, _ id: String) {
-        let bar = app.buttons["Continue"].firstMatch
+    private func reach(_ wanted: XCUIElement, _ id: String, above button: String = "Continue") {
+        let bar = app.buttons[button].firstMatch
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar.exists ? bar.frame.minY : app.frame.maxY - 40) }
-        // From above the middle: below it can be the keyboard.
+        // From above the middle: below it can be the keyboard, and what stands on it.
         for _ in 0..<12 where !isThere {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.42))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.15)))
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.31))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.1)))
         }
         XCTAssert(isThere, id)
     }

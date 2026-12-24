@@ -125,8 +125,8 @@ private final class CountedKey: DeviceKey {
             ("GET /sessions\(at)/changes", { _ = try await $0.changes(of: id) }),
             ("GET /sessions\(at)/changes/3?version=v%201", { _ = try await $0.contents(of: 3, in: list, of: id) }),
             ("POST /sessions", { _ = try await $0.start(NewSession(projectId: nil, backend: "x", prompt: NewPrompt(text: "x"))) }),
-            ("POST /sessions\(at)/prompt", { _ = try await $0.send(NewPrompt(text: "x"), to: id, isSigned: false) }),
-            ("POST /sessions\(at)/prompt", { _ = try await $0.send(NewPrompt(text: "x"), to: id, isSigned: true) }),
+            ("POST /sessions\(at)/prompt", { _ = try await $0.send(NewPrompt(text: "x"), to: id, reason: nil) }),
+            ("POST /sessions\(at)/prompt", { _ = try await $0.send(NewPrompt(text: "x"), to: id, reason: "Send") }),
             ("POST /sessions\(at)/cancel", { try await $0.cancel(id) }),
             ("POST /sessions\(at)/cancel", { try await $0.cancel(id, turn: 7) }),
             ("POST /sessions\(at)/close", { try await $0.close(id) }),
@@ -245,7 +245,7 @@ private final class CountedKey: DeviceKey {
         let prompt = NewPrompt(id: "p", text: "change it")
         let sent = Mutex<[Bool]>([])
         do {
-            _ = try await phone.client.send(prompt, to: phone.session, isSigned: true, onSending: { out in sent.withLock { $0.append(out) } })
+            _ = try await phone.client.send(prompt, to: phone.session, reason: "Send", onSending: { out in sent.withLock { $0.append(out) } })
             Issue.record("it went through")
         } catch {
             #expect(error.isDoubt && error.mayHaveRun)
@@ -256,7 +256,7 @@ private final class CountedKey: DeviceKey {
         #expect(sent.withLock { $0 } == [true, true])
         #expect(await phone.machine.log(of: phone.session).count { $0.kind == .prompt } == 1)
         // The same message once more is known there, and does not run again.
-        _ = try await phone.client.send(prompt, to: phone.session, isSigned: true)
+        _ = try await phone.client.send(prompt, to: phone.session, reason: "Send")
         #expect(await phone.machine.log(of: phone.session).count { $0.kind == .prompt } == 1)
     }
 
@@ -265,13 +265,39 @@ private final class CountedKey: DeviceKey {
         let phone = try await Phone(mode: .fix)
         await phone.machine.refuse("POST /sessions/*/prompt", 401, "nonce_refused")
         let sent = Mutex<[Bool]>([])
-        _ = try await phone.client.send(NewPrompt(text: "x"), to: phone.session, isSigned: true, onSending: { out in sent.withLock { $0.append(out) } })
+        _ = try await phone.client.send(NewPrompt(text: "x"), to: phone.session, reason: "Send", onSending: { out in sent.withLock { $0.append(out) } })
         #expect(phone.key.asked == 2 && sent.withLock { $0 } == [true, false, true])
         await phone.machine.refuse("POST /sessions/*/prompt", 401, "nonce_refused", times: 2)
         await #expect(throws: MachineFailure.refused(status: 401, code: "nonce_refused", message: "The computer says nonce_refused.")) {
-            try await phone.client.send(NewPrompt(text: "y"), to: phone.session, isSigned: true)
+            try await phone.client.send(NewPrompt(text: "y"), to: phone.session, reason: "Send")
         }
         #expect(phone.key.asked == 4)
+    }
+
+    /// Asked right before each question, and not after it: whoever confirmed can leave.
+    @Test func nobodyIsAskedToConfirmWhatTheyDoNotSee() async throws {
+        let phone = try await Phone(mode: .fix)
+        let looks = Mutex([Bool]())
+        @Sendable func see(_ next: [Bool]) { looks.withLock { $0 = next } }
+        func send() async throws {
+            _ = try await phone.client.send(
+                NewPrompt(text: "x"), to: phone.session, reason: "Send", mayAsk: { looks.withLock { $0.isEmpty ? false : $0.removeFirst() } })
+        }
+        await #expect(throws: MachineFailure.notAsked) { try await send() }
+        #expect(phone.key.asked == 0 && phone.between.targets == ["POST /app/v1/challenge"])
+        see([true])
+        try await send()
+        #expect(phone.key.asked == 1)
+        await phone.machine.refuse("POST /sessions/*/prompt", 401, "nonce_refused")
+        see([true])
+        await #expect(throws: MachineFailure.notAsked) { try await send() }
+        #expect(phone.key.asked == 2)
+        await phone.machine.refuse("POST /sessions/*/prompt", 401, "nonce_refused")
+        see([true, true])
+        try await send()
+        #expect(phone.key.asked == 4)
+        // The second one can have to wait for the end of the first one's turn.
+        try await eventually("both ran") { await phone.machine.log(of: phone.session).count { $0.kind == .prompt } == 2 }
     }
 
     /// It ends whatever runs when it comes, and that can be another turn a moment later. With the number of its turn it can only end that.
@@ -297,6 +323,28 @@ private final class CountedKey: DeviceKey {
         await #expect(throws: MachineFailure.refused(status: 429, code: "too_many_cancels", message: "The computer says too_many_cancels.")) {
             try await phone.client.cancel(phone.session, turn: 7)
         }
+    }
+
+    /// The same model twice is one change, so it goes out again when its answer was lost. A computer that has had enough changes is asked again
+    /// by nobody but the person.
+    @Test func aChangeOfTheModelGoesOutAgainButNotAgainstTheLimit() async throws {
+        let phone = try await Phone()
+        let (route, path) = ("PUT /sessions/*/options", "PUT /app/v1/sessions/\(phone.session)/options")
+        await phone.machine.sayTwice(route)
+        #expect(try await phone.client.choose(model: "sonnet", effort: nil, in: phone.session).model == "sonnet")
+        #expect(phone.between.targets == [path, path])
+        let limit = MachineFailure.refused(status: 429, code: "too_many_changes", message: "The computer says too_many_changes.")
+        await phone.machine.refuse(route, 429, "too_many_changes")
+        await #expect(throws: limit) { try await phone.client.choose(model: "opus", effort: nil, in: phone.session) }
+        #expect(phone.between.targets == [path, path, path])
+        #expect(try await phone.client.options(of: phone.session).model == "sonnet")
+        // When the first one may have been made, the limit of the second one does not say that nothing was.
+        await phone.machine.sayTwice(route)
+        await phone.machine.refuse(route, 429, "too_many_changes")
+        do {
+            _ = try await phone.client.choose(model: "opus", effort: nil, in: phone.session)
+            Issue.record("it went through")
+        } catch { #expect(error.isDoubt) }
     }
 
     /// These change nothing there, so nobody has to look at a session because of them.
@@ -402,7 +450,7 @@ private final class CountedKey: DeviceKey {
             let sent = Mutex<[Bool]>([])
             let log = await phone.machine.log(of: phone.session)
             do {
-                _ = try await phone.client.send(NewPrompt(text: "x"), to: phone.session, isSigned: false, onSending: { out in sent.withLock { $0.append(out) } })
+                _ = try await phone.client.send(NewPrompt(text: "x"), to: phone.session, reason: nil, onSending: { out in sent.withLock { $0.append(out) } })
                 Issue.record("it went through")
             } catch { #expect(error.mayHaveRun) }
             #expect(sent.withLock { $0 } == calls)

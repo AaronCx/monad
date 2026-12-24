@@ -15,6 +15,7 @@ public struct LogEvent: Codable, Hashable, Sendable {
         public static let checks = Kind(rawValue: "checks")
         public static let reviewReport = Kind(rawValue: "review_report")
         public static let turnEnded = Kind(rawValue: "turn_ended")
+        public static let optionsChanged = Kind(rawValue: "options_changed")
         public static let error = Kind(rawValue: "error")
         public static let closed = Kind(rawValue: "closed")
         /// The phone's own: an event that it could not read. Its place in the log is known.
@@ -37,6 +38,27 @@ public struct LogEvent: Codable, Hashable, Sendable {
         self.payload = payload
     }
 
+    /// What becomes of a message that never went out to the agent.
+    public enum Becomes: String, Codable, Hashable, Sendable {
+        /// It is in the queue again, which is held.
+        case waits
+        /// The computer sends it by itself, and the log has its prompt anew then.
+        case goesOn = "goes_on"
+        /// Nothing sends it any more.
+        case dropped
+    }
+
+    /// Of the end of a turn: the number of its message, when that never went out to the agent, whatever the reason.
+    public var notSent: Int64? { [.error, .turnEnded].contains(kind) ? payload["notSent"]?.integer : nil }
+
+    /// Of that message, as it was when this was written. Nil where only the queue says whether it waits: in a word of a later computer, and from
+    /// one without details-v1, unless its turn ended without an error. That never left a message in the queue.
+    public var becomes: Becomes? {
+        guard notSent != nil else { return nil }
+        guard let word = payload["becomes"] else { return kind == .turnEnded ? .dropped : nil }
+        return word.string.flatMap(Becomes.init(rawValue:))
+    }
+
     /// An event of the stream. Nil only for one without a number, which has no place in the log.
     init?(_ event: ServerSentEvent) {
         if let read = try? JSONText.read(LogEvent.self, from: Data(event.data.utf8)) {
@@ -57,6 +79,87 @@ public struct LogEvent: Codable, Hashable, Sendable {
         init(from decoder: any Decoder) throws {
             event = (try? LogEvent(from: decoder)) ?? (try? Place(from: decoder)).map { LogEvent(seq: $0.seq, kind: .unreadable) }
         }
+    }
+}
+
+/// What an `options_changed` event says: what runs from the next message on. It can come while a turn runs, which goes on with what it has.
+public struct OptionsChanged: Codable, Hashable, Sendable {
+    /// The id of monad's own loop names its model, so it moves with it.
+    public var backend: String
+    /// Nil for the vendor's own, like the effort.
+    public var model: String?
+    public var effort: String?
+    /// "human" at the computer, or the name of a device.
+    public var by: String?
+    public var deviceId: String?
+    /// The sentence that a person agreed to with this change, in the computer's words. Nil where the provider had the chat before.
+    public var agreed: String?
+
+    init(backend: String, model: String? = nil, effort: String? = nil, by: String? = nil, deviceId: String? = nil, agreed: String? = nil) {
+        (self.backend, self.model, self.effort, self.by, self.deviceId, self.agreed) = (backend, model, effort, by, deviceId, agreed)
+    }
+
+    public init?(payload: JSONValue) {
+        guard let backend = payload["backend"]?.string else { return nil }
+        self.init(
+            backend: backend, model: payload["model"]?.string, effort: payload["effort"]?.string, by: payload["by"]?.string,
+            deviceId: payload["deviceId"]?.string, agreed: payload["agreed"]?.string)
+    }
+}
+
+/// What an `error` event says when the vendor did not take the session's model or effort, or its provider cannot be used or nobody agreed to it,
+/// so that a message never reached it. That message is at the front of the queue again, and once it goes on, the log has a second prompt with its
+/// id. An error of any other kind is none of these.
+public struct OptionRefused: Codable, Hashable, Sendable {
+    public struct Option: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public static let model = Option(rawValue: "model")
+        public static let effort = Option(rawValue: "effort")
+    }
+
+    public struct Waits: OpenEnum {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        /// Another choice alone sends it.
+        public static let choice = Waits(rawValue: "choice")
+        /// Another choice and a new message, as in fix mode.
+        public static let message = Waits(rawValue: "message")
+    }
+
+    public var refused: Option
+    public var promptId: String
+    /// What sends it, as it was when this was written. A switch of the mode, a cancel or a restart of monadd changes it, so the mode of the
+    /// session and whether its queue is held count too. Nil when somebody had made another choice by then: it goes on by itself.
+    public var waits: Waits?
+    /// Why, and what to do, in the computer's words. Nil in what an earlier version of the app kept.
+    public var message: String?
+
+    public init(refused: Option, promptId: String, waits: Waits? = nil, message: String? = nil) {
+        (self.refused, self.promptId, self.waits, self.message) = (refused, promptId, waits, message)
+    }
+
+    public init?(payload: JSONValue) {
+        guard let refused = payload["refused"]?.string, let promptId = payload["promptId"]?.string else { return nil }
+        self.init(
+            refused: Option(rawValue: refused), promptId: promptId, waits: payload["waits"]?.string.map(Waits.init(rawValue:)), message: payload["message"]?.string)
+    }
+}
+
+/// What an `error` event says of the first message in the queue where no answer ended with it: nothing asks in the session and the message was not
+/// signed for that, or the session was stopped before its first one was sent. An error of any other kind is none of these, nor is one of a computer
+/// without details-v1, where only the sentence says it.
+public struct MessageHeld: Codable, Hashable, Sendable {
+    /// As it was when this was written.
+    public var heldFor: HeldFor
+    /// The one in the queue, which can be taken back with it.
+    public var promptId: String
+    /// What happened and what to do, in the computer's words.
+    public var message: String?
+
+    public init?(payload: JSONValue) {
+        guard let heldFor = HeldFor(payload["heldFor"]), let promptId = payload["promptId"]?.string else { return nil }
+        (self.heldFor, self.promptId, message) = (heldFor, promptId, payload["message"]?.string)
     }
 }
 

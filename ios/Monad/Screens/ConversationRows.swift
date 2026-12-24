@@ -9,18 +9,23 @@ struct ConversationRow: View {
     /// Whether the rows around it are steps too, so that the track goes on.
     var continuesUp = false
     var continuesDown = false
+    /// A message that the agent never got.
+    var isLost = false
     @Binding var isOpen: Bool
+    @Environment(\.deviceId) private var deviceId
+    @Environment(\.machineInfo) private var info
 
     var body: some View {
         switch item.row.content {
-        case .prompt(let text, _): PromptBubble(text: text)
+        case .prompt(let text, _): PromptBubble(text: text, isLost: isLost)
         case .quoted: note("quote.opening", Look.quiet)
         case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
         case .thought: thought
         case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
         case .plan(let entries): plan(entries)
         case .stopped: note("stop.circle", Look.quiet)
-        case .failure: note("exclamationmark.triangle", Look.failed)
+        case .failure, .refused: note("exclamationmark.triangle", Look.failed)
+        case .options: note("slider.horizontal.3", Look.quiet)
         case .other: note("ellipsis.circle", Look.quiet)
         }
     }
@@ -55,7 +60,7 @@ struct ConversationRow: View {
 
     /// The words of the app, and what the agent says under them, in quotes and beside a line, so that all of it is seen as such.
     @ViewBuilder private func note(_ symbol: String, _ tint: Color) -> some View {
-        if let note = RowNote(item.row.content) {
+        if let note = RowNote(item.row.content, info: info, mine: deviceId) {
             let label = Label(note.words, systemImage: symbol).font(.footnote).foregroundStyle(tint)
             if let said = note.said {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
@@ -71,20 +76,24 @@ struct ConversationRow: View {
     }
 }
 
-/// What the person said.
+/// What the person said. Pale, and with a line that says so, when the agent never got it.
 struct PromptBubble: View {
     var text: String
+    var isLost = false
 
     var body: some View {
+        let shape = UnevenRoundedRectangle(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous)
         HStack {
             Spacer(minLength: Look.Gap.wide * 2)
-            Text(text).foregroundStyle(Look.ink).textSelection(.enabled)
-                .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
-                .background(
-                    Look.actWash,
-                    in: .rect(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous))
+            VStack(alignment: .trailing, spacing: Look.Gap.hair) {
+                Text(text).foregroundStyle(isLost ? Look.quiet : Look.ink).textSelection(.enabled)
+                    .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
+                    .background(isLost ? Look.sunken : Look.actWash, in: shape)
+                    .overlay { if isLost { shape.strokeBorder(Look.line) } }
+                if isLost { Text(ModelWords.didNotArrive).font(.caption).foregroundStyle(Look.quiet).multilineTextAlignment(.trailing) }
+            }
         }
-        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)")
+        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)").accessibilityValue(isLost ? ModelWords.didNotArrive : "")
     }
 }
 
@@ -105,6 +114,8 @@ struct Counts: View {
 extension EnvironmentValues {
     /// This phone, as the log of the conversation's computer has it.
     @Entry var deviceId = ""
+    /// What that computer said last of itself. It has the names of the models.
+    @Entry var machineInfo: MachineInfo?
 }
 
 /// A tool call: a step on the track.

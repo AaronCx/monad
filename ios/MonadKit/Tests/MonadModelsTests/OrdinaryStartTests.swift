@@ -99,7 +99,7 @@ private actor Replies: Transport {
     @Test(arguments: ["its models", "the efforts of this one"]) func whatTheComputerLearnedChangesNoStart(what: String) async throws {
         let studio = FakeMachine(name: "Studio")
         let knowsModels = what != "its models"
-        await studio.set(models: knowsModels ? [["id": "haiku", "name": "Haiku 5.5"]] : [], of: "claude-acp")
+        await studio.set(models: knowsModels ? [["id": "haiku", "name": "Haiku 5.5"]] : [], ofBackend: "claude-acp")
         let app = try await pairedApp([studio])
         let new = NewSessionModel(app)
         await new.load()
@@ -107,7 +107,7 @@ private actor Replies: Transport {
         #expect(chosen.backend == "claude-acp" && chosen.choice?.id == (knowsModels ? "haiku" : nil))
         new.text = "Try this"
         #expect(await new.start() == nil && new.problem != nil)
-        await studio.set(models: [["id": "default", "name": "Default"], ["id": "haiku", "name": "Haiku 5.5", "efforts": ["medium", "high"]]], of: "claude-acp")
+        await studio.set(models: [["id": "default", "name": "Default"], ["id": "haiku", "name": "Haiku 5.5", "efforts": ["medium", "high"]]], ofBackend: "claude-acp")
         await app.machines[0].refresh()
         #expect(!new.models.contains(chosen))
         #expect(new.canStart && !new.modelUnavailable)
@@ -128,7 +128,7 @@ private actor Replies: Transport {
         await new.load()
         new.text = "Try this"
         #expect(new.model?.choice?.id == "opus" && new.canStart && !new.modelUnavailable)
-        await studio.set(models: [["id": .string(id), "name": "Another"]], state: state, of: "claude-acp")
+        await studio.set(models: [["id": .string(id), "name": "Another"]], state: state, ofBackend: "claude-acp")
         await app.machines[0].refresh()
         #expect(new.modelUnavailable && !new.canStart)
         #expect(await new.start() == nil)
@@ -173,7 +173,7 @@ private actor Replies: Transport {
         case .model: #expect(original.model == "opus" && changed.model == "sonnet")
         case .backend: #expect(original.backend == "claude-acp" && changed.backend == "native:alternate")
         case .project: #expect(original.projectId == anchor.id && changed.projectId == harbor.id)
-        case .effort: #expect(original.effort == "high" && changed.effort == "medium")
+        case .effort: #expect(original.effort == nil && changed.effort == "medium")
         case .prompt: #expect(original.prompt.text == changed.prompt.text && !original.prompt.text.utf8.elementsEqual(changed.prompt.text.utf8))
         }
         await app.end()
@@ -189,7 +189,8 @@ private actor Replies: Transport {
         await new.load()
         new.text = "Try this"
         #expect(await new.start() == nil)
-        #expect(new.problem == "The computer says \(code)." && new.canStart)
+        // For two of these the app has words of its own.
+        #expect(new.problem == Words.of(.refused(status: status, code: code, message: "The computer says \(code)."), "Studio") && new.canStart)
         #expect(try await studio.starts.count == 1)
 
         #expect(await new.start() != nil)
@@ -357,7 +358,8 @@ private actor Replies: Transport {
         new.text = "An empty chat"
         new.project = nil
         new.model = new.models.first
-        #expect(!new.canStart)
+        // It needs no list, so it need not wait for one.
+        #expect(new.canStart)
         await studio.letGo()
         await loading.value
         #expect(await studio.requests.count { $0 == "GET /projects" } == 1)

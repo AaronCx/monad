@@ -65,8 +65,8 @@ the pairing is done, also drafts and messages that were not sent. Nothing of it 
 - it removed this phone: the computer said so itself and signed it. That is final. You can still read what is
   saved on the phone, and pair it again;
 - this phone has lost its key for it, as after a change of Face ID or Touch ID: pair the phone again. After
-  such a change it can still read ordinary sessions until then, write to interactive ones and stop a turn. See
-  [the two keys](#security-and-design-rules).
+  such a change it can still read ordinary sessions until then, write to those where messages are not signed, and
+  stop a turn. See [the two keys](#security-and-design-rules).
 
 After a removal and with a lost key only a new pairing helps. In the other cases the phone keeps the pairing and
 tries again. Where it cannot know whether something that you sent arrived, it says that. When you revoke the only
@@ -77,11 +77,45 @@ that `monadd` does not answer there.
 ## Ordinary coding sessions
 
 Open **Sessions** to follow or search work across computers. Tap **New session** and enter a
-first message in **What should it do?** Choose the computer and a registered project or
-**No project**, then check the model, backend and permissions before tapping **Start**.
+first message in **What should it do?** Choose the computer and [the folder](#the-folder-of-a-session),
+then check the harness, model, effort and permissions before tapping **Start**.
 Ordinary providers can receive conversation context and use workspace tools. A `native:`
 backend can be hosted. Its name alone says nothing about where it runs. The computer
 advertises its ordinary models separately from mixed destinations.
+
+The models of an Ollama that runs on the computer, and of each server without a key that its owner
+named, are among them by themselves, and they come and go with that server. A server that has no model
+for monad is nothing to choose, however it stands: the computer says what to do there. No event says that
+the list changed, so `MonadKit` reads it for a screen that opens it or pulls it down, and once more 2 s
+later, because the computer looks meanwhile.
+
+**Harness** is the program that runs the session, such as Claude Code or monad's own loop. The
+sheet names them where the computer has more than one, or one on which nothing can be started.
+That one is grey, and a tap on it says why in the computer's words. The first that is not grey
+is chosen, with its first model and the effort **Default**, which is the vendor's own. What you
+chose stays. When the computer does not offer it any more, the sheet says so, and you choose
+another one before you can start. An effort that another model does not have is **Default** again, and
+that is said above **Start**. The phone looks again when you tap a grey harness and when you
+come back to the app, so what you put right at the computer shows here. An older `monadd` names
+no harness, and all of its models are in one list.
+
+Where the computer says who gets a chat on a model, that stands above the models as a title, such as
+"pc, on another computer" or "Anthropic, paid by use", and it stays there while they scroll under it. With very
+large letters each model has it below its name. What does not work of it is below them, with the computer's
+words for why. A tap on that chooses nothing and looks again.
+
+Below the message field of a conversation stands what the next message runs on: the model, and the effort
+if it is not **Default**. Tap it to choose another one. The harness is the title of that sheet and stays as
+it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
+open and shows what came of it. What the computer did not take is said there, or above the message field when
+you closed the sheet before the answer came. The phone sends no choice a second time by itself. While you
+choose, the list stays as it is, and a tap right after something in it moved does not count. When another model
+does not have the effort of now, that is **Default** again. The first row can be one that you cannot choose: the
+harness uses its own model, or the model of now is not offered any more. A tap on it looks again.
+
+On an older computer and while the computer is away, the model is only text. Each change is a row in the
+conversation with who made it, also when that was on another device. The harness is also in the sheet that the
+session ring at the top right opens.
 
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.
@@ -98,6 +132,28 @@ The demo includes permission cards, changes, usage, plan limits and in-session m
 The host has the routes for permission questions. In a test the app's code answered some of a real
 `monadd`, with a stand-in for the agent; no iPhone has yet. The routes for the others are still pending.
 
+## The folder of a session
+
+**Folder** in a new session has the folders that were used last, and **No folder** for a chat. The one with
+the check mark is where the session starts, and it is on screen above **Start** too, with what the agent can
+read or change there. A tap on that line goes to the folders.
+
+- **A registered folder** gets a copy of its own on a new branch, unless you switch that off. Only there is fix mode.
+- **Other folder** leads to what else there is, on a computer with `folders-v1` that names an area:
+  `monad project add ~/Developer --area`. In an area a tap on a row only opens it. **Use this folder** takes the one
+  whose whole path stands on the page, and only once all of it was on screen. **Read on** shows the rest of a long one.
+  The search looks at the names on the page and not into the folders.
+- In a folder that is not registered every command, change and web page asks first, and the agent works on your
+  files and not on a copy. **More** says what else is so there. When it is no repository, the agent can read all of
+  it without asking, so each message to such a session [is signed](#waiting-messages).
+
+**Start here first** chooses the marked place in each new session with this computer, also a chat. Only this phone
+knows it. Without it the registered folder that was used last is chosen, and never one that is not registered.
+
+A page is read once, and again when the computer says that its folders changed or when you pull it down. When a
+folder cannot be used any more it stays marked, the line above **Start** says so, and nothing starts until you tap a
+place. The phone takes no other one by itself. An older `monadd` has only the registered folders.
+
 ## Waiting messages
 
 In an ordinary conversation, tap the session ring at the top right, then **Waiting messages**.
@@ -106,17 +162,40 @@ Each row shows the message ID and a preview of up to 200 Unicode scalars with hi
 escaped. Long previews may be clipped on screen. Tap **Refresh** to check again.
 
 On a computer advertising `queue-signatures-v1`, **No signature recorded** means the computer
-has none on file for this send. This includes older entries without a record. In fix mode,
-such a message cannot start when it reaches the front. Later messages wait behind it.
+has none on file for this send. This includes older entries without a record. Where messages are
+signed, such a message cannot start when it reaches the front. Later messages wait behind it.
+Messages are signed in fix mode, in a session in which nothing asks a person, and where a session was
+started from a phone in a folder that is neither registered nor a repository, because the agent reads
+all that is in it without asking. The computer says of each session whether it is one.
 **Signature recorded** applies only to that send and grants no other permission. With only
 `prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.
 An unavailable queue or a failed read does not mean the queue is empty.
 
 **On hold** describes the whole queue. A stop, an error or a restart can also leave it on
-hold. The computer does not report why. This view only reads the queue while open and active.
+hold, and this view does not say why. It only reads the queue while open and active.
 It never sends a message or releases a hold. Sending a new message can restart earlier work.
-Outside fix mode, taking a message back can do that too. In fix mode the phone needs a signed
-send to resume a held queue. Withdrawal alone does not resume it.
+Where messages are not signed, taking a message back can do that too. Where they are, as in fix mode
+or where nothing asks, that starts nothing: the phone needs a signed send to resume a held queue.
+
+When the model or the effort of a message was not accepted, the agent did not get that message. It
+waits on the computer again as the first one, and the queue is on hold. The conversation has a row
+that says so, and where you write it says what is needed: another choice, and where messages are
+signed a message after it. **Waiting messages** says the same. **Choose** beside these words, and at the
+message itself, opens the models and efforts. When the queue is still on hold after the choice, for
+example because the computer started again, a message is needed there too. A computer with `details-v1`
+says itself what a queue on hold waits for. From an older one the phone goes by the refusal, and where it
+does not know what helps it says only that messages wait. A message from this phone is **Queued** again.
+It can be taken back, and the phone does not send it a second time by itself. If its text was in the
+field already, the phone asks the computer for it, with the limits below.
+
+The agent can miss a message for another reason too: the computer started again first, or somebody
+stopped the turn. The computer's log says so. From a computer with `details-v1` it also says what becomes
+of the message, and from an older one the phone asks the queue. When the message waits there, it is
+**Queued** again, and sending a message lets the queue go on.
+
+A message that the agent did not get and that is not **Queued** here stays where it was in the conversation, for
+example one that you took back, or one from another device. It is pale, with **The agent did not get this.**, and
+below it stands how its turn ended.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
@@ -141,7 +220,8 @@ phone asks for the first one before the other message goes out.
 
 In the Debug simulator, launch with `-demo YES -waitingDemo YES` and open **Waiting in fix mode**,
 **Older queue** or **Paused queue** for synthetic examples. The first queue empties when the
-demo enters the background.
+demo enters the background. With `-demo YES -refuses YES` the model of **Names for a sourdough starter** is not
+accepted any more, so a message there comes back and waits for another choice.
 
 ## Reading a permission card
 
@@ -253,26 +333,34 @@ of the [mixed text walkthrough](#try-a-mixed-text-session) and choose **Studio**
 at **No project**: the demo has none for mixed sessions. It offers
 `synthetic-local` and `synthetic-hosted` without pairing, account access or provider calls.
 The instruction `Wait for synthetic cancellation.` keeps a demo
-turn open until you stop it. With `-pairs YES` as well, **Add a computer** has the terminal of a
-computer that is not paired below it, to go through a pairing. `-gallery export` renders the screen gallery,
+turn open until you stop it. **Studio** also names an area with made up folders, for **Other folder** in
+a new session. With `-pairs YES` as well, **Add a computer** has the terminal of a computer that is not
+paired below it, to go through a pairing. `-gallery export` renders the screen gallery,
 and with `-only 2` those pictures whose names begin with "2".
 `-gallery twins` draws pairs of texts as a card does and says which ones look the same: none may.
 
 `MonadKit/Tests/MonadKitTests/Fixtures` holds a copy of `packages/protocol/src/app-vectors.json`, so that
-the phone signs, seals and checks the same bytes as monadd, two conversations as claude-agent-acp 0.117.1 sent
-them, and the permission cards that monadd makes for each tool, with neutral names and paths.
+the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
+whole answers about what a computer can run sessions on, one of `packages/protocol/src/folder-examples.json`, the
+same for the folders in which one can start, two conversations as claude-agent-acp 0.117.1 sent them, and the
+permission cards that monadd makes for each tool, with neutral names and paths.
 
 ## Security and design rules
 
 - For each pairing the phone makes two keys in the Secure Enclave. The request key signs every request and
-  asks nobody, but only while the phone is unlocked. It is enough to read, to write to an interactive session and
-  to stop a turn of an ordinary one, so none of these asks for a face or a finger. The approval key signs what
-  can change the computer, after Face ID or Touch ID. A simulator has both in software, and `monadd` takes such an
-  approval key in its test mode only.
+  asks nobody, but only while the phone is unlocked. It is enough to read, to write to a session where messages are
+  [not signed](#waiting-messages) and to stop a turn of an ordinary one, so none of these asks for a face or a finger.
+  The approval key signs what can change the computer or show an agent a whole folder, after Face ID or Touch ID. A
+  simulator has both in software, and `monadd` takes such an approval key in its test mode only.
 - When the enrolled faces or fingers change, the approval key is void. Until it is paired again the phone starts
-  nothing, answers no question, and sends nothing in fix mode or in a mixed session. The request key goes on, so
-  whoever holds the unlocked phone can still do all that it is enough for. `monad device revoke` on the computer
-  ends that.
+  nothing, answers no question, and sends nothing where messages are signed or in a mixed session. The request key
+  goes on, so whoever holds the unlocked phone can still do all that it is enough for. `monad device revoke` on the
+  computer ends that.
+- The app asks for a face or a finger for a message only while the conversation that it belongs to is open and the app
+  is in front. When its turn comes while you are elsewhere, it is not sent. The message says so, and so does a notice
+  where you are by then. **Again** at the message sends it. Messages that waited behind it stay too, each with its own
+  **Again**, so that none goes out before it by itself. A sheet, or the app's own lock, can still lie over the
+  conversation at that moment: the engine keeps the question back then too, but no screen tells it yet.
 - Every request is signed for one computer, one address and one moment, and is good once. What has a body
   is sealed in both directions. The method, the path and the length of a request are not hidden.
 - An answer or an event counts only when it shows, by the keys that were in the code, that the computer made it for

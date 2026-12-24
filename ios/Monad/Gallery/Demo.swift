@@ -133,11 +133,13 @@ final class Demo {
         sessions["notes"] = await tower.tell("Tidy the release notes", project: "atlas", model: "qwen", context: 0.18, lastLine: "Done. Nine entries, two of them merged into one.", at: Self.ago(6))
         sessions["runner"] = await tower.tell("Move the build to the new runner", project: "harbor-api", context: 0.88, lastLine: "The model server did not answer", at: Self.ago(70))
         await tower.set(state: .error, of: sessions["runner"]!)
+        await tower.set(backends: [Offered.claude(), Offered.silentQwen])
         await shed.tell("Label the seed boxes", lastLine: "Forty labels, in the order of the shelves", at: Self.ago(30))
         sessions["photos"] = await attic.tell("Import old photos", project: "shoebox", model: "sonnet", context: 0.33, lastLine: "1,204 files sorted by year", at: Self.ago(90))
         await studio.set(
-            projects: [Project(id: "atlas", name: "atlas", branch: "main", lastSessionAt: "2"), Project(id: "harbor-api", name: "harbor-api", branch: "retry-uploads", lastSessionAt: "1")],
+            projects: [DemoFolders.atlas, DemoFolders.harbor],
             usage: Self.usage, limits: Self.limits)
+        await DemoFolders.fill(studio)
         if UserDefaults.standard.bool(forKey: "waitingDemo") {
             let waiting = await studio.tell("Waiting in fix mode", mode: .fix, pinned: true)
             sessions["waiting"] = waiting
@@ -335,6 +337,8 @@ struct DemoScreen: View {
                 case "changes": await demo.askAndChange(after: .seconds(8))
                 default: break
                 }
+                // The vendor does not have this model any more, and nobody knows it until a message goes out.
+                if UserDefaults.standard.bool(forKey: "refuses") { await demo.studio.set(refusedModels: ["opus"]) }
                 // A conversation with a past, for those who scroll.
                 if UserDefaults.standard.bool(forKey: "long") {
                     let talk = await demo.studio.tell("A long talk", project: "atlas", turns: (1...400).map { ("Question \($0)", [.say("Answer \($0).")]) })

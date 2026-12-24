@@ -19,11 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The second takes what the first leaves, also a file of tests that is new.
         include:
-          - { part: conversations, ui: "-only-testing:MonadUITests/DemoTests" }
-          - { part: everything else, ui: "-skip-testing:MonadUITests/DemoTests" }
-          - { part: pictures }
+          - { part: allow, ui: "-only-testing:MonadUITests/ScrollTests/testAScrollAllowsNothing -only-testing:MonadUITests/ScrollTests/testAScrollChangesNoSession -test-iterations 8 -run-tests-until-failure" }
+          - { part: deny, ui: "-only-testing:MonadUITests/ScrollTests/testAScrollDeniesNothing -test-iterations 8 -run-tests-until-failure" }
+          - { part: before, ui: "-only-testing:MonadUITests/ScrollTests/testAScrollDeniesNothing -only-testing:MonadUITests/ScrollTests/testAScrollAllowsNothing -test-iterations 6 -run-tests-until-failure" }
     name: ${{ matrix.part }}
     runs-on: xcode-27
     timeout-minutes: 60
@@ -53,6 +52,9 @@ jobs:
           echo "090ec29491aad50aec10631bf6e62253fed733c50f3aab0f5ffc86bc170bdbef  xcodegen.zip" | shasum -a 256 -c
           unzip -q xcodegen.zip
           echo "$PWD/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: As it was before
+        if: matrix.part == 'before'
+        run: for name in ReadBox PermissionCard; do cp "before/$name.txt" "Monad/Screens/$name.swift"; done
       - name: Build
         run: |
           set -o pipefail; make build | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
@@ -62,9 +64,6 @@ jobs:
           set -o pipefail
           for _ in {1..60}; do (( $(sysctl -n vm.loadavg | awk '{print int($2)}') < 6 )) && break; sleep 10; done; sysctl -n vm.loadavg
           make uitest UI="${{ matrix.ui }}" | grep -E "error:|Test Case|TEST (SUCCEEDED|FAILED)|simulator:"
-      - name: Draw
-        if: matrix.part == 'pictures'
-        run: scripts/gallery.sh "$RUNNER_TEMP/gallery"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

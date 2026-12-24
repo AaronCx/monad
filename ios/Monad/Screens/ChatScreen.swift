@@ -21,6 +21,8 @@ struct ChatScreen: View {
     /// Between the bar above and the keyboard.
     @State private var room: CGFloat = 0
     @State private var composerHeight: CGFloat = 0
+    /// Without the notice above it.
+    @State private var fieldHeight: CGFloat = 0
     @State private var linesHeight: CGFloat = 0
     @State private var noting: QuestionItem?
     /// Where "Send" was is "Stop" a moment later, and a second tap would stop what the first one began.
@@ -29,13 +31,15 @@ struct ChatScreen: View {
     @Environment(\.verticalSizeClass) private var height
 
     enum Sheet: String, Identifiable {
-        case changes, session, commands, questions, waiting
+        case changes, session, commands, questions, waiting, model
         var id: String { rawValue }
     }
 
-    init(talk: ConversationModel, opened: Set<Int64> = []) {
+    static let isOnlyRead = "This session can only be read here."
+
+    init(talk: ConversationModel, opened: Set<Int64> = [], sheet: Sheet? = nil) {
         self.talk = talk
-        _opened = State(initialValue: opened)
+        (_opened, _sheet) = (State(initialValue: opened), State(initialValue: sheet))
     }
 
     private var activity: StateRing.Activity {
@@ -54,7 +58,7 @@ struct ChatScreen: View {
                 ForEach(Array(talk.items.enumerated()), id: \.element.id) { index, item in
                     let isStep = isStep(index)
                     ConversationRow(
-                        item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1),
+                        item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1), isLost: talk.didNotArrive(item.id),
                         isOpen: Binding(get: { opened.contains(item.id) }, set: { if $0 { opened.insert(item.id) } else { opened.remove(item.id) } })
                     )
                     .padding(.bottom, isStep && self.isStep(index + 1) ? 0 : Look.Gap.large)
@@ -108,7 +112,7 @@ struct ChatScreen: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(talk.summary?.title ?? "New session").font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1)
-                    Text(verbatim: [talk.summary?.project?.name, talk.machine.name].compactMap(\.self).joined(separator: " · ")).font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
+                    Text(verbatim: [talk.summary?.project.map { Exact.name($0.name, onMac: talk.machine.isMac) }, talk.machine.name].compactMap(\.self).joined(separator: " · ")).font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
                 }
             }
             if talk.machine.info?.capabilities.contains("changes") == true {
@@ -124,22 +128,26 @@ struct ChatScreen: View {
             NavigationStack {
                 switch sheet {
                 case .changes: ChangesScreen(changes: ChangesModel(talk))
-                case .session: SessionScreen(talk: talk)
+                case .session: SessionScreen(talk: talk) { self.sheet = .model }
                 case .questions:
                     QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, isReadOnly: { _ in isReadOnly }, whenDone: { self.sheet = nil }) { item, yes, note in
                         _ = await talk.machine.answer(item, yes: yes, note: note)
                     }
                     .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
-                case .waiting: WaitingMessagesScreen(talk: talk).id(ObjectIdentifier(talk)).closeButton()
+                case .waiting: WaitingMessagesScreen(talk: talk) { self.sheet = .model }.id(ObjectIdentifier(talk)).closeButton()
+                case .model: ModelScreen(talk: talk)
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
             .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
         }
-        .environment(\.deviceId, talk.deviceId)
+        // Whoever does not see the notice would wait for an answer that cannot come. How many wait there is no news.
+        .onChange(of: talk.waitsFor) { if talk.waitsFor != nil, let notice = talk.heldNotice { announce(notice) } }
+        .onChange(of: talk.choiceProblem) { if sheet != .model, let problem = talk.choiceProblem { announce(problem) } }
+        // As soon as it begins to go, or what was read there would come here for a moment.
+        .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
+        .environment(\.deviceId, talk.deviceId).environment(\.machineInfo, talk.machine.info)
         .task { await talk.open() }
-        // Somebody can choose another model elsewhere.
-        .task(id: [talk.summary?.model, talk.summary?.effort]) { await talk.loadOptions() }
         .onDisappear {
             talk.machine.forgetNotice()
             Task { await talk.close() }
@@ -222,14 +230,17 @@ struct ChatScreen: View {
         VStack(spacing: Look.Gap.small) {
             VStack(spacing: Look.Gap.hair) {
                 if let problem = talk.problem { ProblemLine(text: problem) }
+                // While the sheet is open, that says it.
+                if sheet != .model, let problem = talk.choiceProblem { ProblemLine(text: problem).scrolls(above: max(60, room * 0.3)) }
                 if let notice = talk.takenNotice { ProblemLine(text: notice) }
+                if let notice = talk.folderNotice { ProblemLine(text: notice) }
                 if let notice = talk.machine.notice { ProblemLine(text: notice) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
             if let item = talk.questions.first, room > 0 { question(item) }
             if isReadOnly {
                 HStack {
-                    Text("This session can only be read here.").font(.footnote).foregroundStyle(Look.quiet)
+                    Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
                     // Another program can close a session while a turn runs in it, and that can be stopped from here. Its state is
                     // closed then, so only a question tells of the turn.
                     if talk.summary?.state == .closed, !talk.questions.isEmpty { stop }
@@ -238,8 +249,8 @@ struct ChatScreen: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             } else if hasComposer {
                 VStack(spacing: Look.Gap.small) {
-                    if let notice = talk.heldNotice { held(notice) }
-                    composer
+                    if hasRoom, room > 0, let notice = talk.heldNotice { held(notice) }
+                    composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             } else if talk.isWorking {
@@ -249,7 +260,8 @@ struct ChatScreen: View {
     }
 
     /// With very large letters, or on a phone that lies, the question needs the place. A no can have a note.
-    private var hasComposer: Bool { isReadOnly || talk.questions.isEmpty || isWriting || !type.isAccessibilitySize && height != .compact }
+    private var hasRoom: Bool { talk.questions.isEmpty || !type.isAccessibilitySize && height != .compact }
+    private var hasComposer: Bool { isReadOnly || isWriting || hasRoom }
 
     private var isReadOnly: Bool { talk.summary?.writable == false }
 
@@ -277,19 +289,48 @@ struct ChatScreen: View {
         }
     }
 
-    /// Before something is sent, because what waits can start with it. It opens the list of what that is.
+    /// Before something is sent, because what waits can start with it. It never takes the place of what one writes, and leaves some for the
+    /// conversation: with very large letters it scrolls.
     private func held(_ notice: String) -> some View {
-        Button { sheet = .waiting } label: {
-            HStack(spacing: Look.Gap.medium) {
-                Text(notice).font(.footnote).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up").font(.footnote.bold())
+        Capped(height: max(60, (room - linesHeight - fieldHeight) * 2 / 3)) {
+            ViewThatFits(in: .vertical) {
+                heldButtons(notice)
+                // "Choose" stays in sight while some lines have room above it.
+                heldButtons(notice, scrolls: true)
+                scrolling(heldButtons(notice))
             }
-            .foregroundStyle(Look.waitsText).padding(Look.Gap.medium)
-            .background(Look.waitsWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
+        }
+        .background(Look.waitsWash, in: .rect(cornerRadius: Look.corner, style: .continuous))
+        .clipShape(.rect(cornerRadius: Look.corner, style: .continuous))
+    }
+
+    /// To the list of what waits, and to another model or effort when that has to come first.
+    private func heldButtons(_ notice: String, scrolls: Bool = false) -> some View {
+        let isLarge = type.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
+            let words = Button { sheet = .waiting } label: {
+                HStack(spacing: Look.Gap.medium) {
+                    Text(notice).font(.footnote).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up").font(.footnote.bold())
+                }
+                .foregroundStyle(Look.waitsText).padding(Look.Gap.medium).frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityHint("Shows the waiting messages").accessibilityIdentifier("chat.waiting")
+            if scrolls { scrolling(words).frame(idealHeight: 100) } else { words }
+            if talk.waitsFor != nil, talk.canChoose {
+                Button { sheet = .model } label: {
+                    Chip(text: "Choose").padding(isLarge ? .horizontal : .trailing, Look.Gap.medium).padding(.vertical, isLarge ? Look.Gap.small : 0).frame(minHeight: 44).contentShape(.rect)
+                }
+                .accessibilityHint("Shows the models and efforts").accessibilityIdentifier("chat.choose")
+            }
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Shows the waiting messages").accessibilityIdentifier("chat.waiting")
+    }
+
+    private func scrolling(_ content: some View) -> some View {
+        ScrollView { content.padding(.bottom, Look.fade - Look.Gap.medium) }.overlay(alignment: .bottom) { Fade(color: Look.waitsWash) }
     }
 
     private var composer: some View {
@@ -335,52 +376,62 @@ struct ChatScreen: View {
         .accessibilityLabel(label)
     }
 
-    private var model: some View {
-        Menu {
-            if let options = talk.options {
-                Picker("Model", selection: Binding(get: { options.model ?? "" }, set: { choice in Task { await talk.choose(model: choice) } })) {
-                    ForEach(options.models) { Text($0.name).tag($0.id) }
-                }
-                if let efforts = options.models.first(where: { $0.id == options.model })?.efforts, !efforts.isEmpty {
-                    Picker("Effort", selection: Binding(get: { options.effort ?? "" }, set: { choice in Task { await talk.choose(effort: choice) } })) {
-                        ForEach(efforts, id: \.self) { Text($0.capitalized).tag($0) }
+    /// What the next message runs on. A tap opens where another one is chosen, and where none can be it is only text.
+    @ViewBuilder private var model: some View {
+        if let model = talk.model {
+            let words = [Exact.shown(model), talk.effort].compactMap(\.self).joined(separator: ", ")
+            Group {
+                if talk.canChoose {
+                    Button { sheet = .model } label: {
+                        Chip(text: words).opacity(talk.isChanging ? 0.3 : 1).overlay { if talk.isChanging { ProgressView().controlSize(.small) } }
+                            .frame(minHeight: 44).contentShape(.rect)
                     }
+                    .accessibilityValue(talk.isChanging ? ModelWords.changing : "").accessibilityHint("Shows the models and efforts")
+                } else {
+                    Text(verbatim: words).font(.footnote.weight(.medium)).foregroundStyle(Look.quiet).frame(minHeight: 44)
                 }
             }
-        } label: {
-            Chip(text: [talk.model, talk.options?.effort ?? talk.summary?.effort].compactMap(\.self).joined(separator: ", "))
+            .accessibilityLabel("Model: \(words)").accessibilityIdentifier("chat.model")
         }
-        .disabled(talk.options == nil).accessibilityHint("Chooses another model")
     }
 
     /// A message that is not in the conversation yet.
     private func waiting(_ one: ConversationModel.Outgoing) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
+        return VStack(alignment: .trailing, spacing: 4) {
             PromptBubble(text: one.prompt.text).opacity(0.6)
-            HStack(spacing: Look.Gap.medium) {
+            layout {
                 switch one.state {
                 case .waiting(let isUnsure):
                     Text(isUnsure ? "Not sent again yet. Another message goes first. An earlier try may have arrived." : "Not sent yet. Another message goes first.")
-                        .foregroundStyle(Look.quiet).multilineTextAlignment(.trailing)
-                    Button("Take back") { Task { await talk.takeBack(one.id) } }
+                        .foregroundStyle(Look.quiet)
+                    small("Take back") { await talk.takeBack(one.id) }
                 case .sending: Text("Sending").foregroundStyle(Look.quiet)
                 case .sent: Text("Sent").foregroundStyle(Look.quiet)
                 case .queued:
-                    Text("Queued. See Waiting messages in Session. Sending can resume earlier work. Outside fix mode, taking a message back can too.").foregroundStyle(Look.quiet)
-                    Button("Take back") { Task { await talk.takeBack(one.id) } }
+                    let note = talk.note(for: one)
+                    Text(note ?? "Queued. See Waiting messages in Session. Sending can resume earlier work. Outside fix mode, taking a message back can too.")
+                        .foregroundStyle(Look.quiet)
+                    if note != nil, talk.canChoose { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
+                    small("Take back") { await talk.takeBack(one.id) }
                 case .withdrawn:
                     Text("Taken back. Restore when the message field is empty.").foregroundStyle(Look.quiet)
-                    Button("Restore") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty)
+                    small("Restore") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty)
                 case .failed(let why), .unsure(let why):
                     let isAsked = talk.withdrawing.contains(one.id)
-                    Text(why).foregroundStyle(Look.failed).multilineTextAlignment(.trailing)
-                    Button("Again") { Task { await talk.sendAgain(one.id) } }.disabled(!talk.canSend || isAsked)
-                    Button("Take back") { Task { await talk.takeBack(one.id) } }.disabled(!talk.draft.isEmpty || isAsked)
+                    Text(why).foregroundStyle(Look.failed)
+                    small("Again") { await talk.sendAgain(one.id) }.disabled(!talk.canSend || isAsked)
+                    small("Take back") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty || isAsked)
                 }
             }
-            .font(.caption).foregroundStyle(Look.act)
+            .font(.caption).foregroundStyle(Look.act).multilineTextAlignment(.trailing)
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, Look.Gap.large)
+    }
+
+    /// A word that can be tapped, with the room that a finger needs.
+    private func small(_ words: LocalizedStringKey, _ act: @escaping () async -> Void) -> some View {
+        Button { Task { await act() } } label: { Text(words).frame(minHeight: 44).contentShape(.rect) }
     }
 }
 
@@ -412,12 +463,14 @@ struct CommandsScreen: View {
 /// What a session is, and what can be done with it.
 struct SessionScreen: View {
     var talk: ConversationModel
+    /// Opens where another model or effort is chosen.
+    private let choose: () -> Void
     @State private var title: String
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(talk: ConversationModel) {
-        self.talk = talk
+    init(talk: ConversationModel, choose: @escaping () -> Void) {
+        (self.talk, self.choose) = (talk, choose)
         _title = State(initialValue: talk.summary?.title ?? "")
     }
 
@@ -435,7 +488,7 @@ struct SessionScreen: View {
                     }
                 }
                 NavigationLink {
-                    WaitingMessagesScreen(talk: talk).id(ObjectIdentifier(talk))
+                    WaitingMessagesScreen(talk: talk, choose: choose).id(ObjectIdentifier(talk))
                 } label: {
                     Label("Waiting messages", systemImage: "list.bullet")
                 }
@@ -447,9 +500,15 @@ struct SessionScreen: View {
                     line
                     fact("Computer", talk.machine.name)
                     line
-                    fact("Project", talk.summary?.project?.name ?? "none")
-                    line
-                    fact("Model", talk.model ?? "")
+                    if let folder = talk.summary?.project {
+                        fact(FolderWords.folder, Exact.name(folder.name, onMac: talk.machine.isMac))
+                        line
+                    }
+                    if let harness = talk.harness {
+                        fact(ModelWords.harness, Exact.shown(harness))
+                        line
+                    }
+                    fact(ModelWords.model, Exact.shown(talk.model ?? ""))
                     line
                     fact("Permissions", talk.permissions)
                 }
@@ -468,11 +527,11 @@ struct SessionScreen: View {
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
 
-    private func fact(_ name: LocalizedStringKey, _ value: String) -> some View {
+    private func fact(_ name: String, _ value: String) -> some View {
         HStack {
             Text(name).foregroundStyle(Look.quiet)
             Spacer()
-            Text(verbatim: value).foregroundStyle(Look.ink)
+            Text(verbatim: value).foregroundStyle(Look.ink).multilineTextAlignment(.trailing)
         }
         .font(.subheadline).padding(Look.Gap.large)
     }

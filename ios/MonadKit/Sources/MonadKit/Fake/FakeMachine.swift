@@ -30,6 +30,8 @@ public actor FakeMachine: Transport {
     private struct Waiting {
         let prompt: NewPrompt
         let isSigned: Bool
+        /// The phone that sent it.
+        let device: String?
         let queuedAt: String
     }
 
@@ -81,6 +83,8 @@ public actor FakeMachine: Transport {
         let session: String?
         let out: AsyncThrowingStream<Data, any Error>.Continuation
         var sealer: StreamSealer
+        /// It was not told of a part of its log.
+        var hasHole = false
     }
 
     /// An event as a stream has it.
@@ -91,13 +95,19 @@ public actor FakeMachine: Transport {
 
     /// Something that a test wants for one request of this kind.
     private struct Plan {
+        enum Fate {
+            case refused(status: Int, code: String, ran: Bool)
+            case twice
+            case lost
+        }
         let route: String
-        /// Nil for one that comes twice.
-        let refusal: (status: Int, code: String, ran: Bool)?
+        let fate: Fate
     }
 
     /// A request as the routes see it: its sender is known, and its body out of the seal.
     private struct Asking {
+        /// Its place among all that arrived.
+        let number: Int
         let method: String
         let target: String
         /// Behind "/app/v1".
@@ -123,13 +133,32 @@ public actor FakeMachine: Transport {
     private var answers: [String: CheckedContinuation<Bool, Never>] = [:]
     /// Sessions whose last question got a no.
     private var denied: Set<String> = []
+    /// Sessions that a phone started in a copy of their project.
+    private var copies: Set<String> = []
+    /// Sessions in a picked folder that was no repository when they started.
+    private var unasked: Set<String> = []
     private var turns: [String: Task<Void, Never>] = [:]
     private var queued: [String: [Waiting]] = [:]
     private var heldQueues: Set<String> = []
+    /// What a held queue waits for besides a person's message, until a turn starts. Another choice sends nothing where messages are signed.
+    private var waitsFor: [String: HeldFor] = [:]
+    /// Of each turn whose message the vendor does not have yet: where the log has the message, and what goes back into the queue. Nothing does
+    /// for somebody at the computer.
+    private var unsent: [String: (seq: Int64, message: Waiting?)] = [:]
     private var queueCapabilities = ["prompt-v1", "queue-signatures-v1"]
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
-    /// What each start made, by the id of its first message.
-    private var starts: [String: (body: Data, session: String)] = [:]
+    /// How the next messages end without the agent.
+    private var ends: [Unreached] = []
+    private var longestPage: Int?
+    /// What each start made, by the phone and the id of its first message, and why that failed.
+    private var starts: [String: (body: Data, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
+    private var harnesses: FakeHarnesses
+    private var arrived = 0
+    /// Of the last choice that a phone made in each session, its place among all that arrived.
+    private var chosen: [String: Int] = [:]
+    /// Nil is a computer without folders-v1.
+    private var folders: FakeFolders?
+    private var platform = "darwin"
     private var seq: Int64 = 0
     private var clock: Int64 = 0
     private var mixed: FakeMixed?
@@ -149,7 +178,7 @@ public actor FakeMachine: Transport {
     private var login = FakeMachine.login
     public static let login = "owner@example.com"
     private var plans: [Plan] = []
-    private var withheld: String?
+    private var withheld: Set<String> = []
 
     private var listeners: [UUID: Listener] = [:]
     /// The streams were told that these are archived. What one of them does later is not told there.
@@ -176,6 +205,7 @@ public actor FakeMachine: Transport {
         self.pace = pace
         self.keepalive = keepalive
         self.script = script
+        harnesses = FakeHarnesses(machine: name)
         mixed = mixedDemo ? FakeMixed() : nil
         address = "https://\(host ?? name.lowercased()).example.ts.net:7332"
         door = FakeDoor(ProofComputer(), address: address, machineId: id)
@@ -229,11 +259,22 @@ public actor FakeMachine: Transport {
         hangUp()
     }
 
-    /// monadd is started again. Its door has another id, and with the old one went the numbers, the streams and an open pairing.
+    /// monadd is started again. Its door has another id, and with the old one went the numbers, the streams and an open pairing. It does not
+    /// know any more that a choice alone would send a message, nor how often a phone changed something. A message that the vendor did not have
+    /// waits again.
     public func openDoor() {
         door.openAnew()
+        waitsFor = [:]
+        harnesses.forgetChanges()
         (nonces, replies, pairing) = ([:], [:], nil)
         hangUp()
+        for (session, (seq, message)) in unsent where turns[session]?.isCancelled == false {
+            guard let message else { continue }
+            (turns[session], unsent[session]) = (nil, nil)
+            putBack(message, "monad stopped before the message was sent. \(whatSends(message, in: session))", ["notSent": .integer(seq)], in: session)
+            talks[session]?.summary.state = .error
+            announce(session)
+        }
     }
 
     /// The computer's clock less the phone's. More than a minute is too much.
@@ -248,7 +289,7 @@ public actor FakeMachine: Transport {
     /// where a star is any one part of the path. They do nothing then, unless they `ran` all the same. Of several plans for a kind each
     /// is for one request, in their order.
     public func refuse(_ route: String, _ status: Int, _ code: String, times: Int = 1, ran: Bool = false) {
-        plans += Array(repeating: Plan(route: route, refusal: (status, code, ran)), count: times)
+        plans += Array(repeating: Plan(route: route, fate: .refused(status: status, code: code, ran: ran)), count: times)
     }
 
     /// The computer itself says this to a request that somebody holds, and does nothing that it asks for.
@@ -260,10 +301,19 @@ public actor FakeMachine: Transport {
     }
 
     /// Somebody in between passes the next request of this kind on twice, and the phone gets the second answer.
-    public func sayTwice(_ route: String) { plans.append(Plan(route: route, refusal: nil)) }
+    public func sayTwice(_ route: String) { plans.append(Plan(route: route, fate: .twice)) }
 
-    /// The computer says no event of this name any more, until it is another one or nil.
-    public func withhold(_ event: String?) { withheld = event }
+    /// The next request of this kind arrives and is done, and the line breaks before the phone has a word of the answer.
+    public func loseAnswer(to route: String) { plans.append(Plan(route: route, fate: .lost)) }
+
+    /// The computer says no event of these names any more, until the next call. monadd leaves nothing out of a log, so the
+    /// streams that have a hole then end in the same step, unless theirs stays withheld: whatever came next on one of them would hide it from the
+    /// phone for good.
+    public func withhold(_ events: String?...) {
+        let before = withheld
+        withheld = Set(events.compactMap(\.self))
+        if !before.isSubset(of: withheld) { hangUp(\.hasHole) }
+    }
 
     private static func isOne(_ request: String, of route: String) -> Bool {
         let (parts, kind) = (request.split(separator: "/"), route.split(separator: "/"))
@@ -271,10 +321,24 @@ public actor FakeMachine: Transport {
     }
 
     public func set(projects: [Project], usage: JSONValue? = nil, limits: JSONValue? = nil) {
+        if projects != self.projects { foldersChanged() }
         self.projects = projects
         self.usage = usage ?? self.usage
         self.limits = limits ?? self.limits
     }
+
+    /// The areas and what is in them, in the place of what was there. Until then it is a computer without folders-v1. A folder is registered
+    /// when a project has it as its `folder`. `used`: where phones started sessions before, and when.
+    public func set(areas: [(area: Area, folders: [Folder])], used: [(folder: FolderRef, at: String)] = []) {
+        folders = FakeFolders(areas, picks: (folders?.picks ?? []) + used.map { FakeFolders.Pick(folder: $0.folder, at: $0.at) })
+        foldersChanged()
+    }
+
+    /// No session is told that its own is another one by it.
+    private func foldersChanged() { if hasDetails { tell(frame("folders-changed", [:])) } }
+
+    /// "win32" is a computer that takes no area.
+    public func set(platform: String) { self.platform = platform }
 
     /// An older monadd writes only the name of a device that answered.
     private var namesDevices = true
@@ -358,15 +422,23 @@ public actor FakeMachine: Transport {
     private func revoke(_ device: String) {
         mixed?.revoke(device)
         devices[device]?.isRevoked = true
+        // None of its messages runs any more. A hold stays as it was.
+        for (session, waiting) in queued where waiting.contains(where: { $0.device == device }) {
+            queued[session]?.removeAll { $0.device == device }
+            if queued[session]?.isEmpty == true { heldQueues.remove(session) }
+            queueChanged(session)
+        }
     }
 
-    /// A session with a past.
+    /// A session with a past. Without `backend` it is on the first one that has the model, and without `effort` it has a high one where there is
+    /// one. A model that is nil is the vendor's own.
     @discardableResult
     public func tell(
-        _ title: String?, project: String? = nil, model: String = "opus", mode: SessionSummary.Mode = .interactive, context: Double? = nil,
+        _ title: String?, project: String? = nil, backend: String? = nil, model: String? = "opus", effort: String? = nil, mode: SessionSummary.Mode = .interactive, context: Double? = nil,
         pinned: Bool = false, lastLine: String? = nil, at time: String? = nil, turns: [(String, [Step])] = []
     ) async -> String {
-        let id = make(title: title, project: project, backend: model == "qwen" ? "native:qwen" : "claude-acp", model: model, effort: nil, mode: mode)
+        let backend = backend ?? harnesses.backend(with: model) ?? "claude-acp"
+        let id = make(title: title, project: project, backend: backend, model: model, effort: effort ?? harnesses.usualEffort(of: model, on: backend), mode: mode)
         for (prompt, steps) in turns {
             append(.prompt, ["prompt": [["type": "text", "text": .string(prompt)]]], to: id)
             for step in steps { await play(step, in: id, isPast: true) }
@@ -394,6 +466,21 @@ public actor FakeMachine: Transport {
     /// As someone changes it at the computer.
     public func set(mode: SessionSummary.Mode, of session: String) {
         talks[session]?.summary.mode = mode
+        if talks[session]?.summary.signsMessages != nil { talks[session]?.summary.signsMessages = mode == .fix || unasked.contains(session) }
+        if waitsFor[session] == .switching {
+            waitsFor[session] = nil
+            // In fix mode a person decides what becomes of it.
+            if mode == .fix { queueChanged(session) } else { goOn(session) }
+        } else {
+            waitsAnew(session)
+        }
+        announce(session)
+    }
+
+    /// True in a picked folder that is no repository. Nil as from an older computer, which signs in fix mode alone.
+    public func set(signsMessages: Bool?, of session: String) {
+        talks[session]?.summary.signsMessages = signsMessages
+        waitsAnew(session)
         announce(session)
     }
 
@@ -406,12 +493,51 @@ public actor FakeMachine: Transport {
     /// An older computer offers fewer: "prompt-v1" alone, or none of them.
     public func set(queueCapabilities: [String]) { self.queueCapabilities = queueCapabilities }
 
-    /// Puts these messages into the queue, instead of what waits there. Without `signatures` it is an older computer.
+    /// Holds what waits in a session, for a reason that no request of a phone makes. `asking`: nothing asks there, and the first message was not
+    /// signed for that. `switching`: its mode is being switched at the computer. `message`: the session was stopped before its first message was
+    /// sent. The log has the first message for two of them.
+    public func hold(queueOf session: String, for reason: HeldFor) {
+        heldQueues.insert(session)
+        waitsFor[session] = reason == .message ? nil : reason
+        queueChanged(session)
+        let why: String? =
+            switch reason {
+            case .asking:
+                "A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once this session asks again. Or take it back and send it again. What was sent after it waits behind it."
+            case .message: "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back."
+            case .choice, .switching: nil
+            }
+        guard let why, hasDetails, let first = queued[session]?.first else { return }
+        append(.error, ["message": .string(why), "heldFor": .string(reason.rawValue), "promptId": .string(first.prompt.id)], to: session)
+    }
+
+    /// What it waited for has come: the session asks again, or the switch of its mode failed.
+    public func letQueueGo(in session: String) { goOn(session) }
+
+    /// A way in which a turn ends before the agent has the message, without anybody's decision about it.
+    public enum Unreached: Sendable {
+        /// The agent failed by itself, and says this.
+        case failed(String)
+        /// The chat is longer than its model takes, in these words.
+        case tooLong(String)
+        /// A switch of the mode took the agent from the message, and failed.
+        case switched
+    }
+
+    /// A page of a log has at most so many events from now on, and then it can begin within a turn. monadd cuts one that is very long.
+    public func cutPages(to events: Int) { longestPage = events }
+
+    /// The next message that starts ends so. After several calls the next ones do, one after the other.
+    public func endNext(_ how: Unreached) { ends.append(how) }
+
+    /// Puts these messages into the queue, instead of what waits there. Without `signatures` it is an older computer. An id that begins with
+    /// "note-", as monadd makes them, is the note of a denial.
     public func setQueueSample(in session: String, signatures: Bool, held: Bool, rows: [(id: String, text: String, recorded: Bool)]) {
         queueCapabilities = signatures ? ["prompt-v1", "queue-signatures-v1"] : ["prompt-v1"]
-        queued[session] = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, queuedAt: tick()) }
+        queued[session] = rows.map { Waiting(prompt: NewPrompt(id: $0.id, text: $0.text), isSigned: $0.recorded, device: nil, queuedAt: tick()) }
         for row in rows { promptReceipts[session, default: [:]][row.id] = (row.text, .queued) }
         if held { heldQueues.insert(session) } else { heldQueues.remove(session) }
+        waitsFor[session] = nil
         queueChanged(session)
     }
 
@@ -450,24 +576,82 @@ public actor FakeMachine: Transport {
     /// The agent does not want to know any more, or it stopped: nobody answers.
     public func agentTakesBack(_ key: String) { settle(key, yes: nil, by: nil) }
 
-    /// Has the agent work on a message now, as if it came from the computer.
-    public func work(on text: String, in session: String) { start(NewPrompt(text: text), in: session) }
-
-    /// Another thing that a new session can run on.
-    public func add(backend: JSONValue) { backends.append(backend) }
-
-    /// What it knows of the models there by now. Of Claude's it knows none before the first session, and the efforts of one only once that ran.
-    public func set(models: JSONValue, state: String = "ready", of backend: String) {
-        backends = backends.map { known in
-            guard known["id"]?.string == backend, let fields = known.object else { return known }
-            return .object(fields.merging(["models": models, "state": .string(state)]) { $1 })
-        }
+    /// Has the agent work on a message now, as if it came from the computer. What waits for a person goes on after it.
+    public func work(on text: String, in session: String) {
+        if heldQueues.remove(session) != nil { queueChanged(session) }
+        start(NewPrompt(text: text), in: session, isSigned: nil)
     }
 
-    private var backends: [JSONValue] = [
-        ["id": "claude-acp", "name": "Claude", "state": "ready", "models": [["id": "opus", "name": "Opus 5.5", "efforts": ["medium", "high"]], ["id": "sonnet", "name": "Sonnet 5.5", "efforts": ["medium", "high"]]]],
-        ["id": "native:qwen", "name": "On this computer", "state": "ready", "models": [["id": "qwen", "name": "Qwen3.8 27B"]]],
-    ]
+    /// Another thing that a new session can run on.
+    public func add(backend: JSONValue) { harnesses.add(backend) }
+
+    /// What it knows of the models there by now. Of Claude's it knows none before the first session that does not run in a copy, and the efforts
+    /// of one only once that ran.
+    public func set(models: JSONValue, state: String = "ready", ofBackend backend: String) {
+        harnesses.set(harnesses.backends.map { known in
+            guard known["id"]?.string == backend, let fields = known.object else { return known }
+            return .object(fields.merging(["models": models, "state": .string(state)]) { $1 })
+        })
+    }
+
+    /// All that a new session can run on, each as the computer says it. What Claude Code told before is forgotten.
+    public func set(backends: [JSONValue]) { harnesses.set(backends) }
+
+    /// Somebody writes the settings of monad's own loop anew: all providers that they have now, and nil when nobody can read them. A phone hears
+    /// nothing of it, and what a message does with it is found out as it goes out. The next `set(backends:)` replaces it.
+    public func set(providers: [Provider]?) { harnesses.set(providers) }
+
+    /// The next answer still has what was seen last, and with it a look begins that finds these.
+    public func look(finds backends: [JSONValue]) { harnesses.found = { $0.set(backends) } }
+    /// The same with the settings of monad's own loop and the servers that are there by then.
+    public func look(finds providers: [Provider]) { harnesses.found = { $0.set(providers) } }
+
+    /// A server takes its time. Whoever names a model that the list does not have waits from now on until the look is over, in monadd for 2 s at
+    /// most. Everybody else gets an answer meanwhile.
+    public func holdLook() { heldLook = heldLook ?? [] }
+    public var isLooking: Bool { heldLook?.isEmpty == false }
+    public func letLookEnd() {
+        let go = heldLook ?? []
+        heldLook = nil
+        go.forEach { $0.resume() }
+    }
+    private var heldLook: [CheckedContinuation<Void, Never>]?
+
+    /// An older computer has fewer of "harness-v1", "options-v1", "providers-v1" and "details-v1", or none.
+    public func set(harnessCapabilities: [String]) { harnesses.capabilities = harnessCapabilities }
+    private var hasDetails: Bool { harnesses.capabilities.contains("details-v1") }
+
+    /// What Claude Code told this session itself, as the settings of its folder have it. Nil for the list of the computer.
+    public func set(models: [JSONValue]?, of session: String) { harnesses.set(models: models, of: session) }
+
+    /// Nobody knows the models there until a session ran in a chat or in a folder itself. What the list has now is what the vendor tells then.
+    public func hideModels(ofBackend backend: String) { harnesses.hideModels(ofBackend: backend) }
+
+    /// Nobody knows the efforts of this model until a message ran on it. Then they are in every list, and no event says so.
+    public func hideEfforts(of model: String) { harnesses.hideEfforts(of: model) }
+
+    /// For how long a change counts among the ten that a phone can make. In monadd it is a minute.
+    public func set(changeWindow: Duration) { harnesses.changeWindow = changeWindow.components.seconds * 1000 }
+
+    /// Someone at the computer chooses what runs from the next message on. Nil is the vendor's own.
+    public func chooseAtTheComputer(model: String?, effort: String? = nil, in session: String) {
+        guard let now = choice(of: session) else { return }
+        choose(FakeHarnesses.Choice(backend: now.backend, model: model, effort: effort), in: session, by: ["by": "human"])
+    }
+
+    /// Claude Code takes none of these from now on. The lists still have them until it tells, which it does as a message starts.
+    public func set(refusedModels: Set<String>, refusedEfforts: Set<String> = []) {
+        (harnesses.refusedModels, harnesses.refusedEfforts) = (refusedModels, refusedEfforts)
+    }
+
+    /// Claude Code takes long to start: what comes into a log from now on runs only when it is let go, with what held when it came.
+    public func holdVendor() { heldVendor = heldVendor ?? [] }
+    public func letVendorGo() {
+        let go = heldVendor ?? []
+        heldVendor = nil
+        go.forEach { $0.resume() }
+    }
+    private var heldVendor: [CheckedContinuation<Void, Never>]?
 
     // MARK: Transport
 
@@ -475,7 +659,7 @@ public actor FakeMachine: Transport {
         if !isReachable { throw URLError(.cannotConnectToHost) }
         if let page = page(request) { return page }
         let name = note(request)
-        let answer = come(request, name)
+        let answer = try await come(request, name)
         if let held, request.url?.path().hasSuffix(held.path) == true { await withCheckedContinuation { self.held?.go.append($0) } }
         return answer
     }
@@ -485,37 +669,39 @@ public actor FakeMachine: Transport {
         if let (data, head) = page(request) { return (head, AsyncThrowingStream { $0.yield(data); $0.finish() }) }
         let name = note(request)
         var opened: AsyncThrowingStream<Data, any Error>?
-        let (data, head) = come(request, name, &opened)
+        let (data, head) = try await come(request, name, &opened)
         return (head, opened ?? AsyncThrowingStream { $0.yield(data); $0.finish() })
     }
 
-    private func come(_ request: URLRequest, _ name: String) -> (Data, HTTPURLResponse) {
+    private func come(_ request: URLRequest, _ name: String) async throws -> (Data, HTTPURLResponse) {
         var none: AsyncThrowingStream<Data, any Error>?
-        return come(request, name, &none)
+        return try await come(request, name, &none)
     }
 
     /// The whole answer to a request, or the headers of the stream that it asks for.
-    private func come(_ request: URLRequest, _ name: String, _ stream: inout AsyncThrowingStream<Data, any Error>?) -> (Data, HTTPURLResponse) {
-        let index = plans.firstIndex { Self.isOne(name, of: $0.route) }
-        if let index, plans[index].refusal == nil {
-            plans.remove(at: index)
-            _ = admit(request, &stream)
-            stream = nil
-            return admit(request, &stream)
-        }
-        return admit(request, plan: index, &stream)
+    private func come(_ request: URLRequest, _ name: String, _ stream: inout AsyncThrowingStream<Data, any Error>?) async throws -> (Data, HTTPURLResponse) {
+        guard let index = plans.firstIndex(where: { Self.isOne(name, of: $0.route) }) else { return await admit(request, &stream) }
+        let fate = plans[index].fate
+        if case .refused = fate { return await admit(request, plan: index, &stream) }
+        plans.remove(at: index)
+        _ = await admit(request, &stream)
+        if case .lost = fate { throw URLError(.networkConnectionLost) }
+        stream = nil
+        return await admit(request, &stream)
     }
 
-    private func admit(_ request: URLRequest, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?) -> (Data, HTTPURLResponse) {
+    private func admit(_ request: URLRequest, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?) async -> (Data, HTTPURLResponse) {
         switch door.admit(request, now: now, sender) {
         case .refused(let data, let head): return (data, head)
         case .admitted(let asked, let body):
             let asking = asking(asked, body)
             bodies.append((requests.last ?? "", body))
-            if let refusal = plan.flatMap({ plans.remove(at: $0).refusal }) {
-                if refusal.ran { _ = answer(asking) }
-                return door.refuse(asked, refusal.status, refusal.code)
+            if let plan, case .refused(let status, let code, let ran) = plans.remove(at: plan).fate {
+                if ran { _ = answer(asking) }
+                return door.refuse(asked, status, code)
             }
+            await lookFor(asking)
+            if isRevoked(asking.sender) { return door.refuse(asked, 401, "device_revoked") }
             if isStream(asking) {
                 let (head, first, sealer) = door.stream(asked)
                 stream = listen(asking, first: first, sealer: sealer)
@@ -524,6 +710,15 @@ public actor FakeMachine: Transport {
             let (status, said) = answer(asking)
             return door.answer(asked, status: status, body: said)
         }
+    }
+
+    /// monadd looks for a model of its own loop that a start or a choice names and that is not in its list. All else is judged after that.
+    private func lookFor(_ asking: Asking) async {
+        guard ["POST sessions", "PUT options", "POST provider"].contains("\(asking.method) \(asking.path.last ?? "")"),
+            let backend = asking.body["backend"]?.string, FakeHarnesses.loop(backend) != nil, !harnesses.isOffered(backend, to: asking.path.dropFirst().first ?? "")
+        else { return }
+        if heldLook != nil { await withCheckedContinuation { heldLook?.append($0) } }
+        harnesses.look()
     }
 
     /// By its name in `requests`.
@@ -577,7 +772,11 @@ public actor FakeMachine: Transport {
 
     /// The only way into a stream. The seal counts, so an event is sealed and sent in one step: its count is its place.
     private func emit(_ frame: Frame, to key: UUID) {
-        guard frame.name != withheld, let bytes = bytes(frame, for: key) else { return }
+        guard !withheld.contains(frame.name) else {
+            if listeners[key]?.session != nil { listeners[key]?.hasHole = true }
+            return
+        }
+        guard let bytes = bytes(frame, for: key) else { return }
         listeners[key]?.out.yield(bytes)
     }
 
@@ -603,8 +802,9 @@ public actor FakeMachine: Transport {
     static func refusal(_ code: String, _ message: String) -> JSONValue { ["error": ["code": .string(code), "message": .string(message)]] }
 
     private static let nothing = (404, refusal("not_found", "There is nothing here."))
-    private static let reused = (409, refusal("prompt_id_reused", "This message id was already used for another text."))
+    private static let reused = (409, refusal("prompt_id_reused", "This message id was already used for something else."))
     private static let gone = (410, refusal("question_gone", "This question does not wait for an answer any more."))
+    private static let unseen = (404, refusal("project_unavailable", "A phone cannot use that folder now."))
     private static let invalid = (400, refusal("invalid_request", "The request is not valid."))
 
     /// The computer's clock.
@@ -635,8 +835,9 @@ public actor FakeMachine: Transport {
             let sides = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { $0.removingPercentEncoding ?? "" }
             return (sides[0], sides.count == 2 ? sides[1] : "")
         }
+        arrived += 1
         return Asking(
-            method: request.method, target: request.target, path: Self.path(String(parts[0])), query: Dictionary(pairs) { $1 }, data: body, sender: asked.id,
+            number: arrived, method: request.method, target: request.target, path: Self.path(String(parts[0])), query: Dictionary(pairs) { $1 }, data: body, sender: asked.id,
             approval: asked.approval)
     }
 
@@ -680,11 +881,11 @@ public actor FakeMachine: Transport {
 
     /// All that there are for a phone, each with the names that its query may have.
     private static let routes: [String: Set<String>] = [
-        "POST /challenge": [], "GET /machine": [], "GET /stream": [], "GET /projects": [], "GET /permissions": [], "GET /limits": [], "POST /search": [],
+        "POST /challenge": [], "GET /machine": [], "GET /stream": [], "GET /projects": [], "POST /folders": [], "GET /permissions": [], "GET /limits": [], "POST /search": [],
         "DELETE /device": [], "GET /usage": ["from", "to"], "GET /sessions": ["cursor", "limit", "archived"], "POST /sessions": [], "GET /sessions/*": [],
         "PATCH /sessions/*": [], "GET /sessions/*/events": ["before", "after", "limit"], "GET /sessions/*/queue": ["signatures"],
         "DELETE /sessions/*/queue/*": [], "POST /sessions/*/prompt": [], "POST /sessions/*/cancel": [], "POST /sessions/*/close": [],
-        "GET /sessions/*/options": [], "PUT /sessions/*/options": [], "POST /sessions/*/permissions/*": [], "GET /sessions/*/changes": [],
+        "GET /sessions/*/options": [], "PUT /sessions/*/options": [], "POST /sessions/*/provider": [], "POST /sessions/*/permissions/*": [], "GET /sessions/*/changes": [],
         "GET /sessions/*/changes/*": ["version"], "GET /mixed": ["before"], "GET /mixed/destinations": [], "POST /mixed": [],
         "GET /mixed/*": ["before", "after"], "POST /mixed/*/preview": [], "POST /mixed/*/confirm": [], "POST /mixed/*/cancel": [],
     ]
@@ -715,15 +916,23 @@ public actor FakeMachine: Transport {
         switch (method, path.first ?? "", path.count) {
         case ("POST", "challenge", 1): return (200, ["nonce": .string(nonce()), "expiresInMs": 60_000])
         case ("GET", "machine", 1):
-            let capabilities = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities
+            let capabilities = ["sessions", "usage", "changes"] + (mixed == nil ? [] : ["mixed-v1"]) + queueCapabilities + harnesses.capabilities
+                + (folders == nil ? [] : ["folders-v1"])
+            defer { harnesses.look() }
             return (
                 200,
                 [
-                    "id": .string(id), "name": .string(name), "platform": "darwin", "version": "0.1.0", "capabilities": value(capabilities),
-                    "backends": .array(backends),
+                    "id": .string(id), "name": .string(name), "platform": .string(platform), "version": "0.1.0", "capabilities": value(capabilities),
+                    "backends": .array(harnesses.listed),
                 ]
             )
-        case ("GET", "projects", 1): return (200, ["projects": value(projects)])
+        case ("GET", "projects", 1):
+            guard let folders else { return (200, ["projects": value(projects)]) }
+            return (200, ["projects": value(projects), "areas": value(folders.areas.map(\.area)), "recent": .array(folders.recent(projects: projects))])
+        case ("POST", "folders", 1):
+            guard let folders else { return nothing }
+            guard let ref = FakeFolders.ref(body) else { return Self.invalid }
+            return folders.level(ref, projects: projects).map { (200, $0) } ?? Self.unseen
         case ("GET", "permissions", 1):
             // Each list has new numbers. The older ones are still good.
             for index in questions.indices { questions[index].nonce = nonce(for: questions[index].key) }
@@ -743,67 +952,104 @@ public actor FakeMachine: Transport {
             let from = Int(query["cursor"] ?? "") ?? 0
             let limit = Int(query["limit"] ?? "") ?? 50
             let next: JSONValue = from + limit < sorted.count ? .string(String(from + limit)) : .null
-            return (200, ["sessions": value(Array(sorted.dropFirst(from).prefix(limit))), "next": next])
+            return (200, ["sessions": value(sorted.dropFirst(from).prefix(limit).map(seen)), "next": next])
         case ("POST", "sessions", 1):
             return signed {
-                // A start that comes again gives the session that the first one made.
-                let first = body["prompt"]?["id"]?.string ?? ""
-                if let start = starts[first] {
-                    guard start.body == asking.data else { return Self.reused }
-                    return (200, value(talks[start.session]!.summary))
+                // A start that comes again gives the session that the first one made, or fails like it.
+                let first = body["prompt"]?["id"]?.string ?? "", key = "\(device) \(first)", shown = body["shown"]
+                if let shown, !hasDetails || !Self.isShown(shown, hasFolder: body["projectId"]?.string != nil || body["folder"]?.object != nil) { return Self.invalid }
+                if let start = starts[key] {
+                    guard start.body == asking.data else { return reused(for: start.session) }
+                    if let refusal = start.refusal { return (refusal.status, refusal.body) }
+                    return (200, summary(start.session))
                 }
-                let project = projects.first { $0.id == body["projectId"]?.string }
-                let model = body["model"]?.string
+                let (named, isCopy, isFix) = (body["projectId"]?.string, body["ownCopy"] == true, body["mode"] == "fix")
+                let ref = FakeFolders.ref(body["folder"])
+                if body["folder"] != nil, folders == nil || named != nil || ref?.isArea != false { return Self.invalid }
+                let isChat = named == nil && ref == nil
+                if isFix, !isCopy || isChat { return (400, Self.refusal("mode_refused", "A phone starts interactive sessions, or fix sessions in their own copy.")) }
+                if isChat, isCopy { return Self.invalid }
+                let choice = FakeHarnesses.Choice(backend: body["backend"]?.string ?? "", model: body["model"]?.string, effort: body["effort"]?.string)
+                if let refusal = harnesses.refusal(of: choice, inFolder: !isChat) { return (refusal.status, refusal.body) }
+                let project = if let ref { folders?.project(at: ref, among: projects) } else { projects.first { $0.id == named } }
+                let picked = project == nil ? ref.flatMap { folders?.folder(at: $0) } : nil
+                // Where a test named no folder at all, any is one.
+                if !isChat, project == nil, picked == nil, ref != nil || !projects.isEmpty { return Self.unseen }
+                // What the person saw before the finger has to be so still. monadd registers no folder but a repository.
+                if let folder = shown?["folder"] {
+                    let now = ["registered": picked == nil, "repository": picked?.isRepository != false]
+                    guard now.allSatisfy({ folder[$0.key] == nil || folder[$0.key] == .bool($0.value) }) else {
+                        return (409, Self.refusal("folder_changed", "That folder changed while the session was starting. Nothing was sent. Choose it again."))
+                    }
+                }
+                if let provider = shown?["provider"], !harnesses.isAsShown(provider, on: choice.backend) {
+                    return (FakeHarnesses.Refusal.agreement.status, FakeHarnesses.Refusal.agreement.body)
+                }
+                if picked != nil, isCopy {
+                    return (400, Self.refusal("not_registered", "Its own copy and fix mode need a folder that is registered on the computer: monad project add <folder>."))
+                }
                 let id = make(
-                    title: nil, project: project?.name, backend: body["backend"]?.string ?? "", model: model, effort: body["effort"]?.string,
+                    title: nil, project: project?.name ?? picked?.name ?? named, backend: choice.backend, model: choice.model, effort: choice.effort,
                     mode: .init(rawValue: body["mode"]?.string ?? "interactive"))
-                if !first.isEmpty { starts[first] = (asking.data, id) }
-                start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id)
-                return (200, value(talks[id]!.summary))
+                if isCopy { copies.insert(id) }
+                if let picked, let ref, let summary = talks[id]?.summary {
+                    talks[id]?.summary.project?.id = folders?.pick(ref, at: summary.createdAt) ?? ""
+                    talks[id]?.summary.picked = true
+                    if !picked.isRepository { unasked.insert(id) }
+                }
+                if folders != nil { talks[id]?.summary.signsMessages = isFix || unasked.contains(id) }
+                let failure = harnesses.failure(ofStarting: choice, in: id, at: place(of: id))
+                if !first.isEmpty { starts[key] = (asking.data, id, failure?.refusal) }
+                if let (refusal, message) = failure {
+                    append(.error, ["message": .string(message)], to: id)
+                    close(id, by: device)
+                    return (refusal.status, refusal.body)
+                }
+                start(NewPrompt(id: first, text: body["prompt"]?["text"]?.string ?? ""), in: id, isSigned: true, by: device)
+                return (200, summary(id))
             }
         case (_, "sessions", 2...):
             guard var talk = talks[path[1]] else { return nothing }
             let id = path[1]
             switch (method, path.dropFirst(2).first ?? "", path.count) {
-            case ("GET", "", 2): return (200, value(talk.summary))
+            case ("GET", "", 2): return (200, summary(id))
             case ("PATCH", "", 2):
                 if let title = body["title"] { talk.summary.title = title.string }
                 if case .bool(let pinned)? = body["pinned"] { talk.summary.pinned = pinned }
                 if case .bool(let archived)? = body["archived"] { talk.summary.archived = archived }
                 talks[id] = talk
                 announce(id)
-                return (200, value(talk.summary))
+                return (200, summary(id))
             case ("GET", "events", 3):
                 let before = Int64(query["before"] ?? "") ?? .max
                 let limit = Int(query["limit"] ?? "") ?? 300
                 let known = talk.log.filter { $0.seq < before }
                 var from = max(0, known.count - limit)
                 while from > 0, known[from].kind != .prompt { from -= 1 }
-                return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": false])
+                if let longestPage { from = max(from, known.count - longestPage) }
+                return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": .bool(from > 0 && known[from].kind != .prompt)])
             case ("GET", "queue", 3):
                 guard queueCapabilities.contains("prompt-v1") else { return nothing }
                 let includeSignatures = queueCapabilities.contains("queue-signatures-v1") && query == ["signatures": "true"]
                 guard query.isEmpty || includeSignatures else { return (400, Self.refusal("invalid_request", "Unsupported queue query.")) }
-                let prompts = (queued[id] ?? []).map { waiting -> JSONValue in
-                    var fields: [String: JSONValue] = [
-                        "id": .string(waiting.prompt.id), "text": .string(waiting.prompt.text), "queuedAt": .string(waiting.queuedAt), "deviceId": .null,
-                    ]
-                    if includeSignatures { fields["signatureRecorded"] = .bool(waiting.isSigned) }
-                    return .object(fields)
-                }
-                return (200, ["sessionId": .string(id), "held": .bool(heldQueues.contains(id)), "prompts": .array(prompts)])
+                return (200, queue(of: id, includeSignatures: includeSignatures))
             case ("POST", "prompt", 3):
                 let prompt = NewPrompt(id: body["id"]?.string ?? "", text: body["text"]?.string ?? "")
-                if talk.summary.mode == .fix {
+                if talk.summary.needsSignature {
                     if asking.approval == nil {
-                        return (401, Self.refusal("signature_required", "This request must be signed: the session changes files by itself."))
+                        return (
+                            401,
+                            Self.refusal(
+                                "signature_required",
+                                "This message must be signed: the session changes files by itself, or works in a folder that is not a repository.")
+                        )
                     }
-                    return signed { submit(prompt, in: id, isSigned: true) }
+                    return signed { submit(prompt, in: id, isSigned: true, by: device) }
                 }
-                return submit(prompt, in: id, isSigned: false)
+                return submit(prompt, in: id, isSigned: false, by: device)
             case ("DELETE", "queue", 4):
                 guard talk.summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
-                return withdraw(path[3], from: id, releasesHold: talk.summary.mode != .fix)
+                return withdraw(path[3], from: id, releasesHold: !talk.summary.needsSignature)
             case ("POST", "cancel", 3):
                 // In a closed one a turn can still run.
                 guard talk.summary.writable || talk.summary.state == .closed else {
@@ -818,31 +1064,23 @@ public actor FakeMachine: Transport {
                     guard fields.isEmpty else { return Self.invalid }
                     cancel(id, by: device)
                 }
-                return (200, value(talks[id]!.summary))
+                return (200, summary(id))
             case ("POST", "close", 3):
-                // What waits never runs then.
-                for waiting in queued[id] ?? [] { promptReceipts[id]?[waiting.prompt.id]?.state = .withdrawn }
-                if queued.removeValue(forKey: id)?.isEmpty == false {
-                    heldQueues.remove(id)
-                    queueChanged(id)
-                }
-                cancel(id, by: device)
-                append(.closed, .null, to: id)
-                talks[id]?.summary.state = .closed
-                talks[id]?.summary.writable = false
-                announce(id)
+                close(id, by: device)
                 return (200, [:])
-            case ("GET", "options", 3), ("PUT", "options", 3):
-                if method == "PUT" {
-                    if let model = body["model"]?.string { talks[id]?.summary.model = model }
-                    if let effort = body["effort"]?.string { talks[id]?.summary.effort = effort }
-                    announce(id)
+            case ("GET", "options", 3): return harnesses.capabilities.contains("options-v1") ? (200, options(of: id)) : nothing
+            case ("PUT", "options", 3):
+                guard harnesses.capabilities.contains("options-v1") else { return nothing }
+                do { return try change(id, to: FakeHarnesses.change(in: body, knowsProviders: harnesses.capabilities.contains("providers-v1")), by: device, at: asking.number) }
+                catch { return (error.status, error.body) }
+            case ("POST", "provider", 3):
+                guard harnesses.capabilities.contains("providers-v1") else { return nothing }
+                return signed {
+                    guard let fields = body.object, fields.count == 3, let backend = fields["backend"]?.string, (1...300).contains(backend.utf16.count),
+                        Self.isRead(.object(fields.filter { $0.key != "backend" }))
+                    else { return Self.invalid }
+                    return change(id, to: .backend(backend), with: body, by: device, at: asking.number)
                 }
-                let now = talks[id]!.summary
-                let models = backends.first { $0["id"]?.string == now.backend }?["models"]?.array ?? []
-                let model = models.first { $0["id"]?.string == now.model } ?? models.first
-                let effort = model?["efforts"] == nil ? JSONValue.null : .string(now.effort ?? "high")
-                return (200, ["models": .array(models), "model": model?["id"] ?? .null, "effort": effort])
             case ("POST", "permissions", 4):
                 guard settled[path[3]] != nil || questions.contains(where: { $0.key == path[3] && $0.sessionId == id }) else { return Self.gone }
                 if let last = replies[asking.approval?.nonce ?? ""], last.asking.target == asking.target, last.asking.data == asking.data,
@@ -932,6 +1170,81 @@ public actor FakeMachine: Transport {
         return builder.takeChanges().compactMap(\.call).filter { $0.status == .completed }.flatMap(\.changes)
     }
 
+    // MARK: What a session runs on
+
+    private func choice(of session: String) -> FakeHarnesses.Choice? {
+        talks[session].map { FakeHarnesses.Choice(backend: $0.summary.backend, model: $0.summary.model, effort: $0.summary.effort) }
+    }
+
+    private func place(of session: String) -> FakeHarnesses.Place {
+        talks[session]?.summary.project == nil ? .chat : copies.contains(session) ? .copy : .folder
+    }
+
+    private func options(of session: String) -> JSONValue {
+        let now = talks[session]?.summary
+        var fields = value(SessionOptions(models: harnesses.models(of: session, on: now?.backend ?? ""), model: now?.model, effort: now?.effort)).object ?? [:]
+        if hasDetails { fields["backend"] = now.map { .string($0.backend) } }
+        let own = harnesses.own(of: session)
+        if !own.isEmpty { fields["own"] = .array(own) }
+        return .object(fields)
+    }
+
+    /// What a phone asks for. One that is closed is called closed, although nobody can write to it either. `number`: the place of the request. While
+    /// it waited for a look, a later one can have been taken, and then this one changes nothing and the answer says what holds.
+    private func change(_ session: String, to change: ChangeOptions, with agreement: JSONValue? = nil, by device: String, at number: Int) -> (Int, JSONValue) {
+        guard let summary = talks[session]?.summary, let now = choice(of: session) else { return Self.nothing }
+        if summary.state == .closed { return (409, Self.refusal("session_closed", "This session is closed.")) }
+        guard summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
+        if chosen[session] ?? 0 > number { return (200, options(of: session)) }
+        var who: [String: JSONValue] = ["by": .string(devices[device]?.name ?? ""), "deviceId": .string(device)]
+        do {
+            if let backend = change.backend {
+                if let move = try harnesses.move(session, on: now, to: backend, with: agreement, by: device, at: self.now) {
+                    who["agreed"] = move.agreed.map(JSONValue.string)
+                    choose(move.next, in: session, by: who)
+                } else {
+                    // The settings can have been put right since, so the same one named again sends what waits for a choice.
+                    sendRefused(session)
+                }
+            } else if let next = try harnesses.change(session, on: now, to: change, by: device, at: self.now) {
+                choose(next, in: session, by: who)
+            }
+        } catch { return (error.status, error.body) }
+        chosen[session] = number
+        return (200, options(of: session))
+    }
+
+    /// From the next message on. The log has it first, and then the news.
+    private func choose(_ choice: FakeHarnesses.Choice, in session: String, by who: [String: JSONValue]) {
+        guard talks[session] != nil else { return }
+        var next = choice
+        next.follow()
+        (talks[session]!.summary.backend, talks[session]!.summary.model, talks[session]!.summary.effort) = (next.backend, next.model, next.effort)
+        harnesses.run(session, on: next.backend)
+        var payload = who
+        payload["backend"] = .string(next.backend)
+        payload["model"] = next.model.map(JSONValue.string)
+        payload["effort"] = next.effort.map(JSONValue.string)
+        append(.optionsChanged, .object(payload), to: session)
+        sendRefused(session)
+        announce(session)
+    }
+
+    /// Where a message has to be signed, a choice is no signature.
+    private func sendRefused(_ session: String) {
+        if waitsFor[session] == .choice, talks[session]?.summary.needsSignature == false { goOn(session) }
+    }
+
+    /// What the held queue waited for has come.
+    private func goOn(_ session: String) {
+        waitsFor[session] = nil
+        if heldQueues.remove(session) != nil { queueChanged(session) }
+        startNext(in: session)
+    }
+
+    /// A held queue that waited for more than a message can wait for something else now.
+    private func waitsAnew(_ session: String) { if waitsFor[session] != nil, heldQueues.contains(session) { queueChanged(session) } }
+
     // MARK: Sessions
 
     private func make(title: String?, project: String?, backend: String, model: String?, effort: String?, mode: SessionSummary.Mode) -> String {
@@ -939,12 +1252,30 @@ public actor FakeMachine: Transport {
         let time = tick()
         talks[id] = Talk(
             summary: SessionSummary(
-                id: id, title: title, project: project.map { .init(id: $0, name: $0) }, backend: backend, model: model, effort: effort, mode: mode, state: .idle,
-                openQuestions: 0, createdAt: time, lastActiveAt: time, pinned: false, archived: false, writable: true, lastSeq: 0))
+                id: id, title: title, project: project.map { .init(id: $0, name: $0) }, backend: backend, model: model ?? FakeHarnesses.model(in: backend),
+                effort: effort, mode: mode, state: .idle, openQuestions: 0, createdAt: time, lastActiveAt: time, pinned: false, archived: false, writable: true, lastSeq: 0))
         order.append(id)
+        harnesses.run(id, on: backend)
+        harnesses.give(id, to: backend)
         append(.sessionCreated, .null, to: id)
         return id
     }
+
+    /// As a phone gets it, with the place that its folder has in an area now. Nobody is told when that is another one.
+    private func seen(_ summary: SessionSummary) -> SessionSummary {
+        var summary = summary
+        guard hasDetails else {
+            summary.picked = nil
+            return summary
+        }
+        if summary.state != .closed, let project = summary.project, let folders {
+            let ref = summary.picked == true ? folders.picks.first { $0.id == project.id }?.folder : projects.first { [$0.id, $0.name].contains(project.id) }?.folder
+            summary.folder = ref.flatMap { folders.folder(at: $0) == nil ? nil : $0 }
+        }
+        return summary
+    }
+
+    private func summary(_ session: String) -> JSONValue { talks[session].map { value(seen($0.summary)) } ?? .null }
 
     private func tick() -> String {
         clock += 1
@@ -969,39 +1300,87 @@ public actor FakeMachine: Transport {
             tell(frame("session-gone", ["id": .string(session)]))
         } else {
             gone.remove(session)
-            tell(frame("session", value(summary)))
+            tell(frame("session", value(seen(summary))))
         }
     }
 
     /// What the stream of the machine says of a queue. The texts are only in the queue itself.
     private func queueNews(_ session: String) -> Frame {
-        frame("queue", [
-            "sessionId": .string(session), "held": .bool(heldQueues.contains(session)),
-            "prompts": .array((queued[session] ?? []).map { ["id": .string($0.prompt.id), "queuedAt": .string($0.queuedAt)] }),
-        ])
+        frame("queue", queue(of: session, (queued[session] ?? []).map { ["id": .string($0.prompt.id), "queuedAt": .string($0.queuedAt)] }))
+    }
+
+    private func queue(of session: String, _ prompts: [JSONValue]) -> JSONValue {
+        var fields: [String: JSONValue] = ["sessionId": .string(session), "held": .bool(heldQueues.contains(session)), "prompts": .array(prompts)]
+        if hasDetails, heldQueues.contains(session) { fields["heldFor"] = .string(heldFor(session).rawValue) }
+        return .object(fields)
+    }
+
+    /// As it is now: no choice sends anything where only a signed message does.
+    private func heldFor(_ session: String) -> HeldFor {
+        guard let waits = waitsFor[session], waits != .choice || talks[session]?.summary.needsSignature == false else { return .message }
+        return waits
+    }
+
+    private func queue(of session: String, includeSignatures: Bool = false) -> JSONValue {
+        queue(of: session, (queued[session] ?? []).map { waiting -> JSONValue in
+            var fields: [String: JSONValue] = [
+                "id": .string(waiting.prompt.id), "text": .string(waiting.prompt.text), "queuedAt": .string(waiting.queuedAt),
+                "deviceId": waiting.device.map(JSONValue.string) ?? .null,
+            ]
+            if hasDetails, waiting.prompt.id.hasPrefix("note-") { fields["withDenial"] = true }
+            if includeSignatures { fields["signatureRecorded"] = .bool(waiting.isSigned) }
+            return .object(fields)
+        })
     }
 
     private func queueChanged(_ session: String) { tell(queueNews(session)) }
 
-    private func submit(_ prompt: NewPrompt, in session: String, isSigned: Bool) -> (Int, JSONValue) {
+    /// The first start with this id arrived, and a phone that lost its answer finds the session by this.
+    private func reused(for session: String) -> (Int, JSONValue) {
+        guard hasDetails, let error = Self.reused.1["error"]?.object else { return Self.reused }
+        return (409, ["error": .object(error.merging(["sessionId": .string(session)]) { $1 })])
+    }
+
+    /// Whether `shown` of a start has nothing but what it may have.
+    static func isShown(_ shown: JSONValue, hasFolder: Bool) -> Bool {
+        func has(_ part: JSONValue, only names: Set<String>) -> Bool { part.object.map { names.isSuperset(of: $0.keys) } == true }
+        guard has(shown, only: ["provider", "folder"]) else { return false }
+        if let provider = shown["provider"], !isRead(provider) { return false }
+        guard let folder = shown["folder"] else { return true }
+        return hasFolder && has(folder, only: ["registered", "repository"])
+            && folder.object?.values.allSatisfy { if case .bool = $0 { true } else { false } } == true
+    }
+
+    /// The sentence and the mark that a person read, and nothing else.
+    private static func isRead(_ provider: JSONValue) -> Bool {
+        guard let fields = provider.object, fields.count == 2, let ask = fields["ask"]?.string, let mark = fields["mark"]?.string else { return false }
+        return (1...2000).contains(ask.utf16.count) && (1...64).contains(mark.utf16.count)
+    }
+
+    private func submit(_ prompt: NewPrompt, in session: String, isSigned: Bool, by device: String) -> (Int, JSONValue) {
         if let receipt = promptReceipts[session]?[prompt.id] {
             guard receipt.text.utf8.elementsEqual(prompt.text.utf8) else {
                 return Self.reused
             }
             return (200, value(PromptReceipt(id: prompt.id, state: receipt.state)))
         }
+        // One that it knows already is said again also where nothing new is taken.
+        if let summary = talks[session]?.summary, !summary.writable {
+            return summary.state == .closed ? (409, Self.refusal("session_closed", "This session is closed."))
+                : (403, Self.refusal("not_writable", "A phone can read this session but not write to it."))
+        }
         if turns[session] != nil || queued[session]?.isEmpty == false {
             guard (queued[session]?.count ?? 0) < 20 else {
                 return (409, Self.refusal("queue_full", "Too many messages wait for this session already."))
             }
-            queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, queuedAt: tick()))
+            queued[session, default: []].append(Waiting(prompt: prompt, isSigned: isSigned, device: device, queuedAt: tick()))
             promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .queued)
-            heldQueues.remove(session)
+            release(session)
             queueChanged(session)
             startNext(in: session)
             return (200, value(PromptReceipt(id: prompt.id, state: .queued)))
         }
-        start(prompt, in: session)
+        start(prompt, in: session, isSigned: isSigned, by: device)
         return (200, value(PromptReceipt(id: prompt.id, state: .started)))
     }
 
@@ -1010,32 +1389,76 @@ public actor FakeMachine: Transport {
             let waiting = queued[session]?.remove(at: index)
         else { return (409, Self.refusal("not_queued", "This message does not wait any more.")) }
         promptReceipts[session, default: [:]][id] = (waiting.prompt.text, .withdrawn)
-        if releasesHold || queued[session]?.isEmpty == true { heldQueues.remove(session) }
+        if releasesHold || queued[session]?.isEmpty == true { release(session) }
         queueChanged(session)
         if releasesHold { startNext(in: session) }
-        return (200, [:])
+        return (200, queue(of: session))
+    }
+
+    /// A person decided about the queue.
+    private func release(_ session: String) {
+        heldQueues.remove(session)
+        if waitsFor[session] == .asking { waitsFor[session] = nil }
+    }
+
+    /// Why a phone's message may not go out now. monadd judges it as it leaves the queue and once more as the agent gets it.
+    private enum KeptBack: String {
+        case notWritable =
+            "When the message was about to be sent, a phone could not write to this session any more: its folder changed or was taken off the list, its mode was changed at the computer, or monad could not check it. So the message was not sent."
+        case notSigned =
+            "Somebody at the computer switched this session to fix mode before the message was sent. There a message needs a signature, and this one has none. So it was not sent."
+    }
+
+    private func keepsBack(_ message: Waiting, in session: String) -> KeptBack? {
+        guard let summary = talks[session]?.summary, summary.writable else { return .notWritable }
+        return summary.needsSignature && !message.isSigned ? .notSigned : nil
     }
 
     private func startNext(in session: String) {
         guard turns[session] == nil, !heldQueues.contains(session), let next = queued[session]?.first else { return }
-        // It may have waited since the session asked for each step.
-        if talks[session]?.summary.mode == .fix, !next.isSigned {
+        // It may have waited since the session asked for each step, or since phones could write there.
+        guard keepsBack(next, in: session) == nil else {
             heldQueues.insert(session)
             queueChanged(session)
             return
         }
-        _ = queued[session]?.removeFirst()
-        queueChanged(session)
-        start(next.prompt, in: session)
+        start(next.prompt, in: session, isSigned: next.isSigned, by: next.device, hasWaited: true)
     }
 
-    private func start(_ prompt: NewPrompt, in session: String) {
+    /// `isSigned` is nil for a message of somebody at the computer. `hasWaited`: it is the first one in the queue, and leaves it.
+    private func start(_ prompt: NewPrompt, in session: String, isSigned: Bool?, by device: String? = nil, hasWaited: Bool = false) {
+        waitsFor[session] = nil
         promptReceipts[session, default: [:]][prompt.id] = (prompt.text, .started)
         if talks[session]?.summary.title == nil { talks[session]?.summary.title = String(prompt.text.prefix(60)) }
         append(.prompt, ["prompt": [["type": "text", "text": .string(prompt.text)]], "_meta": ["monad.sh/promptId": .string(prompt.id)]], to: session)
+        let number = seq
+        unsent[session] = (number, isSigned.map { Waiting(prompt: prompt, isSigned: $0, device: device, queuedAt: tick()) })
+        if hasWaited {
+            _ = queued[session]?.removeFirst()
+            queueChanged(session)
+        }
         talks[session]?.summary.state = .running
         announce(session)
+        // A change from now on is for the next message. Only another provider is for this one too, as long as none has it.
+        var runsOn = choice(of: session)
         turns[session] = Task {
+            if heldVendor != nil { await withCheckedContinuation { heldVendor?.append($0) } }
+            // Closed, or monadd ended meanwhile.
+            guard unsent[session]?.seq == number else { return }
+            if !ends.isEmpty, !Task.isCancelled { return end(session, ends.removeFirst()) }
+            while let now = runsOn {
+                if let complaint = harnesses.complaint(about: now, in: session, at: place(of: session)) { return refuse(in: session, on: now, complaint) }
+                guard let next = choice(of: session), !FakeHarnesses.isProvider(next.backend, sameAs: now.backend) else { break }
+                runsOn = next
+            }
+            if !Task.isCancelled, let message = unsent[session]?.message {
+                if isRevoked(message.device) { return end(session, wasCancelled: false, isTakenBack: true) }
+                if let kept = keepsBack(message, in: session) { return keep(in: session, "\(kept.rawValue) \(whatSends(message, in: session))") }
+            }
+            if !Task.isCancelled {
+                unsent[session] = nil
+                if let runsOn { harnesses.give(session, to: runsOn.backend) }
+            }
             for step in script(prompt.text) {
                 if Task.isCancelled { break }
                 await play(step, in: session, isPast: false)
@@ -1044,18 +1467,147 @@ public actor FakeMachine: Transport {
         }
     }
 
-    private func end(_ session: String, wasCancelled: Bool) {
+    /// The vendor does not run on what the session has, or the settings give nobody the message, so nobody got it. It is the first one in the
+    /// queue again, unless somebody cancelled it, sits at the computer, or took the phone off the list. A loop asks its own server, and there the
+    /// turn fails like any other.
+    private func refuse(in session: String, on runsOn: FakeHarnesses.Choice, _ complaint: FakeHarnesses.Complaint) {
+        guard let (seq, message) = unsent[session], let summary = talks[session]?.summary else { return turns[session] = nil }
+        guard let message, !Task.isCancelled, !complaint.hasMessage else {
+            if complaint.hasMessage { unsent[session] = nil }
+            return fail(session, complaint.message)
+        }
+        var fields: [String: JSONValue] = ["notSent": .integer(seq)]
+        if let option = complaint.option { (fields["refused"], fields["promptId"]) = (.string(option.rawValue), .string(message.prompt.id)) }
+        (turns[session], unsent[session]) = (nil, nil)
+        var goesOn = true
+        if isRevoked(message.device) {
+            // The end of that pairing has passed the queue already.
+            append(.error, .object(fields.merging(["message": .string(complaint.message)]) { $1 }.merging(becomes(.dropped)) { $1 }), to: session)
+        } else {
+            let choiceSends = complaint.option != nil && !summary.needsSignature
+            // Somebody chose another one meanwhile.
+            goesOn = choiceSends && choice(of: session) != runsOn
+            if goesOn {
+                putBack(message, complaint.message, fields, in: session, goesOn: true)
+            } else {
+                if complaint.option != nil { fields["waits"] = choiceSends && summary.writable ? "choice" : "message" }
+                let middle = complaint.option == nil ? "The message was not sent. " : ""
+                putBack(message, "\(complaint.message). \(middle)\(whatSends(message, in: session, complaint.option))", fields, in: session, for: complaint.option.map { _ in .choice })
+            }
+        }
+        talks[session]?.summary.state = goesOn ? .idle : .error
+        startNext(in: session)
+        if turns[session] == nil { announce(session) }
+    }
+
+    private func isRevoked(_ device: String?) -> Bool { device.flatMap { devices[$0] }?.isRevoked == true }
+
+    /// An older computer does not say it.
+    private func becomes(_ becomes: LogEvent.Becomes) -> [String: JSONValue] { hasDetails ? ["becomes": .string(becomes.rawValue)] : [:] }
+
+    /// The message goes back, and waits for a person.
+    private func keep(in session: String, _ why: String) {
         turns[session] = nil
-        append(.turnEnded, ["stopReason": wasCancelled ? "cancelled" : "end_turn"], to: session)
+        guard let (seq, message) = unsent.removeValue(forKey: session), let message else { return }
+        putBack(message, why, ["notSent": .integer(seq)], in: session)
+        talks[session]?.summary.state = .error
+        announce(session)
+    }
+
+    /// In front of all others, and the log says why. `goesOn`: monadd sends it by itself, where it may go out still.
+    private func putBack(
+        _ message: Waiting, _ why: String, _ fields: [String: JSONValue], in session: String, goesOn: Bool = false, for reason: HeldFor? = nil
+    ) {
+        queued[session, default: []].insert(message, at: 0)
+        promptReceipts[session, default: [:]][message.prompt.id] = (message.prompt.text, .queued)
+        let isSent = goesOn && keepsBack(message, in: session) == nil && !heldQueues.contains(session)
+        if !goesOn { heldQueues.insert(session) }
+        waitsFor[session] = reason
+        append(.error, .object(fields.merging(["message": .string(why)]) { $1 }.merging(becomes(isSent ? .goesOn : .waits)) { $1 }), to: session)
+        queueChanged(session)
+    }
+
+    /// What a person does to send a message that waits again, in monadd's words.
+    private func whatSends(_ message: Waiting, in session: String, _ refused: OptionRefused.Option? = nil) -> String {
+        let other = refused == .effort ? "another effort or a model" : "another model"
+        let waits = refused == nil ? "It waits" : "The message waits: choose \(other)"
+        guard let summary = talks[session]?.summary, summary.writable else {
+            let unsigned = message.isSigned ? "" : " In fix mode take it back instead and send it again: it has no signature."
+            return "\(waits)\(refused == nil ? ": once" : ". Once") a phone may write here again, send a message, and both are sent.\(unsigned)"
+        }
+        if summary.needsSignature, !message.isSigned { return "\(waits)\(refused == nil ? ":" : ", then") take it back and send it again." }
+        if refused == nil { return "\(waits): send a message, and both are sent." }
+        return summary.needsSignature ? "\(waits) and send a message, and both are sent." : "\(waits), and it is sent."
+    }
+
+    private func end(_ session: String, _ how: Unreached) {
+        guard let (seq, message) = unsent[session] else { return }
+        switch how {
+        case .failed(let words): fail(session, words)
+        case .tooLong(let words):
+            append(.error, ["message": .string(words)], to: session)
+            holdRest(of: session)
+            end(session, wasCancelled: false, stopReason: "max_tokens")
+        case .switched:
+            // monadd says first why the agent stopped, and then what becomes of the message.
+            let mode = talks[session]?.summary.mode.rawValue ?? ""
+            append(.error, ["message": .string("switching to fix failed, so the session's vendor process was stopped and it stays in \(mode) mode: no answer")], to: session)
+            guard let message else { return fail(session, "The message was not sent while the mode of this session was being switched.") }
+            (turns[session], unsent[session]) = (nil, nil)
+            let isSent = keepsBack(message, in: session) == nil && !heldQueues.contains(session)
+            let next = isSent ? "It is sent now." : whatSends(message, in: session)
+            putBack(message, "The message was not sent while the mode of this session was being switched. \(next)", ["notSent": .integer(seq)], in: session, goesOn: true)
+            talks[session]?.summary.state = .idle
+            startNext(in: session)
+            if turns[session] == nil { announce(session) }
+        }
+    }
+
+    /// The turn failed, and what waits behind it waits for a person.
+    private func fail(_ session: String, _ words: String) {
+        turns[session] = nil
+        var fields: [String: JSONValue] = ["message": .string(words)]
+        if let (seq, _) = unsent.removeValue(forKey: session) { fields = fields.merging(["notSent": .integer(seq)]) { $1 }.merging(becomes(.dropped)) { $1 } }
+        append(.error, .object(fields), to: session)
+        holdRest(of: session)
+        talks[session]?.summary.state = .error
+        announce(session)
+    }
+
+    private func holdRest(of session: String) { if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) } }
+
+    /// `isTakenBack`: its phone was taken off the list before the agent had the message, and that is no end that a person waits for.
+    private func end(_ session: String, wasCancelled: Bool, isTakenBack: Bool = false, stopReason: String = "end_turn") {
+        turns[session] = nil
+        var fields: [String: JSONValue] = ["stopReason": wasCancelled || isTakenBack ? "cancelled" : .string(stopReason)]
+        if let (seq, _) = unsent.removeValue(forKey: session) { fields = fields.merging(["notSent": .integer(seq)]) { $1 }.merging(becomes(.dropped)) { $1 } }
+        append(.turnEnded, .object(fields), to: session)
         // The end of its last turn does not open a closed session again.
         if talks[session]?.summary.state != .closed { talks[session]?.summary.state = .idle }
         startNext(in: session)
         if turns[session] == nil { announce(session) }
     }
 
+    private func close(_ session: String, by device: String) {
+        // What waits never runs then.
+        for waiting in queued[session] ?? [] { promptReceipts[session]?[waiting.prompt.id]?.state = .withdrawn }
+        if queued.removeValue(forKey: session)?.isEmpty == false {
+            heldQueues.remove(session)
+            queueChanged(session)
+        }
+        cancel(session, by: device)
+        if unsent[session] != nil { end(session, wasCancelled: true) }
+        append(.closed, .null, to: session)
+        talks[session]?.summary.state = .closed
+        talks[session]?.summary.writable = false
+        announce(session)
+    }
+
     /// monadd names whoever stops a turn as it names one who answers.
     private func cancel(_ session: String, by device: String) {
-        if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted { queueChanged(session) }
+        // Whatever the queue waited for, now it waits for a person, and whoever shows it hears that.
+        let hasWaited = waitsFor.removeValue(forKey: session) != nil
+        if queued[session]?.isEmpty == false, heldQueues.insert(session).inserted || hasWaited { queueChanged(session) }
         turns[session]?.cancel()
         for question in questions where question.sessionId == session { settle(question.key, yes: nil, by: devices[device]?.name, device: device) }
     }

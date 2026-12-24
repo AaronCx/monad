@@ -37,6 +37,7 @@ import Testing
         (refused(401, "clock_differs"), false), (refused(409, "door_changed"), false), (refused(429, "too_many_requests"), false),
         (refused(401, "nonce_refused"), false), (refused(401, "signature_invalid"), false), (refused(403, "login_refused"), false),
         (refused(403, "not_writable"), false), (refused(404, "not_found"), false), (refused(409, "queue_full"), false), (refused(0, "card_changed"), false),
+        (refused(429, "too_many_changes"), false),
         // The pairing is over on this phone already, or it could not sign, so it did not send.
         (.unpaired, false), (.locked, false), (.keyGone, false), (.notConfirmed("x"), false),
     ])
@@ -56,12 +57,12 @@ import Testing
         "not_found", "host_refused", "browser_refused", "funnel_refused", "body_too_large", "invalid_request", "pairing_invalid", "pairing_used",
         "pairing_expired", "pairing_failed", "software_key_refused", "seal_refused", "signature_required", "not_writable", "session_closed", "queue_full",
         "prompt_id_reused", "not_queued", "project_unavailable", "backend_unavailable", "model_unavailable", "effort_unavailable", "mode_refused",
-        "question_gone", "card_changed", "choice_unknown", "always_refused", "needs_computer", "mixed_busy", "a_new_one",
+        "question_gone", "card_changed", "choice_unknown", "always_refused", "needs_computer", "mixed_busy", "agreement_needed", "a_new_one",
     ]
     /// And what is over after a while, or with another number or login.
     private static let forNow = [
         "clock_differs", "request_repeated", "nonce_refused", "signature_invalid", "login_refused", "too_many_requests", "too_many_streams",
-        "too_many_cancels", "mixed_preview_limit",
+        "too_many_cancels", "too_many_changes", "mixed_preview_limit",
     ]
 
     /// Several codes share a status, and some of them are final and some are not. From 500 on it is a fault, whatever its code.

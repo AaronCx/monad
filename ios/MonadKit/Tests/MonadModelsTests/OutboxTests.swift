@@ -896,7 +896,7 @@ extension MachineStore {
     private func takeBackInVain(_ texts: [String] = ["one"], before front: String? = nil, in screen: Screen) async throws -> [Task<Void, Never>] {
         try await tap("wait", in: screen).value
         try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
-        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, isSigned: false)
+        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, reason: nil)
         for text in texts {
             await screen.line.hang(.answer)
             let lost = try await tap(text, in: screen)
@@ -962,7 +962,7 @@ extension MachineStore {
         let screen = try await open(mode: .fix)
         try await tap("wait", in: screen).value
         try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
-        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, isSigned: true)
+        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, reason: "Send")
         await screen.host.hold("/challenge")
         let one = try await tap("one", in: screen)
         try await eventually("it asks for its number") { await screen.host.isHolding }
@@ -989,14 +989,15 @@ extension MachineStore {
         let screen = try await open()
         try await tap("wait", in: screen).value
         try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
-        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, isSigned: false)
-        await screen.host.openDoor()
-        await screen.host.hold("/prompt")
+        _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, reason: nil)
+        await screen.line.hang()
         let one = try await tap("one", in: screen)
-        try await eventually("its answer is on the way") { await screen.host.isHolding }
+        try await eventually("it is on its way") { await screen.line.isHanging }
+        // It is signed for the old door by now. The streams could tell the phone of the new one first.
+        await screen.host.openDoor()
         await screen.talk.stop()
         #expect(screen.states == [.sending])
-        await screen.host.letGo()
+        await screen.line.letGo()
         await one.value
         #expect(screen.states == [Self.notSent])
         try await staysAt(2, screen)
@@ -1188,7 +1189,7 @@ extension MachineStore {
         let screen = try await open()
         try await tap("wait", in: screen).value
         let tablet = try await tablet(screen)
-        _ = try await tablet.send(NewPrompt(text: "wait"), to: screen.session, isSigned: false)
+        _ = try await tablet.send(NewPrompt(text: "wait"), to: screen.session, reason: nil)
         try await tablet.cancel(screen.session)
         try await eventually("said") { screen.talk.heldNotice != nil && screen.talk.outbox.isEmpty }
         // The news that it goes on again are late.
@@ -1198,7 +1199,7 @@ extension MachineStore {
         try await eventually("it goes on") { screen.talk.items.count { if case .prompt = $0.row.content { true } else { false } } == 2 }
         #expect(screen.talk.heldNotice != nil)
         await screen.host.withhold(nil)
-        _ = try await tablet.send(NewPrompt(text: "b"), to: screen.session, isSigned: false)
+        _ = try await tablet.send(NewPrompt(text: "b"), to: screen.session, reason: nil)
         try await eventually("the news of it") { screen.talk.heldNotice == nil }
         try await tablet.cancel(screen.session)
         try await eventually("on hold again") { screen.talk.heldNotice != nil }

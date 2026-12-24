@@ -81,7 +81,7 @@ struct RootView: View {
             Group {
                 switch sheet {
                 case .mixed: MixedBrowser(app: app) { self.sheet = .pair }
-                case .new: NavigationStack { NewSessionScreen(new: NewSessionModel(app)) { open($0) } }
+                case .new: NewSessionSheet(new: NewSessionModel(app)) { open($0) }
                 case .pair: NavigationStack { PairScreen(pairing: app.pairing) }
                 case .questions: NavigationStack { NeedsYouScreen(app: app) { open($0) } }
                 case .usage: NavigationStack { UsageScreen(usage: UsageModel(app)) }
@@ -138,5 +138,21 @@ struct ProblemLine: View {
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Look.failed)
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// VoiceOver says it by itself. Without this priority it can say only once more what it is on.
+func announce(_ words: String) {
+    var said = AttributedString(words)
+    said.accessibilitySpeechAnnouncementPriority = .high
+    AccessibilityNotification.Announcement(said).post()
+}
+
+/// A line that only explains, under what it is about.
+struct QuietLine: View {
+    var text: String
+
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

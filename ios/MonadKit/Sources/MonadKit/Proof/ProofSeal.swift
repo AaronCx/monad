@@ -119,6 +119,8 @@ struct Refusal: Decodable, Equatable, Sendable, KeptFromLogs {
     let code: String
     /// For the person. That it is missing changes nothing about the code.
     let message: String?
+    /// The session that has the id already, where a start is refused for that.
+    let sessionId: String?
 
     /// Nil when it has no code.
     init?(in body: Data) {
@@ -127,12 +129,13 @@ struct Refusal: Decodable, Equatable, Sendable, KeptFromLogs {
         self = whole.error
     }
 
-    private enum Names: CodingKey { case code, message }
+    private enum Names: CodingKey { case code, message, sessionId }
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Names.self)
         code = try fields.decode(String.self, forKey: .code)
         message = try? fields.decode(String.self, forKey: .message)
+        sessionId = try? fields.decode(String.self, forKey: .sessionId)
     }
 }
 

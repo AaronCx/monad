@@ -1,0 +1,575 @@
+import Foundation
+import Testing
+
+@testable import MonadKit
+@testable import MonadModels
+
+/// Sessions in which each message is signed: in fix mode, and in a folder that somebody picked and that is no repository. The computer says of
+/// each whether it is one.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct SignedSessionTests {
+    @MainActor private struct Screen {
+        let host: FakeMachine
+        let line: Line
+        let app: AppModel
+        let session: String
+        let talk: ConversationModel
+        let asked: Read
+
+        var states: [ConversationModel.Outgoing.State] { talk.outbox.map(\.state) }
+        func prompts() async -> [String] {
+            await host.log(of: session).filter { $0.kind == .prompt }.compactMap { $0.payload["prompt"]?.array?.first?["text"]?.string }
+        }
+        func count(_ request: String) async -> Int { await host.requests.count { $0 == request } }
+        func send(_ text: String) async {
+            talk.draft = text
+            await talk.send()
+        }
+        func end() async {
+            await talk.close()
+            await app.end()
+        }
+    }
+
+    /// "first" waits for an answer, and everything else is over at once.
+    private func open(mode: SessionSummary.Mode = .interactive, signs: Bool? = nil, project: String? = "github") async throws -> Screen {
+        let host = FakeMachine(name: "Studio") { $0 == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \($0)")] }
+        let session = await host.tell("Build fix", project: project, mode: mode)
+        await host.set(signsMessages: signs, of: session)
+        let (line, asked) = (Line(host), Read())
+        var services = environment([host])
+        services.transport = { line }
+        services.key = { ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: asked) }
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
+        await app.becomeActive()
+        try await eventually("online") { app.machines.first?.reach == .online }
+        let talk = app.machines[0].conversation(session)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        return Screen(host: host, line: line, app: app, session: session, talk: talk, asked: asked)
+    }
+
+    private nonisolated static let readsAll = "Send to a session that can read everything in \u{201C}github\u{201D} on Studio"
+    private nonisolated static let fixes = "Send to a session that changes files by itself"
+
+    // MARK: Which messages are signed, and with which words
+
+    /// It asks before each change, and all the same it is no session to write to without a finger. An older computer does not say it, and
+    /// there the mode does.
+    @Test(arguments: [
+        (SessionSummary.Mode.interactive, true, readsAll), (.interactive, false, nil), (.interactive, nil, nil), (.fix, true, fixes), (.fix, nil, fixes),
+    ] as [(SessionSummary.Mode, Bool?, String?)])
+    func theSessionSaysWhetherItsMessagesAreSigned(mode: SessionSummary.Mode, signs: Bool?, reason: String?) async throws {
+        let screen = try await open(mode: mode, signs: signs)
+        #expect(screen.talk.isSigned == (reason != nil))
+        await screen.send("go")
+        try await eventually("in the conversation") { screen.talk.outbox.isEmpty }
+        #expect(screen.asked.reasons == [reason].compactMap(\.self))
+        #expect(await screen.prompts() == ["go"])
+        #expect(await screen.count("POST /challenge") == screen.asked.reasons.count)
+        await screen.end()
+    }
+
+    /// The folder has only its last name, and that can be any sign and of any length. The session need not have one.
+    @Test func theWordsOfTheQuestionNameTheFolderAsItIs() async throws {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("a")
+        await host.set(signsMessages: true, of: session)
+        var summary = try #require(await host.summary(of: session))
+        func reason(_ name: String?, onMac: Bool = true) -> String? {
+            summary.project = name.map { .init(id: "p", name: $0) }
+            return FolderWords.reason(ofMessageTo: summary, on: "Studio", onMac: onMac)
+        }
+        #expect(reason(nil) == "Send to a session that can read everything in its folder on Studio")
+        #expect(reason("a\u{202E}b\nc") == #"Send to a session that can read everything in \#u{201C}a\u{202E}b\u{A}c\#u{201D} on Studio"#)
+        #expect(reason(String(repeating: "a", count: 255)) == "Send to a session that can read everything in \u{201C}\(String(repeating: "a", count: 90))...\u{201D} on Studio")
+        #expect(reason("notes ") == #"Send to a session that can read everything in \#u{201C}notes\u{20}\#u{201D} on Studio"#)
+        // Finder stores an umlaut in two parts. Elsewhere that can be another folder.
+        #expect(reason("U\u{308}bungen")?.utf8.elementsEqual("Send to a session that can read everything in \u{201C}\u{DC}bungen\u{201D} on Studio".utf8) == true)
+        #expect(reason("U\u{308}bungen", onMac: false) == #"Send to a session that can read everything in \#u{201C}U\u{308}bungen\#u{201D} on Studio"#)
+        #expect(FolderWords.reason(ofMessageTo: nil, on: "Studio", onMac: true) == nil)
+    }
+
+    @Test(arguments: [
+        (SessionSummary.Mode.interactive, true, "The agent can read everything in its folder without asking, so each message needs your fingerprint."),
+        (.interactive, false, nil), (.interactive, nil, nil), (.fix, true, nil), (.fix, nil, nil),
+    ] as [(SessionSummary.Mode, Bool?, String?)])
+    func theSheetOfTheSessionSaysWhatTheFingerIsFor(mode: SessionSummary.Mode, signs: Bool?, why: String?) async throws {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("a", mode: mode)
+        await host.set(signsMessages: signs, of: session)
+        let app = try await app(with: host)
+        #expect(app.machines[0].conversation(session).whySigned == why)
+        await app.end()
+    }
+
+    /// Outside of these sessions the signature is nobody's concern, and taking a message back lets the others go on.
+    @Test func whatWaitsHasOtherWordsWhereMessagesAreSigned() {
+        #expect(
+            FolderWords.queued(isSigned: false)
+                == "Queued. See Waiting messages in Session. Sending can resume earlier work. Taking a message back can too.")
+        #expect(
+            FolderWords.queued(isSigned: true)
+                == "Queued. See Waiting messages in Session. Sending can resume earlier work. One with no signature recorded there cannot start: "
+                + "take it back and send it again.")
+        #expect(FolderWords.waiting(isSigned: false) == "A recorded signature applies only to that send. It does not mean the queue can run.")
+        #expect(
+            FolderWords.waiting(isSigned: true)
+                == "Here a message with no signature on record cannot start. Messages behind it wait too. \(FolderWords.waiting(isSigned: false))")
+    }
+
+    /// Without its key the phone cannot write there either.
+    @Test func withoutAKeyNothingIsWrittenWhereMessagesAreSigned() async throws {
+        let host = FakeMachine(name: "Studio")
+        let session = await host.tell("a")
+        await host.set(signsMessages: true, of: session)
+        var services = environment([host])
+        services.key = { _ in throw VoidKey.Gone() }
+        let app = AppModel(services)
+        let key = SoftwareKey()
+        try await app.add(host.device(named: "Duo", key: key), name: host.name, key: key)
+        await app.becomeActive()
+        try await eventually("online") { app.machines.first?.reach == .online }
+        let talk = app.machines[0].conversation(session)
+        #expect(!talk.canSend && talk.whyNotSend == "This phone has no key any more. Pair it again to write here.")
+        await app.end()
+    }
+
+    // MARK: What waits there
+
+    /// As in fix mode: neither taking one back nor another model is signed, so neither lets the others go on.
+    @Test func onlyASignedMessageLetsAHeldQueueGoOn() async throws {
+        let screen = try await open(signs: true)
+        for text in ["first", "second", "third"] { await screen.send(text) }
+        try await eventually("queued") { screen.states == [.queued, .queued] }
+        await screen.talk.stop()
+        try await eventually("held") { screen.talk.heldNotice == "2 messages wait here. If they were signed, sending starts them first." }
+        await screen.talk.takeBack(try #require(screen.talk.outbox.last).id)
+        #expect(screen.talk.draft == "third")
+        try await eventually("one waits") { screen.talk.heldNotice == "1 message waits here. If it was signed, sending starts it first." }
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(await screen.prompts() == ["first"])
+        #expect(screen.states == [.queued])
+        #expect(screen.asked.reasons.count == 3)
+        await screen.talk.send()
+        try await eventually("both ran") { await screen.prompts() == ["first", "second", "third"] }
+        #expect(screen.asked.reasons == Array(repeating: Self.readsAll, count: 4))
+        await screen.end()
+    }
+
+    // MARK: What the phone did not know yet
+
+    /// The folder was a repository a moment ago, or somebody at the computer switched the session to fix mode. A question that nobody waits for
+    /// would be confirmed without a look, so it comes only with the next tap.
+    @Test func whatHasToBeSignedByNowIsNotSignedByItself() async throws {
+        let screen = try await open()
+        await screen.host.withhold("session")
+        await screen.host.set(signsMessages: true, of: screen.session)
+        await screen.send("go")
+        let sent = try #require(screen.talk.outbox.first)
+        #expect(sent.state == .failed("This message must be signed: the session changes files by itself, or works in a folder that is not a repository."))
+        #expect(screen.asked.reasons.isEmpty && screen.talk.isSigned && screen.talk.canSend)
+        #expect(await screen.prompts().isEmpty)
+        await screen.talk.sendAgain(sent.id)
+        try await eventually("in the conversation") { screen.talk.outbox.isEmpty }
+        #expect(screen.asked.reasons == [Self.readsAll])
+        #expect(await screen.prompts() == ["go"])
+        await screen.end()
+    }
+
+    /// By the turn of the next one the phone knows it. A finger asked for then would come without a tap, and be taken for the one that was just
+    /// refused. So the next one stays here too, and each goes out when the person says so.
+    @Test func theOneBehindItWaitsForItsOwnTap() async throws {
+        let screen = try await open()
+        await screen.host.withhold("session")
+        await screen.host.set(signsMessages: true, of: screen.session)
+        let answer = Gate()
+        await screen.line.after("POST prompt") { await answer.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("refused, and its answer is on its way") { await answer.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states == [.sending, .waiting(isUnsure: false)] }
+        await answer.open()
+        _ = await (first, second)
+        #expect(screen.asked.reasons.isEmpty)
+        #expect(await screen.prompts().isEmpty)
+        #expect(screen.states == [.failed("This message must be signed: the session changes files by itself, or works in a folder that is not a repository."), .failed(Self.notYet)])
+        // It is on screen there, so nobody has to be told elsewhere.
+        #expect(screen.app.notice == nil)
+        for text in ["a", "b"] {
+            #expect(screen.talk.outbox.first?.prompt.text == text)
+            await screen.talk.sendAgain(try #require(screen.talk.outbox.first).id)
+            try await eventually("\(text) is in the conversation") { screen.talk.outbox.first?.prompt.text != text }
+        }
+        #expect(screen.asked.reasons.count == 2)
+        #expect(await screen.prompts() == ["a", "b"])
+        await screen.end()
+    }
+
+    // MARK: Only over its own conversation
+
+    private nonisolated static let notYet = "Not sent yet, because it needs your fingerprint."
+    private nonisolated static let notice = "Build fix: a message was not sent yet, because it needs your fingerprint. Open it and tap Again."
+    private nonisolated static let unsureNotice =
+        "Build fix: not sure whether a message arrived. Trying again needs your fingerprint. Open it and tap Again."
+
+    enum Elsewhere: CaseIterable {
+        case inAnotherConversation, inTheBack
+        /// A sheet, with a card on it for instance.
+        case underSomething
+        /// The app was away for longer than a look, and asks who it is before it shows anything.
+        case underTheLock
+    }
+
+    /// The question names a folder and no conversation, so over another one, or over another app, it would be confirmed for whatever is on screen
+    /// there. A person who left has to hear of it where they are.
+    @Test(arguments: Elsewhere.allCases, [SessionSummary.Mode.interactive, .fix])
+    func aMessageWhoseTurnComesElsewhereIsNotSigned(where elsewhere: Elsewhere, mode: SessionSummary.Mode) async throws {
+        let screen = try await open(mode: mode, signs: true)
+        let (app, talk) = (screen.app, screen.talk)
+        let answer = Gate()
+        await screen.line.before("POST prompt") { await answer.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("confirmed, and on its way") { await answer.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states == [.sending, .waiting(isUnsure: false)] }
+        let sent = try #require(talk.outbox.last)
+        async let third: Void = screen.send("c")
+        try await eventually("both wait") { screen.states.count == 3 }
+        let other = talk.machine.conversation(await screen.host.tell("Another"))
+        switch elsewhere {
+        case .inAnotherConversation:
+            await talk.close()
+            await other.open()
+        case .inTheBack: await app.becomeInactive()
+        case .underSomething: talk.isCovered = true
+        case .underTheLock:
+            talk.isCovered = true
+            await app.becomeInactive()
+            await app.becomeActive()
+        }
+        await answer.open()
+        _ = await (first, second, third)
+        #expect(screen.asked.reasons.count == 1)
+        #expect(screen.states.suffix(2) == [.failed(Self.notYet), .failed(Self.notYet)])
+        #expect(talk.machine.notice == Self.notice && app.notice == Self.notice)
+        #expect(await screen.prompts() == ["a"])
+        switch elsewhere {
+        case .inAnotherConversation:
+            await other.close()
+            await talk.open()
+        case .inTheBack: await app.becomeActive()
+        case .underSomething, .underTheLock: talk.isCovered = false
+        }
+        // Each of them says it there, and nobody has to open what is open.
+        #expect(app.notice == nil)
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        // To be back is no yes.
+        #expect(screen.asked.reasons.count == 1)
+        await talk.sendAgain(sent.id)
+        try await eventually("in the conversation") { talk.outbox.count == 1 }
+        await talk.sendAgain(try #require(talk.outbox.first).id)
+        try await eventually("both are") { talk.outbox.isEmpty }
+        #expect(app.notice == nil)
+        #expect(screen.asked.reasons.count == 3)
+        #expect(await screen.prompts() == ["a", "b", "c"])
+        await screen.end()
+    }
+
+    /// Whoever comes back while the number of the next one is on its way opened a conversation, and no more. That one would go out before the
+    /// one that was not asked for.
+    @Test func whoComesBackIsNotAskedForTheNextOne() async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        let answer = Gate()
+        await screen.line.before("POST prompt") { await answer.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("confirmed, and on its way") { await answer.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states.count == 2 }
+        async let third: Void = screen.send("c")
+        try await eventually("both wait") { screen.states.count == 3 }
+        await screen.line.before("POST challenge") { await talk.close() }
+        await screen.line.before("POST challenge") { await talk.open() }
+        await answer.open()
+        _ = await (first, second, third)
+        #expect(screen.asked.reasons.count == 1 && screen.states.suffix(2) == [.failed(Self.notYet), .failed(Self.notYet)])
+        #expect(await screen.prompts() == ["a"])
+        await screen.line.forget()
+        await screen.end()
+    }
+
+    /// The person confirmed and left, and the computer did not take the number any more. The second question is one more, for a look once more.
+    @Test(arguments: [false, true]) func theSecondQuestionIsNotAskedOfWhoLeft(isCovered: Bool) async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        await screen.host.refuse("POST /sessions/*/prompt", 401, "nonce_refused")
+        screen.asked.meanwhile = { if isCovered { talk.isCovered = true } else { await talk.close() } }
+        await screen.send("go")
+        #expect(screen.asked.reasons.count == 1 && screen.states == [.failed(Self.notYet)])
+        #expect(screen.app.notice == Self.notice)
+        #expect(await screen.prompts().isEmpty)
+        screen.asked.meanwhile = {}
+        if isCovered { talk.isCovered = false } else { await talk.open() }
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        await talk.sendAgain(try #require(talk.outbox.first).id)
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        #expect(await screen.prompts() == ["go"])
+        await screen.end()
+    }
+
+    /// Whoever confirmed it wants it sent, and can go on to something else.
+    @Test func leavingAfterTheFingerStillSends() async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        screen.asked.meanwhile = { await talk.close() }
+        await screen.send("go")
+        #expect(screen.states == [.sent] && screen.app.notice == nil)
+        #expect(await screen.prompts() == ["go"])
+        await screen.end()
+    }
+
+    /// Where messages are not signed nobody has to be there.
+    @Test func withoutASignatureItGoesOutFromEverywhere() async throws {
+        let screen = try await open(signs: false)
+        await screen.talk.close()
+        await screen.send("go")
+        #expect(screen.states == [.sent] && screen.app.notice == nil)
+        #expect(await screen.prompts() == ["go"])
+        await screen.end()
+    }
+
+    /// That it was not sent is true of this try alone.
+    @Test func anEarlierTryThatMayHaveArrivedIsNotForgotten() async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        await screen.line.before("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.send("go")
+        let sent = try #require(talk.outbox.first)
+        #expect(sent.state == .unsure("Not sure whether it arrived. \(Words.of(.lineBroke, "Studio"))"))
+        await screen.line.before("POST challenge") { await talk.close() }
+        await talk.sendAgain(sent.id)
+        #expect(screen.states == [.unsure("Not sure whether it arrived. Trying again needs your fingerprint.")])
+        #expect(screen.asked.reasons.count == 1 && screen.app.notice == Self.unsureNotice)
+        await screen.end()
+    }
+
+    /// Under a sheet it is there and cannot be seen. What another session needs has nothing to do with it.
+    @Test func whoIsBackIsNotToldToOpenWhatIsOpen() async throws {
+        let screen = try await open(signs: true)
+        let (app, talk) = (screen.app, screen.talk)
+        let session = await screen.host.tell("Another")
+        await screen.host.set(signsMessages: true, of: session)
+        let other = talk.machine.conversation(session)
+        await other.open()
+        try await eventually("live") { other.link == .live && other.canSend }
+        await screen.line.before("POST challenge") { await other.close() }
+        other.draft = "go"
+        await other.send()
+        let left = try #require(app.notice)
+        await screen.line.before("POST challenge") { @MainActor in
+            talk.isCovered = true
+            await app.becomeInactive()
+        }
+        await screen.send("go")
+        await app.becomeActive()
+        #expect(app.notice == "\(left)\n\(Self.notice)")
+        talk.isCovered = false
+        #expect(app.notice == left && screen.states == [.failed(Self.notYet)])
+        await screen.end()
+    }
+
+    /// It did arrive, and the conversation shows it as soon as the phone hears of it again.
+    @Test func whatIsInTheConversationIsNoNewsAnyMore() async throws {
+        let screen = try await open(signs: true)
+        let (host, app, talk) = (screen.host, screen.app, screen.talk)
+        await host.withhold("event")
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.send("go")
+        await screen.line.before("POST challenge") { @MainActor in talk.isCovered = true }
+        await talk.sendAgain(try #require(talk.outbox.first).id)
+        #expect(app.notice == Self.unsureNotice)
+        await host.withhold(nil)
+        await host.hangUp()
+        await talk.networkChanged()
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        #expect(app.notice == nil)
+        #expect(await screen.prompts() == ["go"])
+        await screen.end()
+    }
+
+    /// Nothing can be sent there any more, and the conversation says why.
+    @Test func aRemovedPhoneIsNotToldToTryAgain() async throws {
+        let screen = try await open(signs: true)
+        await screen.line.before("POST challenge") { await screen.talk.close() }
+        await screen.send("go")
+        #expect(screen.app.notice == Self.notice)
+        screen.talk.machine.refusedPairing()
+        #expect(screen.app.notice == nil)
+        await screen.end()
+    }
+
+    /// An answer that did not count, and a message that waits for a finger: both are news, and neither takes the other away.
+    @Test func theNoticeOfAMessageHidesNoOther() async throws {
+        let screen = try await open(signs: true)
+        let (host, app, talk) = (screen.host, screen.app, screen.talk)
+        let machine = app.machines[0]
+        await host.ask(["title": "x", "folder": "/work", "choices": [["id": "n", "name": "No", "kind": "reject_once"]]], in: screen.session)
+        try await eventually("a question") { app.questions.count == 1 }
+        let question = try #require(app.questions.first)
+        await screen.line.before("POST challenge") { await talk.close() }
+        await screen.send("go")
+        #expect(machine.notice == Self.notice)
+        #expect(await machine.answer(question, yes: true) != nil)
+        #expect(machine.notice == "This question has to be answered on Studio.\n\(Self.notice)")
+        await talk.open()
+        #expect(machine.notice == "This question has to be answered on Studio.")
+        machine.forgetNotice()
+        #expect(machine.notice == nil)
+        await screen.end()
+    }
+
+    /// The text is in the field again, so there is nothing to tap "Again" at.
+    @Test func takenBackItIsNoNewsAnyMore() async throws {
+        let screen = try await open(signs: true)
+        await screen.line.before("POST challenge") { @MainActor in screen.talk.isCovered = true }
+        await screen.send("go")
+        #expect(screen.app.notice == Self.notice)
+        await screen.talk.takeBack(try #require(screen.talk.outbox.first).id)
+        #expect(screen.talk.draft == "go" && screen.talk.outbox.isEmpty && screen.app.notice == nil)
+        await screen.end()
+    }
+
+    // MARK: Where a phone cannot write any more
+
+    private nonisolated static let readOnly = "A phone cannot write to this session now. What you wrote stays here."
+    private nonisolated static let closed = "This session is closed. What you wrote can still be copied."
+
+    private func close(_ screen: Screen) async throws {
+        let key = SoftwareKey()
+        let tablet = try #require(MachineClient(await screen.host.device(named: "Tablet", key: key), key: key, transport: screen.host))
+        try await tablet.close(screen.session)
+    }
+
+    /// The folder went off the list, which no news say. The first refusal does, and what was written is not lost with it.
+    @Test(arguments: [false, true]) func aRefusalSaysThatNothingCanBeWrittenThereNow(isClosed: Bool) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        await screen.host.withhold("session")
+        if isClosed { try await close(screen) } else { await screen.host.set(isWritable: false, of: screen.session) }
+        #expect(talk.canSend)
+        await screen.send("go")
+        #expect(screen.states == [.failed(isClosed ? "This session is closed." : "A phone can read this session but not write to it.")])
+        #expect(!talk.canSend && !talk.showsComposer)
+        #expect(await screen.prompts().isEmpty)
+        await talk.takeBack(try #require(talk.outbox.first).id)
+        #expect(talk.draft == "go" && talk.outbox.isEmpty)
+        #expect(talk.showsComposer && talk.whyNotSend == (isClosed ? Self.closed : Self.readOnly))
+        await screen.end()
+    }
+
+    /// Its turn comes when nothing can be written there any more, and the computer would refuse it after the finger.
+    @Test(arguments: [false, true]) func nobodyConfirmsWhatCannotGoOut(isClosed: Bool) async throws {
+        let screen = try await open(signs: true)
+        // With its row in the conversation the first one would make room before its answer.
+        await screen.host.withhold("event")
+        let answer = Gate()
+        await screen.line.after("POST prompt") { await answer.wait() }
+        async let first: Void = screen.send("a")
+        try await eventually("it is there, and its answer is on its way") { await answer.isWaitedFor }
+        async let second: Void = screen.send("b")
+        try await eventually("it waits for the other one") { screen.states.last == .waiting(isUnsure: false) }
+        if isClosed { try await close(screen) } else { await screen.host.set(isWritable: false, of: screen.session) }
+        try await eventually("the news of it") { !screen.talk.canSend }
+        await answer.open()
+        _ = await (first, second)
+        #expect(screen.asked.reasons.count == 1 && screen.states.last == .failed(isClosed ? Self.closed : Self.readOnly))
+        #expect(await screen.count("POST /challenge") == 1)
+        #expect(await screen.prompts() == ["a"])
+        await screen.end()
+    }
+
+    /// The computer says of one that it knows what became of it, also where nothing new is taken.
+    @Test func whatMayHaveArrivedIsStillAskedFor() async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        await screen.host.withhold("event")
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.send("b")
+        let sent = try #require(talk.outbox.first)
+        let answer = Gate()
+        await screen.line.after("POST prompt") { await answer.wait() }
+        async let other: Void = screen.send("a")
+        try await eventually("its answer is on its way") { await answer.isWaitedFor }
+        async let again: Void = talk.sendAgain(sent.id)
+        try await eventually("it waits for the other one") { screen.states.first == .waiting(isUnsure: true) }
+        await screen.host.set(isWritable: false, of: screen.session)
+        try await eventually("the news of it") { !talk.canSend }
+        await answer.open()
+        _ = await (other, again)
+        #expect(screen.asked.reasons.count == 3 && screen.states.first == .sent)
+        #expect(await screen.prompts() == ["b", "a"])
+        await screen.end()
+    }
+
+    enum Act: CaseIterable { case takeBack, stop, choose }
+
+    /// The folder went off the list, and the first refusal says so, whatever was asked for. Or somebody writes a long message below it.
+    @Test(arguments: Act.allCases) func eachRefusalSaysThatNothingCanBeWrittenThereNow(act: Act) async throws {
+        let screen = try await open()
+        let talk = screen.talk
+        for text in ["first", "second"] { await screen.send(text) }
+        try await eventually("one waits") { screen.states == [.queued] && talk.canChoose }
+        await screen.host.withhold("session")
+        await screen.host.set(isWritable: false, of: screen.session)
+        #expect(talk.canSend)
+        switch act {
+        case .takeBack: await talk.takeBack(try #require(talk.outbox.first).id)
+        case .stop: await talk.stop()
+        case .choose: #expect(await !talk.choose(model: "sonnet"))
+        }
+        #expect((act == .choose ? talk.optionsProblem : talk.problem) == "A phone can read this session but not write to it.")
+        try await eventually("read again") { !talk.canSend }
+        #expect(talk.whyNotSend == Self.readOnly && screen.states == [.queued])
+        await screen.end()
+    }
+
+    /// Somebody writes, and it can only be read there. The field would go with all that is in it.
+    @Test func aDraftStaysWhileAPhoneCannotWrite() async throws {
+        let screen = try await open()
+        let (host, talk) = (screen.host, screen.talk)
+        for text in ["first", "second"] { await screen.send(text) }
+        try await eventually("one waits") { screen.states == [.queued] }
+        talk.draft = "half a thought"
+        #expect(talk.showsComposer && talk.whyNotSend == nil)
+        let sent = "POST /sessions/\(screen.session)/prompt"
+        #expect(await screen.count(sent) == 2)
+        await host.set(isWritable: false, of: screen.session)
+        try await eventually("read only") { !talk.canSend }
+        #expect(talk.showsComposer && talk.whyNotSend == Self.readOnly)
+        await talk.send()
+        #expect(talk.draft == "half a thought" && screen.states == [.queued])
+        talk.draft = " \n"
+        #expect(!talk.showsComposer)
+        talk.draft = "half a thought"
+        await host.set(isWritable: true, of: screen.session)
+        try await eventually("as before") { talk.canSend }
+        #expect(talk.showsComposer && talk.whyNotSend == nil)
+        // That alone sends nothing.
+        #expect(talk.draft == "half a thought" && screen.states == [.queued])
+        #expect(await screen.count(sent) == 2)
+        try await close(screen)
+        try await eventually("closed") { talk.whyNotSend == Self.closed }
+        #expect(talk.showsComposer && talk.draft == "half a thought")
+        await screen.end()
+    }
+
+    /// Of a session that the phone knows nothing of yet, nobody says that it can only be read.
+    @Test func whatIsNotKnownYetIsNotCalledReadOnly() async throws {
+        let screen = try await open()
+        let talk = screen.app.machines[0].conversation("elsewhere")
+        #expect(talk.showsComposer && talk.whyNotSend == "Studio has not said yet what this session is, so nothing can be sent.")
+        await screen.end()
+    }
+}

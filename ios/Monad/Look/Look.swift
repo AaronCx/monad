@@ -77,18 +77,17 @@ extension View {
             .overlay { RoundedRectangle(cornerRadius: Look.corner, style: .continuous).strokeBorder(edge) }
     }
 
-    /// A bar at the lower edge that nothing shines through. What scrolls fades before it.
-    func bottomBar(@ViewBuilder _ content: () -> some View) -> some View {
+    /// A bar at the lower edge that nothing shines through. What scrolls fades before it. `isShown`: false while there is nothing in it.
+    func bottomBar(isShown: Bool = true, @ViewBuilder _ content: () -> some View) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
-            content()
-                .frame(maxWidth: Look.readingWidth)
-                .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.small)
-                .frame(maxWidth: .infinity)
-                .background { Look.page.ignoresSafeArea(edges: .bottom) }
-                .overlay(alignment: .top) {
-                    LinearGradient(colors: [Look.page.opacity(0), Look.page], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Look.fade).offset(y: -Look.fade).allowsHitTesting(false)
-                }
+            if isShown {
+                content()
+                    .frame(maxWidth: Look.readingWidth)
+                    .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.small)
+                    .frame(maxWidth: .infinity)
+                    .background { Look.page.ignoresSafeArea(edges: .bottom) }
+                    .overlay(alignment: .top) { Fade().offset(y: -Look.fade) }
+            }
         }
     }
 }
@@ -198,7 +197,10 @@ struct StateRing: View {
                 Circle().fill(Look.waits).frame(width: unit * 0.46)
                     .overlay { if scheme == .light { Circle().strokeBorder(Look.waitsText, lineWidth: max(1, unit * 0.045)) } }
             case .failed:
-                Image(systemName: "xmark").resizable().scaledToFit().fontWeight(.black).foregroundStyle(Look.failed).frame(width: unit * 0.3)
+                // Drawn, and no symbol: the button of a bar takes that for its own image, and is then as large as half of a folded screen.
+                ForEach([45.0, -45], id: \.self) { angle in
+                    Capsule().fill(Look.failed).frame(width: unit * 0.38, height: unit * 0.095).rotationEffect(.degrees(angle))
+                }
             }
         }
         .frame(width: unit, height: unit)
@@ -245,9 +247,14 @@ struct BigRing: View {
 
 /// A small label that can be chosen.
 struct Chip: View {
+    /// As far above and below it a finger still finds it. It is drawn less than 30 points high, and 44 can be tapped, also with the smallest letters.
+    nonisolated static let reach = Look.Gap.small
+
     var text: String
     var symbol: String?
     var isOn = false
+    /// It cannot be chosen now.
+    var isOff = false
 
     var body: some View {
         HStack(spacing: Look.Gap.hair) {
@@ -255,12 +262,34 @@ struct Chip: View {
             Text(text)
         }
         .font(.footnote.weight(isOn ? .semibold : .medium))
-        .foregroundStyle(isOn ? Look.act : Look.ink)
+        .foregroundStyle(isOff ? Look.quiet : isOn ? Look.act : Look.ink)
         .padding(.horizontal, Look.Gap.medium)
         .padding(.vertical, 7)
-        .background(isOn ? Look.actWash : Look.raised, in: .capsule)
-        .overlay { Capsule().strokeBorder(isOn ? Look.act : Look.line, lineWidth: isOn ? 1.5 : 1) }
+        // As round as its height allows, but the ends of two lines of large letters would stand outside of a capsule.
+        .background(isOn ? Look.actWash : isOff ? Look.sunken : Look.raised, in: .rect(cornerRadius: Look.corner, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Look.corner, style: .continuous).strokeBorder(isOn ? Look.act : Look.line, lineWidth: isOn ? 1.5 : 1) }
+        .contentShape([.interaction, .accessibility], Reach())
         .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private struct Reach: Shape {
+        func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: -Look.Gap.hair, dy: -Chip.reach)) }
+    }
+}
+
+/// A part of a page under its title.
+struct Titled<Content: View>: View {
+    var title: String
+    @ViewBuilder var content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) { (self.title, self.content) = (title, content()) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Look.Gap.small) {
+            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Look.quiet).padding(.leading, Look.Gap.hair)
+                .accessibilityAddTraits(.isHeader)
+            content
+        }
     }
 }
 
@@ -311,6 +340,30 @@ struct Capped: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
         subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
+    }
+}
+
+/// Before the lower edge of what scrolls, or a line that ends just there would look like the last one.
+struct Fade: View {
+    var color = Look.page
+
+    var body: some View {
+        LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom).frame(height: Look.fade).allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// Scrolls where it is higher than this, as some sentences are with very large letters. `isEndFirst`: it begins at its end, for the most important
+    /// words are there.
+    func scrolls(above height: CGFloat, isEndFirst: Bool = false) -> some View {
+        Capped(height: height) {
+            ViewThatFits(in: .vertical) {
+                self
+                ScrollView { self.padding(isEndFirst ? .top : .bottom, Look.fade) }
+                    .defaultScrollAnchor(isEndFirst ? .bottom : nil).scrollIndicatorsFlash(onAppear: true)
+                    .overlay(alignment: isEndFirst ? .top : .bottom) { Fade().scaleEffect(y: isEndFirst ? -1 : 1) }
+            }
+        }
     }
 }
 

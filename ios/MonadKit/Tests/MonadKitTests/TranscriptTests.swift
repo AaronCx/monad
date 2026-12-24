@@ -13,8 +13,24 @@ func says(_ seq: Int64, _ text: String, _ message: String? = "m1") -> LogEvent {
     return update(seq, .object(fields))
 }
 
-func asks(_ seq: Int64, _ text: String) -> LogEvent {
-    LogEvent(seq: seq, kind: .prompt, payload: ["prompt": [["type": "text", "text": .string(text)]]])
+func asks(_ seq: Int64, _ text: String, id: String? = nil) -> LogEvent {
+    var fields: [String: JSONValue] = ["prompt": [["type": "text", "text": .string(text)]]]
+    fields["_meta"] = id.map { ["monad.sh/promptId": .string($0)] }
+    return LogEvent(seq: seq, kind: .prompt, payload: .object(fields))
+}
+
+/// The vendor did not take what the session runs on, so the message with this id waits again.
+func refuses(_ seq: Int64, _ id: String?, _ refused: String = "model") -> LogEvent {
+    var fields: [String: JSONValue] = ["message": "Cannot set this", "refused": .string(refused), "waits": "choice"]
+    fields["promptId"] = id.map(JSONValue.string)
+    return LogEvent(seq: seq, kind: .error, payload: .object(fields))
+}
+
+/// A turn ends before the vendor has the message with this number.
+func keepsBack(_ seq: Int64, _ prompt: Int64, isCancelled: Bool = false, becomes: String? = nil) -> LogEvent {
+    var fields: [String: JSONValue] = isCancelled ? ["stopReason": "cancelled"] : ["message": "monad stopped"]
+    fields["becomes"] = becomes.map(JSONValue.string)
+    return LogEvent(seq: seq, kind: isCancelled ? .turnEnded : .error, payload: .object(fields.merging(["notSent": .integer(prompt)]) { $1 }))
 }
 
 /// What an agent says that it was told.
@@ -27,11 +43,20 @@ func calls(_ seq: Int64, _ id: String, _ more: [String: JSONValue] = [:], isNew:
     return update(seq, .object(fields.merging(more) { $1 }))
 }
 
+/// Another model or effort, from the next message on.
+func chooses(_ seq: Int64, _ model: String, _ effort: String? = nil) -> LogEvent {
+    var fields: [String: JSONValue] = ["backend": "claude-acp", "model": .string(model), "by": "human"]
+    fields["effort"] = effort.map(JSONValue.string)
+    return LogEvent(seq: seq, kind: .optionsChanged, payload: .object(fields))
+}
+
 func build(_ events: [LogEvent]) -> [TranscriptRow] {
     var builder = TranscriptBuilder()
     var rows: [Int64: TranscriptRow] = [:]
     for event in events {
-        builder.apply(event) { key in rows.values.filter { $0.key == key }.max { $0.position < $1.position } }
+        builder.apply(event) { key in rows.values.filter { $0.key == key }.max { $0.position < $1.position } } findPrompt: { id in
+            rows.values.filter { $0.promptId == id }.max { $0.position < $1.position }
+        } promptAt: { rows[$0] }
         for row in builder.takeChanges() { rows[row.position] = row }
     }
     return rows.values.sorted { $0.position < $1.position }
@@ -327,6 +352,120 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(rows.dropFirst().map(\.content) == [.other(kind: "telepathy"), .other(kind: "mood"), .other(kind: "unknown")])
         // The same thing again is not another row.
         #expect(rows.last?.lastSeq == 6)
+    }
+
+    /// Whoever chooses another model does it while the agent speaks as well. The turn goes on with what it has, and so does its reply.
+    @Test func aChangedModelDoesNotCutAReply() {
+        let rows = build([asks(1, "go"), says(2, "one "), chooses(3, "sonnet", "low"), says(4, "two"), says(5, " three")])
+        #expect(
+            rows.map(\.content) == [
+                .prompt(text: "go", id: nil), .agent(text: "one two three", messageId: "m1"),
+                .options(OptionsChanged(backend: "claude-acp", model: "sonnet", effort: "low", by: "human")),
+            ])
+        #expect(rows.map(\.position) == [1, 2, 3])
+    }
+
+    /// The last one holds, and the others happened too.
+    @Test func eachChangeIsARow() {
+        let rows = build([asks(1, "go"), chooses(2, "sonnet"), chooses(3, "opus"), chooses(4, "opus", "high"), LogEvent(seq: 5, kind: .turnEnded), chooses(6, "sonnet")])
+        #expect(rows.dropFirst().map(\.content) == [("sonnet", nil), ("opus", nil), ("opus", "high"), ("sonnet", nil)].map {
+            .options(OptionsChanged(backend: "claude-acp", model: $0, effort: $1, by: "human"))
+        })
+    }
+
+    /// Of a later monadd, perhaps. That there was something is not hidden.
+    @Test func aChangeThatCannotBeReadIsStillARow() {
+        #expect(build([asks(1, "go"), LogEvent(seq: 2, kind: .optionsChanged, payload: ["model": "sonnet"])]).last?.content == .other(kind: "options_changed"))
+    }
+
+    // MARK: A message that went back
+
+    private func refusal(_ id: String, _ refused: String = "model") -> TranscriptRow.Content {
+        .refused(OptionRefused(refused: .init(rawValue: refused), promptId: id, waits: .choice, message: "Cannot set this"))
+    }
+
+    /// The agent never got it, and once it goes out the log has it a second time.
+    @Test func aRefusedMessageIsMarked() {
+        let rows = build([asks(1, "go", id: "p"), refuses(2, "p"), chooses(3, "sonnet"), asks(4, "go", id: "p"), says(5, "ok")])
+        #expect(rows.map(\.wentBack) == [true, nil, nil, nil, nil])
+        #expect(rows[0].content == .prompt(text: "go", id: "p"))
+        #expect(rows[0].isPrompt && rows[0].lastSeq == 2)
+        #expect(rows[1].content == refusal("p"))
+        #expect(rows[3].content == .prompt(text: "go", id: "p"))
+    }
+
+    @Test func eachRefusalIsAboutTheNewestOne() {
+        let rows = build([asks(1, "go", id: "p"), refuses(2, "p"), asks(3, "go", id: "p"), refuses(4, "p", "effort"), asks(5, "go", id: "p")])
+        #expect(rows.map(\.wentBack) == [true, nil, true, nil, nil])
+        #expect(rows.map(\.lastSeq) == [2, 2, 4, 4, 5])
+        #expect(rows[3].content == refusal("p", "effort"))
+    }
+
+    /// The turn that ended with it is over: a message of another turn is none of its business.
+    @Test func aRefusalMarksOnlyItsMessage() {
+        let rows = build([asks(1, "one", id: "a"), says(2, "ok"), LogEvent(seq: 3, kind: .turnEnded), asks(4, "two", id: "b"), refuses(5, "b"), refuses(6, "gone")])
+        #expect(rows.map(\.wentBack) == [nil, nil, true, nil, nil])
+    }
+
+    /// A later monadd can let something else be chosen.
+    @Test func whatWasRefusedCanBeAWordOfLater() {
+        let rows = build([asks(1, "go", id: "p"), refuses(2, "p", "speed")])
+        #expect(rows[0].wentBack == true)
+        #expect(rows[1].content == refusal("p", "speed"))
+    }
+
+    /// Nobody can say which message that was, so it is an error like the others.
+    @Test func withoutAMessageItIsAFailure() {
+        let rows = build([asks(1, "go", id: "p"), refuses(2, nil)])
+        #expect(rows.map(\.wentBack) == [nil, nil])
+        #expect(rows[1].content == .failure(message: "Cannot set this"))
+    }
+
+    /// Whatever ended its turn, the agent never had it. One that was typed at the computer has no id.
+    @Test(arguments: [true, false], ["p", nil]) func aMessageThatWasNeverSentIsMarked(isCancelled: Bool, id: String?) {
+        let rows = build([asks(1, "one", id: "a"), says(2, "ok"), asks(3, "go", id: id), keepsBack(4, 3, isCancelled: isCancelled), asks(5, "go", id: id), says(6, "ok")])
+        #expect(rows.map(\.wentBack) == [nil, nil, true, nil, nil, nil])
+        #expect(rows[2].lastSeq == 4)
+        #expect(rows[3].content == (isCancelled ? .stopped(reason: "cancelled") : .failure(message: "monad stopped")))
+    }
+
+    /// Its row says it for as long as nothing newer is said, and the queue is asked where it does not.
+    @Test func theRowSaysWhatBecomesOfIt() {
+        func becomes(_ end: LogEvent) -> [LogEvent.Becomes?] { build([asks(1, "go", id: "p"), end]).map(\.becomes) }
+        #expect(becomes(keepsBack(2, 1, becomes: "waits")) == [.waits, .waits] && becomes(keepsBack(2, 1, becomes: "goes_on")) == [.goesOn, .goesOn])
+        #expect(becomes(keepsBack(2, 1, becomes: "dropped")) == [.dropped, .dropped] && becomes(keepsBack(2, 1, isCancelled: true)) == [.dropped, .dropped])
+        #expect(becomes(keepsBack(2, 1)) == [nil, nil] && becomes(refuses(2, "p")) == [nil, nil])
+        var refused = refuses(2, "p")
+        refused.payload = .object((refused.payload.object ?? [:]).merging(["notSent": 1, "becomes": "dropped"]) { $1 })
+        #expect(becomes(refused) == [.dropped, .dropped])
+    }
+
+    /// The computer says of a message that waits which one it is, and no turn ended with it.
+    @Test func theRowKeepsWhichMessageWaits() {
+        let held = LogEvent(seq: 2, kind: .error, payload: ["message": "A message waits.", "heldFor": "asking", "promptId": "p"])
+        let rows = build([asks(1, "go", id: "p"), held, LogEvent(seq: 3, kind: .error, payload: ["message": "x", "promptId": "p"])])
+        #expect(rows.map(\.held?.promptId) == [nil, "p", nil] && rows[1].held?.heldFor == .asking)
+        #expect(rows[1].content == .failure(message: "A message waits.") && rows.allSatisfy { $0.wentBack == nil })
+    }
+
+    /// The number is that of a message, or it says nothing here.
+    @Test func onlyAMessageIsMarkedAsNotSent() {
+        let rows = build([asks(1, "go", id: "p"), says(2, "ok"), keepsBack(3, 2), keepsBack(4, 99)])
+        #expect(rows.map(\.wentBack) == [nil, nil, nil, nil])
+    }
+
+    /// The copy on the phone is not made anew for this version.
+    @Test func rowsOfAnEarlierVersionAreRead() throws {
+        let kept = """
+            [{"position":1,"lastSeq":1,"ts":"t","content":{"prompt":{"text":"go","id":"p"}}},
+             {"position":2,"lastSeq":2,"ts":"t","content":{"failure":{"message":"Cannot set this"}}},
+             {"position":3,"lastSeq":3,"ts":"t","content":{"other":{"kind":"options_changed"}}}]
+            """
+        let rows = try JSONDecoder().decode([TranscriptRow].self, from: Data(kept.utf8))
+        #expect(rows.map(\.content) == [.prompt(text: "go", id: "p"), .failure(message: "Cannot set this"), .other(kind: "options_changed")])
+        #expect(rows.map(\.wentBack) == [nil, nil, nil])
+        let now = build([asks(1, "go", id: "p"), refuses(2, "p"), chooses(3, "sonnet", "low")])
+        #expect(try JSONDecoder().decode([TranscriptRow].self, from: JSONEncoder().encode(now)) == now)
     }
 
     @Test func aPlanIsOneRowPerTurn() {
