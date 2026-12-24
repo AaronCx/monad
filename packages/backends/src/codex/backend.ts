@@ -25,9 +25,12 @@ const CLIENT = { name: "monad", version: ENGINE_VERSION };
 const INTERNAL = -32603;
 const NOT_SIGNED_IN = -32000;
 const NOT_THERE = -32002;
+/** What the adapter hands on of Codex's where a sign-in is there and says nothing of an account, and of a conversation that another Codex has. */
+const NO_ACCOUNT = "plan type is required for chatgpt authentication";
+const IN_USE = "thread_active_writer";
 
 const SIGN_IN = "Codex is not signed in. On the computer run: monad harness login codex";
-const SET_UP = "Codex is not set up for monad. On the computer run: monad harness";
+const HAS_IT = "The Codex that had this conversation last has not ended yet";
 const ENDED = "Codex ended in the middle of its answer. What it did until then is done, and a command that it started can go on. Your next message starts it again.";
 /** All that the adapter says of an answer that failed. It sends Codex's own words before that, as words of the model's. */
 const TURN_FAILED = "Codex turn failed.";
@@ -48,6 +51,14 @@ const saying = (sentence: string): RequestError => new RequestError(INTERNAL, se
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** What an error of the adapter's says beside its message, where Codex's own words are. */
+function aboutOf(error: unknown): { details?: string; reason?: string; message?: string } {
+  return error instanceof RequestError && typeof error.data === "object" && error.data !== null ? error.data : {};
+}
+
+/** Whether nobody is signed in, as far as Codex can use it. */
+const isSignedOut = (error: unknown): boolean => error instanceof RequestError && (error.code === NOT_SIGNED_IN || aboutOf(error).details === NO_ACCOUNT);
+
 /**
  * BackendFactory for sessions with Codex (decision record 0020): the pinned Codex behind the gate (record 0019), one for each
  * session, with the conversation that it had. No message goes to one of which the gate has not said that it asks. A session that
@@ -66,18 +77,19 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
     let acp: AcpClientBackend | undefined;
     /** Why this start ends, as the engine keeps the message for it. The log says the sentence without a stop at its end. */
     const failed = (error: unknown): unknown => {
-      if (signal.aborted || error instanceof SessionOptionError) {
+      if (signal.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
         return error;
       }
       const ended = start?.ended() ?? (error instanceof GateError ? error.message : undefined);
       if (ended !== undefined) {
         return new BackendSetupError(ended, forAnyone(ended).replace(/\.$/, ""));
       }
-      if (error instanceof RequestError && error.code === NOT_SIGNED_IN) {
+      if (isSignedOut(error)) {
         return new BackendSetupError(SIGN_IN, SIGN_IN);
       }
-      // Before the start is made ready only what has to be set up can be missing.
-      return new BackendSetupError(messageOf(error), start === undefined ? SET_UP : "Codex did not start");
+      const { details, reason } = aboutOf(error);
+      const whole = details === undefined ? messageOf(error) : `${messageOf(error)}: ${details}`;
+      return new BackendSetupError(whole, reason === IN_USE ? HAS_IT : "Codex did not start");
     };
     try {
       start = await prepareCodexStart({ ...rest, cwd: record.cwd, env, trust: record.trust, signal });

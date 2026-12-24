@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
-import { containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
+import { BackendSetupError, containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
 import { defaultChildEnv, isCompiled, vendorGitEnv } from "../claude.ts";
 import { GateError } from "./gate.ts";
@@ -104,6 +104,15 @@ function holdsOwnFiles(folder: string, env: Env): boolean {
   return isRoot || isIn || containmentOf(folder, state) !== "outside";
 }
 
+/** The programs that a person sets up once. */
+function programsOf({ pair, nodeDir }: CodexStartOptions, env: Env): Required<CodexStartOptions>["pair"] & { node: string } {
+  try {
+    return { ...(pair ?? resolveCodexPair(env)), node: requireNode(env, nodeDir) };
+  } catch (error) {
+    throw new BackendSetupError((error as Error).message, "Codex is not set up for monad. On the computer run: monad harness");
+  }
+}
+
 /**
  * Makes ready what starts the pinned Codex behind the gate for one session. Throws where Codex is not available, and
  * where the pair, node or the gate is not there. It starts nothing itself.
@@ -120,8 +129,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
       "This folder holds monad's own files or lies among them, and a command in it could change what makes Codex ask. So monad does not start Codex here. Pick another folder.",
     );
   }
-  const { adapter, codex } = options.pair ?? resolveCodexPair(env);
-  const node = requireNode(env, options.nodeDir);
+  const { adapter, codex, node } = programsOf(options, env);
   const base = defaultChildEnv({ nodeDir: options.nodeDir }, process.platform, env);
   const git = await vendorGitEnv(options.trust ?? "untrusted", cwd, base, options.strangersConfig ?? true, signal);
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));

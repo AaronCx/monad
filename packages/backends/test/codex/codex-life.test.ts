@@ -188,6 +188,36 @@ describe("a session that cannot start", () => {
     expect(logged()).not.toContain("account-made-up");
   }, LIMIT);
 
+  test("because the sign-in is there and names no account: with the command that signs in", async () => {
+    const { bench, monad } = setUp();
+    writeFileSync(join(bench.codexHome, "auth.json"), "{}");
+    const say = "Codex is not signed in. On the computer run: monad harness login codex";
+    expect(await refusal(monad)).toEqual({ whole: say, shown: say });
+  }, LIMIT);
+
+  test("because a program is not there, or something else is wrong: only the first is something to set up", async () => {
+    const { bench, monad } = setUp();
+    const without = codexMonad(bench, { env: { ...bench.env, PATH: "" }, nodeDir: join(bench.root, "nowhere"), db: "without.db" });
+    closers.push(() => without.stop());
+    const node = await refusal(without);
+    expect([node.whole, node.shown]).toEqual([expect.stringContaining("codex-acp needs node"), "Codex is not set up for monad. On the computer run: monad harness"]);
+    const kept = Object.fromEntries(["TMPDIR", "TEMP", "TMP"].map((name) => [name, process.env[name]]));
+    const nowhere = join(bench.root, "no-temporary-folder");
+    Object.assign(process.env, { TMPDIR: nowhere, TEMP: nowhere, TMP: nowhere });
+    try {
+      const temporary = await refusal(monad);
+      expect([temporary.whole, temporary.shown]).toEqual([expect.stringContaining(nowhere), "Codex did not start"]);
+    } finally {
+      for (const [name, value] of Object.entries(kept)) {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      }
+    }
+  }, LIMIT);
+
   test("because it is not available on this kind of computer, or its folder is gone or holds monad's own files", async () => {
     const { bench, monad } = setUp();
     const elsewhere = codexMonad(bench, { passedOn: [], db: "elsewhere.db" });
