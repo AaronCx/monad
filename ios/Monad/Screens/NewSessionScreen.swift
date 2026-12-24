@@ -86,8 +86,6 @@ struct NewSessionScreen: View {
         .onChange(of: new.effortNotice) { if let notice = new.effortNotice { announce(notice) } }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
-        // A swipe would take with it what was written.
-        .interactiveDismissDisabled(!new.text.isEmpty)
         .closeButton()
         .task { await new.load() }
         // Whoever comes back to the app can have repaired something at the computer meanwhile.

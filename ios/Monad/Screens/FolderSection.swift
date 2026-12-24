@@ -2,7 +2,7 @@ import MonadKit
 import MonadModels
 import SwiftUI
 
-/// Where a new session starts: the folders of the computer, and none. The marked one stays marked also when it cannot be
+/// Where a new session starts: the folders of the computer, the way to others, and none. The marked one stays marked also when it cannot be
 /// used any more: another one is chosen by the person.
 struct FolderSection: View {
     var new: NewSessionModel
@@ -38,6 +38,10 @@ struct FolderSection: View {
                 }
                 ForEach(new.rows) { row in
                     FolderChoice(row: row) { new.tap(row) }
+                    line
+                }
+                if new.hasOtherFolders {
+                    ChoiceRow(name: FolderWords.otherFolder, detail: new.otherFoldersDetail, symbol: "folder.badge.plus", opens: true) { new.openPicker() }
                     line
                 }
                 ChoiceRow(name: FolderWords.noFolder, detail: FolderWords.justAChat, symbol: "bubble", isOn: new.place == .chat) { new.choose(.chat) }

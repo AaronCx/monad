@@ -81,7 +81,7 @@ struct RootView: View {
             Group {
                 switch sheet {
                 case .mixed: MixedBrowser(app: app) { self.sheet = .pair }
-                case .new: NavigationStack { NewSessionScreen(new: NewSessionModel(app)) { open($0) } }
+                case .new: NewSessionSheet(new: NewSessionModel(app)) { open($0) }
                 case .pair: NavigationStack { PairScreen(pairing: app.pairing) }
                 case .questions: NavigationStack { NeedsYouScreen(app: app) { open($0) } }
                 case .usage: NavigationStack { UsageScreen(usage: UsageModel(app)) }
