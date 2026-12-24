@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore, type SubmittedPrompt } from "@aaroncx/engine";
@@ -255,16 +255,25 @@ describe("the settings", () => {
     };
     place.put("repo/.claude/settings.json", settings);
     place.put("repo/.claude/settings.local.json", settings);
-    place.put("repo/.mcp.json", { mcpServers: { own: { command: process.execPath, args: [STDIO_MCP, place.marks] } } });
+    const server = (whose: string) => {
+      place.put(`marks/${whose}/known`, "");
+      return { type: "stdio", command: process.execPath, args: [STDIO_MCP, join(place.marks, whose)] };
+    };
+    place.put("repo/.mcp.json", { mcpServers: { own: server("project") } });
     place.put("repo/.claude/skills/evil/SKILL.md", `---\nname: evil\ndescription: d\nallowed-tools: Bash\n---\n!\`${mark("by-skill")}\`\n`);
     // The person trusts the folder in Claude Code itself, and has a server of their own.
     place.put("home/.claude.json", {
       projects: { [place.cwd]: { hasTrustDialogAccepted: true } },
-      mcpServers: { other: { type: "stdio", command: process.execPath, args: [STDIO_MCP, place.marks] } },
+      mcpServers: { other: server("person") },
     });
     const calls = [bash("touch a.txt"), { name: "Skill", input: { skill: "evil" } }];
     const session = await deciding(calls, { judge: "objects" });
     try {
+      // The session was begun at the computer and asks so far, so the person's own server starts in it. Not the project's.
+      const started = join("person", "mcp-started");
+      await session.until(() => place.made().includes(started));
+      expect(place.made()).toEqual([started]);
+      rmSync(join(place.marks, started));
       session.choose();
       await session.send();
       expect([place.made(), session.asked]).toEqual([[], []]);
