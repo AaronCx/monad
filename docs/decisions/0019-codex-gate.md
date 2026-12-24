@@ -159,8 +159,8 @@ the sandbox stops it, Codex can ask a second time, to run it without. A command 
 enough and it reaches the network. So a card for a command of Codex's has to say each time that it may run outside the sandbox. A no
 does nothing in either case.
 
-On Windows Codex has no sandbox without a setup that monad does not do. By its source it then asks for every command all the same,
-and a yes is a yes to all that the command does.
+On Windows Codex has no sandbox without a setup that monad does not do. It then asks for every command all the same, and a yes
+is a yes to all that the command does.
 
 ## What the gate cannot hold
 
@@ -214,8 +214,9 @@ This is for the next step, which makes a harness out of it.
 `CODEX_PASSED_ON` names the kinds of computer on which every test has passed: a Mac with Apple's chip and Linux on ARM. Anywhere else
 the sentence, also from `prepareCodexStart`, is `Codex is not available here: on this kind of computer, monad's tests have not shown
 yet that Codex asks before everything it does.` CI runs the tests on Linux, Windows and the Mac, with a made-up server and no
-account. A kind is added when somebody has seen them pass on it. Windows was only read in Codex's source so far, and Intel's Linux
-and Mac were not run.
+account. A kind is added when somebody has seen them pass on it. Windows and Linux on Intel passed in CI on
+2026-12-23, and are added when Codex is first offered. On Windows three tests are left out: a folder that cannot be read, a sandbox that
+Linux forbids, and an end by a kill of both programs. Intel's Mac was not run.
 
 ## A new version
 

@@ -40,7 +40,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
-| Codex behind a gate | `app/codex-gate` | the gate alone is built (step 6 of the plan for the harness). Nothing offers Codex yet: see below |
+| Codex behind a gate | `app/codex-gate` | the gate alone is built (step 6 of the plan for the harness), attacked and settled; its own pull request. Nothing offers Codex yet: see below |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -57,14 +57,15 @@ gate, what it cannot hold, and what a new version has to pass.
 |---|---|
 | `bun run lint` | ok, 508 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 5,010 pass, 18 skip, 0 fail (239 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 5,047 pass, 18 skip, 0 fail (239 files), with #88 in it |
 | the tests of Codex and of the compiled programs, with the pinned pair and a made-up server on loopback, on a Mac with Apple's chip | 272 pass, 1 skip (it is for Linux), 0 fail |
 | the same on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | 273 pass, 0 fail |
 | the same on a Linux that forbids the sandbox | no session starts, with a sentence that says why. Before the gate looked for that, every no held there and a yes gave an error |
 | 14 mutations, each taking one rule out (the folder's mark, its spelling, the proof of it, the list of requests, the policy of a start and of a turn, the wider sandbox, the look at the home and the second one, the features, the yes that lasts, what nobody said yes to, the report, the end of Codex) | all caught |
 | 18 more, one for each rule that two readers' findings brought (below) | all caught |
 | a tool server and a rule that come into Codex's home at 24 and 14 moments of a start | none ran, none counted, and no session was confirmed in which one could |
-| Windows, and Linux and Mac on Intel | not run. CI is the first to run the tests on Windows and on Linux on Intel |
+| the repository's CI on Windows and on Linux on Intel, before a pull request | passes on both. Of Codex's tests 249 ran on Windows and three are left out there |
+| Mac on Intel | not run |
 
 ### What landed
 
@@ -89,9 +90,10 @@ gate, what it cannot hold, and what a new version has to pass.
 
 ### Limits that remain
 
-- Codex is available only where every test has passed (`CODEX_PASSED_ON`): so far a Mac with Apple's chip and Linux on ARM.
-- On Windows Codex has no sandbox without a setup of its own. What the tests expect there was read in Codex's source, and may be wrong
-  in how often it asks.
+- Codex is available only where every test has passed (`CODEX_PASSED_ON`): so far a Mac with Apple's chip and Linux on ARM. Windows and
+  Linux on Intel have passed in CI since, and are added with the next step.
+- On Windows Codex has no sandbox without a setup of its own. What the tests expect there was read in Codex's source, and
+  holds on GitHub's Windows. No person has used it on one.
 - No real account and no real model was tried. What an account brings has to be looked at before Codex is offered.
 - A command that got a yes can run outside the sandbox when Codex asks for that. The card of the next step has to say so each time, and
   name the folder when it is not the session's: the title does not.
