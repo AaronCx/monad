@@ -42,8 +42,65 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Sessions in which Claude decides by itself | `app/auto-mode` | built on the computer's side (`auto-v1`), attacked and settled; its own pull request: see below. Never tried with Anthropic's real judge. The app's side is not there |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
+| Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled. Nothing offers Codex yet: see below |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## Codex behind a gate
+
+Built 2026-12-23 on `app/codex-gate`, from `dc217db8`. After Claude Code, Codex is to be the second program that a person can pick
+for a session. This is what has to stand before that: OpenAI's own Codex, unmodified, that does nothing without a person's yes.
+No command starts it, no list names it, and no phone hears of it. Decision record 0019 has the design, what goes through the
+gate, what it cannot hold, and what a new version has to pass.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 508 files |
+| `bun run typecheck -- --force` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 5,047 pass, 18 skip, 0 fail (239 files), with #88 in it |
+| the tests of Codex and of the compiled programs, with the pinned pair and a made-up server on loopback, on a Mac with Apple's chip | 272 pass, 1 skip (it is for Linux), 0 fail |
+| the same on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | 273 pass, 0 fail |
+| the same on a Linux that forbids the sandbox | no session starts, with a sentence that says why. Before the gate looked for that, every no held there and a yes gave an error |
+| 14 mutations, each taking one rule out (the folder's mark, its spelling, the proof of it, the list of requests, the policy of a start and of a turn, the wider sandbox, the look at the home and the second one, the features, the yes that lasts, what nobody said yes to, the report, the end of Codex) | all caught |
+| 18 more, one for each rule that two readers' findings brought (below) | all caught |
+| a tool server and a rule that come into Codex's home at 24 and 14 moments of a start | none ran, none counted, and no session was confirmed in which one could |
+| the repository's CI on Windows and on Linux on Intel, before a pull request | passes on both. Of Codex's tests 249 ran on Windows and three are left out there |
+| Mac on Intel | not run |
+
+### What landed
+
+- **The pair is pinned**: codex-acp 2.17.0 and Codex 0.179.0, found where the Claude adapter is, and in no other place.
+- **The gate** (`packages/backends/src/codex`): a list of requests that go through, the policy in every start and turn, a trial before
+  each conversation, a list of features, of tools and of files, and an end when Codex did something without having asked.
+- **A compiled monadd is its own gate** when `MONAD_CODEX_GATE` is in its environment.
+- **`prepareCodexStart`** gives what starts the adapter, and `confirm` refuses a session until the gate has reported.
+- **What two readers found**, each seen first and then closed with a test that was red:
+  - A `config.toml` that changed after monad wrote it counted in the next conversation, and a program in it ran unasked. The gate now
+    compares its text directly before and after each start of a conversation, and before the trial of another model.
+  - Codex's own `git status` ran the filter of a trusted folder unasked. Its git now finds no repository, and an approved command has the
+    session's own git as before.
+  - An account of an organization that has set nothing never started. It does now, and one that has set anything does not.
+  - `prepareCodexStart` left it to its caller to ask whether Codex is available here. It refuses by itself now, and also a folder that
+    holds monad's own files.
+  - The tests used a provider of their own. They use OpenAI's inside Codex now, with a made-up sign-in, as a real session does.
+
+### What a user of monad will notice
+
+- Nothing yet but the size: a checkout gets Codex with `bun install`, 385 to 509 MB for each kind of computer.
+
+### Limits that remain
+
+- Codex is available only where every test has passed (`CODEX_PASSED_ON`): so far a Mac with Apple's chip and Linux on ARM. Windows and
+  Linux on Intel have passed in CI since, and are added with the next step.
+- On Windows Codex has no sandbox without a setup of its own. What the tests expect there was read in Codex's source, and
+  holds on GitHub's Windows. No person has used it on one.
+- No real account and no real model was tried. What an account brings has to be looked at before Codex is offered.
+- A command that got a yes can run outside the sandbox when Codex asks for that. The card of the next step has to say so each time, and
+  name the folder when it is not the session's: the title does not.
+- When Codex itself crashes, a command that got a yes and still runs goes on, also after the session.
+- monad sets no mode for Codex, since the gate refuses each. The next step needs a row in the table of harnesses that can have none.
 
 ## Claude Code 2.1.355: the pinned adapter raised
 

@@ -14,13 +14,22 @@ concurrency:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
+    name: test (${{ matrix.os }}${{ matrix.part && format(' {0}', matrix.part) }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Windows is the slowest and does the test files in two jobs. The Mac does all of them in one that may take
+        # longer, because GitHub often has no Mac for many minutes.
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+            minutes: 40
+          - os: windows-latest
+            part: 1/2
+          - os: windows-latest
+            part: 2/2
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.minutes || 25 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -34,6 +43,11 @@ jobs:
         run: bun bench/check-task-ids.ts
       - name: Typecheck (tsc --noEmit per package)
         run: bun run typecheck
+      # Codex runs commands in a sandbox of user namespaces, which Ubuntu forbids to most programs. Without it a yes
+      # to a command does nothing, and the tests of Codex say so.
+      - name: Allow the sandbox of Codex
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
         if: runner.os != 'Windows'
         run: bun test
@@ -58,7 +72,7 @@ jobs:
           New-Item -ItemType Directory $env:TEMP | Out-Null
           # Tests that run git or start monadd take 1 to 3 s here, and on a slow runner three times that. The
           # other systems keep the 5 s, so a test that got slow is still seen.
-          bun test --timeout 15000
+          bun test --timeout 15000 --shard=${{ matrix.part }}
       - name: Build single binaries
         run: bun run build
       - name: Smoke test the binaries

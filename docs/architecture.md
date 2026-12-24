@@ -165,6 +165,15 @@ adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
 
+Codex is not offered to anybody yet. What will start it is there: `codex-acp` starts monad's gate in Codex's place, and the gate
+starts the pinned Codex, in a home folder of monad's own. Every message between the two goes through the gate. It lets a fixed list
+of requests through, writes "ask before everything, and ask the person" into every start and turn, and lets no conversation begin
+before Codex has shown in a trial that it asks in this folder and offers its model nothing that monad does not know. It ends Codex
+when Codex did something without having asked, or when monad's own settings for it changed. Codex's own git finds no repository.
+`prepareCodexStart` refuses where the tests have not passed, and in a folder that holds monad's state directory. An installed monadd
+is the gate itself when `MONAD_CODEX_GATE` is in its environment. Decision record 0019 has the list, the proofs, what a caller has to
+do and what the gate cannot hold.
+
 A native session has no second process to contain: its tools run inside monadd. So its file tools
 refuse monad's state directory (the token, the keys for phones, `providers.json`, the database) and device files in
 every mode, before any question; its shell gets a short list of variables and no credential, and
@@ -237,7 +246,8 @@ activity.
   can do the work (decision record 0016): its pinned version, how it starts, its modes under
   monad's, its names for the model and the effort, and how to ask whether it is signed in. An id
   without a row starts nothing. What makes Claude Code ask before it acts is in `claude.ts`, for
-  every way in which a session starts (decision record 0007). `@aaroncx/backends/native` is the native loop
+  every way in which a session starts (decision record 0007), and what makes Codex ask is in `src/codex/`
+  (decision record 0019). `@aaroncx/backends/native` is the native loop
   (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
   under `tools/`, the system prompt in `prompt.md`). It loads the model SDK, so only monadd and
   `monad exec` import it.
