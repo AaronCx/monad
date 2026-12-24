@@ -320,6 +320,17 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// "Read this once more" is about the sentence below the model, and another one has its own.
+    @Test func whatChangedIsNotSaidOfAnotherModel() async throws {
+        let (stage, new) = try await open("native:studio/qwen")
+        await stage.host.set(providers: [Provider("studio", ["qwen"], address: "two", isHere: true), Self.pc])
+        #expect(await new.start() == nil)
+        #expect(new.problem == Self.changed)
+        new.model = new.models.first { $0.backend == "native:pc/llama" }
+        #expect(new.model != nil && new.problem == nil)
+        await stage.app.end()
+    }
+
     /// An earlier start had no answer, and this one has another text. That the settings changed says nothing of the first, and whoever reads only that
     /// starts a second session beside one that runs.
     @Test(arguments: [("native:pc/llama", false), ("native:pc/llama", true), ("native:studio/qwen", true)]) func whatMayRunIsSaidThenToo(backend: String, isAfterTheTap: Bool) async throws {

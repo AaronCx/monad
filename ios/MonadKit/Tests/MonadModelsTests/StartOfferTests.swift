@@ -395,6 +395,73 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    enum Other: CaseIterable { case model, effort, harness, project }
+
+    /// "That model" would be the new one, which nobody refused. The settings of another folder can leave out others.
+    @Test(arguments: ["model_unavailable", "effort_unavailable", "backend_unavailable"], Other.allCases)
+    func whatWasRefusedIsNotSaidOfAnotherOne(code: String, other: Other) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(projects: [Project(id: "atlas", name: "atlas")])
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        await studio.refuse("POST /sessions", 400, code)
+        #expect(await new.start() == nil)
+        let said = try #require(new.problem)
+        // The same ones once more are no other ones.
+        new.model = new.models[0]
+        new.effort = "default"
+        new.choose(harness: "claude-code")
+        new.project = new.project
+        #expect(new.problem == said)
+        switch other {
+        case .model: new.model = new.models[1]
+        case .effort: new.effort = "high"
+        case .harness: new.choose(harness: "monad")
+        case .project: new.project = nil
+        }
+        #expect(new.problem == nil && new.canStart)
+        await sheet.close()
+    }
+
+    /// Whatever is chosen since: a session of an earlier try can be there. And what is wrong with a folder has nothing to do with the model.
+    @Test func whatIsNotAboutTheChoiceStays() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        await studio.refuse("POST /sessions", 409, "folder_changed")
+        #expect(await new.start() == nil)
+        let said = try #require(new.problem)
+        new.model = new.models[1]
+        #expect(new.problem == said)
+        await studio.refuse("POST /sessions", 500, "internal", ran: true)
+        #expect(await new.start() == nil)
+        new.text = "Try that"
+        await studio.refuse("POST /sessions", 400, "model_unavailable")
+        #expect(await new.start() == nil)
+        let earlier = "An earlier try may have started a session. Check the list of sessions."
+        #expect(new.problem?.hasPrefix("Studio does not offer that model here.") == true && new.problem?.hasSuffix(earlier) == true)
+        new.model = new.models[0]
+        #expect(new.problem == earlier)
+        await sheet.close()
+    }
+
+    /// The computer's new list has the reason, with the name of the model or what to do. Two that say the same are one too many.
+    @Test(arguments: [nil, "Sign in there."]) func theNewListSaysItBetter(hint: String?) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        await studio.refuse("POST /sessions", 400, hint == nil ? "model_unavailable" : "backend_unavailable")
+        #expect(await new.start() == nil)
+        #expect(new.problem != nil && new.modelNotice == nil)
+        await studio.set(backends: [hint.map { Entry.claude("not_signed_in", nil, hint: .string($0)) } ?? Entry.claude("ready", [Entry.model("sonnet", "Sonnet")])])
+        await sheet.app.machines[0].refresh()
+        #expect(new.problem == nil && new.modelNotice == hint ?? "Opus is not offered on Studio now. Choose another one.")
+        await sheet.close()
+    }
+
     /// Nothing is asked beside a start. What was to be read then is read after it.
     @Test func nothingIsReadWhileAStartIsUnderWay() async throws {
         let studio = FakeMachine(name: "Studio")

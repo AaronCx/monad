@@ -25,7 +25,7 @@ public final class NewSessionModel {
             isFix = false
             inItsOwnCopy = true
             loading = UUID()
-            problem = unsure.isEmpty ? nil : Self.earlier
+            outcome = whatStays
             let change = loading
             Task {
                 guard loading == change else { return }
@@ -69,6 +69,7 @@ public final class NewSessionModel {
             guard model?.id != oldValue?.id else { return }
             // It says who gets a chat on the other one.
             page = nil
+            forget(.choice)
             let before = harness(of: oldValue)
             lastHarness = model.flatMap { shown.harness(of: $0.backend)?.id }
             // It stays only where the new one has it too, and never for another harness.
@@ -85,6 +86,7 @@ public final class NewSessionModel {
         didSet {
             isOpen = false
             if effort == ModelItem.vendorsOwn { effort = nil }
+            if effort != ModelItem.unlessOwn(oldValue) { forget(.choice) }
         }
     }
     /// The app chose from an answer that can be from long ago, and an earlier harness is off there. What comes after that one can be of another
@@ -96,10 +98,22 @@ public final class NewSessionModel {
     /// It changes files by itself, always in a copy. Only for a registered folder, like the next one: elsewhere neither counts.
     public var isFix = false
     public var inItsOwnCopy = true
-    public private(set) var problem: String?
-    /// The problem is the chosen folder, and goes with it.
-    @ObservationIgnored private var isOfPlace = false
     public private(set) var isBusy = false
+
+    /// What came of the last try to start.
+    private struct Outcome {
+        enum About { case choice, place }
+        var words: String
+        /// What it is said of. Nil where another model and another place would change nothing about it.
+        var about: About?
+    }
+    private var outcome: Outcome?
+    /// Why the last try did not start a session. Where `modelNotice` has the reason by now, only what else there is to say.
+    public var problem: String? { (outcome?.about == .choice && modelNotice != nil ? whatStays : outcome)?.words }
+    /// Whatever is chosen since, a session of an earlier try can be there.
+    private var whatStays: Outcome? { unsure.isEmpty ? nil : Outcome(words: Self.earlier) }
+    /// Another one is chosen, which nobody refused.
+    private func forget(_ about: Outcome.About) { if outcome?.about == about { outcome = whatStays } }
 
     @ObservationIgnored private let choosing: Shown<ModelOffer>
     @ObservationIgnored private let asking: OpenPage
@@ -331,9 +345,10 @@ public final class NewSessionModel {
         chooseFirst()
     }
 
-    /// What was wrong with the last place is not said of the next one.
-    func placeChosen() {
-        if isOfPlace { (problem, isOfPlace) = (unsure.isEmpty ? nil : Self.earlier, false) }
+    /// What was wrong with the last place is not said of the next one. And the settings of another folder can offer what these left out.
+    func placeChosen(isOther: Bool) {
+        forget(.place)
+        if isOther { forget(.choice) }
     }
 
     /// What came when it was not the moment for it.
@@ -378,7 +393,7 @@ public final class NewSessionModel {
     }
 
     private func backToTheSheet(_ words: String? = nil) {
-        (page, problem) = (nil, words ?? (unsure.isEmpty ? nil : Self.earlier))
+        (page, outcome) = (nil, words.map { Outcome(words: $0) } ?? whatStays)
         lookIfDue()
     }
 
@@ -428,7 +443,7 @@ public final class NewSessionModel {
         // What stands on the sheet at the tap. The person confirms the words of this one, and the same one is sent.
         guard canStart, page?.canSign != false, let machine, let model, let named else { return nil }
         let provider = page.map(\.entry.provider) ?? entry?.provider
-        (isBusy, isOpen, problem, isOfPlace) = (true, false, nil, false)
+        (isBusy, isOpen, outcome) = (true, false, nil)
         page?.isBusy = true
         defer {
             isBusy = false
@@ -483,10 +498,11 @@ public final class NewSessionModel {
             "queue_full",
         ].contains(code)
         let isUnsure = failure.mayHaveRun && isSent && !isRecorded
+        var about: Outcome.About? = ["model_unavailable", "effort_unavailable", "backend_unavailable"].contains(code) ? .choice : nil
         // What stands on the sheet was not so any more.
-        if ["model_unavailable", "effort_unavailable", "backend_unavailable", "start_failed"].contains(code) { isDue = true }
+        if about == .choice || code == "start_failed" { isDue = true }
         if ["project_unavailable", "folder_changed"].contains(code), place?.id == named.place.id {
-            isOfPlace = true
+            about = .place
             // A chat gets a new folder at each start, so this one says nothing against the next.
             if named.place != .chat { placeRefused() }
         }
@@ -500,12 +516,13 @@ public final class NewSessionModel {
         // Without an answer the words of the computer have to do.
         if failure.needsAgreement, await machine.readOffer() {
             if page != nil { return showWhoGetsItNow(on: machine) }
-            if modelUnavailable { backToTheSheet() } else { problem = withEarlier(ModelWords.changedBeforeTheStart(machine.name)) }
+            if modelUnavailable { return backToTheSheet() }
+            outcome = Outcome(words: withEarlier(ModelWords.changedBeforeTheStart(machine.name)), about: .choice)
         // It did not go out, or was too late. Whoever is on the page can tap once more there.
         } else if page != nil, code == "nonce_refused" || !isSent && !failure.isFinal {
             page?.stays(words)
         } else {
-            (page, problem) = (nil, words)
+            (page, outcome) = (nil, Outcome(words: words, about: about))
         }
     }
 

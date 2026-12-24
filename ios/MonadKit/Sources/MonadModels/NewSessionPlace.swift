@@ -234,10 +234,11 @@ extension NewSessionModel {
         guard !isBusy else { return }
         trail = []
         let place = known?.taken(place) ?? place
+        let isOther = place.id != self.place?.id
         self.place = place
         lookup?.cancel()
         doubt = nil
-        placeChosen()
+        placeChosen(isOther: isOther)
         // Fix mode and a copy are of a registered folder. What was set for one says nothing about another kind.
         if place.project == nil { (isFix, inItsOwnCopy) = (false, true) }
         if place != .chat {
