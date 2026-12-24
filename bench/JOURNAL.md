@@ -139,7 +139,7 @@ holdout trial may be read, and nothing of one is kept but its row.
 
 ### 2. A step rule after the task
 
-- Date: written and committed 2026-12-21. Run: not yet.
+- Date: written and committed 2026-12-21. Run from 2026-12-21 to 2026-12-24.
 - Seen before this was written: all results of the runs 2026-12-16 and 2026-12-20, with the transcripts of their dev trials. The idea
   comes from them, so the dev suite has already been used once to find it. The run makes new trials, but on the same tasks that suggested
   the change, so a good result here says less than one for an idea from elsewhere. Only the holdout has not seen it.
@@ -172,7 +172,33 @@ holdout trial may be read, and nothing of one is kept but its row.
   tokens of it. The benchmark has one prompt per trial and cannot show that.
 - Builds: baseline 9a30a8b96 (`main` right before the run), change 15b8dbfdc (one commit on exactly that, branch `r1/exp-2`). Written first for
   `main` at 8b7ab26c; `main` moved before the run, so both moved with it, and the change is the same.
-- Run, and earlier runs of the same builds with the reason they do not count: not run yet. No earlier run of these builds.
-- Result:
-- Verdict:
-- What it means, and what to try next:
+- Run: 2026-12-21. No earlier run of these builds.
+- What happened while it ran: it was paused many times, because the PC with the model was used for games and this Mac for other work. The
+  builds took turns on every task the whole time, and the code, the settings and the limits stayed as they were. 7 tries were void and
+  made again: 6 because the server was taken away, 1 because the disk was full. One trial of the baseline (chess-best-move, trial 3) lost
+  its connection to the model after 7 answers and counts as not passed, because a trial with a row is never repeated. Had it
+  passed, the verdict would be the same.
+- Result, as `compare.ts` printed it:
+
+  ```
+  baseline 32 of 72 (44.4%), change 32 of 72 (44.4%), over 24 tasks with 3 trials each
+  1 tasks of the dev suite left out for both, because they ask for more memory than Docker has: mteb-leaderboard
+  tasks: 6 better, 4 worse, 14 the same
+  mean difference 0.0 points, one-sided p = 0.5674
+  median tokens per task: 0.78 times the baseline
+  Smallest improvement that can pass: 5 of 24 tasks better by one trial each and none worse, which is 6.9 points of pass rate (p = 0.031). Every task that gets worse raises that.
+  DROP: the mean difference is not above zero; p is not below 0.05
+  ```
+
+- The second reading: at least one answer was cut in 21 of 72 trials with the change and in 16 of 72 without it (20 and 16 trials ended as
+  `max_tokens`). Counted from the server's log, by the time of each trial. The same count gives 20 and 21 for the two earlier baselines,
+  as above.
+- Verdict: drop, by rules 1 and 2. And by the second reading, as it was fixed before the run (15 or more with the change, and at least 15
+  in the baseline), the hypothesis is wrong.
+- What it means, and what to try next: a sentence after the task does not keep this model from solving the task in one long thought. Two
+  tasks that monad passed in all three trials without the note it passed in none with it (distribution-search and regex-log), and
+  all six of those trials had a cut answer. That is most likely chance: the two earlier baselines had cut answers on both tasks too.
+  The lower median of the tokens is no gain, because all trials with the note together wrote 7% more. So what makes cut answers
+  rare in mini-swe-agent is something else that it does, and two differences are left from above: it has one tool, and it keeps the
+  model's thoughts in the conversation. After two experiments with words to the model, the next one should change what the model gets
+  or may do, not what it is told.
