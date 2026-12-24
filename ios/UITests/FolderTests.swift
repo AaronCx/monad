@@ -74,6 +74,7 @@ final class FolderTests: XCTestCase {
         XCTAssert(search.waitForExistence(timeout: 10))
         search.tap()
         search.typeText("TIDE")
+        XCTAssertFalse(search.frame.intersects(element("folder.use").frame), "what is looked for covers the button")
         XCTAssert(app.buttons["letters"].firstMatch.waitForNonExistence(timeout: 10), "the search finds everything")
         press("tide-tables")
         checkThePath("tide-tables in lighthouse in clients in code")

@@ -32,7 +32,7 @@ struct FolderScreen: View {
     }
 
     var body: some View {
-        if let folder { LevelScreen(new: new, folder: folder, isSearching: !folder.search.isEmpty) } else { FirstScreen(new: new) }
+        if let folder { LevelScreen(new: new, folder: folder) } else { FirstScreen(new: new) }
     }
 }
 
@@ -87,8 +87,6 @@ private struct FirstScreen: View {
 private struct LevelScreen: View {
     var new: NewSessionModel
     @Bindable var folder: FolderModel
-    /// What is looked for stands on screen as long as it leaves rows out.
-    @State var isSearching: Bool
     @State private var position = ScrollPosition()
     /// Where the path begins on the page.
     @State private var pathTop: CGFloat = 0
@@ -119,7 +117,8 @@ private struct LevelScreen: View {
         // Without the bar below, which covers what scrolls under it.
         .measuresVisibleArea()
         .bottomBar(isShown: !isGone && (folder.hasButton || folder.problem != nil || count != nil)) { foot }
-        .searchable(text: $folder.search, isPresented: $isSearching)
+        // At the top and always there, so nobody wonders where other rows are. Below, a folded phone lays the field over the button.
+        .searchable(text: $folder.search, placement: .navigationBarDrawer(displayMode: .always))
         .navigationTitle(folder.title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // The end of a long name tells more than its middle. All of it stands on the page.
