@@ -73,6 +73,28 @@ import Testing
         await screen.end()
     }
 
+    /// And it counts for the page that it began on. By the time it is over there can be another screen, or another page for the same model.
+    @Test(arguments: [true, false]) func theMomentOfOnePageIsNotThatOfTheNext(isNewScreen: Bool) async throws {
+        let screen = try await S()
+        #expect(try await screen.tap(S.claude) == .asks)
+        let page = try #require(screen.talk.agreement).id
+        screen.talk.saw(S.whole, of: page)
+        try await eventually("a second") { screen.pauses.waiting.contains(1) }
+        if isNewScreen {
+            await screen.talk.open()
+            await screen.talk.close()
+        } else {
+            screen.talk.notNow()
+            #expect(try await screen.tap(S.claude) == .asks)
+        }
+        screen.pauses.end(1)
+        try await screen.rests()
+        let next = try #require(screen.talk.agreement)
+        #expect(next.id != page && !next.isRead && !next.canSign)
+        try await screen.reads()
+        await screen.end()
+    }
+
     /// Between the tap and the question of Face ID a number is asked for, and by then the phone can be folded or the chat left.
     @Test(arguments: [true, false]) func nobodyIsAskedOnceItIsNotOnScreen(isLeft: Bool) async throws {
         let screen = try await S()
