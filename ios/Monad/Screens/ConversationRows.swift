@@ -9,15 +9,15 @@ struct ConversationRow: View {
     /// Whether the rows around it are steps too, so that the track goes on.
     var continuesUp = false
     var continuesDown = false
-    /// A message that the agent never got.
-    var isLost = false
+    /// What to say at a message that the agent never got.
+    var lost: String?
+    /// What the app says of it, where it is no message and no step.
+    var note: RowNote?
     @Binding var isOpen: Bool
-    @Environment(\.deviceId) private var deviceId
-    @Environment(\.machineInfo) private var info
 
     var body: some View {
         switch item.row.content {
-        case .prompt(let text, _): PromptBubble(text: text, isLost: isLost)
+        case .prompt(let text, _): PromptBubble(text: text, lost: lost)
         case .quoted: note("quote.opening", Look.quiet)
         case .agent: MarkdownView(blocks: item.blocks).foregroundStyle(Look.ink).textSelection(.enabled)
         case .thought: thought
@@ -58,10 +58,10 @@ struct ConversationRow: View {
         .padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading).card()
     }
 
-    /// The words of the app, and what the agent says under them, in quotes and beside a line, so that all of it is seen as such.
+    /// The words of the app, and what the agent or the computer says under them, in quotes and beside a line, so that all of it is seen as such.
     @ViewBuilder private func note(_ symbol: String, _ tint: Color) -> some View {
-        if let note = RowNote(item.row.content, info: info, mine: deviceId) {
-            let label = Label(note.words, systemImage: symbol).font(.footnote).foregroundStyle(tint)
+        if let note {
+            let label = label(note, symbol, tint)
             if let said = note.said {
                 VStack(alignment: .leading, spacing: Look.Gap.small) {
                     label
@@ -74,26 +74,38 @@ struct ConversationRow: View {
             }
         }
     }
+
+    /// Who had the chat then is not who says what stands below, so the name is at the other end and says what it is.
+    @ViewBuilder private func label(_ note: RowNote, _ symbol: String, _ tint: Color) -> some View {
+        let words = Label(note.words, systemImage: symbol).font(.footnote).foregroundStyle(tint)
+        if let name = note.provider {
+            let provider = Text(verbatim: "Provider: \(name)").font(.caption).foregroundStyle(Look.quiet)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Look.Gap.medium) { words; Spacer(minLength: 0); provider }
+                VStack(alignment: .leading, spacing: Look.Gap.hair) { words; provider }
+            }
+        } else {
+            words
+        }
+    }
 }
 
-/// What the person said. Pale, and with a line that says so, when the agent never got it.
+/// What the person said. Pale when the agent never got it. Whoever shows it says so under it, with what can be done.
 struct PromptBubble: View {
     var text: String
-    var isLost = false
+    var lost: String?
 
     var body: some View {
+        let isLost = lost != nil
         let shape = UnevenRoundedRectangle(cornerRadii: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 4, topTrailing: 18), style: .continuous)
         HStack {
             Spacer(minLength: Look.Gap.wide * 2)
-            VStack(alignment: .trailing, spacing: Look.Gap.hair) {
-                Text(text).foregroundStyle(isLost ? Look.quiet : Look.ink).textSelection(.enabled)
-                    .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
-                    .background(isLost ? Look.sunken : Look.actWash, in: shape)
-                    .overlay { if isLost { shape.strokeBorder(Look.line) } }
-                if isLost { Text(ModelWords.didNotArrive).font(.caption).foregroundStyle(Look.quiet).multilineTextAlignment(.trailing) }
-            }
+            Text(text).foregroundStyle(isLost ? Look.quiet : Look.ink).textSelection(.enabled)
+                .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.medium)
+                .background(isLost ? Look.sunken : Look.actWash, in: shape)
+                .overlay { if isLost { shape.strokeBorder(Look.line) } }
         }
-        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)").accessibilityValue(isLost ? ModelWords.didNotArrive : "")
+        .accessibilityElement(children: .combine).accessibilityLabel("You: \(text)").accessibilityValue(lost ?? "")
     }
 }
 
@@ -114,8 +126,6 @@ struct Counts: View {
 extension EnvironmentValues {
     /// This phone, as the log of the conversation's computer has it.
     @Entry var deviceId = ""
-    /// What that computer said last of itself. It has the names of the models.
-    @Entry var machineInfo: MachineInfo?
 }
 
 /// A tool call: a step on the track.

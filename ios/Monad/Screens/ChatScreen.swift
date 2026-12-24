@@ -56,11 +56,19 @@ struct ChatScreen: View {
                     ProgressView().frame(maxWidth: .infinity).padding()
                 }
                 ForEach(Array(talk.items.enumerated()), id: \.element.id) { index, item in
-                    let isStep = isStep(index)
-                    ConversationRow(
-                        item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1), isLost: talk.didNotArrive(item.id),
-                        isOpen: Binding(get: { opened.contains(item.id) }, set: { if $0 { opened.insert(item.id) } else { opened.remove(item.id) } })
-                    )
+                    let isStep = isStep(index), lost = talk.didNotArrive(item.id) ? talk.lost(item.id) : nil
+                    VStack(alignment: lost == nil ? .leading : .trailing, spacing: 0) {
+                        ConversationRow(
+                            item: item, continuesUp: isStep && self.isStep(index - 1), continuesDown: isStep && self.isStep(index + 1), lost: lost?.words,
+                            note: talk.note(on: item.row),
+                            isOpen: Binding(get: { opened.contains(item.id) }, set: { if $0 { opened.insert(item.id) } else { opened.remove(item.id) } })
+                        )
+                        if let lost {
+                            under(lost, of: item.id)
+                        } else if talk.canTakeBack(item.id) {
+                            small("Take back") { await talk.takeBack(row: item.id) }.font(.caption).foregroundStyle(Look.act)
+                        }
+                    }
                     .padding(.bottom, isStep && self.isStep(index + 1) ? 0 : Look.Gap.large)
                 }
                 if talk.isAtEnd { ForEach(talk.outbox) { waiting($0) } }
@@ -153,7 +161,7 @@ struct ChatScreen: View {
         .onChange(of: talk.choiceProblem) { if sheet != .model, let problem = talk.choiceProblem { announce(problem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
-        .environment(\.deviceId, talk.deviceId).environment(\.machineInfo, talk.machine.info)
+        .environment(\.deviceId, talk.deviceId)
         .task { await talk.open() }
         .onDisappear {
             talk.machine.forgetNotice()
@@ -404,10 +412,9 @@ struct ChatScreen: View {
 
     /// A message that is not in the conversation yet.
     private func waiting(_ one: ConversationModel.Outgoing) -> some View {
-        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
-        return VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: .trailing, spacing: 4) {
             PromptBubble(text: one.prompt.text).opacity(0.6)
-            layout {
+            under {
                 switch one.state {
                 case .waiting(let isUnsure):
                     Text(isUnsure ? "Not sent again yet. Another message goes first. An earlier try may have arrived." : "Not sent yet. Another message goes first.")
@@ -431,9 +438,28 @@ struct ChatScreen: View {
                     small("Take back") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty || isAsked)
                 }
             }
-            .font(.caption).foregroundStyle(Look.act).multilineTextAlignment(.trailing)
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, Look.Gap.large)
+    }
+
+    /// At a message that the agent never got. VoiceOver has the words with the text.
+    private func under(_ lost: LostMessage, of row: Int64) -> some View {
+        under {
+            Text(lost.words).foregroundStyle(Look.quiet).padding(.vertical, Look.Gap.hair).accessibilityHidden(true)
+            switch lost {
+            case .again:
+                small("Send again") { await talk.sendAnew(row) }.opacity(talk.isSendingAnew ? 0 : 1).overlay { if talk.isSendingAnew { ProgressView().controlSize(.small) } }
+                    .disabled(talk.isSendingAnew)
+            case .chooseFirst where talk.canChoose: small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts")
+            case .chooseFirst, .none: EmptyView()
+            }
+        }
+    }
+
+    /// What became of a message and what can be done about it, under its text.
+    private func under(@ViewBuilder _ words: () -> some View) -> some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
+        return layout(words).font(.caption).foregroundStyle(Look.act).multilineTextAlignment(.trailing)
     }
 
     /// A word that can be tapped, with the room that a finger needs.
