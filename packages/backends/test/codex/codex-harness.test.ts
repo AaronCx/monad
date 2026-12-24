@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { type CodexBench, codexBench, plainCard, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
 import { command, patch } from "../fixtures/fake-responses.ts";
@@ -94,9 +95,9 @@ describe("the cards", () => {
     await monad.idle(id);
     // What it printed is in the log where every client looks for it.
     const end = monad.updates(id).findLast(({ status }) => status === "completed");
-    // Codex does not see that a command only reads where PowerShell runs it.
-    const title = process.platform === "win32" ? "cat read.txt" : `Read file '${inRepo("read.txt")[0]}'`;
-    expect(end).toMatchObject({ title, content: [{ type: "content", content: { type: "text", text: "what is in it\n" } }] });
+    // Codex does not see that a command only reads where PowerShell runs it, and PowerShell ends its lines in its own way.
+    const [title, text] = process.platform === "win32" ? ["cat read.txt", "what is in it\r\n"] : [`Read file '${inRepo("read.txt")[0]}'`, "what is in it\n"];
+    expect(end).toMatchObject({ title, content: [{ type: "content", content: { type: "text", text } }] });
   }, LIMIT);
 
   test("a patch: each file with what changes in it, and in words what no change of a text can say", async () => {
@@ -128,7 +129,10 @@ describe("the cards", () => {
     expect(gone.changes).toEqual([{ path: inRepo("b.txt")[0] as string, old: "b\n", new: "" }, { path: inRepo("d.txt")[0] as string, old: "c\n", new: "d\n" }]);
     expect(gone.missing).toBeUndefined();
     await monad.idle(id);
-    expect([there("b.txt", "c.txt"), read("d.txt")]).toEqual([[false, false], "d\n"]);
+    // On Windows Codex can fail to take away a file that it did not make (record 0020), and says so. The log then has it as failed.
+    const said = monad.updates(id).findLast(({ status }) => status === "completed" || status === "failed")?.status;
+    const isDone = isDeepStrictEqual(there("b.txt", "c.txt", "d.txt"), [false, false, true]) && read("d.txt") === "d\n";
+    expect([said, isDone]).toEqual(process.platform === "win32" && said === "failed" ? ["failed", false] : ["completed", true]);
   }, LIMIT);
 
   test("a new file where one is: the card shows the text that goes away, also of one that comes while the question waits", async () => {

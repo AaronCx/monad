@@ -141,6 +141,14 @@ Codex has to ask. The tests of a crash in this record were not run there either,
 Windows, so the sentence on the card would be wrong there: with a yes the command always runs without one. It needs a
 sentence of its own before Windows is added.
 
+Two things more came out when the tests of this record ran on GitHub's Windows on 2026-12-24:
+
+- **A patch of Codex's often cannot delete or move a file there that Codex did not make itself.** After the yes it says `Failed to delete file`, or
+  `Failed to remove original` and then both files are there. No program of monad's holds the file: it can be removed right after, a command can
+  remove it, and Codex's patch program can when it is started alone. What stops it inside a running Codex is not known. The log has the change as
+  failed, so nobody is told something wrong, but a person's yes does nothing.
+- The card shows each command with PowerShell around it, because monad takes only the shells of macOS and Linux off.
+
 A Mac with Intel's chip was not run.
 
 On a Linux that forbids the sandbox Codex is `not_available`, and the list and the login say why. The gate would refuse each start there.
