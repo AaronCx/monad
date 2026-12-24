@@ -1,4 +1,4 @@
-import { CODEX_UNKNOWN, type CodexLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
+import { CODEX_HINTS, CODEX_UNKNOWN, type CodexLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
@@ -215,8 +215,8 @@ const UNKNOWN: HarnessLook = { state: "unknown" };
 export interface HarnessesOptions {
   /** Looks whether Claude Code could run a session now. Never throws, and ends its program when the signal aborts. */
   lookAtClaude: (signal: AbortSignal) => Promise<HarnessLook>;
-  /** The same for Codex (codexLooks). */
-  lookAtCodex: (signal: AbortSignal) => Promise<CodexLook>;
+  /** The same for Codex (codexLooks). With `again` it goes by nothing that a look saw before. */
+  lookAtCodex: (signal: AbortSignal, again: boolean) => Promise<CodexLook>;
   /** Whether Codex is available on this kind of computer. Where it is not, no phone hears of it: nobody can change that. */
   hasCodex: boolean;
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
@@ -233,6 +233,8 @@ export class Harnesses {
   private readonly stopping = new AbortController();
   private readonly claude: Kept<HarnessLook>;
   private readonly codex: Kept<CodexLook>;
+  /** The next look at Codex starts it. */
+  private again = false;
   /** The servers on this computer that are only knocked at, by their address: two names can be one server. */
   private readonly servers = new Map<string, Kept<HarnessLook>>();
   /** Those that are asked for their models. */
@@ -240,7 +242,24 @@ export class Harnesses {
 
   constructor(private readonly options: HarnessesOptions) {
     this.claude = new Kept(() => options.lookAtClaude(this.stopping.signal), lookCounts);
-    this.codex = new Kept(() => options.lookAtCodex(this.stopping.signal), lookCounts);
+    this.codex = new Kept(() => {
+      const { again } = this;
+      this.again = false;
+      return options.lookAtCodex(this.stopping.signal, again);
+    }, lookCounts);
+  }
+
+  /** After a look that begins from now on and starts Codex, whatever another one saw before. */
+  private tryCodex(): Promise<CodexLook> {
+    this.again = true;
+    return this.codex.anew();
+  }
+
+  /** A session with Codex did not start. Where the next one would not either, the list says so in a moment. */
+  sessionFailed(): void {
+    if (!this.stopping.signal.aborted) {
+      void this.tryCodex();
+    }
   }
 
   /** The list as far as it is known now, in the words for this computer. */
@@ -250,7 +269,7 @@ export class Harnesses {
 
   /** The list for the computer's own person, after a new look at everything: Codex is always in it, with the reason, and without its models. */
   async look(computer: Computer): Promise<HarnessEntry[]> {
-    const codex = this.codex.fresh();
+    const codex = this.tryCodex(); // Somebody can have signed in just now, or wants to know why no session starts.
     const asked: Promise<unknown>[] = [this.claude.fresh(), codex];
     const native = this.native((server) => {
       asked.push(server.fresh());
@@ -288,7 +307,9 @@ export class Harnesses {
    */
   async lookFor(backend: string): Promise<void> {
     if (parseBackendId(backend)?.kind === "codex-acp") {
-      await (this.options.hasCodex && atMost(CODEX_LOOK_FOR_MS, this.codex.anew()));
+      if (this.options.hasCodex && !(await atMost(CODEX_LOOK_FOR_MS, this.codex.anew()))) {
+        this.codex.seen = { state: "unreachable", hint: CODEX_HINTS.unreachable }; // Until the look ends. What was seen before is no answer.
+      }
       return;
     }
     let looking: Promise<unknown> = Promise.resolve();
@@ -364,11 +385,13 @@ const CATCH_UP_MS = 500;
 const LOOK_FOR_MS = 2000;
 /** A start of a session takes some seconds too, and a look at Codex one at most, but where Codex hangs. */
 const CODEX_LOOK_FOR_MS = 20_000;
-async function atMost(ms: number, done: Promise<unknown>): Promise<void> {
-  const { promise: late, resolve } = Promise.withResolvers<void>();
-  const timer = setTimeout(resolve, ms);
-  await Promise.race([done, late]);
+/** Whether it was done by then. */
+async function atMost(ms: number, done: Promise<unknown>): Promise<boolean> {
+  const { promise: late, resolve } = Promise.withResolvers<false>();
+  const timer = setTimeout(() => resolve(false), ms);
+  const isDone = await Promise.race([done.then(() => true), late]);
   clearTimeout(timer);
+  return isDone;
 }
 
 /** Where the address of a server is written, for the person at the computer. */

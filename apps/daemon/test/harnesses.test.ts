@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -547,12 +547,57 @@ describe("what was seen is kept", () => {
       await end({ state: "ready" });
       expect(await looking).toBe("ready");
     });
+
+    test("a start does not go by what was seen before where the look takes too long: Codex hangs, and would in a session", async () => {
+      const { look, end } = looks();
+      const harnesses = set(look);
+      harnesses.list(BOX);
+      await end({ state: "ready" });
+      const { promise: waited, resolve } = Promise.withResolvers<void>();
+      const timer = spyOn(globalThis, "setTimeout").mockImplementation(((done: () => void, ms: number) => {
+        expect(ms).toBe(20_000);
+        void waited.then(done);
+      }) as unknown as typeof setTimeout);
+      const looking = harnesses.lookFor("codex-acp");
+      timer.mockRestore();
+      expect(harnesses.list(BOX)[1]?.state).toBe("ready");
+      resolve();
+      await looking;
+      expect(harnesses.list(BOX)[1]).toEqual({ ...entry, state: "unreachable", hint: "Codex does not start. For the reason run on the computer: monad harness" });
+      // It ends all the same, and what it says counts.
+      await end({ state: "ready" });
+      expect(harnesses.list(BOX)[1]?.state).toBe("ready");
+    });
+
+    test("a look goes by what another one saw before, but not at the computer, and not where a session did not start since", async () => {
+      const { look, end } = looks();
+      const again: boolean[] = [];
+      const harnesses = set((_signal, more) => {
+        again.push(more);
+        return look();
+      });
+      harnesses.list(BOX);
+      harnesses.sessionFailed(); // One is under way, which may have seen too early what is wrong now.
+      expect(again).toEqual([false]);
+      await end({ state: "ready" });
+      await Bun.sleep(0);
+      expect(again).toEqual([false, true]);
+      await end({ state: "ready" });
+      const started = harnesses.lookFor("codex-acp");
+      await end({ state: "ready" });
+      await started;
+      const looking = harnesses.look(BOX);
+      await end({ state: "ready" });
+      await looking;
+      expect(again).toEqual([false, true, false, true]);
+    });
   });
 
   test("the end of monadd ends the look, and waits until its program is gone", async () => {
-    let ended = 0;
+    let [begun, ended] = [0, 0];
     const slow = (signal: AbortSignal) =>
       new Promise<HarnessLook>((resolve) => {
+        begun += 1;
         signal.addEventListener("abort", async () => {
           await Bun.sleep(20);
           ended += 1;
@@ -563,6 +608,8 @@ describe("what was seen is kept", () => {
     void harnesses.look(BOX);
     await harnesses.close();
     expect(ended).toBe(2);
+    harnesses.sessionFailed(); // A session that was starting is ended too, and nobody would wait for this look.
+    expect(begun).toBe(2);
   });
 });
 

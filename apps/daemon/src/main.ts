@@ -231,6 +231,7 @@ const scratchRoot = join(stateDir, "scratch");
 // model's, and Codex also where it is not available yet, which is how it gets there (decision record 0020).
 const codexTestServer = testMode ? process.env.MONAD_CODEX_TEST_SERVER : undefined;
 const codexTest = codexTestServer === undefined ? {} : { testServer: codexTestServer, passedOn: [`${process.platform}-${process.arch}`] };
+const startCodex = createCodexBackend(codexTest);
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager: SessionManager = new SessionManager({
@@ -246,7 +247,14 @@ const manager: SessionManager = new SessionManager({
       copiedFrom: (id) => store.writing.copiedFrom(id),
       commandEnvFile: join(stateDir, "claude-command-env.sh"),
     }),
-    codex: createCodexBackend(codexTest),
+    codex: async (...session) => {
+      try {
+        return await startCodex(...session);
+      } catch (error) {
+        harnesses.sessionFailed();
+        throw error;
+      }
+    },
     native: createNativeBackend({
       scratchRoot,
       shellEnv: "minimal",

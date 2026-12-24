@@ -46,9 +46,9 @@ beforeAll(async () => {
 afterAll(() => on?.close());
 
 let count = 0;
-const startWith = async (more: object, text = "go", id = `start-${++count}`) => {
+const startWith = async (more: object, text = "go", id = `start-${++count}`, { phone } = on) => {
   const body = { backend: "codex-acp", mode: "interactive", ownCopy: false, prompt: { id, text }, ...more };
-  return await on.phone.send("POST", "/app/v1/sessions", { body, nonce: await on.phone.challenge() });
+  return await phone.send("POST", "/app/v1/sessions", { body, nonce: await phone.challenge() });
 };
 /** A session that a phone started, whose model answers the first message with `items`. */
 async function started(more: object, ...items: Parameters<typeof bench.model.next.push>): Promise<string> {
@@ -58,7 +58,7 @@ async function started(more: object, ...items: Parameters<typeof bench.model.nex
   return SessionSummarySchema.parse(json).id;
 }
 const refusal = ({ status, json }: { status: number; json: any }) => [status, json?.error?.code, json?.error?.message];
-const entry = async () => MachineResponseSchema.parse((await on.phone.machine()).json).backends?.find(({ id }) => id === "codex-acp");
+const entry = async ({ phone } = on) => MachineResponseSchema.parse((await phone.machine()).json).backends?.find(({ id }) => id === "codex-acp");
 const summary = async (id: string) => (await on.phone.send("GET", `/app/v1/sessions/${id}`)).json;
 const post = (path: string, body: object = {}) => on.phone.send("POST", `/app/v1/sessions/${path}`, { body });
 const say = async (id: string, text: string) =>
@@ -76,7 +76,7 @@ test("the list has Codex with its models and their efforts, which cost no questi
   expect(models?.length).toBeGreaterThan(3);
   expect(models?.every(({ id, name, efforts }) => /^gpt-\d/.test(id) && name !== "" && (efforts?.length ?? 0) > 1)).toBe(true);
   const others = bench.model.others.length;
-  await Promise.all(Array.from({ length: 10 }, entry));
+  await Promise.all(Array.from({ length: 10 }, () => entry()));
   expect([bench.model.requests, bench.model.others.length, left()]).toEqual([[], others, []]);
 });
 
@@ -289,6 +289,25 @@ describe("a Codex that is not ready", () => {
     expect(backends[1]?.detail).toContain(`${bench.codexHome}, is something that monad does not know: rules.`);
     rmSync(rules, { recursive: true });
     expect((await startWith({ projectId: on.projectId })).status).toBe(200);
+  });
+
+  test("because of something that no look had seen: the start says it with the reason, and from then on the list does", async () => {
+    const org = new CodexMonadd({}, "business");
+    try {
+      await org.start();
+      await waitFor(async () => (await entry(org))?.state === "ready", "the first look");
+      // The rules of an account's organization, which Codex asks for once an hour.
+      rmSync(join(org.bench.codexHome, "cloud-config-bundle-cache.json"));
+      org.bench.model.bundle = { requirements_toml: { enterprise_managed: [{ id: "one", name: "Everybody", contents: 'allowed_approval_policies = ["never", "untrusted", "on-request"]\n' }] } };
+      const refused = refusal(await startWith({}, "go", "the-same", org));
+      expect(refused).toEqual([502, "start_failed", expect.stringMatching(/^An organization or this computer has rules of its own for Codex\. .*\.$/)]);
+      expect(refusal(await startWith({}, "go", "the-same", org))).toEqual(refused);
+      await waitFor(async () => (await entry(org))?.state === "not_installed", "the look after it");
+      expect((await entry(org))?.hint).toBe(STOPPED);
+      expect(refusal(await startWith({}, "go", "another", org))).toEqual([400, "backend_unavailable", STOPPED]);
+    } finally {
+      await org.close();
+    }
   });
 });
 

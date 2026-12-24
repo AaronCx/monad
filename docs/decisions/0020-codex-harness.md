@@ -109,7 +109,7 @@ the end. It has `_meta["monad.sh/printed"]: "note"`, because the command did not
 - **A start that hangs** is ended after 30 seconds, and says `Codex did not answer in time, so monad ended it.` Before that the session was
   running for good and could only be stopped.
 - **A monadd that is killed** cannot take the folder of a start away. It stays in the computer's temporary folder, with the names of the session's
-  and of Codex's folder in it and no text of the session.
+  and of Codex's folder in it and no text of the session. Two small ones stay where that happens during a look.
 - **A gate that ended Codex** says why in the log, without the folder. A message that it did not let through waits. Where the cause is still
   there, the next start says it again.
 - **A start that fails** says what to do where it is known: `monad harness` where a program is missing, the login where nobody is signed in. For
@@ -203,11 +203,14 @@ that is not ready has no models, or, as with Claude Code, those that the last se
   had one with a sign-in without an account, which `login status` takes for one and no session does.
 - **What the try costs**, on a Mac with Apple's chip: 1.1 to 1.5 seconds, about one of the processor, and six or seven small questions of
   Codex's to the account's server. So one that held counts for an hour. It is made again when the file of the sign-in is another one (monad looks at its time
-  and not into it), and after any look that was not ready. Every start of a session has its own trial all the same.
+  and not into it), after any look that was not ready, after a session of anybody's that did not start, and for `monad harness`. Every start of a session
+  has its own trial all the same.
 - **A start waits for a new look**, at most 20 seconds, and only a `ready` Codex starts. Any other is refused before a folder or a session is
-  made, with 400 `backend_unavailable` and the sentence of the table. The refusal is not kept: the same request can come again as it is.
+  made, with 400 `backend_unavailable` and the sentence of the table. The refusal is not kept: the same request can come again as it is. Where the
+  look is not done by then Codex counts as `unreachable` until it is, whatever the one before said: a session would hang as well.
 - **What the look could not see** comes with the start itself: 502 `start_failed`, with the sentence that the session's log has, and again each time that the same
   start is sent. Its session is there and closed. The rules of an organization are such a thing: Codex asks for them once an hour, and the look counts as long.
+  From then on the list says it too, after a second or two.
 - **The same rules as with Claude Code**, by the same code: a project, its own copy, a folder of an area, a plain chat, the same start sent twice, the limits.
   Codex reads no settings of a folder, so its list of models and efforts holds in every one, and what is not in it is refused before a start. An
   effort without a model has to be one that some model has. The model that Codex takes by itself has all of them, which a test holds.
@@ -228,6 +231,8 @@ what a phone gets of a command that runs. monadd's tests make both.
 
 - **The real account and a real model.** Everything here ran against a model server and an issuer on loopback, with a made-up sign-in. The first real
   sign-in shows whether the plan's limits, the account's settings and the lasting connection behave as Codex's source says.
+- **A sign-in that OpenAI took back.** Codex keeps it, starts with it, and learns of it from the first message. So the list has Codex as ready, the answer fails, and
+  the log has what Codex says about it.
 - **monad's checks.** The gate drops tool servers, so Codex has no `run_checks`. A person can have it run the same commands, and each asks.
 - **The folder's `AGENTS.md`.** The gate holds every folder for untrusted, so Codex does not read it by itself (record 0019).
 - **The words of an answer that failed.** The adapter sends Codex's own words as if the model had said them, and then an error without any.
