@@ -293,7 +293,7 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var isLoadingOlder = false
     /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
     private var screens = 0
-    /// Something lies over it: a sheet, or the app's own lock. The screen says so. The question of the phone for a finger is none, although the app
+    /// The screens of it with something over them: a sheet, or the app's own lock. The question of the phone for a finger is none, although the app
     /// is not in front then either: the computer can want it a second time right after.
     private var covered: Set<UUID> = [] { didSet { cameOnScreen() } }
     private(set) var queueRevision = UUID()

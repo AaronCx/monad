@@ -24,7 +24,7 @@ struct ConversationRow: View {
         case .tool(let call): ToolStep(item: item, call: call, continuesUp: continuesUp, continuesDown: continuesDown, isOpen: $isOpen)
         case .plan(let entries): plan(entries)
         case .stopped: note("stop.circle", Look.quiet)
-        case .failure, .refused: note("exclamationmark.triangle", Look.failed)
+        case .failure, .refused: note("exclamationmark.triangle", Look.failed, at: .leading)
         case .options: note("slider.horizontal.3", Look.quiet)
         case .other: note("ellipsis.circle", Look.quiet)
         }
@@ -59,7 +59,8 @@ struct ConversationRow: View {
     }
 
     /// The words of the app, and what the agent or the computer says under them, in quotes and beside a line, so that all of it is seen as such.
-    @ViewBuilder private func note(_ symbol: String, _ tint: Color) -> some View {
+    /// `place`: where the words stand without any of those. What went wrong can take several lines, and begins where they do.
+    @ViewBuilder private func note(_ symbol: String, _ tint: Color, at place: Alignment = .center) -> some View {
         if let note {
             let label = label(note, symbol, tint)
             if let said = note.said {
@@ -70,19 +71,19 @@ struct ConversationRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
             } else {
-                label.frame(maxWidth: .infinity)
+                label.frame(maxWidth: .infinity, alignment: place)
             }
         }
     }
 
-    /// Who had the chat then is not who says what stands below, so the name is at the other end and says what it is.
+    /// Who had the chat then is not who says what stands below. So the name is at the other end, or above the words, and says what it is.
     @ViewBuilder private func label(_ note: RowNote, _ symbol: String, _ tint: Color) -> some View {
         let words = Label(note.words, systemImage: symbol).font(.footnote).foregroundStyle(tint)
         if let name = note.provider {
             let provider = Text(verbatim: "Provider: \(name)").font(.caption).foregroundStyle(Look.quiet)
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: Look.Gap.medium) { words; Spacer(minLength: 0); provider }
-                VStack(alignment: .leading, spacing: Look.Gap.hair) { words; provider }
+                VStack(alignment: .leading, spacing: Look.Gap.hair) { provider; words }
             }
         } else {
             words

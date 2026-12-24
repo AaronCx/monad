@@ -134,8 +134,7 @@ struct ModelList<Under: View>: View {
         let name = isDefault ? ModelWords.defaultEffort : ModelWords.name(ofEffort: effort)
         let isOn = isDefault ? efforts.marked == nil : efforts.marked == effort, canBeChosen = canChoose && (!isDefault || efforts.canBeDefault)
         return Button { efforts.choose(effort) } label: {
-            Chip(text: name, isOn: isOn, isOff: !isOn && !canBeChosen).opacity(busy == part ? 0.3 : 1)
-                .overlay { if busy == part { ProgressView().controlSize(.small) } }
+            Chip(text: name, isOn: isOn, isOff: !isOn && !canBeChosen, isBusy: busy == part)
         }
         .disabled(!canBeChosen || busy != nil)
         .accessibilityLabel(Text(verbatim: "\(ModelWords.effort), \(name)"))

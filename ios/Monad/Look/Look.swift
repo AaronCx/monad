@@ -257,6 +257,8 @@ struct Chip: View {
     var isOn = false
     /// It cannot be chosen now.
     var isOff = false
+    /// It is being changed. The sign for that is where the words were, so nothing lies over them and it stays as wide.
+    var isBusy = false
 
     var body: some View {
         HStack(spacing: Look.Gap.hair) {
@@ -266,6 +268,7 @@ struct Chip: View {
                 if let end { Text(end).fixedSize() }
             }
         }
+        .opacity(isBusy ? 0 : 1).overlay { if isBusy { ProgressView().controlSize(.small) } }
         .font(.footnote.weight(isOn ? .semibold : .medium))
         .foregroundStyle(isOff ? Look.quiet : isOn ? Look.act : Look.ink)
         .padding(.horizontal, Look.Gap.medium)

@@ -412,7 +412,7 @@ struct ChatScreen: View {
             Group {
                 if talk.canChoose {
                     Button { sheet = .model } label: {
-                        Chip(text: words, end: paid).multilineTextAlignment(.leading).opacity(talk.isChanging ? 0.3 : 1).overlay { if talk.isChanging { ProgressView().controlSize(.small) } }
+                        Chip(text: words, end: paid, isBusy: talk.isChanging).multilineTextAlignment(.leading)
                             .frame(minHeight: 44).contentShape(.rect)
                     }
                     .accessibilityValue(talk.isChanging ? ModelWords.changing : "").accessibilityHint("Shows the models and efforts")
