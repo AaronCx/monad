@@ -321,6 +321,17 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         #expect(rows.compactMap(\.call).map(\.status) == [ToolCall.stopped, .completed])
     }
 
+    /// What the first one printed is not the second one's, and the yes to the first was none to the second.
+    @Test func aCallThatBeginsAgainAfterItsEndIsAnotherCall() {
+        let first = [asks(1, "go"), calls(2, "t", ["status": "in_progress"]), question(3, "t", "ls"), answer(4, "t", "y"), prints(5, "t", "A\n"), prints(6, "t", Self.note, isNote: true)]
+        let steps = build(first + [ends(7, "t", "A\nB\n"), calls(8, "t", ["title": "make", "status": "in_progress"]), prints(9, "t", "C\n")]).compactMap(\.call)
+        #expect(steps.map(\.title) == ["ls", "make"] && steps.map(\.status) == [.completed, .inProgress])
+        #expect(steps.map(\.output) == ["A\nB\n", "C\n"] && steps.map(\.isPieces) == [nil, true])
+        #expect(steps.map(\.permission?.outcome) == [.allowed, nil])
+        // While it runs it is the same one, however often it is announced.
+        #expect(build(first + [calls(7, "t", ["status": "in_progress"])]).compactMap(\.call?.output) == ["A\n"])
+    }
+
     @Test func aChangeInTheMiddleOfALongFileIsThere() throws {
         let lines = (1...9000).map { "line number \($0) with \u{E9}" }
         var changed = lines
