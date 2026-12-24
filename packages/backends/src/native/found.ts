@@ -63,7 +63,7 @@ function isPlainName(name: string): boolean {
 /** The name with all that Ollama adds to a shorter one, in small letters: two that are one model to it are one text here. */
 export function wholeName(name: string): string {
   const short = name.toLowerCase().replace(/^registry\.ollama\.ai\//, "").replace(/^library\//, "");
-  return /:[^/]*$/.test(short) ? short : `${short}:latest`;
+  return short.lastIndexOf(":") > short.lastIndexOf("/") ? short : `${short}:latest`;
 }
 
 const Listed = z.object({ name: z.string(), digest: z.string().catch(""), remote_host: z.string().nullish().catch(undefined) });

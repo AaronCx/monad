@@ -670,16 +670,22 @@ describe("who may do what in a session is judged after that wait too", () => {
     mkdirSync(work);
     const folder = repo(join(work, "app"));
     const project = () => door.projects.all().find(({ path }) => path === folder) ?? door.projects.add(folder);
-    const area = await door.projects.addArea(work, "Developer");
-    const inArea = { folder: { areaId: area.id, path: ["app"] } };
+    const area = process.platform === "win32" ? undefined : await door.projects.addArea(work, "Developer"); // monad has none on Windows yet.
     const registered = { registered: true, repository: true };
-    const cases: Array<[what: string, more: object, then: () => unknown, refused: unknown[]]> = [
+    type Case = [what: string, more: object, then: () => unknown, refused: unknown[]];
+    const inThe = ({ id }: { id: string }): Case[] => {
+      const folder = { projectId: undefined, folder: { areaId: id, path: ["app"] } };
+      return [
+        ["the folder is not registered any more", { ...folder, shown: { folder: registered } }, () => door.projects.remove(project().id), [409, "folder_changed"]],
+        ["the same, and the app says nothing of it", folder, () => door.projects.remove(project().id), [403, "permissions_refused", "picked_folder"]],
+        ["the area left the list", { ...folder, shown: { folder: registered } }, () => door.projects.remove(id), [404, "project_unavailable"]],
+      ];
+    };
+    const cases: Case[] = [
       ["the phone may not any more", {}, () => door.forbidSkip(), [403, "permissions_refused", "allow_on_computer"]],
       ["the folder left the list", {}, () => door.projects.remove(project().id), [404, "project_unavailable"]],
       ["the server is another one", { shown: { provider: pc } }, () => s.configure("http://192.0.2.8:11434/v1", [PC, NEW]), [409, "agreement_needed"]],
-      ["the folder is not registered any more", { ...inArea, projectId: undefined, shown: { folder: registered } }, () => door.projects.remove(project().id), [409, "folder_changed"]],
-      ["the same, and the app says nothing of it", { ...inArea, projectId: undefined }, () => door.projects.remove(project().id), [403, "permissions_refused", "picked_folder"]],
-      ["the area left the list", { ...inArea, projectId: undefined, shown: { folder: registered } }, () => door.projects.remove(area.id), [404, "project_unavailable"]],
+      ...(area ? inThe(area) : []),
     ];
     for (const [what, more, then, refused] of cases) {
       s.goes();
@@ -691,15 +697,17 @@ describe("who may do what in a session is judged after that wait too", () => {
       expect([what, ...refusal(answer), ...(answer.json.error.reason ? [answer.json.error.reason] : []), made()]).toEqual([what, ...refused, nothing]);
     }
     const why = (reason: string) => ({ permissions: "skip", why: reason });
-    expect(refusals()).toEqual([why("allow_on_computer"), why("picked_folder")]);
+    expect(refusals()).toEqual([why("allow_on_computer"), ...(area ? [why("picked_folder")] : [])]);
 
     // What was not so before and is then, counts as well.
     s.goes();
     door.forbidSkip();
-    door.projects.remove(project().id);
-    const again = await door.projects.addArea(work, "Developer");
-    const shown = { provider: pc, folder: registered };
-    const begun = await s.during(start({ folder: { areaId: again.id, path: ["app"] }, shown }), () => {
+    let where: object = { projectId: project().id };
+    if (area) {
+      door.projects.remove(project().id);
+      where = { folder: { areaId: (await door.projects.addArea(work, "Developer")).id, path: ["app"] } };
+    }
+    const begun = await s.during(start({ ...where, shown: { provider: pc, folder: registered } }), () => {
       s.appears();
       allow(s, phone);
       project();
