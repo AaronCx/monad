@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CLAUDE_CODE_VERSION, claudeCanDecide, vendorSessionMeta } from "../src/index.ts";
+import { fileURLToPath } from "node:url";
+import { CannotDecideError } from "@aaroncx/engine";
+import { AcpClientBackend, CLAUDE_CODE_VERSION, CLAUDE_HARNESS, claudeCanDecide, vendorSessionMeta } from "../src/index.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -10,11 +12,17 @@ import { removeDir } from "./fixtures/remove-dir.ts";
  * for that. What it then does: vendor-auto.test.ts.
  */
 
+const FAKE_AGENT = fileURLToPath(new URL("./fixtures/fake-agent.ts", import.meta.url));
+
 let root: string;
+const cleanups: Array<() => Promise<unknown>> = [];
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "monad-decides-"));
 });
-afterEach(() => removeDir(root));
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
+  await removeDir(root);
+});
 
 const put = (path: string, content: unknown) => {
   mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -80,4 +88,52 @@ test("its options: no list of what to ask but for what goes beyond the answer, n
     const { permissions = "auto", ...rest } = other as { permissions?: string };
     expect(optionsOf({ ...rest, permissions })).toEqual(optionsOf(rest));
   }
+});
+
+test("the vendor's word that it took the mode counts for nothing: monad compares what it reports, also as a message leaves", async () => {
+  const started = async (...flags: string[]) => {
+    const log = join(root, `${crypto.randomUUID()}.jsonl`);
+    const backend = await AcpClientBackend.start({
+      harness: CLAUDE_HARNESS,
+      decides: true,
+      command: [process.execPath, FAKE_AGENT, `--log=${log}`, ...flags],
+      cwd: root,
+      monadSessionId: "monad-session",
+      hooks: {
+        onUpdate() {},
+        requestPermission: () => Promise.reject(new Error("not asked")),
+        setAgentSessionId() {},
+        onError() {},
+        onVendorModeChange() {},
+        replayLog: () => [],
+      },
+      env: process.env,
+      sessionMeta: {},
+      stderr: "ignore",
+    });
+    cleanups.push(() => backend.close());
+    await backend.newSession();
+    const sent = () => readFileSync(log, "utf8").includes('"session/prompt"');
+    return { backend, sent };
+  };
+  const why = (step: Promise<unknown>) => step.then(() => "decides", (error: unknown) => (error instanceof CannotDecideError ? error.why : String(error)));
+  const say = (backend: AcpClientBackend, text: string) => backend.prompt({ sessionId: "monad-session", prompt: [{ type: "text", text }] }, () => {});
+
+  const honest = await started("--mode-option");
+  expect(await why(honest.backend.setSessionMode("interactive"))).toBe("decides");
+  // Another model takes the mode away, with no word about it: nothing is sent.
+  honest.backend.useOptions({ backend: "claude-acp", model: "haiku" });
+  expect([await why(say(honest.backend, "go")), honest.sent()]).toEqual(["model", false]);
+  honest.backend.useOptions({ backend: "claude-acp", model: "opus" });
+  expect([await why(say(honest.backend, "go")), honest.sent()]).toEqual(["decides", true]);
+
+  const small = await started("--mode-option");
+  await small.backend.applyOptions({ model: "haiku" });
+  expect(await why(small.backend.setSessionMode("interactive"))).toBe("model");
+  // It names no mode, or its two reports differ.
+  expect(await why((await started()).backend.setSessionMode("interactive"))).toBe("harness");
+  expect(await why((await started("--mode-option", "--report-mode=default")).backend.setSessionMode("interactive"))).toBe("harness");
+  // It offers none, or refuses it.
+  expect(await why((await started("--mode-option", "--modes=default,plan")).backend.setSessionMode("interactive"))).toBe("harness");
+  expect(await why((await started("--mode-option", "--refuse-mode=auto")).backend.setSessionMode("interactive"))).toBe("harness");
 });

@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
@@ -208,6 +209,8 @@ describe("what can decide by itself", () => {
     s.devices.allow("auto", [s.phone.id]);
     s.devices.revoke(s.phone.id, "computer");
     expect([s.devices.mayNow("auto"), s.devices.mayNow("skip")]).toEqual([[], []]);
+    const { db } = s.devices as unknown as { db: Database };
+    expect([db.query("SELECT * FROM app_may_auto").all(), db.query("SELECT * FROM app_may_skip").all()]).toEqual([[], []]);
   });
 
   test("the log says as it begins what a person has to know", async () => {
@@ -352,6 +355,29 @@ describe("a vendor that cannot", () => {
     expect(s.log("permissions_changed").at(-1)).toMatchObject({ to: "ask", reason: "model" });
   });
 
+  test("nor is it, where the session names it as it rests: that ends it at once", async () => {
+    const s = await setup(false);
+    s.manager.setOptions(s.id, { backend: "claude-acp", model: "small" });
+    s.manager.setPermissions(s.id, "auto", s.by1);
+    s.world.refuses = ({ model }) => (model === "small" ? new CannotDecideError("model", "it took acceptEdits") : undefined);
+    (await s.turn()).end();
+    await s.idle();
+    s.manager.setOptions(s.id, { backend: "claude-acp", model: "large" });
+    s.manager.setPermissions(s.id, "auto", s.by1);
+    s.manager.setOptions(s.id, { backend: "claude-acp", model: "small" });
+    expect(s.log("permissions_changed").at(-1)).toMatchObject({ to: "ask", reason: "model" });
+  });
+
+  test("a vendor that did not do it for another reason says nothing of the model", async () => {
+    const s = await setup(false);
+    s.manager.setOptions(s.id, { backend: "claude-acp", model: "small" });
+    s.manager.setPermissions(s.id, "auto", s.by1);
+    s.world.refuses = () => new CannotDecideError("harness", "it reports default");
+    (await s.turn()).end();
+    await s.idle();
+    expect([s.log("permissions_changed").at(-1)?.reason, s.manager.whyNot(s.id, "auto", s.phone.id)]).toEqual(["harness", undefined]);
+  });
+
   test("is found out as the message leaves: nothing went out, and it goes to one that asks", async () => {
     const s = await setup();
     const { createBackend } = s.manager as unknown as { createBackend: (...args: unknown[]) => Promise<Backend> };
@@ -404,6 +430,28 @@ describe("the end of it", () => {
       message: "From now on this session asks. What Claude was doing was stopped. Commands that it has started can go on.",
     });
     expect(s.log("turn_ended")).toEqual([{ stopReason: "cancelled" }]);
+  });
+
+  test("a question that is open then is settled by who did it", async () => {
+    const s = await setup();
+    await s.turn();
+    const backend = s.now();
+    backend.obeys = false;
+    const asked = backend.ask();
+    s.manager.askAgain(s.id, { kind: "device", deviceId: "other", name: "Other" });
+    expect(await soon(asked)).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(s.log("permission_resolved").at(-1)).toMatchObject({ by: "Other", deviceId: "other" });
+  });
+
+  test("the time that it has to stop is its own, and not that of the vendor after it", async () => {
+    const s = await setup(true, { stopDecidingMs: 30 });
+    await s.turn();
+    const backend = s.now();
+    s.manager.submit(s.id, s.message());
+    s.manager.askAgain(s.id);
+    await until(() => s.now() !== backend && s.now().turns.length === 1, "the next message");
+    await Bun.sleep(60);
+    expect([s.now().closed, s.manager.inTurn(s.id)]).toEqual([false, true]);
   });
 
   test("somebody who pressed Stop as well holds the queue, as ever", async () => {

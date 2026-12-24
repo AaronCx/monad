@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import { asksAgain, type BackendHooks, PermissionsRefusedError, type SessionBackend, SessionManager, SessionStore, STOPS_ASKING, writeAppConfig } from "@aaroncx/engine";
+import { asksAgain, type BackendHooks, CannotDecideError, PermissionsRefusedError, type SessionBackend, SessionManager, SessionStore, STOPS_ASKING, writeAppConfig } from "@aaroncx/engine";
 import {
   APP_CAPABILITIES,
   AppPermissionsSchema,
@@ -100,7 +100,7 @@ afterEach(async () => {
 type CanDecide = true | PermissionsRefusal | undefined;
 
 /** A monadd in this process with both listeners, a registered folder with a session in it, and a phone. */
-async function setup(harness: { canDecide?: CanDecide } = {}) {
+async function setup(harness: { canDecide?: CanDecide; notWith?: string } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-permissions-")));
   cleanups.push(() => removeDir(root));
   const [home, cwd] = [join(root, "home"), join(root, "app")];
@@ -118,6 +118,9 @@ async function setup(harness: { canDecide?: CanDecide } = {}) {
     idleEndMs: 0,
     createBackend: async (record, hooks) => {
       await gate.wait;
+      if (record.permissions === "auto" && record.model !== undefined && record.model === harness.notWith) {
+        throw new CannotDecideError("model", "it took acceptEdits");
+      }
       const backend = new Backend(hooks, record.permissions === "auto");
       hooks.setAgentSessionId(`vendor-${record.id}`);
       backends.set(record.id, backend);
@@ -1091,6 +1094,23 @@ test("a phone hears of each word by itself what it can choose, and why Claude ca
   const own = manager.createRecord({ cwd: project.path, backend: "native:pc/m", trust: "trusted" }).id;
   expect(await offered(`/app/v1/sessions/${own}/options`)).toEqual(says("harness_cannot"));
   expect(APP_CAPABILITIES).toContain("auto-v1");
+});
+
+test("a model that turned out to have no automatic mode is refused before anything is made", async () => {
+  const s = await setup({ canDecide: true, notWith: "small" });
+  const { door, phone, project, manager, backends } = s;
+  const { start, raise } = calls(phone);
+  door.devices.allow("auto", [phone.deviceId as string]);
+  const { id } = (await start(project.id, "auto", { model: "small" })).json;
+  await waitFor(() => backends.get(id)?.prompts.length === 1, "the first message");
+  expect([backends.get(id)?.decides, manager.permissionsOf(id).permissions]).toEqual([false, "ask"]);
+  const before = manager.list().length;
+  expect(whole(await start(project.id, "auto", { model: "small" }))).toEqual(because("model_cannot", "auto"));
+  expect(manager.list()).toHaveLength(before);
+  backends.get(id)?.turns[0]?.();
+  await waitFor(() => !manager.inTurn(id), "the end of the answer");
+  expect(whole(await raise(id, "auto"))).toEqual(because("model_cannot", "auto"));
+  expect((await start(project.id, "auto", { model: "large" })).json).toMatchObject({ permissions: "auto" });
 });
 
 /** What a phone sends and gets in the examples that both sides share, in this order. */
