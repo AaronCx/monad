@@ -16,6 +16,9 @@ struct CodexExamples: Decodable {
     struct Card: Decodable { var name: String; var card: JSONValue }
     var requests: [Request]
     var cards: [Card]
+    /// The one that `log` is about.
+    var command: String
+    var log: [LogEvent]
 
     static func read() throws -> Self { try JSONDecoder().decode(Self.self, from: fixture("codex-examples")) }
 }
@@ -80,5 +83,42 @@ struct CodexExamples: Decodable {
         #expect(cards.map(\.heading) == ["Run this command?", "Change these 2 files?", "Allow this?"])
         #expect(cards.map(\.whyNotWhole) == [nil, nil, nil] && cards.map(\.allowOnce?.id) == ["allow_once", "allow_once", "allow_once"])
         #expect(cards.map(\.reject?.id) == ["decline", "cancel", "cancel"])
+    }
+
+    // MARK: What a command prints
+
+    @Test func aCommandWhileItRunsAndAfterIt() throws {
+        let examples = try CodexExamples.read()
+        let states = try examples.log.indices.map { last in
+            let rows = build(Array(examples.log[...last]))
+            #expect(rows.count == 1)
+            return try #require(rows.first?.call)
+        }
+        #expect(examples.log.map(\.seq) == [75, 77, 78, 80, 81])
+        #expect(states.allSatisfy { $0.title == examples.command && $0.kind == .execute && $0.purpose == nil })
+        #expect(states.dropFirst().allSatisfy { $0.command == examples.command && $0.name == "exec_command" })
+        #expect(states.map(\.output) == [nil, nil, nil, "one\n", "zero\none\ntwo\n"] && states.map(\.isPieces) == [nil, nil, nil, true, nil])
+        #expect(states.map(\.isAsking) == [false, true, false, false, false] && states.last?.permission?.outcome == .allowed)
+        #expect(states.map(\.isOver) == [false, false, false, false, true] && states.last?.status == .completed && states.last?.allowedInstead == nil)
+    }
+
+    /// The phone asks for what is before its first row. The answer to a question makes none, so where a page begins with one, it comes a second time.
+    @Test func aCommandThatAPageCuts() async throws {
+        let recorded = [asks(74, "Count")] + (try CodexExamples.read().log)
+        let made = [
+            asks(1, "Count"), calls(2, "t", ["title": "make", "status": "in_progress"]), prints(3, "t", "1\n"), says(4, "It runs."), prints(5, "t", "2\n"),
+            prints(6, "t", "\n[The rest comes when the command has ended.]", isNote: true), ends(7, "t", "0\n1\n2\n3\n"),
+        ]
+        for log in [recorded, recorded.dropLast(), made, made.dropLast()] {
+            for cut in 1..<log.count {
+                let store = try MachineStore()
+                await store.begin("s", with: EventPage(events: Array(log[cut...]), isFirst: false, startsInTurn: true))
+                let first = try #require(try await store.rows(of: "s").first?.position)
+                _ = try await store.prepend(EventPage(events: log.filter { $0.seq < first }, isFirst: true), to: "s", before: first)
+                #expect(try await store.rows(of: "s") == build(Array(log)), "cut before \(log[cut].seq)")
+            }
+        }
+        // Neither the piece nor the end says what it belongs to.
+        #expect(recorded.suffix(2).map { build([$0]).first?.call?.kind } == [.execute, .execute])
     }
 }
