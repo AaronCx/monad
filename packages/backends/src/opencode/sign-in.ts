@@ -83,10 +83,10 @@ interface Kept {
 
 const withSignal = ({ wayOut: _, ...options }: OpencodeSignInOptions): AskOptions => ({ ...options, signal: options.signal ?? new AbortController().signal });
 
-/** Runs one of opencode's own commands about sign-ins, and gives its answer. */
+/** Runs one of opencode's own commands about sign-ins, and gives its answer. What a terminal tells its programs, as at Ctrl-C, is not for it. */
 async function auth({ command: [program = ""], startIn, env }: OpencodeStart, words: string[], signal: AbortSignal): Promise<string> {
   // `--standalone`: without it opencode leaves a service of its own running.
-  const run = Bun.spawn([program, "--standalone", "auth", ...words], { cwd: startIn, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal });
+  const run = Bun.spawn([program, "--standalone", "auth", ...words], { cwd: startIn, env, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal, detached: true });
   const said = await new Response(run.stdout).text();
   if ((await run.exited) !== 0) {
     throw new Error(`opencode did not do this: auth ${words[0]}`);
@@ -99,24 +99,32 @@ async function keptIn(start: OpencodeStart, signal: AbortSignal): Promise<Kept[]
   return all.flatMap(({ id: provider, connections }) => connections.map(({ id, method }) => ({ provider, id, by: method === "key" ? ("key" as const) : ("link" as const) })));
 }
 
-/** Takes away the sign-ins of these providers that `isOver` names, and says for the next look whether any is left. Nobody but this computer hears of it. */
-async function takeAway(providers: readonly string[], isOver: (kept: Kept) => boolean, options: AskOptions): Promise<Kept[]> {
+/** Takes away what `whichOf` picks of the sign-ins that there are, and says for the next look whether any is left. Nobody but this computer hears of it. */
+async function takeAway(whichOf: (kept: Kept[]) => Kept[], options: AskOptions): Promise<{ kept: Kept[]; over: Kept[] }> {
   const { env, signal } = options;
   return await askOpencode({ ...options, connect: OPENCODE_PROVIDERS }, (start) =>
     inTurn(env, signal, async () => {
       const kept = await keptIn(start, signal);
-      const over = kept.filter((each) => providers.includes(each.provider) && isOver(each));
+      const over = whichOf(kept);
+      if (over.length > 0) {
+        noteSignIn(env); // Before it as well: somebody can stop this in the middle.
+      }
       for (const { provider, id } of over) {
         await auth(start, ["logout", provider, id], signal);
       }
       (over.length < kept.length ? noteSignIn : forgetSignIn)(env);
-      return over;
+      return { kept, over };
     }),
   );
 }
 
 /** For what comes after a sign-in, which takes two or three seconds. */
 const AFTER_MS = 30_000;
+/**
+ * How long opencode has to end by itself once somebody stops it: the terminal told it as well, and it ends in a moment then. Told
+ * twice, it says so in words of its programmers'.
+ */
+const STOP_MS = 3_000;
 
 /** The names of the ways that these were made with. */
 const namesOf = (kept: Kept[]): string[] =>
@@ -136,21 +144,41 @@ export async function opencodeSignIns(options: OpencodeSignInOptions = {}): Prom
 }
 
 /**
- * opencode's own sign-in, at the terminal of this program: a key is typed into opencode, and nothing of monad's sees it. Gives whether it
- * came to its end. It then takes the place of those that were there `before` with the same provider: of several opencode goes on using
- * the first. `before` is what opencodeSignIns gave, and asking that makes opencode's database, for which two first starts at once would
- * be one too many.
+ * opencode's own sign-in, at the terminal of this program: a key is typed into opencode, and nothing of monad's sees it. It ends when
+ * opencode does, and only `settleSignIn` says what came of it: opencode ends with 0 also where somebody stopped it early. Call
+ * opencodeSignIns before it, which makes opencode's database: two first starts at once would be one too many for that.
  */
-export async function signInOpencode(name: string, { ids }: OpencodeSignedIn, options: OpencodeSignInOptions = {}): Promise<boolean> {
+export async function signInOpencode(name: string, options: OpencodeSignInOptions = {}): Promise<void> {
   const { provider, words } = OPENCODE_SIGN_INS[name] as OpencodeSignIn;
   const all = withSignal(options);
   noteSignIn(all.env); // Before it as well: somebody can end this program as soon as opencode has the sign-in.
-  const code = await askOpencode({ ...all, connect: [provider], provider, isOnline: true, proxy: options.wayOut }, async ({ command: [program = ""], startIn, env }) => {
-    const run = Bun.spawn([program, "--standalone", "auth", "login", ...words], { cwd: startIn, env: { ...env, TERM: (all.env ?? process.env).TERM }, stdin: "inherit", stdout: "inherit", stderr: "inherit", signal: all.signal });
-    return await run.exited;
+  await askOpencode({ ...all, connect: [provider], provider, isOnline: true, proxy: options.wayOut }, async ({ command: [program = ""], startIn, env }) => {
+    all.signal.throwIfAborted();
+    const run = Bun.spawn([program, "--standalone", "auth", "login", ...words], { cwd: startIn, env: { ...env, TERM: (all.env ?? process.env).TERM }, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    let late: Timer | undefined;
+    const stop = () => {
+      late = setTimeout(() => {
+        run.kill(); // It puts the terminal right.
+        late = setTimeout(() => run.kill("SIGKILL"), STOP_MS);
+      }, STOP_MS);
+    };
+    all.signal.addEventListener("abort", stop, { once: true });
+    await run.exited;
+    all.signal.removeEventListener("abort", stop);
+    clearTimeout(late);
   });
-  await takeAway([provider], ({ id }) => code === 0 && ids.includes(id), { ...all, signal: AbortSignal.timeout(AFTER_MS) }); // Also where somebody stopped it.
-  return code === 0;
+}
+
+/**
+ * Whether a sign-in came to its end: opencode keeps one with this provider that was not there `before`. It takes the place of those
+ * from before, because of several opencode goes on using the first. Where none came nothing changes.
+ */
+export async function settleSignIn(name: string, { ids }: OpencodeSignedIn, options: OpencodeSignInOptions = {}): Promise<boolean> {
+  const { provider } = OPENCODE_SIGN_INS[name] as OpencodeSignIn;
+  const isNew = (each: Kept) => each.provider === provider && !ids.includes(each.id);
+  const older = (kept: Kept[]) => (kept.some(isNew) ? kept.filter((each) => each.provider === provider && !isNew(each)) : []);
+  // In a time of its own: also where somebody stopped the sign-in.
+  return (await takeAway(older, { ...withSignal(options), signal: AbortSignal.timeout(AFTER_MS) })).kept.some(isNew);
 }
 
 /**
@@ -163,7 +191,8 @@ export async function signOutOpencode(name: string | undefined, options: Opencod
   }
   const way = name === undefined ? undefined : OPENCODE_SIGN_INS[name];
   const anywhere = { ...withSignal(options), passedOn: [`${process.platform}-${process.arch}`] };
-  return namesOf(await takeAway(way === undefined ? OPENCODE_PROVIDERS : [way.provider], ({ by }) => way === undefined || by === way.by, anywhere));
+  const named = (kept: Kept[]) => kept.filter(({ provider, by }) => way === undefined || (provider === way.provider && by === way.by));
+  return namesOf((await takeAway(named, anywhere)).over);
 }
 
 /** Every model that a session can run on with the sign-ins that there are, without the bound of a list for a phone. */

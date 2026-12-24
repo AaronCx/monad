@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OPENCODE_SIGN_INS, opencodeSignIns, signOutOpencode } from "@aaroncx/backends";
@@ -29,33 +29,42 @@ afterEach(() => bench.close());
 /** Takes the colours and the moves of the cursor out of what a terminal gets. */
 const plain = (text: string): string => text.replaceAll(new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, "g"), "").replaceAll("\r", "");
 
-/** Runs the command at a terminal of its own. Each of `typed` goes in once the screen has its text. */
-async function atTerminal(args: string[], ...typed: Array<[seen: string, keys: string]>): Promise<{ code: number; screen: string }> {
+/** What is typed, or what is done in place of it, once the screen has a text or a function says so, and after `ms`: 200 where nothing is said. */
+type Typed = [seen: string | (() => boolean), keys: string | ((pid: number) => unknown), ms?: number];
+
+/** Runs the command at a terminal of its own. A question is on the screen a moment before somebody can type an answer. */
+async function atTerminal(args: string[], ...typed: Typed[]): Promise<{ code: number; screen: string }> {
+  return await onScreen([process.execPath, MAIN, ...args], typed);
+}
+
+async function onScreen(command: string[], typed: Typed[]): Promise<{ code: number; screen: string }> {
   let raw = "";
   let from = 0;
   const waiting = [...typed];
   const decoder = new TextDecoder();
-  const run = Bun.spawn([process.execPath, MAIN, ...args], {
+  const run = Bun.spawn(command, {
     env,
     terminal: {
       cols: 100,
       rows: 40,
-      data(terminal, data) {
+      data(_, data) {
         raw += decoder.decode(data, { stream: true });
-        const [next] = waiting;
-        const at = next === undefined ? -1 : plain(raw).indexOf(next[0], from);
-        if (next !== undefined && at !== -1) {
-          from = at + next[0].length;
-          waiting.shift();
-          // The question is on the screen a moment before somebody can type an answer.
-          setTimeout(() => terminal.write(next[1]), 200);
-        }
       },
     },
   });
+  const typing = setInterval(() => {
+    const [[seen, keys, ms = 200] = []] = waiting;
+    const at = typeof seen === "string" ? plain(raw).indexOf(seen, from) : seen?.() ? from : -1;
+    if (seen !== undefined && keys !== undefined && at !== -1) {
+      from = at + (typeof seen === "string" ? seen.length : 0);
+      waiting.shift();
+      setTimeout(() => (typeof keys === "string" ? run.terminal?.write(keys) : keys(run.pid)), ms);
+    }
+  }, 5);
   const limit = setTimeout(() => run.kill("SIGKILL"), 60_000);
   const code = await run.exited;
   clearTimeout(limit);
+  clearInterval(typing);
   expect({ waiting, screen: plain(raw) }).toEqual({ waiting: [], screen: expect.any(String) });
   return { code, screen: plain(raw) };
 }
@@ -67,7 +76,8 @@ async function without(...args: string[]) {
   return { code: await run.exited, stdout, stderr };
 }
 
-const names = async () => (await opencodeSignIns({ env: bench.env, passedOn: [THIS_KIND], machine: [] })).names;
+const signIns = () => opencodeSignIns({ env: bench.env, passedOn: [THIS_KIND], machine: [] });
+const names = async () => (await signIns()).names;
 const marked = () => existsSync(join(bench.state, "opencode/sign-in"));
 const asked = () => new Set(bench.outside.map((line) => line.split(" ")[1]));
 
@@ -134,8 +144,7 @@ describe.skipIf(NOT_HERE)("a key", () => {
     expect(await names()).toEqual(["openrouter", "openai"]);
     const again = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", `${KEY}-two\r`]);
     expect(again.screen).toContain("You are signed in with OpenAI already. This takes its place once it is done.\n");
-    const { ids } = await opencodeSignIns({ env: bench.env, passedOn: [THIS_KIND], machine: [] });
-    expect(ids).toHaveLength(2);
+    expect((await signIns()).ids).toHaveLength(2);
     // OpenRouter, where somebody is signed in too, is asked nothing for it.
     expect(bench.outside).toEqual([]);
   });
@@ -157,7 +166,93 @@ describe.skipIf(NOT_HERE)("a link and a code", () => {
   });
 });
 
+describe.skipIf(NOT_HERE)("a sign-in that somebody stops", () => {
+  // It takes a connection and says nothing, as a provider that is slow, or whose network in between holds everything up.
+  const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => {} } });
+  beforeEach(() => {
+    env.MONAD_TEST_PROXY = `http://127.0.0.1:${silent.port}`;
+  });
+  afterAll(() => silent.stop(true));
+
+  test.each([
+    ["chatgpt", "openai", "\x03"],
+    ["supergrok", "xai", "\x1b"],
+    ["copilot", "copilot", "\x03"],
+  ] as const)("%s, while its provider has not said a word yet: it is none, and the sign-in from before stays", async (name, before, key) => {
+    await signedIn(bench, before);
+    const was = await signIns();
+    expect(was.names).toEqual([before]);
+    // opencode ends with 0 then.
+    const { code, screen } = await atTerminal(["login", "opencode", name], ["Starting authorization", key, 300]);
+    expect(screen).toEndWith(`\nThe sign-in did not finish, and nothing changed. Try again with: monad harness login opencode ${name}\n`);
+    expect([code, await signIns(), marked()]).toEqual([1, was, true]);
+  });
+
+  test("at a code, where the terminal tells opencode too: opencode says only what is for a person", async () => {
+    // What Ctrl-C is there: a signal to every program of the terminal. A code would need a provider.
+    const { code, screen } = await atTerminal(["login", "opencode", "chatgpt"], ["Starting authorization", (pid) => process.kill(-pid, "SIGINT")]);
+    expect([code, screen]).toEqual([1, expect.not.stringMatching(/SIG|shutdown/)]);
+    expect(screen).toEndWith("\nThe sign-in did not finish, and nothing changed. Try again with: monad harness login opencode chatgpt\n");
+  });
+
+  test("and an opencode that hangs then is ended, with nothing left of it", async () => {
+    let opencode = 0;
+    const { code } = await atTerminal(["login", "opencode", "chatgpt"], ["Starting authorization", async (pid) => {
+      opencode = Number((await new Response(Bun.spawn(["pgrep", "-P", String(pid)]).stdout).text()).trim());
+      process.kill(opencode, "SIGSTOP");
+      process.kill(pid, "SIGTERM");
+    }]);
+    expect([code, opencode > 0]).toEqual([1, true]);
+    expect(() => process.kill(opencode, 0)).toThrow("ESRCH");
+  });
+
+  test("while monad still looks: nothing changed, and no folder is left", async () => {
+    await signedIn(bench, "openai");
+    const was = await signIns();
+    env.TMPDIR = join(bench.root, "tmp");
+    mkdirSync(env.TMPDIR);
+    // The look has begun once both of its folders are there.
+    const looks = () => readdirSync(join(bench.root, "tmp")).length === 2;
+    for (const args of [["login", "opencode", "anthropic"], ["models", "opencode"]]) {
+      const { code, screen } = await atTerminal(args, [looks, "\x03", 0]);
+      expect([code, screen.replace("^C", "").trim()]).toEqual([1, "Stopped. With whom opencode is signed in shows: monad harness"]);
+      expect([readdirSync(env.TMPDIR), await signIns()]).toEqual([[], was]);
+    }
+  });
+
+  test("right after opencode has the key: that one counts, and the one from before is gone", async () => {
+    await signedIn(bench, "chatgpt");
+    const { ids } = await signIns();
+    // As often as somebody can press it.
+    const tells = async (pid: number) => {
+      for (const _ of Array(20)) {
+        try {
+          process.kill(-pid, "SIGINT");
+        } catch {
+          return; // It has ended.
+        }
+        await Bun.sleep(100);
+      }
+    };
+    const { code, screen } = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", `${KEY}\r`], ["Connected to OpenAI", tells, 0]);
+    expect([code, screen.includes("opencode is signed in with OpenAI for monad.")]).toEqual([0, true]);
+    const now = await signIns();
+    expect([now.names, now.ids.length, now.ids.includes(ids[0] as string)]).toEqual([["openai"], 1, false]);
+  });
+});
+
 describe.skipIf(NOT_HERE)("without a sign-in", () => {
+  test("where monad cannot see what came of one, it says so and not that it failed or worked", async () => {
+    const turns = join(bench.state, "opencode/starting");
+    const breaks = () => {
+      rmSync(turns);
+      mkdirSync(turns);
+    };
+    const { code, screen } = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", breaks], [() => true, `${KEY}\r`]);
+    expect(code).toBe(1);
+    expect(screen).toEndWith("\nmonad could not see what came of this sign-in. How opencode stands, and with whom it is signed in, shows: monad harness\n");
+  });
+
   test("a Claude plan has a sentence of its own, a pipe is no terminal, and Enter changes nothing", async () => {
     const plan =
       "opencode cannot use a Claude plan, and monad has no way around that. For your plan start a session with Claude Code, which is what monad run does by itself. With an API key of Anthropic's, paid by use: monad harness login opencode anthropic\n";
@@ -203,6 +298,17 @@ describe.skipIf(NOT_HERE)("signed in", () => {
     } finally {
       await on.close();
     }
+  });
+
+  test("a sign-out that somebody stops in the middle: a list from before does not count any more", async () => {
+    await signedIn(bench, "openrouter", "google");
+    const mark = () => readFileSync(join(bench.state, "opencode/sign-in"), "utf8");
+    const before = mark();
+    const stop = new AbortController();
+    const out = signOutOpencode(undefined, { env: bench.env, passedOn: [THIS_KIND], machine: [], signal: stop.signal }).then(() => "done", () => "stopped");
+    await waitFor(() => mark() !== before, "the first word of the sign-out");
+    stop.abort();
+    expect([await out, (await signIns()).ids.length > 0, marked()]).toEqual(["stopped", true, true]);
   });
 
   test("where opencode is not available, or was never there: a sign-in says so before it asks for anything, and a sign-out works", async () => {

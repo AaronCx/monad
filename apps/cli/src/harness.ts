@@ -8,6 +8,7 @@ import {
   opencodeModels,
   opencodeSignIns,
   requireCodex,
+  settleSignIn,
   signInCodex,
   signInOpencode,
   signOutCodex,
@@ -144,13 +145,13 @@ export async function lookAgain(): Promise<void> {
 }
 
 /** Has `work` end when somebody ends this program, or its terminal: Codex would go on alone, and sign them in later. */
-async function untilStopped<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+async function untilStopped<T>(work: (stop: AbortController) => Promise<T>): Promise<T> {
   const stop = new AbortController();
   const listener = () => stop.abort();
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   signals.forEach((signal) => process.on(signal, listener));
   try {
-    return await work(stop.signal);
+    return await work(stop);
   } finally {
     signals.forEach((signal) => process.off(signal, listener));
   }
@@ -166,7 +167,7 @@ async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promi
   if (hasCodexSignIn(options.env)) {
     terminal.write("You are signed out of Codex for monad now, until this sign-in is finished.\n\n");
   }
-  if (!(await untilStopped((signal) => signInCodex((text) => terminal.write(text), { ...options, signal })))) {
+  if (!(await untilStopped(({ signal }) => signInCodex((text) => terminal.write(text), { ...options, signal })))) {
     terminal.write(`\nThe sign-in did not finish, and nobody is signed in to Codex for monad now. Try again with: ${CODEX_LOGIN}\n`);
     return 1;
   }
@@ -231,7 +232,7 @@ function beforeOpencodeAsks({ title, by }: OpencodeSignIn): string {
     : `opencode shows a link and a code for ${title} now. Open the link on any device, type the code there, and come back.\n\n`;
 }
 
-async function loginOpencode(name: string | undefined, terminal: Terminal, options: OpencodeLoginOptions): Promise<number> {
+async function loginOpencode(name: string | undefined, terminal: Terminal, options: OpencodeLoginOptions, stop: AbortController): Promise<number> {
   if (name === "claude") {
     terminal.write(`${PLAN_OF_CLAUDE}\n`);
     return 1;
@@ -240,7 +241,11 @@ async function loginOpencode(name: string | undefined, terminal: Terminal, optio
     terminal.write(`This needs a terminal, because opencode asks you there. Run it in one: ${OPENCODE_LOGIN}\n`);
     return 1;
   }
-  const before = await opencodeSignIns(options); // First, because it says why opencode does not start where it does not.
+  const looking = opencodeSignIns(options); // First, because it says why opencode does not start where it does not.
+  if ((await terminal.quietly(looking)) === undefined) {
+    stop.abort();
+  }
+  const before = await looking;
   const picked = name ?? (await pickWay(terminal, before.names));
   const way = OPENCODE_SIGN_INS[picked ?? ""];
   if (picked === undefined || way === undefined) {
@@ -252,7 +257,15 @@ async function loginOpencode(name: string | undefined, terminal: Terminal, optio
   if (other !== undefined) {
     terminal.write(`You are signed in with ${OPENCODE_SIGN_INS[other]?.title}${other === picked ? " already" : ""}. This takes its place once it is done.\n\n`);
   }
-  if (!(await untilStopped((signal) => signInOpencode(picked, before, { ...options, signal })))) {
+  await signInOpencode(picked, options);
+  const settling = settleSignIn(picked, before, options).catch(() => undefined);
+  await terminal.quietly(settling); // It goes on whatever somebody types now.
+  const isDone = await settling;
+  if (isDone === undefined) {
+    terminal.write("\nmonad could not see what came of this sign-in. How opencode stands, and with whom it is signed in, shows: monad harness\n");
+    return 1;
+  }
+  if (!isDone) {
     terminal.write(`\nThe sign-in did not finish, and nothing changed. Try again with: ${OPENCODE_LOGIN} ${picked}\n`);
     return 1;
   }
@@ -285,6 +298,8 @@ async function listOpencodeModels(terminal: Terminal, options: OpencodeLoginOpti
 
 const USAGE = "monad harness: use monad harness, or monad harness login or logout with codex or opencode, or monad harness models opencode";
 
+const STOPPED = "\nStopped. With whom opencode is signed in shows: monad harness\n";
+
 /** `login opencode [name]`, `logout opencode [name]` and `models opencode`. */
 async function cmdOpencode([verb, , name, ...rest]: string[], terminal: Terminal, options: OpencodeLoginOptions): Promise<number> {
   const names = Object.keys(OPENCODE_SIGN_INS);
@@ -295,19 +310,29 @@ async function cmdOpencode([verb, , name, ...rest]: string[], terminal: Terminal
   if (!isName) {
     throw new Error(`monad harness ${verb} opencode: ${displayText(name)} is none of ${names.join(", ")}`);
   }
-  try {
-    return verb === "models" ? await listOpencodeModels(terminal, options) : await (verb === "login" ? loginOpencode : logoutOpencode)(name, terminal, options);
-  } catch (error) {
-    if (error instanceof GateError || error instanceof BackendSetupError) {
-      terminal.write(`${error.message}\n`); // Why opencode does not start here, and what to do.
-      return 1;
+  return await untilStopped(async (stop) => {
+    const all = { ...options, signal: stop.signal };
+    try {
+      if (verb === "login") {
+        return await loginOpencode(name, terminal, all, stop);
+      }
+      return verb === "models" ? await listOpencodeModels(terminal, all) : await logoutOpencode(name, terminal, all);
+    } catch (error) {
+      if (stop.signal.aborted) {
+        terminal.write(STOPPED);
+        return 1;
+      }
+      if (error instanceof GateError || error instanceof BackendSetupError) {
+        terminal.write(`${error.message}\n`); // Why opencode does not start here, and what to do.
+        return 1;
+      }
+      throw error;
+    } finally {
+      if (verb !== "models") {
+        await options.changed?.().catch(() => {}); // The person has done what they wanted all the same.
+      }
     }
-    throw error;
-  } finally {
-    if (verb !== "models") {
-      await options.changed?.().catch(() => {}); // The person has done what they wanted all the same.
-    }
-  }
+  });
 }
 
 export async function cmdHarness(
