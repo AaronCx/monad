@@ -98,6 +98,10 @@ export function startFakeResponses(): FakeResponses {
     idleTimeout: 0,
     async fetch(request) {
       const { pathname } = new URL(request.url);
+      // Codex asks for a lasting connection first, and goes on with plain requests when it gets this answer.
+      if (request.headers.get("upgrade") === "websocket") {
+        return new Response("no", { status: 426 });
+      }
       const raw = new Uint8Array(await request.arrayBuffer());
       const bytes = request.headers.get("content-encoding") === "zstd" ? Bun.zstdDecompressSync(raw) : raw;
       const text = new TextDecoder().decode(bytes);
@@ -113,7 +117,9 @@ export function startFakeResponses(): FakeResponses {
       const body = JSON.parse(text) as { model: string; tools?: unknown; input: Array<Record<string, unknown>> };
       const tools = [body.tools, ...body.input.map((item) => item.tools)].flatMap(namesIn);
       requests.push({ model: body.model, tools, input: body.input });
-      const planned = next.shift();
+      // Codex wants the conversation made shorter, which is no part of a turn.
+      const isCompaction = body.input.at(-1)?.type === "compaction_trigger";
+      const planned = isCompaction ? { type: "compaction", encrypted_content: "shorter" } : next.shift();
       const item = typeof planned === "function" ? planned(lastOutput(body.input)) : (planned ?? said("done"));
       count += 1;
       const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;

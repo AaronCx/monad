@@ -98,12 +98,13 @@ export const quoted = (text: string): string => JSON.stringify(text).replaceAll(
  * no web search, no questions but the ones about an action, and of the features only CODEX_FEATURES.
  *
  * `catalog` is the list of models that this version of Codex carries. With it Codex asks no server for one, which could
- * give a model more tools than were compared. `testServer` is for tests: a model server on this computer.
+ * give a model more tools than were compared. `testServer` is for tests: a server on this computer in place of the
+ * account's and the model's, for which Codex does all that it does for the real ones.
  */
 export function codexSettings(options: { catalog: string; featuresOn: string[]; testServer?: string }): string {
   const { catalog, featuresOn, testServer } = options;
   if (testServer !== undefined && new URL(testServer).hostname !== "127.0.0.1") {
-    throw new Error("a model server for tests is on this computer");
+    throw new Error("a server for tests is on this computer");
   }
   return [
     "# Written by monad before each start of Codex. A change here is lost.",
@@ -111,7 +112,7 @@ export function codexSettings(options: { catalog: string; featuresOn: string[]; 
     'cli_auth_credentials_store = "file"',
     "check_for_update_on_startup = false",
     'web_search = "disabled"',
-    ...(testServer === undefined ? [] : [`chatgpt_base_url = ${quoted(`${testServer}/backend-api/`)}`, 'model_provider = "test"']),
+    ...(testServer === undefined ? [] : [`chatgpt_base_url = ${quoted(`${testServer}/backend-api/`)}`, `openai_base_url = ${quoted(`${testServer}/v1`)}`]),
     "[analytics]",
     "enabled = false",
     "[agents]",
@@ -120,21 +121,8 @@ export function codexSettings(options: { catalog: string; featuresOn: string[]; 
     "enabled = false",
     "[features]",
     ...featuresOn.filter((name) => !CODEX_FEATURES.includes(name)).map((name) => `${name} = false`),
-    ...(testServer === undefined ? [] : ["[model_providers.test]", ...providerSettings(`${testServer}/v1`)]),
     "",
   ].join("\n");
-}
-
-/** A model server that speaks to Codex over plain requests, and gets each one once. */
-export function providerSettings(url: string): string[] {
-  return [
-    'name = "monad"',
-    `base_url = ${quoted(url)}`,
-    'wire_api = "responses"',
-    "request_max_retries = 0",
-    "stream_max_retries = 0",
-    "supports_websockets = false",
-  ];
 }
 
 /** What a Codex says of itself before it starts: the models it carries, and the features that are on by themselves. */

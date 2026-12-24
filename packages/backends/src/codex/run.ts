@@ -20,7 +20,7 @@ export interface GateFile {
   folder: string;
   /** Where the computer has settings for every Codex on it. */
   machine: string;
-  /** For tests: a model server on this computer. */
+  /** For tests: a server on this computer in place of the account's and the model's. */
   testServer?: string;
 }
 

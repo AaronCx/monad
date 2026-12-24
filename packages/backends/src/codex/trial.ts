@@ -1,5 +1,3 @@
-import { providerSettings } from "./home.ts";
-
 /**
  * The gate's own trial of Codex in a folder (gate.ts): the gate is the model, on a loopback port of its own, so what
  * Codex offers a model can be read, a command can be asked for, and nobody is sent anything.
@@ -56,10 +54,17 @@ export class TrialModel {
   private path = `/${crypto.randomUUID()}/responses`;
   private server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (request) => this.reply(request) });
 
-  /** The flags that make this server one of Codex's. */
+  /** The flags that make this server one of Codex's, which gets each request once. */
   get flags(): string[] {
-    const url = `http://127.0.0.1:${this.server.port}${this.path.replace(/\/responses$/, "")}`;
-    return providerSettings(url).flatMap((line) => ["-c", `model_providers.${TRIAL_PROVIDER}.${line.replace(" = ", "=")}`]);
+    const settings = {
+      name: "monad",
+      base_url: `http://127.0.0.1:${this.server.port}${this.path.replace(/\/responses$/, "")}`,
+      wire_api: "responses",
+      request_max_retries: 0,
+      stream_max_retries: 0,
+      supports_websockets: false,
+    };
+    return Object.entries(settings).flatMap(([name, value]) => ["-c", `model_providers.${TRIAL_PROVIDER}.${name}=${JSON.stringify(value)}`]);
   }
 
   /** Forgets the trial before. */

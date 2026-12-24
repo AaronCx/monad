@@ -19,7 +19,10 @@ export interface CodexStartOptions {
   trust?: TrustLevel;
   strangersConfig?: boolean;
   signal?: AbortSignal;
-  /** For tests: the programs, monad's own program, the computer's settings, and a model server on this computer. */
+  /**
+   * For tests: the programs, monad's own program, the computer's settings, and a server on this computer in place of the
+   * account's and the model's.
+   */
   pair?: Pick<CodexPair, "adapter"> & { codex: string | string[] };
   program?: string;
   machine?: string;

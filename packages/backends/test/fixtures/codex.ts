@@ -8,7 +8,8 @@ import { removeDir } from "./remove-dir.ts";
 
 /**
  * The pinned Codex behind the pinned adapter and monad's gate, for tests: with a home folder of its own, a made-up
- * model server on loopback and no account. What the tests look at is the disk and the servers, never what Codex says.
+ * sign-in, and one server on loopback in place of the account's and the model's. Codex takes it for the real ones, so it
+ * does what it does in a real session. What the tests look at is the disk and the server, never what Codex says.
  */
 
 type Message = { id?: number | string; method?: string; params?: any; result?: any; error?: { code: number; message: string; data?: unknown } };
@@ -153,7 +154,7 @@ export async function within<T>(what: string, promise: Promise<T>, limitMs = LIM
   }
 }
 
-export function codexBench(options: { signedIn?: boolean } = {}): CodexBench {
+export function codexBench(): CodexBench {
   // Under its real name: what Codex itself makes of another name has its own tests.
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-")));
   const [state, repo, user] = ["state", "repo", "user"].map((name) => join(root, name)) as [string, string, string];
@@ -162,9 +163,7 @@ export function codexBench(options: { signedIn?: boolean } = {}): CodexBench {
     mkdirSync(folder, { recursive: true });
   }
   Bun.spawnSync(["git", "init", "-q", repo]);
-  if (options.signedIn) {
-    writeFileSync(join(codexHome, "auth.json"), madeUpSignIn(), { mode: 0o600 });
-  }
+  writeFileSync(join(codexHome, "auth.json"), madeUpSignIn(), { mode: 0o600 });
   const model = startFakeResponses();
   const env = { ...process.env, HOME: user, ...(process.platform === "win32" ? { USERPROFILE: user } : {}), MONAD_HOME: state };
   const sessions: CodexSession[] = [];

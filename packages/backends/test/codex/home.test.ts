@@ -50,11 +50,11 @@ test("the settings are written anew each time, for the owner alone, and the sign
   }
 });
 
-test("a model server for tests is on this computer and nowhere else", () => {
+test("a server for tests is on this computer and nowhere else", () => {
   const settings = Bun.TOML.parse(codexSettings({ ...FACTS, testServer: "http://127.0.0.1:1" })) as Record<string, any>;
-  expect(settings.model_providers.test.base_url).toBe("http://127.0.0.1:1/v1");
+  expect([settings.openai_base_url, settings.chatgpt_base_url]).toEqual(["http://127.0.0.1:1/v1", "http://127.0.0.1:1/backend-api/"]);
   for (const testServer of ["https://example.com", "http://127.0.0.1.example.com", "http://0.0.0.0:1"]) {
-    expect(() => codexSettings({ ...FACTS, testServer })).toThrow("a model server for tests is on this computer");
+    expect(() => codexSettings({ ...FACTS, testServer })).toThrow("a server for tests is on this computer");
   }
 });
 

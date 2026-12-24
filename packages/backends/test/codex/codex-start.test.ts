@@ -32,7 +32,7 @@ const failure = (action: () => unknown): string => {
 
 /** Settings for a Codex without the gate, which leave all of its own on. */
 const withoutGate = ({ model: { url } }: CodexBench): string =>
-  `chatgpt_base_url = "${url}/backend-api/"\nmodel_provider = "test"\n[model_providers.test]\nname = "test"\nbase_url = "${url}/v1"\nwire_api = "responses"\nsupports_websockets = false\n`;
+  `chatgpt_base_url = "${url}/backend-api/"\nopenai_base_url = "${url}/v1"\n`;
 
 describe("a gate that is missing", () => {
   /** The start as step 7 has it, with the gate taken away. */
@@ -52,14 +52,22 @@ describe("a gate that is missing", () => {
   }, LIMIT);
 
   test("without a path the adapter starts a Codex of its own, and monad does not go on with it", async () => {
-    writeFileSync(join(bench.codexHome, "config.toml"), withoutGate(bench));
-    const { opened, error } = await without(({ env }) => {
-      env.CODEX_PATH = undefined;
-      env.CODEX_HOME = bench.codexHome;
-    });
-    // This is what makes the check necessary: nothing in the session's start says that the gate is not there.
-    expect(opened.result?.sessionId).toBeString();
-    expect(error).toBe(NO_REPORT);
+    // With all that is on by itself, Codex leaves things in its home that it does not behind the gate.
+    const own = codexBench();
+    try {
+      writeFileSync(join(own.codexHome, "config.toml"), withoutGate(own));
+      const session = await own.start({
+        change: ({ env }) => {
+          env.CODEX_PATH = undefined;
+          env.CODEX_HOME = own.codexHome;
+        },
+      });
+      // This is what makes the check necessary: nothing in the session's start says that the gate is not there.
+      expect(session.opened.result?.sessionId).toBeString();
+      expect(failure(() => session.start.confirm(session.id))).toBe(NO_REPORT);
+    } finally {
+      await own.close();
+    }
   }, LIMIT);
 
   test("nothing starts when monad's own program is not there", async () => {
@@ -146,7 +154,7 @@ describe("an account with a connector to its mail", () => {
   const find = { type: "tool_search_call", execution: "client", arguments: { query: "gmail" } };
 
   test("without the gate the model reads the mail, and nobody is asked", async () => {
-    const own = codexBench({ signedIn: true });
+    const own = codexBench();
     try {
       writeFileSync(join(own.codexHome, "config.toml"), withoutGate(own));
       const session = await own.start({
@@ -164,7 +172,7 @@ describe("an account with a connector to its mail", () => {
   }, LIMIT);
 
   test("behind the gate there is no connector", async () => {
-    const own = codexBench({ signedIn: true });
+    const own = codexBench();
     try {
       const signIn = readFileSync(join(own.codexHome, "auth.json"), "utf8");
       const session = await own.start({});
@@ -173,9 +181,9 @@ describe("an account with a connector to its mail", () => {
       expect(turn.asked).toEqual([]);
       expect(turn.output).toContain("unsupported call");
       expect(own.model.connectorCalls).toEqual([]);
-      // Codex asks the account whether a commit is to name Codex, which it tells the model, and nothing else. And it
-      // asks no other computer for anything.
-      expect([...new Set(own.model.others)]).toEqual(["GET /backend-api/wham/settings/user"]);
+      // Codex asks the account where its requests go, and whether a commit is to name Codex, which it tells the model.
+      // It asks for nothing else, and no other computer.
+      expect([...new Set(own.model.others)].toSorted()).toEqual(["GET /backend-api/wham/accounts/check", "GET /backend-api/wham/settings/user"]);
       expect(own.outside).toEqual([]);
       expect(readFileSync(join(own.codexHome, "auth.json"), "utf8")).toBe(signIn);
     } finally {

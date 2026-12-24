@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createWorktree } from "@aaroncx/engine";
@@ -73,11 +73,24 @@ describe("what the adapter has beside a message", () => {
     await asks(session, bench.repo);
   }, LIMIT);
 
-  test("a sign-in through the adapter: refused, and nothing is opened or written", async () => {
-    const { error } = await session.ask("authenticate", { methodId: "chat-gpt" });
-    expect(JSON.stringify(error)).toContain(REFUSED);
-    expect(existsSync(join(bench.codexHome, "auth.json"))).toBe(false);
-    await asks(session, bench.repo);
+  test("a sign-in through the adapter, where nobody is signed in: refused, and nothing is opened or written", async () => {
+    const own = codexBench();
+    try {
+      const signIn = join(own.codexHome, "auth.json");
+      rmSync(signIn);
+      const { opened, ask, start } = await own.start();
+      expect(opened.error?.message).toBe("Authentication required");
+      const { error } = await ask("authenticate", { methodId: "chat-gpt" });
+      expect(JSON.stringify(error)).toContain(REFUSED);
+      expect({ isThere: existsSync(signIn), ended: start.ended(), others: own.model.others, outside: own.outside }).toEqual({
+        isThere: false,
+        ended: undefined,
+        others: [],
+        outside: [],
+      });
+    } finally {
+      await own.close();
+    }
   }, LIMIT);
 });
 
