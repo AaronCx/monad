@@ -135,12 +135,19 @@ struct ChatScreen: View {
                     }
                     .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
                 case .waiting: WaitingMessagesScreen(talk: talk) { self.sheet = .model }.id(ObjectIdentifier(talk)).closeButton()
-                case .model: ModelScreen(talk: talk)
+                case .model:
+                    ModelScreen(talk: talk).navigationDestination(isPresented: .constant(talk.agreement != nil)) {
+                        AgreementScreen(
+                            page: talk.agreement, machine: talk.machine.name, yes: ModelWords.agree, whyNoYes: talk.whyNoYes, saw: { talk.saw($0, of: $1) },
+                            notNow: { talk.notNow() }, agree: { Task { if await talk.agree(), let choice = talk.spokenChoice { announce(choice) } } }) {}
+                    }
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
             }
-            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
+            .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions || talk.agreement != nil ? [.large] : [.medium, .large])
         }
+        // Only the model ends the page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it.
+        .comesBack(Binding(get: { sheet == .model }, set: { if $0 { sheet = .model } }), while: talk.agreement != nil)
         // Whoever does not see the notice would wait for an answer that cannot come. How many wait there is no news.
         .onChange(of: talk.waitsFor) { if talk.waitsFor != nil, let notice = talk.heldNotice { announce(notice) } }
         .onChange(of: talk.choiceProblem) { if sheet != .model, let problem = talk.choiceProblem { announce(problem) } }

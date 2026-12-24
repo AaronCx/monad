@@ -41,7 +41,10 @@ enum AgreementStep: String, CaseIterable {
         await demo.start(only: ["Studio"])
         if [.start, .startLarge].contains(self) { return try await start(demo) }
         let talk = demo.app.machines[0].conversation(session)
-        return Gallery.Stage(view: AnyView(InAConversation(talk: talk, isNew: self == .unfolded)), act: { try await open(talk, demo.studio) })
+        let chat = NavigationStack(path: .constant([1])) {
+            Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in ChatScreen(talk: talk, sheet: self == .unfolded ? nil : .model) }
+        }
+        return Gallery.Stage(view: AnyView(chat), act: { try await open(talk, demo.studio) })
     }
 
     private func open(_ talk: ConversationModel, _ studio: FakeMachine) async throws {
@@ -80,28 +83,6 @@ enum AgreementStep: String, CaseIterable {
 
     private func wait(_ isSo: () async -> Bool) async throws {
         guard await Demo.comes(isSo) else { throw Gallery.NotReached(name: rawValue) }
-    }
-}
-
-/// The page as the second one of the sheet on which the model of a conversation is chosen.
-private struct InAConversation: View {
-    let talk: ConversationModel
-    /// The sheet opens with the page.
-    let isNew: Bool
-
-    var body: some View {
-        NavigationStack(path: .constant([1])) { Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in ChatScreen(talk: talk) } }
-            .sheet(isPresented: .constant(!isNew || talk.agreement != nil)) {
-                NavigationStack {
-                    // Only the model ends the page. What iOS takes away while the phone is folded is no "Not now".
-                    ModelScreen(talk: talk).navigationDestination(isPresented: .constant(talk.agreement != nil)) {
-                        AgreementScreen(
-                            page: talk.agreement, machine: talk.machine.name, yes: ModelWords.agree, whyNoYes: talk.whyNoYes, saw: { talk.saw($0, of: $1) },
-                            notNow: { talk.notNow() }, agree: { Task { await talk.agree() } }) {}
-                    }
-                }
-                .tint(Look.act).presentationDetents(talk.agreement == nil ? [.medium, .large] : [.large])
-            }
     }
 }
 

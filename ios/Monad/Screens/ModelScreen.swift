@@ -3,7 +3,7 @@ import MonadModels
 import SwiftUI
 
 /// Where the model and the effort of a conversation are chosen, from the next message on. It stays open after a tap, so that one sees what
-/// came of it.
+/// came of it. Where the model of another provider would get the chat, `ChatScreen` shows the page that says so on top of this one.
 struct ModelScreen: View {
     var talk: ConversationModel
     /// The last tap here.
@@ -29,6 +29,8 @@ struct ModelScreen: View {
             .frame(maxWidth: Look.readingWidth, alignment: .leading).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .begins(at: talk.markedModel, hasRows: !talk.modelGroups.isEmpty).choosesOnlyByTaps()
+        // The finger that pulls is heard as it comes down, and not again while it moves the page: what it pulled for is seen at once.
+        .refreshable { await talk.lookAgain() }
         .background { Look.page.ignoresSafeArea() }
         // Below, where they move no row and are in sight wherever the tap was.
         .bottomBar(isShown: isChangingUnseen || problem != nil || !notices.isEmpty) {
@@ -41,9 +43,7 @@ struct ModelScreen: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: places) { movedAt = .now }
-        .onChange(of: [talk.optionsProblem, talk.optionsNotice]) { _, said in
-            for words in said.compactMap(\.self) { announce(words) }
-        }
+        .onChange(of: talk.optionsProblem) { if let problem = talk.optionsProblem { announce(problem) } }
         .navigationTitle(talk.harness.map(Exact.shown) ?? ModelWords.model)
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
@@ -55,23 +55,29 @@ struct ModelScreen: View {
             computer: Exact.shown(talk.machine.name), groups: talk.modelGroups, marked: talk.markedModel, busy: talk.isChoosing ? tapped : nil,
             canChoose: talk.canChoose && !isChangingUnseen,
             efforts: talk.showsEfforts
-                ? EffortChoice(values: talk.efforts, marked: talk.markedEffort, canBeDefault: talk.canChooseDefault, note: talk.effortsNote) {
-                    choose(.effort($0), effort: $0)
+                ? EffortChoice(values: talk.efforts, marked: talk.markedEffort, canBeDefault: talk.canChooseDefault, note: talk.effortsNote) { effort in
+                    tap(.effort(effort)) { await talk.choose(effort: effort) ? [talk.optionsNotice] : [] }
                 } : nil,
-            choose: { choose(.model($0.id), model: $0.choice?.id) },
+            // The sheet only moves the mark.
+            choose: { item in tap(.model(item.id)) { await talk.choose(item) == .done ? [talk.spokenChoice, talk.optionsNotice] : [] } },
             lookAgain: { Task { await talk.lookAgain() } },
             heard: { talk.touched(stays: $0) }
         ) {
+            if let note = talk.modelsNote { QuietLine(text: note) }
             if let note = talk.turnNote { QuietLine(text: note) }
         }
         .gesture(FingerDown { talk.touched() })
     }
 
-    private func choose(_ part: ModelPart, model: String? = nil, effort: String? = nil) {
+    /// `choose` gives what VoiceOver says of it, in one piece, or one part would cut the other off. A problem is heard by itself.
+    private func tap(_ part: ModelPart, _ choose: @escaping () async -> [String?]) {
         // The finger was on its way before that, and comes down on something else than it was meant for. Here that would be sent.
         if let movedAt, .now - movedAt < .seconds(0.5) { return }
         tapped = part
-        Task { await talk.choose(model: model, effort: effort) }
+        Task {
+            let said = await choose().compactMap(\.self)
+            if !said.isEmpty { announce(said.joined(separator: ". ")) }
+        }
     }
 
     /// Everything that can make something else in the list move. The foot takes room from what is scrolled to its end.
@@ -84,7 +90,7 @@ struct ModelScreen: View {
     }
     private var places: Places {
         Places(
-            groups: talk.modelGroups, efforts: talk.efforts, notes: [talk.turnNote, talk.effortsNote], foot: [problem] + notices, isChanging: isChangingUnseen)
+            groups: talk.modelGroups, efforts: talk.efforts, notes: [talk.modelsNote, talk.turnNote, talk.effortsNote], foot: [problem] + notices, isChanging: isChangingUnseen)
     }
 
     /// A change from before the sheet was closed is under way, and nobody knows here which row that was.
