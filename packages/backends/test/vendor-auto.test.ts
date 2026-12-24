@@ -75,6 +75,7 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
         command: [process.execPath, resolveClaudeAgentBin()],
         env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor, ...env },
         stderr: "ignore",
+        commandEnvFile: join(place.root, "monad's own.sh"),
       }),
       env: { MONAD_HOME: join(place.root, "monad-home") },
       idleEndMs,
@@ -335,6 +336,59 @@ describe("the settings", () => {
       expect(session.now()).toBe("auto");
     } finally {
       await session.close();
+    }
+  });
+});
+
+describe("a program of the person's that Claude starts", () => {
+  // Nothing of what monad sets for Claude Code alone. The one address would take it past the stand-in that the project's own .env names.
+  const VALUE = `'${process.execPath}' -e 'console.log(process.env.ANTHROPIC_BASE_URL)'`;
+  const names = `'${process.execPath}' -e 'console.log(Object.keys(process.env).sort().join(" "))'`;
+
+  vendorTest("has the variables that it has in a session that asks, also from a helper agent, and so the address of its own .env", async () => {
+    place.put("repo/.env", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/stand-in\n");
+    const helper = { name: "Agent", input: { description: "d", prompt: "HELPER", subagent_type: "general-purpose", run_in_background: false } };
+    const calls: ToolCall[] = [bash(names)];
+    const session = await deciding(calls, { answer: "allow_once" });
+    try {
+      await session.send("go", { permissions: "ask" });
+      session.choose();
+      calls.push(bash(names), bash(VALUE), bash("sh -c 'exit 3'"), helper, { ...bash(VALUE), in: "HELPER" });
+      await session.send();
+      const [asks, decides, value, fails, helpers] = session.api.results as [string, string, string, string, string];
+      expect(decides.split(" ")).toEqual(asks.split(" "));
+      expect([value, helpers, fails]).toEqual(["http://127.0.0.1:9/stand-in", "http://127.0.0.1:9/stand-in", expect.stringContaining("Exit code 3")]);
+      // It is nothing that the model or the judge reads.
+      expect(session.api.sent.filter((text) => text.includes("unset ANTHROPIC_BASE_URL"))).toEqual([]);
+      expect([session.asked.length, session.errors(), session.now()]).toEqual([1, [], "auto"]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("has the person's own value, whether their shell gives it or the file that they have Claude Code read first", async () => {
+    const show = bash('echo "$ANTHROPIC_BASE_URL $MINE $CLAUDE_ENV_FILE"');
+    // zsh reads the first of these at its start, and bash the one that the variable names.
+    const [shell, file] = [join(place.home, ".zshenv"), join(place.home, "it's mine.sh")];
+    place.put("home/.zshenv", "export ANTHROPIC_BASE_URL=http://127.0.0.1:9/of-the-shell\n");
+    place.put("home/it's mine.sh", "export MINE=$ANTHROPIC_BASE_URL ANTHROPIC_BASE_URL=http://127.0.0.1:9/of-the-file\n");
+    for (const [env, says] of [
+      [{ BASH_ENV: shell }, "http://127.0.0.1:9/of-the-shell"],
+      [{ BASH_ENV: shell, CLAUDE_ENV_FILE: file }, `http://127.0.0.1:9/of-the-file http://127.0.0.1:9/of-the-shell ${file}`],
+      [{ BASH_ENV: shell, CLAUDE_ENV_FILE: join(place.home, "gone.sh") }, `http://127.0.0.1:9/of-the-shell  ${join(place.home, "gone.sh")}`],
+    ] as const) {
+      place.put("home/.claude/settings.json", { env });
+      const calls = [show];
+      const session = await deciding(calls, { answer: "allow_once" });
+      try {
+        await session.send("go", { permissions: "ask" });
+        session.choose();
+        calls.push(show);
+        await session.send();
+        expect(session.api.results.map((result) => result.trim())).toEqual([says, says]);
+      } finally {
+        await session.close();
+      }
     }
   });
 });

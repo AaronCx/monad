@@ -4,7 +4,7 @@ import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness } from "./harness.ts";
@@ -127,6 +127,8 @@ export interface ClaudeBackendOptions {
   startedByPhone?: (sessionId: string) => boolean;
   /** VendorSessionTraits.copiedFrom of a session. Without it none is taken for a copy. */
   copiedFrom?: (sessionId: string) => string | undefined;
+  /** Where monad keeps commandEnv, in a folder of its own. Without it the commands of a Claude that decides by itself get what monad sets for Claude Code alone. */
+  commandEnvFile?: string;
 }
 
 /**
@@ -561,9 +563,14 @@ function changesIn(folder: string): string {
  *   process another, as only tests do: the judge is the vendor's server, and the
  *   user's settings, those in a folder that they name, and a profile of
  *   Anthropic's programs can each put another server in its place. Requests to
- *   the vendor's own are the same with it as without.
+ *   the vendor's own are the same with it as without. `commandEnvFile` keeps it
+ *   from the commands that Claude runs (commandEnv).
  */
-export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingRules = NO_RULES, address: string = VENDOR_ORIGIN): Record<string, unknown> {
+export function vendorSessionMeta(
+  session: VendorSessionTraits,
+  rules: RefusingRules = NO_RULES,
+  { address = VENDOR_ORIGIN, commandEnvFile }: { address?: string; commandEnvFile?: string } = {},
+): Record<string, unknown> {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
   const settings: Record<string, unknown> = {
@@ -596,8 +603,7 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
   if (decides) {
-    env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
-    env.ANTHROPIC_BASE_URL = address;
+    Object.assign(env, forClaudeAlone(address), commandEnvFile === undefined ? {} : { CLAUDE_ENV_FILE: commandEnvFile });
     options.disallowedTools = COMES_LATER;
   }
   if (decides || !vendorMayStartUserServers(session)) {
@@ -988,6 +994,37 @@ function settingsFiles(home: string, managed: string | undefined): string[] {
   ];
 }
 
+/** What monad gives a Claude Code that decides by itself beside what every session has, and no command that it runs. */
+function forClaudeAlone(address: string): Record<string, string> {
+  return { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", ANTHROPIC_BASE_URL: address };
+}
+
+/** A value of `env` in the settings that count in every folder, the last file's: that one stands above the others. */
+function ownEnv(name: string, home: string, managed: string | undefined): string | undefined {
+  const values = settingsFiles(home, managed).map((file) => inFile(file, ({ env }) => (env as Record<string, unknown> | null | undefined)?.[name]));
+  return values.findLast((value) => typeof value === "string") as string | undefined;
+}
+
+/**
+ * What the shell of a Claude Code that decides by itself runs before each command (its CLAUDE_ENV_FILE). A command gets everything
+ * that Claude Code has, and with it what monad set for that alone (forClaudeAlone). A program of the person's would then talk to
+ * Anthropic's address in place of the one in its own .env file, since a variable that is set stands above that. So it is taken out
+ * here, after the files that the shell reads at its start: another value than monad's is the person's, and stays. So does what
+ * their own settings of Claude Code set. The file that those name for this same purpose is read last, as in a session that asks.
+ */
+export function commandEnv(home: string, address: string = VENDOR_ORIGIN, managed: string | undefined = MANAGED[process.platform]): string {
+  const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+  const file = ownEnv("CLAUDE_ENV_FILE", home, managed);
+  return [
+    "# monad writes this file anew for each answer in which Claude decides by itself (decision record 0018).",
+    ...Object.entries(forClaudeAlone(address))
+      .filter(([name]) => ownEnv(name, home, managed) === undefined)
+      .map(([name, value]) => `if [ "\${${name}-}" = ${quoted(value)} ]; then unset ${name}; fi`),
+    ...(file ? [`export CLAUDE_ENV_FILE=${quoted(file)}`, 'if [ -r "$CLAUDE_ENV_FILE" ]; then . "$CLAUDE_ENV_FILE"; fi'] : ["unset CLAUDE_ENV_FILE"]),
+    "",
+  ].join("\n");
+}
+
 /**
  * The folders in which Claude Code keeps its memory in place of its own, by the person's settings: `autoMemoryDirectory`, and
  * CLAUDE_CODE_REMOTE_MEMORY_DIR. Measured: it writes there too with no word to its judge. Not where
@@ -1126,9 +1163,14 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     }
     const env = options.env ?? defaultChildEnv(options);
     const rules = refusingRules(traits, record.cwd, env);
-    const metaOf = (traits: VendorSessionTraits) => vendorSessionMeta(traits, rules, envValue(env, "ANTHROPIC_BASE_URL"));
+    const { commandEnvFile } = options;
+    const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
+    const metaOf = (traits: VendorSessionTraits) => vendorSessionMeta(traits, rules, { address, commandEnvFile });
     const sessionMeta = metaOf(traits);
     const decides = decidesItself(traits);
+    if (decides && commandEnvFile !== undefined) {
+      replaceOwnFile(commandEnvFile, commandEnv(homeOf(env), address));
+    }
     const backend = await AcpClientBackend.start({
       harness: CLAUDE_HARNESS,
       decides,

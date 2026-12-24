@@ -164,6 +164,15 @@ message and each call.
   - **monad gives the address itself:** `ANTHROPIC_BASE_URL` in the settings that a process for `auto` is opened with, which stand above
     all but an administrator's. MEASURED: of fourteen ways to another address that were tried ten led there without it, and none
     with it. Requests to Anthropic's own address are the same with it as without, but for their ids.
+  - **Only Claude Code gets that address, and no program that it starts.** The shell of Claude Code gets everything that Claude Code has. A
+    program of the person's would then talk to Anthropic, with a key that costs money, where the project's `.env` names a stand-in: a
+    variable that is set stands above such a file. MEASURED: it did. So a second setting, `CLAUDE_ENV_FILE`, names a file of monad's
+    (`$MONAD_HOME/claude-command-env.sh`, written anew for each answer) that the shell reads before each command. It takes out what
+    monad sets only here, also `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`, and then reads the file that the person's own settings name with
+    `CLAUDE_ENV_FILE`. MEASURED: a command has the same variables as in a session that asks, also one of a helper agent and one in a skill of the
+    person's, and the person's own address counts, whether their shell, that file or a `.env` gives it. Two cases are left. Where the person's
+    shell sets exactly Anthropic's own address that goes too, which is the same for a program unless a `.env` names another one. And an
+    administrator's `CLAUDE_ENV_FILE` stands above monad's, so there the two variables stay.
   - **It refuses where the person has set up another one** (`otherAddress`), since what would run is not what they set up. Claude Code
     gets nothing of monadd's environment, so what counts is in files: the `env` in `~/.claude/settings.json`, `~/.claude.json` and
     `~/.claude/.config.json` (MEASURED), and in `~/.claude/remote-settings.json` and an administrator's `managed-settings.json` with its

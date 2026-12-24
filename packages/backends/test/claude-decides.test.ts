@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CannotDecideError } from "@aaroncx/engine";
-import { AcpClientBackend, CLAUDE_CODE_VERSION, CLAUDE_HARNESS, claudeCanDecide, memoryFolders, otherAddress, refusingRules, vendorSessionMeta } from "../src/index.ts";
+import { AcpClientBackend, CLAUDE_CODE_VERSION, CLAUDE_HARNESS, claudeCanDecide, commandEnv, memoryFolders, otherAddress, refusingRules, vendorSessionMeta } from "../src/index.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -133,6 +133,21 @@ test("each settings file that counts can give Claude's memory another folder, in
   expect(() => asks("auto")).toThrow(`monad cannot read ${join(root, ".claude.json")}.`);
 });
 
+test("what monad sets for Claude Code alone is taken out of its commands, but for what the person's own settings set too", () => {
+  const managed = join(root, "managed");
+  const lines = () => commandEnv(root, undefined, managed).split("\n").slice(1);
+  const [tasks, address] = [
+    `if [ "\${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS-}" = '1' ]; then unset CLAUDE_CODE_DISABLE_BACKGROUND_TASKS; fi`,
+    `if [ "\${ANTHROPIC_BASE_URL-}" = 'https://api.anthropic.com' ]; then unset ANTHROPIC_BASE_URL; fi`,
+  ];
+  expect(lines()).toEqual([tasks, address, "unset CLAUDE_ENV_FILE", ""]);
+  put(".claude/settings.json", { env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com/", CLAUDE_ENV_FILE: "/it's mine" } });
+  const read = 'if [ -r "$CLAUDE_ENV_FILE" ]; then . "$CLAUDE_ENV_FILE"; fi';
+  expect(lines()).toEqual([tasks, "export CLAUDE_ENV_FILE='/it'\\''s mine'", read, ""]);
+  put("managed/managed-settings.json", { env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", CLAUDE_ENV_FILE: "/theirs" } });
+  expect(lines()).toEqual(["export CLAUDE_ENV_FILE='/theirs'", read, ""]);
+});
+
 test("its options: no list of what to ask but for what goes beyond the answer, no server of anybody's, nothing in the background", () => {
   type Options = { settings: { disableAutoMode?: string; permissions: { ask: string[] }; env: Record<string, string>; [key: string]: unknown }; [key: string]: unknown };
   const optionsOf = (more: object) => (vendorSessionMeta({ mode: "interactive", trust: "trusted", fromPhone: false, ...more }) as { claudeCode: { options: Options } }).claudeCode.options;
@@ -148,6 +163,8 @@ test("its options: no list of what to ask but for what goes beyond the answer, n
   const { disableAutoMode: _mode, permissions: _asks, env: askEnv, ...settings } = ask.settings;
   const { permissions: _rules, env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: _off, ANTHROPIC_BASE_URL: _address, ...autoEnv }, ...same } = auto.settings;
   expect([same, autoEnv, auto.managedSettings, auto.settingSources]).toEqual([{ ...settings, useAutoModeDuringPlan: false }, askEnv, ask.managedSettings, ["user"]]);
+  const meta = vendorSessionMeta({ mode: "interactive", trust: "trusted", fromPhone: false, permissions: "auto" }, undefined, { commandEnvFile: "/own.sh" }) as { claudeCode: { options: Options } };
+  expect(meta.claudeCode.options.settings.env).toEqual({ ...auto.settings.env, CLAUDE_ENV_FILE: "/own.sh" });
   // The word changes nothing where a session cannot have it.
   for (const other of [{ mode: "review" }, { mode: "fix" }, { trust: "untrusted" }, { pr: {} }, { permissions: "skip" }]) {
     const { permissions = "auto", ...rest } = other as { permissions?: string };
