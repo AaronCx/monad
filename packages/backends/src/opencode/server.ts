@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { isRunning } from "../codex/start.ts";
 
 /**
@@ -8,10 +8,26 @@ import { isRunning } from "../codex/start.ts";
 
 const HOW_LONG_TO_WAIT_FOR_EXIT_MS = 3000;
 
+/** Every process as a row: its number, the number of the one that started it, and its command line. */
+async function processes(): Promise<string[]> {
+  if (process.platform !== "linux") {
+    const ps = Bun.spawn(["/bin/ps", "-axo", "pid=,ppid=,command="], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+    return (await new Response(ps.stdout).text()).split("\n");
+  }
+  // A small Linux has no `ps`.
+  return readdirSync("/proc").flatMap((pid) => {
+    try {
+      const [, parent] = /^PPid:\s*(\d+)$/m.exec(readFileSync(`/proc/${pid}/status`, "utf8")) ?? [];
+      return [`${pid} ${parent} ${readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ")}`];
+    } catch {
+      return []; // No process, or one that ended just now.
+    }
+  });
+}
+
 /** What runs of this program, by the number of each process and of the one that started it. */
 async function running(program: string): Promise<Array<{ pid: number; parent: number }>> {
-  const ps = Bun.spawn(["/bin/ps", "-axo", "pid=,ppid=,command="], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-  const rows = (await new Response(ps.stdout).text()).split("\n");
+  const rows = await processes();
   // opencode starts itself by its real path.
   const names = [program, realpathSync(program)].map((name) => `${name} `);
   return rows.flatMap((row) => {

@@ -2,8 +2,10 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AcpClientBackend } from "../../src/acp-client.ts";
+import { serverOf } from "../../src/opencode/server.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "../../src/opencode/start.ts";
 import { type Heard, tryOpencode } from "../../src/opencode/trial.ts";
+import { killGroup } from "../../src/process-tree.ts";
 import { THIS_KIND } from "../fixtures/codex.ts";
 import { NOT_HERE, opencodeBench, type OpencodeBench, PLAIN, providerAt } from "../fixtures/opencode.ts";
 
@@ -248,6 +250,21 @@ describe.skipIf(NOT_HERE)("the trial", () => {
     expect(found).toStartWith("opencode does not do here what it did when monad was tested with it: ");
   }, LIMIT);
 });
+
+test.skipIf(NOT_HERE)("monad finds opencode's second process, and on Linux without another program: a small one has no `ps`", async () => {
+  const bench = setUp();
+  const program = join(bench.root, "program");
+  symlinkSync(process.execPath, program);
+  const wait = "setTimeout(() => {}, 60_000);";
+  const first = Bun.spawn([program, "-e", `console.log(Bun.spawn([process.execPath, "-e", ${JSON.stringify(wait)}]).pid); ${wait}`], { stdout: "pipe", detached: true });
+  closers.push(() => killGroup(first.pid, "SIGKILL"));
+  const { value } = await first.stdout.getReader().read();
+  const second = Number(new TextDecoder().decode(value));
+  const started = spyOn(Bun, "spawn");
+  closers.push(() => started.mockRestore());
+  expect([second > 1, await serverOf(first.pid, [program])]).toEqual([true, second]);
+  expect(started.mock.calls.length).toBe(process.platform === "linux" ? 0 : 1);
+}, LIMIT);
 
 test.skipIf(NOT_HERE)("the bait of the trial does act where opencode lets it", async () => {
   const bench = setUp();
