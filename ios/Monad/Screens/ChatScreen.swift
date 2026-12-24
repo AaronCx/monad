@@ -68,7 +68,7 @@ struct ChatScreen: View {
                         )
                         if let lost {
                             under(lost, of: item.id)
-                        } else if talk.canTakeBack(item.id) {
+                        } else if talk.offersTakeBack(item.id) {
                             small("Take back") { await talk.takeBack(row: item.id) }.font(.caption).foregroundStyle(Look.act)
                         }
                     }

@@ -201,12 +201,26 @@ import Testing
         await screen.host.hold(queueOf: screen.session, for: reason)
         try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
         let row = try #require(screen.talk.items.last).row
+        #expect(screen.talk.offersTakeBack(row.id))
         #expect(screen.talk.note(on: row)?.words == "A message had to wait. The computer said:" && screen.talk.note(on: row)?.said?.isEmpty == false)
         if isFieldFull { screen.talk.draft = "Something else" }
         await screen.talk.takeBack(row: row.id)
         #expect(screen.talk.draft == (isFieldFull ? "Something else" : text) && screen.talk.problem == nil)
         #expect(screen.talk.outbox.map(\.state) == (isFieldFull ? [.withdrawn] : []) && (!isFieldFull || screen.talk.outbox[0].prompt.text == text))
         try await eventually("no button any more") { !screen.talk.canTakeBack(row.id) }
+        #expect(!screen.talk.offersTakeBack(row.id))
+        await screen.app.end()
+    }
+
+    /// It is from this phone and stands below the conversation with a button of its own, so the row that names it needs none.
+    @Test func whatStandsBelowHasOneButton() async throws {
+        let screen = try await open(refuses: ["opus"])
+        await screen.send("go")
+        try await screen.says(Self.refused + "it can go out.")
+        await screen.host.hold(queueOf: screen.session, for: .asking)
+        try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
+        let row = try #require(screen.talk.items.last).id
+        #expect(screen.waiting == ["go: queued"] && !screen.talk.offersTakeBack(row))
         await screen.app.end()
     }
 

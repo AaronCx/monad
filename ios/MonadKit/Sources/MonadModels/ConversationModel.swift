@@ -932,6 +932,13 @@ public final class ConversationModel: Identifiable {
         return machine.heldIds(in: session)?.contains(id) == true && !withdrawing.contains(id)
     }
 
+    /// Whether this row needs a button for it. Where the message itself stands below the conversation, it has one there.
+    public func offersTakeBack(_ row: Int64) -> Bool {
+        guard canTakeBack(row) else { return false }
+        guard isAtEnd, let one = outbox.first(where: { $0.id == heldMessage(row) }) else { return true }
+        return [.sending, .sent].contains(one.state)
+    }
+
     private func heldMessage(_ row: Int64) -> String? { items.first { $0.id == row }?.row.held?.promptId }
 
     /// Takes back the message that this row names. It can be one that never was among those here, as the first one of a session, and then its text
