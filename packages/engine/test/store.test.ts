@@ -309,6 +309,23 @@ test("a new database is made after the process that writes to it, and gets every
   expect(await writer.exited).toBe(0);
 }, 20_000);
 
+test("what the sessions run on and agreed to counts until they are closed, each thing once", () => {
+  const store = openStore();
+  expect(store.providersInUse()).toEqual({ backends: [], providers: [] });
+  const add = (backend: string, agreed: [string, string][] = [], status: SessionRecord["status"] = "idle") =>
+    store.create(makeRecord({ backend, status }), agreed);
+  add("claude-acp");
+  const chat = add("native:ollama/qwen3:8b", [["ollama", "1"]]);
+  add("native:ollama/qwen3:8b", [["ollama", "1"], ["anthropic", "company"]], "running");
+  add("native:ollama/qwen3:8b", [["ollama", "1"]], "waiting_for_permission");
+  add("native:pc/old", [["pc", "2"]], "closed");
+  add("native:mini/from-before");
+  const { backends, providers } = store.providersInUse();
+  expect([backends.sort(), providers.sort()]).toEqual([["native:mini/from-before", "native:ollama/qwen3:8b"], ["anthropic", "ollama"]]);
+  store.setOptions(chat.id, chat.backend, { backend: "native:pc/m" }, [["pc", "2"]]);
+  expect(store.providersInUse().providers.sort()).toEqual(["anthropic", "ollama", "pc"]);
+});
+
 describe("SessionStore sessions", () => {
   test("create, get, list", () => {
     const store = openStore();

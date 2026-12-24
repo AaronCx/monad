@@ -1,8 +1,9 @@
 import { z } from "zod";
 
 /**
- * The providers of monad's own loop that monad knows by name. Any other short name is one that the owner gave a server
- * in providers.json (decision record 0017).
+ * The providers of monad's own loop that monad knows by name, each with a variable for its key. The name "ollama" is known
+ * too, by its address on this computer. Any other short name is one that the owner gave a server in providers.json (decision
+ * record 0017).
  */
 export const NATIVE_PROVIDERS = ["openai-compatible", "anthropic", "openai", "openrouter"] as const;
 export type NativeProvider = (typeof NATIVE_PROVIDERS)[number];

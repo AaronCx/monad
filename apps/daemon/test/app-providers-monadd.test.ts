@@ -16,6 +16,7 @@ import {
   type ProofPairingLink,
   SessionOptionsSchema,
 } from "@aaroncx/protocol";
+import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { startClaude, startGateway, startNemo, startOpenAI, type StrictServer } from "../../../packages/backends/test/fixtures/strict-servers.ts";
@@ -140,6 +141,8 @@ test("four providers with three keys: each server sees its own alone, and the li
   expect(all.map(({ refusals, requests }) => [refusals, requests.length])).toEqual(all.map(() => [[], 2]));
   const keysIn = ({ requests }: StrictServer) => Object.values(KEYS).filter((key) => requests.some(({ headers, raw }) => JSON.stringify([...headers, raw]).includes(key)));
   expect(all.map(keysIn)).toEqual([[], [KEYS.anthropic], [KEYS.openai], [KEYS.openrouter]]);
+  // The owner's own server is asked what it is, and no company.
+  expect(all.map(({ looks }) => [...new Set(looks)])).toEqual([["/api/version"], [], [], []]);
 
   const { text } = await phone.machine();
   expect([shown(text), ...answers.map((answer) => shown(answer))]).toEqual([[], [], [], [], []]);
@@ -213,7 +216,7 @@ async function start(phone: TestPhone, projectId: string, backend: string, mode:
   return json.id;
 }
 
-/** A server that holds back every request to the one behind it while it is shut. */
+/** A server that holds back every request to the one behind it while it is shut, but for a look at its pages. */
 function gate(url: string) {
   let opened = Promise.withResolvers<void>();
   opened.resolve();
@@ -223,6 +226,9 @@ function gate(url: string) {
     port: 0,
     idleTimeout: 0,
     async fetch(request) {
+      if (request.method === "GET") {
+        return await fetch(new URL(new URL(request.url).pathname, url));
+      }
       const body = await request.text();
       waits += 1;
       await opened.promise;
@@ -412,7 +418,10 @@ test("a message that a busy server did not take goes to the provider that a pers
   const busy = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: () => {
+    fetch: ({ method }) => {
+      if (method === "GET") {
+        return new Response("no such page", { status: 404 }); // The look before a turn: it is no Ollama.
+      }
       refused += 1;
       return new Response("overloaded", { status: 503, headers: { "retry-after": "2" } });
     },
@@ -517,6 +526,204 @@ test("a file that is lost sends no chat from the owner's server to the company o
   }
 });
 
+const OLLAMA = "native:ollama/qwen3:8b";
+
+test("Ollama with one line in the file: it reads a file, the chat goes to a paid provider and back, and nothing has its port", async () => {
+  const ollama = startFakeOllama();
+  try {
+    configure(undefined, {}, [OLLAMA, MODELS.claude]);
+    const monadd = await boot({ MONAD_OLLAMA_PORT: ollama.port });
+    const phone = await pairedPhone(monadd);
+    const provider = await providerOf(phone, OLLAMA);
+    expect(provider).toEqual({
+      id: "ollama",
+      name: "ollama",
+      here: true,
+      paid: false,
+      ask: "The server ollama, on Mac mini, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.",
+      mark: "6f6c6c616d610000",
+    });
+    // It is asked for its lists only, before a person has chosen one of its models.
+    expect([...new Set(ollama.paths())]).toEqual(["GET /api/version", "GET /api/tags", "POST /api/show"]);
+    expect(ollama.requests.map(({ body }) => body).filter((body) => Object.keys(body).length > 0)).toEqual([{ model: "qwen3:8b" }]);
+
+    const projectId = await project(monadd);
+    ollama.requests.length = 0;
+    const id = await start(phone, projectId, OLLAMA, "interactive", "read it");
+    // The list can be due for a look at any time.
+    expect(ollama.paths().filter((path) => path !== "GET /api/tags").slice(-4)).toEqual(["GET /api/version", "POST /api/show", "POST /api/chat", "POST /api/chat"]);
+    expect(ollama.chats()[1]?.body.messages.at(-1)).toMatchObject({ role: "tool", tool_name: "read_file", content: expect.stringContaining("the readme") });
+    expect(ollama.chats()[1]?.body).toMatchObject({ truncate: false, shift: false, options: { num_ctx: 32_768, num_predict: 8192 } });
+
+    expect(refusal(await move(phone, id, MODELS.claude))).toEqual([409, "agreement_needed"]);
+    expect((await agree(phone, id, MODELS.claude)).status).toBe(200);
+    await turn(phone, id, "claude", "read it");
+    expect(servers.claude.refusals).toEqual([]);
+    expect(servers.claude.requests[0]?.raw).toContain("the readme");
+    // Back without a question, with a call that another model made: its arguments are an object here.
+    expect((await move(phone, id, OLLAMA)).status).toBe(200);
+    await turn(phone, id, "back", "think about it");
+    expect(ollama.chats()).toHaveLength(3);
+    const calls = ollama.chats()[2]?.body.messages.flatMap(({ tool_calls = [] }: { tool_calls?: unknown[] }) => tool_calls);
+    expect(calls).toEqual(Array(2).fill({ id: expect.any(String), function: { name: "read_file", arguments: { path: "README.md" } } }));
+    expect((await eventsOf(phone, id)).filter(({ kind }) => kind === "error")).toEqual([]);
+
+    // A chat that began at a company needs an agreement for the one here, like for any other.
+    const other = await chat(phone, MODELS.claude, "hello");
+    expect(refusal(await move(phone, other, OLLAMA))).toEqual([409, "agreement_needed"]);
+    expect(ollama.chats()).toHaveLength(3);
+    const { text } = await phone.machine();
+    const events = JSON.stringify(await eventsOf(phone, id));
+    expect([shown(text, [ollama.url]), shown(events, [ollama.url]), text.includes(ollama.port)]).toEqual([[], [], false]);
+  } finally {
+    ollama.stop();
+  }
+});
+
+test("an Ollama that is too old, and one that is gone: the phone is told, and the message goes to the next provider", async () => {
+  configure(undefined, {}, [OLLAMA, MODELS.claude]);
+  const phone = await pairedPhone(await boot());
+  // Started behind monadd: on Windows that would hold its port open.
+  const ollama = startFakeOllama();
+  try {
+    configure(undefined, { ollama: { baseURL: ollama.url } }, [OLLAMA, MODELS.claude]);
+    const id = await chat(phone, OLLAMA, "one");
+    const says = async (promptId: string) => {
+      await turn(phone, id, promptId, `message ${promptId}`);
+      return (await eventsOf(phone, id)).findLast(({ kind }) => kind === "error")?.payload;
+    };
+    ollama.state.version = "0.11.4";
+    expect(await says("two")).toEqual({
+      message: "ollama is too old for monad: it is version 0.11.4. Update Ollama there to 0.12.6 or later, or choose another model.",
+    });
+    ollama.stop();
+    expect(await says("three")).toEqual({
+      message: "ollama does not answer. It may be off or asleep. Try again later or choose another model.",
+    });
+    expect((await agree(phone, id, MODELS.claude)).status).toBe(200);
+    await turn(phone, id, "four", "message four");
+    for (const text of ["message two", "message three", "message four"]) {
+      expect(servers.claude.requests[0]?.raw).toContain(text);
+    }
+    expect([ollama.chats().length, servers.claude.refusals]).toEqual([1, []]);
+    expect(shown(JSON.stringify(await eventsOf(phone, id)), [ollama.url])).toEqual([]);
+  } finally {
+    ollama.stop();
+  }
+});
+
+test("a file that is lost sends no chat from an Ollama elsewhere to the one on this computer, until a person agrees", async () => {
+  const [here, elsewhere] = [startFakeOllama(), startFakeOllama()];
+  try {
+    const set = () => configure(undefined, { ollama: { baseURL: elsewhere.url } }, [OLLAMA]);
+    set();
+    const phone = await pairedPhone(await boot({ MONAD_OLLAMA_PORT: here.port }));
+    const id = await chat(phone, OLLAMA, "one");
+    rmSync(join(home, "providers.json"));
+    await turn(phone, id, "lost", "is somebody there?");
+    expect((await eventsOf(phone, id)).at(-1)?.payload).toMatchObject({
+      message:
+        "Nobody has agreed yet that ollama gets this chat as it is set up now. To agree, choose its model again. The message waits: choose another model, and it is sent.",
+      refused: "model",
+      waits: "choice",
+    });
+    expect(refusal(await move(phone, id, OLLAMA))).toEqual([409, "agreement_needed"]);
+    // The one here was asked what it has, since it is in the list now.
+    expect([elsewhere.chats().length, here.chats()]).toEqual([1, []]);
+    expect((await agree(phone, id, OLLAMA)).status).toBe(200);
+    await waitFor(() => here.chats().length === 1, "the message that waited");
+    await idle(phone, id);
+    expect(here.chats()[0]?.body.messages.at(-1)).toEqual({ role: "user", content: "is somebody there?" });
+    expect(elsewhere.chats()).toHaveLength(1);
+  } finally {
+    here.stop();
+    elsewhere.stop();
+  }
+});
+
+/** The entries of monad's own loop, as "id state: hint". */
+const listed = async (phone: TestPhone) =>
+  (MachineResponseSchema.parse((await phone.machine()).json).backends ?? [])
+    .filter(({ harness }) => harness?.id === "monad")
+    .map(({ id, state, hint }) => `${id} ${state}${hint === undefined ? "" : `: ${hint}`}`);
+/** A port where nobody listens now. */
+function freePort(): number {
+  const { port, stop } = startFakeOllama();
+  stop();
+  return Number(port);
+}
+
+test("an Ollama that comes, gets a model, loses one and goes: the phone sees it without a restart and without a file", async () => {
+  const port = freePort();
+  const monadd = await boot({ MONAD_OLLAMA_PORT: String(port) });
+  const phone = await pairedPhone(monadd);
+  const nobody = ["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"];
+  await waitFor(async () => JSON.stringify(await listed(phone)) === JSON.stringify(nobody), "the first look");
+  const ollama = startFakeOllama({ port });
+  try {
+    await waitFor(async () => (await listed(phone))[0] === `${OLLAMA} ready`, "the next look");
+    expect(await listed(phone)).toHaveLength(1);
+    expect(ollama.chats()).toEqual([]);
+    const id = await chat(phone, OLLAMA, "one");
+    expect(ollama.chats()).toHaveLength(1);
+
+    // Fetched a moment ago: whoever names it at once gets it, though no look was due.
+    ollama.state.models = { ...ollama.state.models, "new:latest": { context: 32_768 } };
+    expect((await move(phone, id, "native:ollama/new:latest")).json).toMatchObject({ model: "new:latest" });
+    await turn(phone, id, "two", "two");
+    expect(ollama.chats()[1]?.body).toMatchObject({ model: "new:latest", options: { num_ctx: 32_768 } });
+    expect(await listed(phone)).toEqual([`${OLLAMA} ready`, "native:ollama/new:latest ready"]);
+
+    // `monad harness` at the computer is a new look, which phones see too.
+    ollama.state.models = { "qwen3:8b": { context: 40_960 } };
+    await control(monadd, "/v1/harness");
+    expect(await listed(phone)).toEqual([`${OLLAMA} ready`]);
+    const { own } = SessionOptionsSchema.parse((await phone.send("GET", `/app/v1/sessions/${id}/options`)).json);
+    expect(own?.map(({ id, state, hint }) => [id, state, hint])).toEqual([["native:ollama/new:latest", "unknown", undefined]]);
+    await move(phone, id, OLLAMA);
+
+    ollama.stop();
+    await control(monadd, "/v1/harness");
+    expect(await listed(phone)).toEqual([`${OLLAMA} unreachable: The server ollama on the computer does not answer. Start it there.`]);
+    await turn(phone, id, "three", "three");
+    const events = await eventsOf(phone, id);
+    expect(events.findLast(({ kind }) => kind === "error")?.payload).toEqual({ message: "ollama does not answer. It may be off or asleep. Try again later or choose another model." });
+    const { text } = await phone.machine();
+    expect([shown(text, [ollama.url]), text.includes(String(port)), shown(JSON.stringify(events), [ollama.url])]).toEqual([[], false, []]);
+    expect(existsSync(join(home, "providers.json"))).toBe(false);
+    // Once nobody has a chat there, nobody is told of it.
+    expect((await phone.send("POST", `/app/v1/sessions/${id}/close`, { body: {} })).status).toBe(200);
+    expect(await listed(phone)).toEqual(nobody);
+  } finally {
+    ollama.stop();
+  }
+});
+
+test("right after monadd's start a chat goes to a model that only its server names", async () => {
+  configure(undefined, {}, [MODELS.claude]);
+  const first = await boot();
+  const phone = await pairedPhone(first);
+  const id = await chat(phone, MODELS.claude, "one");
+  await stop();
+  const port = freePort();
+  await boot({ MONAD_OLLAMA_PORT: String(port) });
+  const appPort = () => (JSON.parse(readFileSync(join(home, "monadd.json"), "utf8")) as DaemonInfo).appPort;
+  await waitFor(() => appPort() !== undefined, "the app listener");
+  // The first look found nobody. No list is asked for after it, and the change of the model makes the next one.
+  const back = phone.at(`http://127.0.0.1:${appPort()}`);
+  await back.machine();
+  const ollama = startFakeOllama({ port });
+  try {
+    const { ask, mark } = { ask: "The server ollama, on Mac mini, gets this whole chat: your messages, the answers, and what the tools read and wrote, files included. No price is known for it.", mark: "6f6c6c616d610000" };
+    expect(refusal(await move(back, id, OLLAMA))).toEqual([409, "agreement_needed"]);
+    expect((await back.send("POST", providerPath(id), { body: { backend: OLLAMA, ask, mark }, nonce: await back.challenge() })).status).toBe(200);
+    await turn(back, id, "two", "two");
+    expect([ollama.chats().length, servers.claude.requests.length]).toEqual([1, 1]);
+  } finally {
+    ollama.stop();
+  }
+});
+
 test("a model that the settings do not name any more: the chat finds the way back to it, also to another address", async () => {
   const [old, moved] = [startFakeOpenAI(), startFakeOpenAI()];
   try {
@@ -585,7 +792,7 @@ test("a provider that cannot be used any more: the phone is told without a key, 
     (await phone.send("GET", "/app/v1/sessions")).text,
   ];
   // The log has the session's own folder, as ever. Of the settings there is nothing in it but the name of the file.
-  const hidden = ["192.0.2.7", "8443", JSON.stringify(file).slice(1, -1), "API_KEY", "apiKey"];
+  const hidden = ["192.0.2.7", ":8443", JSON.stringify(file).slice(1, -1), "API_KEY", "apiKey"];
   expect(answers.map((text) => [...shown(text), ...hidden.filter((secret) => text.includes(secret))])).toEqual([[], [], []]);
   expect(servers.claude.requests).toHaveLength(0);
 

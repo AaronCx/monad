@@ -29,16 +29,69 @@ const local = (model: string): HarnessEntry => ({
 test("a line for each entry, and each reason once", () => {
   expect(harnessText([claude, local("qwen"), local("llama")])).toBe(
     [
-      "HARNESS      BACKEND                         STATE        VERSION",
-      "Claude Code  claude-acp                      ready        2.1.341",
-      "monad        native:openai-compatible/qwen   unreachable",
-      "monad        native:openai-compatible/llama  unreachable",
+      "HARNESS      BACKEND                         PROVIDER  STATE        VERSION",
+      "Claude Code  claude-acp                                ready        2.1.341",
+      "monad        native:openai-compatible/qwen             unreachable",
+      "monad        native:openai-compatible/llama            unreachable",
       "",
       "monad: nothing listens at http://127.0.0.1:8080/v1, the base URL in providers.json",
       "",
     ].join("\n"),
   );
-  expect(harnessText([claude])).toBe("HARNESS      BACKEND     STATE  VERSION\nClaude Code  claude-acp  ready  2.1.341\n");
+  expect(harnessText([claude])).toBe("HARNESS      BACKEND     PROVIDER  STATE  VERSION\nClaude Code  claude-acp            ready  2.1.341\n");
+});
+
+test("who gets a chat, whether that is here and whether it is paid by use", () => {
+  const entry = (id: string, name: string, here: boolean, paid: boolean): HarnessEntry => ({
+    id: `native:${id}/m`,
+    name: "m",
+    state: "ready",
+    harness: { id: "monad", name: "monad" },
+    provider: { id, name, here, paid, ask: "The whole sentence.", mark: "0123456789abcdef" },
+  });
+  expect(harnessText([entry("anthropic", "Anthropic", false, true), entry("ollama", "ollama", true, false), entry("pc", "pc", false, false), entry("gateway", "gateway", true, true)])).toBe(
+    [
+      "HARNESS  BACKEND             PROVIDER                                STATE  VERSION",
+      "monad    native:anthropic/m  Anthropic, paid by use                  ready",
+      "monad    native:ollama/m     ollama, on this computer                ready",
+      "monad    native:pc/m         pc                                      ready",
+      "monad    native:gateway/m    gateway, on this computer, paid by use  ready",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("what is left out is not called not installed, a server that has not said all is not asked to sign in, and what a phone reads of a model is there", () => {
+  const provider = { id: "ollama", name: "ollama", here: true, paid: false, ask: "The whole sentence.", mark: "0123456789abcdef" };
+  const base = { harness: { id: "monad", name: "monad" }, provider };
+  const model = (id: string, description?: string) => ({ ...base, id: `native:ollama/${id}`, name: id, models: [{ id, name: id, ...(description === undefined ? {} : { description }) }] });
+  const little = "Holds little text. Good for short tasks.";
+  expect(
+    harnessText([
+      { ...model("big"), state: "ready" },
+      { ...model("tiny", little), state: "ready" },
+      { ...model("small", little), state: "ready" },
+      { ...model("gone"), state: "not_installed", detail: "the Ollama has no gone" },
+      { ...base, id: "native:ollama", name: "ollama", state: "not_installed", hint: "for a phone", detail: "at http://127.0.0.1:1/: a cannot use tools" },
+      { ...base, id: "native:pc", name: "pc", state: "unknown", hint: "for a phone", detail: "the Ollama at http://192.0.2.7/ has not said yet what these models can do: b" },
+    ]),
+  ).toBe(
+    [
+      "HARNESS  BACKEND              PROVIDER                  STATE          VERSION",
+      "monad    native:ollama/big    ollama, on this computer  ready",
+      "monad    native:ollama/tiny   ollama, on this computer  ready",
+      "monad    native:ollama/small  ollama, on this computer  ready",
+      "monad    native:ollama/gone   ollama, on this computer  not installed",
+      "monad    native:ollama        ollama, on this computer  left out",
+      "monad    native:pc            ollama, on this computer  unknown",
+      "",
+      "native:ollama/tiny, native:ollama/small: Holds little text. Good for short tasks.",
+      "monad: the Ollama has no gone",
+      "monad: at http://127.0.0.1:1/: a cannot use tools",
+      "monad: the Ollama at http://192.0.2.7/ has not said yet what these models can do: b",
+      "",
+    ].join("\n"),
+  );
 });
 
 test("what to do about each state", () => {
@@ -86,15 +139,15 @@ test("the command itself", async () => {
   expect(await monad("harness")).toEqual({
     code: 0,
     stdout: [
-      "HARNESS      BACKEND                   STATE          VERSION",
-      "Claude Code  claude-acp                ready",
-      "monad        native:openai-compatible  not installed",
-      "monad        native:opanai             not installed",
-      "monad        native                    not installed",
+      "HARNESS      BACKEND                   PROVIDER  STATE          VERSION",
+      "Claude Code  claude-acp                          ready",
+      "monad        native:openai-compatible            not installed",
+      "monad        native:opanai                       not installed",
+      "monad        native                              not installed",
       "",
       `monad: openai-compatible/qwen cannot run: native:openai-compatible needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file}`,
-      `monad: opanai/gpt-x cannot run: native:opanai needs a base URL: set providers["opanai"].baseURL in ${file}. Only anthropic, openai and openrouter have one of their own`,
-      `monad: 1 of the names under "models" in ${file} cannot be used. A name is "<provider>/<model>", without an address. The provider is anthropic, openai or openrouter, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -`,
+      `monad: opanai/gpt-x cannot run: native:opanai needs a base URL: set providers["opanai"].baseURL in ${file}. Only anthropic, openai, openrouter and ollama have one of their own`,
+      `monad: 1 of the names under "models" in ${file} cannot be used. A name is "<provider>/<model>", without an address. The provider is anthropic, openai, openrouter or ollama, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -`,
       "",
     ].join("\n"),
     stderr: "",

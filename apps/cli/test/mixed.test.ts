@@ -373,6 +373,10 @@ function fakeTerminal(answer: string | undefined | (string | undefined | Error)[
       }
       return next;
     },
+    askHidden: async () => {
+      throw new Error("mixed asks for nothing that is hidden");
+    },
+    quietly: (work) => work,
     onInterrupt: (handler) => {
       interrupt = handler;
       return removeInterrupt;

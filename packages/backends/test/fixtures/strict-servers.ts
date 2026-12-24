@@ -31,12 +31,18 @@ class Refusal extends Error {
 function serve(answer: (asked: Asked) => object[] | object, marks: string[] = []) {
   const requests: Asked[] = [];
   const refusals: string[] = [];
+  const looks: string[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(http) {
+      const path = new URL(http.url).pathname;
+      if (http.method === "GET") {
+        looks.push(path);
+        return Response.json({ error: { message: `no such page: ${path}` } }, { status: 404 });
+      }
       const raw = await http.text();
-      const asked = { path: new URL(http.url).pathname, headers: http.headers, body: JSON.parse(raw) as Json, raw };
+      const asked = { path, headers: http.headers, body: JSON.parse(raw) as Json, raw };
       requests.push(asked);
       try {
         const answered = answer(asked);
@@ -54,8 +60,11 @@ function serve(answer: (asked: Asked) => object[] | object, marks: string[] = []
       }
     },
   });
-  /** `marks`: every signature and every sealed thought that the server gave, in the order it gave them. */
-  return { url: `http://127.0.0.1:${server.port}`, requests, refusals, marks, stop: () => server.stop(true) };
+  /**
+   * `marks`: every signature and every sealed thought that the server gave, in the order it gave them. `looks`: the pages that
+   * it was asked for, of which it has none.
+   */
+  return { url: `http://127.0.0.1:${server.port}`, requests, refusals, looks, marks, stop: () => server.stop(true) };
 }
 
 /** A model's next step, or its answer in words. */

@@ -25,6 +25,7 @@ import {
   createNativeBackend,
   httpChecksCaller,
   isListening,
+  lookAtServer,
   nativeSetup,
   providersNotes,
   reapNativeLeftovers,
@@ -250,8 +251,10 @@ const mcpRoute = createMcpRoute({ manager, daemonToken: token });
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
   lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
-  native: () => nativeSetup(process.env),
+  native: (found) => nativeSetup(process.env, [], found),
   isListening,
+  lookAtServer: (baseURL) => lookAtServer(baseURL),
+  used: () => store.providersInUse(),
 });
 // The phone's door: a listener of its own with its own routes, on only while a pairing is open or a device
 // is paired (decision record 0014). Its port goes into monadd.json while it listens.
@@ -270,6 +273,8 @@ const door = new AppDoor({
   }),
   harnesses: (machine) => harnesses.list({ machine, secret: token }),
   unlisted: (ids, machine) => unlisted(ids, process.env, { machine, secret: token }),
+  catchUp: () => harnesses.catchUp(),
+  lookFor: (backend) => harnesses.lookFor(backend),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,

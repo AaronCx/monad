@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 
 /** Check the user's colour preference separately from whether the output is a terminal. An empty NO_COLOR is none. */
 export function allowsColor(env: Record<string, string | undefined>): boolean {
@@ -17,50 +18,59 @@ export interface Terminal {
   write(text: string): void;
   /** One line the person typed; undefined after Ctrl-C, at the end of input, or once `signal` aborts. */
   ask(question: string, signal?: AbortSignal): Promise<string | undefined>;
+  /** The same for a key: nothing of what is typed or pasted is shown, not even its length. */
+  askHidden(question: string): Promise<string | undefined>;
+  /**
+   * Waits for `work`, and whatever is typed or pasted meanwhile is neither shown nor an answer to the next question: a key
+   * that is pasted twice, for one. Undefined after Ctrl-C.
+   */
+  quietly<T>(work: Promise<T>): Promise<T | undefined>;
   /** Calls `handler` at Ctrl-C while no question is open. Returns what stops listening. */
   onInterrupt(handler: () => void): () => void;
 }
 
 export function processTerminal(): Terminal {
   const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true;
+  /** Takes what readline would show of the line. */
+  const nowhere = () => new Writable({ write: (_text, _encoding, done) => done() });
   return {
     interactive,
     columns: () => (process.stdout.isTTY ? process.stdout.columns : undefined),
     write: (text) => {
       process.stdout.write(text);
     },
-    ask(question, signal) {
-      return new Promise((resolve) => {
-        if (signal?.aborted) {
+    ask: (question, signal) => readLine(process.stdout, question, signal),
+    async askHidden(question) {
+      process.stdout.write(question);
+      const answer = await readLine(nowhere(), "");
+      if (answer !== undefined) {
+        process.stdout.write("\n");
+      }
+      return answer;
+    },
+    async quietly(work) {
+      const { stdin } = process;
+      if (!interactive) {
+        return await work;
+      }
+      const { promise: interrupted, resolve } = Promise.withResolvers<undefined>();
+      // Without this the terminal itself shows what is typed. Ctrl-C is then a character too.
+      const listener = (typed: Buffer | string): void => {
+        if (typed.includes("\u0003")) {
+          process.stdout.write("\n");
           resolve(undefined);
-          return;
         }
-        const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: interactive });
-        let settled = false;
-        const finish = (answer: string | undefined): void => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          signal?.removeEventListener("abort", onAbort);
-          rl.close();
-          // readline leaves stdin flowing; paused, it no longer keeps the process alive.
-          process.stdin.pause();
-          resolve(answer);
-        };
-        const onAbort = (): void => {
-          process.stdout.write("\n");
-          finish(undefined);
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-        // On a terminal readline takes Ctrl-C itself, so no SIGINT reaches the process while a question is open.
-        rl.on("SIGINT", () => {
-          process.stdout.write("\n");
-          finish(undefined);
-        });
-        rl.on("close", () => finish(undefined));
-        rl.question(question, (answer) => finish(answer));
-      });
+      };
+      stdin.setRawMode(true);
+      stdin.on("data", listener);
+      stdin.resume();
+      try {
+        return await Promise.race([work, interrupted]);
+      } finally {
+        stdin.off("data", listener);
+        stdin.pause();
+        stdin.setRawMode(false);
+      }
     },
     onInterrupt(handler) {
       const listener = (): void => handler();
@@ -70,6 +80,40 @@ export function processTerminal(): Terminal {
       };
     },
   };
+
+  function readLine(output: NodeJS.WritableStream, question: string, signal?: AbortSignal): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve(undefined);
+        return;
+      }
+      const rl = createInterface({ input: process.stdin, output, terminal: interactive });
+      let settled = false;
+      const finish = (answer: string | undefined): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        rl.close();
+        // readline leaves stdin flowing; paused, it no longer keeps the process alive.
+        process.stdin.pause();
+        resolve(answer);
+      };
+      const onAbort = (): void => {
+        process.stdout.write("\n");
+        finish(undefined);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      // On a terminal readline takes Ctrl-C itself, so no SIGINT reaches the process while a question is open.
+      rl.on("SIGINT", () => {
+        process.stdout.write("\n");
+        finish(undefined);
+      });
+      rl.on("close", () => finish(undefined));
+      rl.question(question, (answer) => finish(answer));
+    });
+  }
 }
 
 /** A yes for "y" or "yes" in any case; anything else, Enter included, is no. */

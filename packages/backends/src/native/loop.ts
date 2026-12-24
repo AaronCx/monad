@@ -47,7 +47,7 @@ const NO_TOKENS = {
 export type TurnStats = typeof NO_TOKENS & { steps: number; stop: "running" | Ending | "error" };
 
 /** What one backend keeps for all its turns. */
-export interface Agent extends Pick<NativeModel, "model" | "thinking" | "settings" | "oneCallEach"> {
+export interface Agent extends Pick<NativeModel, "model" | "thinking" | "settings" | "look" | "oneCallEach"> {
   instructions: string;
   tools: NativeTool<any>[];
   toolSet: ToolSet;
@@ -139,6 +139,7 @@ export class Turn {
     this.clock(true);
     try {
       this.load(log);
+      await this.look();
       while (stats.stop === "running") {
         stats.stop = this.ending() ?? (await this.step()) ?? "running";
         agent.onStats({ ...stats });
@@ -150,6 +151,18 @@ export class Turn {
     } finally {
       clearTimeout(deadline);
       this.clock(false);
+    }
+  }
+
+  /** The look at the server before a turn. A stop ends it, and then the turn as any other wait. */
+  private async look(): Promise<void> {
+    const { agent, signal } = this;
+    try {
+      agent.settings = (await agent.look?.(signal)) ?? agent.settings;
+    } catch (error) {
+      if (!signal.aborted) {
+        throw error;
+      }
     }
   }
 

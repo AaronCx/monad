@@ -36,18 +36,38 @@ export function checkOwnFile(
   return mode;
 }
 
+/** What Windows says of a file that another program has open. It says the same where nobody may write, so the wait is short. */
+const IN_USE = new Set(["EPERM", "EACCES", "EBUSY"]);
+const IN_USE_LIMIT_MS = 200;
+
 /**
  * Writes a file of monad's state, 0600, in one step: a temporary file beside it, renamed over it, so a reader
  * finds the old text or the new one, never half of either, and a reader that has the old file open keeps it
- * whole. The directory must exist.
+ * whole. Windows refuses that while there is such a reader, so there it is tried again for a moment: the readers of
+ * these files are done at once. The directory must exist. `platform` and `rename` are injectable for tests.
  */
-export function replaceOwnFile(path: string, text: string): void {
+export function replaceOwnFile(
+  path: string,
+  text: string,
+  platform: NodeJS.Platform = process.platform,
+  rename: typeof renameSync = renameSync,
+): void {
   const temporary = `${path}.${process.pid}.tmp`;
   try {
     writeFileSync(temporary, text, { mode: 0o600 });
     // The mode of writeFileSync applies only when it creates the file.
     chmodSync(temporary, 0o600);
-    renameSync(temporary, path);
+    for (const start = performance.now(); ; Bun.sleepSync(5)) {
+      try {
+        rename(temporary, path);
+        return;
+      } catch (error) {
+        const isInUse = platform === "win32" && IN_USE.has(String((error as NodeJS.ErrnoException).code));
+        if (!isInUse || performance.now() - start > IN_USE_LIMIT_MS) {
+          throw error;
+        }
+      }
+    }
   } catch (error) {
     rmSync(temporary, { force: true });
     throw error;

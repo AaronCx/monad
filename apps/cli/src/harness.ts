@@ -30,6 +30,12 @@ async function harnessesOf(handle: DaemonHandle): Promise<HarnessEntry[]> {
 
 const nameOf = (entry: HarnessEntry) => displayText(entry.harness?.name ?? entry.name);
 
+/** Who gets a chat there. Of a server elsewhere that costs nothing the name says it all. */
+function providerOf({ provider }: HarnessEntry): string {
+  const { name, here, paid } = provider ?? { name: "", here: false, paid: false };
+  return [displayText(name), here ? "on this computer" : "", paid ? "paid by use" : ""].filter((word) => word !== "").join(", ");
+}
+
 /** What the person at this computer can do about an entry that is not ready. */
 function reasonOf(entry: HarnessEntry): string | undefined {
   if (entry.state === "ready") {
@@ -38,18 +44,34 @@ function reasonOf(entry: HarnessEntry): string | undefined {
   if (entry.state === "not_signed_in" && entry.harness?.id === "claude-code") {
     return `${nameOf(entry)} is not signed in. Run this in your terminal:\n  ${claudeLoginCommand()}`;
   }
-  if (entry.state === "unknown") {
+  if (entry.state === "unknown" && entry.detail === undefined) {
     return `${nameOf(entry)} did not say whether it is signed in. A session can still be started.`;
   }
   return `${nameOf(entry)}: ${displayText(entry.detail ?? entry.hint ?? "no reason given")}`;
 }
 
+/** "not installed" is for what is not there. An entry of a server alone says why something of it is not in the list. */
+const stateOf = ({ state, provider, models }: HarnessEntry) => (state === "not_installed" && provider && !models ? "left out" : state.replaceAll("_", " "));
+
+/** What a phone reads beside a model of monad's own loop. */
+function descriptionsOf(entries: HarnessEntry[]): string[] {
+  const about = new Map<string, string[]>();
+  for (const { id, models = [] } of entries) {
+    for (const { description } of models) {
+      if (description !== undefined) {
+        about.set(description, [...(about.get(description) ?? []), id]);
+      }
+    }
+  }
+  return [...about].map(([description, ids]) => displayText(`${ids.join(", ")}: ${description}`));
+}
+
 export function harnessText(entries: HarnessEntry[]): string {
   const rows = [
-    ["HARNESS", "BACKEND", "STATE", "VERSION"],
-    ...entries.map((entry) => [nameOf(entry), displayText(entry.id), entry.state.replaceAll("_", " "), displayText(entry.version ?? "")]),
+    ["HARNESS", "BACKEND", "PROVIDER", "STATE", "VERSION"],
+    ...entries.map((entry) => [nameOf(entry), displayText(entry.id), providerOf(entry), stateOf(entry), displayText(entry.version ?? "")]),
   ];
-  const widths = [0, 1, 2, 3].map((column) => Math.max(...rows.map((row) => Array.from(row[column] ?? "").length)));
+  const widths = [0, 1, 2, 3, 4].map((column) => Math.max(...rows.map((row) => Array.from(row[column] ?? "").length)));
   const table = rows.map((row) =>
     row
       .map((cell, column) => cell + " ".repeat((widths[column] ?? 0) - Array.from(cell).length))
@@ -57,7 +79,7 @@ export function harnessText(entries: HarnessEntry[]): string {
       .trimEnd(),
   );
   // Models behind the same server have the same reason.
-  const reasons = [...new Set(entries.flatMap((entry) => reasonOf(entry) ?? []))];
+  const reasons = [...descriptionsOf(entries), ...new Set(entries.flatMap((entry) => reasonOf(entry) ?? []))];
   return `${[...table, ...(reasons.length > 0 ? ["", ...reasons] : [])].join("\n")}\n`;
 }
 

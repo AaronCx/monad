@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
+import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 // A killed command left a zombie in a container with no init, which process.kill(pid, 0) takes for alive.
 import { alive } from "../../../packages/backends/test/native/helpers.ts";
@@ -326,6 +327,21 @@ test("a providers.json that is lost during a run sends nothing to the company wh
   } finally {
     own.stop(true);
     company.stop();
+  }
+}, 30_000);
+
+test("a model of the Ollama on this computer needs no file at all", async () => {
+  const where = place();
+  const ollama = startFakeOllama();
+  try {
+    writeFileSync(join(where.cwd, "README.md"), "a number: 4711\n");
+    const run = await exec(["--backend", "native:ollama/qwen3:8b", "read it"], { ...where, env: { MONAD_OLLAMA_PORT: ollama.port } });
+    expect([run.code, run.summary.status]).toEqual([0, "end_turn"]);
+    expect(run.stdout).toContain("result: ");
+    expect(ollama.chats()[1]?.body.messages.at(-1).content).toContain("a number: 4711");
+    expect(ollama.state.cut).toBe(0);
+  } finally {
+    ollama.stop();
   }
 }, 30_000);
 

@@ -64,6 +64,8 @@ export async function bootDaemon(
       MONAD_HOME: home,
       MONAD_SSE_GRACE_MS: "250",
       MONAD_BACKEND_CMD: `${process.execPath} --version`,
+      // Where nothing listens: no test asks the Ollama of whoever runs it.
+      MONAD_OLLAMA_PORT: "1",
       ...env,
     },
     stdin: "ignore",

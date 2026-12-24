@@ -52,12 +52,54 @@ mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/clau
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
 sessions work without the Claude adapter.
 
-Run `monad harness` to see what sessions can run on here: Claude Code, and each model that
-`~/.monad/providers.json` names for monad's [own loop](#the-native-loop). It says whether Claude Code
-is installed and signed in, which models lack the key or address they need and whether a local model
-server listens, and prints the command or the reason for what is missing. It starts Claude Code to ask, and costs no model request.
+Run `monad harness` to see what sessions can run on here: Claude Code, and each model for monad's
+[own loop](#the-native-loop), whether a server of yours has it or you chose it. It says whether Claude Code
+is installed and signed in, who gets a chat with each model and whether that is paid by use, which models lack the key or
+address they need and whether a server of yours answers, and prints the command or the reason for what is missing. It starts Claude Code to ask, and costs no model request.
 A paired phone gets the same list without the names of models that cannot run. A name that looks like an API key is
 offered to no phone and not printed: a key goes under `providers`.
+
+## Your first model
+
+Claude Code is one way to work, and needs nothing more than its own login (above). monad also has a
+[loop of its own](#the-native-loop) for any other model: one that runs on your computer, one on another computer of yours,
+or a paid one with an API key.
+
+**One that runs on this computer.** Install [Ollama](https://ollama.com/download), then, in the folder of your project:
+
+```sh
+ollama pull qwen3:8b
+monad run --backend native:ollama/qwen3:8b
+```
+
+There is nothing to set up in monad, and nothing to write. A model that you fetch or remove with Ollama comes into the list or
+leaves it by itself, also on a paired phone. It has to be able to use tools: at ollama.com such models are marked `tools`. `qwen3:8b` is
+a download of about 5 GB, and a larger model works better if your computer can hold it.
+
+**A paid one.** Make an API key at Anthropic, OpenAI or [OpenRouter](https://openrouter.ai) (a Claude or ChatGPT subscription is
+no API key, and does not work here), then:
+
+```sh
+monad model add anthropic
+```
+
+Or `openai`, or `openrouter`. monad asks for the key without showing it, tries it without a request to a model, and lets you choose
+models by number. Run it again for more models or another key. You pay for each request, and the whole chat is sent again
+with every message, so set a spending limit in your account there: monad counts no money.
+
+**One on another computer of yours,** such as a PC with a large graphics card:
+
+```sh
+monad model add pc --url http://my-pc:11434
+```
+
+`pc` is any short name you like. What Ollama has there is then in the list by itself, and while that computer is off or asleep monad says
+so. Ollama answers only its own computer at first: set `OLLAMA_HOST` to `0.0.0.0:11434` there, as
+[its FAQ](https://docs.ollama.com/faq) shows for each system. Whoever is in the same network can then use it, and can read what
+goes there over plain `http`, so do it at home or inside a private network such as Tailscale's. Another kind of server (LM Studio,
+llama.cpp, vLLM, a gateway) is added in the same way; there you choose the models from its list.
+
+`monad harness` shows all that is set up, `monad run --backend <id>` starts a session on one, and `monad model remove pc` takes it out again.
 
 ## Start a coding session
 
@@ -321,10 +363,12 @@ directly. The host saves the transcript. Use `monad mixed list` to recover the s
 
 ## The native loop
 
-monad's native agent loop works with a self-hosted model server (llama.cpp `llama-server`,
-Ollama, LM Studio, vLLM), on this computer or another one, or with an API key of Anthropic, OpenAI
-or [OpenRouter](https://openrouter.ai). It uses no Claude or ChatGPT subscription. For a local
-OpenAI-compatible server that exposes a model named `local-model`, use
+monad's native agent loop works with a self-hosted model server (Ollama, llama.cpp `llama-server`,
+LM Studio, vLLM), on this computer or another one, or with an API key of Anthropic, OpenAI
+or [OpenRouter](https://openrouter.ai). It uses no Claude or ChatGPT subscription.
+[Your first model](#your-first-model) has how to get to one.
+
+For a local OpenAI-compatible server that exposes a model named `local-model`, this works without setting anything up:
 
 ```
 monad run --backend native:openai-compatible/local-model@http://127.0.0.1:8080/v1
@@ -334,8 +378,8 @@ Attach, replay, a daemon restart and permission holds work as for a Claude sessi
 tool call goes through the same policy. The loop has four tools (`shell`, `read_file`,
 `edit_file`, `write_file`) plus the checks, a short system prompt, and no project configuration:
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
-per-model settings (`contextWindow`, which must match the server's context size,
-`maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
+per-model settings (`contextWindow`, which must match the server's context size, but for Ollama,
+which is asked for it; `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
 `anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
 `inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
@@ -345,35 +389,50 @@ the one configured in `providers.json`. If a monadd from before the native loop 
 
 ### The models it can use
 
-Every model that `~/.monad/providers.json` names can be chosen, and any number of them can stand there side by side. Under
-`providers`, `anthropic`, `openai` and `openrouter` need only a key. Every other server gets a short name of your own (small
-letters, digits and `-`) and its address, with a key only if it wants one. Under `models`, each model is
-`<provider>/<the model's name there>`:
+[Your first model](#your-first-model) has the commands. What a server of yours has is in the list by itself where that is an
+Ollama. Every other model is chosen with `monad model add`, any number of them side by side. All of it stands in
+`~/.monad/providers.json`, which you can also write by hand: `monad model` changes only the entry that you name, and leaves the rest
+of the file as you wrote it. Under `providers`, `anthropic`, `openai` and `openrouter` need only a key, and the Ollama on this
+computer needs no entry at all. Every other server has a short name of your own (small letters, digits and `-`) and its
+address, with a key only if it wants one. Under `models`, each model is `<provider>/<the model's name there>`:
 
 ```json
 {
   "providers": {
     "anthropic": { "apiKey": "<your API key>" },
     "openrouter": { "apiKey": "<your API key>" },
-    "pc": { "baseURL": "http://my-pc:11434/v1" },
+    "pc": { "baseURL": "http://my-pc:11434" },
     "studio": { "baseURL": "http://127.0.0.1:1234/v1" }
   },
   "models": {
     "anthropic/claude-sonnet-5-6": { "contextWindow": 200000, "maxOutputTokens": 32000 },
     "openrouter/z-ai/glm-5": {},
-    "pc/qwen3:14b": { "contextWindow": 32768 },
-    "studio/local-model": {}
+    "studio/local-model": { "contextWindow": 32768 }
   }
 }
 ```
 
 Claude's thinking counts as output, which is why it has room for 32,000 tokens here. Run `chmod 600
-~/.monad/providers.json`, then `monad harness` to see which of them can run and what the others lack, and
-`monad run --backend native:pc/qwen3:14b` for a session on one. Models get text only: a picture in a message reaches none of them.
+~/.monad/providers.json` when you wrote it by hand. `monad harness` shows which models can run, who gets a chat there, whether that is
+paid by use, and what the others lack. Models get text only: a picture in a message reaches none of them.
+
+**Ollama** has to be 0.12.6 or later, and nothing has to be set in it. monad asks for the size of text that a chat needs with
+every request: 32,768 tokens, or the model's `contextWindow` in `providers.json`, and never more than the model holds. A larger
+size needs more memory. When a chat gets too long the turn says so, and nothing is left out in silence. After a stop Ollama still
+reads the text of that turn to its end, which can take a minute or more for a long chat, and the next message waits for it. For an Ollama on
+another computer, give it a name and its address: `monad model add pc --url http://my-pc:11434`. An entry of any
+name but `openai-compatible` is asked before each turn whether it is an Ollama, and gets the same. Models that Ollama only passes on to its
+own company (their tag is `cloud`) get no chat: you agreed to your server, and not to that company.
+
+Ollama has no way to show who it is. If another program takes its port while it is not running, that program gets the next message
+of a chat that is on Ollama there. Before you choose one of its models it is only asked for its lists.
+
+A server that is off, asleep on another computer, or too busy to answer ends the turn after a few seconds with a sentence that says so. The
+message stays in the chat, and no other model gets it by itself.
 
 ### Changing the model in the middle of a chat
 
-A chat on monad's own loop can go on with any model that `providers.json` names, a local or a paid one, and come back:
+A chat on monad's own loop can go on with any model in the list, a local or a paid one, and come back:
 ask the model on your own computer first, let Claude look at the hard part, and go on at home. The change counts from your
 next message on, and the next model gets the whole chat: your messages, the answers, and what the tools read and wrote.
 
@@ -383,7 +442,8 @@ next message on, and the next model gets the whole chat: your messages, the answ
   agreed, you are asked again, unless the chat is on it at that moment: there the file decides, from the next message on. A
   server that you take out gets no message more, and a key that you put right helps at once.
 - **A lost file sends no chat to a company.** `anthropic`, `openai` and `openrouter` lead to the company when `providers.json` has
-  no address for them. A chat that was on a server of yours under such a name waits until you agree to that.
+  no address for them, and `ollama` to the one on this computer. A chat that was on a server of yours under such a name
+  waits until you agree to that.
 - **A message is not lost** when its provider cannot be used as it is set up: it waits until you choose another model.
 - **A program of a company keeps to its own models.** A chat on Claude Code stays on Claude Code, with every model that it
   offers. No Claude or ChatGPT subscription is ever used in monad's own loop.

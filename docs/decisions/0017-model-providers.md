@@ -20,12 +20,17 @@ nobody agreed to?
   tell two servers apart, and it is the label too. Two entries with one address are two providers.
 - **The fields** of an entry are `baseURL`, `apiKey` and `paid`, all three optional. `paid` is `true` or `false` and only
   corrects what a person is told ("What the list says", below). Every other rule for an entry is record 0011's.
+  `monad model` writes them ("monad model", below), and by hand is as good.
 - **Three names are companies and have an address of their own:** `anthropic`, `openai` and `openrouter`
-  (`https://openrouter.ai/api/v1`). A `baseURL` in the entry wins over it, and then the name is only a name. Any other name
+  (`https://openrouter.ai/api/v1`). A `baseURL` in the entry wins over it, and then the name is only a name.
+- **`ollama` has one too,** since 2026-12-23: port 11434 on this computer, where an Ollama is that nobody told otherwise. So it
+  needs no entry, and its models are found ("Servers that are found", below). A `baseURL` in the entry wins, with or without the
+  `/v1` of its other interface. It is no company: nothing is paid unless its entry has a real key, no variable of the
+  environment has a key for it, and in every other way it is a server of the owner's. Any other name
   needs a `baseURL`, `openai-compatible` among them, which is an ordinary name but for one thing: only its ids can have an
   address in them.
-- **The interface.** `anthropic` and `openai` speak their company's own. All others speak the OpenAI-compatible one, chat
-  completions. A gateway that speaks Anthropic's stands under `anthropic` with its address.
+- **The interface.** `anthropic` and `openai` speak their company's own, and `ollama` Ollama's (record 0011, "Ollama"). All
+  others speak the OpenAI-compatible one, chat completions, but for one that a look before the turn finds to be an Ollama (record 0011). A gateway that speaks Anthropic's stands under `anthropic` with its address.
 - **The key** of an entry goes to that entry's address alone. The variables of the environment are for the names that monad
   knows: `OPENROUTER_API_KEY` is new, and the key of any other name is in the file only. The keys of all entries are blacked
   out in what a session writes, looked for in every name, and kept from the tools, whichever provider the session is on.
@@ -76,7 +81,7 @@ Each entry of monad's own loop in `GET /app/v1/machine` and `GET /v1/harness` ha
   proxy may stand (record 0011, "Where a key may go"), so none gets a chat that goes to one "on Mac mini". A program here
   can still pass a chat on.
 - `mark` stands for the address, which `ask` does not say ("The mark", below). At a company's own address it is the word
-  `company`. It is never shown, and an app sends it back as it is.
+  `company`, and at Ollama's own always the same 16 digits. It is never shown, and an app sends it back as it is.
 - `paid`: a real key goes there, or it is a company at its own address; `paid` in the entry wins. A plain word such as `ollama`
   is no key. It errs on the side of "paid", and it is a word on a screen: nothing that monad allows or refuses depends on it.
 
@@ -86,15 +91,120 @@ Each entry of monad's own loop in `GET /app/v1/machine` and `GET /v1/harness` ha
 | `openrouter` at its own | `OpenRouter gets this whole chat and passes it on to whoever runs the model: ...` |
 | one of the three at another address | `The server that is set up on Mac mini under the name anthropic gets this whole chat: ...` |
 | `openai-compatible` | `The model server that is set up in monad's settings on Mac mini gets this whole chat: ...` |
-| any other, here | `The server studio, on Mac mini, gets this whole chat: ...` |
+| any other, here, `ollama` among them | `The server studio, on Mac mini, gets this whole chat: ...` |
 | any other, elsewhere | `The server pc, on another computer, gets this whole chat: ...` |
 
 Each goes on with `your messages, the answers, and what the tools read and wrote, files included.` and ends with
 `No price is known for it.` or, where it is paid, with `You pay by use, with the API key on Mac mini. The whole chat is sent
 again with every message, often several times for one.` Where the entry says that it is paid and has no key, the words about the key are left out.
 
-Every server on this computer that has a model for a session is looked at by itself, whatever its name, as record 0016 has it
-for one: a connection that is closed at once. Two names for one address are one look.
+A server on this computer that has a key, or that is `openai-compatible`, is looked at by itself where it has a model for a session:
+a connection that is closed at once (record 0016). Every other one is asked for its models, which is the next section. Two names
+for one address are one look.
+
+## Servers that are found
+
+Since 2026-12-23 a model that a server has is in the list without a line in `providers.json`, and gone when the server has it no
+more, with no restart. The owner's wish was that a local model is plug and play. An address is still never found: monad looks
+where Ollama is on this computer, and where the file says. It searches no network.
+
+**Which servers.** Ollama on this computer, and every entry under `providers` that has an address and no key, here or elsewhere.
+Not the three companies' names, also at another address, not an entry with a key, and not `openai-compatible`: for these the file
+says which models there are. A program that is no Ollama is found out by its answer and has the models of the file too.
+
+**What they are asked.** Their lists, and nothing else, until a person has chosen one of their models:
+`GET /api/version`, `GET /api/tags`, and once for each model and digest `POST /api/show` (`packages/backends/src/native/found.ts`).
+No key goes along, no redirect is followed, and no proxy of the environment gets a question about this computer. Where an old version
+is named, `GET /` says whether it is an Ollama at all (record 0011, "Ollama"). The look has two seconds and an answer 1 MiB, not
+compressed. The questions about models go on when the look is over, each for five seconds at most and four at a time, and what they bring is in
+the next one. Of a longer list the first 200 names count, the newest ones, and the rest is a number: monadd compares and shows no more.
+
+**What comes into the list.** A model that takes tools, as an entry like any other: `ready`, with the provider's sentence and mark, and
+with `Holds little text. ...` where Ollama says that it holds less than 16,384 tokens. What the file says of a model wins, its
+name and its settings, whichever way the name is written (`qwen3` is `qwen3:latest`).
+
+- *One without tools* is no help to monad's loop. All of them together are one entry that nobody can choose, `native:<provider>`,
+  with their number: `monad leaves out 2 models of ollama: 2 cannot use tools.` One for embeddings is left out without a word.
+- *One that another company runs,* by `remote_host` or by its tag (`cloud`, `-cloud`), is counted there too, and is refused as well when
+  the file names it: nobody agreed to that company (record 0011, "Ollama").
+- *One of which the server has not said yet* what it can do is no missing model and no broken one. While there is any, the server's entry is
+  `unknown`: `pc has not said yet what 16 of its models can do. Open the list again in a moment.` The next look begins at once then.
+- *A name* is somebody else's text. It has to be one that Ollama itself takes, without a port, without the host of a private
+  network, without an address in any other place of it (`192.0.2.7:11434` has the form of a model with a tag), and without what
+  looks like a key. Any other is counted and not repeated, also not at the computer.
+
+**When.** Once as the app listener starts, which a computer that nobody paired does not have, and then only for somebody who asks: a
+phone that wants the list, or `monad harness`. A look counts for 15 seconds. After that a phone waits for
+a new one, half a second at most, whatever the server said the last time. What comes later is in the next answer. A look that found nobody
+counts for nothing on this computer, where a connection is refused at once. Elsewhere it counts for 3 seconds, and so does one at a
+server that takes the connection and says nothing, since each of these takes the half second. At first one that was off kept nobody
+waiting, and then it was not asked again for the 15 seconds. Both times whoever read "Start it there", and did, read the same once more.
+(Windows tries a refused connection for two seconds. There a list takes the half second as long as no Ollama runs.) A start, a change and an agreement that name a model which the list does not
+have wait for a look at its server that begins after they came, two seconds at most, because the model can be there since a moment
+ago, and monadd too.
+What the request asks for is judged after that: the chat can be closed by then, the folder taken off the list, the phone removed
+and the address another one.
+
+**A server that is off, asleep, busy, too old, or another program.** An entry that the file names stays, with the reason. One that takes
+the connection and says nothing in time is not called off: `mlx takes the connection but does not answer. It may be busy with another
+chat.` It keeps its models as they were if the last that answered there was another program than an Ollama (record 0011, "One that does one
+thing at a time"). Without the file,
+the models that chats run on stay as long as such a chat is not closed, and where a chat only agreed to the server, its name does
+(`SessionStore.providersInUse`). Nobody is told of an Ollama that is off and that no chat has to do with. A model that was
+removed is gone from the list with the next look, so 15 seconds later at most; a chat that ran on it has it in its own options.
+
+**Two choices in quick succession.** One of a model that the list does not have waits, and one that came after it may not. The later one
+holds: the first then changes nothing, no agreement either, and is answered with what the chat runs on.
+
+**It is a provider like any other.** It has the same mark, a chat goes there after the same agreement, and the mark and the file are
+compared as each message leaves. The turn has its own look before it (record 0011), so what the list says is advice.
+
+**What remains: whoever has the port gets the chat.** The mark stands for an address and not for a program. Any program of this
+computer can listen at port 11434 while Ollama does not, name a version and a model, and it gets every chat that agreed to
+"The server ollama, on Mac mini" and whose person sends the next message. The same holds at another computer's address, for
+whoever has it by then in that network. Ollama has nothing by which it could prove itself, and a key would have to be set in it.
+Until a person has chosen one of its models, such a program learns that monad runs here, and no more. A program that takes the port
+already runs as somebody on this computer, and could read more than that. Whoever wants proof puts a server with `https`
+and a key in front.
+
+## `monad model`
+
+`monad model add` and `monad model remove` change `providers.json` for a person who does not want to (`apps/cli/src/model.ts`). What is set up
+is shown by `monad harness`. They need no monadd: that reads the file for each request.
+
+- **A company:** `monad model add anthropic`, `openai` or `openrouter` asks for the key, tries it with a question that no model gets
+  (`GET /v1/models`, and at OpenRouter `GET /api/v1/key` first, because its list is for everybody), and shows the models. The person
+  narrows them by a part of the name and chooses by number. At OpenRouter those without tools and the `:batch` variants are not shown,
+  and at OpenAI those whose name says that they are for something else than a chat, because its list does not say it.
+  An address that the file has for such a name stays, and gets the key and the question. It is shown before the key is asked for, and gets
+  a missing `/v1` where the list is under that.
+- **A server of the owner's:** `monad model add pc --url http://my-pc:11434`. Of an Ollama only the address is written. Of any other one
+  the models are chosen from its list, under `/v1` where the address has no path, and a key is asked for where it wants one or
+  where it is reached over `https`; then also whether it is paid by use. One that does not answer can be written down all the same.
+  When it is added again and answers, the entry gets the address that its list is under. An Ollama has 15 seconds here to say what
+  its models can do, and what is still open then is said.
+- **The sizes** that the list has: `contextWindow` at most 200,000, because a chat that grows further makes every step dear, and
+  `maxOutputTokens` at most 32,000 and a quarter of the window. Where the list has none, neither has the file.
+- **The key** is asked for in a terminal, without showing it or its length. It is no argument, so the shell's history does not have it,
+  and an argument too many is refused without repeating it. No error has it, and none has the words of the provider, which can
+  quote it. While a server is asked, nothing that is typed or pasted is shown or taken for the next answer, since people paste a key
+  twice when nothing happens. A label of a model that has the key in it is left out. A subscription's token is refused, and so is any key
+  for another computer over plain `http`, before it is asked for.
+- **Nothing is half done.** Everything is written at the end, in one step (`changeProviders`): the file is read again, judged, changed in
+  its text and replaced, with mode 0600. Every byte that is not of the entry stays, comments being no JSON anyway. A file that
+  monad does not read is left alone. If the entry's address changed while the person typed, nothing is written: the key was
+  asked for another one. Two commands at the same moment go one after the other, with a lock beside the file (`providers.json.lock`),
+  which counts for two seconds if its command was killed. An editor knows nothing of it. Windows lets nobody replace a file that another
+  program has open, and monadd reads this one for each list and message. So there it is tried again for a fifth of a second
+  (`replaceOwnFile`), and a lock that cannot be taken away for that reason makes no written change a failed one. This was read and tried
+  with a stand-in, not on Windows.
+- **`monad model remove pc/<model>`** takes the settings of a model out. Where that has it from an Ollama it stays in the list, and the
+  command says so before it asks. A chat that is on it goes on, there and at any other server, with the usual size. Only one whose
+  provider was taken out waits until somebody chooses another model for it.
+- **What is refused:** `--url` for `anthropic`, `openai`, `openrouter`, `ollama` and `openai-compatible`, and another address for a name that
+  exists: chats agreed to the old one, and its owner may think so too. `monad model remove` first.
+- It ends with the advice to set a spending limit at the provider, which is the only hard stop, and says so when plain `http`
+  leaves this computer. That is not refused, because inside a private network such as Tailscale's it is safe.
 
 ## One agreement for each chat and provider
 
@@ -109,7 +219,9 @@ chat and this provider: not for the way back, and not for another model there.
 - **For each chat by itself.** Agreeing for one says nothing of the next.
 
 **The mark** stands for the address behind a name (`addressMark`). For a company's own address it is the word `company`, also where
-the file names that address: it is public, so nothing has to hide it, and which company it is the provider's name says. For any
+the file names that address: it is public, so nothing has to hide it, and which company it is the provider's name says. For the
+address that Ollama has by itself, under the name `ollama`, it is `6f6c6c616d610000` for the same reason (`OLLAMA_MARK`): it has
+the form of any server's mark, so an app needs to know nothing of it, and it stays when the token is another one. For any
 other it is the first 16 hex digits of an HMAC-SHA-256 of the base URL, without a slash at its end, under the token of this
 monadd. The list has it, and a person's agreement names it beside the
 sentence. The sentence alone is not enough: "The server pc, on another computer" is the same for every address, and the
@@ -123,7 +235,7 @@ address asks nothing, with a slash or without one, also after a restart, and als
 Another port, `http` in place of `https`, another host or path is another server, and it is asked again. Another key or
 model is not. The list is not in the session's record. When the file `token` in monad's state directory is deleted, monadd
 makes a new one, every keyed mark is another one, and each chat asks once more for each provider that has an address in
-the file, but for the one that it is on. A company's mark is still the same.
+the file, but for the one that it is on. A company's mark is still the same, and so is that of Ollama's own address.
 
 A chat that was started before there was such a list has none. The provider that it leaves is then written into it with its mark
 of that moment, so the way back is open there too.
@@ -147,6 +259,11 @@ the mark now:
 - `monad exec` is one run, and nobody can agree in it: it ends with that error, and the company got nothing.
 - A chat that was started on the company itself is never asked for it, at the computer as on a phone, nor after a new `token`.
 
+**Ollama on this computer** is the same case. When the file stops naming an address for `ollama`, the name leads to port 11434
+here. A chat that was with an Ollama on another computer waits then until a person agrees to the one here, in the same way
+and with the same sentence. At the computer the reason says `nobody agreed that this chat goes to Ollama on this computer`.
+The agreement also covers the case that the file names that very address, since the mark is the same.
+
 The other way round the rule of record 0011 holds: a chat is on the company, and the file then names a server for that
 name. That is the owner's word, and the server gets the next message unasked. From then on the chat is that server's. When
 its address is taken out again, the chat is asked before it goes to the company, also one that began there: only the last
@@ -169,8 +286,8 @@ list. monadd gives the engine `receiverOf`: the mark and the sentence of where a
 it leads nowhere. A manager without it changes no chat's provider. So the phone's door is only the
 one that asks first: a mistake there cannot open more. A second monadd on the same database that moved the chat meanwhile
 is noticed, for a change to another model of the same provider as well: nothing is written (`WHERE backend = <the one that
-was judged>`), and the change is judged once more from where the chat is then. Whether the company itself may have the
-chat is judged there and before each message, by one function (`comesToCompany`).
+was judged>`), and the change is judged once more from where the chat is then. Whether the company itself, or the Ollama
+here, may have the chat is judged there and before each message, by one function (`comesUnasked`).
 
 **What goes nowhere:** a session on Claude Code, whose program keeps to its own models, one whose id has an address of its
 own, and any chat to either of these.
@@ -200,6 +317,13 @@ that something was there, and cannot see it. A chat with Claude Code is another 
   another server when the address changed while the sheet was open.
 - **The old address until somebody chooses again.** Also how it was first built: a server whose entry was gone went on getting
   the chat, and a corrected key did not help the chat that needed it.
+- **To search the network for servers.** It would knock at every computer of a home or an office, and find other people's.
+- **A list of ports of other model servers,** LM Studio's and llama.cpp's. None of them is installed where this could be tried. One line
+  with `--url` does it, and the choice is then the person's.
+- **A look all the time.** Nobody may be there who wants to know.
+- **To send the found models with the marks of their digests,** and to ask again when a model is another one under the same name.
+  The agreement is about who gets a chat, and not about what answers.
+- **A new file each time, written from the settings.** That loses the layout, and puts names that are numbers first.
 - **To tell the company by the settings,** a word from the loop that the file names no address. The engine would then have to read
   two answers that belong together, and a new `token` would ask every chat on a company again, also those at the computer, where
   nobody can agree.
@@ -222,9 +346,10 @@ that something was there, and cannot see it. A chat with Claude Code is another 
   goes on there without an entry too, as long as the environment has the key: the entry said nothing but the key.
 - **What a provider does with a chat, and what it costs.** The sentence says who gets it and that it is paid by use. monad
   counts no money.
-- Finding model servers by itself, Ollama's own interface, and a command that writes `providers.json`: until they are there,
-  a server is one entry in the file, and `ollama` is a name like any other that needs a `baseURL`.
-- Whether the program behind an address is the one that the owner means. monad looks whether something listens there.
+- Whether the program behind an address is the one that the owner means ("Servers that are found", what remains).
+- The models of a server that is no Ollama do not come and go by themselves: `monad model add <name>` again.
+- What a gateway passes on: an Ollama says of a model that another company runs it, and a program that lies does not. Behind a key, and
+  under `openai-compatible`, only the tag of such a model is seen (record 0011, "Ollama").
 - Two companies that refuse the step after a call because they want what the model thought, at an address of their own:
   DeepSeek, unless its thinking is switched off, and Google's Gemini 3 (record 0011, "What a model thought").
 
@@ -232,9 +357,13 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 
 `packages/protocol/test/backend-id.test.ts` (the names), `packages/backends/test/native/provider.test.ts` (four providers with
 three keys and where each goes, the companies at their own and at another address, `here`, `paid`, broken names and keys as names),
-`native/thinking.test.ts` (OpenRouter by its name), `native/model-change.test.ts` (the key of any entry, the address
+`native/thinking.test.ts` (OpenRouter by its name), `native/ollama.test.ts` (the name `ollama`, its address and its mark), `native/model-change.test.ts` (the key of any entry, the address
 and the key at every message, an entry that was taken out, and both in the pause before the next try),
 `apps/daemon/test/harnesses.test.ts` (every sentence, the mark, a look for each server), `app-providers-monadd.test.ts` (a real monadd, a
-phone and four fake servers that take the companies' places). The agreement: `packages/engine/test/session-options.test.ts`,
+phone and four fake servers that take the companies' places). Servers that are found: `native/found.test.ts` (what is asked, and what a
+stranger on the port can send), `harnesses.test.ts` (the list, its waits and its reasons), `app-providers.test.ts` (what can change while a
+request waits) and `app-providers-monadd.test.ts` (an Ollama that comes, gets a model, loses one and goes, without a restart). `monad model`:
+`apps/cli/test/model.test.ts` (the dialog, also on a pseudo terminal, and a running monadd), `native/catalog.test.ts` (the lists) and
+`native/json-edit.test.ts` (3,000 random files in which only the one entry changes). The agreement: `packages/engine/test/session-options.test.ts`,
 `apps/daemon/test/app-providers.test.ts` and `app-providers-monadd.test.ts` (record 0014, "Tests", `providers-v1`), and
 `apps/cli/test/exec.test.ts` (a file that is lost during a run of `monad exec`).
