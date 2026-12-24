@@ -21,7 +21,7 @@ public final class NewSessionModel {
             model = nil
             choosing.end()
             (tapped, isSeen) = (nil, false)
-            lookAgain()
+            newRound()
             isFix = false
             inItsOwnCopy = true
             loading = UUID()
@@ -109,6 +109,7 @@ public final class NewSessionModel {
     private var tapped: String?
     /// The reads, for as long as `watch` runs. The next round of them begins when this one is cancelled.
     @ObservationIgnored private var round: Task<Void, Never>?
+    @ObservationIgnored private var secondLook: Task<Void, Never>?
     /// There is a read to do once the person is not choosing and no start is under way.
     @ObservationIgnored private var isDue = false
 
@@ -211,7 +212,7 @@ public final class NewSessionModel {
         tapped = one.state == .off ? id : nil
         if one.state == .off {
             choosingEnded()
-            lookAgain()
+            newRound()
         } else if id != harness {
             model = first(of: one)
         }
@@ -265,7 +266,7 @@ public final class NewSessionModel {
             // An older computer does not say how its harnesses stand, so there is nothing to wait for.
             let isOlder = machine?.info?.supportsHarnesses == false
             if isOlder ? answers == 0 : answers < 2 || chosen?.isUnchecked != false {
-                if frozen != nil || isBusy || page != nil {
+                if !canRead {
                     isDue = true
                 } else if await machine?.readOffer() == true {
                     answers += 1
@@ -282,8 +283,24 @@ public final class NewSessionModel {
     }
 
     /// Where nobody watches there is no round, and nothing is read.
-    private func lookAgain() { round?.cancel() }
-    private func lookIfDue() { if isDue { lookAgain() } }
+    private func newRound() { round?.cancel() }
+    private func lookIfDue() { if isDue { newRound() } }
+
+    /// For a pull, as `ConversationModel.lookAgain` has it. Nothing is read while a start is under way or the page is open.
+    public func lookAgain() async {
+        guard !isBusy, page == nil, let machine else { return }
+        (isDue, isOpen) = (false, false)
+        choosingEnded()
+        _ = await machine.readOffer()
+        secondLook?.cancel()
+        secondLook = Task { [weak self, pause = app.environment.pause] in
+            await pause(.seconds(2))
+            guard !Task.isCancelled, let self, machine === self.machine else { return }
+            if canRead { _ = await machine.readOffer() } else { isDue = true }
+        }
+    }
+    /// Not while the rows have to stay, and nothing beside a start.
+    private var canRead: Bool { frozen == nil && !isBusy && page == nil }
 
     public func load() async {
         guard let selected = machine else { return }

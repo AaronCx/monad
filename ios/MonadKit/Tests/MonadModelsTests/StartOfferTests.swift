@@ -510,6 +510,83 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    // MARK: A pull
+
+    private static let asked = FakeMachine.Provider("ollama", [], unsaid: 2), found = FakeMachine.Provider("ollama", ["qwen3:8b"])
+
+    /// It is over with the answer, and once more a moment later the computer has looked. Nothing is chosen by it.
+    @Test func aPullReadsAndOnceMoreAMomentLater() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(providers: [Self.asked])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        await studio.look(finds: [Self.found])
+        let looks = await studio.looks
+        await new.lookAgain()
+        #expect(await studio.looks == looks + 1)
+        #expect(new.shown.off("native:ollama")?.hint == "ollama has not said yet what 2 of its models can do. Open the list again in a moment.")
+        try await sheet.rests(5, 2)
+        sheet.pauses.end(2)
+        try await eventually("its model") { new.shown.harnesses.last?.groups.first?.items.map(\.name) == ["qwen3:8b"] }
+        try await sheet.rests(5)
+        #expect(await studio.looks == looks + 2)
+        #expect(new.model?.backend == "claude-acp" && new.shown.off("native:ollama") == nil)
+        await sheet.close()
+    }
+
+    /// The rows are those of the answer, unless somebody touches one before it comes. What was to be read then is read after that.
+    @Test func aPullMovesNoRowUnderAFinger() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let (line, gate) = (Line(studio), Gate())
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio, transport: line), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        new.touched()
+        await studio.set(backends: Self.silent)
+        await line.after("GET machine") { await gate.wait() }
+        let pull = Task { await new.lookAgain() }
+        try await eventually("asked") { await gate.isWaitedFor }
+        new.touched()
+        let (before, looks) = (new.shown, await studio.looks)
+        await gate.open()
+        await pull.value
+        #expect(new.shown == before && new.modelNotice == "Claude Code does not start.")
+        try await sheet.rests(5, 5, 2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5, 5)
+        #expect(await studio.looks == looks)
+        new.choosingEnded()
+        #expect(new.shown.harnesses.map(\.state) == [.off, .ready])
+        try await eventually("a read") { await studio.looks == looks + 1 }
+        await sheet.close()
+    }
+
+    /// Nothing is asked beside a start, and nothing moves behind the page.
+    @Test func aPullIsNoneWhileAStartIsUnderWay() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(providers: [.init("pc", ["llama"], address: "one")])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        await studio.hold("/sessions")
+        let starting = Task { await new.start() }
+        try await eventually("the start is out") { await studio.isHolding }
+        let looks = await studio.looks
+        #expect(new.isBusy)
+        await new.lookAgain()
+        await studio.letGo()
+        #expect(await starting.value != nil && !new.isBusy)
+        new.model = new.models.first { $0.backend == "native:pc/llama" }
+        new.next()
+        #expect(new.page != nil)
+        await new.lookAgain()
+        #expect(await studio.looks == looks && new.page != nil)
+        await sheet.close()
+    }
+
     /// Whoever watches again, as after another app was in front, has the computer look again, and reads what it found.
     @Test func whoeverWatchesAgainBeginsWithAPair() async throws {
         let studio = FakeMachine(name: "Studio")

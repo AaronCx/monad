@@ -245,6 +245,7 @@ public final class ConversationModel: Identifiable {
     public private(set) var isChoosing = false
     private var outcome: Outcome?
     @ObservationIgnored private let choosing: Shown<[ModelGroup]>
+    @ObservationIgnored private var secondLook: Task<Void, Never>?
     /// The page that says who gets this chat, until the person has decided. It is kept here because the screen is another one after folding: one
     /// that finds a page shows it. Only `notNow`, an answer of the computer, or the end of the last screen ends it.
     public private(set) var agreement: AgreementPage? {
@@ -1535,10 +1536,17 @@ public final class ConversationModel: Identifiable {
         _ = await list
     }
 
-    /// For a tap on something that cannot be chosen: the person may have put it right just now, and waits for the rows to change.
+    /// For a pull, and for a tap on something that cannot be chosen: the person may have put it right just now, and waits for the rows to change. It is
+    /// over when the answer is there. As when the sheet opens, the lists are read once more a moment later.
     public func lookAgain() async {
         choosing.end()
         await readLists()
+        guard canChangeProvider, !Task.isCancelled else { return }
+        secondLook?.cancel()
+        secondLook = Task { [weak self, machine] in
+            await machine.pause(.seconds(2))
+            if !Task.isCancelled { await self?.readLists() }
+        }
     }
 
     /// The person is choosing, as `NewSessionModel.touched` has it. While there are no rows yet, none can move away.
@@ -1615,6 +1623,7 @@ public final class ConversationModel: Identifiable {
     public func forgetOptionsProblem() {
         outcome = nil
         choosing.end()
+        secondLook?.cancel()
     }
 
     // MARK: Who gets the chat

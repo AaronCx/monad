@@ -512,6 +512,61 @@ import Testing
         await screen.end()
     }
 
+    private static let asked = S.Provider("ollama", [], unsaid: 2), found = S.Provider("ollama", ["qwen3:8b"])
+    private static let isAsked = "On Studio: (ollama)", isFound = "On Studio: qwen3:8b"
+
+    /// "Open the list again in a moment", says the hint. The pull is over with the first answer, and the second one comes by itself.
+    @Test func aPullReadsAndOnceMoreAMomentLater() async throws {
+        let screen = try await S(S.settings() + [Self.asked])
+        #expect(screen.rows.last == Self.isAsked)
+        await screen.host.look(finds: S.settings() + [Self.found])
+        func reads() async -> [Int] { [await screen.count("GET /machine"), await screen.count("GET /sessions/*/options")] }
+        let before = await reads()
+        await screen.talk.lookAgain()
+        #expect(await reads() == before.map { $0 + 1 })
+        #expect(screen.rows.last == Self.isAsked)
+        try await eventually("a moment") { screen.pauses.waiting == [2] }
+        screen.pauses.end(2)
+        try await eventually("its model") { screen.rows.last == Self.isFound }
+        try await screen.rests()
+        #expect(await reads() == before.map { $0 + 2 })
+        #expect(screen.pauses.waiting.isEmpty)
+        await screen.end()
+    }
+
+    /// Another pull begins the moment anew, and the sheet that goes ends it.
+    @Test func thereIsOneSecondLookAndOnlyWhileTheSheetIsThere() async throws {
+        let screen = try await S(S.settings() + [Self.asked])
+        await screen.talk.lookAgain()
+        await screen.talk.lookAgain()
+        try await eventually("one pause") { screen.pauses.waiting == [2] }
+        let looks = await screen.count("GET /machine")
+        screen.talk.forgetOptionsProblem()
+        try await eventually("none") { screen.pauses.waiting.isEmpty }
+        try await screen.rests()
+        #expect(await screen.count("GET /machine") == looks)
+        await screen.end()
+    }
+
+    /// Whoever touches a row while the pull waits for its answer has the rows of before until that is over.
+    @Test func aPullMovesNoRowUnderAFinger() async throws {
+        let screen = try await S(S.settings() + [Self.asked]), gate = Gate()
+        screen.talk.touched()
+        await screen.host.set(providers: [Self.found] + S.settings())
+        await screen.line.after("GET machine") { await gate.wait() }
+        let pull = Task { await screen.talk.lookAgain() }
+        try await eventually("asked") { await gate.isWaitedFor }
+        let before = screen.rows
+        screen.talk.touched()
+        await gate.open()
+        await pull.value
+        #expect(screen.rows == before && screen.machine.info?.backends?.contains { $0.id == "native:ollama/qwen3:8b" } == true)
+        try await eventually("5 s") { screen.pauses.waiting.contains(5) }
+        screen.pauses.end(5)
+        try await eventually("the rows of now") { screen.rows.first == Self.isFound }
+        await screen.end()
+    }
+
     /// A row that moves would be another company.
     @Test func nothingMovesWhileThePersonChooses() async throws {
         let screen = try await S(), before = screen.rows
