@@ -50,6 +50,8 @@ export interface CodexStart {
   isRunning(): boolean;
   /** How many messages of the person's Codex has got. */
   given(): number;
+  /** How many changes the gate has refused by itself, so that nobody was asked about them. */
+  refused(): number;
   /**
    * After the adapter has ended: waits for the gate, which ends Codex and its commands, because until then the conversation is
    * that Codex's and another one cannot go on with it. One that takes longer than it may hangs, and is ended.
@@ -202,6 +204,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
     writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
     const ended = () => endedIn(readReport(path));
     const pidOf = (what: "gate" | "codex"): number[] => readReport(path).flatMap((line) => Object.entries(line).flatMap(([key, value]) => (key === what ? [value] : [])));
+    const count = (what: "given" | "refused") => readReport(path).filter((line) => what in line).length;
     const opened = (session: string) => readReport(path).some((line) => "proved" in line && line.proved === session);
     return {
       command: [node, adapter],
@@ -214,7 +217,8 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
         }
       },
       isRunning: () => pidOf("gate").some(isRunning),
-      given: () => readReport(path).filter((line) => "given" in line).length,
+      given: () => count("given"),
+      refused: () => count("refused"),
       async gone() {
         // The gate first: without it Codex ends by itself, and ends its commands, which nobody else knows.
         for (const [what, program] of [["gate", gate.env.MONAD_GATE_SOURCE ?? gate.path], ["codex", file.codex.at(-1) as string]] as const) {

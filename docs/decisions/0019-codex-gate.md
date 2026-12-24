@@ -38,7 +38,7 @@ goes through the gate. It is `packages/backends/src/codex`:
 | `gate.ts` | what goes through, what is written into it, what Codex has to show, what an answer can be |
 | `trial.ts` | the model server that the gate itself plays for the trial |
 | `run.ts` | the gate as a program: starts Codex, reads both sides, reports |
-| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `opened`, `ended`, `isRunning`, `given`, `gone`, `dispose` |
+| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `opened`, `ended`, `isRunning`, `given`, `refused`, `gone`, `dispose` |
 
 ### The pair
 
@@ -69,6 +69,8 @@ starts Bun.
   Codex is one that the caller started, and `isRunning()` says when it is gone.
 - The gate also reports each message before Codex gets it, after Codex has answered a request just before. `given()` counts them, so the
   caller knows whether Codex had a message when something ends.
+- And it reports each change that it refuses by itself. `refused()` counts them, so the caller can say it: Codex hears "rejected by user" then,
+  though nobody was asked.
 - `prepareCodexStart` itself refuses where the tests have not passed (below), whoever calls it.
 - It also refuses a folder that holds monad's state folder, as the home folder does, or that is in it, but for the worktrees and
   folders that monad makes for sessions. In the sandbox a command may write in the whole folder of the session, so one yes to a
@@ -164,7 +166,8 @@ it outside the sandbox, and goes on to the person. A new start under a name that
 **One place is there once in a patch.** Codex goes through a patch file by file. A file that "moves" onto itself is gone after it, and
 where two files move to one place, or one moves to where a new one comes, one of them is lost without a word. A patch that names one
 place twice gets a no by itself, and the answer goes on. Places are compared as the file system has them: through links, by a
-second name of the same file, and in capitals on a Mac and on Windows.
+second name of the same file, and on a Mac and on Windows in capitals and in the other letters that the Mac takes for the same, such as a sharp s
+for ss. Windows takes fewer, and gets a no too many there.
 
 ## What a yes means
 

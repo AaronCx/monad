@@ -26,9 +26,9 @@ export interface GateFile {
 
 /**
  * A line of the gate's report, which is in a file beside its own: which process the gate is and which its Codex, a conversation
- * that Codex asks in, one that Codex gets a message in, or why it ended.
+ * that Codex asks in, one that Codex gets a message in, a change that the gate refused by itself, or why it ended.
  */
-export type ReportLine = { gate: number } | { codex: number } | { proved: string } | { given: string } | { ended: string };
+export type ReportLine = { gate: number } | { codex: number } | { proved: string } | { given: string } | { refused: "change" } | { ended: string };
 const REPORT = "report";
 
 /** How long Codex has to end by itself. The adapter ends the gate after two seconds. */
@@ -144,6 +144,7 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
     toAdapter: (message) => write(toAdapter, message),
     proved: (thread) => report({ proved: thread }),
     given: (thread) => report({ given: thread }),
+    refused: () => report({ refused: "change" }),
     ended: (sentence) => report({ ended: sentence }),
   });
 

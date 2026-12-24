@@ -39,7 +39,8 @@ const ANSWER_FAILED = "Codex could not finish this answer. What it says about it
 /** The adapter's code for a limit of the account. Its message is Codex's, for a person. */
 const LIMIT_REACHED = -32003;
 const FAILED = "Codex could not finish this answer. The reason is in monadd's log on the computer.";
-const RUNS_ON = "A command that Codex started still runs. Closing this session ends it, and so does a stop of the next answer.";
+const RUNS_ON = "A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
+const NOT_ASKED = "monad refused a change of Codex's by itself, without asking you: it names one file twice, and a text could get lost. Codex was told that you refused.";
 const NO_TO_A_CHANGE = "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.";
 
 /** How long a stop waits for Codex to end its answer. It takes a moment, and one that hangs is ended. */
@@ -197,7 +198,7 @@ class CodexBackend implements SessionBackend {
   }
 
   async prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
-    const given = this.start.given();
+    const [given, refused] = [this.start.given(), this.start.refused()];
     let isSent = false;
     let kept: unknown;
     this.answering = true;
@@ -224,6 +225,9 @@ class CodexBackend implements SessionBackend {
       throw error === kept ? error : this.failed(error, isSent, this.start.given() > given);
     } finally {
       this.answering = false;
+      if (this.start.refused() > refused) {
+        this.hooks.onError({ message: NOT_ASKED });
+      }
       this.endWhatRuns();
       if (!this.ended && this.calls.leftBehind()) {
         this.hooks.onError({ message: RUNS_ON });

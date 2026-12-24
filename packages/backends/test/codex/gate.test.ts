@@ -48,6 +48,8 @@ let sent: Message[];
 let answers: Message[];
 let proved: string[];
 let ended: string[];
+/** How many changes the gate refused by itself, as it reports them. */
+let refused: number;
 /** The conversations that a message went to, each with how many messages Codex had got from the gate by then. */
 let given: Array<[thread: string, before: number]>;
 let gate: Gate;
@@ -70,6 +72,7 @@ beforeEach(() => {
   proved = [];
   ended = [];
   given = [];
+  refused = 0;
   let threads = 0;
   const reply = ({ id, method, params = {} }: Message) => {
     const give = (result: unknown) => gate.fromCodex({ id, result });
@@ -125,6 +128,9 @@ beforeEach(() => {
     toAdapter: (message) => void answers.push(message),
     proved: (thread) => void proved.push(thread),
     given: (thread) => void given.push([thread, sent.filter(({ method, id }) => method === "turn/start" && typeof id === "number").length]),
+    refused: () => {
+      refused += 1;
+    },
     ended: (sentence) => void ended.push(sentence),
   });
 });
@@ -525,12 +531,13 @@ describe("what Codex asks", () => {
     const remove = (name: string) => ({ path: at(name), kind: { type: "delete" }, diff: "one\n" });
     /** Whether the person is asked about it. */
     function reaches(changes: Json[]): boolean {
-      [sent, answers] = [[], []];
+      [sent, answers, refused] = [[], [], 0];
       const itemId = crypto.randomUUID();
       gate.fromCodex({ method: "item/started", params: { threadId, item: { type: "fileChange", id: itemId, changes } } });
       gate.fromCodex({ id: itemId, method: FILES, params: { threadId, itemId } });
       const asked = answers.some(({ id }) => id === itemId);
       expect(sent).toEqual(asked ? [] : [{ id: itemId, result: { decision: "decline" } }]);
+      expect(refused).toBe(asked ? 0 : 1);
       return asked;
     }
 
@@ -549,9 +556,20 @@ describe("what Codex asks", () => {
       expect(reaches(changes())).toBe(false);
     });
 
-    test("in capitals and in small letters gets no where the system takes both for one name", () => {
-      const isOne = process.platform === "darwin" || process.platform === "win32";
-      expect([[add("new.txt"), add("NEW.txt")], [update("a.txt", "A.txt")]].map(reaches)).toEqual([!isOne, !isOne]);
+    // A Mac takes more for one name than capitals and small letters, and Windows fewer of these. A no too many loses nothing.
+    test.each([
+      ["in capitals and in small letters", () => [add("new.txt"), add("NEW.txt")]],
+      ["as a move onto itself in capitals", () => [update("a.txt", "A.txt")]],
+      ["with a long s", () => [update("a.txt", "\u017ftop"), add("stop")]],
+      ["with a sharp s and with two", () => [add("stra\u00dfe"), add("strasse")]],
+      ["with a sharp s in capitals", () => [add("stra\u1e9ee"), add("STRASSE")]],
+      ["with a sigma for the end of a word", () => [add("\u03bf\u03c2"), add("\u03bf\u03c3")]],
+      ["with letters that are written as one", () => [add("\ufb01x"), add("fix")]],
+      ["with a sign that is a letter, too", () => [add("\u212a"), add("k")]],
+      ["with an accent of its own", () => [add("\u00e9"), add("E\u0301")]],
+      ["in a folder that is not there, either", () => [add("\u017fub2/x"), add("SUB2/x")]],
+    ])("gets no where the system takes both for one name: %s", (_, changes) => {
+      expect(reaches(changes())).toBe(process.platform !== "darwin" && process.platform !== "win32");
     });
 
     test("that names each place once goes to the person", () => {

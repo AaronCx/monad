@@ -112,6 +112,8 @@ export interface GateOptions {
   proved(thread: string): void;
   /** Codex gets a message of the person's in this conversation. Called before it does. */
   given(thread: string): void;
+  /** The gate said no to a change of Codex's by itself, and nobody was asked. Codex takes that for a no of the person's. */
+  refused(): void;
   /** Codex may not go on. Called before the adapter hears of it, and then the message fails. */
   ended(sentence: string): void;
 }
@@ -127,6 +129,9 @@ const markOf = (about: unknown): string => createHash("sha256").update(JSON.stri
 
 /** Whether the system takes capitals and small letters for the same name. */
 const FOLDS_NAMES = process.platform === "darwin" || process.platform === "win32";
+
+/** The same for all that such a system takes for one name, and for a few more: a Mac also takes a sharp s for ss. */
+const foldedName = (name: string): string => name.toLowerCase().toUpperCase().normalize("NFC");
 
 /** Whether something is at a path: also a link that leads nowhere, through which a program can still write. */
 export function isThere(path: string): boolean {
@@ -149,7 +154,7 @@ function placeOf(path: string): string | undefined {
   } catch {
     const [folder, name] = [dirname(path), basename(path).normalize("NFC")];
     const place = folder === path || name === ".." || isThere(path) ? undefined : placeOf(folder);
-    return place && `${place}/${FOLDS_NAMES ? name.toLowerCase() : name}`;
+    return place && `${place}/${FOLDS_NAMES ? foldedName(name) : name}`;
   }
 }
 
@@ -335,6 +340,7 @@ export class Gate {
     }
     // One that moves onto itself is gone, and of two that move to one place the first is.
     if (patch !== undefined && namesOneTwice(patch)) {
+      this.options.refused();
       this.options.toCodex({ id, result: { decision: "decline" } });
       return;
     }

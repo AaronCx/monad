@@ -94,7 +94,9 @@ describe("the cards", () => {
     await monad.idle(id);
     // What it printed is in the log where every client looks for it.
     const end = monad.updates(id).findLast(({ status }) => status === "completed");
-    expect(end).toMatchObject({ title: `Read file '${inRepo("read.txt")[0]}'`, content: [{ type: "content", content: { type: "text", text: "what is in it\n" } }] });
+    // Codex does not see that a command only reads where PowerShell runs it.
+    const title = process.platform === "win32" ? "cat read.txt" : `Read file '${inRepo("read.txt")[0]}'`;
+    expect(end).toMatchObject({ title, content: [{ type: "content", content: { type: "text", text: "what is in it\n" } }] });
   }, LIMIT);
 
   test("a patch: each file with what changes in it, and in words what no change of a text can say", async () => {
@@ -147,7 +149,8 @@ describe("the cards", () => {
     expect(["precious.txt", "comes.txt", "goes.txt"].map(read)).toEqual(["precious\n", "written meanwhile\n", "written meanwhile\n"]);
   }, LIMIT);
 
-  test("a patch with one place for two things does nothing and asks nobody, and the answer goes on", async () => {
+  test("a patch with one place for two things does nothing and asks nobody, the log says so, and the answer goes on", async () => {
+    const NOT_ASKED = "error: monad refused a change of Codex's by itself, without asking you: it names one file twice, and a text could get lost. Codex was told that you refused.";
     const files = ["m1.txt", "m2.txt"];
     for (const name of files) {
       writeFileSync(join(bench.repo, name), `${name}\n`);
@@ -161,7 +164,7 @@ describe("the cards", () => {
       says(patch(...lines));
       const { length } = monad.told(id);
       await monad.idle(id);
-      expect([monad.told(id).slice(length), files.map(read), there("m3.txt")]).toEqual([["turn_ended: end_turn"], ["m1.txt\n", "m2.txt\n"], [false]]);
+      expect([monad.told(id).slice(length), files.map(read), there("m3.txt")]).toEqual([[NOT_ASKED, "turn_ended: end_turn"], ["m1.txt\n", "m2.txt\n"], [false]]);
     }
   }, LIMIT);
 
@@ -246,7 +249,8 @@ describe("a stop", () => {
   }, LIMIT);
 
   test("also ends one that Codex left running, and so does the end of the session: the log says that one runs, once", async () => {
-    const said = "error: A command that Codex started still runs. Closing this session ends it, and so does a stop of the next answer.";
+    const said =
+      "error: A command that Codex started still runs. It ends when you stop Codex's next answer or close this session in the app. Leaving the terminal does not end it.";
     const ways: Array<[marks: string, told: string[], end: (id: string) => Promise<unknown>]> = [
       ["left-1", [], (id) => monad.manager.cancel(id)],
       ["left-2", [], (id) => monad.manager.close(id)],
