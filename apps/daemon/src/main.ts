@@ -411,7 +411,10 @@ const controlHandler = createControlHandler({
     void shutdown(reason);
   },
 });
-const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: VERSION, whyNotReady: (backend) => harnesses.whyNotReady(backend) }), {
+// A model that somebody mistyped is refused before there is a session, which would stand in the list of every phone.
+const whyNotReady = async (backend: string, model?: string): Promise<string | undefined> =>
+  (await harnesses.whyNotReady(backend)) ?? (backend === "opencode-acp" && model !== undefined ? lookAtOpencode.whyNotOn(model) : undefined);
+const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: VERSION, whyNotReady }), {
   authToken: token,
   // The mount route does its own bearer check; the blanket daemon-token
   // check must not run in front of it (decision record 0009).

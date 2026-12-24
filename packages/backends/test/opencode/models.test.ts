@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { LISTED_OF_EACH, leftOut, ModelsSchema, offerOf, type OpencodeModel, readyWith } from "../../src/opencode/models.ts";
+import { LISTED_OF_EACH, leftOut, ModelsSchema, offerOf, type OpencodeModel, readyWith, whyNotOn } from "../../src/opencode/models.ts";
 
 /** The list of opencode's models for a phone (decision record 0021): who gets the chat, what it costs, and which of hundreds. */
 
@@ -121,6 +121,18 @@ test("of a provider that told a session what this account has it is that, and be
   // Both words, and the one with the command last.
   const many = Array.from({ length: 80 }, (_, day) => model(`openrouter/maker/m${day}`, day));
   expect(leftOut(offerOf([...many, ...all]))).toBe(`${MAY_LACK} OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode`);
+});
+
+test("a model that somebody names at the computer: not one that nobody has, and of a provider that says itself what it has any", () => {
+  const all = [model("anthropic/claude"), model("anthropic/voice", 0, { capabilities: { tools: false, output: ["audio"] } }), model("openrouter/z-ai/glm")];
+  const none = (name: string) => `opencode has no model "${name}" here. Name one as <provider>/<model>. What there is shows: monad harness models opencode`;
+  expect(["anthropic/claude", "anthropic/voice", "openrouter/z-ai/glm", "openrouter/made-up-since"].map((name) => whyNotOn(name, all))).toEqual([undefined, undefined, undefined, undefined]);
+  for (const name of ["claude", "anthropic/nothing", "mistral/large", "monad-trial/trial", "constructor/x"]) {
+    expect(whyNotOn(name, [...all, model("monad-trial/other")])).toBe(none(name));
+  }
+  expect([whyNotOn("google/gemini", all), whyNotOn("github-copilot/gpt", all)]).toEqual(
+    ["Google", "GitHub Copilot"].map((name) => `opencode is not signed in with ${name}. On the computer run: monad harness login opencode`),
+  );
 });
 
 test("nothing is kept of what opencode says beside it, which can name an account", () => {

@@ -1,7 +1,7 @@
 import { modelProvider } from "@aaroncx/engine";
 import type { ModelChoice } from "@aaroncx/protocol";
 import { z } from "zod";
-import { nameOf, OPENCODE_PROVIDERS } from "./home.ts";
+import { asksForModels, nameOf, OPENCODE_PROVIDERS, signInAt } from "./home.ts";
 import type { Told } from "./told.ts";
 
 /**
@@ -73,6 +73,21 @@ function choiceOf(model: OpencodeModel): ModelChoice {
 export function unlistedModel(id: string): ModelChoice {
   const provider = modelProvider(id);
   return { id, name: `${id.slice(provider.length + 1)} (${nameOf(provider)})` };
+}
+
+/**
+ * Why no session can run on the model that somebody named at the computer, of all that opencode has, in a sentence for them; undefined
+ * where one can, or where only its provider can say it.
+ */
+export function whyNotOn(name: string, all: OpencodeModel[]): string | undefined {
+  const provider = modelProvider(name);
+  const its = all.filter(({ providerID }) => providerID === provider);
+  if (OPENCODE_PROVIDERS.includes(provider) && its.length === 0) {
+    return signInAt(provider);
+  }
+  return its.some((model) => fullName(model) === name) || asksForModels(provider)
+    ? undefined
+    : `opencode has no model "${name}" here. Name one as <provider>/<model>. What there is shows: monad harness models opencode`;
 }
 
 /** So many models of one provider are in the list for a phone. OpenRouter alone has more than three hundred. */

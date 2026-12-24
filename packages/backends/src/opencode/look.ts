@@ -5,7 +5,7 @@ import type { GatedLook } from "../harness.ts";
 import { type AskOptions, askOpencode, modelsOf } from "./ask.ts";
 import { OPENCODE_HARNESS } from "./harness.ts";
 import { machinePlaces, machineSettings } from "./home.ts";
-import { leftOut, type OpencodeModel, offerOf, readyWith } from "./models.ts";
+import { leftOut, type OpencodeModel, offerOf, readyWith, whyNotOn } from "./models.ts";
 import { opencodeUnavailable, requireOpencodeAsPinned, resolveOpencode } from "./program.ts";
 import { startTried } from "./run.ts";
 import { endServer } from "./server.ts";
@@ -67,12 +67,18 @@ const listening = (heard: Heard): BackendHooks => ({
   replayLog: () => [],
 });
 
+export interface OpencodeLooks {
+  (signal: AbortSignal, again?: boolean): Promise<GatedLook>;
+  /** Why no session can run on this model, by all that the last look that was ready saw and not only what a list has (whyNotOn). */
+  whyNotOn(model: string): string | undefined;
+}
+
 /**
  * The looks at opencode of one monadd, one after the other. What is on the disk is looked at each time, and opencode is started only
  * where somebody signed in for monad (signInMark), and then where that has not been for an hour, after another sign-in, after a look
  * that found something wrong, or with `again`. None of them ever throws.
  */
-export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => number = Date.now): (signal: AbortSignal, again?: boolean) => Promise<GatedLook> {
+export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => number = Date.now): OpencodeLooks {
   const { limitMs = LOOK_LIMIT_MS, roots, ...ask } = options;
   const { env = process.env, machine = machinePlaces() } = options;
   const { version } = OPENCODE_HARNESS;
@@ -112,7 +118,7 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
     return { state: "ready", ...(hint === undefined ? {} : { hint }), detail: readyWith(offer), version, models: offer.models };
   };
 
-  return async (signal, again = false) => {
+  const lookNow = async (signal: AbortSignal, again = false): Promise<GatedLook> => {
     if (again) {
       started = undefined;
     }
@@ -126,6 +132,7 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
     }
     return seen;
   };
+  return Object.assign(lookNow, { whyNotOn: (model: string) => started && whyNotOn(model, started.models) });
 }
 
 /** What is known before the first look has ended. */

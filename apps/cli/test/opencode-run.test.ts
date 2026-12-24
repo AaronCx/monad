@@ -78,7 +78,7 @@ describe.skipIf(NOT_HERE)("monad run with opencode", () => {
     expect([attach.code, attach.stderr]).toEqual([0, ""]);
   });
 
-  test("a model that is not in the list of a phone is had here by its id, and one that nobody has is refused before a message", async () => {
+  test("a model that is not in the list of a phone is had here by its id, and nobody else hears of it", async () => {
     const listed = (await on.phone.machine()).json.backends.find(({ id }: { id: string }) => id === "opencode-acp").models.map(({ id }: { id: string }) => id);
     const all = (await monad(["harness", "models", "opencode"])).stdout.split("\n").flatMap((line) => line.split(" ")[0] || []);
     const left = all.filter((id) => !listed.includes(id));
@@ -87,10 +87,26 @@ describe.skipIf(NOT_HERE)("monad run with opencode", () => {
     const one = left.find((id) => id.startsWith("openrouter/")) as string;
     expect((await run(one, "-p", "hello")).stdout).toMatch(/^session: \S+\ndone\n$/);
     expect(on.bench.model.requests.slice(requests).map(({ model }) => model)).toEqual([one.slice("openrouter/".length)]);
-    const none = await run("openai/gpt-0", "-p", "hello");
-    expect([none.code, none.stdout]).toEqual([1, ""]);
-    expect(none.stderr).toMatch(/^could not start the session: opencode does not offer the model "openai\/gpt-0" \(offered: openai\/\S+, .*\)\n$/);
-    expect(on.bench.model.requests).toHaveLength(requests + 1);
+  });
+
+  test("a model that nobody has leaves no session that waits, which every phone would show", async () => {
+    const [before, requests] = [await sessions(), on.bench.model.requests.length];
+    for (const model of ["gpt-6.2-sol", "openai/gpt-0", "mistral/large"]) {
+      expect(await run(model, "-p", "hello")).toEqual({
+        code: 1,
+        stdout: "",
+        stderr: `could not start the session: opencode has no model "${model}" here. Name one as <provider>/<model>. What there is shows: monad harness models opencode\n`,
+      });
+    }
+    const elsewhere = await run("google/gemini-3.5-pro", "-p", "hello");
+    expect(elsewhere.stderr).toBe("could not start the session: opencode is not signed in with Google. On the computer run: monad harness login opencode\n");
+    expect(await sessions()).toBe(before);
+    // Only OpenRouter knows all that it has, and says it as a session starts. That one is closed, as one of a phone's is.
+    const none = await run("openrouter/nobody/none", "-p", "hello");
+    expect([none.code, none.stderr]).toEqual([1, expect.stringMatching(/^could not start the session: OpenRouter does not offer your account the model "openrouter\/nobody\/none" \(offered: .+\)\n$/)]);
+    const { sessions: all } = (await on.phone.send("GET", "/app/v1/sessions")).json;
+    expect(all.find(({ model }: { model: string }) => model === "openrouter/nobody/none")?.state).toBe("closed");
+    expect(on.bench.model.requests).toHaveLength(requests);
   });
 
   test("the running monadd hears of a sign-out by the command, and a start fails before a session is made", async () => {
