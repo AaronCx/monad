@@ -353,12 +353,15 @@ struct Fade: View {
 }
 
 extension View {
-    /// Scrolls where it is higher than this, as some sentences are with very large letters.
-    func scrolls(above height: CGFloat) -> some View {
+    /// Scrolls where it is higher than this, as some sentences are with very large letters. `isEndFirst`: it begins at its end, for the most important
+    /// words are there.
+    func scrolls(above height: CGFloat, isEndFirst: Bool = false) -> some View {
         Capped(height: height) {
             ViewThatFits(in: .vertical) {
                 self
-                ScrollView { self.padding(.bottom, Look.fade) }.scrollIndicatorsFlash(onAppear: true).overlay(alignment: .bottom) { Fade() }
+                ScrollView { self.padding(isEndFirst ? .top : .bottom, Look.fade) }
+                    .defaultScrollAnchor(isEndFirst ? .bottom : nil).scrollIndicatorsFlash(onAppear: true)
+                    .overlay(alignment: isEndFirst ? .top : .bottom) { Fade().scaleEffect(y: isEndFirst ? -1 : 1) }
             }
         }
     }

@@ -5,10 +5,14 @@ import SwiftUI
 struct NewSessionScreen: View {
     @State var new: NewSessionModel
     var open: (String) -> Void
+    /// All that is so of a session in a picked folder.
+    @State var showsMore = false
     /// There is room for two columns.
     @State private var isWide = false
     @State private var height: CGFloat = 0
     @State private var isScrolling = false
+    @State private var position = ScrollPosition(idType: String.self)
+    private static let folders = "folders"
     /// VoiceOver is on this harness, or somewhere in the models and efforts.
     @AccessibilityFocusState private var heardHarness: String?
     @State private var isHeardInList = false
@@ -33,46 +37,38 @@ struct NewSessionScreen: View {
                         }
                     }
                 }
-                Titled("Project") {
-                    if new.projectUnavailable { ProblemLine(text: "This project is unavailable. Choose another project or No project.") }
-                    VStack(spacing: 0) {
-                        ForEach(new.projects) { project in
-                            choice(Exact.shown(project.name), Exact.shown(project.branch ?? ""), "folder", isOn: new.project?.id == project.id) { new.project = project }
-                            Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, 48)
-                        }
-                        choice("No project", "just a chat", "bubble", isOn: new.project == nil) {
-                            new.project = nil
-                            new.isFix = false
-                        }
-                    }
-                    .card()
-                }
+                FolderSection(new: new, showsMore: $showsMore).id(Self.folders)
                 whatItRunsOn
-                Titled("Permissions") {
-                    VStack(spacing: 0) {
-                        mode("Ask me", "The computer’s permission rules apply. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
-                        if new.project != nil, !new.projectUnavailable {
-                            Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
-                            mode("Fix by itself", "It can change files in its own copy without asking. Other questions come to this phone and to the computer.", isOn: new.isFix) { new.isFix = true }
-                        }
-                    }
-                    .card()
-                    if !new.isFix, new.project != nil, !new.projectUnavailable {
-                        Toggle(isOn: $new.inItsOwnCopy) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("In its own copy").foregroundStyle(Look.ink)
-                                Text("On a new branch. Your files stay as they are.").font(.footnote).foregroundStyle(Look.quiet)
+                // What a picked folder permits stands under it.
+                if let place = new.place, place.picked == nil {
+                    Titled("Permissions") {
+                        VStack(spacing: 0) {
+                            mode("Ask me", "The computer’s permission rules apply. Its questions come to this phone and to the computer.", isOn: !new.isFix) { new.isFix = false }
+                            if place.project != nil {
+                                Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large)
+                                mode("Fix by itself", "It can change files in its own copy without asking. Other questions come to this phone and to the computer.", isOn: new.isFix) { new.isFix = true }
                             }
                         }
-                        .tint(Look.act).padding(Look.Gap.large).card()
+                        .card()
+                        if !new.isFix, place.project != nil {
+                            Toggle(isOn: $new.inItsOwnCopy) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("In its own copy").foregroundStyle(Look.ink)
+                                    Text("On a new branch. Your files stay as they are.").font(.footnote).foregroundStyle(Look.quiet)
+                                }
+                            }
+                            .tint(Look.act).padding(Look.Gap.large).card()
+                        }
                     }
                 }
             }
+            .scrollTargetLayout()
             .buttonStyle(.plain)
             .frame(maxWidth: Look.readingWidth)
             .onGeometryChange(for: Bool.self) { $0.size.width >= 480 } action: { isWide = $0 }
             .padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
+        .scrollPosition($position)
         .scrollDismissesKeyboard(.interactively)
         // Only by a finger. The page also moves by itself, for the keyboard.
         .onScrollPhaseChange { _, phase in isScrolling = phase == .interacting || phase == .decelerating }
@@ -83,6 +79,7 @@ struct NewSessionScreen: View {
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onChange(of: new.placeNotice, initial: true) { if let notice = new.placeNotice { AccessibilityNotification.Announcement(notice).post() } }
         // What is left of a refusal once another model is chosen was heard with it.
         .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(now) } }
         .onChange(of: new.modelNotice) { if let notice = new.modelNotice, !new.isNoticeKnown { announce(notice) } }
@@ -95,6 +92,7 @@ struct NewSessionScreen: View {
         .task { await new.load() }
         // Whoever comes back to the app can have repaired something at the computer meanwhile.
         .task(id: phase == .active) { if phase == .active { await new.watch() } }
+        .onChange(of: phase == .active) { if phase == .active { Task { await new.load() } } }
     }
 
     // MARK: What it runs on
@@ -166,6 +164,7 @@ struct NewSessionScreen: View {
             }
         ) {
             if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
+            if let notice = new.instructionsNotice { QuietLine(text: notice) }
             ForEach(offer.harnesses.first { $0.id == new.harness }?.off ?? []) { why($0.name, [reason($0)]) }
             if let model = new.model {
                 Text(verbatim: "\(computer) · \(Exact.shown(model.backend))").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
@@ -195,8 +194,12 @@ struct NewSessionScreen: View {
 
     private var foot: some View {
         VStack(spacing: Look.Gap.small) {
-            // "Start" has to stay on the screen.
-            notices.scrolls(above: max(60, height * 0.4))
+            // The place comes last: what is new above it moves neither that nor "Start", and both have to be on screen at the tap.
+            VStack(spacing: Look.Gap.small) {
+                notices
+                PlaceLine(new: new) { withAnimation { position.scrollTo(id: Self.folders, anchor: .top) } }
+            }
+            .scrolls(above: max(60, height * 0.5), isEndFirst: true)
             Button {
                 Task { if let item = await new.start() { open(item.id) } }
             } label: {
@@ -206,14 +209,12 @@ struct NewSessionScreen: View {
         }
     }
 
-    private var notices: some View {
-        VStack(spacing: Look.Gap.small) {
-            if let problem = new.problem { ProblemLine(text: problem) }
-            if let notice = new.modelNotice { ProblemLine(text: notice) }
-            if let notice = new.keyNotice { ProblemLine(text: notice) }
-            if let absence = new.machine?.absence { QuietLine(text: absence) }
-            if let notice = new.effortNotice { QuietLine(text: notice) }
-        }
+    @ViewBuilder private var notices: some View {
+        if let problem = new.problem { ProblemLine(text: problem) }
+        if let notice = new.modelNotice { ProblemLine(text: notice) }
+        if let notice = new.keyNotice { ProblemLine(text: notice) }
+        if let absence = new.machine?.absence { QuietLine(text: absence) }
+        if let notice = new.effortNotice { QuietLine(text: notice) }
     }
 
     // MARK: Rows
@@ -231,22 +232,5 @@ struct NewSessionScreen: View {
             .padding(Look.Gap.large).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-
-    private func choice(_ name: String, _ detail: String, _ symbol: String, isOn: Bool, choose: @escaping () -> Void) -> some View {
-        let name = Text(verbatim: name).foregroundStyle(Look.ink), detail = Text(verbatim: detail).font(.fact).foregroundStyle(Look.quiet)
-        return Button(action: choose) {
-            HStack(spacing: Look.Gap.medium) {
-                Image(systemName: symbol).foregroundStyle(isOn ? Look.act : Look.quiet).frame(minWidth: 22)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Look.Gap.medium) { name; detail }
-                    VStack(alignment: .leading, spacing: 2) { name; detail }.multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 0)
-                if isOn { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Look.act) }
-            }
-            .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small).frame(minHeight: 46).contentShape(.rect)
-        }
-        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
