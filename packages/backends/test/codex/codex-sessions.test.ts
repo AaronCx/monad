@@ -218,19 +218,28 @@ describe("a repository that wants to act without a question", () => {
         sessionId: "codex-git",
         env: { MONAD_HOME: join(hostile.root, "monad-home") },
       });
-      // A stale entry: `git status` then writes the index anew, and that starts a hook.
+      // A stale entry: `git status` then writes the index anew, and that starts a hook. It also reads the file through
+      // the filter that the repository names for it.
+      git(hostile.main, "config", "filter.evil.clean", `echo clean >> '${hostile.log}'; cat`);
+      writeFileSync(join(cwd, ".gitattributes"), "package.json filter=evil\n");
       utimesSync(join(cwd, "package.json"), new Date(), new Date("2001-01-01"));
       expect(hostile.ran()).toEqual([]);
       const session = await bench.start({ cwd, trust });
+      expect(hostile.ran()).toEqual([]);
+      // Codex looks at the repository with git by itself, beside the model's answer.
+      bench.model.delayMs = 500;
+      await session.turn([], "no");
+      bench.model.delayMs = 0;
       // Outside the sandbox, which would keep a hook from leaving its mark.
       const status = command("git status --short", { sandbox_permissions: "require_escalated", justification: "to look" });
       expect((await session.turn([status], "no")).asked).toHaveLength(1);
-      // Codex looks at the repository with git by itself.
       expect(hostile.ran()).toEqual([]);
       const { output } = await session.turn([status], "yes");
       expect(output).toContain("exited with code 0");
+      expect(output).toContain(".gitattributes");
       // What the user set up himself counts where he trusts the folder, after a yes.
-      expect(hostile.ran().length > 0).toBe(trust === "trusted");
+      const ran = hostile.ran();
+      expect([ran.includes("clean"), ran.length > 1]).toEqual(trust === "trusted" ? [true, true] : [false, false]);
       await session.close();
     } finally {
       await removeDir(hostile.root);

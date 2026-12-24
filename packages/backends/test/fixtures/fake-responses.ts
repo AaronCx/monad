@@ -17,6 +17,8 @@ export interface FakeResponses {
   others: string[];
   /** The names of the connector tools that were called at the account's server. */
   connectorCalls: string[];
+  /** How long the model takes for each answer. */
+  delayMs: number;
   stop(): void;
 }
 
@@ -92,6 +94,7 @@ export function startFakeResponses(): FakeResponses {
   const others: string[] = [];
   const connectorCalls: string[] = [];
   let count = 0;
+  const fake = { next, requests, others, connectorCalls, delayMs: 0 };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -117,6 +120,7 @@ export function startFakeResponses(): FakeResponses {
       const body = JSON.parse(text) as { model: string; tools?: unknown; input: Array<Record<string, unknown>> };
       const tools = [body.tools, ...body.input.map((item) => item.tools)].flatMap(namesIn);
       requests.push({ model: body.model, tools, input: body.input });
+      await Bun.sleep(fake.delayMs);
       // Codex wants the conversation made shorter, which is no part of a turn.
       const isCompaction = body.input.at(-1)?.type === "compaction_trigger";
       const planned = isCompaction ? { type: "compaction", encrypted_content: "shorter" } : next.shift();
@@ -132,12 +136,5 @@ export function startFakeResponses(): FakeResponses {
       );
     },
   });
-  return {
-    url: `http://127.0.0.1:${server.port}`,
-    next,
-    requests,
-    others,
-    connectorCalls,
-    stop: () => void server.stop(true),
-  };
+  return Object.assign(fake, { url: `http://127.0.0.1:${server.port}`, stop: () => void server.stop(true) });
 }

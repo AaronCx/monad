@@ -37,6 +37,7 @@ test("the settings are written anew each time, for the owner alone, and the sign
     cli_auth_credentials_store: "file",
     check_for_update_on_startup: false,
     web_search: "disabled",
+    shell_environment_policy: { exclude: ["GIT_DIR"] },
     analytics: { enabled: false },
     agents: { enabled: false },
     tools: { experimental_request_user_input: { enabled: false } },

@@ -40,6 +40,8 @@ export interface HostileRepo {
   main: string;
   baseSha: string;
   prSha: string;
+  /** Where each canary writes its name on a line, as sh reads the path. */
+  log: string;
   /** The canaries that fired since the last call, each once, sorted. */
   ran(): string[];
   dispose(): void;
@@ -134,6 +136,7 @@ export function makeHostileRepo(): HostileRepo {
     main,
     baseSha,
     prSha,
+    log,
     ran() {
       if (!existsSync(log)) {
         return [];

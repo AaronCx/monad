@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { execFile } from "@aaroncx/checks";
 import { Gate, GateError, type Message, sentenceOf } from "./gate.ts";
-import { type CodexFacts, quoted, strangeSettings, writeCodexHome } from "./home.ts";
+import { type CodexFacts, NO_REPOSITORY, quoted, strangeSettings, writeCodexHome } from "./home.ts";
 import { TrialModel } from "./trial.ts";
 
 /**
@@ -34,7 +34,7 @@ const END_LIMIT_MS = 1_500;
 /** Codex gets the environment that monad made for it, without what was for monad or for the adapter. */
 function codexEnv(home: string): Record<string, string> {
   const kept = Object.entries(process.env).filter(([name, value]) => value !== undefined && !/^(MONAD|CODEX)_/i.test(name));
-  return { ...(Object.fromEntries(kept) as Record<string, string>), CODEX_HOME: home };
+  return { ...(Object.fromEntries(kept) as Record<string, string>), ...NO_REPOSITORY, CODEX_HOME: home };
 }
 
 function say(command: string[], words: string[], env: Record<string, string>, cwd: string): Promise<string> {

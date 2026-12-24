@@ -106,6 +106,15 @@ export function strangeSettings(home: string, machine: string = machineFolder(),
     : undefined;
 }
 
+/**
+ * Keeps Codex's own git out of every repository. Codex runs `git status` in the session's folder by itself, at the start
+ * and beside a message, with no question and outside the sandbox. git then runs what the settings of the user or of the
+ * repository name, a filter above all, and an approved change of a file can have changed that program. The folder
+ * cannot exist, because its parent is a program. A command that the person says yes to does not get this
+ * (codexSettings): its git is the one of the session.
+ */
+export const NO_REPOSITORY = { GIT_DIR: join(process.execPath, "no-repository") };
+
 /** A TOML string. JSON's are the same, but for one character that TOML wants escaped. */
 export const quoted = (text: string): string => JSON.stringify(text).replaceAll("\u007f", "\\u007f");
 
@@ -129,6 +138,8 @@ export function codexSettings(options: { catalog: string; featuresOn: string[]; 
     "check_for_update_on_startup = false",
     'web_search = "disabled"',
     ...(testServer === undefined ? [] : [`chatgpt_base_url = ${quoted(`${testServer}/backend-api/`)}`, `openai_base_url = ${quoted(`${testServer}/v1`)}`]),
+    "[shell_environment_policy]",
+    `exclude = ${JSON.stringify(Object.keys(NO_REPOSITORY))}`,
     "[analytics]",
     "enabled = false",
     "[agents]",
