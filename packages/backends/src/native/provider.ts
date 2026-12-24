@@ -896,6 +896,9 @@ export function buildNativeModel(
       const isNone = isKeyed ? !(error instanceof UnfitServerError) && !isSilence(error) : dialect !== OLLAMA && isLoadingError(error);
       return isNone && !signal.aborted ? ("other" as const) : orAnyOther(error);
     });
+    if (shown === "silent") {
+      throw new BusyServerError();
+    }
     if (shown === undefined || typeof shown === "string") {
       const now = shown === "other" && isUnknown ? await asOneOfThese().catch(orAnyOther) : undefined;
       if (now) {

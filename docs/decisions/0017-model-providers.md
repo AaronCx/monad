@@ -223,7 +223,8 @@ is not asked again once it has answered a chat to its end and had none of these 
 count as an answer about a page: silence, which half an answer is too, and a status about the moment (408, 425, 429, 502 and above). With them monad asks again at the next turn, and an address where it knew the server
 the last time gets no chat until it is recognised again, since the gateway can let the chat through alone. A request that failed is not sent once more either before monad has looked again
 who is there. Where that is now a server that it knows, the turn ends with `answers again only now. Send your message again.`, because it began without the size. What is remembered is so for one key,
-since a gateway can show more to another one. An LM Studio that says who it is and refuses its list gets no chat, and neither does an Ollama that says who it is and not who runs the model. At first any answer but silence made a gateway for good. So an LM Studio whose key was put right a minute later, or that was started later than its gateway, had its chats
+since a gateway can show more to another one. An LM Studio that says who it is and refuses its list gets no chat, and neither does an Ollama that says who it is and not who runs the model. Only where it says
+in its own words that it does not have the model is that left to the gateway, which can have another one for it. At first any answer but silence made a gateway for good. So an LM Studio whose key was put right a minute later, or that was started later than its gateway, had its chats
 cut until monadd was started anew. Under `openai-compatible` nothing is looked at.
 
 **Names.** llama.cpp calls a model by the path of its file, and vLLM by its folder. monad shows the last part of a path and nothing else of it,

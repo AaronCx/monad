@@ -534,7 +534,8 @@ describe("a server of the owner's behind a key", () => {
           setTimeout(() => request.socket.destroy(), 50); // At once, even the headers would not arrive.
           return;
         }
-        const answer = await fetch(new URL(request.url ?? "", server.url), { method: request.method, ...(body && { body }) });
+        const known = ["/", "/api/version", "/api/show", "/api/ps", "/api/chat"].find((each) => each === request.url);
+        const answer = known ? await fetch(new URL(known, server.url), { method: request.method, ...(body && { body }) }) : new Response("no", { status: 404 });
         response.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "" });
         response.end(await answer.text());
       });
@@ -563,6 +564,26 @@ describe("a server of the owner's behind a key", () => {
       expect(await failed(run.prompt("hello"))).toBe(`pc ${says}`);
     }
     expect(server.chats()).toEqual([]);
+  });
+
+  test("a page that a gateway does not pass on, or that says nothing, is not an Ollama that lacks the model", async () => {
+    const server = started(startFakeOllama({ models: { "qwen3:8b": { context: 40_960, remote: "https://ollama.com:443" } } }));
+    const chats: string[] = [];
+    for (const [show, says] of [
+      [() => new Response("404 page not found", { status: 404 }), "pc does not say who runs this model, so it gets no chat. Try again later, or choose another model."],
+      [() => Response.json({ error: "not found" }, { status: 404 }), "pc does not say who runs this model, so it gets no chat. Try again later, or choose another model."],
+      [() => new Promise<Response>(() => {}), "pc takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model."],
+    ] as const) {
+      const { url } = gateway(server.url, (path) => {
+        if (isChat(path)) {
+          chats.push(path);
+        }
+        return path === "/api/show" ? show() : undefined;
+      });
+      const run = await keyed("native:pc/qwen3:8b", `${url}/v1`);
+      expect(await failed(run.prompt("hello"))).toBe(says);
+    }
+    expect([chats, server.chats()]).toEqual([[], []]);
   });
 
   test("a model that an Ollama does not have makes no gateway of it", async () => {

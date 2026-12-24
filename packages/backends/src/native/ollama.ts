@@ -40,6 +40,9 @@ type Answer = z.infer<typeof Answer>;
 /** Ollama's own form of an error, and the one of a gateway before it. */
 const Failure = z.object({ error: z.union([z.string(), z.object({ message: z.string() }).transform(({ message }) => message)]) });
 
+/** Ollama's own words of a model that it does not have, the same in all versions (server/routes.go, read 2026-12-24). */
+const LACKS_IT = /^model '.*' not found$/s;
+
 const notOllama = () => new Error("the server sent something that is no answer of Ollama's");
 export const parsed = (text = ""): unknown => {
   try {
@@ -285,7 +288,8 @@ export async function shownBy(server: OllamaServer, modelId: string, signal: Abo
  * Another program is refused where the name says that it is an Ollama (`isNamedSo`). Under any other name it is nothing
  * wrong, and the answer is "other", or "busy" for one that was another and says nothing now: such a server says itself what
  * else is wrong. Behind a key (`isKeyed`) a gateway may answer a chat alone, so it need not say who it is, and can have a model
- * for one that the Ollama lacks. One that says it is an Ollama has to say who runs the model all the same.
+ * for one that the Ollama lacks. One that says it is an Ollama has to say who runs the model all the same: "silent" where it
+ * says nothing of that now.
  */
 export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, { isNamedSo, isKeyed }: { isNamedSo: boolean; isKeyed: boolean }) {
   let isBusy = false;
@@ -302,11 +306,14 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
   });
   const isOld = version !== undefined && isTooOld(version);
   let trouble: unknown;
+  let isSilent = false;
   const shown =
     version === undefined || isOld
       ? undefined
-      : await shownBy(server, modelId, signal).catch((error) => {
-          if (signal.aborted || isSilence(error)) {
+      : await shownBy(server, modelId, signal).catch(async (error) => {
+          isSilent = isSilence(error);
+          const isKnown = !isSilent || (isKeyed && (await saysItIsOllama(server, signal).catch(() => false)));
+          if (signal.aborted || !isKnown) {
             throw error;
           }
           trouble = error;
@@ -323,21 +330,24 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
     );
   }
   isNow(server, "ollama");
+  if (isSilent) {
+    return "silent";
+  }
   if (isOld) {
     throw new UnfitServerError(
       `is too old for monad: it is version ${version}. Update Ollama there to ${OLDEST_OLLAMA} or later, or choose another model.`,
     );
   }
   if (!shown) {
-    const { statusCode } = Object(trouble) as Partial<APICallError>;
-    if (statusCode === 404 && isKeyed) {
-      return "other";
-    }
+    const { statusCode, message = "" } = Object(trouble) as Partial<APICallError>;
     if (isKeyed && (statusCode === 401 || statusCode === 403)) {
       throw locked();
     }
-    if (statusCode === 404) {
+    if (statusCode === 404 && !isKeyed) {
       throw missing();
+    }
+    if (statusCode === 404 && LACKS_IT.test(message)) {
+      return "other"; // Any other 404 is of whoever stands before it.
     }
     throw statusCode === 401
       ? trouble // That has a sentence of its own.
