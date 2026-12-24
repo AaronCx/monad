@@ -321,11 +321,12 @@ test("what Ollama says of a model that it cannot run, or has no more, is monad's
   }
 });
 
-test("a model that cannot use tools ends the turn with monad's own words, before anything of the chat goes out", async () => {
+test("a model that cannot use tools gets a chat without them, which Ollama would refuse", async () => {
   const server = ollama({ models: { "gemma3:4b": { context: 40_960, capabilities: ["completion", "vision"] } } });
   const run = await on(server.port, {}, "native:ollama/gemma3:4b");
-  expect(await failed(run.prompt("one"))).toBe("ollama says that this model cannot use tools, so monad cannot work with it. Choose another model.");
-  expect(server.chats()).toEqual([]);
+  await run.prompt("one");
+  expect(said(run)).toBe("echo: one");
+  expect(server.chats().map(({ body }) => body.tools)).toEqual([undefined]);
 });
 
 test("a model with the tag of Ollama's own company gets no chat under any name, with or without a key", async () => {
@@ -395,6 +396,9 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     expect(server.chats()[0]?.body).toMatchObject({ truncate: false, think: false, options: { num_ctx: 20_480, num_predict: 5120 } });
   });
 
+  /** Whether it is one of the other servers that monad knows. */
+  const OTHERS = ["/lmstudio-greeting", "/props", "/v1/models"];
+
   test("any other server is asked as before, also one that has some of Ollama's pages", async () => {
     const version = (version: string) => ({ "/api/version": () => Response.json({ version }) });
     const cases: [Record<string, () => Response>, string[]][] = [
@@ -413,7 +417,7 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
       const server = plain(pages);
       const run = await pc(`${server.url}v1`);
       await run.prompt("hi");
-      expect([said(run), server.paths]).toEqual(["plain", ["/api/version", ...asked, "/v1/chat/completions"]]);
+      expect([said(run), server.paths]).toEqual(["plain", ["/api/version", ...asked, ...OTHERS, "/v1/chat/completions"]]);
     }
     // This name keeps to the interface that it is called after, and nothing else is asked.
     const server = plain();
@@ -464,7 +468,7 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     expect(await failed(run.prompt("four"))).toBe("Bad Gateway");
     version = () => new Promise(() => {});
     await run.prompt("five");
-    expect(server.paths.filter((path) => path.startsWith("/v1"))).toHaveLength(2);
+    expect(server.paths.filter((path) => path === "/v1/chat/completions")).toHaveLength(2);
   });
 
   test("one that is silent to any of the questions gets no chat and no further question", async () => {
@@ -491,12 +495,12 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     });
     const [one, two] = [await pc(`${server.url}v1`), await pc(`${server.url}v1`)];
     const turns = [one.prompt("one")];
-    await until(() => server.paths.length === 2);
+    await until(() => server.paths.length === 5);
     turns.push(two.prompt("two"));
-    await until(() => server.paths.length === 4);
+    await until(() => server.paths.length === 7);
     first.resolve();
     await Promise.all(turns);
-    expect([said(one), said(two), server.paths]).toEqual(["plain", "plain", ["/api/version", chat, "/api/version", chat]]);
+    expect([said(one), said(two), server.paths]).toEqual(["plain", "plain", ["/api/version", ...OTHERS, chat, "/api/version", chat]]);
   });
 
   test("a silent one gets no chat in the way of all others where the last that answered there was an Ollama, or did not say what it is", async () => {
@@ -510,7 +514,7 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     expect(await failed(run.prompt("two"))).toStartWith("pc is too old for monad");
     pages = silent;
     expect(await failed(run.prompt("three"))).toBe(`pc ${BUSY}`);
-    expect(server.paths.filter((path) => path.startsWith("/v1"))).toEqual(["/v1/chat/completions"]);
+    expect(server.paths.filter((path) => path === "/v1/chat/completions")).toHaveLength(1);
     // Under Ollama's own name such a one gets nothing, and is still said to be another program.
     const stranger = other((path) => (stranger.paths.length === 1 ? new Response("no", { status: 404 }) : new Promise(() => void path)));
     const named = await on(stranger.port);
@@ -525,7 +529,7 @@ describe("a server under a name of the owner's is asked what it speaks", () => {
     await run.prompt("one");
     writeFileSync(join(run.home, "providers.json"), JSON.stringify({ providers: { pc: { baseURL: `${second.url}v1` } } }), { mode: 0o600 });
     await run.prompt("two");
-    expect([first.chats().length, second.paths]).toEqual([1, ["/api/version", "/v1/chat/completions"]]);
+    expect([first.chats().length, second.paths]).toEqual([1, ["/api/version", ...OTHERS, "/v1/chat/completions"]]);
   });
 
   test("an Ollama that would cut a chat, pass it on, or say nothing gets none, and has its name in the sentence", async () => {

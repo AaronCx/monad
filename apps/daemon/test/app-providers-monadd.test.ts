@@ -142,7 +142,7 @@ test("four providers with three keys: each server sees its own alone, and the li
   const keysIn = ({ requests }: StrictServer) => Object.values(KEYS).filter((key) => requests.some(({ headers, raw }) => JSON.stringify([...headers, raw]).includes(key)));
   expect(all.map(keysIn)).toEqual([[], [KEYS.anthropic], [KEYS.openai], [KEYS.openrouter]]);
   // The owner's own server is asked what it is, and no company.
-  expect(all.map(({ looks }) => [...new Set(looks)])).toEqual([["/api/version"], [], [], []]);
+  expect(all.map(({ looks }) => [...new Set(looks)])).toEqual([["/api/version", "/lmstudio-greeting", "/props", "/v1/models"], [], [], []]);
 
   const { text } = await phone.machine();
   expect([shown(text), ...answers.map((answer) => shown(answer))]).toEqual([[], [], [], [], []]);
@@ -657,7 +657,7 @@ test("an Ollama that comes, gets a model, loses one and goes: the phone sees it 
   const port = freePort();
   const monadd = await boot({ MONAD_OLLAMA_PORT: String(port) });
   const phone = await pairedPhone(monadd);
-  const nobody = ["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"];
+  const nobody = ["native not_installed: No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"];
   await waitFor(async () => JSON.stringify(await listed(phone)) === JSON.stringify(nobody), "the first look");
   const ollama = startFakeOllama({ port });
   try {

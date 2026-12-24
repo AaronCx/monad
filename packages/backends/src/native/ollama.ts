@@ -12,7 +12,7 @@ type Message = Asked["prompt"][number];
 type StreamPart = Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
 type Finish = Omit<Extract<StreamPart, { type: "finish" }>, "type">;
 
-/** Where an Ollama is, and what goes there with each request. */
+/** Where an Ollama is, or another server that is asked in this way, and what goes there with each request. */
 export interface OllamaServer {
   baseURL: string;
   apiKey?: string;
@@ -41,7 +41,7 @@ type Answer = z.infer<typeof Answer>;
 const Failure = z.object({ error: z.union([z.string(), z.object({ message: z.string() }).transform(({ message }) => message)]) });
 
 const notOllama = () => new Error("the server sent something that is no answer of Ollama's");
-const parsed = (text = ""): unknown => {
+export const parsed = (text = ""): unknown => {
   try {
     return JSON.parse(text);
   } catch {
@@ -94,7 +94,7 @@ async function ask(server: OllamaServer, path: string, body: object | undefined,
     if (!isBroken(error)) {
       throw error;
     }
-    const message = `Cannot connect to Ollama: ${(error as Error).message}`;
+    const message = `Cannot connect to the server: ${(error as Error).message}`;
     throw new APICallError({ message, url, requestBodyValues: {}, cause: error, isRetryable: true });
   }
   const answer = { body: response.body && closing(response.body, stop) };
@@ -130,7 +130,7 @@ export class BusyServerError extends UnfitServerError {
     super("takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.");
   }
 }
-const missing = () => new UnfitServerError("does not have this model. Fetch it there, or choose another model.");
+export const missing = () => new UnfitServerError("does not have this model. Fetch it there, or choose another model.");
 /** Such a chat would go to another provider than the person agreed to. */
 export const elsewhere = () => new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
 
@@ -161,8 +161,14 @@ export function isTooOld(version: string): boolean {
 }
 
 /** What a server says to a question that is no chat. Undefined where that is more than anybody reads. */
-async function question(server: OllamaServer, path: string, body: object | undefined, signal: AbortSignal): Promise<string | undefined> {
-  const limit = AbortSignal.timeout(LOOK_LIMIT_MS);
+export async function question(
+  server: OllamaServer,
+  path: string,
+  body: object | undefined,
+  signal: AbortSignal,
+  limitMs = LOOK_LIMIT_MS,
+): Promise<string | undefined> {
+  const limit = AbortSignal.timeout(limitMs);
   try {
     return await textOf(await ask(server, path, body, AbortSignal.any([signal, limit])), LOOK_SIZE_LIMIT);
   } catch (error) {
@@ -172,7 +178,7 @@ async function question(server: OllamaServer, path: string, body: object | undef
     if (server.isDirect) {
       throw new BusyServerError();
     }
-    const message = `Ollama did not answer within ${LOOK_LIMIT_MS / 1000} s`;
+    const message = `the server did not answer within ${limitMs / 1000} s`;
     throw new APICallError({ message, url: urlOf(server, path), requestBodyValues: {}, cause: error });
   }
 }
@@ -259,11 +265,14 @@ export async function shownBy(server: OllamaServer, modelId: string, signal: Abo
  * whether one does. Nothing of a chat goes out.
  *
  * Another program is refused where the name says that it is an Ollama (`isNamedSo`). Under any other name it is nothing
- * wrong, and the answer is undefined: such a server is asked as all others are, and says itself what else is wrong.
+ * wrong, and the answer is "other", or "busy" for one that was another and says nothing now: such a server says itself what
+ * else is wrong.
  */
 export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, isNamedSo: boolean) {
+  let isBusy = false;
   const version = await versionOf(server, signal).catch(async (error) => {
     if (error instanceof BusyServerError && wasOther(server)) {
+      isBusy = true;
       return undefined;
     }
     // Only its own first page makes it another program. In the other way the chat of an Ollama could be cut or passed on.
@@ -288,7 +297,7 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
   if (!shown && (version === undefined || !(await saysItIsOllama(server, signal)))) {
     isNow(server, "other");
     if (!isNamedSo) {
-      return undefined;
+      return isBusy ? "busy" : "other";
     }
     throw new UnfitServerError(
       "does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.",

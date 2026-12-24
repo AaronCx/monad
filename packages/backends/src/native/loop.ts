@@ -4,7 +4,7 @@ import { type FinishReason, InvalidToolInputError, type LanguageModelUsage, type
 import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart, type ToolSet } from "ai";
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
-import { callsApart, cutSaid, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages } from "./history.ts";
+import { callsApart, cutSaid, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages, wordsAlone } from "./history.ts";
 import type { Secrets } from "./output.ts";
 import { isTooLong, type NativeModel } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
@@ -46,13 +46,19 @@ const NO_TOKENS = {
 };
 export type TurnStats = typeof NO_TOKENS & { steps: number; stop: "running" | Ending | "error" };
 
-/** What one backend keeps for all its turns. */
-export interface Agent extends Pick<NativeModel, "model" | "thinking" | "settings" | "look" | "oneCallEach"> {
+/** What every request has beside the chat. */
+export interface Kit {
   instructions: string;
   tools: NativeTool<any>[];
   toolSet: ToolSet;
-  /** Characters of the instructions and the tool definitions, sent with every request. */
+  /** Characters of the instructions and the tool definitions. */
   scaffoldChars: number;
+}
+
+/** What one backend keeps for all its turns. */
+export interface Agent extends Kit, Pick<NativeModel, "model" | "thinking" | "settings" | "look" | "oneCallEach"> {
+  /** What a model gets that has no tools (settings.onlyTalks), in place of the rest. */
+  talk: Kit;
   limits: Limits;
   outlet: AcpOutlet;
   secrets: Secrets;
@@ -138,8 +144,8 @@ export class Turn {
     const deadline = deadlineAt && setTimeout(expire, deadlineAt - Date.now());
     this.clock(true);
     try {
+      await this.look(); // It says what kind of a chat the model can have.
       this.load(log);
-      await this.look();
       while (stats.stop === "running") {
         stats.stop = this.ending() ?? (await this.step()) ?? "running";
         agent.onStats({ ...stats });
@@ -152,6 +158,11 @@ export class Turn {
       clearTimeout(deadline);
       this.clock(false);
     }
+  }
+
+  private get kit(): Kit {
+    const { agent } = this;
+    return agent.settings.onlyTalks ? agent.talk : agent;
   }
 
   /** The look at the server before a turn. A stop ends it, and then the turn as any other wait. */
@@ -186,7 +197,7 @@ export class Turn {
     }
     const { ownCalls, elided, saidLimit, tokensPerChar, keys, oneCallEach, onError } = agent;
     const { messages, measured, unreadable } = messagesFromLog(log, ownCalls, saidLimit, keys);
-    this.messages = oneCallEach ? callsApart(messages) : messages;
+    this.messages = agent.settings.onlyTalks ? wordsAlone(messages) : oneCallEach ? callsApart(messages) : messages;
     resultsIn(toolMessages(messages)).filter(({ toolCallId }) => elided.has(toolCallId)).forEach(elide);
     // Once this backend has its own count it keeps that: the log does not say what was cut from the messages, nor how
     // much of its count was thinking.
@@ -212,7 +223,7 @@ export class Turn {
 
   /** Characters of a request with these messages. */
   private charsIn(messages: ModelMessage[]): number {
-    return this.agent.scaffoldChars + charsOf(messages);
+    return this.kit.scaffoldChars + charsOf(messages);
   }
 
   /** Why no further step may start, if so. A limit is also named in the log. */
@@ -316,7 +327,7 @@ export class Turn {
       const why = agent.errorText(failure);
       agent.onError({ message: `the model's answer failed after a whole call; the turn goes on: ${why}` });
     }
-    if (calls.length > 0 || signal.aborted) {
+    if (signal.aborted || (calls.length > 0 && !agent.settings.onlyTalks)) {
       return undefined;
     }
     const endings: Partial<Record<FinishReason, Ending>> = { length: "max_tokens", "content-filter": "refusal" };
@@ -353,7 +364,10 @@ export class Turn {
 
   /** Runs a call, or answers one that cannot run with what is wrong, so the model can try again. */
   private finish(id: string, made: Call["made"], outOfTokens: boolean): Promise<CallOutcome> | CallOutcome {
-    const { outlet, tools, secrets, ownCalls, context } = this.agent;
+    const { outlet, tools, secrets, ownCalls, context, settings } = this.agent;
+    if (settings.onlyTalks) {
+      return outlet.reject(id, "This model only talks, so nothing ran.", made?.input);
+    }
     const tool = made && !made.invalid && NATIVE_TOOLS.get(made.toolName);
     if (tool) {
       ownCalls.add(id);
@@ -367,7 +381,8 @@ export class Turn {
 
   /** One model call, logged as it streams. A failure is in the result: what came before it still counts. */
   private async stream(): Promise<Step> {
-    const { model, settings, instructions, toolSet, outlet, limits } = this.agent;
+    const { model, settings, outlet, limits } = this.agent;
+    const { instructions, toolSet } = this.kit;
     const messageId = crypto.randomUUID();
     const text = outlet.chunks("agent_message_chunk", messageId);
     const thoughts = outlet.chunks("agent_thought_chunk", messageId);

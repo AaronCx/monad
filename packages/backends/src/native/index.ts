@@ -3,15 +3,17 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PromptRequest, PromptResponse, StopReason } from "@agentclientprotocol/sdk";
 import { type BackendHooks, BackendSetupError, monadStateDir, type RunOptions, type SessionBackend } from "@aaroncx/engine";
-import { parseBackendId, type SessionRecord } from "@aaroncx/protocol";
+import { parseBackendId, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
 import { type LanguageModelMiddleware, tool, wrapLanguageModel } from "ai";
 import { z } from "zod";
 import { vendorGitEnv } from "../claude.ts";
 import { AcpOutlet } from "./acp.ts";
 import { SAID_LIMIT } from "./history.ts";
 import { type Agent, type Limits, Turn, type TurnStats } from "./loop.ts";
+import { UnfitServerError } from "./ollama.ts";
 import { Secrets } from "./output.ts";
 import prompt from "./prompt.md" with { type: "text" };
+import talkPrompt from "./talk-prompt.md" with { type: "text" };
 import {
   buildNativeModel,
   configuredKeys,
@@ -31,6 +33,7 @@ export type { TurnStats } from "./loop.ts";
 export { lookAtServer, type ServerLook, type ServerModel, wholeName } from "./found.ts";
 export { askForModels, type Offer, type OfferedModel } from "./catalog.ts";
 export { removeMember, setMember } from "./json-edit.ts";
+export { FOUND_HERE, isFoundHere, nameOf, SERVER_NAMES, type ServerKind } from "./servers.ts";
 export { createMixedResolver } from "./mixed.ts";
 export { GET_A_MODEL, isCloudName, OLDEST_OLLAMA } from "./ollama.ts";
 export {
@@ -93,7 +96,7 @@ const STOP_REASONS: Partial<Record<TurnStats["stop"], StopReason>> = {
 
 /**
  * monad's own agent loop as a session's backend. It keeps no conversation: every turn rebuilds it from the
- * log. It has no modes either, so a switch needs nothing from it; the policy reads the mode per request.
+ * log. A mode changes nothing in it but whether a model that only talks may have a turn; the policy reads the mode per request.
  */
 export class NativeBackend implements SessionBackend {
   private agent: Agent;
@@ -104,6 +107,7 @@ export class NativeBackend implements SessionBackend {
   private turn: Turn | undefined;
   private running: Promise<unknown> = Promise.resolve();
   private closing: Promise<void> | undefined;
+  private mode: SessionMode;
   /**
    * The message of the turn that runs: whether it may go out (SessionBackend.prompt), and whether a model can have it, as
    * a request with it is under way or one was answered. A request that failed leaves it with nobody.
@@ -136,7 +140,8 @@ export class NativeBackend implements SessionBackend {
     private readonly options: NativeBackendOptions,
   ) {
     const { env = process.env, scratchRoot } = options;
-    const { id, cwd, backend } = record;
+    const { id, cwd, backend, mode } = record;
+    this.mode = mode;
     const config = this.config();
     this.secrets = new Secrets();
     this.keys = new Secrets();
@@ -158,6 +163,7 @@ export class NativeBackend implements SessionBackend {
     const tools = offeredTools(context.checks);
     const instructions = prompt.trim().replace("{{platform}}", process.platform).replace("{{cwd}}", () => cwd);
     const definitions = tools.map((each) => [each.modelName, each.description, z.toJSONSchema(each.inputSchema)]);
+    const talk = talkPrompt.trim();
     this.agent = {
       ...runsOn,
       instructions,
@@ -166,6 +172,7 @@ export class NativeBackend implements SessionBackend {
         tools.map(({ modelName, description, inputSchema }) => [modelName, tool({ description, inputSchema })]),
       ),
       scaffoldChars: instructions.length + JSON.stringify(definitions).length,
+      talk: { instructions: talk, tools: [], toolSet: {}, scaffoldChars: talk.length },
       limits: { ...LIMITS, ...config.loop, ...options.limits },
       outlet: new AcpOutlet(id, hooks, this.secrets),
       secrets: this.secrets,
@@ -211,7 +218,13 @@ export class NativeBackend implements SessionBackend {
    */
   private async lookFirst(looking: ReturnType<NonNullable<NativeModel["look"]>>, signal: AbortSignal): Promise<NativeModel["settings"]> {
     try {
-      return await looking;
+      const settings = await looking;
+      if (settings.onlyTalks && this.mode !== "interactive") {
+        throw new UnfitServerError(
+          "has this model only to talk with: it cannot read files or run commands, and this session has to. Choose a model that can use tools.",
+        );
+      }
+      return settings;
     } catch (error) {
       if (!signal.aborted) {
         this.message?.ask(this.isOutdated());
@@ -225,6 +238,10 @@ export class NativeBackend implements SessionBackend {
       () => loadProvidersConfig(this.options.env ?? process.env),
       "monad cannot read its providers.json, so none of its own models can run. On the computer run: monad harness",
     );
+  }
+
+  async setSessionMode(mode: SessionMode): Promise<undefined> {
+    this.mode = mode;
   }
 
   private learnKeys(config: ProvidersConfig): void {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { checkOwnFile, COMPANY_MARK, monadStateDir, OLLAMA_MARK, refuseProxy, replaceOwnFile } from "@aaroncx/engine";
+import { checkOwnFile, COMPANY_MARK, type HereProvider, hereMark, monadStateDir, refuseProxy, replaceOwnFile } from "@aaroncx/engine";
 import {
   type BackendSpec,
   isHereUrl,
@@ -17,7 +17,8 @@ import {
   safeBaseUrl,
 } from "@aaroncx/protocol";
 import { elsewhere, isBroken, isCloudName, lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
-import { type ServerLook, wholeName } from "./found.ts";
+import { type ServerLook, type ServerModel, wholeName } from "./found.ts";
+import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, type ServerKind } from "./servers.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
@@ -26,7 +27,7 @@ import { PROVIDER_KEY_VARIABLES } from "./tools/shell.ts";
 type Env = Record<string, string | undefined>;
 export type NativeSpec = Extract<BackendSpec, { kind: "native" }>;
 
-/** The companies that monad knows by name, each with its own address. Any other provider but Ollama needs one in providers.json. */
+/** The companies that monad knows by name, each with its own address. Any other provider needs one, or is found (servers.ts). */
 const COMPANIES = {
   anthropic: { name: "Anthropic", baseURL: "https://api.anthropic.com/v1", contextWindow: 200_000 },
   openai: { name: "OpenAI", baseURL: "https://api.openai.com/v1", contextWindow: 128_000 },
@@ -36,9 +37,11 @@ const COMPANIES = {
 type Company = keyof typeof COMPANIES;
 /** Whatever the owner typed as a name can be one that every object has, like "constructor". */
 export const isCompany = (provider: string): provider is Company => Object.hasOwn(COMPANIES, provider);
-/** The one name of a server on this computer that has an address without the file, and that speaks Ollama's own interface. */
+/** The one name of a server that speaks Ollama's own interface. Like those of servers.ts it has an address without the file. */
 const OLLAMA = "ollama";
 const DEFAULT_CONTEXT_WINDOW = 32_768;
+/** Where nobody says otherwise. */
+const LONGEST_ANSWER = 8192;
 /** Below this many tokens a chat with a few files in it is soon full. */
 const LITTLE_TEXT = 16_384;
 
@@ -295,8 +298,10 @@ export interface ProviderPlace {
   company?: string;
   /** Where its requests go. For this computer alone, never for a phone. */
   baseURL: string;
-  /** Whether that is the address that Ollama has by itself, which needs nothing in the file. */
+  /** Whether that is the address that a model server has by itself, which needs nothing in the file. */
   builtIn?: true;
+  /** Which one has to answer there, where that is no Ollama: any other program is a stranger on its port. */
+  kind?: ServerKind;
   /** Whether that is on this computer (isHereUrl). */
   here: boolean;
   /** Whether each request costs money: one with a real key, or a company at its own address, unless the entry says otherwise. */
@@ -308,7 +313,7 @@ export interface ProviderPlace {
 /** What monad's own loop can run on this computer, for the list of harnesses (decision record 0016). */
 export interface NativeSetup {
   /** The models that providers.json names and a session can run on. Of one whose size it does not say nothing is known here. */
-  models: Array<{ id: string; model: string; holdsLittle?: true }>;
+  models: Array<{ id: string; model: string; holdsLittle?: true; onlyTalks?: true }>;
   /** The providers of those that none can run on: the key and the address are the provider's, so all have one reason. */
   unready?: Array<{ provider: string; wrong: Wrong }>;
   /** The servers that were asked for their models, but for one that nobody uses and that is not there; `look` is what came. */
@@ -378,10 +383,12 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
   const configured = secretKeys(config, env);
   const servers = found ? foundServers(config, env, found) : [];
   const inFile = new Set(named.map(oneName));
-  /** How much each holds, by a server's own word. */
-  const contexts = new Map(
-    servers.flatMap(({ place, look }) => (look?.is === "ollama" ? look.models.map(({ name, context }) => [oneName(`${place.id}/${name}`), context] as const) : [])),
+  /** What each is, by a server's own word. */
+  const said = new Map<string, ServerModel>(
+    servers.flatMap(({ place, look }) => (look && "models" in look ? look.models.map((model) => [oneName(`${place.id}/${model.name}`), model] as const) : [])),
   );
+  /** The one model of a llama.cpp answers for whatever name the file has. */
+  const alone = new Map(servers.flatMap(({ place, look }) => (look?.is === "llama-cpp" && look.models.length === 1 ? [[place.id, look.models[0] as ServerModel] as const] : [])));
   const names = [
     ...named,
     ...servers.flatMap(({ place, has }) =>
@@ -406,8 +413,9 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
       try {
         buildNativeModel(spec, config, env, { idBaseUrl: "loopback-or-configured" });
         const { contextWindow = DEFAULT_CONTEXT_WINDOW } = config.models?.[name] ?? {};
-        const holdsLittle = Math.min(contextWindow, contexts.get(oneName(name)) ?? contextWindow) < LITTLE_TEXT;
-        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}) });
+        const { context = contextWindow, fits } = said.get(oneName(name)) ?? alone.get(spec.provider) ?? {};
+        const holdsLittle = Math.min(contextWindow, context) < LITTLE_TEXT;
+        models.push({ id, model: spec.model, ...(holdsLittle ? { holdsLittle } : {}), ...(fits === "no-tools" ? { onlyTalks: true } : {}) });
       } catch (error) {
         const { names: others = [], why = (error as Error).message } = cannotRun.get(spec.provider) ?? {};
         cannotRun.set(spec.provider, { names: [...others, name], why });
@@ -422,7 +430,7 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
     },
   }));
   const form =
-    '"<provider>/<model>", without an address. The provider is anthropic, openai, openrouter or ollama, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
+    '"<provider>/<model>", without an address. The provider is anthropic, openai, openrouter, ollama, lm-studio, llama-cpp or vllm, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
   const under = `of the names under "models" in ${path}`;
   const [looks, it] = keys === 1 ? ["looks", "it"] : ["look", "them"];
   const details = [
@@ -434,8 +442,8 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
   const wrong =
     names.length === 0 && servers.length === 0
       ? {
-          hint: "No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic",
-          detail: "no model was found for monad's own loop. Start Ollama on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
+          hint: "No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic",
+          detail: "no model was found for monad's own loop. Start Ollama, LM Studio, llama.cpp's server or vLLM on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
         }
       : details.length > 0
         ? { hint: `providers.json names a model in a way that monad does not know. ${look}`, detail: details.join(". ") }
@@ -457,31 +465,38 @@ function oneName(name: string): string {
 }
 
 /**
- * The servers that monad asks for their models: Ollama on this computer, and every one that the file names and that wants no
- * key. No company, and not `openai-compatible`, whose models are those of the file. With each what it has for the list. While
+ * The servers that monad asks for their models: those that it looks for on this computer, and every one that the file names and
+ * that wants no key. No company, and not `openai-compatible`, whose models are those of the file. With each what it has for the list. While
  * it does not say what it has, that is what the sessions run on, so that none of them loses its entry without a reason.
  */
 function foundServers(config: ProvidersConfig, env: Env, { look, used }: Found) {
   const { backends, providers } = used();
-  const ids = [...new Set([OLLAMA, ...Object.keys(config.providers ?? {})])].filter((id) => !isCompany(id) && id !== "openai-compatible");
-  return ids.flatMap((id) => {
-    const place = placeOf(id, config, env);
-    if (!place || place.keyed) {
-      return [];
-    }
-    const seen = look(place);
+  const ids = [...new Set([OLLAMA, ...FOUND_HERE, ...Object.keys(config.providers ?? {})])].filter((id) => !isCompany(id) && id !== "openai-compatible");
+  const places = ids.flatMap((id) => placeOf(id, config, env) ?? []);
+  const portsInFile = new Set(places.filter(({ builtIn, here }) => here && !builtIn).map(({ baseURL }) => new URL(baseURL).port));
+  return places.filter(({ keyed }) => !keyed).flatMap((place) => {
+    const { id, kind } = place;
     const prefix = `native:${id}/`;
     const inUse = backends.filter((backend) => backend.startsWith(prefix)).map((backend) => backend.slice(prefix.length));
-    // Only `ollama` has to be an Ollama. What else answers under another name has the models of the file.
-    const isAway = seen?.is !== "ollama" && !(seen?.is === "other" && id !== OLLAMA);
-    const has = seen?.is === "ollama" ? seen.models.filter(({ fits }) => fits === "yes").map(({ name }) => name) : isAway ? inUse : [];
-    // Nobody is told of the Ollama that is not on a computer where nobody asked for one.
+    // Nobody is told of a server that is not on a computer where nobody asked for one.
     const isKnown =
       Object.hasOwn(config.providers ?? {}, id) ||
       Object.keys(config.models ?? {}).some((name) => name.startsWith(`${id}/`)) ||
       inUse.length > 0 ||
       providers.includes(id);
-    const isThere = seen?.is === "ollama" || seen?.is === "old" || seen?.is === "barred";
+    if (kind && !isKnown && portsInFile.has(new URL(place.baseURL).port)) {
+      return []; // The owner has a name for the one on this port, and its models are under that.
+    }
+    const seen = look(place);
+    // Only a name that says what is there has to be that. What else answers under another name has the models of the file.
+    const isAway = !seen || (!("models" in seen) && !(seen.is === "other" && id !== OLLAMA && !kind)) || ("loading" in seen && seen.loading);
+    const has = isAway
+      ? inUse
+      : "models" in seen
+        ? seen.models.filter(({ fits }) => fits === "yes" || fits === "no-tools").map(({ name }) => name)
+        : [];
+    // On a port of any developer's a proxy is no sign of a model server.
+    const isThere = seen !== undefined && ("models" in seen || seen.is === "old" || seen.is === "locked" || (seen.is === "barred" && !kind));
     return isKnown || isThere || seen === undefined ? [{ place, look: seen, has }] : [];
   });
 }
@@ -551,8 +566,7 @@ const entryOf = (provider: string, { providers = {} }: ProvidersConfig) =>
  * Where an Ollama listens that nobody told otherwise, on this computer alone. MONAD_OLLAMA_PORT is for tests, which must not
  * ask the one of whoever runs them.
  */
-const ollamaAddress = ({ MONAD_OLLAMA_PORT: port = "" }: Env) =>
-  `http://127.0.0.1:${/^\d+$/.test(port) && Number(port) < 65_536 ? port : 11434}/`;
+const ollamaAddress = ({ MONAD_OLLAMA_PORT: port }: Env) => `http://127.0.0.1:${portOf(port) ?? 11434}/`;
 
 /** The address that an Ollama's own interface is under. People write it with the end that its other interface has. */
 export const ollamaRoot = (baseURL: string) => baseURL.replace(/\/v1\/?$/, "/");
@@ -563,8 +577,14 @@ export function baseUrlOf(provider: string, config: ProvidersConfig, env: Env): 
   if (provider === OLLAMA) {
     return configured === undefined ? ollamaAddress(env) : ollamaRoot(configured);
   }
-  return configured ?? (isCompany(provider) ? COMPANIES[provider].baseURL : undefined);
+  return configured ?? (isCompany(provider) ? COMPANIES[provider].baseURL : foundAt(provider, config, env));
 }
+
+/** Where monad looks for a server by itself. A name with a key in the file has no such address: no key goes to a stranger. */
+const foundAt = (provider: string, config: ProvidersConfig, env: Env): string | undefined =>
+  isFoundHere(provider) && entryOf(provider, config)?.baseURL === undefined && entryOf(provider, config)?.apiKey === undefined
+    ? addressHere(provider, env)
+    : undefined;
 
 /**
  * What stands behind the name of a provider at this moment. Undefined where it has no address, or the file cannot be used.
@@ -581,13 +601,13 @@ export function providerPlace(id: string, env: Env): ProviderPlace | undefined {
 /**
  * Stands for the server of a provider without saying where it is (decision record 0017): the same one with or without a
  * slash at its end, and another one with another protocol, host, port or path. There are few addresses in a home, so
- * whoever sees a plain hash could try them all: `secret` is this monadd's own. A company's own address is public, and so is
- * the one that Ollama has by itself. Their marks are fixed: they stay the same with another secret, and the engine can tell
+ * whoever sees a plain hash could try them all: `secret` is this monadd's own. A company's own address is public, and so are
+ * those that model servers have by themselves. Their marks are fixed: they stay the same with another secret, and the engine can tell
  * them from every address of the settings.
  */
-export function addressMark({ company, builtIn, baseURL }: Pick<ProviderPlace, "company" | "builtIn" | "baseURL">, secret: string): string {
+export function addressMark({ id, company, builtIn, baseURL }: Pick<ProviderPlace, "id" | "company" | "builtIn" | "baseURL">, secret: string): string {
   if (company !== undefined || builtIn) {
-    return builtIn ? OLLAMA_MARK : COMPANY_MARK;
+    return builtIn ? hereMark(id as HereProvider) : COMPANY_MARK;
   }
   return createHmac("sha256", secret).update(`provider:${withoutSlash(baseURL)}`).digest("hex").slice(0, 16);
 }
@@ -599,12 +619,13 @@ function placeOf(id: string, config: ProvidersConfig, env: Env): ProviderPlace |
   if (baseURL === undefined) {
     return undefined;
   }
-  const builtIn = id === OLLAMA && baseURL === ollamaAddress(env);
+  const kind = isFoundHere(id) && foundAt(id, config, env) !== undefined ? kindHere(id) : undefined;
+  const builtIn = kind !== undefined || (id === OLLAMA && baseURL === ollamaAddress(env));
   const company = isCompany(id) && isOwnAddress(id, baseURL) ? COMPANIES[id].name : undefined;
   const [key] = keysOf(id, config, env);
   const keyed = key !== undefined && !isPlaceholder(key);
   const paid = entryOf(id, config)?.paid ?? (keyed || company !== undefined);
-  return { id, ...(company === undefined ? {} : { company }), baseURL, ...(builtIn ? { builtIn } : {}), here: isHereUrl(baseURL), paid, keyed };
+  return { id, ...(company === undefined ? {} : { company }), baseURL, ...(builtIn ? { builtIn } : {}), ...(kind ? { kind } : {}), here: isHereUrl(baseURL), paid, keyed };
 }
 
 /** Whether requests go to the company itself. A gateway behind its name may know nothing of what is new there. */
@@ -662,6 +683,8 @@ export interface NativeModel {
     contextWindow: number;
     maxOutputTokens: number;
     providerOptions: NonNullable<Parameters<typeof streamText>[0]["providerOptions"]>;
+    /** Its server says that it has no tools. */
+    onlyTalks?: boolean;
   };
   /**
    * What has to be so before a chat goes to a server of the owner's, asked before each turn. It has nothing of the chat and
@@ -723,7 +746,9 @@ export function buildNativeModel(
   const path = providersPath(env);
   /** Whose own interface it speaks. All others speak the one that is OpenAI's older one, whoever they are. */
   const dialect = provider === "anthropic" || provider === "openai" || provider === OLLAMA ? provider : "local";
-  /** A server of the owner's under a name that says nothing of it: it can be an Ollama too. */
+  /** The one that has to be at the address, where monad looks for it by itself. */
+  const kind = isFoundHere(provider) && foundAt(provider, config, env) !== undefined ? kindHere(provider) : undefined;
+  /** A server of the owner's under a name that says nothing of it: it can be any that monad knows. */
   const isUnknown = !isCompany(provider) && provider !== OLLAMA && provider !== "openai-compatible";
   const configured = baseUrlOf(provider, config, env);
   const baseURL = spec.baseURL ?? configured;
@@ -738,7 +763,7 @@ export function buildNativeModel(
       `native:${provider} needs a base URL: ${
         provider === "openai-compatible"
           ? `append @http://host:port/v1 to the backend id or ${set}`
-          : `${set}. Only anthropic, openai, openrouter and ollama have one of their own`
+          : `${set}. Only anthropic, openai, openrouter, ollama, lm-studio, llama-cpp and vllm have one of their own`
       }`,
     );
   }
@@ -758,8 +783,9 @@ export function buildNativeModel(
   const asOllama = (id: string) => ollamaModel(id, { ...common, baseURL: ollamaRoot(baseURL) });
   // includeUsage: without it Ollama reports no usage at all.
   const asOthers = () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel;
+  let answers: string[] | undefined;
   const models = {
-    local: () => (isUnknown ? (id: string) => asItSpeaks(asOllama(id), asOthers()(id)) : asOthers()),
+    local: () => (isUnknown ? (id: string) => asItSpeaks(asOllama(id), answering(asOthers()(id), () => answers)) : asOthers()),
     anthropic: () => createAnthropic(common).languageModel,
     openai: () => (asCompany ? createOpenAI(common).responses : createOpenAI(common).chat),
     ollama: () => asOllama,
@@ -772,7 +798,7 @@ export function buildNativeModel(
   const isOpen = apiKey === undefined || isPlaceholder(apiKey);
   const settings = dialect === OLLAMA ? ollamaSettings(entry) : {
     contextWindow,
-    maxOutputTokens: set.maxOutputTokens ?? Math.min(8192, Math.floor(contextWindow / 2)),
+    maxOutputTokens: set.maxOutputTokens ?? Math.min(LONGEST_ANSWER, Math.floor(contextWindow / 2)),
     providerOptions: { [dialect]: { ...own, ...set.providerOptions, ...(asCompany && provider === "openai" && KEPT_THERE) } },
   };
   // An Ollama passes such a model on whichever interface asks. Under a name that is not looked at, the tag alone says so.
@@ -789,11 +815,28 @@ export function buildNativeModel(
       return settings;
     }
     const server = { ...common, baseURL: ollamaRoot(baseURL), fetch, isDirect: isDirect(baseURL) };
-    const seen = await lookAtOllama(spec.model, server, signal, dialect === OLLAMA);
-    if (!options.oneCall && seen?.capabilities?.includes("tools") === false) {
-      throw new UnfitServerError("says that this model cannot use tools, so monad cannot work with it. Choose another model.");
+    const isInFile = Object.hasOwn(config.models ?? {}, `${provider}/${spec.model}`);
+    const asOneOfThese = async () => {
+      const ready = await lookForChat({ model: spec.model, only: kind, isInFile, size: entry.contextWindow }, server, signal);
+      answers = ready?.answers;
+      return ready && serverSettings(entry, ready);
+    };
+    if (kind || (isUnknown && isKnownKind(server))) {
+      const now = await asOneOfThese();
+      if (now) {
+        return now;
+      }
     }
-    return seen ? ollamaSettings(entry, seen.context) : settings;
+    const seen = await lookAtOllama(spec.model, server, signal, dialect === OLLAMA).catch((error) => {
+      if (dialect === OLLAMA || !isLoadingError(error)) {
+        throw error;
+      }
+      return "other" as const;
+    });
+    if (typeof seen === "string") {
+      return (seen === "other" ? await asOneOfThese() : undefined) ?? settings;
+    }
+    return { ...ollamaSettings(entry, seen.context), onlyTalks: seen.capabilities?.includes("tools") === false };
   };
   return {
     ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
@@ -807,6 +850,45 @@ export function buildNativeModel(
 }
 
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
+/**
+ * LM Studio and llama.cpp answer for a model that they do not have now with one that they have, and only the answer says so.
+ * `names` are those that the look before the turn gave; without one any is right.
+ */
+function answering(model: Model, names: () => string[] | undefined): Model {
+  const isOther = (modelId: string | undefined) => modelId !== undefined && names()?.includes(modelId) === false;
+  const other = () => new UnfitServerError("answered with another model than the one of this chat. Load that one there again, or choose another model.");
+  return {
+    specificationVersion: "v4",
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedUrls: model.supportedUrls,
+    async doStream(asked) {
+      const { stream, ...rest } = await model.doStream(asked);
+      type Part = typeof stream extends ReadableStream<infer P> ? P : never;
+      const check = new TransformStream<Part, Part>({
+        transform(part, out) {
+          if (part.type !== "response-metadata" || !isOther(part.modelId)) {
+            out.enqueue(part);
+            return;
+          }
+          const none = { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined };
+          out.enqueue({ type: "error", error: other() });
+          out.enqueue({ type: "finish", finishReason: { unified: "error", raw: undefined }, usage: { inputTokens: none, outputTokens: { total: undefined, text: undefined, reasoning: undefined } } });
+          out.terminate();
+        },
+      });
+      return { ...rest, stream: stream.pipeThrough(check) };
+    },
+    async doGenerate(asked) {
+      const answer = await model.doGenerate(asked);
+      if (isOther(answer.response?.modelId)) {
+        throw other();
+      }
+      return answer;
+    },
+  };
+}
+
 /** A model of a server that only a look tells the kind of: options for Ollama come from one that found an Ollama. */
 function asItSpeaks(ollama: Model, others: Model): Model {
   const by = ({ providerOptions }: Parameters<Model["doStream"]>[0]) => (providerOptions?.[OLLAMA] ? ollama : others);
@@ -836,6 +918,21 @@ function ollamaSettings(entry: z.infer<typeof ModelEntry>, maximum = Number.POSI
   };
 }
 
+/**
+ * The same for the other servers that monad knows, by the size that each says. The request has the model's own name there,
+ * which can be a path. With n_keep a llama.cpp that shifts its text takes the end of a long answer away and never the chat.
+ */
+function serverSettings({ contextWindow, maxOutputTokens, providerOptions }: z.infer<typeof ModelEntry>, ready: Ready): NativeModel["settings"] {
+  const { kind, id, onlyTalks, size: held = contextWindow ?? DEFAULT_CONTEXT_WINDOW } = ready;
+  const size = Math.min(contextWindow ?? held, held);
+  return {
+    contextWindow: Math.floor(size * 0.9),
+    maxOutputTokens: Math.min(maxOutputTokens ?? Math.min(LONGEST_ANSWER, Math.floor(size / 4)), Math.floor(size / 2)),
+    providerOptions: { local: { ...providerOptions, model: id, ...(kind === "llama-cpp" ? { n_keep: -1 } : {}) } },
+    onlyTalks,
+  };
+}
+
 /** Where a code can be in an error, and where its words begin. A server may quote what it was sent in any other place. */
 const CODE = String.raw`"\w*(?:type|code)":\s*"[^"]*`;
 const WORDS = String.raw`(?:^|"(?:message|error|detail)":\s*")`;
@@ -850,15 +947,23 @@ const LENGTH = [
   "prompt is too long|exceed context limit|exceeds the (?:available )?context|maximum context length",
   "(?:fit in|greater than the|reached|loaded with) context length",
 ].join("|");
+/** LM Studio passes on what the program under it said, as JSON in its own words: before an answer, and in the middle of one. */
+const IN_LM_STUDIO = String.raw`Engine protocol predict (?:request returned \d+: \{\\*"error\\*":|stream returned an error: )\{\\*"code\\*":\d+,\\*"message\\*":\\*"`;
 const TOO_LONG = new RegExp(
-  `${CODE}(?:context_length_exceeded|exceed_context_size|request_too_large)|${WORDS}[^"\n\r\u2028\u2029]*?(?:${LENGTH})`,
+  `${CODE}(?:context_length_exceeded|exceed_context_size|request_too_large)|${WORDS}(?:${IN_LM_STUDIO})?[^"\n\r\u2028\u2029]*?(?:${LENGTH})`,
   "im",
 );
+/** All chats of a llama.cpp share its room. One alone ends with a shorter answer there, and only several with this. */
+const CROWDED = new RegExp(`${WORDS}(?:${IN_LM_STUDIO})?Context size has been exceeded`, "im");
+/** How vLLM says that nobody told it, as it was started, how this model writes a call. */
+const NO_PARSER = /requires --enable-auto-tool-choice/i;
 /** Where such words name the room for the answer too: a short chat gets them when that room is as large as the window. */
 const WITH_ANSWER = /(in|for) the (completion|output)|max_(completion_|output_)?tokens/i;
-/** How Ollama begins to say that the program that runs a model ended, or was never there: mostly the memory is too small for it. */
+/** The SDK's words for an answer that just ends, as when a server is killed, and a llama.cpp's own when it is told to stop. */
+const ENDED_EARLY = new RegExp(`${WORDS}(?:Response stream ended without a finish reason|(?:${IN_LM_STUDIO})?server is shutting down)`, "im");
+/** How they begin to say that the program that runs a model ended, or was never there: mostly the memory is too small for it. */
 const NOT_RUN = new RegExp(
-  `${WORDS}(?:model failed to load|model requires more system memory|model runner has|(?:timed out waiting for )?llama runner|an error was encountered while running the model)`,
+  `${WORDS}(?:model failed to load|failed to load model|model name=\\S+ failed to load|model requires more system memory|model runner has|(?:timed out waiting for )?llama runner|an error was encountered while running the model)`,
   "im",
 );
 
@@ -911,7 +1016,7 @@ export function providerErrorText(error: unknown, backend: string): string {
     return `${name} ${cause.message}`;
   }
   // The SDK gives an answer that breaks before its first words the status of a success, and a cause.
-  if (isBroken(cause) || isBroken(Object(cause).cause)) {
+  if (isBroken(cause) || isBroken(Object(cause).cause) || ENDED_EARLY.test(toldBy(cause))) {
     return `${name} stopped in the middle of its answer. Try again later or choose another model.`;
   }
   if (status === 402 || NO_MONEY.test(toldBy(cause))) {
@@ -927,6 +1032,12 @@ export function providerErrorText(error: unknown, backend: string): string {
     return WITH_ANSWER.test(toldBy(cause))
       ? "This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer."
       : "This chat no longer fits this model. Choose a model with more room.";
+  }
+  if (CROWDED.test(toldBy(cause))) {
+    return `${name} has no room left for all the chats that it has at once. Try again in a moment or choose another model.`;
+  }
+  if (NO_PARSER.test(toldBy(cause))) {
+    return `${name} was started without tools for this model. Start vLLM there with --enable-auto-tool-choice and a --tool-call-parser, or choose another model.`;
   }
   if (NOT_RUN.test(toldBy(cause))) {
     return `${name} could not run this model. It may need more memory than there is. Try again later or choose another model.`;

@@ -26,8 +26,9 @@ export const requestId = (id: string): string =>
  * every later request. The call's error text still has it.
  */
 export function historyName(acpName: string): string {
-  return NATIVE_TOOLS_BY_ACP_NAME.get(acpName)?.modelName ?? "unknown_tool";
+  return NATIVE_TOOLS_BY_ACP_NAME.get(acpName)?.modelName ?? NO_TOOL;
 }
+const NO_TOOL = "unknown_tool";
 
 /**
  * The most of one step's text, and of each argument of its calls, that a request holds. A model that ran away
@@ -105,6 +106,41 @@ export function callsApart(messages: ModelMessage[]): ModelMessage[] {
     });
   }
   return apart;
+}
+
+/**
+ * The same conversation for a model without tools: what was said, and under each answer one line with the tools that were
+ * used for it. Nothing of what they read or wrote is there.
+ */
+export function wordsAlone(messages: ModelMessage[]): ModelMessage[] {
+  const words: ModelMessage[] = [];
+  let said: string[] = [];
+  let used = new Set<string>();
+  const answered = () => {
+    if (used.size > 0) {
+      said.push(`[Tools used for this answer: ${[...used].join(", ")}]`);
+    }
+    if (said.length > 0) {
+      words.push({ role: "assistant", content: [{ type: "text", text: said.join("\n\n") }] });
+    }
+    [said, used] = [[], new Set()];
+  };
+  for (const message of messages) {
+    if (message.role === "user") {
+      answered();
+      words.push(message);
+    } else if (message.role === "assistant" && typeof message.content !== "string") {
+      for (const part of message.content) {
+        if (part.type === "text") {
+          said.push(part.text);
+        } else if (part.type === "tool-call" && part.toolName !== NO_TOOL) {
+          used.add(part.toolName);
+        }
+      }
+    }
+  }
+  answered();
+  return words;
 }
 
 const type = <T extends string>(value: T) => ({ type: z.literal(value) });
