@@ -10,13 +10,20 @@ struct NewSessionSheet: View {
 
     var body: some View {
         NavigationStack(path: $new.trail) {
-            NewSessionScreen(new: new, open: open)
+            NewSessionScreen(new: new, open: open).titleAtTheLeft()
                 .navigationDestination(for: FolderPage.self) { page in
-                    if page == .models { ModelsScreen(new: new) } else { FolderScreen(new: new, page: page) }
+                    Group { if page == .models { ModelsScreen(new: new) } else { FolderScreen(new: new, page: page) } }.titleAtTheLeft()
                 }
         }
         // Also on the pages: a swipe would take with it what was written.
         .interactiveDismissDisabled(!new.text.isEmpty)
+    }
+}
+
+extension View {
+    /// Open too, as on the folded phone. Before iOS 27.2 the system puts it in the middle there.
+    @ViewBuilder fileprivate func titleAtTheLeft() -> some View {
+        if #available(iOS 27.2, *) { toolbarTitleAlignment(.leading) } else { self }
     }
 }
 
@@ -124,7 +131,7 @@ private struct LevelScreen: View {
         .navigationTitle(folder.title).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // The end of a long name tells more than its middle. All of it stands on the page.
-            ToolbarItem(placement: .principal) { Text(verbatim: folder.title).font(.headline).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.middle) }
+            ToolbarItem(placement: .title) { Text(verbatim: folder.title).font(.headline).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.middle) }
         }
         .task(id: phase == .active) { if phase == .active { await folder.watch() } }
         .onChange(of: folder.state == .level ? folder.countNotice : nil) { _, count in
