@@ -61,8 +61,8 @@ final class PhoneIntegrationTests: XCTestCase {
         button.tap()
     }
 
-    /// A simulator can stand still for more than a second when a menu opens. A finger that is up again by then has only tapped.
-    private func holdForTheMenu(_ button: XCUIElement) { button.press(forDuration: 2.5) }
+    /// A simulator can stand still for more than three seconds when a menu opens. A finger that is up again by then has only tapped.
+    private func holdForTheMenu(_ button: XCUIElement) { button.press(forDuration: 6) }
 
     private func open(_ title: String) {
         let row = app.buttons.containing(.staticText, identifier: title).firstMatch

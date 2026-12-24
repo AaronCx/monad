@@ -22,12 +22,7 @@ final class StartTests: XCTestCase {
         app.launch()
         XCTAssert(app.buttons["No folder"].firstMatch.waitForExistence(timeout: 60), "the sheet did not come")
         let field = app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"]
-        // On a busy Mac the keyboard does not come with the first tap.
-        for _ in 0..<3 where !app.keyboards.firstMatch.exists {
-            field.tap()
-            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
-        }
-        field.typeText("Look around")
+        app.write("Look around", in: field)
     }
 
     /// What is under the bar below, or fades before it, is out of reach.

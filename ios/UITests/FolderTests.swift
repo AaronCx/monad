@@ -32,15 +32,6 @@ final class FolderTests: XCTestCase {
         XCTAssert(isThere, "\(name) is out of reach")
     }
 
-    /// On a busy Mac the keyboard does not come with the first tap.
-    private func write(_ text: String, in field: XCUIElement) {
-        for _ in 0..<3 where !app.keyboards.firstMatch.exists {
-            field.tap()
-            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
-        }
-        field.typeText(text)
-    }
-
     private func checkThePath(_ path: String) {
         XCTAssert(element("folder.path").wait(for: \.label, toEqual: path, timeout: 15), "it is not the page of \(path)")
     }
@@ -61,7 +52,7 @@ final class FolderTests: XCTestCase {
         openTheSheet()
         XCTAssert(place.wait(for: \.label, toEqual: "In atlas on Studio, in a copy", timeout: 10), place.label)
         XCTAssert(app.buttons["atlas"].firstMatch.isSelected)
-        write("Look around", in: app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"])
+        app.write("Look around", in: app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"])
 
         press("Other folder", above: place)
         press("code")
@@ -75,7 +66,7 @@ final class FolderTests: XCTestCase {
         // Down once more from what the search found, and back to it.
         let search = app.searchFields.firstMatch
         XCTAssert(search.waitForExistence(timeout: 10))
-        write("TIDE", in: search)
+        app.write("TIDE", in: search)
         XCTAssertFalse(search.frame.intersects(element("folder.use").frame), "what is looked for covers the button")
         XCTAssert(app.buttons["letters"].firstMatch.waitForNonExistence(timeout: 10), "the search finds everything")
         press("tide-tables")
@@ -109,7 +100,8 @@ final class FolderTests: XCTestCase {
         XCTAssert(star.waitForExistence(timeout: 5))
         XCTAssertEqual(star.value as? String, "0")
         reach(star, "Start here first", above: place)
-        star.switches.firstMatch.exists ? star.switches.firstMatch.tap() : star.tap()
+        // Any switch of iOS lets a short tap go that the app hears of a tenth of a second late, and on a busy Mac it does.
+        (star.switches.firstMatch.exists ? star.switches.firstMatch : star).press(forDuration: 1)
         XCTAssert(star.waitForValue("1"), "it is not kept")
         app.buttons["Close"].firstMatch.tap()
         XCTAssert(place.waitForNonExistence(timeout: 10))
@@ -156,7 +148,7 @@ final class FolderTests: XCTestCase {
         press("tools")
         checkThePath("tools in code")
         let search = app.searchFields.firstMatch
-        write("ember", in: search)
+        app.write("ember", in: search)
         XCTAssert(app.buttons["amber-api"].firstMatch.waitForNonExistence(timeout: 10))
         addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
         for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {

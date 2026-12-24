@@ -38,6 +38,15 @@ extension XCUIApplication {
         // the next touch, and nothing can be chosen. This one is beside everything.
         if isWriting { coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.75)).tap() }
     }
+
+    /// On a busy Mac the keyboard does not come with the first tap, or iOS takes it away again, and the cursor with it.
+    func write(_ text: String, in field: XCUIElement) {
+        for _ in 0..<3 {
+            field.tap()
+            if keyboards.firstMatch.waitForExistence(timeout: 5) { break }
+        }
+        field.typeText(text)
+    }
 }
 
 @MainActor
@@ -407,12 +416,7 @@ final class DemoTests: XCTestCase {
         app.buttons["New session"].tap()
         let field = app.textFields["What should it do?"].exists ? app.textFields["What should it do?"] : app.textViews["What should it do?"]
         XCTAssert(field.waitForExistence(timeout: 10))
-        // The first tap can be lost while the sheet is still on its way.
-        for _ in 0..<3 where !app.keyboards.firstMatch.exists {
-            field.tap()
-            _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
-        }
-        field.typeText(text)
+        app.write(text, in: field)
     }
 
     func testANewSession() {
@@ -771,9 +775,7 @@ final class DemoTests: XCTestCase {
         let six = shown.label.filter(\.isNumber)
         XCTAssertEqual(six.count, 6)
         XCTAssert(sees("shed.example.ts.net"))
-        let terminal = reach("demo.six")
-        terminal.tap()
-        terminal.typeText(six)
+        app.write(six, in: reach("demo.six"))
         let said = element("demo.said")
         XCTAssert(said.waitForExistence(timeout: 10), "the computer says nothing")
         let four = said.label
@@ -781,8 +783,7 @@ final class DemoTests: XCTestCase {
         for digits in wrongFirst ? [four == "0000" ? "0001" : "0000", four] : [four] {
             let field = element("pair.four")
             for _ in 0..<6 where !field.isHittable { app.swipeDown(velocity: .slow) }
-            field.tap()
-            field.typeText(digits)
+            app.write(digits, in: field)
             let go = app.buttons["Continue"].firstMatch
             checkThatItCanBeRead(field, "what is typed")
             XCTAssert(go.wait(for: \.isEnabled, toEqual: true, timeout: 5))
