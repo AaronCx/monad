@@ -49,10 +49,12 @@ interface Options {
   model?: string;
   /** More of the vendor's environment. */
   env?: Record<string, string>;
+  /** How long a vendor of a session that asks may sit without a message. */
+  idleEndMs?: number;
 }
 
 /** A session behind monad's own policy, for which a phone chose that Claude decides, and somebody who is asked. */
-async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_once", model, env }: Options = {}) {
+async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_once", model, env, idleEndMs }: Options = {}) {
   const api = fakeModelApi(calls);
   api.judge = judge;
   const dbPath = join(place.root, "monad.db");
@@ -75,6 +77,7 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
         stderr: "ignore",
       }),
       env: { MONAD_HOME: join(place.root, "monad-home") },
+      idleEndMs,
     });
     manager.judgePermissions(() => ({ registered: true, allowed: true, canDecide: true }));
     return { store, manager };
@@ -650,18 +653,58 @@ describe("a plan", () => {
     }
   });
 
-  vendorTest("that was begun while the session asked is still one once Claude decides, also in another monadd", async () => {
-    const calls: ToolCall[] = [];
-    const session = await deciding(calls);
-    try {
-      await plan(session, calls, { permissions: "ask" });
-      await session.again();
-      session.choose();
-      calls.push(bash("touch acted.txt"));
-      await session.send();
-      expect([session.asked.map(({ title }) => title), place.made(), session.now()]).toEqual([["touch acted.txt"], [], "auto"]);
-    } finally {
-      await session.close();
-    }
-  });
+  // As long as no message told the model that it may act, which the first one to a Claude Code that asks does if that was started since.
+  for (const [begun, between] of [
+    ["ask", "another monadd"],
+    ["ask", "an idle end"],
+    ["auto", "ask again"],
+  ] as const) {
+    const begin = async (calls: ToolCall[]) => {
+      const session = await deciding(calls, between === "an idle end" ? { idleEndMs: 500 } : {});
+      if (begun === "auto") {
+        session.choose();
+      }
+      await plan(session, calls, { permissions: begun });
+      if (between === "another monadd") {
+        await session.again();
+      } else if (between === "an idle end") {
+        await session.until(() => !session.runs());
+      } else {
+        expect(session.manager().askAgain(session.id)).toBe(true);
+      }
+      return session;
+    };
+
+    vendorTest(`that was begun in a session with "${begun}" is still one after ${between}, once Claude decides`, async () => {
+      const calls: ToolCall[] = [];
+      const session = await begin(calls);
+      try {
+        session.choose();
+        calls.push(bash("touch acted.txt"));
+        await session.send();
+        expect([session.asked.map(({ title }) => title), place.made(), session.now()]).toEqual([["touch acted.txt"], [], "auto"]);
+      } finally {
+        await session.close();
+      }
+    });
+
+    vendorTest(`that was begun in a session with "${begun}" is over after ${between} and a message that was carried out, and does not come back`, async () => {
+      const calls: ToolCall[] = [];
+      const session = await begin(calls);
+      try {
+        session.will.answer = "allow_once";
+        calls.push(bash("touch acted.txt"));
+        await session.send("do it", { permissions: "ask" });
+        expect([session.asked.map(({ title }) => title), place.made()]).toEqual([["touch acted.txt"], ["acted.txt"]]);
+        session.choose();
+        for (const file of ["first.txt", "second.txt"]) {
+          calls.push(bash(`touch '${place.marks}/${file}'`));
+          await session.send();
+        }
+        expect([session.asked.length, place.made().sort(), session.errors(), session.now()]).toEqual([1, ["acted.txt", "first.txt", "second.txt"], [], "auto"]);
+      } finally {
+        await session.close();
+      }
+    });
+  }
 });

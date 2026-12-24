@@ -92,10 +92,16 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
   `auto` as a message that was signed for it goes out, and ends it with the answer. In front of every other message, and after
   "ask again", there is one that was started to ask. Claude Code loads the session from its own file each time.
 - **A plan stays a plan from one to the next.** MEASURED: that file does not bring the mode for planning back. The new process said
-  `auto` and told the model that it may act, and so the next message carried out a plan that a person had refused. The log has the mode that Claude
-  Code last said it is in (`current_mode_update`). Where that is `plan`, monad sets the new process to `auto`, sees that it holds, sets it
-  to `plan`, sees that too, and lets the message out. And `useAutoModeDuringPlan: false` keeps the judge out of that mode: with it a command
-  that changes something is a question there, and without it such a command ran before anybody had approved the plan.
+  `auto` and told the model that it may act, and so the next message carried out a plan that a person had refused. The log has the
+  mode that Claude Code was in last (`current_mode_update`). Where that is `plan`, monad sets the new process to `auto`, sees that it
+  holds, sets it to `plan`, sees that too, and lets the message out. And `useAutoModeDuringPlan: false` keeps the judge out of that mode:
+  with it a command that changes something is a question there, and without it such a command ran before anybody had approved the plan.
+- **Until it is over.** A person approves it, and Claude Code reports the mode that follows. Or a message goes out while the session asks
+  or nothing asks, to a Claude Code that was started after the plan began: after 30 idle minutes, a new monadd or "ask again". Such a
+  session forgets its plan. MEASURED: the model is told that it left the mode and may make changes, and each of them is asked as ever. That was
+  so before `auto` was there, and it stays so. Claude Code does not report it, so monad writes the mode that holds into the log as that
+  message leaves. Without that `auto` brought back a plan that had been carried out long ago. In the log of an older monad such a word can
+  still be the last one: there the first message in `auto` plans once more.
 - **Between two answers there is none.** So nothing goes on by itself there, as it does in a session that asks when a command
   ends that was left in the background. For that reason the shell tool has no choice to leave one there
   (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): it would end with the answer, and the model would take it for running. And the tools

@@ -157,8 +157,10 @@ test("its options: no list of what to ask but for what goes beyond the answer, n
 
 /** A vendor that is to decide by itself, and that does what the flags say (fixtures/fake-agent.ts). */
 const started = async (...flags: string[]) => await startedWith({}, ...flags);
-const startedWith = async (more: { plans?: boolean }, ...flags: string[]) => {
+const startedWith = async (more: { plans?: boolean; decides?: boolean }, ...flags: string[]) => {
   const cwd = mkdtempSync(join(root, "folder-"));
+  /** The modes that the log hears of. */
+  const logged: string[] = [];
   const backend = await AcpClientBackend.start({
     harness: CLAUDE_HARNESS,
     decides: true,
@@ -167,8 +169,12 @@ const startedWith = async (more: { plans?: boolean }, ...flags: string[]) => {
     cwd,
     monadSessionId: "monad-session",
     hooks: {
-      onUpdate() {},
-      requestPermission: () => Promise.reject(new Error("not asked")),
+      onUpdate({ sessionId, update }) {
+        if (update.sessionUpdate === "current_mode_update") {
+          logged.push(`${sessionId} ${update.currentModeId}`);
+        }
+      },
+      requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
       setAgentSessionId() {},
       onError() {},
       onVendorModeChange() {},
@@ -182,10 +188,10 @@ const startedWith = async (more: { plans?: boolean }, ...flags: string[]) => {
   await backend.newSession();
   /** The modes that it was set to, and "message" where one came. */
   const heard = () => readFileSync(join(cwd, "fake-agent-modes.jsonl"), "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { modeId?: string }).modeId ?? "message");
-  return { backend, heard, sent: () => heard().includes("message") };
+  return { backend, heard, logged, sent: () => heard().includes("message") };
 };
 const why = (step: Promise<unknown>) => step.then(() => "decides", (error: unknown) => (error instanceof CannotDecideError ? error.why : String(error)));
-const say = (backend: AcpClientBackend, text: string) => backend.prompt({ sessionId: "monad-session", prompt: [{ type: "text", text }] }, () => {});
+const say = (backend: AcpClientBackend, text: string, beforeSend = () => {}) => backend.prompt({ sessionId: "monad-session", prompt: [{ type: "text", text }] }, beforeSend);
 
 test("the vendor's word that it took the mode counts for nothing: monad compares what it reports, also as a message leaves", async () => {
   const honest = await started("--mode-option");
@@ -222,4 +228,26 @@ test("a vendor that was planning is told so again, once it is known that it deci
   const deaf = await startedWith({ plans: true }, "--mode-option", "--deaf-to=plan");
   await deaf.backend.setSessionMode("interactive");
   expect([await why(say(deaf.backend, "go")), deaf.sent()]).toEqual(["harness", false]);
+});
+
+test("a plan is over in the log as the first message leaves to a vendor that was started to ask, and not before", async () => {
+  const asks = await startedWith({ plans: true, decides: false });
+  await asks.backend.setSessionMode("interactive");
+  const keeps = () => {
+    throw new Error("kept back");
+  };
+  expect([await why(say(asks.backend, "go", keeps)), asks.sent(), asks.logged]).toEqual(["Error: kept back", false, []]);
+  await say(asks.backend, "go");
+  expect(asks.logged).toEqual(["monad-session default"]);
+  // One that is begun there is one for as long as that vendor runs, and in a review monad has it plan.
+  await say(asks.backend, "fake-agent:plan-approval");
+  await say(asks.backend, "go on");
+  expect(asks.logged.slice(1)).toEqual(["monad-session plan"]);
+  await asks.backend.setSessionMode("review");
+  await say(asks.backend, "go on");
+  expect(asks.logged).toHaveLength(2);
+  await asks.backend.setSessionMode("interactive");
+  await say(asks.backend, "go on");
+  await say(asks.backend, "go on");
+  expect(asks.logged.slice(2)).toEqual(["monad-session default"]);
 });

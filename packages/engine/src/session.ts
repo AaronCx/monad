@@ -473,9 +473,9 @@ export interface BackendHooks {
    */
   replayLog(): EventRecord[];
   /**
-   * The mode that the session's vendor last said by itself that it is in, as the log has it, whichever process said it. One that
-   * decides by itself lives for one answer, and what the next one is told of the mode is monad's to say (decision record 0018).
-   * Optional: absent where nothing decides by itself.
+   * The mode that the session's vendor was in last, as the log has it, whichever process said it. A backend says it for a vendor
+   * that does not (AcpClientBackend.prompt). One that decides by itself lives for one answer, and what the next one is told of the
+   * mode is monad's to say (decision record 0018). Optional: absent where nothing decides by itself.
    */
   lastVendorMode?(): string | undefined;
   /**

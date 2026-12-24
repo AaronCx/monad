@@ -196,7 +196,7 @@ export interface AcpClientBackendOptions {
   harness: Pick<AcpHarness, "modes" | "options" | "ownEffort" | "decides">;
   /** The vendor is to decide by itself, for an interactive session (decision record 0018): then it runs in that mode of its own. */
   decides?: boolean;
-  /** Of a vendor that decides by itself: the session was in the mode in which it plans (VendorDecides.planMode), and stays there. */
+  /** The session's log says last that it is in the mode in which the vendor plans (VendorDecides.planMode). One that decides by itself stays there. */
   plans?: boolean;
   /**
    * argv of the vendor ACP agent, absolute paths preferred. The child is
@@ -384,6 +384,10 @@ export class AcpClientBackend implements SessionBackend {
   private appliedMode?: SessionMode;
   /** True while a session/set_mode request is in flight. */
   private settingMode = false;
+  /** The mode that holds: the one that monad set last, or that the vendor reported since. */
+  private modeId?: string;
+  /** Whether the log says last that the session plans: as this process began (AcpClientBackendOptions.plans), and by its own word since. */
+  private plans: boolean;
   /**
    * The vendor's session config options (ACP's configOptions: model, effort and others), from its last
    * session/new, session/load, session/set_config_option or config_option_update.
@@ -398,6 +402,7 @@ export class AcpClientBackend implements SessionBackend {
 
   private constructor(options: AcpClientBackendOptions, proc: VendorProcess) {
     this.options = options;
+    this.plans = options.plans ?? false;
     this.proc = proc;
     proc.exited.then(
       () => this.exited.abort(),
@@ -553,6 +558,7 @@ export class AcpClientBackend implements SessionBackend {
   /** Sends session/set_mode, without a look at what came of it. */
   private async setVendorMode(modeId: string, mode: SessionMode): Promise<void> {
     this.reportedModeId = undefined;
+    this.modeId = modeId;
     this.settingMode = true;
     try {
       await this.connection.agent.request(methods.agent.session.setMode, { sessionId: this.requireVendorSessionId(), modeId });
@@ -690,13 +696,19 @@ export class AcpClientBackend implements SessionBackend {
     await this.applyOptions(this.wantedOptions);
     const { decides } = this;
     this.mustBeIn(decides?.mode); // Another model can have taken the mode away.
-    if (decides && this.options.plans) {
+    if (decides && this.plans) {
       // Only now, so that it is known that Claude can decide once a person approved the plan. A vendor that loads a session is
       // in no mode for planning, and tells the model that it may act.
       await this.setVendorMode(decides.planMode, "interactive");
       this.mustBeIn(decides.planMode);
     }
     beforeSend(); // A cancel that came meanwhile too: the vendor had no turn to cancel, and the message must not follow it.
+    if (this.plans && this.modeId !== undefined && this.modeId !== this.options.harness.decides?.planMode) {
+      // This message tells the model that it may act, so the plan is over. The vendor does not report a mode that monad set, and
+      // the log would go on saying that the session plans.
+      this.plans = false;
+      this.options.hooks.onUpdate({ sessionId: this.options.monadSessionId, update: { sessionUpdate: "current_mode_update", currentModeId: this.modeId } });
+    }
     return await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,
       sessionId: this.requireVendorSessionId(),
@@ -733,6 +745,7 @@ export class AcpClientBackend implements SessionBackend {
     const update = params.update;
     if (update.sessionUpdate === "current_mode_update") {
       this.reportedModeId = update.currentModeId;
+      this.modeId = update.currentModeId;
     }
     if (update.sessionUpdate === "config_option_update") {
       this.configOptions = update.configOptions;
@@ -745,6 +758,9 @@ export class AcpClientBackend implements SessionBackend {
     this.mayHaveLeftFolder ||= WORKTREE_TOOLS.includes(claudeCodeOf(update).toolName);
     if (this.restoring) {
       return;
+    }
+    if (update.sessionUpdate === "current_mode_update" && !this.settingMode) {
+      this.plans = update.currentModeId === this.options.harness.decides?.planMode;
     }
     if (update.sessionUpdate === "config_option_update") {
       this.noteOffer(); // A vendor can change its list of models while it runs.
