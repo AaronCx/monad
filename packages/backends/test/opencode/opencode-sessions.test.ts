@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { within } from "../fixtures/codex.ts";
@@ -353,6 +353,21 @@ describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
     expect([ended, told, requests[0]?.text.includes('"one"')]).toEqual(["end_turn", [], hasOne]);
   }, LIMIT);
 });
+
+test.skipIf(NOT_HERE)("a change of a file that is too large for one question of opencode's: the log says why, and nothing changed", async () => {
+  const { bench } = setUp();
+  const chat = await OpencodeChat.open(bench);
+  // opencode shows a change with the whole text of before and of after.
+  const large = `first\n${"x".repeat(1023).concat("\n").repeat(17 * 1024)}`;
+  writeFileSync(join(bench.repo, "large.txt"), large);
+  const { asked, ended } = await chat.turn([tool("edit", { path: "large.txt", oldString: "first", newString: "one" })], "yes");
+  expect({ asked: asked.length, ended }).toEqual({
+    asked: 0,
+    ended: "opencode said more at once than monad takes, which is 32 MB. The change of a large file does that: opencode shows it with the whole text of before and of after. What it did until then is done. Your next message starts it again.",
+  });
+  expect(bench.read("work/repo/large.txt") === large).toBe(true);
+  expect((await chat.turn(["hello"])).ended).toBe("end_turn");
+}, LIMIT);
 
 describe.skipIf(NOT_HERE)("a provider that does not answer", () => {
   const refuse = (status: number, message: string) => () => Response.json({ error: { message, type: "x", code: "x" } }, { status });

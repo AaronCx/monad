@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { type PromptRequest, type PromptResponse, RequestError, type RequestPermissionRequest, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import { MessageTooLargeError, type PromptRequest, type PromptResponse, RequestError, type RequestPermissionRequest, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { ENGINE_VERSION } from "@aaroncx/checks";
 import {
   type BackendFactory,
@@ -46,6 +46,8 @@ const unseen = (title: string): string =>
   `opencode did something that you did not say yes to, or went past monad's gate: ${title.slice(0, 200)}\nThe opencode that monad was tested with does not do that, so monad ended it. Look at what it did before you go on.`;
 const LEFT_RUNNING = "A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again.";
 const ONLY_THESE = "monad gives opencode only text and pictures. A file or a link in a message would be read without a question. Name the file in the text, and opencode reads it itself.";
+const TOO_LARGE =
+  "opencode said more at once than monad takes, which is 32 MB. The change of a large file does that: opencode shows it with the whole text of before and of after. What it did until then is done. Your next message starts it again.";
 const SHORTEN_ALONE =
   "opencode takes a message that begins with /compact for its command to shorten the conversation, and drops all else in it. So monad did not send it. Send /compact by itself, or begin the message with another word.";
 
@@ -437,7 +439,7 @@ class OpencodeBackend implements SessionBackend {
         return new BackendSetupError(messageOf(error), ENDED_BEFORE);
       }
       console.error(`monadd: opencode ended in the middle of an answer: ${this.last ?? messageOf(error)}`);
-      return saying(ENDED);
+      return saying(error instanceof MessageTooLargeError ? TOO_LARGE : ENDED);
     }
     if (code === NOT_SIGNED_IN) {
       // A provider that takes the key no more. The next message gets an opencode with the sign-in of then.
