@@ -83,7 +83,10 @@ struct NewSessionScreen: View {
         .background { Look.page.ignoresSafeArea() }
         .bottomBar { foot }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .onChange(of: new.modelNotice) { if let notice = new.modelNotice { AccessibilityNotification.Announcement(notice).post() } }
+        // What is left of a refusal once another model is chosen was heard with it.
+        .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(now) } }
+        .onChange(of: new.modelNotice) { if let notice = new.modelNotice, !new.isNoticeKnown { announce(notice) } }
+        .onChange(of: new.effortNotice) { if let notice = new.effortNotice { announce(notice) } }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
         // A swipe would take with it what was written.
@@ -136,11 +139,7 @@ struct NewSessionScreen: View {
         Button {
             touched()
             new.choose(harness: harness.id)
-            guard harness.state == .off else { return }
-            var said = AttributedString(reasons(harness).joined(separator: " "))
-            // Else VoiceOver says only once more what it is on.
-            said.accessibilitySpeechAnnouncementPriority = .high
-            AccessibilityNotification.Announcement(said).post()
+            if harness.state == .off { announce(reasons(harness).joined(separator: " ")) }
         } label: {
             Chip(text: Exact.shown(harness.name), isOn: harness.id == new.harness, isOff: harness.state == .off)
         }

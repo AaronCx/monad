@@ -114,6 +114,8 @@ public final class NewSessionModel {
         var words: String
         /// What it is said of. Nil where another model and another place would change nothing about it.
         var about: About?
+        /// The computer refused the model or the effort. Else it can be that who gets the chat has to be read once more.
+        var isRefusal = false
     }
     private var outcome: Outcome?
     /// Why the last try did not start a session. Where `modelNotice` has the reason by now, only what else there is to say.
@@ -221,6 +223,9 @@ public final class NewSessionModel {
         }
         return effortUnavailable ? ModelWords.effortGone(name) : nil
     }
+
+    /// The refusal of the last try has said it already, in other words, and nobody has to hear it twice. What to do is only in a hint.
+    public var isNoticeKnown: Bool { outcome?.isRefusal == true && model.flatMap { offer.off($0.backend)?.hint } == nil }
 
     /// The first of the computer that can be chosen. One that was not checked is as good as a ready one: the next can be of another provider,
     /// and perhaps a paid one.
@@ -537,7 +542,7 @@ public final class NewSessionModel {
         } else if page != nil, code == "nonce_refused" || !isSent && !failure.isFinal {
             page?.stays(words)
         } else {
-            (page, outcome) = (nil, Outcome(words: words, about: about))
+            (page, outcome) = (nil, Outcome(words: words, about: about, isRefusal: about == .choice))
         }
     }
 

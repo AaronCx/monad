@@ -326,6 +326,10 @@ private actor Known: Transport {
         await stage.host.set(providers: [Provider("studio", ["qwen"], address: "two", isHere: true), Self.pc])
         #expect(await new.start() == nil)
         #expect(new.problem == Self.changed)
+        // Nor does it say that this one is gone, so that is heard when it is.
+        await stage.host.set(providers: [Self.pc])
+        await stage.machine.refresh()
+        #expect(new.modelNotice != nil && !new.isNoticeKnown && new.problem == nil)
         new.model = new.models.first { $0.backend == "native:pc/llama" }
         #expect(new.model != nil && new.problem == nil)
         await stage.app.end()

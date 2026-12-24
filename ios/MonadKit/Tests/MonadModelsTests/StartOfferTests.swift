@@ -459,6 +459,11 @@ extension FakeMachine {
         await studio.set(backends: [hint.map { Entry.claude("not_signed_in", nil, hint: .string($0)) } ?? Entry.claude("ready", [Entry.model("sonnet", "Sonnet")])])
         await sheet.app.machines[0].refresh()
         #expect(new.problem == nil && new.modelNotice == hint ?? "Opus is not offered on Studio now. Choose another one.")
+        // Whoever hears it has heard that before, except for what to do.
+        #expect(new.isNoticeKnown == (hint == nil))
+        // Of this one nobody has said anything yet.
+        new.model = ModelItem(ModelChoice(id: "old", name: "Old one"), on: "claude-acp")
+        #expect(new.modelNotice != nil && !new.isNoticeKnown && new.problem == nil)
         await sheet.close()
     }
 

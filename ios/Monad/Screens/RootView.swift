@@ -141,6 +141,13 @@ struct ProblemLine: View {
     }
 }
 
+/// VoiceOver says it by itself. Without this priority it can say only once more what it is on.
+func announce(_ words: String) {
+    var said = AttributedString(words)
+    said.accessibilitySpeechAnnouncementPriority = .high
+    AccessibilityNotification.Announcement(said).post()
+}
+
 /// A line that only explains, under what it is about.
 struct QuietLine: View {
     var text: String

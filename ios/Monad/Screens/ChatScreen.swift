@@ -141,6 +141,9 @@ struct ChatScreen: View {
             }
             .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
         }
+        // Whoever does not see the notice would wait for an answer that cannot come. How many wait there is no news.
+        .onChange(of: talk.waitsFor) { if talk.waitsFor != nil, let notice = talk.heldNotice { announce(notice) } }
+        .onChange(of: talk.choiceProblem) { if sheet != .model, let problem = talk.choiceProblem { announce(problem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
         .environment(\.deviceId, talk.deviceId).environment(\.machineInfo, talk.machine.info)

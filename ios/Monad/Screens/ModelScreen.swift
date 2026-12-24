@@ -41,7 +41,7 @@ struct ModelScreen: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onChange(of: places) { movedAt = .now }
         .onChange(of: [talk.optionsProblem, talk.optionsNotice]) { _, said in
-            for words in said.compactMap(\.self) { AccessibilityNotification.Announcement(words).post() }
+            for words in said.compactMap(\.self) { announce(words) }
         }
         .navigationTitle(talk.harness.map(Exact.shown) ?? ModelWords.model)
         .navigationBarTitleDisplayMode(.inline)
