@@ -266,6 +266,8 @@ public final class ConversationModel: Identifiable {
     private var lastChoice: Int64 = 0
     /// Of a choice that can have sent what waited, until the computer has said how its queue is since then.
     private var openChoice: UUID?
+    /// The newest event of the log that has come. Not each has a row.
+    private var logEnd: Int64 = 0
     /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
     @ObservationIgnored private var turn: Int64?
     /// The taps on Stop that have not failed, each with the last message in the log then, or the newest row when nobody could say which one it is.
@@ -383,10 +385,10 @@ public final class ConversationModel: Identifiable {
     public func note(on row: TranscriptRow) -> RowNote? {
         if let held = row.held { return RowNote(words: ModelWords.messageHeld, said: held.message) }
         var note = RowNote(row.content, info: machine.info, mine: deviceId, isMonad: canChangeProvider)
-        guard canChangeProvider else { return note }
-        // The news of the session can be ahead of its rows, and then the options are not read yet.
-        let isSame = lastChoice < row.position && options?.backend == summary?.backend
-        note?.provider = RowNote.provider(of: row, in: window.rows, now: isSame ? present : nil)
+        guard canChangeProvider, case .failure = row.content, let summary else { return note }
+        // The news of the session can be ahead of its log. Then nobody knows whether there is a change between this row and them.
+        let isKnown = lastChoice < row.position && lastChoice <= summary.lastSeq && summary.lastSeq <= logEnd
+        note?.provider = RowNote.provider(of: row, in: window.rows, isFromStart: isAtStart, now: isKnown ? summary.backend : nil)
         return note
     }
 
@@ -599,6 +601,7 @@ public final class ConversationModel: Identifiable {
             isCatchingUp = false
             link = .ended(Words.of(failure, machine.name))
         }
+        if let end = (try? await machine.store.place(of: session))?.cursor, end != logEnd { logEnd = end }
     }
 
     private func show() {

@@ -38,9 +38,12 @@ public struct RowNote: Equatable, Sendable {
 
     /// The words of a server or of a gateway, as "Bad Gateway", name nobody. `now` is what the chat is on, where nothing changed that after this row.
     /// An answer under way can still come from the model of before, so a change in the middle of its turn says something only where the provider stayed.
-    static func provider(of row: TranscriptRow, in rows: [TranscriptRow], now: String?) -> String? {
-        guard case .failure(let message) = row.content else { return nil }
-        let before = rows.prefix { $0.position < row.position }, turn = before.last(where: \.isPrompt)?.position ?? 0
+    /// Where the turn began before these rows, nobody knows whether there is one. `isFromStart`: they begin with the log.
+    static func provider(of row: TranscriptRow, in rows: [TranscriptRow], isFromStart: Bool, now: String?) -> String? {
+        // No provider has anything to do with a message that never went out.
+        guard case .failure(let message) = row.content, row.notSent == nil else { return nil }
+        let before = rows.prefix { $0.position < row.position }
+        guard let turn = before.last(where: \.isPrompt)?.position ?? (isFromStart ? 0 : nil) else { return nil }
         let changes = before.compactMap { row in if case .options(let change) = row.content { (at: row.position, to: change.backend) } else { nil } }
         let during = changes.filter { $0.at > turn }.map(\.to)
         let start = changes.last { $0.at < turn }?.to ?? (during.isEmpty ? now : nil)

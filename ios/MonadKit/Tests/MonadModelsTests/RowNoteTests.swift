@@ -120,11 +120,29 @@ import Testing
         // One in the middle of the turn counts for it or not, and nobody says which.
         ([on("native:pc/qwen"), go, on("native:openrouter/a/b"), failed], "native:openrouter/a/b", nil), ([go, on("native:pc/qwen"), failed], "native:pc/qwen", nil),
         ([on("native:pc/qwen"), go, on("native:pc/llama"), failed], nil, "pc"),
-        // The rows can begin in the middle of a turn.
+        // Before the first message of all.
         ([on("native:pc/qwen"), failed], "native:pc/qwen", nil), ([failed], "native:pc/qwen", "pc"),
     ] as [([TranscriptRow.Content], String?, String?)]) func whoHadTheChatWhenAnErrorCame(contents: [TranscriptRow.Content], now: String?, provider: String?) throws {
         let rows = Self.rows(contents)
-        #expect(RowNote.provider(of: try #require(rows.last), in: rows + Self.rows([Self.go]), now: now) == provider)
+        #expect(RowNote.provider(of: try #require(rows.last), in: rows + Self.rows([Self.go]), isFromStart: true, now: now) == provider)
+    }
+
+    /// The rows can begin in the middle of a turn. A change can be among those that are not here, and then the error is still from the model of before.
+    @Test(arguments: [[failed], [.agent(text: "ok", messageId: nil), failed], [on("native:pc/qwen"), failed]] as [[TranscriptRow.Content]])
+    func aTurnWhoseBeginningIsNotHere(contents: [TranscriptRow.Content]) throws {
+        let rows = Self.rows(contents)
+        #expect(RowNote.provider(of: try #require(rows.last), in: rows, isFromStart: false, now: "native:pc/qwen") == nil)
+        // The next turn is here whole.
+        let next = Self.rows(contents + [Self.go, Self.failed])
+        #expect(RowNote.provider(of: try #require(next.last), in: next, isFromStart: false, now: "native:pc/qwen") == "pc")
+    }
+
+    /// The computer says why a message went to nobody, so no server has said it.
+    @Test func anErrorOfAMessageThatWentOutToNobodyHasNone() {
+        var rows = Self.rows([Self.go, .failure(message: "monad stopped before the message was sent. The message waits.")])
+        #expect(RowNote.provider(of: rows[1], in: rows, isFromStart: true, now: "native:pc/qwen") == "pc")
+        rows[1].notSent = 1
+        #expect(RowNote.provider(of: rows[1], in: rows, isFromStart: true, now: "native:pc/qwen") == nil)
     }
 
     /// monad's own sentences have the name, and a server can say its own.
@@ -133,15 +151,15 @@ import Testing
         ("rpc error: Unavailable", "pc"), ("Service Unavailable", "pc"), ("", "pc"),
     ] as [(String, String?)]) func aNameThatIsThereIsNotAdded(message: String, provider: String?) {
         let rows = Self.rows([Self.go, .failure(message: message)])
-        #expect(RowNote.provider(of: rows[1], in: rows, now: "native:pc/qwen") == provider)
+        #expect(RowNote.provider(of: rows[1], in: rows, isFromStart: true, now: "native:pc/qwen") == provider)
     }
 
     /// Only an error has it, and a name is text of somebody.
     @Test func nothingElseHasAProvider() {
         for content in [Self.go, .stopped(reason: "refusal"), Self.on("native:pc/qwen"), .other(kind: "checks")] {
-            #expect(RowNote.provider(of: Self.rows([content])[0], in: Self.rows([content]), now: "native:pc/qwen") == nil)
+            #expect(RowNote.provider(of: Self.rows([content])[0], in: Self.rows([content]), isFromStart: true, now: "native:pc/qwen") == nil)
         }
-        #expect(RowNote.provider(of: Self.rows([Self.failed])[0], in: [], now: "native:p\u{202E}c/qwen") == #"p\u{202E}c"#)
+        #expect(RowNote.provider(of: Self.rows([Self.failed])[0], in: [], isFromStart: true, now: "native:p\u{202E}c/qwen") == #"p\u{202E}c"#)
     }
 
     /// In a chat: the row says it as long as that is known. After a change nobody can say any more what the chat was on before, unless the log has that
@@ -154,7 +172,7 @@ import Testing
             return screen.talk.note(on: try #require(screen.talk.items.last).row)
         }
         let first = try await fails()
-        #expect(first?.words == "An error was reported:" && first?.said == "Bad Gateway" && first?.provider == (lacks.isEmpty ? "pc" : nil))
+        #expect(first?.words == "An error was reported:" && first?.said == "Bad Gateway" && first?.provider == (lacks.contains("providers-v1") ? nil : "pc"))
         guard !lacks.contains("providers-v1") else { return await screen.end() }
         let row = try #require(screen.talk.items.last).row
         try await screen.airAgrees(to: SwitchScreen.claude)
@@ -162,6 +180,48 @@ import Testing
         #expect(screen.talk.note(on: row)?.provider == nil)
         await screen.host.add(.prompt, ["text": "go"], to: screen.session)
         #expect(try await fails()?.provider == "anthropic")
+        await screen.end()
+    }
+
+    /// The turn stays on pc although another phone gives the chat to somebody else. Its message, and with many steps the row of that change too, are not
+    /// among the rows of the screen any more when it fails.
+    @Test(arguments: [10, 320], [true, false]) @MainActor func theNoteOfAnErrorInALongTurn(steps: Int, isOpen: Bool) async throws {
+        let screen = try await SwitchScreen()
+        if !isOpen { await screen.talk.close() }
+        func works(_ steps: Range<Int>) async {
+            for step in steps {
+                await screen.host.add(.update, ["update": ["sessionUpdate": "tool_call", "toolCallId": .string("\(step)"), "title": "x", "status": "completed"]], to: screen.session)
+            }
+        }
+        await screen.host.add(.prompt, ["text": "go"], to: screen.session)
+        await works(0..<1)
+        try await screen.airAgrees(to: SwitchScreen.claude)
+        await works(1..<steps)
+        await screen.host.add(.error, ["message": "Bad Gateway"], to: screen.session)
+        if !isOpen { await screen.talk.open() }
+        try await eventually("its row") { screen.talk.items.last?.row.content == Self.failed && screen.marked == SwitchScreen.claude }
+        try await screen.rests()
+        #expect(screen.talk.items.contains { $0.row.isPrompt } == (steps == 10))
+        #expect(screen.talk.note(on: try #require(screen.talk.items.last).row)?.provider == nil)
+        await screen.end()
+    }
+
+    /// The news of the session can be ahead of its log. That the chat is at somebody else says nothing of an error of before then.
+    @Test @MainActor func theNoteOfAnErrorBeforeTheRowOfAChange() async throws {
+        let screen = try await SwitchScreen()
+        await screen.host.add(.error, ["message": "Bad Gateway"], to: screen.session)
+        try await eventually("its row") { screen.talk.items.last?.row.content == Self.failed }
+        let row = try #require(screen.talk.items.last).row
+        #expect(screen.talk.note(on: row)?.provider == "pc")
+        // The end of a good turn has no row, and nothing that comes after an error makes it another one.
+        screen.talk.draft = "go"
+        await screen.talk.send()
+        try await eventually("answered") { screen.talk.summary?.state == .idle && screen.talk.items.count == 3 }
+        try await eventually("its provider") { screen.talk.note(on: row)?.provider == "pc" }
+        await screen.host.withhold("event")
+        try await screen.airAgrees(to: SwitchScreen.claude)
+        try await eventually("the news") { screen.marked == SwitchScreen.claude && screen.talk.summary?.backend == SwitchScreen.claude }
+        #expect(screen.talk.note(on: row)?.provider == nil)
         await screen.end()
     }
 }
