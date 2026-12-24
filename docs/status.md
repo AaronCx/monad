@@ -60,17 +60,18 @@ started one. Decision record 0020, "On a phone" and "What a command prints", has
 |---|---|
 | `bun run lint` | ok, 539 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages, also for each commit by itself. Without `--force` its cache once said so of a package whose own files were the same, while one that it uses had changed |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,360 pass, 19 skip, 0 fail (258 files) |
-| the new tests and those around them on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | 479 pass, 0 fail (22 files). Three of the files got small changes after that |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,379 pass, 19 skip, 0 fail (258 files) |
+| the tests of Codex and those around them on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | 488 pass, 0 fail (19 files) |
 | 26 mutations, each taking one rule out | 22 caught, three more after a test was sharpened. The last one matters only on Linux, and ran on the Mac |
+| 36 more, each taking out a rule that the two readers' findings brought (below) | 33 caught, three more after a test for each was written |
 | a real account, a real model, a real phone, Windows | not tried |
 
 ### What landed
 
 - **The list for a phone has Codex** right after Claude Code, with its models and their efforts from the first look on. That costs no message to a
   model. Each state that is not ready has one sentence with the next step. On Windows and on a Mac with Intel's chip the entry is left out.
-- **`ready` means more than signed in**: the gate held in an empty folder. That takes about a second, so it is tried once an hour, after a new sign-in and
-  after a no. A session's start tries it again in its own folder, as before.
+- **`ready` means more than signed in**: Codex started in an empty folder as in a session, and the gate held. That takes about a second, so it is tried once
+  an hour, after a new sign-in, after a no and after a session that did not start. A session's start tries it again in its own folder, as before.
 - **A start from a phone** goes through the code for Claude Code: a project, its own copy, a folder of an area, a plain chat, the same start sent twice. It
   waits for a new look, and one on a Codex that is not ready is refused with the sentence of the list, before anything is made.
 - **A chat stays with its harness**, and the refusal says so.
@@ -83,9 +84,27 @@ started one. Decision record 0020, "On a phone" and "What a command prints", has
   twentieth of a second out of its pieces. The gate now takes it from the end of the command. This was so for sessions from the computer too.
 - After a change of the model in a session with Codex, the effort that a person had chosen was dropped although the other model has it. Nobody had known that.
 
+### Found by two readers, and closed
+
+One attacked what a phone sends and gets, one the look and the output of commands. Each finding was tried again on the pinned pair, and each that was a fault
+has a test that failed before.
+
+- **The efforts `ultra` and `persistent` reached the model as others**, `max` or none at all, because what they need is off here. Neither is offered now.
+- **`ready` while no session could start.** The look never started the adapter, took a sign-in without an account for one, and counted for an hour whatever
+  happened then. It goes the whole way of a session now, and one that did not start has it look again.
+- **The refusal of such a start said nothing.** A phone read "The session's agent could not start.". It gets the sentence of the session's log now.
+- **A Codex that hangs** kept a session running for good, and the list said that monad does not know. A start ends after 30 seconds, and the list says that
+  Codex does not start.
+- **The first list after a sign-in had the old state.** `monad harness login codex` and `logout codex` tell the monadd that runs.
+- **Of a command that prints more than 1 MiB, or in more than ten thousand pieces, the end was lost**, or the middle was said to be shorter than it was.
+- **A look or a start in the moment in which Codex writes one of its files** said that something strange is in its folder. Where Codex was killed just then
+  that stayed so.
+- **An effort that no model has, in a start without a model,** made a session that was closed at once. It is refused before.
+- Record 0019 said that only the names of a folder's skills reach the model. A message that names one sends its whole text. Nothing of it runs.
+
 ### What a user of monad will notice
 
-- On a paired phone Codex's models are beside the others when a new session is started, and `monad harness` takes a second longer at most once an hour.
+- On a paired phone Codex's models are beside the others when a new session is started, and `monad harness` takes a second longer.
 
 ### Limits that remain
 
@@ -93,6 +112,7 @@ started one. Decision record 0020, "On a phone" and "What a command prints", has
 - The app of today draws an entry that is not ready in grey without its sentence, and shows what a command printed when it has ended. Which
   field it has to read for the rest is in record 0020.
 - What a command prints in its first moment comes with its end and not before.
+- A sign-in that OpenAI took back is `ready` in the list. Codex learns of it from the first message.
 
 ## Codex as a harness
 

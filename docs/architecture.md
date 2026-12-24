@@ -177,7 +177,7 @@ is the gate itself when `MONAD_CODEX_GATE` is in its environment. `src/codex/bac
 the gate has reported, and joins each call with its question, so that a card has the command or the change, the folder, and
 that a yes can count outside Codex's sandbox. It also puts what a command prints into the log in pieces while the command runs; the end
 has beside it only what the pieces do not have, and `SessionStore` joins them for whoever reads it (`packages/engine/src/printed.ts`).
-`src/codex/look.ts` says how Codex stands for the list: it tries the gate too, at most once an hour. `monad harness login codex` runs Codex's own sign-in for that home. Decision record 0019 has the
+`src/codex/look.ts` says how Codex stands for the list: it starts Codex as a session does, which counts for an hour, or until a session does not start. `monad harness login codex` runs Codex's own sign-in for that home. Decision record 0019 has the
 list, the proofs, what a caller has to do and what the gate cannot hold.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
