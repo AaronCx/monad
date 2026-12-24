@@ -93,8 +93,9 @@ struct FakeChat {
             Provider("studio", ["llama"], address: "here", isHere: true, isRunning: false), Provider("opanai", ["gpt-x"]),
         ])
         let list = try await Self.phone(studio).machine().backends?.dropFirst().map { $0 } ?? []
-        struct Examples: Decodable { struct One: Decodable { var answer: MachineInfo }; var examples: [One] }
-        let monadd = try #require(JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples.last?.answer.backends?.dropFirst())
+        struct Examples: Decodable { struct One: Decodable { var name: String; var answer: MachineInfo }; var examples: [One] }
+        let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
+        let monadd = try #require(examples.first { $0.name.hasPrefix("models of a company") }?.answer.backends?.dropFirst())
         // The mark of an address is of a secret that each computer has for itself.
         func plain(_ list: some Sequence<MachineInfo.Backend>) -> [MachineInfo.Backend] {
             list.map { one in
@@ -119,7 +120,7 @@ struct FakeChat {
         let studio = FakeMachine(name: "Mac mini", address: "mac-mini"), phone = try await Self.phone(studio)
         for (settings, id, hint) in [
             (nil, "native", "monad cannot read its providers.json. On the computer run: monad harness"),
-            ([], "native", "No model is set up for monad's own loop on this computer. Name one in providers.json."),
+            ([], "native", "No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"),
             ([Provider("anthropic", ["a", "b"])], "native:anthropic", "2 models of anthropic are not set up for monad. On the computer run: monad harness"),
         ] as [([Provider]?, String, String)] {
             await studio.set(providers: settings)

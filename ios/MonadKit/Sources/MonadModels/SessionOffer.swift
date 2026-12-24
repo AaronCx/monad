@@ -59,7 +59,7 @@ struct SessionOffer: Equatable {
     private static func note(for backend: String, _ info: MachineInfo) -> String? {
         guard info.supportsProviders else { return nil }
         if ModelItem.isNative(backend) { return LoopModel(backend)?.hasAddress == true ? ModelWords.keepsItsModel : nil }
-        let loop = info.backends?.first { ModelItem.isNative($0.id) && $0.state.canBeChosen && $0.models?.isEmpty == false }
+        let loop = info.backends?.first { ModelItem.isNative($0.id) && $0.canBeChosen }
         guard let loop, let own = info.harness(of: backend), let other = info.harness(of: loop.id) else { return nil }
         return ModelWords.runsOnlyThese(own.name, other: other.name)
     }

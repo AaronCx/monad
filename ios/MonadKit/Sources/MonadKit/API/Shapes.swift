@@ -46,12 +46,12 @@ public struct MachineInfo: Codable, Hashable, Sendable {
             /// The computer has not looked yet, or got no clear answer.
             public static let unknown = State(rawValue: "unknown")
 
-            /// Whether a session can be started with it. Not with one in a state that this version does not know.
-            public var canBeChosen: Bool { self == .ready || self == .unknown }
+            /// Whether nothing of it speaks against a session. One that this version does not know does.
+            var canBeChosen: Bool { self == .ready || self == .unknown }
         }
 
-        /// As a session names it: "claude-acp", "native:openai-compatible/qwen". Two kinds that no session can name say what is wrong with
-        /// the settings of monad's own loop: "native:openai" for the models of one provider, and "native".
+        /// As a session names it: "claude-acp", "native:openai-compatible/qwen". Two kinds that no session can name say how monad's own loop is
+        /// set up: "native:ollama" for a server or the models of one provider, and "native".
         public var id: String
         public var name: String
         public var state: State
@@ -65,6 +65,10 @@ public struct MachineInfo: Codable, Hashable, Sendable {
         public var models: [ModelChoice]?
         /// Nil from a computer without providers-v1, for Claude Code, and where the settings give its name no address.
         public var provider: Provider?
+
+        /// Whether a session can run on it now. Claude Code has a model of its own where none is named. An entry of monad's own loop is a server then,
+        /// and has nothing to choose, also while nobody knows how it stands.
+        public var canBeChosen: Bool { state.canBeChosen && (models?.isEmpty == false || provider == nil && id.prefix { $0 != ":" } != "native") }
     }
 
     public var id: String

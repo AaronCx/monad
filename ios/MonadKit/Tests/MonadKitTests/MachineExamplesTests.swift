@@ -23,7 +23,7 @@ import Testing
     private static func lines(_ info: MachineInfo) -> [String] {
         (info.backends ?? []).flatMap { one -> [String] in
             let harness = one.harness.map { "\($0.name) (\($0.id))" } ?? "no harness"
-            guard one.state.canBeChosen else { return ["\(harness): not \(one.name), \(one.state.rawValue). \(one.hint ?? "No hint")"] }
+            guard one.canBeChosen else { return ["\(harness): not \(one.name), \(one.state.rawValue). \(one.hint ?? "No hint")"] }
             guard let models = one.models else { return ["\(harness): \(one.name), of which no model is known"] }
             return models.map { model in
                 let efforts = model.efforts.map { $0.isEmpty ? "without efforts" : "with \($0.joined(separator: ", "))" } ?? "and its efforts are not known"
@@ -36,7 +36,7 @@ import Testing
     private static let choices: [String: [String]] = [
         "Claude is ready, and monad's own loop has no model": [
             "Claude Code (claude-code): Opus with low, high", "Claude Code (claude-code): Sonnet and its efforts are not known",
-            "monad (monad): not monad, not_installed. No model is set up for monad's own loop on this computer. Name one in providers.json.",
+            "monad (monad): not monad, not_installed. No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic",
         ],
         "Claude is not signed in, and one of two models has a server that does not answer": [
             "Claude Code (claude-code): not Claude, not_signed_in. Claude Code is not signed in. On the computer run: monad harness",
@@ -66,11 +66,35 @@ import Testing
             "monad (monad): not llama, unreachable. The server studio on the computer does not answer. Start it there.",
             "monad (monad): not opanai, not_installed. A model of opanai is not set up for monad. On the computer run: monad harness",
         ],
+        "models of an Ollama that the file gives no address, and one of them holds little text": [
+            "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen3:8b and its efforts are not known",
+            "monad (monad): llama3.2:3b and its efforts are not known",
+        ],
+        "models that Ollama on the computer and on another one have, found without a file that names them": [
+            "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen3:8b and its efforts are not known",
+            "monad (monad): llama3.2:1b and its efforts are not known", "monad (monad): qwen3:8b and its efforts are not known",
+            "monad (monad): not ollama, not_installed. monad leaves out 2 models of ollama: 1 cannot use tools, 1 runs at another company.",
+        ],
+        "servers that are off: one with a model of a chat that is not closed, one that chats agreed to, and one of two models that the server does not have": [
+            "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen3:8b and its efforts are not known",
+            "monad (monad): not gone, not_installed. mini does not have this model. On the computer run: monad harness",
+            "monad (monad): not qwen3:8b, unreachable. The server ollama on the computer does not answer. Start it there.",
+            "monad (monad): not pc, unreachable. pc does not answer. It may be off or asleep.",
+        ],
+        "an Ollama that has no model yet": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "monad (monad): not ollama, not_installed. ollama has no model that monad can work with. On the computer run: ollama pull qwen3:8b",
+        ],
+        // Its state says nothing against it, and there is no model to choose all the same.
+        "an Ollama that was asked a moment ago, and has not said yet what two of its models can do": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "monad (monad): not ollama, unknown. ollama has not said yet what 2 of its models can do. Open the list again in a moment.",
+        ],
     ]
 
     @Test func whatCanBeChosenOfEachAnswer() throws {
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
-        #expect(examples.count == 7 && Set(examples.map(\.name)) == Set(Self.choices.keys))
+        #expect(examples.count == 12 && Set(examples.map(\.name)) == Set(Self.choices.keys))
         for example in examples {
             let info = try Self.read(example.answer)
             #expect(Self.lines(info) == Self.choices[example.name], "\(example.name)")
@@ -78,12 +102,28 @@ import Testing
             // Nothing of it is lost: what was read says the same again.
             #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(info)) == example.answer, "\(example.name)")
         }
-        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 5))
+        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 10))
+    }
+
+    /// What nobody can be asked for is never something to choose, whatever its state. Claude Code runs its own model until it names some.
+    @Test(arguments: [
+        ("claude-acp", "ready", true, true), ("claude-acp", "unknown", true, true), ("claude-acp", "unreachable", false, false),
+        ("native:pc/qwen", "ready", false, true), ("native:pc/qwen", "unknown", false, true), ("native:pc/qwen", "not_installed", false, false),
+        ("native:pc", "ready", false, true), ("native:pc", "unknown", false, true), ("native", "unknown", false, true),
+    ]) func whatHasNoModelCannotBeChosen(id: String, state: String, without: Bool, with: Bool) throws {
+        let entry: [String: JSONValue] = ["id": .string(id), "name": "x", "state": .string(state)]
+        let lists: [(JSONValue?, Bool)] = [(nil, without), (.array([]), without), ([["id": "qwen", "name": "qwen"]], with)]
+        for (models, isOne) in lists {
+            var entry = entry
+            entry["models"] = models
+            #expect(try Self.read(backends: [.object(entry)]).backends?.first?.canBeChosen == isOne, "\(String(describing: models))")
+        }
     }
 
     /// The name of a company does not say that it is the company: its requests can go to another server.
     @Test func whoGetsAChatOnEachModel() throws {
-        let example = try #require(JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples.last)
+        let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
+        let example = try #require(examples.first { $0.name.hasPrefix("models of a company") })
         let backends = try #require(Self.read(example.answer).backends)
         #expect(backends.map { $0.provider?.id } == [nil, "anthropic", "openrouter", "openai", "pc", "studio", nil])
         let providers = backends.compactMap(\.provider)

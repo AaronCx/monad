@@ -84,7 +84,7 @@ extension FakeMachine.Provider {
         let entries = providers.flatMap { $0.entries(on: machine) }
         // Those that cannot be used stand behind the others.
         let (good, bad) = (entries.filter { $0["models"] != nil }, entries.filter { $0["models"] == nil })
-        return entries.isEmpty ? none("No model is set up for monad's own loop on this computer. Name one in providers.json.") : good + bad
+        return entries.isEmpty ? none("No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic") : good + bad
     }
 }
 

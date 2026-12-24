@@ -30,9 +30,9 @@ public struct ModelItem: Identifiable, Equatable, Sendable {
     static func all(in info: MachineInfo?) -> [ModelItem] { info.map { info in (info.backends ?? []).flatMap { all(of: $0, on: info) } } ?? [] }
 
     fileprivate static func all(of entry: MachineInfo.Backend, on info: MachineInfo) -> [ModelItem] {
-        let isReady = entry.state.canBeChosen
+        let isReady = entry.canBeChosen
         // A computer without harness-v1 says it of Claude always, so there it means nothing.
-        let isUnchecked = entry.state == .unknown && info.supportsHarnesses
+        let isUnchecked = isReady && entry.state == .unknown && info.supportsHarnesses
         guard let choices = entry.models, !choices.isEmpty else {
             return [
                 ModelItem(
@@ -96,9 +96,9 @@ extension ModelGroup {
             return groups.count - 1
         }
         func add(_ entry: MachineInfo.Backend, isOwn: Bool, to group: inout ModelGroup) {
-            let models = entry.models ?? [], isReady = entry.state.canBeChosen && !models.isEmpty
+            let isReady = entry.canBeChosen
             guard isReady || entry.id == present else { return group.off.append(ModelOffer.Off(entry)) }
-            for choice in models {
+            for choice in entry.models ?? [] {
                 // That nobody looked at its server is said at a start.
                 var item = ModelItem(choice, on: entry.id, provider: entry.provider, isReady: isReady, isUnchecked: entry.state == .unknown && present == nil)
                 item.isOwn = isOwn
@@ -128,7 +128,8 @@ extension ModelGroup {
 public struct ModelOffer: Equatable, Sendable {
     public enum State: Sendable { case ready, unchecked, off }
 
-    /// An entry on which nothing can be started now: a harness that is not signed in, a server that is silent, a model without its key.
+    /// An entry on which nothing can be started now: a harness that is not signed in, a server that is silent or has no model yet, a model without
+    /// its key.
     public struct Off: Identifiable, Equatable, Sendable {
         /// The backend.
         public var id: String
@@ -175,8 +176,8 @@ public struct ModelOffer: Equatable, Sendable {
                 } else {
                     [
                         ModelGroup(
-                            id: id, items: entries.filter(\.state.canBeChosen).flatMap { ModelItem.all(of: $0, on: info) },
-                            off: entries.filter { !$0.state.canBeChosen }.map(Off.init))
+                            id: id, items: entries.filter(\.canBeChosen).flatMap { ModelItem.all(of: $0, on: info) },
+                            off: entries.filter { !$0.canBeChosen }.map(Off.init))
                     ]
                 }
             let items = groups.flatMap(\.items)
