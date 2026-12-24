@@ -338,16 +338,21 @@ function below(pid: number): number[] {
   return [...children, ...children.flatMap(below)];
 }
 
-test.skipIf(WINDOWS)("after Codex and the gate were killed, the adapter starts both again, and it asks", async () => {
+test.skipIf(WINDOWS)("after Codex and the gate were killed, their adapter gets no others, and a new start goes on where they were, and asks", async () => {
   const session = await bench.start({ mode: "agent-full-access" });
   await asks(session, bench.repo, "said before the crash");
   const killed = below(session.child.pid);
   // The gate, Codex, and the program in which Codex runs a model's scripts.
   expect(killed).toHaveLength(3);
   killed.forEach((pid) => process.kill(pid, "SIGKILL"));
-  // The message that meets the crash can fail.
-  await session.turn([], "no");
-  await asks(session, bench.repo);
-  expect(JSON.stringify(bench.model.requests.at(-1)?.input)).toContain("said before the crash");
-  expect(below(session.child.pid).some((pid) => killed.includes(pid))).toBe(false);
+  const before = bench.model.requests.length;
+  for (const text of ["at the crash", "after it"]) {
+    expect((await session.turn([], "no", text)).ended).toStartWith("error: ");
+  }
+  expect([bench.model.requests.length - before, session.start.isRunning(), below(session.child.pid)]).toEqual([0, false, []]);
+  await session.close();
+  const again = await bench.start({ mode: "agent-full-access", load: session.id });
+  await asks(again, bench.repo);
+  const input = JSON.stringify(bench.model.requests.at(-1)?.input);
+  expect([input.includes("said before the crash"), input.includes("at the crash"), input.includes("after it")]).toEqual([true, false, false]);
 }, LIMIT);

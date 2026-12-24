@@ -110,6 +110,8 @@ export interface GateOptions {
   toAdapter(message: Message): void;
   /** Codex showed for this conversation that it asks. Called before the adapter hears of the conversation. */
   proved(thread: string): void;
+  /** Codex gets a message of the person's in this conversation. Called before it does. */
+  given(thread: string): void;
   /** Codex may not go on. Called before the adapter hears of it, and then the message fails. */
   ended(sentence: string): void;
 }
@@ -266,6 +268,9 @@ export class Gate {
     }
     this.threads.set(threadId, model);
     const kept = { threadId, input, clientUserMessageId, effort, summary, serviceTier, model };
+    // A Codex that is gone does not answer, and the message counts as one that it never had.
+    await this.ask("configRequirements/read", {});
+    this.options.given(threadId);
     this.options.toCodex({ id, method: "turn/start", params: { ...kept, ...TURN } });
   }
 

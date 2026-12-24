@@ -46,6 +46,10 @@ export interface CodexStart {
   opened(session: string): boolean;
   /** Why the gate ended Codex, in a sentence for a person, or undefined when it did not. */
   ended(): string | undefined;
+  /** Whether the gate still runs, and Codex with it. A start has one of each and no other, whatever the adapter does. */
+  isRunning(): boolean;
+  /** How many messages of the person's Codex has got. */
+  given(): number;
   /**
    * After the adapter has ended: waits for the gate, which ends Codex and its commands, because until then the conversation is
    * that Codex's and another one cannot go on with it. As long as the gate may take, and a little.
@@ -151,6 +155,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
     const path = join(folder, "gate.json");
     writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
     const ended = () => endedIn(readReport(path));
+    const pidOf = (what: "gate" | "codex"): number[] => readReport(path).flatMap((line) => Object.entries(line).flatMap(([key, value]) => (key === what ? [value] : [])));
     const opened = (session: string) => readReport(path).some((line) => "proved" in line && line.proved === session);
     return {
       command: [node, adapter],
@@ -162,6 +167,8 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
           throw new GateError(ended() ?? "monad's gate for Codex did not report, so monad does not go on with this Codex.");
         }
       },
+      isRunning: () => pidOf("gate").some(isRunning),
+      given: () => readReport(path).filter((line) => "given" in line).length,
       async gone() {
         const gates = readReport(path).flatMap((line) => ("gate" in line ? [line.gate] : []));
         for (let waited = 0; waited < GONE_LIMIT_MS && gates.some(isRunning); waited += 10) {

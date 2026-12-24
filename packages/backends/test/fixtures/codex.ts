@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrustLevel } from "@aaroncx/protocol";
-import { type CodexStart, prepareCodexStart } from "../../src/index.ts";
+import { type CodexStart, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
 import { type FakeResponses, type NextItem, startFakeResponses } from "./fake-responses.ts";
 import { removeDir } from "./remove-dir.ts";
 
@@ -157,6 +157,18 @@ export async function within<T>(what: string, promise: Promise<T>, limitMs = LIM
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The pinned pair, with a Codex whose program runs a second longer than Codex itself and does not listen any more by then. The
+ * file "pid" has the number of Codex. Not on Windows.
+ */
+export function lateCodex(bench: Pick<CodexBench, "root" | "env">): { adapter: string; codex: string } {
+  const { adapter, codex } = resolveCodexPair(bench.env);
+  const late = join(bench.root, "late.sh");
+  const script = ["#!/bin/sh", "exec 3<&0 0<&-", `"${codex}" "$@" <&3 3<&- &`, `echo $! > "${join(bench.root, "pid")}"`, "exec 3<&-", "wait $!", "sleep 1", ""];
+  writeFileSync(late, script.join("\n"), { mode: 0o755 });
+  return { adapter, codex: late };
 }
 
 /** `plan` is the one that the made-up account has. */

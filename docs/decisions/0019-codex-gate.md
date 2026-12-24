@@ -38,7 +38,7 @@ goes through the gate. It is `packages/backends/src/codex`:
 | `gate.ts` | what goes through, what is written into it, what Codex has to show, what an answer can be |
 | `trial.ts` | the model server that the gate itself plays for the trial |
 | `run.ts` | the gate as a program: starts Codex, reads both sides, reports |
-| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `opened`, `ended`, `gone`, `dispose` |
+| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `opened`, `ended`, `isRunning`, `given`, `gone`, `dispose` |
 
 ### The pair
 
@@ -65,7 +65,10 @@ starts Bun.
 - The gate writes a report into a file of the start's own: that Codex asks in this conversation, or why it ended. `confirm(session)`
   fails without that line, and the caller sends no message before it. So a Codex that the adapter started without the gate gets
   no message, however well it answers. There is a test that starts one.
-- When Codex ends, the adapter would start it again. After the gate ended it, a second gate ends at once.
+- When Codex or the gate is gone, the adapter would start both again by itself. A start has one gate: a second one ends at once. So each
+  Codex is one that the caller started, and `isRunning()` says when it is gone.
+- The gate also reports each message before Codex gets it, after Codex has answered a request just before. `given()` counts them, so the
+  caller knows whether Codex had a message when something ends.
 - `prepareCodexStart` itself refuses where the tests have not passed (below), whoever calls it.
 - It also refuses a folder that holds monad's state folder, as the home folder does, or that is in it, but for the worktrees and
   folders that monad makes for sessions. In the sandbox a command may write in the whole folder of the session, so one yes to a

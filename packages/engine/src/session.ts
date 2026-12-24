@@ -168,9 +168,10 @@ export class ProjectRulesError extends Error {
 }
 
 /**
- * A backend that cannot run as it is set up on this computer now: thrown as it starts, or as it hears what to run on. The
- * message is for the person there, and can name files and addresses. `shown` is what the session's log says, which phones
- * read. `option` is what another choice of would help, if anything.
+ * A backend that cannot run as it is set up on this computer now: thrown as it starts, as it hears what to run on, or for a
+ * message that it let out and that its vendor never had. The message is for the person there, and can name files and
+ * addresses. `shown` is what the session's log says, which phones read. `option` is what another choice of would help, if
+ * anything.
  */
 export class BackendSetupError extends Error {
   constructor(
@@ -2248,7 +2249,9 @@ export class SessionManager {
       }
       let notSent: KeptError | undefined =
         error instanceof SessionOptionError || error instanceof BackendSetupError || error instanceof NotSentError ? error : undefined;
-      if (!notSent && !session.sent) {
+      if (notSent) {
+        session.sent = false; // A vendor's program can also end with the message on its way there.
+      } else if (!session.sent) {
         // Did the end of monadd or a switch of the mode take the vendor from the message? One that failed by itself, or
         // that monad stopped for what it did, fails the turn: the next one could do the same, without an end.
         if (this.shuttingDown) {

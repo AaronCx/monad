@@ -85,14 +85,19 @@ every client looks for it, and at most 30,000 characters of it.
   stop of the next answer.` The idle end does it too.
 - **The idle end** (record 0014) counts for Codex as for Claude Code, and also ends what Codex left running.
 - **A crash** of Codex, the gate or the adapter ends the answer with `Codex ended in the middle of its answer. What it did until then is
-  done, and a command that it started can go on. Your next message starts it again.` The adapter would start a new Codex by
-  itself. monad ends it instead, so that the next one is looked at like the first.
+  done, and a command that it started can go on. Your next message starts it again.` Between two answers, and before the first message, nobody
+  notices: the next message gets a new start. A message that was on its way and that Codex never had waits, and the log says `Codex ended before it
+  had the message`. The adapter would start a new Codex by itself. It gets none (record 0019), so each one is looked at like the first.
+- **A gate or a Codex that hangs** is ended with its session after three seconds. Else the conversation would be that Codex's for good.
 - **A monadd that is killed** cannot take the folder of a start away. It stays in the computer's temporary folder, with the names of the session's
   and of Codex's folder in it and no text of the session.
-- **A gate that ended Codex** says why in the log, without the folder. Where the cause is still there, the next start says it again, and
-  the message waits.
+- **A gate that ended Codex** says why in the log, without the folder. A message that it did not let through waits. Where the cause is still
+  there, the next start says it again.
+- **A start that fails** says what to do where it is known: `monad harness` where a program is missing, the login where nobody is signed in. For
+  the rest the log says `Codex did not start`, and monadd's log on the computer has the reason.
 - **What waits is held** after a stop, a no to a change and a failed answer, as with Claude Code, until a person writes or
-  takes it back. A message that Codex had is never sent again by monad, and one that it did not have stays in the queue.
+  takes it back. A message that Codex had is never sent again by monad, and one that it did not have stays in the queue. The gate's report says
+  which it was, and not how far monad got with it.
 
 ## The model and the effort
 

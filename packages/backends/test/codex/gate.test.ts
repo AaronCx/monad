@@ -41,11 +41,15 @@ let codex: {
   refuses?: { code: number; message: string };
   /** Happens when a request comes in, before its answer. */
   meanwhile?: (message: Message) => void;
+  /** It answers nothing any more. */
+  isGone?: boolean;
 };
 let sent: Message[];
 let answers: Message[];
 let proved: string[];
 let ended: string[];
+/** The conversations that a message went to, each with how many messages Codex had got from the gate by then. */
+let given: Array<[thread: string, before: number]>;
 let gate: Gate;
 
 const SANDBOX = { type: "workspaceWrite", writableRoots: [], networkAccess: false };
@@ -65,10 +69,14 @@ beforeEach(() => {
   answers = [];
   proved = [];
   ended = [];
+  given = [];
   let threads = 0;
   const reply = ({ id, method, params = {} }: Message) => {
     const give = (result: unknown) => gate.fromCodex({ id, result });
     codex.meanwhile?.({ id, method, params });
+    if (codex.isGone) {
+      return;
+    }
     switch (method) {
       case "initialize":
         return give(codex.initialize);
@@ -116,6 +124,7 @@ beforeEach(() => {
     },
     toAdapter: (message) => void answers.push(message),
     proved: (thread) => void proved.push(thread),
+    given: (thread) => void given.push([thread, sent.filter(({ method, id }) => method === "turn/start" && typeof id === "number").length]),
     ended: (sentence) => void ended.push(sentence),
   });
 });
@@ -235,6 +244,24 @@ describe("the requests of the adapter's", () => {
         sandboxPolicy: { ...SANDBOX, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
       },
     });
+  });
+
+  test("a message is reported before Codex has it, and one that Codex does not get never", async () => {
+    const threadId = await start();
+    const input = [{ type: "text", text: "go" }];
+    await ask("turn/start", { threadId: "another", input });
+    codex.tools = ["launch_rocket"];
+    await endedBy(() => ask("turn/start", { threadId, input, model: "second" }));
+    expect(given).toEqual([]);
+    codex.tools = ["exec_command"];
+    await ask("turn/start", { threadId, input });
+    await ask("turn/start", { threadId, input });
+    expect(given).toEqual([[threadId, 0], [threadId, 1]]);
+    // It is gone, and nobody has noticed yet.
+    codex.isGone = true;
+    void gate.fromAdapter({ id: 99, method: "turn/start", params: { threadId, input } });
+    await Bun.sleep(5);
+    expect(given).toHaveLength(2);
   });
 
   test("a turn in a conversation that did not start here, or with more than text, is refused", async () => {

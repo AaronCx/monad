@@ -31,14 +31,13 @@ const IN_USE = "thread_active_writer";
 
 const SIGN_IN = "Codex is not signed in. On the computer run: monad harness login codex";
 const HAS_IT = "The Codex that had this conversation last has not ended yet";
+const ENDED_BEFORE = "Codex ended before it had the message";
 const ENDED = "Codex ended in the middle of its answer. What it did until then is done, and a command that it started can go on. Your next message starts it again.";
 /** All that the adapter says of an answer that failed. It sends Codex's own words before that, as words of the model's. */
 const TURN_FAILED = "Codex turn failed.";
 const ANSWER_FAILED = "Codex could not finish this answer. What it says about it is above.";
 /** The adapter's code for a limit of the account. Its message is Codex's, for a person. */
 const LIMIT_REACHED = -32003;
-/** How the adapter says that Codex, or the gate in its place, is gone. What Codex printed last stands behind it. */
-const CODEX_GONE = "The Codex app-server ";
 const FAILED = "Codex could not finish this answer. The reason is in monadd's log on the computer.";
 const RUNS_ON = "A command that Codex started still runs. Closing this session ends it, and so does a stop of the next answer.";
 const NO_TO_A_CHANGE = "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.";
@@ -188,9 +187,9 @@ class CodexBackend implements SessionBackend {
     private readonly forAnyone: (sentence: string) => string,
   ) {}
 
-  /** Also from the moment that it is being ended, or that the gate ended Codex: the adapter runs on then, and helps nobody. */
+  /** Also from the moment that it is being ended, or that the gate or Codex is gone: the adapter runs on then, and helps nobody. */
   get ended(): boolean {
-    return this.closing !== undefined || this.acp.ended || this.start.ended() !== undefined;
+    return this.closing !== undefined || this.acp.ended || this.start.ended() !== undefined || !this.start.isRunning();
   }
 
   useOptions(options: RunOptions): void {
@@ -198,6 +197,7 @@ class CodexBackend implements SessionBackend {
   }
 
   async prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    const given = this.start.given();
     let isSent = false;
     let kept: unknown;
     this.answering = true;
@@ -221,7 +221,7 @@ class CodexBackend implements SessionBackend {
       if (isSent && this.stopped) {
         return { stopReason: "cancelled" };
       }
-      throw error === kept ? error : this.failed(error, isSent);
+      throw error === kept ? error : this.failed(error, isSent, this.start.given() > given);
     } finally {
       this.answering = false;
       this.endWhatRuns();
@@ -270,32 +270,35 @@ class CodexBackend implements SessionBackend {
   }
 
   /**
-   * Why an answer failed, for the log and for whoever sent the message. Before Codex had the message the engine keeps it, and
-   * never after that.
+   * Why an answer failed, for the log and for whoever sent the message. One that Codex never had waits, and the engine keeps it
+   * for that. What the gate has reported says which, and not how far monad or the adapter got with it.
    */
-  private failed(error: unknown, isSent: boolean): unknown {
-    if (error instanceof SessionOptionError) {
+  private failed(error: unknown, isSent: boolean, hadIt: boolean): unknown {
+    const ended = this.start.ended();
+    const code = error instanceof RequestError ? error.code : undefined;
+    const isOut = isSignedOut(error);
+    const isGone = this.ended || (code === undefined && !(error instanceof SessionOptionError));
+    if (!isGone && !isSent) {
       return error;
     }
-    const ended = this.start.ended();
-    if (!isSent) {
-      const isGone = ended !== undefined || this.acp.ended || !(error instanceof RequestError);
-      return isGone ? new BackendSetupError(ended ?? messageOf(error), ended === undefined ? "Codex ended before it had the message" : this.forAnyone(ended).replace(/\.$/, "")) : error;
-    }
-    if (ended !== undefined) {
-      console.error(`monadd: the gate ended Codex: ${ended}`);
-      return saying(this.forAnyone(ended));
-    }
-    const { code, message, data } = error instanceof RequestError ? error : { code: undefined, message: "", data: undefined };
-    const { details, message: about } = (data ?? {}) as { details?: unknown; message?: unknown };
-    if (code === undefined || code === NOT_SIGNED_IN || [message, details].some((text) => String(text).startsWith(CODEX_GONE))) {
-      // The adapter would start Codex again by itself. The next message gets a start that is looked at, and the sign-in of then.
+    if (isGone || isOut) {
+      // The adapter goes too, so that the next message gets a start that is looked at, and the sign-in of then.
       this.end();
-      return saying(code === NOT_SIGNED_IN ? SIGN_IN : ENDED);
+      const sentence = ended !== undefined ? this.forAnyone(ended) : isOut ? SIGN_IN : hadIt ? ENDED : ENDED_BEFORE;
+      if (!hadIt) {
+        return new BackendSetupError(ended ?? messageOf(error), sentence.replace(/\.$/, ""));
+      }
+      console.error(`monadd: Codex ended in the middle of an answer: ${ended ?? messageOf(error)}`);
+      return saying(sentence);
     }
-    const known = code === LIMIT_REACHED ? message : about === TURN_FAILED ? ANSWER_FAILED : details === REFUSED ? REFUSED : undefined;
+    const { details, message } = aboutOf(error);
+    const known = code === LIMIT_REACHED ? messageOf(error) : message === TURN_FAILED ? ANSWER_FAILED : details === REFUSED ? REFUSED : undefined;
+    const whole = `${messageOf(error)} ${JSON.stringify(aboutOf(error))}`;
+    if (known === undefined && !hadIt) {
+      return new BackendSetupError(whole, "Codex did not take it");
+    }
     if (known === undefined) {
-      console.error(`monadd: Codex did not finish an answer: ${message} ${JSON.stringify(data)}`);
+      console.error(`monadd: Codex did not finish an answer: ${whole}`);
     }
     return saying(known ?? FAILED);
   }

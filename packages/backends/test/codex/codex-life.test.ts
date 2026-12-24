@@ -2,7 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CodexBench, codexBench, within } from "../fixtures/codex.ts";
+import { resolveCodexPair } from "../../src/codex/pair.ts";
+import { type CodexBench, codexBench, lateCodex, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
 import { command, patch } from "../fixtures/fake-responses.ts";
 
@@ -110,19 +111,91 @@ describe.skipIf(WINDOWS)("a crash", () => {
     LIMIT,
   );
 
-  test("between two messages: the next one goes on as if nothing had been", async () => {
-    const { bench, monad } = setUp();
+  const ONE = ["codex", "gate", "adapter"] as const;
+  test.each([...ONE.map((victim) => [victim, "before the first message"] as const), ...ONE.map((victim) => [victim, "between two messages"] as const)])(
+    "of the %s %s: the next one goes on as if nothing had been",
+    async (victim, when) => {
+      const { bench, monad } = setUp();
+      const id = await monad.open();
+      const said = when === "between two messages" ? ["one"] : [];
+      for (const text of said) {
+        monad.send(id, text);
+        await monad.idle(id);
+      }
+      const before = programs();
+      expect(before[victim]).toHaveLength(1);
+      before[victim].forEach((pid) => process.kill(pid, "SIGKILL"));
+      await within("the end of the gate", (async () => {
+        while (programs()[victim === "codex" ? "gate" : victim].length > 0) {
+          await Bun.sleep(20);
+        }
+      })());
+      await Bun.sleep(50); // Until this program knows it too.
+      for (const text of ["two", "three"]) {
+        monad.send(id, text);
+        await monad.idle(id);
+      }
+      const all = [...said, "two", "three"];
+      expect(monad.told(id)).toEqual(all.flatMap((text) => [`prompt: ${text}`, "turn_ended: end_turn"]));
+      expect(all.map((text) => times(bench, text))).toEqual(all.map(() => 1));
+      const { gate, codex, adapter } = programs();
+      expect([gate.length, codex.length, adapter.length]).toEqual([1, 1, 1]);
+    },
+    LIMIT,
+  );
+
+  test("of the adapter, whose gate and Codex take their time: the next message does not wait for them", async () => {
+    const { bench } = setUp();
+    const monad = codexMonad(bench, { pair: lateCodex(bench), db: "late.db" });
+    closers.push(() => monad.stop());
     const id = await monad.open();
     monad.send(id, "one");
     await monad.idle(id);
-    for (const pid of programs().adapter) {
-      process.kill(pid, "SIGKILL");
-    }
-    await Bun.sleep(50);
+    const { adapter, gate } = programs();
+    adapter.forEach((pid) => process.kill(pid, "SIGKILL"));
+    await Bun.sleep(100);
+    expect(process.kill(gate[0] as number, 0)).toBe(true); // It is still there.
     monad.send(id, "two");
     await monad.idle(id);
     expect(monad.told(id)).toEqual(["prompt: one", "turn_ended: end_turn", "prompt: two", "turn_ended: end_turn"]);
     expect(["one", "two"].map((text) => times(bench, text))).toEqual([1, 1]);
+  }, LIMIT);
+
+  test.each(["codex", "gate"] as const)("of the %s in the very moment that a message goes out: it is with the model once, or it waits and says so", async (victim) => {
+    const { bench, monad } = setUp();
+    for (const wait of [0, 1, 3, 10, 30]) {
+      const id = await monad.open();
+      const [pid] = programs()[victim];
+      monad.send(id, "meets it");
+      await Bun.sleep(wait);
+      process.kill(pid as number, "SIGKILL");
+      await monad.idle(id);
+      const had = bench.model.requests.filter(({ input }) => JSON.stringify(input).includes("meets it")).length;
+      const { prompts } = monad.manager.queue(id);
+      if (prompts.length > 0) {
+        expect([had, prompts.map(({ text }) => text)]).toEqual([0, ["meets it"]]);
+        expect(monad.told(id).at(-1)).toStartWith("error: Codex ended before it had the message. The message was not sent. ");
+      } else {
+        expect(["turn_ended: end_turn", ENDED]).toContain(monad.told(id).at(-1) as string);
+      }
+      await within("the end of the gate", (async () => {
+        while (programs().gate.length > 0) {
+          await Bun.sleep(20);
+        }
+      })());
+      await Bun.sleep(50);
+      bench.model.requests.length = 0;
+      monad.send(id, "next");
+      await within("what waits", (async () => {
+        while (monad.manager.queue(id).prompts.length > 0 || monad.manager.inTurn(id)) {
+          await Bun.sleep(5);
+        }
+      })());
+      expect(monad.told(id).at(-1)).toBe("turn_ended: end_turn");
+      expect(times(bench, "meets it")).toBeLessThanOrEqual(1);
+      await monad.manager.close(id);
+      bench.model.requests.length = 0;
+    }
   }, LIMIT);
 });
 
@@ -137,12 +210,14 @@ test("a gate that ends Codex while a session runs: the reason is in the log with
   monad.send(id, "two");
   await monad.idle(id);
   const why = "In monad's own folder for Codex is something that monad does not know: rules. It could let Codex act without a question, so monad does not start it. Take it away if you do not need it";
-  expect(monad.told(id).slice(2)).toEqual(["prompt: two", `error: ${why}.`]);
+  const waits = `error: ${why}. The message was not sent. It waits: send a message, and both are sent.`;
+  expect(monad.told(id).slice(2)).toEqual(["prompt: two", waits]);
   expect(logged()).toContain(bench.codexHome);
   monad.send(id, "three");
   await monad.idle(id);
   expect(monad.told(id).at(-1)).toStartWith(`error: ${why}. The message was not sent. `);
-  expect(monad.manager.queue(id).prompts.map(({ text }) => text)).toEqual(["three"]);
+  // Codex never had the first one either, because the gate looks before it lets a message through.
+  expect(monad.manager.queue(id).prompts.map(({ text }) => text)).toEqual(["two", "three"]);
   // What was wrong is put right: what waited goes on by itself with the next message.
   rmSync(join(bench.codexHome, "rules"), { recursive: true });
   monad.send(id, "four");
@@ -151,7 +226,7 @@ test("a gate that ends Codex while a session runs: the reason is in the log with
       await Bun.sleep(5);
     }
   })());
-  expect(["one", "three", "four"].map((text) => times(bench, text))).toEqual([1, 1, 1]);
+  expect(["one", "two", "three", "four"].map((text) => times(bench, text))).toEqual([1, 1, 1, 1]);
 }, LIMIT);
 
 describe("a session that cannot start", () => {
@@ -349,6 +424,45 @@ test("a conversation that another Codex still has: the message waits, and goes o
     }
   })());
   expect(["one", "two", "three"].map((text) => times(bench, text))).toEqual([1, 1, 1]);
+}, LIMIT);
+
+test("a message that the adapter fails before Codex has it waits", async () => {
+  const { bench } = setUp();
+  // The pinned adapter, but for one answer.
+  const adapter = join(bench.root, "adapter.mjs");
+  const real = resolveCodexPair(bench.env);
+  writeFileSync(
+    adapter,
+    `import { spawn } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const child = spawn(process.execPath, [${JSON.stringify(real.adapter)}], { stdio: ["pipe", "inherit", "ignore"] });
+child.on("exit", () => process.exit());
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  const failed = ${JSON.stringify(join(bench.root, "failed"))};
+  if (method === "session/prompt" && !existsSync(failed)) {
+    writeFileSync(failed, "");
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "Internal error" } }) + "\\n");
+  } else {
+    child.stdin.write(line + "\\n");
+  }
+}).on("close", () => child.stdin.end());
+`,
+  );
+  const monad = codexMonad(bench, { pair: { ...real, adapter }, db: "fails.db" });
+  closers.push(() => monad.stop());
+  const id = await monad.open();
+  monad.send(id, "one");
+  await monad.idle(id);
+  expect(monad.told(id)).toEqual(["prompt: one", "error: Codex did not take it. The message was not sent. It waits: send a message, and both are sent."]);
+  monad.send(id, "two");
+  await within("both messages", (async () => {
+    while (monad.manager.queue(id).prompts.length > 0 || monad.manager.inTurn(id)) {
+      await Bun.sleep(5);
+    }
+  })());
+  expect(["one", "two"].map((text) => times(bench, text))).toEqual([1, 1]);
 }, LIMIT);
 
 test("an answer that the model's server refuses: the log has what Codex says and that it ended, and the next message works", async () => {

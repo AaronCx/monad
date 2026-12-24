@@ -25,10 +25,10 @@ export interface GateFile {
 }
 
 /**
- * A line of the gate's report, which is in a file beside its own: which process a gate is, a conversation that Codex asks in,
- * or why it ended.
+ * A line of the gate's report, which is in a file beside its own: which process the gate is and which its Codex, a conversation
+ * that Codex asks in, one that Codex gets a message in, or why it ended.
  */
-export type ReportLine = { gate: number } | { proved: string } | { ended: string };
+export type ReportLine = { gate: number } | { codex: number } | { proved: string } | { given: string } | { ended: string };
 const REPORT = "report";
 
 /** How long Codex has to end by itself. The adapter ends the gate after two seconds. */
@@ -125,9 +125,14 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
     stderr: "inherit",
     windowsHide: true,
   });
+  report({ codex: child.pid });
   const write = (sink: Bun.FileSink, message: Message) => {
-    sink.write(`${JSON.stringify(message)}\n`);
-    void sink.flush();
+    try {
+      sink.write(`${JSON.stringify(message)}\n`);
+      void sink.flush();
+    } catch {
+      // Whoever reads there is gone by itself, and nobody ended it. The end of its own stream ends the gate (below).
+    }
   };
   const toAdapter = Bun.stdout.writer();
   const gate = new Gate({
@@ -138,6 +143,7 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
     toCodex: (message) => write(child.stdin, message),
     toAdapter: (message) => write(toAdapter, message),
     proved: (thread) => report({ proved: thread }),
+    given: (thread) => report({ given: thread }),
     ended: (sentence) => report({ ended: sentence }),
   });
 
@@ -171,9 +177,9 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
 /** Runs the gate until the adapter or Codex ends. `words` are those that the adapter has for Codex. */
 export async function runCodexGate(path: string, words: string[]): Promise<never> {
   const report = (line: ReportLine) => appendFileSync(reportPath(path), `${JSON.stringify(line)}\n`);
-  // The adapter has other uses for Codex too, its sign-in and a list of models. And when Codex ends it starts it again:
-  // not after the gate ended it.
-  if (words[0] !== "app-server" || endedIn(readReport(path)) !== undefined) {
+  // The adapter has other uses for Codex too, its sign-in and a list of models. And when Codex or its gate is gone it starts
+  // them again, into the middle of what monad knows of the session. The next one is monad's to start (CodexStart.isRunning).
+  if (words[0] !== "app-server" || readReport(path).some((line) => "gate" in line)) {
     process.exit(1);
   }
   report({ gate: process.pid });

@@ -4,7 +4,7 @@ import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replaceOwnFile } from "@aaroncx/engine";
 import { CODEX_GATE_ENV, type CodexStart, type CodexStartOptions, codexUnavailable, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
-import { type CodexBench, codexBench, type CodexSession, speak, THIS_KIND, within } from "../fixtures/codex.ts";
+import { type CodexBench, codexBench, type CodexSession, lateCodex, speak, THIS_KIND, within } from "../fixtures/codex.ts";
 import { call, command } from "../fixtures/fake-responses.ts";
 
 /**
@@ -367,6 +367,40 @@ async function runs(repo: string): Promise<boolean> {
   return marks() > before;
 }
 
+/** The gate alone, without the adapter: this program speaks to it as the adapter does. */
+async function gate(own: CodexBench, pair?: CodexStartOptions["pair"]) {
+  const start = await prepareCodexStart({ cwd: own.repo, env: own.env, testServer: own.model.url, passedOn: [THIS_KIND], pair });
+  const env = Object.fromEntries(Object.entries(start.env).filter(([, value]) => value !== undefined));
+  const main = fileURLToPath(new URL("../../src/codex/gate-main.ts", import.meta.url));
+  const child = Bun.spawn([process.execPath, main, "app-server"], {
+    cwd: dirname(env[CODEX_GATE_ENV] ?? ""),
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const { ask } = speak(child, ({ method }) => (method?.endsWith("requestApproval") ? { result: { decision: "accept" } } : undefined));
+  await ask("initialize", { clientInfo: { name: "monad", version: "0" }, capabilities: { experimentalApi: true } });
+  return { start, child, ask };
+}
+
+test.skipIf(WINDOWS)("a gate that writes to a Codex that is gone does not say that it ended it", async () => {
+  const own = codexBench();
+  try {
+    // The gate does not see the end yet, and cannot write.
+    const { start, child, ask } = await gate(own, lateCodex(own));
+    const { result } = await within("a start", ask("thread/start", { cwd: own.repo }));
+    process.kill(Number(readFileSync(join(own.root, "pid"), "utf8")), "SIGKILL");
+    await Bun.sleep(300);
+    const input = [{ type: "text", text: "go" }];
+    expect((await ask("turn/start", { threadId: result.thread.id, input })).error).toEqual({ code: 0, message: "the program ended" });
+    expect([await child.exited, start.ended(), start.given()]).toEqual([0, undefined, 0]);
+    start.dispose();
+  } finally {
+    await own.close();
+  }
+}, LIMIT);
+
 describe("a command that still runs", () => {
   test("ends with the session", async () => {
     const own = codexBench();
@@ -381,20 +415,9 @@ describe("a command that still runs", () => {
     }
   }, LIMIT);
 
-  /** The gate alone, without the adapter: this program speaks to it as the adapter does. */
+  /** The gate alone, with a command that runs. */
   async function gateAlone(own: CodexBench) {
-    const start = await prepareCodexStart({ cwd: own.repo, env: own.env, testServer: own.model.url, passedOn: [THIS_KIND] });
-    const env = Object.fromEntries(Object.entries(start.env).filter(([, value]) => value !== undefined));
-    const main = fileURLToPath(new URL("../../src/codex/gate-main.ts", import.meta.url));
-    const child = Bun.spawn([process.execPath, main, "app-server"], {
-      cwd: dirname(env[CODEX_GATE_ENV] ?? ""),
-      env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    const { ask } = speak(child, ({ method }) => (method?.endsWith("requestApproval") ? { result: { decision: "accept" } } : undefined));
-    await ask("initialize", { clientInfo: { name: "monad", version: "0" }, capabilities: { experimentalApi: true } });
+    const { start, child, ask } = await gate(own);
     const { result } = await within("a start", ask("thread/start", { cwd: own.repo }));
     own.model.next.push(command(LONG, { yield_time_ms: 30_000 }));
     await ask("turn/start", { threadId: result.thread.id, input: [{ type: "text", text: "go" }] });
