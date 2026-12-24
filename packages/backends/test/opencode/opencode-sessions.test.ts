@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -284,6 +285,29 @@ describe.skipIf(NOT_HERE)("a conversation goes on", () => {
     const { ended, told, requests } = await chat.turn(["hello"], "no", "two");
     expect([ended, told]).toEqual(["end_turn", ["opencode does not have this conversation any more, so it does not know what was said before. A new one begins here."]]);
     expect(requests[0]?.text).not.toContain('"one"');
+  }, LIMIT);
+
+  test("after another program of monad's on the same home has started its opencode, and not at the same time", async () => {
+    const { bench } = setUp();
+    await (await OpencodeChat.open(bench)).monad.stop();
+    // As the other program holds it while its opencode starts.
+    const other = new Database(join(bench.state, "opencode/starting"));
+    closers.push(() => other.close());
+    other.run("BEGIN EXCLUSIVE");
+    const opened = OpencodeChat.open(bench);
+    await Bun.sleep(1_500);
+    expect(programs(OPENCODE)).toEqual([]);
+    other.run("COMMIT");
+    expect((await (await opened).turn(["hello"])).ended).toBe("end_turn");
+  }, LIMIT);
+
+  test("not where the file of the turns is none: that is said at once, and nobody waits for a turn that never comes", async () => {
+    const { bench } = setUp();
+    bench.put("state/opencode/starting", "no database\n".repeat(100));
+    const before = performance.now();
+    const said = await OpencodeChat.open(bench).then(() => "started", (error) => error.message as string);
+    expect(said).toContain("file is not a database");
+    expect(performance.now() - before).toBeLessThan(10_000);
   }, LIMIT);
 
   test("in a new home, where several sessions start at once and opencode makes its database", async () => {

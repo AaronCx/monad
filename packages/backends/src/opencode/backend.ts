@@ -1,4 +1,6 @@
+import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { MessageTooLargeError, type PromptRequest, type PromptResponse, RequestError, type RequestPermissionRequest, type RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import { ENGINE_VERSION } from "@aaroncx/checks";
 import {
@@ -13,7 +15,7 @@ import { AcpClientBackend } from "../acp-client.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
-import { OPENCODE_PROVIDERS } from "./home.ts";
+import { OPENCODE_PROVIDERS, opencodeHome } from "./home.ts";
 import { endServer, serverOf } from "./server.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
 import { type Heard, tryOpencode } from "./trial.ts";
@@ -77,15 +79,33 @@ function no({ options }: RequestPermissionRequest): RequestPermissionResponse {
 const chosen = ({ options }: RequestPermissionRequest, { outcome }: RequestPermissionResponse): string | undefined =>
   outcome.outcome === "selected" ? options.find(({ optionId }) => optionId === outcome.optionId)?.kind : undefined;
 
-let starting: Promise<unknown> = Promise.resolve();
 /**
- * One start after the other: opencode makes its database with the first one, and two at once break it for one of them. One that
- * hangs holds the others up only for so long.
+ * One start in this home after the other, also of another program of monad's: opencode makes its database with the first one, and two
+ * at once break it for one of them. The turn is a lock of SQLite's, which goes with the program that has it. A start that hangs
+ * holds the others up only for so long.
  */
-function inTurn<T>(start: () => Promise<T>): Promise<T> {
-  const mine = starting.then(start);
-  starting = Promise.race([mine, Bun.sleep(START_LIMIT_MS)]).catch(() => {});
-  return mine;
+async function inTurn<T>(home: string, start: () => Promise<T>): Promise<T> {
+  const turn = new Database(join(home, "starting"));
+  try {
+    for (const end = performance.now() + START_LIMIT_MS; !takes(turn) && performance.now() < end; ) {
+      await Bun.sleep(20);
+    }
+    return await start();
+  } finally {
+    turn.close();
+  }
+}
+
+function takes(turn: Database): boolean {
+  try {
+    turn.run("BEGIN EXCLUSIVE");
+    return true;
+  } catch (error) {
+    if ((error as { code?: string }).code !== "SQLITE_BUSY") {
+      throw error;
+    }
+    return false;
+  }
 }
 
 /** Whether opencode would take a message for its command `/compact` and drop what else is in it. It reads the texts as one, without the blanks around them. */
@@ -134,7 +154,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
           }
         },
       };
-      acp = await inTurn(() =>
+      acp = await inTurn(opencodeHome(options.env), () =>
         AcpClientBackend.start({
           harness: HARNESS,
           command: ready.command,
