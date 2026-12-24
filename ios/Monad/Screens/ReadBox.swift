@@ -74,6 +74,14 @@ private struct TextBounds: PreferenceKey {
 }
 
 private struct SaysWhatIsSeen: ViewModifier {
+    /// What was drawn last. No view is drawn anew for it.
+    private final class Last {
+        var frame: Sight?
+        var look: (Sight) -> Void = { _ in }
+        var isWaiting = false
+    }
+
+    @State private var last = Last()
     @Environment(\.visibleArea) private var area
     @Environment(\.dynamicTypeSize) private var type
     var look: (Sight) -> Void
@@ -85,9 +93,26 @@ private struct SaysWhatIsSeen: ViewModifier {
                 let box = proxy.frame(in: .global)
                 let text = anchor.map { proxy[$0].offsetBy(dx: box.minX, dy: box.minY) } ?? .null
                 let frame = Sight(text: text.isNull ? .null : text.rounded, box: box.rounded, area: area, type: type)
-                Color.clear.onChange(of: frame, initial: true) { _, frame in look(frame) }
+                let _ = (last.frame, last.look) = (frame, look)
+                Color.clear.onChange(of: frame, initial: true) { _, frame in
+                    look(frame)
+                    lookAgain()
+                }
             }
             .allowsHitTesting(false)
+        }
+    }
+
+    /// Where it changes several times while one frame is drawn, as when the bar above goes away, iOS says only the first of them, by `onChange`
+    /// and by `task(id:)`. What is all on the screen would stay unread until the page moves again. So once that frame is over, what it ended
+    /// with is looked at too.
+    private func lookAgain() {
+        guard !last.isWaiting else { return }
+        last.isWaiting = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            last.isWaiting = false
+            if let frame = last.frame { last.look(frame) }
         }
     }
 }
