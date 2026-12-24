@@ -133,6 +133,8 @@ describe("the cards", () => {
     const said = monad.updates(id).findLast(({ status }) => status === "completed" || status === "failed")?.status;
     const isDone = isDeepStrictEqual(there("b.txt", "c.txt", "d.txt"), [false, false, true]) && read("d.txt") === "d\n";
     expect([said, isDone]).toEqual(process.platform === "win32" && said === "failed" ? ["failed", false] : ["completed", true]);
+    // And then no text is gone.
+    expect(there("c.txt", "d.txt")).toContain(true);
   }, LIMIT);
 
   test("a new file where one is: the card shows the text that goes away, also of one that comes while the question waits", async () => {
