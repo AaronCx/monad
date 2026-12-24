@@ -446,22 +446,28 @@ import Testing
         await screen.end()
     }
 
-    /// The log could not be read with the lost answer. Its row comes later, and then nobody has to wonder.
-    @Test func theRowOfTheYesEndsTheDoubt() async throws {
-        let screen = try await atTheCompany()
-        await screen.host.withhold("event")
+    /// The log could not be read with the lost answer. Its row comes later, and then nobody has to wonder, also when somebody chooses another one
+    /// after that. `isRowFirst`: it was there before.
+    @Test(arguments: [true, false]) func theRowOfTheYesEndsTheDoubt(isRowFirst: Bool) async throws {
+        let screen = try await atTheCompany(), rows = screen.talk.items.count
+        if !isRowFirst { await screen.host.withhold("event") }
         await screen.line.after("POST provider") { [line = screen.line] in
             // The queue asks for it too, because "go" went out.
             await line.before("GET events", times: .max) { throw URLError(.networkConnectionLost) }
+            if isRowFirst { try await eventually("its row") { await screen.talk.items.count > rows } }
             throw URLError(.networkConnectionLost)
         }
-        #expect(await !screen.talk.agree())
-        #expect(screen.talk.optionsProblem == Self.unsure)
+        #expect(await screen.talk.agree() == isRowFirst)
+        #expect(screen.talk.optionsProblem == (isRowFirst ? nil : Self.unsure))
         await screen.line.forget()
         await screen.host.withhold(nil)
         await screen.host.hangUp()
         await screen.app.networkChanged()
         try await eventually("its row") { screen.talk.optionsProblem == nil }
+        try await screen.airAgrees(to: S.llama)
+        try await eventually("the other one") { screen.marked == S.llama }
+        try await screen.rests()
+        #expect(screen.talk.optionsProblem == nil)
         await screen.end()
     }
 

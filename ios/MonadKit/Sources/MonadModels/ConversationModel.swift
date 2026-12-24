@@ -646,6 +646,7 @@ public final class ConversationModel: Identifiable {
             case .refused(let what) where row.position > refusals[what.promptId]?.seq ?? 0: refusals[what.promptId] = Refusal(what: what, seq: row.position)
             case .options(let change) where row.position > lastChoice:
                 (lastChoice, newestChoice) = (row.position, Seen(backend: change.backend, seq: row.position))
+                if case .unsureYes(let yes) = outcome, isRow(row, of: yes) { outcome = nil }
                 isSeen(on: change.backend, isNow: false)
             default: break
             }
@@ -1500,7 +1501,7 @@ public final class ConversationModel: Identifiable {
         // That the mark is there says nothing when it was there before.
         case .unsureMove(let backend, let before) where !backend.isSameId(present) || backend.isSameId(before): return ModelWords.unsure(machine.name)
         case .unsureAgain(let message) where machine.heldIds(in: session)?.contains(message) == true: return ModelWords.unsureAgain
-        case .unsureYes(let yes) where !yes.isDone(on: present) && !items.contains(where: { isRow($0.row, of: yes) }): return ModelWords.unsureYes(machine.name)
+        case .unsureYes(let yes) where !yes.isDone(on: present): return ModelWords.unsureYes(machine.name)
         default: return options == nil && hasMissedOptions ? ModelWords.noOptions(machine.name) : nil
         }
     }
@@ -1879,7 +1880,7 @@ public final class ConversationModel: Identifiable {
             let isRead = await readOptions()
             let changes = (await log?.events ?? []).filter { $0.kind == .optionsChanged }
                 .compactMap { event in OptionsChanged(payload: event.payload).map { (at: event.seq, to: $0) } }
-            let isInLog = changes.contains { yes.isDone(by: $0.to, at: $0.at, mine: deviceId) }
+            let isInLog = changes.contains { yes.isDone(by: $0.to, at: $0.at, mine: deviceId) } || window.rows.contains { isRow($0, of: yes) }
             // The two were asked for at once, and a choice can lie between them. Or only the log says what the chat is on.
             if let last = changes.last { newestChoice = newest([newestChoice, Seen(backend: last.to.backend, seq: last.at)]) }
             let now = await settled(isRead: isRead, yes.backend, since: seq)
