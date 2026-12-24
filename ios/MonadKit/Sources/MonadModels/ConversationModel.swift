@@ -257,8 +257,8 @@ public final class ConversationModel: Identifiable {
     private var connections = 0
     /// Of each message the newest refusal that came. They are kept apart, because the window can be elsewhere.
     private var refusals: [String: Refusal] = [:]
-    /// Where the log has the newest change of the model or effort, or what it had when this phone made the last one that something waited for. What was
-    /// refused up to there is answered. Two in one declaration would not be observed.
+    /// Where the log has the newest change of the model or effort. Of one of this phone for which something waited it is where the log ended by then,
+    /// until its own row comes. What was refused up to there is answered. Two in one declaration would not be observed.
     private var lastChoice: Int64 = 0
     /// Of a choice that can have sent what waited, until the computer has said how its queue is since then.
     private var openChoice: UUID?
@@ -334,27 +334,26 @@ public final class ConversationModel: Identifiable {
     /// The same, unless somebody made another choice since, or the message went out since and waits for something else.
     private var openRefusal: OptionRefused? { heldRefusal.flatMap { $0.seq > max(lastChoice, messages[$0.what.promptId] ?? 0) ? $0.what : nil } }
 
-    /// The chat is on the computer's own loop, and can be handed to another provider.
-    private var isOnMonad: Bool { summary.map { ModelItem.isNative($0.backend) } == true && machine.info?.supportsProviders == true }
-
     /// Nil when nothing is on hold, as far as this phone knows.
     private var held: HeldQueue? {
         let count = machine.heldMessages(in: session)
         guard count > 0 else { return nil }
         return HeldQueue(
             count: count, first: machine.heldIds(in: session)?.first ?? "", heldFor: machine.heldFor(in: session), saysWhy: machine.info?.supportsDetails == true,
-            refused: openRefusal, needsSignature: summary?.needsSignature, isWritable: summary?.writable == true, isMonad: isOnMonad)
+            refused: openRefusal, needsSignature: summary?.needsSignature, isWritable: summary?.writable == true, isMonad: canChangeProvider)
     }
 
     /// Nil when none waits for another choice, as far as this phone knows. After a choice nobody knows until the computer has said it.
     public var waitsFor: WaitsFor? { openChoice == nil ? held?.waitsFor : nil }
 
-    /// What the next choice answers: the message that waits for one, and the newest event of the log that this phone knows by then. Nil when none does, by
-    /// the word of the computer and by what was refused here.
+    /// What the next choice answers.
     private struct Due {
+        /// The message that waits for it.
         let message: String
+        /// Where the log ended by then, as far as this phone knew. What was refused after that is not answered.
         let known: Int64
     }
+    /// Nil when nothing waits for a choice, by the word of the computer and by what was refused here.
     private var due: Due? {
         guard let message = heldRefusal?.what.promptId ?? (machine.heldFor(in: session) == .choice ? held?.first : nil) else { return nil }
         return Due(message: message, known: known)
@@ -369,7 +368,7 @@ public final class ConversationModel: Identifiable {
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
         guard one.state == .queued, let held, let refused = waitsFor?.refusal, refused.promptId == one.id else { return nil }
-        return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false, isMonad: isOnMonad)
+        return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false, isMonad: canChangeProvider)
     }
 
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. Where
@@ -379,7 +378,7 @@ public final class ConversationModel: Identifiable {
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {
         if let held = row.held { return RowNote(words: ModelWords.messageHeld, said: held.message) }
-        return RowNote(row.content, info: machine.info, mine: deviceId, isMonad: isOnMonad)
+        return RowNote(row.content, info: machine.info, mine: deviceId, isMonad: canChangeProvider)
     }
 
     // MARK: On screen
@@ -1427,7 +1426,8 @@ public final class ConversationModel: Identifiable {
         return nil
     }
     private var entries: [MachineInfo.Backend] { (machine.info?.backends ?? []) + (options?.own ?? []) }
-    /// By the entry of the model, or by another one of the same provider when that is gone. A chat on an address of its own shares only the name with those.
+    /// By the entry of the model, or by another one of the same provider when that is gone. A chat on an address of its own shares only the name with
+    /// those.
     private func provided(_ backend: String) -> MachineInfo.Provider? {
         guard let loop = LoopModel(backend) else { return nil }
         return entries.first { $0.id == backend }?.provider ?? (loop.hasAddress ? nil : entries.lazy.compactMap(\.provider).first { $0.id == loop.provider })
@@ -1441,7 +1441,7 @@ public final class ConversationModel: Identifiable {
     }
     /// What the chat is on by the last answer. An older computer says it only of the session.
     private var present: String? { options?.backend ?? summary?.backend }
-    /// Whether it can go to a model of any provider. Else it has only those of its own.
+    /// Whether it is on the computer's own loop, where it can go to a model of any provider. Else it has only those of its own.
     private var canChangeProvider: Bool { summary.map { machine.info?.canChangeProvider(on: $0.backend) == true } ?? false }
     /// Empty until the computer has said it. While the person chooses they stay as they are.
     public var modelGroups: [ModelGroup] { choosing.frozen ?? offer?.groups ?? [] }
@@ -1742,7 +1742,7 @@ public final class ConversationModel: Identifiable {
         let isRead = await readOptions(), isListed = await list
         agreement = nil
         guard screens > 0 else { return false }
-        let entry = isRead && isListed ? ((machine.info?.backends ?? []) + (options?.own ?? [])).first { $0.id == backend } : nil
+        let entry = isRead && isListed ? entries.first { $0.id == backend } : nil
         guard let entry, entry.provider?.ask.isEmpty == false else {
             outcome = .refused(ModelWords.nobodyNamed(machine.name))
             return false

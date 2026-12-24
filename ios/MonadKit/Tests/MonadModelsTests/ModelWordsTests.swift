@@ -61,12 +61,13 @@ import Testing
     ]
     /// What is no sentence.
     private static let parts = titles + [
-        ModelWords.messageHeld, ModelWords.refusedAsSaid, ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid, ModelWords.spokenModel("claude-x", effort: nil, isPaid: true),
+        ModelWords.messageHeld, ModelWords.refusedAsSaid, ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow, ModelWords.paid,
+        ModelWords.spokenModel("claude-x", effort: nil, isPaid: true),
         ModelWords.chosen("claude-x", under: "Anthropic, paid by use"), agreed(by: "Duo", deviceId: "duo"),
         ModelWords.spoken(ModelItem(ModelChoice(id: "claude-x", name: "claude-x"), on: "native:anthropic/claude-x"), under: "Anthropic, paid by use", isMarked: true),
     ]
-    private static let all = changes + refusals + notices + Array(Set(onHold)) + captions + [ModelWords.didNotArrive, ModelWords.tooLong] + atAStart + inASession + whereAProviderIsChosen
-        + [switched("native:pc/qwen", by: "Duo", deviceId: "duo")]
+    private static let all = changes + refusals + notices + Array(Set(onHold)) + captions + [ModelWords.didNotArrive, ModelWords.tooLong] + atAStart
+        + inASession + whereAProviderIsChosen + [switched("native:pc/qwen", by: "Duo", deviceId: "duo")]
 
     /// On a computer that says who gets a chat.
     private static let provider = MachineInfo(id: "m", name: "Studio", platform: "darwin", version: "0.4.0", capabilities: ["options-v1", "providers-v1"], backends: [])

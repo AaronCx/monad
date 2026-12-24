@@ -108,7 +108,8 @@ public struct OptionsChanged: Codable, Hashable, Sendable {
 }
 
 /// What an `error` event says when the vendor did not take the session's model or effort, or its provider cannot be used or nobody agreed to it,
-/// so that a message never reached it. That message is at the front of the queue again, and once it goes on, the log has a second prompt with its id. An error of any other kind is none of these.
+/// so that a message never reached it. That message is at the front of the queue again, and once it goes on, the log has a second prompt with its
+/// id. An error of any other kind is none of these.
 public struct OptionRefused: Codable, Hashable, Sendable {
     public struct Option: OpenEnum {
         public let rawValue: String

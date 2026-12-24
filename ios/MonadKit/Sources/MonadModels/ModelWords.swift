@@ -29,7 +29,7 @@ public enum ModelWords {
     /// Above the models of a provider. `isAlone`: no other one is on the computer itself.
     static func title(_ provider: MachineInfo.Provider, on machine: String, isAlone: Bool) -> String {
         guard provider.here, isAlone else { return Exact.shown(provider.inWords(on: machine)) }
-        return Exact.shown("On \(machine)\(provider.paid ? ", paid by use" : "")")
+        return Exact.shown("On \(machine)\(provider.paid ? MachineInfo.Provider.paidByUse : "")")
     }
     /// At a model that is not in the list of the computer.
     static let onlyHere = "Only in this chat"
@@ -37,7 +37,7 @@ public enum ModelWords {
     public static let paid = ", paid"
     /// The same to VoiceOver.
     static func spokenModel(_ model: String, effort: String?, isPaid: Bool) -> String {
-        "\(self.model), \(Exact.shown(model))\(effort.map { ", effort \($0)" } ?? "")\(isPaid ? ", paid by use" : "")"
+        "\(self.model), \(Exact.shown(model))\(effort.map { ", effort \($0)" } ?? "")\(isPaid ? MachineInfo.Provider.paidByUse : "")"
     }
     /// A row to VoiceOver, which does not see the title above it. `title` is that of its group.
     public static func spoken(_ item: ModelItem, under title: String?, isMarked: Bool) -> String {
@@ -78,7 +78,8 @@ public enum ModelWords {
     static func nobodyNamed(_ machine: String) -> String { "\(machine) did not say who would get this chat. Nothing changed." }
     /// The sentence can read as before.
     static func settingsChanged(_ machine: String) -> String { "The settings on \(machine) changed, perhaps only the address. Nothing changed for this chat." }
-    static let tooLate = "That did not count: it came too late. Agree once more."
+    static let tooLate = "\(cameTooLate) Agree once more."
+    private static let cameTooLate = "That did not count: it came too late."
     static func unsureYes(_ machine: String) -> String {
         "Not sure whether \(machine) got your yes. Choose the model again. If it asks once more, the yes did not count."
     }
@@ -89,7 +90,7 @@ public enum ModelWords {
     public static let start = "Start"
     /// The sentence can read as before: perhaps only the address is another one.
     static func changedBeforeTheStart(_ machine: String) -> String { "The settings on \(machine) changed. Read this once more." }
-    static let tooLateToStart = "That did not count: it came too late. Start once more."
+    static let tooLateToStart = "\(cameTooLate) Start once more."
 
     // MARK: A change, in the conversation
 
@@ -122,7 +123,7 @@ public enum ModelWords {
 
     /// At its text, where that is not said to wait.
     public static let didNotArrive = "The agent did not get this."
-    static let tooLong = "The agent did not get this. The chat is too long for its model."
+    static let tooLong = "\(didNotArrive) The chat is too long for its model."
 
     /// The computer says of a message that waits why it does.
     static let messageHeld = "A message waits. The computer said:"
@@ -134,29 +135,35 @@ public enum ModelWords {
 
     /// At the message, while it waits.
     static func queued(_ option: OptionRefused.Option, canStartOthers: Bool, isMonad: Bool = false) -> String {
-        "Queued. \(isMonad ? "Its model did not get it." : sentence(notAccepted(option)))" + (canStartOthers ? " Taking it back can start the others." : "")
+        "Queued. \(why(option, isMonad: isMonad))" + (canStartOthers ? " Taking it back can start the others." : "")
     }
 
-    /// Where one writes. "Can" and "if": a stop or a restart of the computer lets only a message send what waits, and one that was sent
+    /// Where one writes, and more follows.
+    static func waiting(_ count: Int) -> String { count == 1 ? "1 message waits here" : "\(count) messages wait here" }
+
+    /// The same where another choice helps. "Can" and "if": a stop or a restart of the computer lets only a message send what waits, and one that was sent
     /// before the switch to fix mode is not signed. `isMonad`: the model can be the right one, and only its provider was not set up, or nobody had
     /// agreed to it. `isSigned`: messages are signed there, or it is not known.
     static func notice(_ waits: ConversationModel.WaitsFor, _ count: Int, isMonad: Bool = false, isSigned: Bool = true) -> String {
         let option = waits.refusal.refused
-        let other = switch option {
+        let choice = switch option {
+        case _ where isMonad: "a model, the same one or another"
         case .model: "another one"
         case .effort: "another one or a model"
         default: "another model or effort"
         }
-        let why = isMonad
-            ? "\(count == 1 ? "Its model did not get it." : "The model did not get the first one.") Choose a model, the same one or another, then"
-            : "\(sentence(notAccepted(option, count))) Choose \(other), then"
-        let what = "\(count == 1 ? "1 message waits" : "\(count) messages wait") here. \(why)"
+        let what = "\(waiting(count)). \(why(option, count, isMonad: isMonad)) Choose \(choice), then"
         return switch waits {
         case .choice: "\(what) \(count == 1 ? "it" : "they") can go out."
         case .choiceAndMessage where isSigned:
             "\(what) send a message. If \(count == 1 ? "this one was" : "they were") signed, that can start \(count == 1 ? "it" : "them") first."
         case .choiceAndMessage: "\(what) send a message. That can start \(count == 1 ? "it" : "them") first."
         }
+    }
+
+    private static func why(_ option: OptionRefused.Option, _ count: Int = 1, isMonad: Bool) -> String {
+        guard isMonad else { return sentence(notAccepted(option, count)) }
+        return count == 1 ? "Its model did not get it." : "The model did not get the first one."
     }
 
     private static func notAccepted(_ option: OptionRefused.Option, _ count: Int = 1) -> String {

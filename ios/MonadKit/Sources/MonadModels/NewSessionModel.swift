@@ -195,7 +195,7 @@ public final class NewSessionModel {
     /// and perhaps a paid one.
     private var firstChoice: ModelItem? { (model == nil || isOpen) && frozen == nil ? offer.harnesses.first { $0.state != .off }.flatMap(first) : nil }
     /// Nobody should begin with a bill because of the order in a file.
-    private func first(of harness: ModelOffer.Harness) -> ModelItem? { harness.items.first { entry(of: $0)?.provider?.paid != true } ?? harness.items.first }
+    private func first(of harness: ModelOffer.Harness) -> ModelItem? { harness.items.first { $0.provider?.paid != true } ?? harness.items.first }
     private func chooseFirst() {
         guard let firstChoice else { return }
         if firstChoice.id != model?.id { model = firstChoice }
@@ -324,8 +324,7 @@ public final class NewSessionModel {
     }
 
     /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
-    private func entry(of model: ModelItem) -> MachineInfo.Backend? { machine?.info?.backends?.first { $0.id == model.backend } }
-    private var entry: MachineInfo.Backend? { model.flatMap(entry) }
+    private var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.first { $0.id == model.backend } } }
 
     /// Whether the button of the sheet leads to the page, and only the one there starts.
     public var needsPage: Bool { entry?.provider?.needsPage == true }

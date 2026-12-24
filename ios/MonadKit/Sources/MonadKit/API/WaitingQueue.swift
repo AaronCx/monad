@@ -1,9 +1,10 @@
-/// What a held queue waits for, in the words of a computer with details-v1. A person's message lets it try again in each case. A word of a later
-/// computer is none of these: it is not known then, as from an older one, and all that can be said is that the messages wait.
+/// What a held queue waits for, in the words of a computer with details-v1. A person's message lets it try again in each case, and where messages
+/// are not signed so does taking one back. A word of a later computer is none of these: it is not known then, as from an older one, and all that
+/// can be said is that the messages wait.
 public enum HeldFor: String, Codable, Hashable, Sendable {
-    /// A person's message, and nothing else.
+    /// Only for that.
     case message
-    /// Another model or effort sends it too, the same one named again, and the agreement to its provider.
+    /// Another model or effort sends it too. On monad's own loop so does the same model named once more, and the agreement to its provider.
     case choice
     /// It goes out by itself once the session asks again.
     case asking

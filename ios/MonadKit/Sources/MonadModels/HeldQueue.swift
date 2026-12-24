@@ -35,7 +35,7 @@ struct HeldQueue: Equatable {
     /// Where one writes.
     var notice: String {
         if let waitsFor { return ModelWords.notice(waitsFor, count, isMonad: isMonad, isSigned: !saysWhy || needsSignature != false) }
-        let what = count == 1 ? "1 message waits here" : "\(count) messages wait here"
+        let what = ModelWords.waiting(count)
         switch heldFor {
         case .asking: return "\(what) until this session asks again."
         case .switching: return "\(what) while the computer changes how this session works."

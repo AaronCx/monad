@@ -307,7 +307,7 @@ extension NewSessionModel {
     // MARK: What the computer says
 
     /// When the computer says that its folders changed. While a read is under way there is no second one, and one more after it, however often it
-    /// was said. Not while the page is open, which is read by then.
+    /// was said. Not while the page of who gets it lies over the sheet.
     func readFoldersAtNews() async {
         var (of, seen) = (machine?.id, machine?.folderNews)
         for await (computer, news, isFree) in Observations({ (self.machine?.id, self.machine?.folderNews, self.reads == 0 && self.page == nil) }) {

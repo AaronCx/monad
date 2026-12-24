@@ -27,9 +27,11 @@ public struct MachineInfo: Codable, Hashable, Sendable {
 
         public var isCompany: Bool { name != id }
 
+        /// Behind whatever is said to have a price.
+        public static let paidByUse = ", paid by use"
         /// In a few words, for a title and for what a person confirms: "Anthropic, paid by use", "pc, on another computer", "studio, on Mac mini".
         public func inWords(on machine: String) -> String {
-            name + (isCompany ? "" : here ? ", on \(machine)" : ", on another computer") + (paid ? ", paid by use" : "")
+            name + (isCompany ? "" : here ? ", on \(machine)" : ", on another computer") + (paid ? Self.paidByUse : "")
         }
     }
 
