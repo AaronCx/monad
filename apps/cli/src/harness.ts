@@ -1,4 +1,4 @@
-import { type CodexLookOptions, type CodexSignInOptions, hasCodexSignIn, requireCodex, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
+import { type CodexSignInOptions, hasCodexSignIn, requireCodex, signInCodex, signOutCodex, type WhyNoCodexOptions, whyNoCodex } from "@aaroncx/backends";
 import { type HarnessEntry, ListHarnessesResponseSchema } from "@aaroncx/protocol";
 import { claudeLoginCommand } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon } from "./daemon.ts";
@@ -104,7 +104,7 @@ not know of this one. A new login ends the one from before at once. logout codex
 `;
 
 /** For tests, what they put in the place of the issuer, of the computer and of Codex. */
-export type CodexLoginOptions = CodexSignInOptions & Pick<CodexLookOptions, "passedOn" | "pair">;
+export type CodexLoginOptions = CodexSignInOptions & Pick<WhyNoCodexOptions, "passedOn" | "pair">;
 
 /** Has `work` end when somebody ends this program, or its terminal: Codex would go on alone, and sign them in later. */
 async function untilStopped<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {

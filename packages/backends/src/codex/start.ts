@@ -37,6 +37,8 @@ export interface CodexStart {
   /** The adapter's command line and its whole environment. */
   command: string[];
   env: Env;
+  /** The gate's own command line and the folder that it starts in, for a look at it without the adapter. */
+  gate: { command: string[]; cwd: string };
   /**
    * Throws a GateError unless the gate itself has reported that Codex asks in this conversation. Before that no message
    * may go out: a Codex without the gate starts and answers just as well.
@@ -133,16 +135,17 @@ function lineOf(pid: number): string {
 export const nowhereElse = (testServer: string | undefined): Env =>
   testServer === undefined ? {} : { HTTPS_PROXY: testServer, ALL_PROXY: testServer, NO_PROXY: "127.0.0.1" };
 
-/** What the adapter starts in Codex's place: a compiled monad itself, and from source a launcher in the start's folder. */
-function gateProgram(folder: string): { path: string; env: Env } {
+/** What the adapter starts in Codex's place, and what that is: a compiled monad itself, and from source a launcher in the start's folder. */
+function gateProgram(folder: string): { path: string; command: string[]; env: Env } {
   if (isCompiled(import.meta.dir)) {
-    return { path: process.execPath, env: {} };
+    return { path: process.execPath, command: [process.execPath], env: {} };
   }
   const isWindows = process.platform === "win32";
   const path = join(folder, isWindows ? "codex-gate.cmd" : "codex-gate");
   writeFileSync(path, isWindows ? LAUNCHER.win32 : LAUNCHER.posix);
   chmodSync(path, 0o700);
-  return { path, env: { MONAD_BUN: process.execPath, MONAD_GATE_SOURCE: join(import.meta.dir, "gate-main.ts") } };
+  const source = join(import.meta.dir, "gate-main.ts");
+  return { path, command: [process.execPath, source], env: { MONAD_BUN: process.execPath, MONAD_GATE_SOURCE: source } };
 }
 
 /**
@@ -187,7 +190,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));
   const dispose = () => takeAway(folder);
   try {
-    const gate = options.program === undefined ? gateProgram(folder) : { path: options.program, env: {} };
+    const gate = options.program === undefined ? gateProgram(folder) : { path: options.program, command: [options.program], env: {} };
     // The adapter starts a Codex of its own, without the gate, when it is given no path. A path that leads nowhere it
     // cannot start.
     if (!existsSync(gate.path)) {
@@ -209,6 +212,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
     return {
       command: [node, adapter],
       env: { ...base, ...git, ...gate.env, ...nowhereElse(options.testServer), NO_BROWSER: "1", CODEX_PATH: gate.path, [CODEX_GATE_ENV]: path },
+      gate: { command: gate.command, cwd: folder },
       ended,
       opened,
       confirm(session) {

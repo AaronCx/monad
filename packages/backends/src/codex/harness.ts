@@ -14,6 +14,9 @@ type Env = Record<string, string | undefined>;
  */
 export const OWN_SIGN_IN = ["-c", 'cli_auth_credentials_store="file"'];
 
+/** What to do where nobody is signed in, wherever somebody hears of it. */
+export const SIGN_IN = "Codex is not signed in. On the computer run: monad harness login codex";
+
 /** The environment of a Codex that monad runs for its sign-in: `base` is a vendor's (defaultChildEnv), so no key is in it. */
 export const signInEnv = (base: Env, own: Env): Env => ({ ...base, ...NO_REPOSITORY, CODEX_HOME: codexHome(own) });
 
