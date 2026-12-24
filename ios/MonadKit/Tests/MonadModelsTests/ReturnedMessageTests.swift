@@ -1108,6 +1108,18 @@ extension FakeMachine {
         await screen.app.end()
     }
 
+    /// The row of this phone's own choice can be there before the answer, and the computer has said by then how its queue is.
+    @Test(arguments: [false, true]) func theAnswerCanComeAfterItsRow(isOlder: Bool) async throws {
+        let screen = try await open(mode: .fix, isOlder: isOlder)
+        await screen.send("go")
+        try await screen.isShown(["refused: model"], ["go: queued"])
+        try await says(screen, Self.choiceAndMessage)
+        await screen.line.after("PUT options") { try await eventually("the row") { await screen.talk.heldNotice == Self.todayInFixMode } }
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.heldNotice == Self.todayInFixMode && screen.talk.waitsFor == nil)
+        await screen.app.end()
+    }
+
     /// The row that says what was not accepted is not there yet. The computer says that a choice helps, and that is said at the message too.
     @Test func theWordOfTheComputerIsEnoughAtTheMessage() async throws {
         let screen = try await openWithOneThatStarts()

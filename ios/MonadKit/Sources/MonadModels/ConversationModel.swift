@@ -976,10 +976,11 @@ public final class ConversationModel: Identifiable {
     /// Somebody chose another model or effort. What waited for that can have gone out by now. What was refused after it still waits.
     private func chose() { if due != nil, openRefusal == nil { openChoice = UUID() } }
 
-    /// This phone did, and `due` is what that answers. No event says it where the model is the one of before, and any other can take a while.
+    /// This phone did, and `due` is what that answers. No event says it where the model is the one of before, and any other can take a while. One that
+    /// was here before the answer has counted already, and the computer was asked by then.
     private func chose(_ due: Due?) {
-        guard let due else { return }
-        lastChoice = max(lastChoice, due.known)
+        guard let due, lastChoice <= due.known else { return }
+        lastChoice = due.known
         chose()
     }
 
