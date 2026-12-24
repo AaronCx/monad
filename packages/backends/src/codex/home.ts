@@ -1,5 +1,5 @@
-import { chmodSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, join } from "node:path";
 import { monadStateDir, replaceOwnFile } from "@aaroncx/engine";
 import { envValue } from "../claude.ts";
 
@@ -73,10 +73,26 @@ export function machineFolder(env: Env = process.env, platform: NodeJS.Platform 
     : "/etc/codex";
 }
 
-/** Why nothing may start with what is on the disk, in a sentence for a person, or undefined. */
-export function strangeSettings(home: string, machine: string = machineFolder()): string | undefined {
+/** The text of a file, or undefined where it cannot be read. */
+function textOf(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Why nothing may start with what is on the disk, in a sentence for a person, or undefined. `wrote` is what monad wrote
+ * into the home (writeCodexHome), which has to be there as it was.
+ */
+export function strangeSettings(home: string, machine: string = machineFolder(), wrote: Record<string, string> = {}): string | undefined {
   if (namesIn(machine).length > 0) {
     return `This computer has settings for Codex that hold for everybody on it, in ${machine}. They can let Codex act without a question, so monad does not start it.`;
+  }
+  const changed = Object.entries(wrote).flatMap(([path, text]) => (textOf(path) === text ? [] : [basename(path)]));
+  if (changed.length > 0) {
+    return `monad's own settings for Codex, in ${home}, changed after monad wrote them: ${changed.join(", ")}. They could let Codex act without a question, so monad does not go on with it. The next start writes them anew.`;
   }
   const strange = [
     ...namesIn(home).filter((name) => !CODEX_MAKES.some((made) => made.test(name))),
@@ -131,13 +147,28 @@ export interface CodexFacts {
   featuresOn: string[];
 }
 
-/** Makes the home and writes Codex's settings anew. Gives its real path, under which Codex names it. */
-export function writeCodexHome(home: string, facts: CodexFacts, testServer?: string): string {
+export interface OwnHome {
+  /** Its real path, under which Codex names it. */
+  path: string;
+  /** The text of each file that monad wrote there, by its path. */
+  wrote: Record<string, string>;
+}
+
+/** Makes the home and writes Codex's settings anew. */
+export function writeCodexHome(home: string, facts: CodexFacts, testServer?: string): OwnHome {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   chmodSync(home, 0o700);
-  const real = realpathSync.native(home);
-  const catalog = join(real, "models.json");
-  replaceOwnFile(catalog, facts.catalog);
-  replaceOwnFile(join(real, "config.toml"), codexSettings({ catalog, featuresOn: facts.featuresOn, testServer }));
-  return real;
+  const path = realpathSync.native(home);
+  const catalog = join(path, "models.json");
+  const wrote = {
+    [catalog]: facts.catalog,
+    [join(path, "config.toml")]: codexSettings({ catalog, featuresOn: facts.featuresOn, testServer }),
+  };
+  for (const [file, text] of Object.entries(wrote)) {
+    // Not where it is there already, from another session's start: on Windows nobody can read a file while it is replaced.
+    if (textOf(file) !== text) {
+      replaceOwnFile(file, text);
+    }
+  }
+  return { path, wrote };
 }

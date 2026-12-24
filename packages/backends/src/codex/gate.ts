@@ -190,15 +190,16 @@ export class Gate {
       return this.refuse(id);
     }
     const model = typeof params.model === "string" ? params.model : undefined;
-    await this.checkSettings();
     await this.try(model);
     const which = method === "thread/resume" ? { threadId: params.threadId, excludeTurns: true } : {};
-    const answer = await this.ask(method, { ...which, cwd, model, ...START });
+    const answer = await this.converse(method, { ...which, cwd, model, ...START });
     this.checkPolicy(answer, answer.sandbox);
     if (!this.tried.has(answer.model)) {
       // A conversation goes on with the model that it had.
       await this.try(answer.model);
     }
+    // What came in just before Codex read its settings counts in this conversation.
+    await this.checkSettings();
     this.threads.set(answer.thread.id, answer.model);
     this.options.proved(answer.thread.id);
     this.options.toAdapter({ id, result: answer });
@@ -305,9 +306,18 @@ export class Gate {
     }
   }
 
+  /**
+   * Has Codex start a conversation or go on with one, the adapter's or the trial's. Codex reads its settings and rules
+   * anew for each, and can start a program that they name at once. So they are looked at directly before.
+   */
+  private async converse(method: string, params: Json): Promise<Json> {
+    await this.checkSettings();
+    return this.ask(method, params);
+  }
+
   /** That no settings count but monad's own, and no feature is on that monad does not know. */
   private async checkSettings(): Promise<void> {
-    // Codex reads its rules anew for each conversation, and says nothing of them.
+    // Codex says nothing of its rules, and calls its own settings the same whatever is in them.
     const onDisk = this.options.strange();
     if (onDisk !== undefined) {
       throw new GateError(onDisk);
@@ -354,7 +364,7 @@ export class Gate {
   private async tryNow(model: string | undefined): Promise<void> {
     const { folder: cwd, trial } = this.options;
     const start = { cwd, model, modelProvider: TRIAL_PROVIDER, ephemeral: true, sandbox: "read-only" };
-    const { approvalPolicy, thread, ...started } = await this.ask("thread/start", start);
+    const { approvalPolicy, thread, ...started } = await this.converse("thread/start", start);
     if (approvalPolicy !== "untrusted" || started.cwd !== cwd) {
       throw new GateError(`Codex does not hold this folder for one where it has to ask. ${NO_SESSION}`);
     }

@@ -39,6 +39,8 @@ let codex: {
   trialAsks: boolean;
   /** Its own no to a conversation that goes on. */
   refuses?: { code: number; message: string };
+  /** Happens when a request comes in, before its answer. */
+  meanwhile?: (message: Message) => void;
 };
 let sent: Message[];
 let answers: Message[];
@@ -66,6 +68,7 @@ beforeEach(() => {
   let threads = 0;
   const reply = ({ id, method, params = {} }: Message) => {
     const give = (result: unknown) => gate.fromCodex({ id, result });
+    codex.meanwhile?.({ id, method, params });
     switch (method) {
       case "initialize":
         return give(codex.initialize);
@@ -142,7 +145,8 @@ async function endedBy(action: () => unknown): Promise<string> {
   throw new Error("Codex may go on");
 }
 
-const reaches = (method: string) => sent.some((message) => message.method === method);
+const reaches = (method: string, thread?: string) =>
+  sent.some((message) => message.method === method && (thread === undefined || message.params?.threadId === thread));
 
 describe("the requests of the adapter's", () => {
   test("of all that the pinned Codex has, only these go through", async () => {
@@ -205,9 +209,11 @@ describe("the requests of the adapter's", () => {
     };
     const thread = await start(wanted);
     const asks = { cwd: folder, model: "other", approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: "workspace-write" };
-    expect(sent.at(-1)).toEqual({ id: expect.any(String), method: "thread/start", params: asks });
+    // After it only the settings are looked at once more.
+    const last = (method: string) => sent.findLast((message) => message.method === method);
+    expect(last("thread/start")).toEqual({ id: expect.any(String), method: "thread/start", params: asks });
     await ask("thread/resume", { threadId: thread, cwd: folder, ...wanted });
-    expect(sent.at(-1)).toEqual({ id: expect.any(String), method: "thread/resume", params: { threadId: thread, excludeTurns: true, ...asks } });
+    expect(last("thread/resume")).toEqual({ id: expect.any(String), method: "thread/resume", params: { threadId: thread, excludeTurns: true, ...asks } });
     expect(proved).toEqual([thread, thread]);
   });
 
@@ -327,6 +333,41 @@ describe("Codex may not start", () => {
       expect({ proved, ended }).toEqual({ proved: [], ended: [sentence] });
     });
   }
+
+  describe("when something came in that monad does not know", () => {
+    const NAME: Record<string, Partial<typeof codex>> = {
+      "on the disk": { strange: "a rule" },
+      "in Codex's settings": settings({ type: "project" }),
+      "among Codex's features": { features: [{ name: "apps", enabled: true }] },
+    };
+    const isTrial = ({ params }: Message) => params?.ephemeral === true;
+    const starts = (): string[] => sent.filter(({ method }) => method === "thread/start").map((message) => (isTrial(message) ? "the trial" : "the conversation"));
+    /** When it comes in, before Codex answers this request, and which conversations Codex has started by the end. */
+    const MOMENTS: Array<[string, (message: Message) => boolean, string[]]> = [
+      ["while the trial starts", (message) => message.method === "thread/start" && isTrial(message), ["the trial"]],
+      ["while the trial runs", (message) => message.method === "turn/start", ["the trial"]],
+      ["while the conversation starts", (message) => message.method === "thread/start" && !isTrial(message), ["the trial", "the conversation"]],
+    ];
+    for (const [where, change] of Object.entries(NAME)) {
+      for (const [when, isNow, started] of MOMENTS) {
+        test(`${where}, ${when}: no conversation`, async () => {
+          codex.meanwhile = (message) => void (isNow(message) && Object.assign(codex, change));
+          await endedBy(() => start());
+          expect(answers).toEqual([{ id: count, error: { code: -32000, message: ended[0] as string } }]);
+          expect({ proved, starts: starts() }).toEqual({ proved: [], starts: started });
+        });
+      }
+
+      test(`${where}, before a message with another model: Codex starts not even the trial`, async () => {
+        const threadId = await start();
+        Object.assign(codex, change);
+        const before = starts();
+        await endedBy(() => ask("turn/start", { threadId, input: [{ type: "text", text: "go" }], model: "second" }));
+        expect(starts()).toEqual(before);
+        expect(reaches("turn/start", threadId)).toBe(false);
+      });
+    }
+  });
 
   test("but it may say that it holds a command tighter than monad wants, as it does on Windows", async () => {
     codex.said = { sandbox: { type: "readOnly", networkAccess: false } };

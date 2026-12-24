@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { codexHome, codexSettings, machineFolder, strangeSettings, writeCodexHome } from "../../src/codex/home.ts";
@@ -30,7 +30,7 @@ test("it is in monad's state folder", () => {
 test("the settings are written anew each time, for the owner alone, and the sign-in stays", () => {
   put(join(home, "config.toml"), 'approval_policy = "never"');
   put(join(home, "auth.json"), "made up");
-  expect(writeCodexHome(home, FACTS)).toBe(home);
+  expect(writeCodexHome(home, FACTS).path).toBe(home);
   const settings = Bun.TOML.parse(readFileSync(join(home, "config.toml"), "utf8"));
   expect(settings).toEqual({
     model_catalog_json: join(home, "models.json"),
@@ -48,6 +48,25 @@ test("the settings are written anew each time, for the owner alone, and the sign
   if (process.platform !== "win32") {
     expect([home, join(home, "config.toml"), join(home, "models.json")].map((path) => statSync(path).mode & 0o777)).toEqual([0o700, 0o600, 0o600]);
   }
+});
+
+test("what monad wrote there may not change, and a second session's start changes nothing", () => {
+  const { wrote } = writeCodexHome(home, FACTS);
+  const [settings, models] = [join(home, "config.toml"), join(home, "models.json")];
+  const inodes = () => [settings, models].map((path) => statSync(path).ino);
+  const before = inodes();
+  writeCodexHome(home, FACTS);
+  // The files are not even written again: on Windows Codex could not read them at that moment.
+  expect(inodes()).toEqual(before);
+  expect(strangeSettings(home, machine, wrote)).toBeUndefined();
+
+  const sentence = (names: string) =>
+    `monad's own settings for Codex, in ${home}, changed after monad wrote them: ${names}. They could let Codex act without a question, so monad does not go on with it. The next start writes them anew.`;
+  writeFileSync(models, '{"models":[{}]}');
+  expect(strangeSettings(home, machine, wrote)).toBe(sentence("models.json"));
+  rmSync(settings);
+  expect(strangeSettings(home, machine, wrote)).toBe(sentence("models.json, config.toml"));
+  expect(strangeSettings(home, machine, writeCodexHome(home, FACTS).wrote)).toBeUndefined();
 });
 
 test("a server for tests is on this computer and nowhere else", () => {

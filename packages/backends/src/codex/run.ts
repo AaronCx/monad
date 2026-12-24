@@ -103,10 +103,12 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
     throw new GateError(strange);
   }
   const [facts] = await Promise.all([factsOf(codex, own), requireSandbox(codex, own)]);
-  const realHome = writeCodexHome(home, facts, testServer);
+  const { path: realHome, wrote } = writeCodexHome(home, facts, testServer);
   const trial = new TrialModel();
   const trust = `projects={${quoted(folder)}={trust_level="untrusted"}}`;
-  const child = Bun.spawn([...codex, "app-server", ...trial.flags, "-c", trust], {
+  // Codex begins with its model server when it starts, before the gate can look at the settings again. One that these name
+  // could have a program of its own that signs in.
+  const child = Bun.spawn([...codex, "app-server", ...trial.flags, "-c", 'model_provider="openai"', "-c", trust], {
     // A folder of monad's own: Codex would look for settings where it starts.
     cwd: own,
     env: codexEnv(realHome),
@@ -124,7 +126,7 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
     home: realHome,
     folder,
     trial,
-    strange: () => strangeSettings(home, machine),
+    strange: () => strangeSettings(home, machine, wrote),
     toCodex: (message) => write(child.stdin, message),
     toAdapter: (message) => write(toAdapter, message),
     proved: (thread) => report({ proved: thread }),
