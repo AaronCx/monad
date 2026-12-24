@@ -110,7 +110,7 @@ struct NewSessionScreen: View {
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: Look.Gap.wide)) : AnyLayout(VStackLayout(alignment: .leading, spacing: Look.Gap.wide))
             layout {
                 if offer.showsHarnesses || offer.noneWorks { harnesses(offer).frame(width: isBeside ? 160 : nil, alignment: .leading) }
-                if hasList { models(offer) }
+                if hasList { models }
             }
             .gesture(FingerDown(act: touched))
         }
@@ -145,9 +145,9 @@ struct NewSessionScreen: View {
         .accessibilityFocused($heardHarness, equals: harness.id)
     }
 
-    private func models(_ offer: ModelOffer) -> some View {
+    private var models: some View {
         ModelList(
-            groups: new.modelGroups, marked: new.model?.id,
+            computer: computer, groups: new.modelGroups, marked: new.model?.id,
             efforts: new.showsEfforts ? EffortChoice(values: new.efforts, marked: new.effort) { effort in
                 touched()
                 new.effort = effort
@@ -156,6 +156,7 @@ struct NewSessionScreen: View {
                 touched()
                 new.model = model
             },
+            lookAgain: { Task { await new.lookAgain() } },
             heard: { isInside in
                 isHeardInList = isInside
                 touched()
@@ -163,7 +164,6 @@ struct NewSessionScreen: View {
         ) {
             if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
             if let notice = new.instructionsNotice { QuietLine(text: notice) }
-            ForEach(offer.harnesses.first { $0.id == new.harness }?.off ?? []) { why($0.name, [reason($0)]) }
             if let model = new.model {
                 Text(verbatim: "\(computer) · \(Exact.shown(model.backend))").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
                 QuietLine(text: "The computer chooses the endpoint. It may send messages and session context to a remote provider.")

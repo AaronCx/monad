@@ -28,6 +28,7 @@ struct ModelScreen: View {
             }
             .frame(maxWidth: Look.readingWidth, alignment: .leading).padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
+        .begins(at: talk.markedModel, hasRows: !talk.modelGroups.isEmpty)
         .background { Look.page.ignoresSafeArea() }
         // Below, where they move no row and are in sight wherever the tap was.
         .bottomBar(isShown: isChangingUnseen || problem != nil || !notices.isEmpty) {
@@ -51,13 +52,14 @@ struct ModelScreen: View {
 
     private var list: some View {
         ModelList(
-            groups: talk.modelGroups, marked: talk.markedModel, busy: talk.isChoosing ? tapped : nil,
+            computer: Exact.shown(talk.machine.name), groups: talk.modelGroups, marked: talk.markedModel, busy: talk.isChoosing ? tapped : nil,
             canChoose: talk.canChoose && !isChangingUnseen,
             efforts: talk.showsEfforts
                 ? EffortChoice(values: talk.efforts, marked: talk.markedEffort, canBeDefault: talk.canChooseDefault, note: talk.effortsNote) {
                     choose(.effort($0), effort: $0)
                 } : nil,
             choose: { choose(.model($0.id), model: $0.choice?.id) },
+            lookAgain: { Task { await talk.lookAgain() } },
             heard: { talk.touched(stays: $0) }
         ) {
             if let note = talk.turnNote { QuietLine(text: note) }

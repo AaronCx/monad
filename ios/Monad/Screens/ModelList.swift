@@ -3,8 +3,8 @@ import MonadModels
 import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 
-/// What can be tapped in a `ModelList`: a model by the id of its row, or an effort by the computer's word for it.
-enum ModelPart: Hashable { case model(String), effort(String) }
+/// What can be tapped in a `ModelList`: a model by the id of its row, an effort by the computer's word for it, or what does not work by its backend.
+enum ModelPart: Hashable { case model(String), effort(String), off(String) }
 
 /// The efforts in a `ModelList`.
 struct EffortChoice {
@@ -23,6 +23,8 @@ struct EffortChoice {
 /// The models that a session can run on, and the efforts of the marked one. It knows no session: whoever shows it says what is marked and what
 /// a tap does. All of them are buttons and none is a part of a Picker, because a tap on what is marked counts too.
 struct ModelList<Under: View>: View {
+    /// The name of the computer, to be shown as it is.
+    var computer: String
     var groups: [ModelGroup]
     /// The id of a row.
     var marked: String?
@@ -33,27 +35,19 @@ struct ModelList<Under: View>: View {
     /// Nil where there is nothing to say of efforts.
     var efforts: EffortChoice?
     var choose: (ModelItem) -> Void
+    /// A tap on something that cannot be chosen. The person can have put it right just now.
+    var lookAgain: () -> Void
     /// VoiceOver came to something in here, or left it all.
     var heard: (_ isInside: Bool) -> Void = { _ in }
     /// Between the models and their efforts.
     @ViewBuilder var under: Under
     @AccessibilityFocusState private var focus: ModelPart?
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.Gap.wide) {
             Titled(ModelWords.model) {
-                ForEach(groups) { group in
-                    if let title = group.title {
-                        Text(verbatim: Exact.shown(title)).font(.footnote).foregroundStyle(Look.quiet).padding(.leading, Look.Gap.hair).accessibilityAddTraits(.isHeader)
-                    }
-                    VStack(spacing: 0) {
-                        ForEach(group.items) { item in
-                            if item.id != group.items.first?.id { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.medium) }
-                            row(item)
-                        }
-                    }
-                    .card()
-                }
+                ForEach(groups) { part($0) }
                 under
             }
             if let efforts {
@@ -70,13 +64,35 @@ struct ModelList<Under: View>: View {
         .onChange(of: focus) { heard(focus != nil) }
     }
 
-    private func row(_ item: ModelItem) -> some View {
+    /// The models of one provider, or all of them where nobody is named, and below them what of it does not work.
+    private func part(_ group: ModelGroup) -> some View {
+        VStack(alignment: .leading, spacing: Look.Gap.small) {
+            if let title = group.title { StayingTitle(text: title) }
+            if !group.items.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(group.items) { item in
+                        // One view for each, or the line would be what the page scrolls to.
+                        VStack(spacing: 0) {
+                            if item.id != group.items.first?.id { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.medium) }
+                            row(item, under: group.title)
+                        }
+                    }
+                }
+                .card()
+            }
+            ForEach(group.off) { off($0) }
+        }
+        .coordinateSpace(.named(StayingTitle.group))
+    }
+
+    private func row(_ item: ModelItem, under title: String?) -> some View {
         let part = ModelPart.model(item.id), isOn = item.id == marked, canBeChosen = canChoose && item.isReady
         let name = Exact.shown(item.name), note = item.note.map(Exact.shown)
-        return Button { choose(item) } label: {
+        return Button { if item.isReady { choose(item) } else { lookAgain() } } label: {
             HStack(alignment: .firstTextBaseline, spacing: Look.Gap.medium) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: name).foregroundStyle(isOn || canBeChosen ? Look.ink : Look.quiet)
+                    if type.isAccessibilitySize, let title { Text(verbatim: title).font(.footnote).foregroundStyle(Look.quiet) }
                     if let note { Text(verbatim: note).font(.footnote).foregroundStyle(Look.quiet) }
                 }
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -87,11 +103,31 @@ struct ModelList<Under: View>: View {
             }
             .padding(.horizontal, Look.Gap.medium).padding(.vertical, Look.Gap.small).frame(minHeight: 46).contentShape(.rect)
         }
-        .disabled(!canBeChosen || busy != nil)
-        .accessibilityLabel(Text(verbatim: name)).accessibilityValue(Text(verbatim: note ?? ""))
+        .disabled(!canChoose || busy != nil)
+        // That it is marked is said by the trait.
+        .accessibilityLabel(Text(verbatim: ModelWords.spoken(item, under: title, isMarked: false))).accessibilityInputLabels([Text(verbatim: name)])
+        .accessibilityHint(item.isReady ? "" : Self.looksAgain).accessibilityIdentifier(name)
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityFocused($focus, equals: part)
     }
+
+    /// Why nothing can be chosen of it, in the computer's words.
+    private func off(_ one: ModelOffer.Off) -> some View {
+        let name = Exact.shown(one.name), why = one.hint.map(Exact.shown) ?? ModelWords.notAvailable(computer)
+        return Button(action: lookAgain) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name).fontWeight(.semibold)
+                Text(verbatim: why)
+            }
+            .font(.footnote).foregroundStyle(Look.quiet).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Look.Gap.hair).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        }
+        .disabled(!canChoose || busy != nil)
+        .accessibilityLabel(Text(verbatim: name)).accessibilityValue(Text(verbatim: why)).accessibilityHint(Self.looksAgain)
+        .accessibilityFocused($focus, equals: .off(one.id))
+    }
+
+    private static var looksAgain: LocalizedStringKey { "Looks again" }
 
     private func chip(_ effort: String, of efforts: EffortChoice) -> some View {
         let part = ModelPart.effort(effort), isDefault = effort == ModelItem.vendorsOwn
@@ -104,6 +140,58 @@ struct ModelList<Under: View>: View {
         .disabled(!canBeChosen || busy != nil)
         .accessibilityLabel(Text(verbatim: "\(ModelWords.effort), \(name)"))
         .accessibilityFocused($focus, equals: part)
+    }
+}
+
+/// Says who gets a chat on a model of its group, so it stays at the top as long as a row of that is below it. Very large letters would cover half
+/// of the list, and there each row has it.
+private struct StayingTitle: View {
+    /// The name of the space around the title and what belongs to it.
+    nonisolated static let group = "group"
+    var text: String
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        let stays = !type.isAccessibilitySize
+        Text(verbatim: text).font(.footnote).foregroundStyle(Look.quiet)
+            .padding(.horizontal, Look.Gap.hair).padding(.vertical, Look.Gap.hair).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Look.page)
+            // The bar above can go away while a finger scrolls, and then there is room for half a row over the title.
+            .background(alignment: .top) {
+                Look.page.frame(height: 120).alignmentGuide(.top) { $0[.bottom] }
+                    .visualEffect { cover, place in cover.opacity(stays && place.frame(in: .scrollView(axis: .vertical)).maxY < 0 ? 1 : 0) }
+            }
+            .accessibilityAddTraits(.isHeader)
+            .visualEffect { title, place in title.offset(y: stays ? Self.way(of: place) : 0) }
+            .zIndex(1)
+    }
+
+    /// How far it has to go down, and never out of its group.
+    private nonisolated static func way(of place: GeometryProxy) -> CGFloat {
+        let above = -place.frame(in: .scrollView(axis: .vertical)).minY, room = place.bounds(of: .named(group)).map { $0.maxY - place.size.height } ?? 0
+        return min(max(0, above), max(0, room))
+    }
+}
+
+extension View {
+    /// For the scroll view of a `ModelList` that is a page of its own: once there are rows, the marked one is in view. After that only a finger
+    /// moves the page.
+    func begins(at marked: String?, hasRows: Bool) -> some View { modifier(BeginsAtARow(marked: marked, hasRows: hasRows)) }
+}
+
+private struct BeginsAtARow: ViewModifier {
+    var marked: String?
+    var hasRows: Bool
+    @State private var hasBegun = false
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { page in
+            content.onChange(of: hasRows, initial: true) {
+                guard hasRows, !hasBegun else { return }
+                hasBegun = true
+                if let marked { page.scrollTo(marked) }
+            }
+        }
     }
 }
 

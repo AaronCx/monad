@@ -24,6 +24,14 @@ enum Offered {
     static let noModel = entry("native", "monad", monad, "not_installed", nil, "No model is set up for monad's own loop on this computer. Name one in providers.json.")
     static let unreadable = entry("native", "monad", monad, "not_installed", nil, "monad cannot read its providers.json. On the computer run: monad harness")
 
+    /// What monad's own loop can have: this computer, another one, a server that is off, and a company.
+    static let providers = [
+        FakeMachine.Provider("studio", ["qwen3.8-27b", "gpt-oss-20b"], address: "here", isHere: true),
+        FakeMachine.Provider("pc", ["gpt-oss-120b", "gemma-4-27b", "mistral-small-4", "glm-5-air", "qwen3.8-coder-30b", "devstral-2-24b"], address: "there"),
+        FakeMachine.Provider("lab", ["llama-5-70b"], address: "far", isRunning: false),
+        FakeMachine.Provider("anthropic", ["claude-opus-5-5", "claude-sonnet-5-5"], hasKey: true),
+    ]
+
     private static let monad: JSONValue = ["id": "monad", "name": "monad"]
 
     private static func entry(_ id: String, _ name: String, _ harness: JSONValue, _ state: String, _ models: [JSONValue]?, _ hint: String?) -> JSONValue {
@@ -52,6 +60,8 @@ enum StartStep: String, CaseIterable {
     case cannotConfirm = "41-new-session-cannot-confirm"
     case unfolded = "42-new-session-unfolded"
     case large = "43-new-session-large"
+    /// On monad's own loop, with a server that is off.
+    case providers = "43-new-session-providers"
 
     private var offered: [JSONValue] {
         switch self {
@@ -60,12 +70,14 @@ enum StartStep: String, CaseIterable {
         case .noneWorks: [Offered.claude("not_installed", models: nil, hint: "Claude Code is not set up for monad. On the computer run: monad harness"), Offered.unreadable]
         case .noneWorksOlder: [Offered.claude("not_signed_in", models: nil)]
         case .unfolded: [Offered.claude(), Offered.qwen()]
+        case .providers: []
         }
     }
 
     func stage() async throws -> Gallery.Stage {
         let demo = Demo(pace: .milliseconds(1))
         await demo.studio.set(backends: offered)
+        if self == .providers { await demo.studio.set(providers: Offered.providers) }
         if self == .cannotConfirm { demo.phone.loseApprovalKeys() }
         if self == .noneWorksOlder { await demo.studio.set(harnessCapabilities: []) }
         await demo.start(only: ["Studio"])
@@ -85,7 +97,7 @@ enum StartStep: String, CaseIterable {
         case .effortLost:
             new.effort = "max"
             new.model = new.models.first { $0.name == "Sonnet 5.5" }
-        case .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded: break
+        case .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded, .providers: break
         }
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
         return Gallery.Stage(view: AnyView(NavigationStack { NewSessionScreen(new: new) { _ in } }))
@@ -101,6 +113,7 @@ enum StartStep: String, CaseIterable {
         case .effortLost: new.effortNotice != nil && new.canStart
         case .cannotConfirm: new.keyNotice != nil && new.model != nil && !new.canStart
         case .unfolded: true
+        case .providers: new.modelGroups.count == Offered.providers.count && new.model != nil
         }
     }
 }

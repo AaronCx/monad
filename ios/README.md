@@ -99,14 +99,19 @@ that is said above **Start**. The phone looks again when you tap a grey harness 
 come back to the app, so what you put right at the computer shows here. An older `monadd` names
 no harness, and all of its models are in one list.
 
+Where the computer says who gets a chat on a model, that stands above the models as a title, such as
+"pc, on another computer" or "Anthropic, paid by use", and it stays there while they scroll under it. With very
+large letters each model has it below its name. What does not work of it is below them, with the computer's
+words for why. A tap on that chooses nothing and looks again.
+
 Below the message field of a conversation stands what the next message runs on: the model, and the effort
 if it is not **Default**. Tap it to choose another one. The harness is the title of that sheet and stays as
 it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
 open and shows what came of it. What the computer did not take is said there, or above the message field when
 you closed the sheet before the answer came. The phone sends no choice a second time by itself. While you
 choose, the list stays as it is, and a tap right after something in it moved does not count. When another model
-does not have the effort of now, that is **Default** again. The first row can be one that you cannot tap: the
-harness uses its own model, or the model of now is not offered any more.
+does not have the effort of now, that is **Default** again. The first row can be one that you cannot choose: the
+harness uses its own model, or the model of now is not offered any more. A tap on it looks again.
 
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
 conversation with who made it, also when that was on another device. The harness is also in the sheet that the

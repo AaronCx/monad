@@ -102,6 +102,11 @@ enum Gallery {
             // As much as the phone shows at once, and the whole page.
             model("44-model-sheet-large", type: .accessibility3),
             model("44-model-sheet-large-whole", size: tall(1500), type: .accessibility3, on: .itself),
+            providers("44-model-sheet-providers"),
+            providers("44-model-sheet-providers-unfolded", size: unfolded),
+            providers("44-model-sheet-providers-large", type: .accessibility3),
+            providers("44-model-sheet-providers-whole", size: tall(1700), on: .itself),
+            providers("44-model-sheet-providers-large-whole", size: tall(2600), type: .accessibility3, on: .itself),
             model("45-model-not-offered") { demo, talk in
                 await demo.studio.set(models: [Offered.haiku], of: talk.session)
                 // Its row was still there.
@@ -136,6 +141,7 @@ enum Gallery {
         case .unfolded: [shot("", unfolded)]
         // As much as the phone shows at once, and the whole page.
         case .large: [shot("", folded, .accessibility3), shot("-whole", tall(2600), .accessibility3)]
+        case .providers: [shot("", tall(1700))]
         default: [shot("", tall(1180))]
         }
     }
@@ -220,6 +226,21 @@ enum Gallery {
                 try await reach(name) { !talk.modelGroups.isEmpty && talk.isWorking == (then == nil) }
                 if let then { try await reach(name) { await then(demo, talk) } }
             })
+        })
+    }
+
+    /// The same for a chat on monad's own loop, on a computer with several providers. The marked model is far down in the list, and one server is off.
+    private static func providers(_ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, on place: Place = .sheet) -> Shot {
+        Shot(name, size: size, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            await demo.studio.set(providers: Offered.providers)
+            let session = await demo.studio.tell(
+                "Compare the two parsers", project: "atlas", backend: "native:pc/qwen3.8-coder-30b", model: nil, context: 0.22,
+                turns: [("Which parser is faster?", [.say("The second one, on each of the small files.")])])
+            await demo.start(only: ["Studio"])
+            let talk = demo.app.machines[0].conversation(session)
+            let view = place == .itself ? AnyView(NavigationStack { ModelScreen(talk: talk) }) : AnyView(pushed { ChatScreen(talk: talk, sheet: .model) })
+            return Stage(view: view, act: { try await reach(name) { talk.modelGroups.count == Offered.providers.count && talk.markedModel != nil } })
         })
     }
 
