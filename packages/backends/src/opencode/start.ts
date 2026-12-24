@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -121,11 +121,18 @@ export async function prepareOpencodeStart(options: OpencodeStartOptions): Promi
   const start = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-opencode-start-")));
   const commands = await AllowedCommands.open({ ...base, ...git, SHELL: env.SHELL });
   const trial = new TrialModel();
+  // opencode keeps what the commands of each folder printed, that of the trial too, and by this name.
+  const printed = join(home, "data/opencode/shell", createHash("sha1").update(`directory:${join(start, "bait")}`).digest("hex"));
   const dispose = () => {
     commands.close();
     trial.stop();
     for (const each of [gateFolder, start]) {
       rmSync(each, { recursive: true, force: true });
+    }
+    try {
+      rmSync(printed, { recursive: true, force: true });
+    } catch {
+      // What opencode keeps is no folder any more.
     }
   };
   try {

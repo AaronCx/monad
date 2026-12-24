@@ -472,10 +472,12 @@ test.skipIf(NOT_HERE)("a session that ends leaves no program and no file of its 
   const chat = await OpencodeChat.open(bench);
   await chat.turn([tool("read", { path: ".git/HEAD" })]);
   const running = programs(OPENCODE);
+  const printed = () => readdirSync(join(bench.state, "opencode/data/opencode/shell"));
+  expect(printed()).toHaveLength(1); // What the commands of the trial printed.
   const starts = () => readdirSync(tmpdir()).filter((name) => name.startsWith("monad-opencode-start-"));
   const before = starts();
   expect(running).toHaveLength(2);
   await chat.monad.manager.close(chat.id);
   expect(running.filter(isRunning)).toEqual([]);
-  expect([readdirSync(join(bench.state, "opencode/gates")), before.length - starts().length]).toEqual([[], 1]);
+  expect([readdirSync(join(bench.state, "opencode/gates")), printed(), before.length - starts().length]).toEqual([[], [], 1]);
 }, LIMIT);

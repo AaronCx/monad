@@ -45,12 +45,12 @@ function setUp(): { bench: OpencodeBench; options: OpencodeLookOptions; signal: 
       }
     }
   });
-  const gates = join(bench.state, "opencode/gates");
+  const kept = ["gates", "data/opencode/shell"].map((name) => join(bench.state, "opencode", name));
   return {
     bench,
     options: { env: bench.env, passedOn: [THIS_KIND], machine: [join(bench.root, "machine")], proxy: bench.proxy },
     signal: new AbortController().signal,
-    left: () => [...readdirSync(temporary), ...(existsSync(gates) ? readdirSync(gates) : []), ...programs(bench)],
+    left: () => [...readdirSync(temporary), ...kept.flatMap((folder) => (existsSync(folder) ? readdirSync(folder) : [])), ...programs(bench)],
   };
 }
 
