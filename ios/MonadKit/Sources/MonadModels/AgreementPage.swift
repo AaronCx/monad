@@ -11,6 +11,11 @@ extension MachineInfo.Provider {
     func needsPage(isCompared: Bool) -> Bool { paid || !here || !isCompared }
 }
 
+extension [MachineInfo.Backend] {
+    /// By the bytes of the id, as the computer has it. Swift takes two spellings of an accent for the same.
+    func entry(_ id: String) -> MachineInfo.Backend? { first { $0.id.utf8.elementsEqual(id.utf8) } }
+}
+
 /// Who gets a whole chat, in the computer's words, and whether the person has read that. It is the same for a chat that is there and for a new one: a
 /// tap counts only under this.
 public struct AgreementPage: Identifiable, Equatable, Sendable {

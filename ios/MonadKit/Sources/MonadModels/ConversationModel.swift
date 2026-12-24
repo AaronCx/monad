@@ -1748,7 +1748,7 @@ public final class ConversationModel: Identifiable {
         let isRead = await readOptions(), isListed = await list
         agreement = nil
         guard screens > 0 else { return false }
-        let entry = isRead && isListed ? entries.first { $0.id == backend } : nil
+        let entry = isRead && isListed ? entries.entry(backend) : nil
         guard let entry, entry.provider?.ask.isEmpty == false else {
             outcome = .refused(ModelWords.nobodyNamed(machine.name))
             return false

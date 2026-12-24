@@ -309,6 +309,15 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// The computer compares ids by their bytes, and Swift takes the two for the same.
+    @Test(arguments: ["native:pc/caf\u{E9}", "native:pc/cafe\u{301}"]) func twoSpellingsOfOneNameAreTwoModels(backend: String) async throws {
+        let (stage, new) = try await open("native:pc/caf\u{E9}", [Provider("pc", ["caf\u{E9}", "cafe\u{301}"], address: "two")])
+        new.model = new.models.first { $0.backend.utf8.elementsEqual(backend.utf8) }
+        new.next()
+        #expect(try #require(new.page).entry.id.utf8.elementsEqual(backend.utf8))
+        await stage.app.end()
+    }
+
     /// Or the model is gone with it. Then there is nothing to read, and the sheet says why nothing starts.
     @Test(arguments: ["native:pc/llama", "native:studio/qwen"]) func theModelWentAwayAfterTheTap(backend: String) async throws {
         let (stage, new) = try await open(backend)

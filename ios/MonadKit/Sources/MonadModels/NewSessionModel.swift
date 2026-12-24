@@ -328,7 +328,7 @@ public final class NewSessionModel {
     }
 
     /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
-    private var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.first { $0.id == model.backend } } }
+    private var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.entry(model.backend) } }
 
     /// Whether the button of the sheet leads to the page, and only the one there starts.
     public var needsPage: Bool { entry?.provider?.needsPage(isCompared: machine?.info?.supportsDetails == true) == true }

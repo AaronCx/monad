@@ -95,6 +95,15 @@ import Testing
         await screen.end()
     }
 
+    /// The computer compares ids by their bytes, and Swift takes the two for the same.
+    @Test(arguments: ["native:anthropic/caf\u{E9}", "native:anthropic/cafe\u{301}"]) func twoSpellingsOfOneNameAreTwoModels(backend: String) async throws {
+        let screen = try await S([S.Provider("pc", ["qwen"], address: "one"), S.Provider("anthropic", ["caf\u{E9}", "cafe\u{301}"], hasKey: true)])
+        let item = try #require(screen.talk.modelGroups.flatMap(\.items).first { $0.backend.utf8.elementsEqual(backend.utf8) })
+        #expect(await screen.talk.choose(item) == .asks)
+        #expect(try #require(screen.talk.agreement).entry.id.utf8.elementsEqual(backend.utf8))
+        await screen.end()
+    }
+
     /// Between the tap and the question of Face ID a number is asked for, and by then the phone can be folded or the chat left.
     @Test(arguments: [true, false]) func nobodyIsAskedOnceItIsNotOnScreen(isLeft: Bool) async throws {
         let screen = try await S()
