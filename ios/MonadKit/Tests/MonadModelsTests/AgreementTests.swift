@@ -322,6 +322,24 @@ import Testing
         await screen.end()
     }
 
+    /// The chat is too long for the model that it is on. What nobody got goes out once more only after another choice, and an agreement is one.
+    @Test func aYesLetsWhatWasTooLongGoOutOnceMore() async throws {
+        let screen = try await S()
+        await screen.host.endNext(.tooLong("This chat is longer than its model takes."))
+        screen.talk.draft = "go"
+        await screen.talk.send()
+        try await eventually("nobody got it") { screen.talk.items.contains { screen.talk.lost($0.id) == .chooseFirst } }
+        let row = try #require(screen.talk.items.first { screen.talk.lost($0.id) == .chooseFirst }).id
+        try await screen.opens(S.claude)
+        #expect(screen.talk.lost(row) == .chooseFirst)
+        #expect(await screen.talk.agree())
+        try await eventually("it can go out") { screen.talk.lost(row) == .again }
+        await screen.talk.sendAnew(row)
+        try await screen.wentOut()
+        #expect(await screen.log(.prompt).count == 2 && screen.read.reasons == [Self.reason] && screen.talk.problem == nil)
+        await screen.end()
+    }
+
     /// The log could not be read with the lost answer. Its row comes later, and then nobody has to wonder.
     @Test func theRowOfTheYesEndsTheDoubt() async throws {
         let screen = try await atTheCompany()
