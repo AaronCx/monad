@@ -63,6 +63,7 @@ async function bootDaemon(home: string, backendArgs: string[] = []): Promise<Run
       ...process.env,
       MONAD_HOME: home,
       MONAD_BACKEND_CMD: [process.execPath, FAKE_AGENT, ...backendArgs].join(" "),
+      MONAD_OLLAMA_PORT: "1", // As in bootDaemon.
     },
     stdin: "ignore",
     stdout: "pipe",

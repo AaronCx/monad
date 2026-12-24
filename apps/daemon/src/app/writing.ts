@@ -56,6 +56,7 @@ import {
   type SessionSummary,
   sha256Hex,
 } from "@aaroncx/protocol";
+import { SharedReadings } from "../shared-readings.ts";
 import { DeviceLimiter } from "./limiter.ts";
 import type { AppSessions } from "./sessions.ts";
 
@@ -79,6 +80,10 @@ export interface AppWritingOptions {
   harnesses: () => HarnessEntry[];
   /** The same for models that the list does not have. */
   unlisted: (ids: string[]) => HarnessEntry[];
+  /** Waits, half a second at most, until the list has what the servers have now that are asked for their models. */
+  catchUp: () => Promise<void>;
+  /** Waits, 2 s at most, for a new look at the server of a model that somebody names and that the list does not have. */
+  lookFor: (backend: string) => Promise<void>;
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
 }
@@ -132,34 +137,6 @@ interface SessionFolder {
 }
 
 /**
- * What is being read, by what it is: who asks for the same meanwhile shares it, so nothing is read twice at a time. Once
- * the lists have changed nobody who asks gets what began before: that is waited for, and then read anew, once for all.
- */
-class SharedReadings<T> {
-  private readonly running = new Map<string, { old: boolean; result: Promise<T> }>();
-
-  /** The lists changed. */
-  outdate(): void {
-    for (const reading of this.running.values()) {
-      reading.old = true;
-    }
-  }
-
-  async get(what: string, read: () => Promise<T>): Promise<T> {
-    let reading = this.running.get(what);
-    while (reading?.old) {
-      await reading.result;
-      reading = this.running.get(what);
-    }
-    if (reading === undefined) {
-      reading = { old: false, result: read().finally(() => this.running.delete(what)) };
-      this.running.set(what, reading);
-    }
-    return await reading.result;
-  }
-}
-
-/**
  * What a paired phone writes (decision record 0014, milestone 3b): a new session in a registered folder, a copy
  * of one, a folder picked in an area or a plain chat; a message, and the queue of those that wait; another model or
  * effort; that a session stops asking; a cancel and a close. Every write asks Projects.writable at the time it is made,
@@ -172,6 +149,12 @@ export class AppWriting {
   private readonly listing = new SharedReadings<ProjectList>();
   /** Each level of an area that is being read, by its place: one can hold very many folders. */
   private readonly levels = new SharedReadings<FolderLevel | undefined>();
+  /**
+   * The number of the last choice of a session's model that was taken, in the order in which they came: one that waited for
+   * a server's list undoes no later one.
+   */
+  private readonly chosen = new Map<SessionId, number>();
+  private arrived = 0;
   private readonly cancels = new DeviceLimiter(CANCELS_PER_MINUTE);
   private readonly changes = new DeviceLimiter(OPTION_CHANGES_PER_MINUTE);
   private readonly refusals = new DeviceLimiter(REFUSALS_IN_AUDIT_PER_MINUTE);
@@ -209,8 +192,12 @@ export class AppWriting {
     return this.options.harnesses().map((entry) => this.forPhone(entry));
   }
 
-  /** The same for the machine's answer to one phone: also who can say yes in a session with it, in a registered folder itself. */
-  backendsFor(device: DeviceRecord): MachineBackend[] {
+  /**
+   * The same for the machine's answer to one phone: what a server got a minute ago is in it, and who can say yes in a session
+   * with it, in a registered folder itself. That is read after the wait, in which the computer can have taken it from the phone.
+   */
+  async backendsFor(device: DeviceRecord): Promise<MachineBackend[]> {
+    await this.options.catchUp();
     const allowed = this.options.devices.maySkip(device.id);
     return this.backends().map((backend) => {
       const best = { mode: "interactive", backend: backend.id, trust: "trusted", registered: true, allowed } as const;
@@ -352,6 +339,10 @@ export class AppWriting {
     if (chat && ownCopy) {
       return no("invalid_request");
     }
+    await this.lookFor(body.backend, []);
+    if (!devices.isActive(device.id)) {
+      return no("device_revoked"); // By another monadd while this waited: nobody hears of that here.
+    }
     const refused = this.offerRefusal(body, chat);
     if (refused) {
       return no(refused);
@@ -484,12 +475,23 @@ export class AppWriting {
       }
     }
     if (shown?.provider) {
-      const now = this.backends().find(({ id }) => id === backend)?.provider;
+      // The list need not have the model at this moment: a start is repeated after a restart too, before its server was asked.
+      const now = [...this.options.harnesses(), ...this.options.unlisted([backend])].find(({ id }) => id === backend)?.provider;
       if (now?.ask !== shown.provider.ask || now.mark !== shown.provider.mark) {
         return "agreement_needed";
       }
     }
     return undefined;
+  }
+
+  /**
+   * A model that nobody can choose from the list as it is known: its server can have it since a moment ago, or was not asked
+   * yet because monadd has just started. What holds is judged after this, since anything can have changed meanwhile.
+   */
+  private async lookFor(backend: string, own: HarnessEntry[]): Promise<void> {
+    if (![...this.options.harnesses(), ...own].some((entry) => entry.id === backend && entry.models !== undefined)) {
+      await this.options.lookFor(backend);
+    }
   }
 
   /**
@@ -714,15 +716,27 @@ export class AppWriting {
    * own model has lost, when that model is named again. No vendor is asked: one that refuses the choice says so as the
    * next message starts, which then waits for another choice. Another model of monad's own loop is a backend (setBackend).
    */
-  setOptions(device: DeviceRecord, id: SessionId, change: Exclude<ChangeOptions, { backend: string }>): Outcome<SessionOptions> {
+  async setOptions(device: DeviceRecord, id: SessionId, change: Exclude<ChangeOptions, { backend: string }>): Promise<Outcome<SessionOptions>> {
     const { manager, devices } = this.options;
-    const found = this.changeable(id);
+    const choice = ++this.arrived;
+    const before = this.changeable(device, id);
+    if (!before.ok) {
+      return before;
+    }
+    const was = parseBackendId(before.value.backend);
+    if (was?.kind === "native" && change.model !== undefined && change.model !== was.model) {
+      await this.lookFor(`native:${was.provider}/${change.model}`, this.ownModels(before.value));
+    }
+    const found = this.changeable(device, id);
     if (!found.ok) {
       return found;
     }
     const record = found.value;
     const spec = parseBackendId(record.backend);
     const now = this.optionsOf(record);
+    if (this.isUndone(id, choice)) {
+      return this.sessionOptions(id, device);
+    }
     const model = change.model ?? now.model;
     const chosen = now.models.find((choice) => choice.id === model);
     if (!spec || (model !== undefined && !chosen)) {
@@ -737,10 +751,11 @@ export class AppWriting {
     const keeps = now.effort !== undefined && (chosen?.efforts?.includes(now.effort) ?? model === now.model);
     const effort = change.effort ?? (keeps ? now.effort : undefined);
     if (model === now.model && effort === now.effort) {
+      this.chosen.set(id, choice);
       return this.sessionOptions(id, device);
     }
     if (spec.kind === "native") {
-      return this.setBackend(device, id, `native:${spec.provider}/${model}`);
+      return await this.setBackend(device, id, `native:${spec.provider}/${model}`, undefined, choice);
     }
     if (!this.changes.take(device.id)) {
       return no("too_many_changes");
@@ -754,9 +769,17 @@ export class AppWriting {
     return this.sessionOptions(id, device);
   }
 
-  /** The session, where a phone may choose what it runs on. */
-  private changeable(id: SessionId): Outcome<SessionRecord> {
-    const { manager, projects } = this.options;
+  /** Whether a choice that came after this one was taken while this one waited. */
+  private isUndone(id: SessionId, choice: number): boolean {
+    return (this.chosen.get(id) ?? 0) > choice;
+  }
+
+  /** The session, where a phone may choose what it runs on, and while it is paired: asked before a wait and after it. */
+  private changeable(device: DeviceRecord, id: SessionId): Outcome<SessionRecord> {
+    const { manager, projects, devices } = this.options;
+    if (!devices.isActive(device.id)) {
+      return no("device_revoked");
+    }
     const record = manager.get(id);
     if (!record) {
       return no("not_found");
@@ -772,12 +795,20 @@ export class AppWriting {
    * machine's list, or of one that the session ran on (decision record 0017). With PUT options the chat has to be on that
    * provider or to have agreed to it; with the signed POST provider `agreement` is what a person agrees to. The engine
    * judges both, in the step that writes the change. How a server stands is no reason to refuse: the next message says
-   * what is wrong.
+   * what is wrong. A choice that a later one overtook changes nothing, and the answer says what holds.
    */
-  setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver): Outcome<SessionOptions> {
-    const found = this.changeable(id);
+  async setBackend(device: DeviceRecord, id: SessionId, backend: string, agreement?: Receiver, choice = ++this.arrived): Promise<Outcome<SessionOptions>> {
+    const before = this.changeable(device, id);
+    if (!before.ok) {
+      return before;
+    }
+    await this.lookFor(backend, this.ownModels(before.value));
+    const found = this.changeable(device, id);
     if (!found.ok) {
       return found;
+    }
+    if (this.isUndone(id, choice)) {
+      return this.sessionOptions(id, device);
     }
     const [now, next] = [parseBackendId(found.value.backend), parseBackendId(backend)];
     const all = [...this.options.harnesses(), ...this.ownModels(found.value)];
@@ -790,6 +821,7 @@ export class AppWriting {
     }
     try {
       const done = this.options.manager.setOptions(id, { backend }, { kind: "device", deviceId: device.id, name: device.name }, agreement);
+      this.chosen.set(id, choice);
       if (done !== "same") {
         this.changes.take(device.id);
         this.options.devices.audit("options_changed", {

@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, fstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type QueueVerdict, refuseProxy, type SessionManager } from "@aaroncx/engine";
 import { parseBackendId } from "@aaroncx/protocol";
 import { APICallError, RetryError, streamText } from "ai";
+import { setMember } from "../../src/native/json-edit.ts";
 import {
   buildNativeModel,
+  changeProviders,
   configuredKeys,
   idBaseUrlRefusal,
   isListening,
@@ -20,6 +22,7 @@ import {
   providersNotes,
   secretKeys,
 } from "../../src/native/provider.ts";
+import { NOT_LOADED, RUNNER_GONE } from "../fixtures/fake-ollama.ts";
 import { divert, startOpenAI } from "../fixtures/strict-servers.ts";
 import { SECRET, WINDOWS } from "./helpers.ts";
 import { cleanUpDaemons, daemon, errors, results, session, shape } from "./scripted.ts";
@@ -84,6 +87,16 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     }
   });
 
+  test("a model with less than 16,384 tokens is said to hold little, whoever has it, and one of unknown size is not", () => {
+    const at = { baseURL: "http://127.0.0.1:8080/v1" };
+    const sizes = { "pc/a": 16_383, "pc/b": 16_384, "ollama/c": 4096, "openai/d": 8000 };
+    write({
+      providers: { pc: at, openai: { apiKey: SECRET } },
+      models: { ...Object.fromEntries(Object.entries(sizes).map(([id, contextWindow]) => [id, { contextWindow }])), "pc/e": {}, "ollama/f": {} },
+    });
+    expect(nativeSetup(env).models.filter(({ holdsLittle }) => holdsLittle).map(({ model }) => model)).toEqual(["a", "c", "d"]);
+  });
+
   test("why nothing runs: the file cannot be read, names no model, or names one in a way that is none", () => {
     write("{");
     const unread = "monad cannot read its providers.json. On the computer run: monad harness";
@@ -94,10 +107,10 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     expect(wrong?.detail).not.toContain(SECRET);
 
     const form =
-      '"<provider>/<model>", without an address. The provider is anthropic, openai or openrouter, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
+      '"<provider>/<model>", without an address. The provider is anthropic, openai, openrouter or ollama, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
     const nothing = {
-      hint: "No model is set up for monad's own loop on this computer. Name one in providers.json.",
-      detail: `no model is set up for monad's own loop. Name one under "models" in ${file()}: ${form}`,
+      hint: "No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic",
+      detail: "no model was found for monad's own loop. Start Ollama on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
     };
     write({ providers: { openai: { apiKey: SECRET } } });
     expect(nativeSetup(env)).toEqual({ models: [], wrong: nothing });
@@ -121,7 +134,7 @@ describe("the native backends a phone may start (decision record 0014)", () => {
   test("the models of a provider that cannot run are one entry without their names, which the computer's own person gets with the reason", () => {
     const cases: Array<[string, unknown, string]> = [
       ["openai-compatible/qwen", {}, `needs a base URL: append @http://host:port/v1 to the backend id or set providers["openai-compatible"].baseURL in ${file()}`],
-      ["openai/gpt-x", {}, `needs an API key: set OPENAI_API_KEY in the environment monadd was started from, or add providers.openai.apiKey to ${file()}`],
+      ["openai/gpt-x", {}, "needs an API key: set OPENAI_API_KEY in the environment monadd was started from, or run: monad model add openai."],
       ["anthropic/claude-x", { anthropic: { apiKey: " " } }, "needs an API key: set ANTHROPIC_API_KEY"],
       ["anthropic/claude-x", { anthropic: { apiKey: `sk-ant-oat01-${SECRET}` } }, "subscription token"],
       ["openai/gpt-x", { openai: { apiKey: SECRET, baseURL: "http://192.0.2.1/v1" } }, "over plain http"],
@@ -276,7 +289,7 @@ describe("the native backends a phone may start (decision record 0014)", () => {
         provider: provider as string,
         wrong: {
           hint: `A model of ${provider} is not set up for monad. On the computer run: monad harness`,
-          detail: `${provider}/${model} cannot run: native:${provider} needs a base URL: set providers["${provider}"].baseURL in ${file()}. Only anthropic, openai and openrouter have one of their own`,
+          detail: `${provider}/${model} cannot run: native:${provider} needs a base URL: set providers["${provider}"].baseURL in ${file()}. Only anthropic, openai, openrouter and ollama have one of their own`,
         },
       })),
     );
@@ -452,6 +465,113 @@ describe("providers.json", () => {
     write(keyless);
     const foreign = ((fd: number) => ({ ...fstatSync(fd), uid: (process.getuid?.() ?? 0) + 1 })) as typeof fstatSync;
     expect(thrown(() => loadProvidersConfig(env, foreign))).toBe(`${file()} is owned by another user`);
+  });
+});
+
+describe("a change of providers.json", () => {
+  const add = (text: string) => setMember(text, ["models", "anthropic/claude-x"], {});
+  const PLAIN = '{ "providers": {"anthropic": {"apiKey": "sk-test"}},\n\n  "models": {} }';
+  const mode = () => statSync(file()).mode & 0o777;
+
+  test("replaces the file in one step, for this user alone, and leaves nothing beside it", () => {
+    write(PLAIN);
+    changeProviders(env, add);
+    expect(readFileSync(file(), "utf8")).toBe(PLAIN.replace('"models": {}', '"models": {\n    "anthropic/claude-x": {}\n  }'));
+    // It had no key, so others could read it. Now it could have one.
+    write({ models: {} }, 0o644);
+    changeProviders(env, add);
+    expect(loadProvidersConfig(env)).toEqual({ models: { "anthropic/claude-x": {} } });
+    if (!WINDOWS) expect(mode()).toBe(0o600);
+    expect(readdirSync(home)).toEqual(["providers.json"]);
+  });
+
+  test("two commands at the same moment both have what they changed in the file", async () => {
+    write(PLAIN);
+    const code = `
+      import { changeProviders } from ${JSON.stringify(import.meta.resolve("../../src/native/provider.ts"))};
+      import { setMember } from ${JSON.stringify(import.meta.resolve("../../src/native/json-edit.ts"))};
+      const [name] = process.argv.slice(-1);
+      console.log("ready");
+      for await (const _ of Bun.stdin.stream()) break;
+      for (let index = 0; index < 60; index += 1) {
+        changeProviders(process.env, (text) => setMember(text, ["models", \`studio/\${name}\${index}\`], {}));
+      }
+      process.exit(0);`;
+    const { PATH, SystemRoot } = process.env;
+    const both = ["a", "b"].map((name) =>
+      Bun.spawn([process.execPath, "-e", code, name], { env: { PATH, SystemRoot, MONAD_HOME: home }, stdin: "pipe", stdout: "pipe", stderr: "inherit" }),
+    );
+    await Promise.all(both.map(async ({ stdout }) => await stdout.getReader().read()));
+    for (const { stdin } of both) {
+      stdin.write("go");
+      stdin.end();
+    }
+    expect(await Promise.all(both.map(({ exited }) => exited))).toEqual([0, 0]);
+    expect(Object.keys(loadProvidersConfig(env).models ?? {})).toHaveLength(120);
+    expect(readdirSync(home)).toEqual(["providers.json"]);
+  }, 30_000);
+
+  test("a command that was killed in the middle holds nobody up for long, and an old one nobody at all", () => {
+    write(PLAIN);
+    const lock = `${file()}.lock`;
+    const took = () => {
+      const start = performance.now();
+      changeProviders(env, add);
+      return performance.now() - start;
+    };
+    writeFileSync(lock, "");
+    const long = took();
+    expect([long > 1000, long < 10_000]).toEqual([true, true]);
+    writeFileSync(lock, "");
+    utimesSync(lock, new Date(0), new Date(0));
+    expect(took()).toBeLessThan(1000);
+    // One that fails leaves none.
+    expect(thrown(() => changeProviders(env, () => "{"))).toContain("is not valid JSON");
+    expect(readdirSync(home)).toEqual(["providers.json"]);
+  }, 30_000);
+
+  test("a lock that cannot be taken away does not make a change that is written a failed one", () => {
+    write(PLAIN);
+    const lock = `${file()}.lock`;
+    changeProviders(env, (text) => {
+      // Stands for one that another program has open on Windows.
+      rmSync(lock);
+      mkdirSync(lock);
+      return add(text);
+    });
+    expect(loadProvidersConfig(env).models).toEqual({ "anthropic/claude-x": {} });
+    rmSync(lock, { recursive: true });
+  });
+
+  test("makes the file, and monad's folder, where there is none", () => {
+    env = { MONAD_HOME: join(home, "new", "folder") };
+    changeProviders(env, add);
+    expect(loadProvidersConfig(env)).toEqual({ models: { "anthropic/claude-x": {} } });
+  });
+
+  test("leaves a file alone that monad does not read, and one that it would not read afterwards", () => {
+    for (const [text, why] of [["{", "is not valid JSON"], ['{"provider":{}}', "has settings monad does not understand"]] as const) {
+      write(text);
+      expect(thrown(() => changeProviders(env, add))).toContain(why);
+      expect(readFileSync(file(), "utf8")).toBe(text);
+    }
+    write(PLAIN);
+    expect(thrown(() => changeProviders(env, (text) => setMember(text, ["models", "ollama/m"], { providerOptions: { num_ctx: 1 } })))).toContain("use the model's contextWindow");
+    expect(readFileSync(file(), "utf8")).toBe(PLAIN);
+  });
+
+  test.skipIf(WINDOWS)("follows a link and keeps it, and refuses one that leads nowhere or to a file for others", () => {
+    const real = join(home, "elsewhere.json");
+    writeFileSync(real, PLAIN, { mode: 0o600 });
+    symlinkSync(real, file());
+    changeProviders(env, add);
+    expect(lstatSync(file()).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(real, "utf8")).models).toEqual({ "anthropic/claude-x": {} });
+    chmodSync(real, 0o666);
+    expect(thrown(() => changeProviders(env, add))).toContain("writable by other users");
+    rmSync(real);
+    expect(thrown(() => changeProviders(env, add))).toContain("is a link to a file that is not there");
+    expect(lstatSync(file()).isSymbolicLink()).toBe(true);
   });
 });
 
@@ -633,7 +753,7 @@ describe("what does not start", () => {
   test("without a key or a base URL: the message says where to put it", () => {
     for (const [provider, variable] of [["anthropic", "ANTHROPIC_API_KEY"], ["openai", "OPENAI_API_KEY"], ["openrouter", "OPENROUTER_API_KEY"]] as const) {
       expect(thrown(build(`${provider}/m`, { [variable]: "  " }))).toBe(
-        `native:${provider} needs an API key: set ${variable} in the environment monadd was started from, or add providers.${provider}.apiKey to ${file()} (chmod 600). The native loop never uses a Claude or ChatGPT subscription.`,
+        `native:${provider} needs an API key: set ${variable} in the environment monadd was started from, or run: monad model add ${provider}. The native loop never uses a Claude or ChatGPT subscription.`,
       );
     }
     expect(thrown(build("openai-compatible/m"))).toBe(
@@ -687,7 +807,7 @@ describe("what does not start", () => {
 describe("what only a company's own address gets", () => {
   const keys = { ANTHROPIC_API_KEY: SECRET, OPENAI_API_KEY: SECRET };
   const EPHEMERAL = { type: "ephemeral" };
-  const configured = (provider: "anthropic" | "openai", baseURL?: string, providerOptions?: object) =>
+  const configured = (provider: string, baseURL?: string, providerOptions?: object) =>
     write({
       providers: { [provider]: { baseURL } },
       models: { [`${provider}/m`]: { providerOptions } },
@@ -774,6 +894,15 @@ describe("what only a company's own address gets", () => {
     }
   });
 
+  test("a look before the turn is for a server that is not known: at a company's own address there is none, nor for one call elsewhere", () => {
+    configured("openai-compatible", "http://192.0.2.7:8080/v1");
+    const looksAt = (name: string, oneCall = false) =>
+      buildNativeModel(spec(name), loadProvidersConfig(env), { ...env, ...keys }, { idBaseUrl: "loopback-or-configured", oneCall }).look !== undefined;
+    // The tag is Ollama's, and says nothing of a model that the company itself names so.
+    expect([looksAt("openai/m:cloud"), looksAt("anthropic/m:cloud")]).toEqual([false, false]);
+    expect([looksAt("openai-compatible/m"), looksAt("openai-compatible/m", true), looksAt("openai-compatible/m:cloud", true)]).toEqual([true, false, true]);
+  });
+
   test("the options that are left out are those of the interface that is used", () => {
     configured("openai", undefined, { reasoningSummary: "auto" });
     expect(providersNotes(env)).toEqual([]);
@@ -797,6 +926,7 @@ describe("what a failed turn says", () => {
   const TOO_LONG = "This chat no longer fits this model. Choose a model with more room.";
   const NO_ROOM =
     "This chat and the room that monad keeps for an answer do not fit this model together. Choose a model with more room, or check contextWindow and maxOutputTokens in providers.json on the computer.";
+  const NOT_RUN = "openai could not run this model. It may need more memory than there is. Try again later or choose another model.";
   const inTheLog = (status: number) => `A request to openai failed (HTTP ${status}). monad's log on the computer has the words.`;
   const claude = (type: string, message: string, more = {}) => ({ type: "error", error: { type, message, ...more }, request_id: "req_1" });
   const gpt = (code: string | null, message: string, type = "invalid_request_error") => ({ error: { message, type, param: null, code } });
@@ -854,9 +984,18 @@ describe("what a failed turn says", () => {
     ["LM Studio, length, until 2025", 400, { error: "<LM Studio error> Trying to keep the first 15857 tokens when context the overflows. However, the model is loaded with context length of only 4096 tokens, which is not enough. Try to load the model with a larger context length, or provide a shorter input. Error Data: n/a, Additional Data: n/a" }, TOO_LONG],
     ["LM Studio, length", 400, { error: "The number of tokens to keep from the initial prompt is greater than the context length (n_keep: 8485 >= n_ctx: 8192). Try to load the model with a larger context length, or provide a shorter input." }, TOO_LONG],
     ["LM Studio, in the middle of the answer", 400, { error: "Reached context length of 4096 tokens with model (arch: qwen3vlmoe) that does not currently support mid-generation context overflow. Try reloading with a larger context length or shortening the prompt/chat." }, TOO_LONG],
+    // From the source of 0.21.2 (llm/server.go). The first two were seen on a real one.
+    ["Ollama, no more try to load", 500, { error: { message: NOT_LOADED } }, NOT_RUN],
+    ["Ollama, a model that stopped", 500, { error: { message: RUNNER_GONE } }, NOT_RUN],
+    ["the same on Windows", 500, { error: { message: "an error was encountered while running the model: read tcp 127.0.0.1:52312->127.0.0.1:52311: wsarecv: An existing connection was forcibly closed by the remote host." } }, NOT_RUN],
+    ["Ollama, a model that is too large", 500, { error: { message: "model requires more system memory (5.6 GiB) than is available (3.1 GiB)" } }, NOT_RUN],
+    ["Ollama, a model that stopped, in other words", 500, { error: { message: "model runner has unexpectedly stopped, this may be due to resource limitations or an internal error, check ollama server logs for details" } }, NOT_RUN],
+    ["Ollama, a model that never came", 500, { error: { message: "llama runner process has terminated: exit status 2" } }, NOT_RUN],
+    ["Ollama, a model that takes too long", 500, { error: { message: "timed out waiting for llama runner to start - progress 0.42 - " } }, NOT_RUN],
     // A server may quote what it was sent.
     ["the person's words about money", 400, { error: { message: "Invalid request", input: [{ content: "why my credit balance is negative, and what a spend_limit is" }] } }, "Invalid request"],
     ["the same in the message", 400, gpt(null, "Cannot parse: why is my credit balance negative"), "Cannot parse: why is my credit balance negative"],
+    ["the model's words about itself", 500, gpt(null, "error parsing tool call: raw='model failed to load', err=invalid character 'm'"), "error parsing tool call: raw='model failed to load', err=invalid character 'm'"],
     ["the person's words about length", 400, { error: { message: "Invalid request", input: [{ content: "it says prompt is too long" }] } }, "Invalid request"],
     ["a file about codes", 400, { error: { message: "Invalid request", input: '{"code": "insufficient_quota", "type": "context_length_exceeded"}' } }, "Invalid request"],
     ["the same in the message", 400, gpt(null, 'Cannot parse: {"code": "insufficient_quota", "type": "context_length_exceeded"}'), 'Cannot parse: {"code": "insufficient_quota", "type": "context_length_exceeded"}'],
@@ -1071,15 +1210,15 @@ describe("over HTTP, against a local server", () => {
 
   test("a turn with a call, from a server that gives no ids and no finish reason", async () => {
     const run = await over([
-      sse(`${toolCall('{"path":')}${chunk({ tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }] })}data: [DONE]\n\n`),
-      sse(`${chunk({ reasoning_content: "hm" })}${chunk({ content: "It says hi." })}${done()}`),
+      sse(`${chunk({ reasoning_content: "thinking aloud" })}${toolCall('{"path":')}${chunk({ tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }] })}data: [DONE]\n\n`),
+      sse(`${chunk({ reasoning_content: "thinking aloud" })}${chunk({ content: "It says hi." })}${done()}`),
     ]);
     writeFileSync(join(run.cwd, "a.txt"), "hi\n");
     const response = await run.prompt("read it");
     expect(response).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 5 } });
     expect(results(run.log())).toEqual(["1\thi\n"]);
     expect(run.bodies[1]?.messages.map(({ role }) => role)).toEqual(["system", "user", "assistant", "tool"]);
-    expect(JSON.stringify(run.bodies[1])).not.toContain("hm");
+    expect(JSON.stringify(run.bodies[1])).not.toContain("thinking aloud");
   });
 
   test("a server that answers nothing at all is given up on, headers or not", async () => {

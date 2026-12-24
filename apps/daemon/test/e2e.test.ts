@@ -55,6 +55,7 @@ beforeAll(async () => {
     ...process.env,
     MONAD_HOME: home,
     MONAD_BACKEND_CMD: undefined,
+    MONAD_OLLAMA_PORT: "1", // As in bootDaemon.
   };
   daemon = Bun.spawn([process.execPath, DAEMON_MAIN, "--port", "0", "--foreground"], {
     env,

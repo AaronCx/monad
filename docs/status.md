@@ -5,9 +5,9 @@ landed, and so have mixed sessions. Questions from anywhere is done on the compu
 every open question and answer it. Phone and computer now prove themselves to each other. No real iPhone has been
 paired yet. monadd says which programs can do the work and how each stands, which the app does not show yet, and lets
 a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
-named; the app has no picker for it yet. A chat on monad's own loop can go on at any model that `providers.json`
-names, a local or a paid one, once a person agreed that this provider gets it; the app has no screen for that yet, and
-no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
+named; the app has no picker for it yet. A chat on monad's own loop can go on at any model of the list, a local or a paid
+one, once a person agreed that this provider gets it; what an Ollama has is in that list by itself, and `monad model` sets up the
+rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
 nothing; the app has no screen for that yet. The phone's general screens, the one for questions among them, are in this source tree, and
 were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what
@@ -33,11 +33,12 @@ R3. Decision record 0014 has the design of the door and the keys.
 | The phone on a bad line, and folded | `feat/phone-day` | in review: see below |
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
-| Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. Finding model servers by itself, Ollama's own interface, commands for `providers.json` and the app's side are not there |
+| Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. The app's side is not there |
+| Models that are found by themselves | `app/find-models` | built on the computer's side and not merged, the next pull request: Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
-| What the app could not close by itself | `app/phone-gaps` | built on the computer's side and not merged (`details-v1`), two lists of the app's: see below. The app uses none of it yet |
+| What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | built and not merged: see below |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
@@ -308,8 +309,9 @@ what the loop sends good for each of them. With them alone a session cannot chan
   is taken.
 - After a restart or a change of the model, a text far denser than usual can be refused as too long before the chat is
   shortened enough, as a rule once. Before, it was refused every time.
-- A chat that is too long for its model for good is sent at every message, and refused. Ollama does not refuse it but leaves
-  out the oldest messages, and monad does not notice.
+- A chat that is too long for its model for good is sent at every message, and refused. At its OpenAI-compatible address
+  Ollama does not refuse it but leaves out the oldest messages, and monad does not notice. Under the name `ollama` it is
+  refused ("Ollama through its own interface", below).
 - How Groq, xAI, Google, Mistral and others say that a chat is too long is not known to monad. There, also behind OpenRouter
   without its code for it, the chat is not shortened.
 - An error names no host and no path by the form of its words. A computer's bare name in an unusual sentence can get
@@ -381,7 +383,7 @@ for the provider that the chat is on already is kept, and two sentences of the r
 
 - **No real paid model was tried, and nothing was sent to OpenRouter.** The fake servers refuse what the companies' pages say
   is refused.
-- **The app has no screen for this,** and there is no command for it at the computer.
+- **The app has no screen for this,** and at the computer no command changes the model of a chat.
 - **A new address for the provider that a chat is on asks nothing:** the file is the owner's word (record 0011). That holds from
   the agreement on, also before the first message there.
 - An agreement cannot be taken back. A provider that is taken out of the file gets no message more, but for a chat that is on a
@@ -398,6 +400,222 @@ for the provider that the chat is on already is kept, and two sentences of the r
 - The session's own folder is in its log and in the calls of its tools, as ever. A Claude session that does not start because
   a file with the project's rules cannot be read still names that file there.
 - On Linux and on Windows it has run in the repository's CI (2026-12-23), and on no computer of a person there.
+
+## Any model in a chat: Ollama through its own interface
+
+Built 2026-12-23 on `app/find-models`, from `7280a908`. Step 8 of the plan. One line in `providers.json`, `"ollama/qwen3:8b": {}`,
+is enough for a chat on the Ollama of this computer, and nothing has to be set in Ollama. Decision record 0011 has what is
+sent and why ("Ollama"), 0017 the name and its address.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 470 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,418 pass, 17 skip, 0 fail (222 files) |
+| 57 mutations of the request, the look, the sizes, the address, its mark, the wait for a silent server, the mixed turn and the list, each taking one rule out | 57 caught |
+
+The proof of the step in the plan is in `packages/backends/test/native/ollama-turn.test.ts`: a fake Ollama answers a chat that is too
+long with the 400 of the real one, the turn ends with its sentence and nothing was cut, and a stop while the model is loaded
+ends the wait. It was tried on a real Ollama 0.21.2 since (record 0011, "Ollama").
+
+### What landed
+
+- **`POST /api/chat`** (`packages/backends/src/native/ollama.ts`): the size of the text goes with every request, and with `truncate`
+  and `shift` false a chat that is too long is refused, where Ollama left out its oldest messages without a word before.
+- **The name `ollama`** leads to port 11434 on this computer without an address in the file. Its mark is fixed. When a file
+  that named an Ollama elsewhere is lost, no chat goes to the one here until a person agrees.
+- **The sizes.** 32,768 tokens or the `contextWindow` of the file, and never more than the model holds. The loop goes by nine
+  tenths of it, and a quarter is the longest answer.
+- **A look before each turn,** with nothing of the chat in it: an Ollama before 0.12.6, another program on the port, and a server
+  that is off or asleep end the turn with a sentence of their own, the last one after 5 seconds. The message stays in the chat.
+- **A computer that is asleep** ends the turn after 5 seconds for every other server without a key, too.
+- **A mixed turn** can name an `ollama/...` model.
+- **`Holds little text. Good for short tasks.`** stands beside a model whose size in the file is under 16,384 tokens.
+- An address without a path needs no slash at its end in `providers.json`: `http://my-pc:11434` made the whole file unusable.
+
+### What a user of monad will notice
+
+- A provider that somebody named `ollama` with an address of their own is asked through Ollama's own interface now. Its
+  `providerOptions` go into Ollama's `options`, so those of the other interface have no effect there, and `num_ctx` and
+  `num_predict` are refused. A chat on such an entry at port 11434 of this computer asks once more, because the mark is another one.
+- A session on Ollama reports nine tenths of the size as the size of its context.
+
+### Limits that remain
+
+- **After a stop Ollama reads the text of that turn to its end,** and the next message waits for it: 44 seconds for 20,411 tokens with the
+  smallest model.
+- Tried on 0.21.2 with two of the smallest models on this Mac. An older Ollama, one on another computer and a larger model were not.
+- An Ollama behind a key, or behind `openai-compatible`, is not asked for its version, for what the model holds or for who runs it.
+  There only the tag of a model says that another company does.
+- Where a network says at once that nobody is at an address, a server that is not named `ollama` gets its two further tries
+  first, about 6 seconds, because Bun has one code for that and for a refusal.
+
+## Any model in a chat: found by itself, and `monad model`
+
+Built 2026-12-23 on `app/find-models`, on the section above. Steps 9 and 7 of the plan. A model that Ollama has, on this computer or on
+another one that the file names, is in the list by itself, and `monad model add` sets up a paid provider or a server without an
+editor. Decision record 0017 has the rules ("Servers that are found", "`monad model`"), 0016 what the list says.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 478 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | ok, 226 of 226 files, 4,516 passed, 0 failed, 17 skipped |
+| 38 mutations of the look at a server, the list, its waits and what a request waits for | 28 caught at first. For six a test was added, and catches them; the other four showed code that did nothing, and it was taken out |
+| 34 mutations of `monad model`, the lists of the providers and the change of the file | 24 caught at first. For eight a test was added, and catches them; the other two showed code that did nothing, and it was taken out |
+
+The proof of the plan is in `apps/daemon/test/app-providers-monadd.test.ts`: a fake Ollama comes, gets a model, loses one and goes while one
+monadd runs, and a paired phone sees each. No test and no monadd of a test asks port 11434 of whoever runs it
+(`MONAD_OLLAMA_PORT`).
+
+### What landed
+
+- **A look at a server** (`packages/backends/src/native/found.ts`): version, list, and once for each model what it can do. Two seconds for all of
+  it, and nothing of a chat in it.
+- **The list has what the servers have.** A look counts for 15 seconds, and a phone waits half a second at most for a new one. Models without tools and models that
+  another company runs are one entry with their number. A server that is off keeps the models of the chats that are not closed, with the
+  reason.
+- **A start, a change and an agreement** that name a model which the list does not have wait for a look that begins after they came, two seconds at most, and are
+  judged then.
+- **An Ollama under any name** gets Ollama's own interface, not only the one named `ollama`, so none cuts a chat without a word.
+- **No chat goes to a company that Ollama passes a model on to:** nobody agreed to that one.
+- **`monad model add` and `remove`,** and a column in `monad harness` with who gets a chat and whether it is paid by use.
+
+### What a user of monad will notice
+
+- Models of Ollama that no file names are in the list, and in that of a paired phone. A chat goes to one only when a person chose it.
+- The state of a server on another computer is said: `unreachable` when it is off. Before, its models were always `ready`.
+- A model of the file that an Ollama does not have, or that cannot use tools, is `not_installed` in the list, with the reason. Before,
+  it was `ready`, and the first message said it.
+- `providerOptions` of an entry of any name that leads to an Ollama go into Ollama's `options`.
+- monad asks the owner's servers without a key for their models when a phone or `monad harness` asks for the list, for a phone at most
+  every 15 seconds where one answers.
+
+### Limits that remain
+
+- Models that were fetched, copied and removed while monadd ran were tried on a real Ollama 0.21.2 on this Mac. The PC is still to be tried by
+  hand, and so are `monad model add` with a real key, and servers of other kinds: those were fakes.
+- **Whoever has the port gets the chat** (record 0017, "What remains").
+- `monad model` was tried on a pseudo terminal of macOS. On Windows the dialog ran with answers from a script only.
+- An Ollama that somebody built from its source says version 0.0.0, and counts as too old.
+- An Ollama behind a key is a server like any other there: its models are chosen, and do not come and go.
+- The models of LM Studio, llama.cpp and other servers do not come and go by themselves.
+- The look is not repeated while a phone keeps its list open: the app has to ask again.
+
+## Any model in a chat: what three readers found
+
+Settled 2026-12-23 on `app/find-models`. Two readers went through the two sections above with fake servers, and one with a real Ollama
+0.21.2. Each finding was made to fail in a test first. One was left as it is, because it is Ollama's own behaviour: after a stop it reads
+on. The records have the rules as they are now. A last look at all of it found five more things: the next section.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 478 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,557 pass, 17 skip, 0 fail (226 files) |
+| 106 mutations of all that was changed here, each taking one rule out | 85 caught at first. For 17 a test was added, and catches them. The other four showed code that did nothing, or kept a gateway's address from being put right, and it was taken out |
+
+### What changed
+
+- **A chat goes to an Ollama only when that says who runs the model.** When it did not answer that question, the chat went out all the same, also
+  to a company behind it. The tag `cloud` is refused under every name now, and an answer that names a company ends the turn.
+- **Nothing that a server sends is unpacked.** 405 bytes took more than a gigabyte of monadd's memory, without anybody having chosen
+  anything. An answer ends at its end, and a connection that nobody reads any more is closed.
+- **A program with some of Ollama's pages works again** under a name of the owner's. KoboldCpp is one, and was taken for an old Ollama.
+  This ran against a fake one that answers as its source does.
+- **The first list after a server was started has its models.** monadd waits half a second at most for each server that is due.
+- **A slow server is not said to have no models.** Its entry is `unknown` with the number that is open, and the questions go on in the background.
+- **A list of 60,000 names** kept monadd busy for a second at each request. The first 200 count, and no name is compared with every other one.
+- **Names that are addresses** are counted and not repeated, in every place of a name.
+- **Of two quick choices of a model** the later one holds.
+- **Failures in plain words:** a model that is not there or cannot use tools, and a server that ends in the middle of its answer.
+- **`monad model`:** the address of a list under `/v1` is written on a second add too, a key that is pasted twice is not shown, the
+  address behind a company's name is shown before its key is asked for, two commands at once both hold, and `--help` works
+  behind `add` and `remove`.
+- **`monad harness`** says `left out` where it said `not installed` of a server that runs, what to do where a server has no model for monad,
+  and which models hold little text.
+
+### What a user of monad will notice
+
+- A model named `...:cloud` or `...-cloud` in the file, under any name but a company's at its own address, gets no chat.
+- Whoever agreed to a server whose address was written without its `/v1` is asked once more after `monad model add` has corrected it.
+- `~/.monad/providers.json.lock` is there for a moment while `monad model` writes.
+
+### Limits that remain
+
+- **The older way for servers that are no Ollama** still lets Bun unpack a compressed answer as a whole. It needs a server whose model
+  somebody chose. It was so before this branch.
+- An editor that saves `providers.json` in the same moment as `monad model` knows nothing of the lock.
+- `my-pc:11434` cannot be told from the name of a model with a tag, and is shown as one when a server has it in its list.
+
+## Any model in a chat: joined with the app's two lists, and a last look
+
+Built 2026-12-23 on `app/find-models`. `app/phone-gaps` (PR #86) was merged into this branch, and what three readers
+found after that was settled. This is the state that goes into the next pull request.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 491 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,772 pass, 17 skip, 0 fail (233 files) |
+| 40 mutations of the wait for a server, the looks, the memory of other programs and what they share | 36 caught at first. For three a test got one more case, and catches them. The other showed a condition that did nothing good, and it was taken out |
+| 29 mutations of what the two readers after that brought | all caught |
+
+### What met for the first time, and what was wrong there
+
+- **A request that waits for a server is judged by what is so then.** The machine's answer, a start, a change of the model and an agreement can
+  wait now, and a phone can choose "nothing asks" meanwhile or lose the right to it. All of that was judged after the wait already, but
+  for a phone that another monadd on the same state directory had removed: it got the machine's list, a start of it was refused later
+  and with another code, and one with "nothing asks" was written down as the refusal of a choice. All say `device_revoked` now.
+- **A change in the older form `{"model"}` that a later one overtook** was answered without `permissions`. It has them.
+- **A repeated start whose model only its server names** was refused with `agreement_needed` right after a restart, when no server had been
+  asked. What is compared is the provider, and the settings name that.
+- **The shared examples of the machine's answer** (`machine-examples.json`) had the capabilities of two different states. All have those of
+  today.
+- **One way to share what is being read.** The listings of folders and the looks at servers had two pieces of code for the same rule.
+- What held already, and has tests now: the later of two choices, what a held queue waits for and what is sent, where a person is asked,
+  where nothing asks, and while the computer switches the mode; and a turn that ends because Ollama does not answer, with messages behind it.
+
+### What the first of them found
+
+- **"Start Ollama" stood in the list for up to 15 seconds after it was started.** A look that finds nobody on this computer counts for no time
+  now, and 3 seconds elsewhere. The same was so for up to 30 seconds of a server that is only knocked at.
+- **A second chat at a server that does one thing at a time** ended after 5 seconds, and the list said "Start it there". It waits for its
+  turn now, and a server that takes the connection and says nothing is not called off any more.
+- **`monad model remove`** said that a chat on the model waits. It goes on.
+- **After two quick choices** the first answer named a model and not its provider. With `details-v1` it has `backend`.
+
+### What the other two found
+
+One drove a real monadd with fake servers and a random run of requests, one a real Ollama 0.21.2.
+
+- **An Ollama behind a proxy got a chat in the other form after a 502.** `tailscale serve` says 502 while the Ollama behind it is started again.
+  monad took that for another program: the chat went on in the OpenAI-compatible form, where it can be cut or passed on to another company, and
+  a later one did as well when the Ollama was silent. The first half was found as this was looked into. Where a gateway says that it cannot
+  reach the server, no chat goes out now, and nothing is remembered (record 0011, "Ollama").
+- **Three failures came in Ollama's own words,** which name no server and nothing to do. Where a model cannot be run, or was removed in the middle of
+  a turn, monad's sentence says so. The words are in the log.
+- **A server that is only knocked at was called `ready` for up to 5 minutes after it went off.** It is 15 seconds now, as for all.
+- **On Windows `monad model` could end with a bare EPERM** when monadd read the file in that moment. It is tried again for a fifth of a second.
+
+### Limits that remain
+
+- On Windows a refused connection takes two seconds to be refused. While no Ollama runs there, each list that a phone asks for takes its half
+  second.
+- That a server was another program than an Ollama is known only until monadd ends. The first chat after that, at one that is busy with
+  somebody else's, ends with the sentence that it may be busy.
+- `mlx_lm.server` and KoboldCpp were fakes that answer as their public source says.
+- Whatever else a server or a gateway says of a failure reaches the phone in its own words, `Bad Gateway` for one. The list still takes a
+  gateway that says so for another program. So the models that the server behind it has are missing there for up to 15 seconds.
+- What monad does on Windows with a file that is in use was tried with a stand-in only.
 
 ## The end of a program that Bun does not tell
 

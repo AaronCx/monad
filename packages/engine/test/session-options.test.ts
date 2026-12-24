@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
 import { PROMPT_ID_META_KEY, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
-import { BackendSetupError, type Receiver, type SessionBackend, type SessionChange, SessionManager, SessionOptionError } from "../src/session.ts";
+import { BackendSetupError, OLLAMA_MARK, type Receiver, type SessionBackend, type SessionChange, SessionManager, SessionOptionError } from "../src/session.ts";
 import { type RunOptions, SessionStore } from "../src/store.ts";
 import type { SessionOrigin } from "../src/writing-tables.ts";
 
@@ -840,6 +840,53 @@ describe("another provider (decision record 0017)", () => {
       expect(await old.turn("p1")).toBe(`say p1: ${PAID}`);
       expect(column(old.path, old.id)).toBe(JSON.stringify({ anthropic: COMPANY }));
     });
+  });
+
+  // Ollama's own address needs nothing in the file, so its name leads there as well when the settings are lost.
+  test("a chat that Ollama on another computer had is not the one's on this computer until a person agrees", async () => {
+    const LOCAL = "native:ollama/qwen3:8b";
+    const path = newDb();
+    let mark = "0123456789abcdef";
+    const receiverOf = (backend: string): Receiver | undefined => (backend === PC ? { mark: "pc-1", ask: "pc gets this chat." } : { mark, ask: "ollama gets this chat." });
+    const monad = open(path, { receiverOf });
+    const { manager, seen } = monad;
+    const { id } = await manager.create({ cwd: "/tmp/repo", backend: LOCAL });
+    mark = OLLAMA_MARK;
+    manager.submit(id, message("p1"));
+    await until(() => errorsOf(monad, id).length === 1, "the refusal");
+    expect(eventsOf(monad, id, "error")[0]?.payload).toMatchObject({
+      message:
+        "Nobody has agreed yet that ollama gets this chat as it is set up now. To agree, choose its model again. The message waits: choose another model, and it is sent.",
+      refused: "model",
+      waits: "choice",
+    });
+    expect([seen.turns.length, waiting(monad, id)]).toEqual([0, { held: true, prompts: ["p1"] }]);
+    expect(() => manager.setOptions(id, { backend: "native:ollama/other" })).toThrow(agreementNeeded);
+    expect(manager.setOptions(id, { backend: LOCAL }, phone, receiverOf(LOCAL))).toBe("agreed");
+    await until(() => seen.turns.length === 1, "the message that waited");
+    seen.turns.pop()?.end();
+    await idle(monad, id);
+    expect(JSON.parse(column(path, id) ?? "")).toEqual({ ollama: OLLAMA_MARK });
+    // An address in the settings is the owner's word, as for any other name.
+    mark = "fedcba9876543210";
+    manager.submit(id, message("p2"));
+    await until(() => seen.turns.length === 1, "the turn at the other address");
+    seen.turns.pop()?.end();
+    await idle(monad, id);
+    expect(JSON.parse(column(path, id) ?? "")).toEqual({ ollama: mark });
+    // And the computer's own person is told in the words that fit.
+    mark = OLLAMA_MARK;
+    const failed = await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "say it" }] }).catch((error: Error) => error);
+    expect((failed as Error).message).toBe(
+      "nobody agreed that this chat goes to Ollama on this computer, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session",
+    );
+    expect(seen.turns.length).toBe(0);
+
+    // Started there it is never asked, a session on another provider needs an agreement like for any other.
+    const { id: own } = await manager.create({ cwd: "/tmp/repo", backend: LOCAL });
+    expect(manager.setOptions(own, { backend: "native:ollama/other" })).toBe("changed");
+    const { id: other } = await manager.create({ cwd: "/tmp/repo", backend: PC });
+    expect(() => manager.setOptions(other, { backend: LOCAL })).toThrow(agreementNeeded);
   });
 
   test("two monadds: another model there is judged anew where the other one moved the chat meanwhile", async () => {

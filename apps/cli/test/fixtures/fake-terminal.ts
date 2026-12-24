@@ -8,6 +8,8 @@ export class FakeTerminal implements Terminal {
   readonly interactive: boolean;
   output = "";
   readonly questions: string[] = [];
+  /** Those of them whose answer is not to be shown. */
+  readonly hidden: string[] = [];
   readonly typed: (string | undefined)[] = [];
   private readonly answers: Answer[];
   private readonly width: number | undefined;
@@ -39,6 +41,19 @@ export class FakeTerminal implements Terminal {
     this.typed.push(answer);
     this.output += "\n";
     return signal?.aborted ? undefined : answer;
+  }
+
+  async askHidden(question: string): Promise<string | undefined> {
+    this.hidden.push(question);
+    return await this.ask(question);
+  }
+
+  async quietly<T>(work: Promise<T>): Promise<T | undefined> {
+    const { promise: interrupted, resolve } = Promise.withResolvers<undefined>();
+    const stop = this.onInterrupt(() => resolve(undefined));
+    const answer = await Promise.race([work, interrupted]);
+    stop();
+    return answer;
   }
 
   onInterrupt(handler: () => void): () => void {

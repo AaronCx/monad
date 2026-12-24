@@ -7,6 +7,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -200,6 +201,37 @@ describe("replaceOwnFile", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ port: 1, pid: 2, appPort: 3 });
     expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(readdirSync(join(path, ".."))).toEqual(["monadd.json"]);
+  });
+
+  test("waits on Windows for whoever has the file open just then, and not for long", () => {
+    const home = tempHome();
+    const path = join(home, "providers.json");
+    writeFileSync(path, "old");
+    let tries = 0;
+    /** Refuses the first `times` tries, as Windows does while another program has the file open. */
+    const refuses = (code: string, times: number): typeof renameSync => (from, to) => {
+      tries += 1;
+      if (tries <= times) {
+        throw Object.assign(new Error(`${code}: operation not permitted, rename`), { code });
+      }
+      renameSync(from, to);
+    };
+    for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+      tries = 0;
+      replaceOwnFile(path, code, "win32", refuses(code, 1));
+      expect([tries, readFileSync(path, "utf8")]).toEqual([2, code]);
+    }
+    const start = performance.now();
+    expect(() => replaceOwnFile(path, "new", "win32", refuses("EPERM", Number.POSITIVE_INFINITY))).toThrow("EPERM");
+    const took = performance.now() - start;
+    expect([took > 150, took < 2000]).toEqual([true, true]);
+    // No wait makes any other failure good, nor this one anywhere else.
+    for (const [platform, code] of [["win32", "ENOSPC"], ["linux", "EPERM"]] as const) {
+      tries = 0;
+      expect(() => replaceOwnFile(path, "new", platform, refuses(code, 1))).toThrow(code);
+      expect(tries).toBe(1);
+    }
+    expect([readFileSync(path, "utf8"), readdirSync(home)]).toEqual(["EBUSY", ["providers.json"]]);
   });
 
   test("leaves no temporary file behind when it cannot write", () => {

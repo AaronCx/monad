@@ -653,6 +653,8 @@ export async function setup(label: string, args: Record<string, string>): Promis
     MONAD_BACKEND_CMD: undefined,
     // A CLI call that finds no daemon must fail, not quietly start one.
     MONAD_DAEMON_BIN: "/usr/bin/false",
+    // The Ollama of whoever runs this is asked nothing.
+    MONAD_OLLAMA_PORT: "1",
   };
   // --vendor-model runs the vendor on another model without touching the
   // user's settings, for when the default model's usage is exhausted. The

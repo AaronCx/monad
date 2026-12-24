@@ -336,14 +336,19 @@ export const APP_ROUTES: readonly AppRoute[] = [
     method: "GET",
     path: "/app/v1/machine",
     auth: "device",
-    handle(ctx) {
+    async handle(ctx) {
+      const backends = await ctx.services.writing.backendsFor(device(ctx));
+      if (!ctx.services.devices.stillActive(device(ctx))) {
+        ctx.reply.refuse("device_revoked"); // By another monadd while this waited.
+        return;
+      }
       const body: MachineResponse = {
         id: ctx.machineId,
         name: ctx.services.machineName(),
         platform: process.platform,
         version: ctx.services.version,
         capabilities: [...APP_CAPABILITIES, ...(ctx.services.mixedEnabled ? [MIXED_APP_CAPABILITY] : [])],
-        backends: ctx.services.writing.backendsFor(device(ctx)),
+        backends,
       };
       ctx.reply.json(200, body);
     },
@@ -580,12 +585,12 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/sessions/:id/options",
     params: { id: "session-id" },
     auth: "device",
-    handle(ctx) {
+    async handle(ctx) {
       const body = parseBody(ctx, ChangeOptionsSchema);
       if (body) {
         const { writing } = ctx.services;
         const id = param(ctx, "id");
-        answer(ctx, "backend" in body ? writing.setBackend(device(ctx), id, body.backend) : writing.setOptions(device(ctx), id, body));
+        answer(ctx, await ("backend" in body ? writing.setBackend(device(ctx), id, body.backend) : writing.setOptions(device(ctx), id, body)));
       }
     },
   },
@@ -595,11 +600,11 @@ export const APP_ROUTES: readonly AppRoute[] = [
     path: "/app/v1/sessions/:id/provider",
     params: { id: "session-id" },
     auth: "device+signature",
-    handle(ctx) {
+    async handle(ctx) {
       const body = parseBody(ctx, AgreeToProviderSchema);
       if (body) {
         const { backend, ...agreement } = body;
-        answer(ctx, ctx.services.writing.setBackend(device(ctx), param(ctx, "id"), backend, agreement));
+        answer(ctx, await ctx.services.writing.setBackend(device(ctx), param(ctx, "id"), backend, agreement));
       }
     },
   },

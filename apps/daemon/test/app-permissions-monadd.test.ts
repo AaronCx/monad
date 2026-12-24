@@ -19,6 +19,7 @@ import {
   SessionSummarySchema,
   sha256Hex,
 } from "@aaroncx/protocol";
+import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { type PhoneResponse, TestPhone } from "./fixtures/proof-phone.ts";
@@ -276,4 +277,49 @@ test("a phone that the computer allowed begins one; what it does there runs with
     ["skip", "Pocket", "person"],
     ["ask", "monad", "computer"],
   ]);
+});
+
+test("a turn that ends because Ollama does not answer leaves what is behind it for the next signed message", async () => {
+  const ollama = startFakeOllama();
+  cleanups.push(() => ollama.stop());
+  const { folder, boot, master, pair, allow } = await setup({ MONAD_OLLAMA_PORT: ollama.port });
+  await boot();
+  const { id: projectId } = (await master("POST", "/v1/projects", { path: folder })).json.project;
+  const phone = await pair("Pocket");
+  allow(phone);
+  const backend = "native:ollama/qwen3:8b";
+  const begun = await signed(phone, "/app/v1/sessions?permissions=skip", { projectId, backend, mode: "interactive", ownCopy: false, prompt: { id: "one", text: "one" } });
+  expect(begun.json).toMatchObject({ backend, permissions: "skip" });
+  const at = `/app/v1/sessions/${(begun.json as SessionSummary).id}`;
+  const summary = async (): Promise<SessionSummary> => SessionSummarySchema.parse((await phone.send("GET", at)).json);
+  const idle = () => waitFor(async () => (await summary()).state === "idle", "the end of the answer");
+  const queue = async () => {
+    const { held, heldFor, prompts } = (await phone.send("GET", `${at}/queue`)).json;
+    return { held, heldFor, prompts: prompts.map(({ id }: { id: string }) => id) };
+  };
+  const errors = async () =>
+    ((await phone.send("GET", `${at}/events?before=end`)).json as { events: EventRecord[] }).events.filter(({ kind }) => kind === "error").map(({ payload }) => payload);
+  const send = async (id: string) => (await signed(phone, `${at}/prompt?permissions=skip`, { id, text: id })).json;
+  await idle();
+
+  ollama.state.silent = ["/api/version"];
+  expect([await send("two"), await send("three")]).toEqual([{ id: "two", state: "started" }, { id: "three", state: "queued" }]);
+  expect(await queue()).toEqual({ held: false, heldFor: undefined, prompts: ["three"] });
+  await waitFor(async () => (await errors()).length === 1, "the end of the look");
+  // The message is in the chat and counts as sent, so nothing says that it waits.
+  expect(await errors()).toEqual([{ message: "ollama takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model." }]);
+  const waiting = { held: true, heldFor: "message", prompts: ["three"] };
+  expect([await queue(), await summary()]).toEqual([waiting, expect.objectContaining({ state: "error", permissions: "skip" })]);
+  ollama.state.silent = [];
+  // Nothing else sends it: no choice, and not that the session asks again.
+  expect((await phone.send("PUT", `${at}/options`, { body: { backend } })).status).toBe(200);
+  expect((await phone.send("POST", `${at}/ask-again`, { body: {} })).json).toMatchObject({ permissions: "ask" });
+  expect([await queue(), ollama.chats().length]).toEqual([waiting, 1]);
+  expect((await signed(phone, `${at}/asking?permissions=skip`, {})).json).toMatchObject({ permissions: "skip" });
+  expect(await send("four")).toEqual({ id: "four", state: "queued" });
+  await waitFor(() => ollama.chats().length === 3, "both messages");
+  await idle();
+  const asked = ({ body }: { body: Record<string, any> }) => body.messages.filter(({ role }: { role: string }) => role === "user").map(({ content }: { content: string }) => content);
+  expect(ollama.chats().slice(1).map(asked)).toEqual([["one", "two\n\nthree"], ["one", "two\n\nthree", "four"]]);
+  expect([await queue(), await errors()]).toEqual([{ held: false, heldFor: undefined, prompts: [] }, [expect.anything()]]);
 });
