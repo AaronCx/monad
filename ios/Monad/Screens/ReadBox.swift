@@ -5,7 +5,7 @@ extension EnvironmentValues {
     /// The part of the screen between the bars and above the keyboard, in global coordinates. Null until it is measured, and
     /// then nothing counts as seen.
     @Entry var visibleArea = CGRect.null
-    /// A sheet or the cover of the lock is above this.
+    /// A sheet, the list of sessions or the cover of the lock is above this.
     @Entry var isUnderSomething = false
 }
 

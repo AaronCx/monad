@@ -33,7 +33,7 @@ struct RootView: View {
         } detail: {
             NavigationStack {
                 if let talk = conversation {
-                    ChatScreen(talk: talk).id(ObjectIdentifier(talk))
+                    ChatScreen(talk: talk).id(ObjectIdentifier(talk)).environment(\.isUnderSomething, isChatCovered)
                 } else {
                     nothing
                 }
@@ -55,7 +55,6 @@ struct RootView: View {
             guard let machine = app.machine(of: item) else { return }
             Task { problem = await machine.rename(item.summary.id, to: name) }
         }
-        .environment(\.isUnderSomething, isUnder || sheet != nil || renaming != nil)
         .tint(Look.act)
         .onChange(of: selection, initial: true) {
             chosenAt = .now
@@ -99,6 +98,9 @@ struct RootView: View {
     }
 
     private func arrange() { columns = shape == .upright && selection != nil ? .detailOnly : .all }
+
+    /// Also by the list, while somebody has it open over the conversation.
+    private var isChatCovered: Bool { isUnder || sheet != nil || renaming != nil || shape == .upright && columns != .detailOnly }
 
     private var conversation: ConversationModel? {
         guard let selection, let machine = app.machines.first(where: { selection.hasPrefix($0.id + " ") }) else { return nil }

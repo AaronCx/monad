@@ -386,8 +386,8 @@ permission cards that monadd makes for each tool, with neutral names and paths.
 - The app asks for a face or a finger for a message only while the conversation that it belongs to is open and the app
   is in front. When its turn comes while you are elsewhere, it is not sent. The message says so, and so does a notice
   where you are by then. **Again** at the message sends it. Messages that waited behind it stay too, each with its own
-  **Again**, so that none goes out before it by itself. It is the same while a sheet or the app's own lock lies over the
-  conversation.
+  **Again**, so that none goes out before it by itself. It is the same while a sheet, the app's own lock or, on an
+  unfolded phone held upright, the list of sessions lies over the conversation.
 - Every request is signed for one computer, one address and one moment, and is good once. What has a body
   is sealed in both directions. The method, the path and the length of a request are not hidden.
 - An answer or an event counts only when it shows, by the keys that were in the code, that the computer made it for

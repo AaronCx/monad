@@ -295,8 +295,8 @@ public final class ConversationModel: Identifiable {
     private var screens = 0
     /// How many of these have gone already. `close` counts them out a moment later.
     private var leaving = 0
-    /// Whether something lies over it, by the word of each screen that is there: a sheet, or the app's own lock. The question of the phone for a
-    /// finger is nothing of that, although the app is not in front then either: the computer can want it a second time right after.
+    /// Whether something lies over it, by the word of each screen that is there: a sheet, the list, or the app's own lock. The question of the phone
+    /// for a finger is nothing of that, although the app is not in front then either: the computer can want it a second time right after.
     private var covered: [UUID: Bool] = [:] { didSet { cameOnScreen() } }
     private(set) var queueRevision = UUID()
 
