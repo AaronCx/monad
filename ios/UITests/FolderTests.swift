@@ -29,7 +29,7 @@ final class FolderTests: XCTestCase {
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start - 0.21)))
         }
         XCTAssert(isThere, "\(name) is out of reach")
-        XCTAssertGreaterThanOrEqual(wanted.frame.height, 44, "\(name) is hard to tap")
+        XCTAssertGreaterThanOrEqual(wanted.frame.height, 44 - 0.001, "\(name) is hard to tap")
         wanted.tap()
     }
 

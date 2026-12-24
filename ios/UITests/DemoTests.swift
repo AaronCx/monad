@@ -377,7 +377,7 @@ final class DemoTests: XCTestCase {
         let medium = app.buttons["Effort, Medium"].firstMatch
         XCTAssert(app.buttons["Effort, High"].firstMatch.isSelected, "the effort was lost, and the model has it")
         for _ in 0..<4 where !medium.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertGreaterThanOrEqual(medium.frame.height, 44, "it is hard to tap")
+        XCTAssertGreaterThanOrEqual(medium.frame.height, 44 - 0.001, "it is hard to tap")
         XCTAssert(medium.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         medium.tap()
         XCTAssert(medium.wait(for: \.isSelected, toEqual: true, timeout: 10), "the tap did not count")
@@ -423,7 +423,7 @@ final class DemoTests: XCTestCase {
             let wanted = app.buttons[name].firstMatch
             XCTAssert(wanted.waitForExistence(timeout: 10), name)
             reach(wanted, name, above: "start.place")
-            XCTAssertGreaterThanOrEqual(wanted.frame.height, 44, "\(name) is hard to tap")
+            XCTAssertGreaterThanOrEqual(wanted.frame.height, 44 - 0.001, "\(name) is hard to tap")
             // Near its edge, where a chip is not drawn any more.
             wanted.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
             return wanted

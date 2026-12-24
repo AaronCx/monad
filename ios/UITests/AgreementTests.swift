@@ -49,7 +49,7 @@ final class AgreementTests: XCTestCase {
         readOn.doubleTap()
         XCTAssertFalse(yes().exists && yes().isEnabled)
         readToTheEnd("opened")
-        for button in [notNow, yes()] { XCTAssertGreaterThanOrEqual(button.frame.height, 44) }
+        for button in [notNow, yes()] { XCTAssertGreaterThanOrEqual(button.frame.height, 44 - 0.001) }
         XCTAssertFalse(notNow.frame.intersects(yes().frame))
         XCTAssert(yes().wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertEqual(yes().value as? String, "\(model), Anthropic, paid by use")

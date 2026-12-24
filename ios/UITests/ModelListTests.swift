@@ -58,7 +58,8 @@ final class ModelListTests: XCTestCase {
         let off = row("llama-5-70b")
         for _ in 0..<6 where !(off.exists && off.isHittable) { scroll(by: 100) }
         XCTAssertEqual(off.value as? String, "lab does not answer. It may be off or asleep.")
-        XCTAssertGreaterThanOrEqual(off.frame.height, 44)
+        // Its place on the screen is calculated, and 44 can come out as 43.99999999999994.
+        XCTAssertGreaterThanOrEqual(off.frame.height, 44 - 0.001)
         off.tap()
         XCTAssertFalse(off.wait(for: \.isSelected, toEqual: true, timeout: 2))
         XCTAssert(marked.isSelected, "the tap chose what does not work")
