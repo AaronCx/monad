@@ -129,6 +129,19 @@ export interface StartOptions {
 export type Answer = "yes" | "no" | "always";
 const CHOICE: Record<Answer, string> = { yes: "allow_once", no: "reject_once", always: "allow_always" };
 
+/**
+ * What a card or a terminal shows, to compare it on every system. On Windows a command stands there with PowerShell around it, as
+ * Codex calls it: monad takes only the shells of macOS and Linux off (calls.ts).
+ */
+export const withoutPowerShell = (shown: string): string => shown.replace(/"[^"\n]*\\(?:pwsh|powershell)\.exe" -Command '([^'\n]*)'/g, "$1");
+
+/** The same for a whole card. */
+export const plainCard = <Card extends { title: string; command?: string }>(card: Card): Card => ({
+  ...card,
+  title: withoutPowerShell(card.title),
+  ...(card.command === undefined ? {} : { command: withoutPowerShell(card.command) }),
+});
+
 export interface CodexSession {
   id: string;
   start: CodexStart;
@@ -285,7 +298,7 @@ async function startSession(
         child.stdin.end();
         await within("the end of the adapter", child.exited);
         await reading;
-        start.dispose();
+        await start.dispose();
       })();
       return closed;
     },

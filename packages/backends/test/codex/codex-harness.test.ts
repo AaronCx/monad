@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type CodexBench, codexBench, within } from "../fixtures/codex.ts";
+import { type CodexBench, codexBench, plainCard, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
 import { command, patch } from "../fixtures/fake-responses.ts";
 
@@ -56,10 +56,10 @@ describe("the cards", () => {
     monad.send(id, "go");
   };
 
-  test("a command: what runs and that it may leave the sandbox, without the shell around it", async () => {
+  test("a command: what runs, on macOS and Linux without the shell around it, and that it may leave the sandbox", async () => {
     says(command(touch("no.txt")), command(touch("yes.txt")));
     const card = await monad.answer(id, "reject_once");
-    expect(card).toEqual({
+    expect(plainCard(card)).toEqual({
       title: touch("no.txt"),
       tool: "exec_command",
       kind: "execute",
@@ -80,7 +80,7 @@ describe("the cards", () => {
 
   test("a command in another folder says where it runs", async () => {
     says(command(touch("there.txt"), { workdir: join(bench.repo, "sub") }));
-    const card = await monad.answer(id, "allow_once");
+    const card = plainCard(await monad.answer(id, "allow_once"));
     expect([card.folder, card.title, card.missing]).toEqual([join(bench.repo, "sub"), touch("there.txt"), undefined]);
     await monad.idle(id);
     expect(there("sub/there.txt", "there.txt")).toEqual([true, false]);
@@ -89,7 +89,7 @@ describe("the cards", () => {
   test("a command that only reads shows itself", async () => {
     writeFileSync(join(bench.repo, "read.txt"), "what is in it\n");
     says(command("cat read.txt"));
-    const card = await monad.answer(id, "allow_once");
+    const card = plainCard(await monad.answer(id, "allow_once"));
     expect([card.title, card.kind, card.command, card.missing]).toEqual(["cat read.txt", "execute", "cat read.txt", undefined]);
     await monad.idle(id);
     // What it printed is in the log where every client looks for it.

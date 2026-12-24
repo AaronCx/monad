@@ -298,7 +298,9 @@ describe("a session that cannot start", () => {
 
   test("because a program is not there, or something else is wrong: only the first is something to set up", async () => {
     const { bench, monad } = setUp();
-    const without = codexMonad(bench, { env: { ...bench.env, PATH: "" }, nodeDir: join(bench.root, "nowhere"), db: "without.db" });
+    // Windows calls it Path.
+    const env = Object.fromEntries(Object.entries(bench.env).map(([name, value]) => [name, /^path$/i.test(name) ? "" : value]));
+    const without = codexMonad(bench, { env, nodeDir: join(bench.root, "nowhere"), db: "without.db" });
     closers.push(() => without.stop());
     const node = await refusal(without);
     expect([node.whole, node.shown]).toEqual([expect.stringContaining("codex-acp needs node"), "Codex is not set up for monad. On the computer run: monad harness"]);

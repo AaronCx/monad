@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootDaemon, endDaemon, type TestDaemon } from "../../daemon/test/helpers.ts";
-import { type CodexBench, codexBench } from "../../../packages/backends/test/fixtures/codex.ts";
+import { type CodexBench, codexBench, withoutPowerShell } from "../../../packages/backends/test/fixtures/codex.ts";
 import { command, patch } from "../../../packages/backends/test/fixtures/fake-responses.ts";
 
 /** The command line as a person uses it, on a session with Codex: a real monadd, the pinned Codex and a model server on loopback. */
@@ -61,7 +61,7 @@ test("a person picks Codex, says yes at the terminal, and a replay names Codex",
   const run = await monad(["run", "--backend", "codex-acp"], [["type a prompt", "make both"], ["[2]", "1"], ["[2]", "1"], ["\n> ", ""]]);
   expect(run.stderr).toBe("");
   expect(run.code).toBe(0);
-  const asked = run.stdout.replaceAll(bench.repo, "<repo>");
+  const asked = withoutPowerShell(run.stdout.replaceAll(bench.repo, "<repo>"));
   expect(asked).toContain(
     [
       `permission requested: ${touch("made.txt")}`,
@@ -101,7 +101,7 @@ test("nobody at the terminal: the no is Codex's, and the exit code says so", asy
   const run = await monad(["run", "--backend", "codex-acp", "-p", "make it"]);
   expect(run.code).toBe(4);
   const id = /session: (\S+)/.exec(run.stdout)?.[1];
-  expect(run.stderr).toBe(`monad: nobody could answer, so this did not run: ${touch("never.txt")}. Answer in a terminal: monad attach ${id}\n`);
+  expect(withoutPowerShell(run.stderr)).toBe(`monad: nobody could answer, so this did not run: ${touch("never.txt")}. Answer in a terminal: monad attach ${id}\n`);
   expect(existsSync(join(bench.repo, "never.txt"))).toBe(false);
 });
 

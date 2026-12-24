@@ -15,7 +15,7 @@ import {
   QuestionListSchema,
   sha256Hex,
 } from "@aaroncx/protocol";
-import { type CodexBench, codexBench } from "../../../packages/backends/test/fixtures/codex.ts";
+import { type CodexBench, codexBench, plainCard } from "../../../packages/backends/test/fixtures/codex.ts";
 import { command, patch } from "../../../packages/backends/test/fixtures/fake-responses.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
 import { bootDaemon, connectClient, control, endDaemon, initialize, type TestClient, type TestDaemon, waitFor } from "./helpers.ts";
@@ -137,7 +137,7 @@ test("a session from the computer is on the phone with its log and its questions
   bench.model.next.push(command(touch("made.txt")), patch("*** Add File: written.txt", "+hello"));
   const turn = say(terminal, id, "make both");
   const first = await question(id);
-  expect(JSON.parse(first.card)).toMatchObject({
+  expect(plainCard(JSON.parse(first.card))).toMatchObject({
     title: touch("made.txt"),
     kind: "execute",
     command: touch("made.txt"),
