@@ -73,6 +73,7 @@ const ASKS = [
   "SendFeedback",
   "SendUserFile",
   "ShareOnboardingGuide",
+  "memory_write",
 ];
 
 /** What every session refuses. */

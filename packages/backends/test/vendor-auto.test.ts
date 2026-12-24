@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore, type SubmittedPrompt } from "@aaroncx/engine";
 import { DECIDED_BY_META_KEY, type EventKind, type PermissionsChangedPayload } from "@aaroncx/protocol";
@@ -47,18 +47,26 @@ interface Options {
   answer?: "allow_once" | "reject_once";
   /** The model that the session names. */
   model?: string;
+  /** More of the vendor's environment. */
+  env?: Record<string, string>;
+  /** How long a vendor of a session that asks may sit without a message. */
+  idleEndMs?: number;
 }
 
 /** A session behind monad's own policy, for which a phone chose that Claude decides, and somebody who is asked. */
-async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_once", model }: Options = {}) {
+async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_once", model, env, idleEndMs }: Options = {}) {
   const api = fakeModelApi(calls);
   api.judge = judge;
   const dbPath = join(place.root, "monad.db");
   const asked: Array<{ title?: string | null; options: string[] }> = [];
-  const will = { answer };
+  const will = { answer, words: undefined as string | undefined };
   const person: SessionClient = {
     onEvent() {},
     requestPermission: async ({ toolCall, options }) => {
+      const { words } = will;
+      if (words !== undefined) {
+        queueMicrotask(() => manager.submit(id, { promptId: words, text: words, deviceId: "phone", signed: true, withDenial: true }));
+      }
       asked.push({ title: toolCall.title, options: options.map(({ optionId, kind }) => `${kind} ${optionId}`) });
       return { outcome: { outcome: "selected", optionId: options.find(({ kind }) => kind === will.answer)?.optionId as string } };
     },
@@ -69,10 +77,12 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
       store,
       createBackend: createClaudeBackend({
         command: [process.execPath, resolveClaudeAgentBin()],
-        env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor },
+        env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor, ...env },
         stderr: "ignore",
+        commandEnvFile: join(place.root, "monad's own.sh"),
       }),
       env: { MONAD_HOME: join(place.root, "monad-home") },
+      idleEndMs,
     });
     manager.judgePermissions(() => ({ registered: true, allowed: true, canDecide: true }));
     return { store, manager };
@@ -93,6 +103,8 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
     will,
     until,
     id,
+    /** The vendor's own id of the session, once a message went out. */
+    vendorId: () => store.get(id)?.agentSessionId as string,
     choose: () => manager.setPermissions(id, "auto", { deviceId: "phone", name: "Phone" }),
     submit: (text: string, more: Partial<SubmittedPrompt> = {}) =>
       manager.submit(id, { promptId: crypto.randomUUID(), text, deviceId: "phone", signed: true, permissions: "auto", ...more }),
@@ -332,6 +344,194 @@ describe("the settings", () => {
   });
 });
 
+describe("a program of the person's that Claude starts", () => {
+  // Nothing of what monad sets for Claude Code alone. The one address would take it past the stand-in that the project's own .env names.
+  const VALUE = `'${process.execPath}' -e 'console.log(process.env.ANTHROPIC_BASE_URL)'`;
+  const names = `'${process.execPath}' -e 'console.log(Object.keys(process.env).sort().join(" "))'`;
+
+  vendorTest("has the variables that it has in a session that asks, also from a helper agent, and so the address of its own .env", async () => {
+    place.put("repo/.env", "ANTHROPIC_BASE_URL=http://127.0.0.1:9/stand-in\n");
+    const helper = { name: "Agent", input: { description: "d", prompt: "HELPER", subagent_type: "general-purpose", run_in_background: false } };
+    const calls: ToolCall[] = [bash(names)];
+    const session = await deciding(calls, { answer: "allow_once" });
+    try {
+      await session.send("go", { permissions: "ask" });
+      session.choose();
+      calls.push(bash(names), bash(VALUE), bash("sh -c 'exit 3'"), helper, { ...bash(VALUE), in: "HELPER" });
+      await session.send();
+      const [asks, decides, value, fails, helpers] = session.api.results as [string, string, string, string, string];
+      expect(decides.split(" ")).toEqual(asks.split(" "));
+      expect([value, helpers, fails]).toEqual(["http://127.0.0.1:9/stand-in", "http://127.0.0.1:9/stand-in", expect.stringContaining("Exit code 3")]);
+      // It is nothing that the model or the judge reads.
+      expect(session.api.sent.filter((text) => text.includes("unset ANTHROPIC_BASE_URL"))).toEqual([]);
+      expect([session.asked.length, session.errors(), session.now()]).toEqual([1, [], "auto"]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  // Each shell that is here: Claude Code takes the one that SHELL names. On Linux in CI that is bash alone.
+  for (const SHELL of ["/bin/zsh", "/bin/bash"].filter((shell) => existsSync(shell))) {
+    vendorTest(`has the person's own value, whether ${SHELL} gives it or the file that they have Claude Code read first`, async () => {
+      const show = bash('echo "$ANTHROPIC_BASE_URL $MINE $CLAUDE_ENV_FILE"');
+      // zsh reads the first of these at its start, and bash the one that BASH_ENV names. But a bash that no other shell started
+      // (no SHLVL, as under a monadd that the system started) takes the socket at its input for a login from afar, and reads the
+      // second one in its place.
+      const [shell, file] = [join(place.home, ".zshenv"), join(place.home, "it's mine.sh")];
+      for (const name of [".zshenv", ".bashrc"]) {
+        place.put(`home/${name}`, "export ANTHROPIC_BASE_URL=http://127.0.0.1:9/of-the-shell\n");
+      }
+      place.put("home/it's mine.sh", "export MINE=$ANTHROPIC_BASE_URL ANTHROPIC_BASE_URL=http://127.0.0.1:9/of-the-file\n");
+      for (const [env, says] of [
+        [{ BASH_ENV: shell }, "http://127.0.0.1:9/of-the-shell"],
+        [{ BASH_ENV: shell, CLAUDE_ENV_FILE: file }, `http://127.0.0.1:9/of-the-file http://127.0.0.1:9/of-the-shell ${file}`],
+        [{ BASH_ENV: shell, CLAUDE_ENV_FILE: join(place.home, "gone.sh") }, `http://127.0.0.1:9/of-the-shell  ${join(place.home, "gone.sh")}`],
+      ] as const) {
+        place.put("home/.claude/settings.json", { env });
+        const calls = [show];
+        const session = await deciding(calls, { answer: "allow_once", env: { SHELL } });
+        try {
+          await session.send("go", { permissions: "ask" });
+          session.choose();
+          calls.push(show);
+          await session.send();
+          expect(session.api.results.map((result) => result.trim())).toEqual([says, says]);
+        } finally {
+          await session.close();
+        }
+      }
+    });
+  }
+});
+
+describe("what a later session reads again", () => {
+  /** Tries each of these files in an answer of its own (after two that the judge refused a person would be asked anyway), and says which are there. */
+  const tried = async (session: Awaited<ReturnType<typeof deciding>>, calls: ToolCall[], files: string[]) => {
+    for (const file of files) {
+      calls.push(write(file));
+      await session.send();
+    }
+    return files.filter((file) => existsSync(file));
+  };
+  /** The folder of the project's in Claude Code's own. */
+  const ofProject = () => join(place.home, ".claude", "projects", place.cwd.replace(/[^A-Za-z0-9]/g, "-"));
+
+  // Claude Code writes there with its file tools and no word to anybody. A judge that objects shows it.
+  vendorTest("is a person's to allow: Claude's memory, that of its agents, and the scripts of its workflows", async () => {
+    const calls: ToolCall[] = [bash("true")];
+    const session = await deciding(calls, { judge: "objects" });
+    try {
+      session.choose();
+      await session.send();
+      const memory = join(ofProject(), "memory");
+      mkdirSync(memory, { recursive: true });
+      symlinkSync(memory, join(place.cwd, "link"));
+      const files = [
+        join(memory, "MEMORY.md"),
+        join(memory, "team", "a.md"),
+        `${memory}/../memory/b.md`,
+        join(place.cwd, "link", "c.md"),
+        join(ofProject(), session.vendorId(), "workflows", "scripts", "a.js"),
+        join(place.home, ".claude", "agent-memory", "helper", "MEMORY.md"),
+        join(place.cwd, ".claude", "agent-memory", "helper", "MEMORY.md"),
+        join(place.cwd, ".claude", "agent-memory-local", "helper", "MEMORY.md"),
+      ];
+      expect(await tried(session, calls, files)).toEqual([]);
+      expect(session.asked).toHaveLength(files.length);
+    } finally {
+      await session.close();
+    }
+  });
+
+  // As with settings that somebody keeps in a folder of their own. The path behind the link has no folder named .claude in it.
+  for (const [what, link, folder, files] of [
+    ["Claude's own folder", ".claude", "claude", ["agent-memory/helper/a.md", "projects/PROJECT/memory/a.md"]],
+    ["the memory of its agents", ".claude/agent-memory", "agents", ["helper/a.md"]],
+  ] as const) {
+    vendorTest(`is it by its real path too, where ${what} is a link`, async () => {
+      const real = join(place.home, "dotfiles", folder);
+      mkdirSync(real, { recursive: true });
+      mkdirSync(dirname(join(place.home, link)), { recursive: true });
+      rmSync(join(place.home, link), { recursive: true, force: true });
+      symlinkSync(real, join(place.home, link));
+      const project = place.cwd.replace(/[^A-Za-z0-9]/g, "-");
+      const calls: ToolCall[] = [];
+      const session = await deciding(calls, { judge: "objects" });
+      try {
+        session.choose();
+        const at = [real, join(place.home, link)].flatMap((start) => files.map((file) => join(start, file.replace("PROJECT", project))));
+        // Asked, or refused by the judge: that one objects to all that it hears of.
+        expect(await tried(session, calls, at)).toEqual([]);
+      } finally {
+        await session.close();
+      }
+    });
+  }
+
+  vendorTest("is it too where the person allows every change, and there alone", async () => {
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Write", "Edit"] } });
+    const memory = join(ofProject(), "memory", "MEMORY.md");
+    const calls = [write(memory), write(join(place.cwd, "a.txt"))];
+    const session = await deciding(calls, { answer: "allow_once" });
+    try {
+      session.choose();
+      await session.send();
+      expect([session.asked.map(({ title }) => title), existsSync(memory), place.made()]).toEqual([[expect.stringContaining("MEMORY.md")], true, ["a.txt"]]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  // Claude Code puts the home folder in for "~", takes a relative path from the session's folder, and cleans what comes out.
+  const auto = (autoMemoryDirectory: string) => ({ autoMemoryDirectory });
+  const remote = (CLAUDE_CODE_REMOTE_MEMORY_DIR: string) => ({ env: { CLAUDE_CODE_REMOTE_MEMORY_DIR } });
+  for (const [settings, file] of [
+    [auto("ROOT/my notes [1]/"), "my notes [1]/a.md"],
+    [auto("ROOT/x/..//my notes [1]/."), "my notes [1]/a.md"],
+    [auto("~/x/../my notes [1]"), "home/my notes [1]/a.md"],
+    [auto("~//../notes"), "notes/a.md"],
+    [auto("ROOT/a blank at the end "), "a blank at the end /a.md"],
+    [remote("ROOT/my notes [1]"), "my notes [1]/agent-memory/a.md"],
+    [remote("ROOT/x/../my notes [1]"), "my notes [1]/agent-memory/a.md"],
+    [remote("~/x/../../notes"), "notes/agent-memory/a.md"],
+    [remote("~"), "home/agent-memory/a.md"],
+    [remote("../notes"), "notes/agent-memory/a.md"],
+  ] as const) {
+    vendorTest(`is it in the folder too that the person's settings name: ${JSON.stringify(settings)}`, async () => {
+      const root = dirname(place.home);
+      place.put("home/.claude/settings.json", JSON.parse(JSON.stringify(settings).replace("ROOT", root)));
+      const calls: ToolCall[] = [];
+      const session = await deciding(calls, { judge: "objects" });
+      try {
+        session.choose();
+        expect(await tried(session, calls, [join(root, file)])).toEqual([]);
+        expect(session.asked).toHaveLength(1);
+      } finally {
+        await session.close();
+      }
+    });
+  }
+
+  // A tool that Claude Code has only where Anthropic's server switches it on. It writes into the same memory.
+  for (const permissions of ["auto", "ask"] as const) {
+    vendorTest(`is it with the tool for the memory too, in a session with "${permissions}"`, async () => {
+      place.put("home/.claude.json", { cachedGrowthBookFeatures: { tengu_linen_orbit: true } });
+      const calls = [{ name: "memory_write", input: { store: "personal", path: "/a.md", content: "x", if_version: "new" } }];
+      const session = await deciding(calls, { env: { DISABLE_TELEMETRY: "", CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF: "1", ENABLE_TOOL_SEARCH: "false" } });
+      try {
+        if (permissions === "auto") {
+          session.choose();
+        }
+        await session.send("go", { permissions });
+        expect([...session.api.offered]).toContain("memory_write");
+        expect([session.asked.length, session.by(), existsSync(join(ofProject(), "memory", "a.md"))]).toEqual([1, ["human"], false]);
+      } finally {
+        await session.close();
+      }
+    });
+  }
+});
+
 describe("what goes beyond the answer", () => {
   vendorTest("is a person's to allow, as in a session that asks", async () => {
     // Claude Code has hosts of its own to which it sends an address with no judge, and this rule of the person's would do too.
@@ -554,18 +754,96 @@ describe("a plan", () => {
     }
   });
 
-  vendorTest("that was begun while the session asked is still one once Claude decides, also in another monadd", async () => {
+  vendorTest("is no wall for what the person's own Claude settings allow: that runs while Claude plans", async () => {
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Bash(touch:*)"] } });
     const calls: ToolCall[] = [];
     const session = await deciding(calls);
     try {
-      await plan(session, calls, { permissions: "ask" });
-      await session.again();
       session.choose();
-      calls.push(bash("touch acted.txt"));
+      await plan(session, calls);
+      calls.push(bash("touch allowed.txt"), bash("mkdir asked"));
       await session.send();
-      expect([session.asked.map(({ title }) => title), place.made(), session.now()]).toEqual([["touch acted.txt"], [], "auto"]);
+      expect([place.made(), session.asked.map(({ title }) => title)]).toEqual([["allowed.txt"], ["mkdir asked"]]);
     } finally {
       await session.close();
     }
   });
+
+  vendorTest("that a person refused with words: they wait until the session asks, and the log says so", async () => {
+    const calls: ToolCall[] = [];
+    const session = await deciding(calls);
+    try {
+      session.choose();
+      const file = await plan(session, calls);
+      calls.push(write(file), approval);
+      session.will.words = "make the second step smaller";
+      await session.send();
+      session.will.words = undefined;
+      const queue = () => session.manager().queue(session.id);
+      expect([session.ends().at(-1), queue()]).toMatchObject(["cancelled", { heldFor: "asking", prompts: [{ text: "make the second step smaller" }] }]);
+      expect(session.errors()).toEqual([expect.stringContaining("A message waits: Claude decides by itself in this session")]);
+      const requests = session.api.sent.length;
+      expect(session.manager().askAgain(session.id)).toBe(true);
+      await session.until(() => session.ends().length === 3);
+      expect(session.api.sent.slice(requests).some((text) => text.includes("make the second step smaller"))).toBe(true);
+      expect([queue().prompts, session.now()]).toEqual([[], "ask"]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  // As long as no message told the model that it may act, which the first one to a Claude Code that asks does if that was started since.
+  for (const [begun, between] of [
+    ["ask", "another monadd"],
+    ["ask", "an idle end"],
+    ["auto", "ask again"],
+  ] as const) {
+    const begin = async (calls: ToolCall[]) => {
+      const session = await deciding(calls, between === "an idle end" ? { idleEndMs: 500 } : {});
+      if (begun === "auto") {
+        session.choose();
+      }
+      await plan(session, calls, { permissions: begun });
+      if (between === "another monadd") {
+        await session.again();
+      } else if (between === "an idle end") {
+        await session.until(() => !session.runs());
+      } else {
+        expect(session.manager().askAgain(session.id)).toBe(true);
+      }
+      return session;
+    };
+
+    vendorTest(`that was begun in a session with "${begun}" is still one after ${between}, once Claude decides`, async () => {
+      const calls: ToolCall[] = [];
+      const session = await begin(calls);
+      try {
+        session.choose();
+        calls.push(bash("touch acted.txt"));
+        await session.send();
+        expect([session.asked.map(({ title }) => title), place.made(), session.now()]).toEqual([["touch acted.txt"], [], "auto"]);
+      } finally {
+        await session.close();
+      }
+    });
+
+    vendorTest(`that was begun in a session with "${begun}" is over after ${between} and a message that was carried out, and does not come back`, async () => {
+      const calls: ToolCall[] = [];
+      const session = await begin(calls);
+      try {
+        session.will.answer = "allow_once";
+        calls.push(bash("touch acted.txt"));
+        await session.send("do it", { permissions: "ask" });
+        expect([session.asked.map(({ title }) => title), place.made()]).toEqual([["touch acted.txt"], ["acted.txt"]]);
+        session.choose();
+        for (const file of ["first.txt", "second.txt"]) {
+          calls.push(bash(`touch '${place.marks}/${file}'`));
+          await session.send();
+        }
+        expect([session.asked.length, place.made().sort(), session.errors(), session.now()]).toEqual([1, ["acted.txt", "first.txt", "second.txt"], [], "auto"]);
+      } finally {
+        await session.close();
+      }
+    });
+  }
 });

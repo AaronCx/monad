@@ -41,11 +41,11 @@ R3. Decision record 0014 has the design of the door and the keys.
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side is not there: see below |
-| Sessions in which Claude decides by itself | `app/auto-mode` | built on the computer's side and not merged (`auto-v1`): see below. Never tried with Anthropic's real judge. The app's side is not there |
+| Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is not there |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
-| Codex behind a gate | `app/codex-gate` | the gate alone (step 6 of the plan for the harness), attacked and settled; its own pull request: see below |
-| Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers and settled, not merged: see below. A phone reads and answers such a session. That it starts one is step 8 |
+| Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
+| Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers and settled; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8 |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -314,7 +314,7 @@ capability, which no app has seen yet. A reader went over that list too, and wha
 Built 2026-12-23 on `app/auto-mode`, from `08a0ef7e`. The third word beside `ask` and `skip`: Claude Code's own automatic mode,
 in which a judge of Anthropic's looks at what Claude wants to do. It uses what `skip` brought (the field, the one check for
 messages, the ends, the requests), and has a right of its own at the computer. Record 0018 has the rules, what was measured and
-every sentence. Two readers went over it, and what they found is fixed or stands in that record.
+every sentence. Two readers went over it, and one more after that. What they found is fixed or stands in that record.
 
 ### Gates
 
@@ -322,10 +322,12 @@ every sentence. Two readers went over it, and what they found is fixed or stands
 |---|---|
 | `bun run lint` | ok, 495 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,850 pass, 17 skip, 0 fail (236 files) |
-| the pinned Claude Code (2.1.355) behind monad's session manager, with a fake model that plays the judge | 25 tests on macOS and in Ubuntu 24.04 (arm64): the judge agrees, objects, is silent, is down, says rubbish, is not there; a model without the mode; the person's own rules, and another address in their files; a hostile repository; what is read; what goes beyond the answer, what happens after it, and to what ran before it; "ask again" in the middle, a new start, the words of a denial, a plan over several messages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,871 pass, 17 skip, 0 fail (236 files) |
+| the pinned Claude Code (2.1.355) behind monad's session manager, with a fake model that plays the judge | 51 tests on macOS, 50 of them also in Ubuntu 24.04 (arm64), which has no zsh: the judge agrees, objects, is silent, is down, says rubbish, is not there; a model without the mode; the person's own rules, and another address in their files; a hostile repository; what is read; what goes beyond the answer, what happens after it, and to what ran before it; "ask again" in the middle, a new start, the words of a denial, a plan over several messages and its end, what a later session reads again, a program that Claude starts |
 | what a message costs the person in time, until the model has it | eight messages in a row on one Mac: 0.34 to 0.53 seconds, against at most 0.03 in a session that asks, whose Claude Code runs already |
 | what a start costs until the model has the first message, eight in turn of each | 0.66 seconds, against 0.33 where the session asks or nothing does |
+| what the last reader found in the code, as tests against the code of before | they failed there, and pass now |
+| a real monadd with the pinned Claude Code and a fake model, in a sandbox that lets nothing but loopback out: a phone starts, writes, denies with words, refuses and accepts a plan, stops, asks again, archives; and the computer's commands | as the record says. A monadd of `main` refuses a start and a choice for `auto` with `not_available`, and makes no session |
 | 68 mutations, each taking one rule out (which phone, which message, the end with the answer, the stop and its time, what the vendor reports, the address, the version, the sentences, and so on) | 55 caught at first. For 9 a test was added or made sharper, and catches them. 4 showed conditions that nothing needed, and they are gone |
 | 45 more, of what the readers' findings brought | 38 caught at first. For 4 a test was added or made sharper, and catches them. 3 showed conditions that nothing needed, and they are gone |
 
@@ -343,6 +345,11 @@ every sentence. Two readers went over it, and what they found is fixed or stands
   second when the phone that sent its message may not any more, or another monadd had the session ask (`checkDeciding`); monad gives the process Anthropic's own address, and looks at more
   files for another one (`otherAddress`); web addresses and a helper agent's worktree ask; tools that promise something for later are
   not there; and the repeat of a refused start names its own word.
+- What the last reader found. What Claude writes for its later sessions asks: its memory of the project, that of its helper agents
+  and workflow scripts, also through a link or where the person's settings put that folder (`STILL_ASKS`, `memoryFolders`). A plan
+  that is over, because the session asked in between, does not come back with the next answer of `auto`. The address that monad
+  gives Claude Code does not reach the programs that Claude starts (`commandEnv`, a file in monad's own folder that their shell
+  reads). Words with a plan that was refused wait as all words with a denial in `auto`, and the log says so.
 - `monad permissions allow auto` and `forbid auto`, `app_may_auto`, `DELETE /v1/app/permissions/auto`, and `autoPhones` and
   `autoRefused` in the list, with the file and the setting behind it (`autoDetail`). `monad ls` shows `auto`.
 - For the phone, capability `auto-v1`: the word `auto` where `skip` was the only one. `auto-examples.json` beside
@@ -363,6 +370,10 @@ every sentence. Two readers went over it, and what they found is fixed or stands
 - Claude reads any file that the person can read with no word of the judge. The sentences say it. `permissions.deny` of their Claude Code
   settings refuses it a file, but a command can still reach it where the judge lets that.
 - A helper agent whose own file asks for a worktree gets one with no question.
+- While Claude plans, what the person's own Claude settings allow runs with no question, also where it changes something.
+- Where the person's own shell sets exactly Anthropic's address, their programs do not see that in `auto`. That is no other address
+  than the one that they have without it, unless the program's own file names another. An administrator's `CLAUDE_ENV_FILE`
+  stands above monad's file: there the address reaches the programs.
 - The app cannot choose it yet. It says "Decides by itself" at such a session.
 
 ## Sessions in which nothing asks: the computer's side

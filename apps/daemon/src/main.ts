@@ -243,6 +243,7 @@ const manager: SessionManager = new SessionManager({
       checksMcp,
       startedByPhone: (id) => store.writing.startedByPhone(id),
       copiedFrom: (id) => store.writing.copiedFrom(id),
+      commandEnvFile: join(stateDir, "claude-command-env.sh"),
     }),
     codex: createCodexBackend(codexTest),
     native: createNativeBackend({

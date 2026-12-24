@@ -92,10 +92,17 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
   `auto` as a message that was signed for it goes out, and ends it with the answer. In front of every other message, and after
   "ask again", there is one that was started to ask. Claude Code loads the session from its own file each time.
 - **A plan stays a plan from one to the next.** MEASURED: that file does not bring the mode for planning back. The new process said
-  `auto` and told the model that it may act, and so the next message carried out a plan that a person had refused. The log has the mode that Claude
-  Code last said it is in (`current_mode_update`). Where that is `plan`, monad sets the new process to `auto`, sees that it holds, sets it
-  to `plan`, sees that too, and lets the message out. And `useAutoModeDuringPlan: false` keeps the judge out of that mode: with it a command
-  that changes something is a question there, and without it such a command ran before anybody had approved the plan.
+  `auto` and told the model that it may act, and so the next message carried out a plan that a person had refused. The log has the
+  mode that Claude Code was in last (`current_mode_update`). Where that is `plan`, monad sets the new process to `auto`, sees that it
+  holds, sets it to `plan`, sees that too, and lets the message out. And `useAutoModeDuringPlan: false` keeps the judge out of that mode:
+  with it a command that changes something is a question there, but for what the person's own Claude settings allow (MEASURED), and
+  without it such a command ran before anybody had approved the plan.
+- **Until it is over.** A person approves it, and Claude Code reports the mode that follows. Or a message goes out while the session asks
+  or nothing asks, to a Claude Code that was started after the plan began: after 30 idle minutes, a new monadd or "ask again". Such a
+  session forgets its plan. MEASURED: the model is told that it left the mode and may make changes, and each of them is asked as ever. That was
+  so before `auto` was there, and it stays so. Claude Code does not report it, so monad writes the mode that holds into the log as that
+  message leaves. Without that `auto` brought back a plan that had been carried out long ago. In the log of an older monad such a word can
+  still be the last one: there the first message in `auto` plans once more.
 - **Between two answers there is none.** So nothing goes on by itself there, as it does in a session that asks when a command
   ends that was left in the background. For that reason the shell tool has no choice to leave one there
   (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): it would end with the answer, and the model would take it for running. And the tools
@@ -121,6 +128,20 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
   Anthropic's cloud (`Agent(isolation:*)`), that cloud itself, and the tools of a foreign server, as in a session that asks. The person's own
   MCP servers do not start there. monad's checks go through monad's policy, as ever. MEASURED: where the file of a helper agent
   of the person's own (`~/.claude/agents`) asks for the worktree, no rule sees it, and it is made with no question.
+- **What Claude Code keeps for later sessions asks a person too.** MEASURED, on the disk, with a judge that objects to everything: its
+  file tools write some places of their own with no word to anybody. They are the memory of a project (each `.md` file below
+  `~/.claude/projects/<folder>/memory`), the scripts of its workflows beside that, the memory of its helper agents (`agent-memory` in
+  `~/.claude`, and `agent-memory` and `agent-memory-local` in the project's own `.claude`), and the folder that the person's settings name in
+  place of the first (`autoMemoryDirectory`, `CLAUDE_CODE_REMOTE_MEMORY_DIR`). Later sessions read that again, and so does the Claude Code that
+  the person starts in a terminal. So there is a rule for each (`STILL_ASKS` and `memoryFolders`), which holds through links, and for a
+  setting names the folder that Claude Code makes of it (MEASURED: with `~`, a relative path and `..`). It stands above an allow rule of the
+  person's. The tool `memory_write`, which Claude Code has only where Anthropic's server switches it on, wrote
+  the same memory with no question also in a session that asks. It asks in both now.
+- **What only the same session reads may stay without a question:** the file of its plan in `~/.claude/plans`, and its scratch folder below the
+  computer's folder for temporary files, which it has only where Anthropic's server switches that on (MEASURED). READ in the program: it
+  has two more of that kind, for drafts and for a job in the background. Neither was reached here. In some fifty other places the judge was
+  asked first, among them the memory of other projects, the settings, rules, skills and agents of the person and of the project, the session's own file,
+  its list of what to do and `.claude/launch.json`.
 - **The plan** is a person's to approve. Its one yes leads back to `auto`.
 - **The person's own Claude settings:** what `permissions.deny` refuses stays refused, `permissions.ask` asks, and what
   `permissions.allow` allows runs without the judge. The sentence at the start says the last.
@@ -145,6 +166,15 @@ message and each call.
   - **monad gives the address itself:** `ANTHROPIC_BASE_URL` in the settings that a process for `auto` is opened with, which stand above
     all but an administrator's. MEASURED: of fourteen ways to another address that were tried ten led there without it, and none
     with it. Requests to Anthropic's own address are the same with it as without, but for their ids.
+  - **Only Claude Code gets that address, and no program that it starts.** The shell of Claude Code gets everything that Claude Code has. A
+    program of the person's would then talk to Anthropic, with a key that costs money, where the project's `.env` names a stand-in: a
+    variable that is set stands above such a file. MEASURED: it did. So a second setting, `CLAUDE_ENV_FILE`, names a file of monad's
+    (`$MONAD_HOME/claude-command-env.sh`, written anew for each answer) that the shell reads before each command. It takes out what
+    monad sets only here, also `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`, and then reads the file that the person's own settings name with
+    `CLAUDE_ENV_FILE`. MEASURED: a command has the same variables as in a session that asks, also one of a helper agent and one in a skill of the
+    person's, and the person's own address counts, whether their shell, that file or a `.env` gives it. Two cases are left. Where the person's
+    shell sets exactly Anthropic's own address that goes too, which is the same for a program unless a `.env` names another one. And an
+    administrator's `CLAUDE_ENV_FILE` stands above monad's, so there the two variables stay.
   - **It refuses where the person has set up another one** (`otherAddress`), since what would run is not what they set up. Claude Code
     gets nothing of monadd's environment, so what counts is in files: the `env` in `~/.claude/settings.json`, `~/.claude.json` and
     `~/.claude/.config.json` (MEASURED), and in `~/.claude/remote-settings.json` and an administrator's `managed-settings.json` with its
@@ -267,7 +297,11 @@ fix mode or to a review neither, and after a new start of monadd every queue wai
 message sends these too. A queue that waits because somebody pressed Stop is another thing: that waits for a person, and where
 nothing asks only a message that may go there is one. A queue after an answer that failed, or that the agent broke off, waits for a
 person too. Where the session asks, the words of a denial let it go on after such a break. Where nothing asks they do not: they
-wait with the rest, with no line in the log, also after the session asks again, and the person's next message sends them.
+wait with the rest, with no line in the log, also after the session asks again, and the person's next message sends them. In `auto` such
+a break is the usual end after a plan that was refused (MEASURED), where a person is most likely to say what else to do. So there these words
+wait as they do after every other answer: for the session to ask again, with `"heldFor": "asking"` and the line above, and then they go.
+What was sent before them waits for that too, or for the next message, since the words let nothing go. After an answer that failed, or that
+somebody stopped, they wait with the rest there as well.
 A message that waited for another choice of the model since before (record 0017) waits for that choice, or for a message, also after.
 
 ## At the phone
@@ -468,13 +502,15 @@ for each change in a session.
 
 ## Tests
 
-For `auto`: `packages/backends/test/vendor-auto.test.ts` (the pinned Claude Code behind monad's own session manager, with a
-judge that agrees, objects, says nothing, fails, says rubbish or is not there; a model without the mode; the person's rules; a
-hostile repository; another address in the person's files; what is read; what goes beyond the answer; what happens after it, and to what ran before
-it; "ask again" in the middle; a new start of monadd; the words of a denial and a message of the computer; the plan, over several messages),
-`claude-decides.test.ts` (the platform, the version, the address with every file and setting that counts, and the options of such a process), `packages/engine/test/permissions-auto.test.ts` (which message starts one, that it ends with
-its answer, every end, a right that is lost in the middle, a vendor that does not stop, another monadd), and in the files below the door with `auto-examples.json`,
-and the commands.
+For `auto`: `packages/backends/test/vendor-auto.test.ts` (the pinned Claude Code behind monad's own session manager, with a judge that
+agrees, objects, says nothing, fails, says rubbish or is not there; a model without the mode; the person's rules; a hostile repository;
+another address in the person's files; what is read; the memory that later sessions read; what goes beyond the answer; what happens after
+it, and to what ran before it; "ask again" in the middle; a new start of monadd; the words of a denial, also those with a refused plan, and
+a message of the computer; the plan, over several messages and until it is over; what a program of the person's gets of monad's variables),
+`claude-decides.test.ts` (the platform, the version, the address with every file and setting that counts, the folders of the memory, and the
+options of such a process), `packages/engine/test/permissions-auto.test.ts` (which message starts one, that it ends with its answer, every
+end, a right that is lost in the middle, a vendor that does not stop, another monadd), and in the files below the door with
+`auto-examples.json`, and the commands.
 
 `packages/engine/test/permissions.test.ts` (which sessions, which phones, when monad says yes, every message, every end, two
 monadds with real locks and one that is killed; what waits, what it says and what lets it go; a database that is locked),

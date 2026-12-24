@@ -474,9 +474,9 @@ export interface BackendHooks {
    */
   replayLog(): EventRecord[];
   /**
-   * The mode that the session's vendor last said by itself that it is in, as the log has it, whichever process said it. One that
-   * decides by itself lives for one answer, and what the next one is told of the mode is monad's to say (decision record 0018).
-   * Optional: absent where nothing decides by itself.
+   * The mode that the session's vendor was in last, as the log has it, whichever process said it. A backend says it for a vendor
+   * that does not (AcpClientBackend.prompt). One that decides by itself lives for one answer, and what the next one is told of the
+   * mode is monad's to say (decision record 0018). Optional: absent where nothing decides by itself.
    */
   lastVendorMode?(): string | undefined;
   /**
@@ -606,7 +606,8 @@ interface LiveSession {
   actedAfterCancel?: boolean;
   /**
    * The messages in which a person who denied questions of the running turn said what to do instead: while one of them
-   * waits, the queue goes on, also when a denial ended the turn.
+   * waits, the queue goes on, also when a denial ended the turn. Where the vendor decides by itself it goes on once the
+   * session asks. Not noted where nothing asks.
    */
   wordsWithDenials?: string[];
   /**
@@ -1596,10 +1597,12 @@ export class SessionManager {
         this.holdQueue(id);
         const payload: ErrorPayload = { message: STOPPED_FIRST, heldFor: "message", promptId: prompt.promptId };
         this.appendAndPublish(id, "error", payload);
-      } else if (decides) {
-        this.releaseHold(id, false);
-        session.actedAfterCancel = session.cancelled === true;
-        if (prompt.withDenial) {
+      } else {
+        if (decides) {
+          this.releaseHold(id, false);
+          session.actedAfterCancel = session.cancelled === true;
+        }
+        if (prompt.withDenial && now !== "skip" && this.decides(record, prompt.signed)) {
           session.wordsWithDenials = [...(session.wordsWithDenials ?? []), prompt.promptId];
         }
       }
@@ -2521,7 +2524,8 @@ export class SessionManager {
    * ended well (end_turn) and nobody cancelled it, so a message that arrives meanwhile goes behind it. A turn that
    * failed, or ended otherwise without a cancel, holds a queue that has messages: it waits for a person. A cancelled
    * turn holds it too, unless a person sent or took back a message after the cancel, which is the person deciding.
-   * So is a denial with words: a turn that the agent ends over it does not hold them, unless all were taken back.
+   * So is a denial with words: a turn that the agent ends over it does not hold them, unless all were taken back. Where the
+   * vendor decides by itself they are not signed for that, and the queue waits for the session to ask again.
    * Never throws: it runs where a turn ends.
    */
   private finishTurn(id: SessionId, session: LiveSession, ended: "ok" | "stopped" | "failed"): void {
@@ -2544,10 +2548,12 @@ export class SessionManager {
       const writing = this.store.writing;
       if (writing.queueLength(id) > 0) {
         const decided = session.cancelled === true && session.actedAfterCancel === true;
-        const wordsWait = session.wordsWithDenials?.some((words) => writing.promptRow(id, words)?.state === "queued") === true;
-        const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok" && !wordsWait);
+        const words = session.wordsWithDenials?.find((promptId) => writing.promptRow(id, promptId)?.state === "queued");
+        const holds = ended === "failed" || (session.cancelled ? !decided : ended !== "ok" && words === undefined);
         if (holds || writing.held(id)) {
           this.holdQueue(id);
+        } else if (ended !== "ok" && words !== undefined && this.permissionsNow(id) === "auto") {
+          this.holdUntilAsked(session, words, "auto"); // They were signed for a question alone, so nothing that was sent before goes by them either.
         } else if (!this.takenOver(id) && this.startNext(id, session)) {
           return; // Another live monadd whose turn runs goes on with the queue as that turn ends.
         }
@@ -2586,12 +2592,12 @@ export class SessionManager {
         break;
       }
       if (kept.why !== "over") {
-        session.heldFor = waitsFor(kept);
-        this.holdQueue(id);
-        if (session.heldFor === "asking" && session.told !== head.promptId) {
-          session.told = head.promptId;
-          const payload: ErrorPayload = { message: waitsUntilAsked(kept.now ?? "skip"), heldFor: "asking", promptId: head.promptId };
-          this.appendAndPublish(id, "error", payload);
+        const heldFor = waitsFor(kept);
+        if (heldFor === "asking") {
+          this.holdUntilAsked(session, head.promptId, kept.now ?? "skip");
+        } else {
+          session.heldFor = heldFor;
+          this.holdQueue(id);
         }
         return false;
       }
@@ -2627,6 +2633,17 @@ export class SessionManager {
       return false;
     }
     return true;
+  }
+
+  /** Holds the queue until the session asks again, for the sake of one message, and says so once. */
+  private holdUntilAsked(session: LiveSession, promptId: string, now: Unasked): void {
+    session.heldFor = "asking";
+    this.holdQueue(session.id);
+    if (session.told !== promptId) {
+      session.told = promptId;
+      const payload: ErrorPayload = { message: waitsUntilAsked(now), heldFor: "asking", promptId };
+      this.appendAndPublish(session.id, "error", payload);
+    }
   }
 
   /** The daemon's verdict on a message; a gate that fails holds the queue. */

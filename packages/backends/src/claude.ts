@@ -4,7 +4,7 @@ import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
-import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
+import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, replaceOwnFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
 import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness } from "./harness.ts";
@@ -127,6 +127,8 @@ export interface ClaudeBackendOptions {
   startedByPhone?: (sessionId: string) => boolean;
   /** VendorSessionTraits.copiedFrom of a session. Without it none is taken for a copy. */
   copiedFrom?: (sessionId: string) => string | undefined;
+  /** Where monad keeps commandEnv, in a folder of its own. Without it the commands of a Claude that decides by itself get what monad sets for Claude Code alone. */
+  commandEnvFile?: string;
 }
 
 /**
@@ -245,6 +247,8 @@ export function instructionsLedOut(cwd: string): string | undefined {
  * - RemoteTrigger, offered to a user who is logged in, reaches the vendor's
  *   cloud, where a trigger starts an agent; only its calls that change
  *   something ask by themselves.
+ * - memory_write, offered where the vendor's server switches it on, writes into
+ *   the memory that later sessions of the vendor's read.
  *
  * The rest is a precaution: LSP, which starts a language server and is offered
  * only where a plugin has one (vendorSessionMeta keeps plugins out); DesignSync,
@@ -283,6 +287,7 @@ export const VENDOR_ASKS: readonly string[] = [
   "SendFeedback",
   "SendUserFile",
   "ShareOnboardingGuide",
+  "memory_write",
 ];
 
 /**
@@ -303,8 +308,20 @@ const VENDOR_DENIES = ["Skill(loop)", "Skill(proactive)"];
  */
 const VENDOR_DECIDES = ["Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "Agent", "WebSearch"];
 
-/** Of what Claude decides, what makes a worktree by the call's own word. One that the file of an agent asks for no rule sees. */
-const STILL_ASKS = ["Agent(isolation:*)"];
+/**
+ * Of what Claude decides, what stays a question all the same:
+ * - what makes a worktree by the call's own word. One that the file of an agent asks for no rule sees;
+ * - the files that Claude Code keeps for later sessions, which it writes with no word to its judge: its memory of a project,
+ *   the scripts of its workflows beside that, and the memory of its helper agents. A person can have the first in another
+ *   folder (memoryFolders).
+ */
+const STILL_ASKS = [
+  "Agent(isolation:*)",
+  "Edit(~/.claude/projects/**)",
+  // Both: the first alone does not hold where ~/.claude is a link and the call names the real path, which has no .claude in it.
+  "Edit(//**/.claude/agent-memory*/**)",
+  "Edit(~/.claude/agent-memory*/**)",
+];
 
 /**
  * What Claude Code does not have where it decides by itself: each says that something comes later, a turn or a report, and its
@@ -350,6 +367,11 @@ function rulesIn(path: string, starts: "review" | "session"): RefusingRules {
   }
 }
 
+/** The home folder of a process with this environment. */
+function homeOf(env: Record<string, string | undefined>): string {
+  return envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir();
+}
+
 /** A rule about files: its tool, with the "!" of an exception, and its path. */
 const FILE_RULE = /^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)(.+)\)$/s;
 
@@ -360,8 +382,7 @@ const FILE_RULE = /^((?:Read|Edit|Write|NotebookEdit|Glob|Grep)\(!?)(.+)\)$/s;
  * be meant from the session's.
  */
 function userRules(env: Record<string, string | undefined>): RefusingRules {
-  const home = envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") ?? homedir();
-  const { deny, ask } = rulesIn(join(home, ".claude", "settings.json"), "review");
+  const { deny, ask } = rulesIn(join(homeOf(env), ".claude", "settings.json"), "review");
   const fromHome = (rule: string) => rule.replace(FILE_RULE, (all, tool, path) => (/^\/(?!\/)/.test(path) ? `${tool}~/.claude${path})` : all));
   return { deny: deny.map(fromHome), ask: ask.map(fromHome) };
 }
@@ -381,9 +402,12 @@ function inBoth(folder: string, rule: string): string[] {
   }
   // As in a .gitignore: a path with no slash before its end is a name at any depth.
   const at = path.startsWith("/") || /\/./.test(inside) ? inside : `**/${inside}`;
-  // The vendor writes C:\Users as /c/Users. A sign of a pattern in the folder's name cannot be escaped for it: "?" is any.
-  const root = folder.replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replaceAll(sep, "/").replace(/[*?[\]\\]/g, "?");
-  return [rule, `${tool}/${root}/${at})`];
+  return [rule, `${tool}/${inRule(folder)}/${at})`];
+}
+
+/** A folder as a rule names it. The vendor writes C:\Users as /c/Users. A sign of a pattern in its name cannot be escaped: "?" is any. */
+function inRule(folder: string): string {
+  return folder.replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replaceAll(sep, "/").replace(/[*?[\]\\]/g, "?");
 }
 
 /**
@@ -411,7 +435,8 @@ function projectRules(cwd: string, copiedFrom?: string): RefusingRules {
  * in a trusted session and in every one that a phone started, since they only
  * refuse. Not a pull request's, which could keep a file from its reviewer. A
  * file that cannot be read stops the session: without its rules the vendor
- * would do what they forbid.
+ * would do what they forbid. Where the vendor decides by itself, also one for
+ * each folder that the user gave its memory (STILL_ASKS).
  */
 export function refusingRules(
   session: VendorSessionTraits,
@@ -422,7 +447,22 @@ export function refusingRules(
     return userRules(env);
   }
   const count = session.pr === undefined && (session.trust === "trusted" || session.fromPhone);
-  return count ? projectRules(cwd, session.copiedFrom) : NO_RULES;
+  const rules = count ? projectRules(cwd, session.copiedFrom) : NO_RULES;
+  if (!decidesItself(session)) {
+    return rules;
+  }
+  const home = homeOf(env);
+  return { ...rules, ask: [...rules.ask, ...memoryFolders(home).map((folder) => changesIn(folder, home, cwd))] };
+}
+
+/**
+ * The rule for each change of a file in a folder that a setting of the vendor's names. Measured: the vendor puts the home folder in
+ * for "~", takes a relative path from the session's folder, and cleans what comes out ("a/../b" is "b"). It drops a blank at the
+ * end of a rule, but not at the end of the folder.
+ */
+function changesIn(folder: string, home: string, cwd: string): string {
+  const path = posix.resolve(inRule(cwd), inRule(folder.replace(/^~(?=\/|$)/, () => home)));
+  return `Edit(/${path.replace(/\/$/, "").replace(/\s$/, "?")}/**)`;
 }
 
 /**
@@ -537,9 +577,14 @@ export function refusingRules(
  *   process another, as only tests do: the judge is the vendor's server, and the
  *   user's settings, those in a folder that they name, and a profile of
  *   Anthropic's programs can each put another server in its place. Requests to
- *   the vendor's own are the same with it as without.
+ *   the vendor's own are the same with it as without. `commandEnvFile` keeps it
+ *   from the commands that Claude runs (commandEnv).
  */
-export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingRules = NO_RULES, address: string = VENDOR_ORIGIN): Record<string, unknown> {
+export function vendorSessionMeta(
+  session: VendorSessionTraits,
+  rules: RefusingRules = NO_RULES,
+  { address = VENDOR_ORIGIN, commandEnvFile }: { address?: string; commandEnvFile?: string } = {},
+): Record<string, unknown> {
   const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
   const settings: Record<string, unknown> = {
@@ -572,8 +617,7 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
   if (decides) {
-    env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
-    env.ANTHROPIC_BASE_URL = address;
+    Object.assign(env, forClaudeAlone(address), commandEnvFile === undefined ? {} : { CLAUDE_ENV_FILE: commandEnvFile });
     options.disallowedTools = COMES_LATER;
   }
   if (decides || !vendorMayStartUserServers(session)) {
@@ -959,17 +1003,79 @@ function isVendorAddress(value: unknown): boolean {
   return text === "" || URL.parse(text)?.origin === VENDOR_ORIGIN;
 }
 
-/** What `find` finds in the JSON file at `path` that can lead to another address, as a sentence. A file that cannot be read may name one. */
-function namesAddress(path: string, find: (content: Record<string, unknown>) => string | undefined): string | undefined {
+/** What `find` finds in the JSON file at `path`, undefined where there is none. Throws with no more than its name, since it can hold secrets. */
+function inFile<T>(path: string, find: (content: Record<string, unknown>) => T): T | undefined {
   if (!existsSync(path)) {
     return undefined;
   }
   try {
-    const name = find(JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
-    return name && `${path} sets ${name}.`;
+    return find(JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")));
   } catch {
-    return `monad cannot read ${path}.`; // No more than its name, since it can hold secrets.
+    throw new Error(`monad cannot read ${path}.`);
   }
+}
+
+/** What `find` finds in the JSON file at `path` that can lead to another address, as a sentence. A file that cannot be read may name one. */
+function namesAddress(path: string, find: (content: Record<string, unknown>) => string | undefined): string | undefined {
+  try {
+    const name = inFile(path, find);
+    return name && `${path} sets ${name}.`;
+  } catch (error) {
+    return errorMessage(error);
+  }
+}
+
+/** The files with settings of Claude Code's that count in every folder: the person's, and an administrator's. */
+function settingsFiles(home: string, managed: string | undefined): string[] {
+  const more = managed && join(managed, "managed-settings.d");
+  return [
+    ...[".claude.json", ...["settings.json", ".config.json", "remote-settings.json"].map((file) => join(".claude", file))].map((file) => join(home, file)),
+    ...(managed === undefined ? [] : [join(managed, "managed-settings.json")]),
+    ...(more && existsSync(more) ? readdirSync(more).map((file) => join(more, file)) : []),
+  ];
+}
+
+/** What monad gives a Claude Code that decides by itself beside what every session has, and no command that it runs. */
+function forClaudeAlone(address: string): Record<string, string> {
+  return { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", ANTHROPIC_BASE_URL: address };
+}
+
+/** A value of `env` in the settings that count in every folder, the last file's: that one stands above the others. */
+function ownEnv(name: string, home: string, managed: string | undefined): string | undefined {
+  const values = settingsFiles(home, managed).map((file) => inFile(file, ({ env }) => (env as Record<string, unknown> | null | undefined)?.[name]));
+  return values.findLast((value) => typeof value === "string") as string | undefined;
+}
+
+/**
+ * What the shell of a Claude Code that decides by itself runs before each command (its CLAUDE_ENV_FILE). A command gets everything
+ * that Claude Code has, and with it what monad set for that alone (forClaudeAlone). A program of the person's would then talk to
+ * Anthropic's address in place of the one in its own .env file, since a variable that is set stands above that. So it is taken out
+ * here, after the files that the shell reads at its start: another value than monad's is the person's, and stays. So does what
+ * their own settings of Claude Code set. The file that those name for this same purpose is read last, as in a session that asks.
+ */
+export function commandEnv(home: string, address: string = VENDOR_ORIGIN, managed: string | undefined = MANAGED[process.platform]): string {
+  const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+  const file = ownEnv("CLAUDE_ENV_FILE", home, managed);
+  return [
+    "# monad writes this file anew for each answer in which Claude decides by itself (decision record 0018).",
+    ...Object.entries(forClaudeAlone(address))
+      .filter(([name]) => ownEnv(name, home, managed) === undefined)
+      .map(([name, value]) => `if [ "\${${name}-}" = ${quoted(value)} ]; then unset ${name}; fi`),
+    ...(file ? [`export CLAUDE_ENV_FILE=${quoted(file)}`, 'if [ -r "$CLAUDE_ENV_FILE" ]; then . "$CLAUDE_ENV_FILE"; fi'] : ["unset CLAUDE_ENV_FILE"]),
+    "",
+  ].join("\n");
+}
+
+/**
+ * The folders in which Claude Code keeps its memory in place of its own, by the person's settings: `autoMemoryDirectory`, and
+ * CLAUDE_CODE_REMOTE_MEMORY_DIR. Measured: it writes there too with no word to its judge. Not where
+ * CLAUDE_COWORK_MEMORY_PATH_OVERRIDE names the folder.
+ */
+export function memoryFolders(home: string, managed: string | undefined = MANAGED[process.platform]): string[] {
+  const named = settingsFiles(home, managed).flatMap((file) =>
+    inFile(file, ({ autoMemoryDirectory, env }) => [autoMemoryDirectory, (env as Record<string, unknown> | null | undefined)?.CLAUDE_CODE_REMOTE_MEMORY_DIR]),
+  );
+  return named.filter((folder) => typeof folder === "string" && folder !== "") as string[];
 }
 
 /** Of settings of Claude Code's: only the names in `env` and these values are looked at. */
@@ -995,17 +1101,11 @@ function inSettings({ env = {} }: Record<string, unknown>): string | undefined {
 export function otherAddress(home: string = homedir(), managed: string | undefined = MANAGED[process.platform]): string | undefined {
   const profiles = join(home, ".config", "anthropic");
   const active = join(profiles, "active_config");
-  const more = managed === undefined ? undefined : join(managed, "managed-settings.d");
   let looksAt = active;
   try {
     const profile = (existsSync(active) && readFileSync(active, "utf8").trim()) || "default";
-    looksAt = more ?? active;
-    const files = [
-      ...[".claude.json", ...["settings.json", ".config.json", "remote-settings.json"].map((file) => join(".claude", file))].map((file) => join(home, file)),
-      ...(managed === undefined ? [] : [join(managed, "managed-settings.json")]),
-      ...(more !== undefined && existsSync(more) ? readdirSync(more).map((file) => join(more, file)) : []),
-    ];
-    for (const file of files) {
+    looksAt = managed === undefined ? active : join(managed, "managed-settings.d");
+    for (const file of settingsFiles(home, managed)) {
       const found = namesAddress(file, inSettings);
       if (found) {
         return found;
@@ -1105,9 +1205,14 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     }
     const env = options.env ?? defaultChildEnv(options);
     const rules = refusingRules(traits, record.cwd, env);
-    const metaOf = (traits: VendorSessionTraits) => vendorSessionMeta(traits, rules, envValue(env, "ANTHROPIC_BASE_URL"));
+    const { commandEnvFile } = options;
+    const address = envValue(env, "ANTHROPIC_BASE_URL"); // Of a test. The process of a person has none (defaultChildEnv).
+    const metaOf = (traits: VendorSessionTraits) => vendorSessionMeta(traits, rules, { address, commandEnvFile });
     const sessionMeta = metaOf(traits);
     const decides = decidesItself(traits);
+    if (decides && commandEnvFile !== undefined) {
+      replaceOwnFile(commandEnvFile, commandEnv(homeOf(env), address));
+    }
     const backend = await AcpClientBackend.start({
       harness: CLAUDE_HARNESS,
       decides,

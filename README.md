@@ -678,7 +678,8 @@ can do everything that you can do on this computer. Three things run without it:
 can, reading does, whichever file of yours it is, and so does whatever `permissions.allow` of your own Claude
 Code settings allows. What `permissions.deny` refuses stays refused, so name there what Claude is never to
 read, for example `"Read(~/.ssh/**)"`. That is no wall: a command can still reach the file, if the judge lets it.
-A web address still asks you, since it could carry out what was read.
+A web address still asks you, since it could carry out what was read. So does what Claude wants to write into
+its memory, which later sessions read, also those that you start in a terminal.
 
 You allow this apart from the other: a phone that may choose that nothing asks cannot choose this until
 you allow it that too, and the other way round.
@@ -699,7 +700,9 @@ every message, only in your own project, and it ends in the same ways. What is d
   background from before ends with the next message. Your own MCP servers do not start there, and Claude has none
   of its tools that promise something for later.
 - **A plan stays a plan** until you approve it, also over several messages. While Claude plans, a command that
-  changes something asks you.
+  changes something asks you, but for what your own Claude settings allow. When the session asks again, the
+  next message that you send ends the plan, and Claude asks you about each change. If you let Claude decide again
+  before you send one, it still plans.
 - **Only with Claude Code**, on macOS and Linux, with a model that has this mode, and where Claude Code
   talks to Anthropic's own address. Where your settings name another server or another provider, the
   judge's word can get lost, so monad refuses and says so. `monad permissions` names the file and the
