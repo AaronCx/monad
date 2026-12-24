@@ -154,7 +154,7 @@ error, not a default), and quotes no value in an error. Its shape:
 Defaults: a context window of 200,000 tokens for `anthropic`, 128,000 for `openai` and `openrouter`, 32,768 for
 `ollama`, `openai-compatible` and any other name; `maxOutputTokens` the smaller of 8,192 and half the window, and for
 `ollama` a quarter. `contextWindow` must match the server's context size, but for Ollama, which is
-asked for that size, and for LM Studio, llama.cpp and vLLM without a key, which say it themselves: there it can only make the
+asked for that size, and for LM Studio, llama.cpp and vLLM, which say it themselves: there it can only make the
 size smaller, and the longest answer is a quarter too (record 0017, "Other model servers"). An `openai-compatible`
 server gets `providerOptions` in its request body as they are. What monad writes into a request itself
 is refused there when the file is read, for every provider: `model`, `messages`, `input`, `prompt`,

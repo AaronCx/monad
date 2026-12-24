@@ -203,8 +203,10 @@ The limits are those for Ollama: no redirect, no proxy, two seconds, 1 MiB, 200 
 is asked once in 60 seconds at most, also one that closes the connection without an answer, as a server for `https` alone does, and once nobody was found on
 such a port, a list waits a tenth of a second for it.
 Under a name of the owner's all are tried, Ollama first and then the other three at the same time, because one that is slow or far away would not get to
-its last question in two seconds otherwise. From then on the one that it was is asked for first. Whatever is none of them is a server as before, with the models of
-the file. The address of an entry can be written with or without its `/v1`: what is recognised gets its chats there.
+its last question in two seconds otherwise. One that needs longer still is asked on when the look is over, and the next look has what it said, once. From then on the one that it was is
+asked for first. Whatever is none of them is a server as before, with the models of the file. Such a one can take long for a page that it asks others for, and gets its chat all the
+same: a slow `/v1/models` can hide a vLLM alone, which cuts nothing, and a slow `/props` a llama.cpp, which has its name in the header of every answer. Before that every message there
+ended with `takes the connection but does not answer` as soon as one page took five seconds. The address of an entry can be written with or without its `/v1`: what is recognised gets its chats there.
 
 **A stranger never gets a chat: who answers is asked right before every request that has one in it.** Before each step of a turn and before each request that the SDK
 sends once more, on all of these and on Ollama, and with the same questions. At first the turn asked once as it began. A turn can take an hour, and a program that took
@@ -216,8 +218,10 @@ thousandths of a second. A program that takes the port in that moment gets the r
 **A server behind a key** of the owner's is looked at before a turn as well, with the key, which goes to the address of the entry and nowhere else. So everything here
 holds there, and for an Ollama too: the size as it is loaded, the check before each request, no chat for one that cuts it. Only what a gateway before it says is
 different: one that answers these questions with an error, or with nothing, may let the chat alone through, and gets it as before. Then nobody knows how much
-fits, so `contextWindow` in the file has to be right, and an LM Studio or an old llama.cpp behind such a gateway may cut a chat in silence. A gateway that answered so is not asked
-again until monadd starts anew, and one that said nothing is, at the next turn. Under `openai-compatible` nothing is looked at.
+fits, so `contextWindow` in the file has to be right, and an LM Studio or an old llama.cpp behind such a gateway may cut a chat in silence. One that answered that it has none of these
+pages (404, 405, 501 and the like) is not asked again until monadd starts anew. One that said nothing, that refused the key, or that could not reach its server (500 and above) is asked again
+at the next turn, because any of these can be over by then. At first each such answer counted for good, and an LM Studio whose key was put right a minute later had its chats cut until
+monadd was started again. Under `openai-compatible` nothing is looked at.
 
 **Names.** llama.cpp calls a model by the path of its file, and vLLM by its folder. monad shows the last part of a path and nothing else of it,
 to the phone and in the ids: `native:llama-cpp/Qwen3-0.6B-Q4_K_M.gguf`. `monad model add` writes the same for one behind a key. What a server gets in a request is
@@ -263,13 +267,15 @@ So:
      templates write them far shorter.
 - **To a llama.cpp every request has `n_keep: -1`:** with `--context-shift` it then keeps the whole chat and drops only from its own answer (measured).
 - **An LM Studio before 0.4.0 gets no chat,** under any name, because it does not say how much fits.
-- **A llama.cpp before build 6206 gets no chat,** under any name, because it leaves out what does not fit (pull request 15416 there). One that does not
+- **A llama.cpp before build 6206 gets no chat,** under any name, because it leaves out what does not fit (pull request 15416 there). One of 2024 names no build at all, and is known by
+  that (read in the source of b4000; it was not started). One that does not
   say what its chat template can do is too old as well where monad looks by itself; b6210 is one. Under a name of the owner's that is a server as any other.
 
 ### A model that is not loaded
 
 llama.cpp with one model and vLLM have theirs loaded. A look loads nothing anywhere. When a chat goes to a model that is not loaded, monad has it
-loaded first, as Ollama does it by itself. That can take minutes, a stop ends the wait, and after ten minutes the turn ends.
+loaded first, as Ollama does it by itself. That can take minutes, a stop ends the wait, and after ten minutes the turn ends. LM Studio loads on after a stop, and
+refuses any other load until it is done. So whoever needs one there next waits for that; before, the next messages ended with a sentence about an answer that had never begun.
 
 - *LM Studio* loads a model for a chat with whatever size its owner has set. So monad first sends a chat of one word, `Hi`, that is stored
   nowhere, with 32,768 tokens or what the model holds (or the `contextWindow` of the file), and one token as an answer. A load by its own

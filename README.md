@@ -431,6 +431,9 @@ For a local OpenAI-compatible server that exposes a model named `local-model`, t
 monad run --backend native:openai-compatible/local-model@http://127.0.0.1:8080/v1
 ```
 
+monad does not ask a server under this name what it is or how much it holds. For Ollama, LM Studio, llama.cpp and vLLM the names that `monad harness` shows are the better way, or
+`monad model add <name> --url <address>` for one in another place: only then does monad know when a chat is too long for it.
+
 Attach, replay, a daemon restart and permission holds work as for a Claude session, and every
 tool call goes through the same policy. The loop has four tools (`shell`, `read_file`,
 `edit_file`, `write_file`) plus the checks, a short system prompt, and no project configuration:
