@@ -100,9 +100,21 @@ describe("POSIX (fake filesystem)", () => {
     .link(`${wt}/notes.txt`, `${wt}/package.json`)
     .link(`${wt}/caf\u00e9`, `${wt}/package.json`)
     .link(`${wt}/dangling`, `${wt}/later`)
+    .link(`${wt}/pro\ufb01`, "/home/u/outside")
+    .file("/home/u/outside")
     .unreadable(`${wt}/locked`);
   const host = fs.host();
   const counted = (path: string) => editedExecAllowlistInputs(grantedEdit(path), host);
+
+  // U+FEFF is white space, which Claude Code takes off, and then the path is the link. Bun 1.3.14 overlooked it behind a ligature.
+  test("fix mode allows no edit that ends in white space, whatever stands before it", () => {
+    for (const name of ["pro\ufb01", "pro\ufb01\ufeff", "src/a.ts\ufeff"]) {
+      const toolCall = { toolCallId: "x", name: "Edit", kind: "edit" as const, locations: [{ path: `${wt}/${name}` }] };
+      const request = { sessionId: "s", toolCall, options: OPTIONS };
+      const { kind } = decideFixPermission(request, { worktree: wt, trust: "trusted", execAllowlist: [], execAllowlistInputsEdited: false, containment: host });
+      expect([name, kind]).not.toEqual([name, "allow"]);
+    }
+  });
 
   test("a spelling the vendor rewrites counts, whatever its name", () => {
     for (const path of [

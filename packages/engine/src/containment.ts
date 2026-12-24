@@ -256,8 +256,14 @@ export function resolvePhysicalPath(
   return physicalPath(host.path.resolve(base, path), host);
 }
 
-/** White space or a format character (ZWSP, U+180E) at either end. */
-const EDGE_SPACE = /^[\s\p{Cf}]|[\s\p{Cf}]$/u;
+/** White space or a format character (ZWSP, U+180E). */
+const SPACE = /^[\s\p{Cf}]$/u;
+
+/** Whether one is at either end. Each by itself: over a whole path Bun can overlook the last one (letters.ts in the protocol). */
+function hasSpaceAtEnd(path: string): boolean {
+  const letters = Array.from(path);
+  return SPACE.test(letters[0] ?? "") || SPACE.test(letters.at(-1) ?? "");
+}
 
 /**
  * True when the vendor's file tool opens `path` exactly as written, so that
@@ -277,7 +283,7 @@ const EDGE_SPACE = /^[\s\p{Cf}]|[\s\p{Cf}]$/u;
  */
 export function vendorOpensAsWritten(path: string, host: ContainmentHost = {}): boolean {
   return (
-    !EDGE_SPACE.test(path) &&
+    !hasSpaceAtEnd(path) &&
     path === path.normalize("NFC") &&
     pathForm(path, hostFrom(host)) === "absolute"
   );
