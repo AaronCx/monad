@@ -189,7 +189,7 @@ import Testing
         await screen.host.hold(queueOf: screen.session, for: reason)
         try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
         let row = try #require(screen.talk.items.last).row
-        #expect(screen.talk.note(on: row)?.words == "A message waits. The computer said:" && screen.talk.note(on: row)?.said?.isEmpty == false)
+        #expect(screen.talk.note(on: row)?.words == "A message had to wait. The computer said:" && screen.talk.note(on: row)?.said?.isEmpty == false)
         if isFieldFull { screen.talk.draft = "Something else" }
         await screen.talk.takeBack(row: row.id)
         #expect(screen.talk.draft == (isFieldFull ? "Something else" : text) && screen.talk.problem == nil)
@@ -213,7 +213,7 @@ import Testing
         await screen.app.end()
     }
 
-    /// It went out, or somebody took it back. The row stays, and there is nothing to take back.
+    /// It went out, or somebody took it back. The row stays, and there is nothing to take back. So the row does not say that a message waits.
     @Test func whatWaitsNoMoreHasNoButton() async throws {
         let screen = try await open()
         await screen.host.setQueueSample(in: screen.session, signatures: true, held: true, rows: [("p1", "Go", true)])
@@ -226,7 +226,8 @@ import Testing
         try await eventually("again") { screen.talk.canTakeBack(row) }
         await screen.host.letQueueGo(in: screen.session)
         try await eventually("it went out") { !screen.talk.canTakeBack(row) }
-        #expect(screen.talk.items.contains { $0.id == row })
+        let left = try #require(screen.talk.items.first { $0.id == row }).row
+        #expect(screen.talk.note(on: left)?.words == "A message had to wait. The computer said:" && screen.talk.note(on: left)?.said?.isEmpty == false)
         await screen.app.end()
     }
 }

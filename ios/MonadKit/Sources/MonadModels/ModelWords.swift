@@ -125,8 +125,8 @@ public enum ModelWords {
     public static let didNotArrive = "The agent did not get this."
     static let tooLong = "\(didNotArrive) The chat is too long for its model."
 
-    /// The computer says of a message that waits why it does.
-    static let messageHeld = "A message waits. The computer said:"
+    /// The computer says of a message that waits why it does. The row stays in the conversation when that message has gone out.
+    static let messageHeld = "A message had to wait. The computer said:"
     /// On the computer's own loop, where the model is not always what was wrong.
     static let refusedAsSaid = "The agent did not get a message. The computer said:"
 
