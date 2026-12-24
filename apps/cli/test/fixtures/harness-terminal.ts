@@ -7,4 +7,5 @@ const wayOut = process.env.MONAD_TEST_PROXY;
 if (wayOut === undefined) {
   throw new Error("this needs the proxy of a test");
 }
-process.exitCode = await cmdHarness(process.argv.slice(2), processTerminal(), undefined, { wayOut, passedOn: [THIS_KIND], machine: [], changed: lookAgain });
+// As the program itself does it (main.ts): what still runs then does not go on.
+process.exit(await cmdHarness(process.argv.slice(2), processTerminal(), undefined, { wayOut, passedOn: [THIS_KIND], machine: [], changed: lookAgain }));

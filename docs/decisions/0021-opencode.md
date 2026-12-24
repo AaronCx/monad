@@ -368,7 +368,7 @@ Two readers then attacked all of this. For each of their findings in the code th
 the new rules out: all are caught.
 
 Two more attacked the second part. They found that a sign-in by link that was stopped early counted as done and took the older one away, that a key could stand on the screen, that the list for a
-Copilot plan had models which the plan does not have, and that the sentences after a sign-out were wrong. Those and the smaller ones have a test each that was red, and 50 more mutations are caught.
+Copilot plan had models which the plan does not have, and that the sentences after a sign-out were wrong. Those and the smaller ones have a test each that was red, and 51 more mutations are caught.
 
 ## A new version
 

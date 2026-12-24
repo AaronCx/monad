@@ -258,8 +258,15 @@ async function loginOpencode(name: string | undefined, terminal: Terminal, optio
     terminal.write(`You are signed in with ${OPENCODE_SIGN_INS[other]?.title}${other === picked ? " already" : ""}. This takes its place once it is done.\n\n`);
   }
   await signInOpencode(picked, options);
-  const settling = settleSignIn(picked, before, options).catch(() => undefined);
-  await terminal.quietly(settling); // It goes on whatever somebody types now.
+  let isOver = false;
+  const settling = settleSignIn(picked, before, options)
+    .catch(() => undefined)
+    .finally(() => {
+      isOver = true;
+    });
+  while (!isOver) {
+    await terminal.quietly(settling); // Until the end, whatever somebody types now: a Ctrl-C would end what monad runs for it.
+  }
   const isDone = await settling;
   if (isDone === undefined) {
     terminal.write("\nmonad could not see what came of this sign-in. How opencode stands, and with whom it is signed in, shows: monad harness\n");

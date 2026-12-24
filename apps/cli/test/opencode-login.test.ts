@@ -30,7 +30,7 @@ afterEach(() => bench.close());
 const plain = (text: string): string => text.replaceAll(new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, "g"), "").replaceAll("\r", "");
 
 /** What is typed, or what is done in place of it, once the screen has a text or a function says so, and after `ms`: 200 where nothing is said. */
-type Typed = [seen: string | (() => boolean), keys: string | ((pid: number) => unknown), ms?: number];
+type Typed = [seen: string | (() => boolean), keys: string | ((pid: number, terminal: Bun.Terminal) => unknown), ms?: number];
 
 /** Runs the command at a terminal of its own. A question is on the screen a moment before somebody can type an answer. */
 async function atTerminal(args: string[], ...typed: Typed[]): Promise<{ code: number; screen: string }> {
@@ -58,7 +58,7 @@ async function onScreen(command: string[], typed: Typed[]): Promise<{ code: numb
     if (seen !== undefined && keys !== undefined && at !== -1) {
       from = at + (typeof seen === "string" ? seen.length : 0);
       waiting.shift();
-      setTimeout(() => (typeof keys === "string" ? run.terminal?.write(keys) : keys(run.pid)), ms);
+      setTimeout(() => (typeof keys === "string" ? run.terminal?.write(keys) : keys(run.pid, run.terminal as Bun.Terminal)), ms);
     }
   }, 5);
   const limit = setTimeout(() => run.kill("SIGKILL"), 60_000);
@@ -272,20 +272,34 @@ describe.skipIf(NOT_HERE)("a sign-in that somebody stops", () => {
   test("right after opencode has the key: that one counts, and the one from before is gone", async () => {
     await signedIn(bench, "chatgpt");
     const { ids } = await signIns();
-    // As often as somebody can press it.
-    const tells = async (pid: number) => {
-      for (const _ of Array(20)) {
-        try {
-          process.kill(-pid, "SIGINT");
-        } catch {
-          return; // It has ended.
-        }
-        await Bun.sleep(100);
+    // More often than anybody can press it, until the command has ended: there is no moment in which it harms.
+    const presses = async (_: number, terminal: Bun.Terminal) => {
+      while (!terminal.closed) {
+        terminal.write("\x03");
+        await Bun.sleep(5);
       }
     };
-    const { code, screen } = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", `${KEY}\r`], ["Connected to OpenAI", tells, 0]);
+    const { code, screen } = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", `${KEY}\r`], ["Connected to OpenAI", presses, 0]);
     expect(screen).toContain("opencode is signed in with OpenAI for monad.");
     expect([0, 130]).toContain(code); // One that comes as the command ends, with all of it done, ends it as it does any program.
+    const now = await signIns();
+    expect([now.names, now.ids.length, now.ids.includes(ids[0] as string)]).toEqual([["openai"], 1, false]);
+  });
+});
+
+describe.skipIf(NOT_HERE)("a terminal that closes", () => {
+  const isAsking = (pid: number) => Bun.spawnSync(["pgrep", "-P", String(pid), "-f", "auth list"]).stdout.length > 0;
+  test.each([
+    ["by itself", (_: number, terminal: Bun.Terminal) => terminal.close()],
+    // A shell tells all that it started. By then monad asks opencode what it has.
+    ["with its shell", async (pid: number) => {
+      await waitFor(() => isAsking(pid), "monad to ask opencode");
+      process.kill(-pid, "SIGHUP");
+    }],
+  ] as const)("%s, right after opencode has the key: that one counts all the same, and the one from before is gone", async (_, close) => {
+    await signedIn(bench, "chatgpt");
+    const { ids } = await signIns();
+    await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", `${KEY}\r`], ["Connected to OpenAI", close, 0]);
     const now = await signIns();
     expect([now.names, now.ids.length, now.ids.includes(ids[0] as string)]).toEqual([["openai"], 1, false]);
   });
