@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { AllowedCommands } from "../../src/opencode/commands.ts";
 import { GATE_NAME, notAsWritten, writeGate, writeLock } from "../../src/opencode/files.ts";
@@ -141,6 +141,14 @@ describe.skipIf(process.platform === "win32")("monad's gate for opencode", () =>
     } finally {
       rmSync(profile);
       renameSync(`${repo}-away`, repo);
+    }
+  }, LIMIT);
+
+  test("a command that a signal ends has the code that a shell gives for it, whatever the signal", async () => {
+    for (const name of ["SIGBUS", "SIGUSR1", "SIGSYS", "SIGKILL", "SIGSEGV"] as const) {
+      const command = `kill -${name.slice(3)} $$`;
+      allow(command);
+      expect([name, (await run(command)).code]).toEqual([name, 128 + constants.signals[name]]);
     }
   }, LIMIT);
 

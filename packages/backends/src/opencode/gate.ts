@@ -100,8 +100,6 @@ export async function runOpencodeGate(address: string, [folder = "", ...words]: 
     console.log(TOOK_TOO_LONG);
   }
   // What the command left behind holds its output open, and opencode would wait for that. monad ends the group now.
-  process.exit(isLate ? TIMED_OUT : (child.exitCode ?? 128 + SIGNALS.indexOf(child.signalCode ?? "")));
+  // Of one that a signal ended this is 128 and the signal's number, as a shell says it. On a Mac Bun gives some signals another's name.
+  process.exit(isLate ? TIMED_OUT : await child.exited);
 }
-
-/** The signals that end a program, each at its number. */
-const SIGNALS = ["", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "", "SIGFPE", "SIGKILL", "", "SIGSEGV", "", "SIGPIPE", "SIGALRM", "SIGTERM"];
