@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type FakeGguf, type FakeLmModel, startFakeLlama, startFakeLmStudio, startFakeVllm } from "../fixtures/fake-servers.ts";
 import { startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { wordsAlone } from "../../src/native/history.ts";
 import { cleanUpDaemons, errors, results, session, updateOf } from "./scripted.ts";
 
 /**
@@ -226,6 +227,18 @@ describe("what a server does with a chat that it cannot answer", () => {
     expect(said(third)).toBe("");
   });
 
+  test("one that another company would run, and one that is for no chat, get none", async () => {
+    const server = lmStudio({ far: { max: 8192, tools: true, format: null }, words: { max: 8192, type: "embedding" } });
+    for (const [model, why] of [
+      ["far", "runs this model at another company, and nobody agreed that it gets this chat. Choose another model."],
+      ["words", "says that this model is not for a chat. Choose another model."],
+    ] as const) {
+      const run = await on(`native:lm-studio/${model}`, { "lm-studio": server.port });
+      expect(await failed(run.prompt("hello"))).toBe(`lm-studio ${why}`);
+    }
+    expect(server.requests.every(({ method }) => method === "GET")).toBe(true);
+  });
+
   test("a model in the file of a llama.cpp that calls it otherwise is still that one model", async () => {
     const server = llama();
     const run = await on("native:pc/my-model", {}, { config: { providers: { pc: { baseURL: server.url } }, models: { "pc/my-model": { contextWindow: 4096 } } } });
@@ -341,6 +354,24 @@ describe("a model that only talks", () => {
     expect(again.messages.filter(({ role }: { role: string }) => role === "tool")).toHaveLength(1);
     expect(JSON.stringify(again.messages)).toContain("# hello");
     expect(JSON.stringify(again.messages)).not.toContain("Tools used for this answer");
+  });
+
+  test("a call of a tool that nobody has is not named to it", () => {
+    const call = (toolName: string) => ({ type: "tool-call" as const, toolCallId: toolName, toolName, input: {} });
+    expect(
+      wordsAlone([
+        { role: "user", content: "one" },
+        { role: "assistant", content: [{ type: "text", text: "I look." }, call("unknown_tool"), call("shell")] },
+        { role: "user", content: "two" },
+        { role: "assistant", content: [call("unknown_tool")] },
+        { role: "user", content: "three" },
+      ]),
+    ).toEqual([
+      { role: "user", content: "one" },
+      { role: "assistant", content: [{ type: "text", text: "I look.\n\n[Tools used for this answer: shell]" }] },
+      { role: "user", content: "two" },
+      { role: "user", content: "three" },
+    ]);
   });
 
   test("with any server that says so, and with an Ollama", async () => {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isListening, lookAtServer, nativeSetup } from "@aaroncx/backends/native";
+import { type Found, isListening, lookAtServer, nativeSetup } from "@aaroncx/backends/native";
 import { MachineResponseSchema } from "@aaroncx/protocol";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { type FakeGguf, type FakeLmModel, startFakeLlama, startFakeLmStudio, startFakeVllm } from "../../../packages/backends/test/fixtures/fake-servers.ts";
@@ -231,10 +231,22 @@ test("the file's model is there once, whether it has the path or the name of the
   Object.assign(env, { MONAD_LLAMA_CPP_PORT: llama.port });
   write({ models: { [`llama-cpp/${FILE}`]: { contextWindow: 4096 } } });
   expect(await looked()).toEqual([`llama-cpp/${FILE} ready`]);
-  expect(harnesses.list(BOX)[1]?.models?.[0]?.description).toBe(`${TALKS} ${LITTLE}`);
+  const [, entry] = harnesses.list(BOX);
+  expect(entry?.models?.[0]).toMatchObject({ name: "Qwen3-0.6B-Q4_K_M.gguf", description: `${TALKS} ${LITTLE}` });
+  expect(entry?.name).toBe("Qwen3-0.6B-Q4_K_M.gguf"); // The path is the id that the owner wrote, and nobody reads it.
   // A llama.cpp with one model answers with that one for any name of the file.
   write({ models: { "llama-cpp/mine": {} } });
   expect(await looked()).toEqual(["llama-cpp/mine ready", "llama-cpp/Qwen3-0.6B-Q4_K_M.gguf ready"]);
+});
+
+test("a proxy between monad and a port that nobody named is no news", () => {
+  const found: Found = { look: ({ id }) => (id === "vllm" || id === "ollama" ? { is: "barred", why: "a proxy" } : { is: "off" }), used: () => used };
+  const { servers: listed = [] } = nativeSetup(env, [], found);
+  expect(listed.map(({ provider }) => provider)).toEqual(["ollama"]);
+  const { servers: all = [] } = nativeSetup({ MONAD_HOME: home }, [], found);
+  expect(all.map(({ provider }) => provider)).toEqual(["ollama"]);
+  used = { backends: ["native:vllm/granite"], providers: ["vllm"] };
+  expect(nativeSetup({ MONAD_HOME: home }, [], found).servers?.map(({ provider }) => provider)).toEqual(["ollama", "vllm"]);
 });
 
 test("a model of an Ollama that only talks can be chosen, with its mark", async () => {

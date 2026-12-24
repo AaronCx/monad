@@ -105,6 +105,7 @@ describe("llama.cpp", () => {
     state.loading = true;
     const look = lookAtServer(url, { only: "llama-cpp" });
     expect(await look(running)).toEqual({ is: "llama-cpp", models: [], loading: true });
+    expect(await see(url)).toEqual({ is: "llama-cpp", models: [], loading: true }); // Under a name of the owner's as well.
     state.loading = false;
     expect(await look(running)).toMatchObject({ is: "llama-cpp", models: [{ fits: "yes" }] });
   });
@@ -172,6 +173,10 @@ describe("a stranger on the port is no model server", () => {
     ["OpenAI's list with models of somebody", (path) => (path === "/v1/models" ? Response.json({ object: "list", data: [{ ...model, owned_by: "openai" }] }) : new Response("", { status: 404 }))],
     ["vLLM's list from a gateway before several", (path) => (path === "/v1/models" ? Response.json({ object: "list", data: [{ ...model, owned_by: "vllm", max_model_len: 8192 }, { ...model, owned_by: "openai" }] }) : Response.json({ version: "1.0.0" }))],
     ["the properties of a llama.cpp, and another list", (path) => (path === "/props" ? Response.json({ default_generation_settings: { n_ctx: 4096 }, chat_template: "x", total_slots: 1 }) : Response.json({ data: [{ ...model, owned_by: "koboldcpp" }] }))],
+    // Each of these three is as the real one is, but for the one thing that says who it is.
+    ["llama.cpp's own page before the list of another program", (path) => (path === "/props" ? Response.json({ build_info: "b13368-7b923e60a", default_generation_settings: { n_ctx: 4096 }, chat_template_caps: { supports_tools: true } }) : Response.json({ data: [{ ...model, owned_by: "koboldcpp" }] }))],
+    ["vLLM's list and version from a program of the same kind", (path) => Response.json(path === "/v1/models" ? { object: "list", data: [{ ...model, owned_by: "sglang", max_model_len: 8192 }] } : { version: "0.35.0" })],
+    ["llama.cpp's words while it loads, without its name", () => Response.json({ error: { message: "Loading model", type: "unavailable_error", code: 503 } }, { status: 503 })],
     ["LM Studio's greeting that means something else", (path) => (path === "/lmstudio-greeting" ? Response.json({ lmstudio: "maybe" }) : Response.json({ models: [{ key: "x", type: "llm" }] }))],
     ["a list without an end", () => new Response(new ReadableStream({ async pull(out) { out.enqueue(new Uint8Array(65_536).fill(32)); await Bun.sleep(0); } }))],
   ];
