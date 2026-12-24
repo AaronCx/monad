@@ -284,7 +284,8 @@ describe.skipIf(NOT_HERE)("a sign-in that somebody stops", () => {
       }
     };
     const { code, screen } = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", `${KEY}\r`], ["Connected to OpenAI", tells, 0]);
-    expect([code, screen.includes("opencode is signed in with OpenAI for monad.")]).toEqual([0, true]);
+    expect(screen).toContain("opencode is signed in with OpenAI for monad.");
+    expect([0, 130]).toContain(code); // One that comes as the command ends, with all of it done, ends it as it does any program.
     const now = await signIns();
     expect([now.names, now.ids.length, now.ids.includes(ids[0] as string)]).toEqual([["openai"], 1, false]);
   });
