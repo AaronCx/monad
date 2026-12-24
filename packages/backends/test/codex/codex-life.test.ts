@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CodexBench, codexBench, within } from "../fixtures/codex.ts";
@@ -211,6 +211,33 @@ describe("a session that cannot start", () => {
     const { whole, shown } = await refusal(strange);
     expect(whole).toContain(`, in ${machine}. They can let`);
     expect(shown).toBe("This computer has settings for Codex that hold for everybody on it. They can let Codex act without a question, so monad does not start it");
+  }, LIMIT);
+
+  test("because nothing says that the gate stands before Codex: no message goes out", async () => {
+    const { bench } = setUp();
+    // An adapter that opens a conversation without having started the gate.
+    const adapter = join(bench.root, "adapter.mjs");
+    writeFileSync(
+      adapter,
+      `import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const results = { initialize: { protocolVersion: 1, agentCapabilities: { loadSession: true } }, "session/new": { sessionId: "without" } };
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  appendFileSync(${JSON.stringify(join(bench.root, "asked"))}, method + "\\n");
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: results[method] ?? {} }) + "\\n");
+});
+`,
+    );
+    const open = codexMonad(bench, { pair: { adapter, codex: "nothing" }, db: "open.db" });
+    closers.push(() => open.stop());
+    const why = "monad's gate for Codex did not report, so monad does not go on with this Codex";
+    expect(await refusal(open)).toEqual({ whole: `${why}.`, shown: why });
+    const { id } = open.manager.createRecord({ cwd: bench.repo, backend: "codex-acp" });
+    open.send(id, "one");
+    await open.idle(id);
+    expect(open.told(id).at(-1)).toStartWith(`error: ${why}. The message was not sent. `);
+    expect(readFileSync(join(bench.root, "asked"), "utf8").trim().split("\n")).toEqual(["initialize", "session/new", "initialize", "session/new"]);
   }, LIMIT);
 
   test("leaves nothing behind", async () => {
