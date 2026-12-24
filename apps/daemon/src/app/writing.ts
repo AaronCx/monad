@@ -139,7 +139,8 @@ function startRefusal(error: unknown): Refused {
     return no(`${error.option}_unavailable`);
   }
   if (error instanceof BackendSetupError) {
-    return no("start_failed", new Error(`${error.shown.replace(/\.$/, "")}.`));
+    // No stop comes after a command, which somebody may copy.
+    return no("start_failed", new Error(/(\.|: monad [a-z ]+)$/.test(error.shown) ? error.shown : `${error.shown}.`));
   }
   return no(error instanceof ProjectRulesError ? "project_rules_unreadable" : "start_failed");
 }

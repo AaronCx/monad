@@ -68,7 +68,8 @@ async function setup(before: CodexLook | undefined = READY) {
         throw new SessionOptionError("model", "Codex does not offer it");
       }
       if (model === "gpt-dies") {
-        throw effort === undefined ? new BackendSetupError(`it died in ${cwd}`, "Codex did not start. The reason is there") : new Error(`something in ${cwd}`);
+        const shown = { none: "Codex did not start. The reason is there", high: "Codex is not signed in. Run: monad harness login codex" }[effort ?? "none"];
+        throw shown === undefined ? new Error(`something in ${cwd}`) : new BackendSetupError(`it died in ${cwd}`, shown);
       }
       started.push({ trust, cwd });
       let on: RunOptions = { backend, model, effort };
@@ -262,14 +263,15 @@ test("what Codex cannot have is refused with a sentence, in every folder, and no
 });
 
 test("a start whose Codex does not start says why, as the session's log does, each time that it is sent, and its session is closed", async () => {
-  const s = await setup({ ...READY, models: [{ id: "gpt-dies", name: "Dies", efforts: ["low"] }] });
+  const s = await setup({ ...READY, models: [{ id: "gpt-dies", name: "Dies", efforts: ["low", "high"] }] });
   for (const _time of ["first", "again"]) {
     expect(refusal(await s.start({ model: "gpt-dies" }, "one"))).toEqual([502, "start_failed", "Codex did not start. The reason is there."]);
+    expect(refusal(await s.start({ model: "gpt-dies", effort: "high" }, "three"))).toEqual([502, "start_failed", "Codex is not signed in. Run: monad harness login codex"]);
     // Where there is no sentence for a phone the reason stays at the computer.
     expect(refusal(await s.start({ model: "gpt-dies", effort: "low" }, "two"))).toEqual([502, "start_failed", "The session's agent could not start."]);
   }
   const sessions = s.store.list();
-  expect(sessions.map(({ status }) => status)).toEqual(["closed", "closed"]);
+  expect(sessions.map(({ status }) => status)).toEqual(["closed", "closed", "closed"]);
   const logged = sessions.flatMap(({ id }) => s.store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message));
   expect(logged).toContain("Codex did not start. The reason is there");
 });
