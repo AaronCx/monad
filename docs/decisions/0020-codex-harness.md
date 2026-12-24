@@ -120,6 +120,8 @@ with the Codex that the person has. monad does not open that file. The state in 
 `login status`.
 
 - Codex takes an old sign-in away before it begins a new one. So a login that does not finish leaves nobody signed in, and says so.
+- A sign-in that Codex cannot read (an empty or broken file) is none: the list names the login, which puts a new one in its place. One that Codex can read and
+  that names no account is `ready` in the list, because Codex says so and monad does not open the file. The start then names the login.
 - Where Codex is not available the login is refused before it begins. A logout works everywhere.
 - After a logout a session that runs can go on with what its Codex holds, until that ends.
 

@@ -250,8 +250,14 @@ test("without a sign-in the start says how to sign in, and the list says it too"
       (error: RequestError) => JSON.stringify([error.message, error.data]),
     );
     expect(refused).toContain("Codex is not signed in. On the computer run: monad harness login codex");
-    const entry = ListHarnessesResponseSchema.parse(await control(daemon, "/v1/harness")).backends[1];
-    expect(entry).toMatchObject({ id: "codex-acp", state: "not_signed_in" });
+    // One that Codex cannot read is none either, and the same command puts another in its place.
+    for (const broken of [undefined, "", "{x"]) {
+      if (broken !== undefined) {
+        writeFileSync(signIn, broken, { mode: 0o600 });
+      }
+      const entry = ListHarnessesResponseSchema.parse(await control(daemon, "/v1/harness")).backends[1];
+      expect(entry).toMatchObject({ id: "codex-acp", state: "not_signed_in" });
+    }
   } finally {
     writeFileSync(signIn, kept, { mode: 0o600 });
   }

@@ -27,7 +27,8 @@ function askSignIn({ command, cwd, env, own, signal }: Parameters<AcpHarness["si
     execFile(file, [...first, ...OWN_SIGN_IN, "login", "status"], { cwd, env: signInEnv(env, own), signal, windowsHide: true }, (error, _stdout, stderr) => {
       if (error === null) {
         resolve("authenticated");
-      } else if (/^not logged in\s*$/im.test(stderr)) {
+      } else if (/^(not logged in\s*$|error checking login status:)/im.test(stderr)) {
+        // The second one is about a file that it cannot read, and a new sign-in puts another in its place.
         resolve("unauthenticated");
       } else {
         reject(new Error("Codex did not say whether it is signed in"));
