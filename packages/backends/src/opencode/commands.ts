@@ -4,7 +4,8 @@ import { createServer, type Server, type Socket } from "node:net";
 import type { AddressInfo } from "node:net";
 import { basename, isAbsolute } from "node:path";
 import { killGroup } from "../process-tree.ts";
-import { fingerprintOf, type GateQuestion, type GateYes } from "./gate.ts";
+import { quoted } from "./files.ts";
+import { fingerprintOf, type GateQuestion, type GateYes, NOT_STARTED } from "./gate.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -52,6 +53,15 @@ export function shellOf(env: Env, platform: NodeJS.Platform = process.platform):
   const shell = [...(isKnown ? [own] : []), ...usual].find((path) => existsSync(path)) ?? "/bin/sh";
   return [shell, ...(basename(shell) === "zsh" ? ["+o", "nomatch"] : []), "-l", "-c"];
 }
+
+/** How each shell changes the folder by itself, whatever a file of the person's makes of `cd`, and calls nothing of theirs for it. */
+const CHANGE: Record<string, string> = { zsh: "builtin cd -q", bash: "builtin cd" };
+
+/**
+ * What the shell does before the command: it goes to the folder that the card named. A login shell starts there and reads the
+ * person's files first, and one of these can go to another folder.
+ */
+const backTo = (shell: string, folder: string): string => `${CHANGE[basename(shell)] ?? "command cd"} -- ${quoted(folder)} || exit ${NOT_STARTED}; `;
 
 /**
  * The commands that a person said yes to in one session with opencode, and the port on this computer where the gate asks for
@@ -140,7 +150,8 @@ export class AllowedCommands {
     }
     this.running.set(socket, question.pid);
     const env = { ...this.env, ...NOBODY_TYPES, SHELL: undefined };
-    const yes: GateYes = { run: { shell: shellOf(this.env), env, limitMs } };
+    const shell = shellOf(this.env);
+    const yes: GateYes = { run: { shell, first: backTo(shell[0] ?? "", question.folder), env, limitMs } };
     socket.write(`${JSON.stringify(yes)}\n`);
   }
 

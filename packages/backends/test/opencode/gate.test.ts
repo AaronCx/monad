@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,6 +99,49 @@ describe.skipIf(process.platform === "win32")("monad's gate for opencode", () =>
     expect((await run("echo x >> made")).code).toBe(0);
     expect((await run("echo x >> made")).code).toBe(126);
     expect(readFileSync(join(repo, "made"), "utf8")).toBe("x\n");
+  }, LIMIT);
+
+  test("a file of the person's shell that goes to another folder does not take the command along", async () => {
+    const elsewhere = join(root, "projects");
+    mkdirSync(elsewhere);
+    // Such a file can also have a `cd` of its own, and one that is called at each change of the folder.
+    const cd = `cd "${elsewhere}"\ncd() { echo another; }\n`;
+    const files: Array<[string, string, string]> = [
+      ["/bin/zsh", ".zprofile", `${cd}chpwd() { builtin cd "${elsewhere}"; }\n`],
+      ["/bin/zsh", ".zshenv", cd],
+      ["/bin/bash", ".bash_profile", cd],
+      ["/bin/sh", ".profile", cd],
+      ["/bin/dash", ".profile", cd],
+    ];
+    for (const [shell, file, text] of files.filter(([shell]) => existsSync(shell))) {
+      const theirs = await AllowedCommands.open({ ...own(), SHELL: shell });
+      try {
+        writeFileSync(join(root, file), text);
+        writeGate(join(root, "gate's folder"), theirs.address);
+        // A name of a folder is only words to the shell, and the command is as it was written.
+        for (const [command, output] of [["pwd", `${repo}\n`], ["# a word before\npwd -P; exit 3", `${repo}\n`], ["false || pwd", `${repo}\n`]] as const) {
+          theirs.allow({ command, folder: repo, limitMs: HOUR });
+          expect([shell, file, await run(command)]).toEqual([shell, file, { code: command.endsWith("3") ? 3 : 0, output }]);
+        }
+      } finally {
+        theirs.close();
+        rmSync(join(root, file));
+      }
+    }
+  }, LIMIT);
+
+  test("a command whose folder is gone by the time that the shell is ready does not run in another one", async () => {
+    const profile = join(root, ".profile");
+    writeFileSync(profile, `mv "${repo}" "${repo}-away"\n`);
+    try {
+      allow("pwd; echo ran");
+      const { code, output } = await run("pwd; echo ran");
+      expect(code).toBe(126);
+      expect(output).not.toContain("ran");
+    } finally {
+      rmSync(profile);
+      renameSync(`${repo}-away`, repo);
+    }
   }, LIMIT);
 
   test("a yes that was not used counts for nothing after the answer", async () => {

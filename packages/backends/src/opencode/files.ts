@@ -43,7 +43,7 @@ function isPlainProgram(path: string): boolean {
 }
 
 /** A text as one word for a shell. */
-const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+export const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
 /** What starts this file: a compiled monad is one program, and one that runs from its source needs Bun and the file beside this. */
 const PROGRAM = isCompiled(import.meta.dir) ? [process.execPath] : [process.execPath, join(import.meta.dir, "gate-main.ts")];

@@ -23,7 +23,8 @@ export interface GateQuestion {
   command: string;
 }
 export interface GateYes {
-  run: { shell: string[]; env: Record<string, string | undefined>; limitMs: number };
+  /** The person's shell with its words, what it does before the command, its environment, and how long the command may take. */
+  run: { shell: string[]; first: string; env: Record<string, string | undefined>; limitMs: number };
 }
 
 export const NOBODY_ASKED =
@@ -87,7 +88,7 @@ export async function runOpencodeGate(address: string, [folder = "", ...words]: 
   // A stop of opencode's goes to the whole group. The command gets it too, and the gate stays until it has ended.
   process.on("SIGTERM", () => {});
   void gone.then(() => killGroup(process.pid, "SIGKILL"));
-  const child = Bun.spawn([...run.shell, command], { cwd: folder, env: run.env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+  const child = Bun.spawn([...run.shell, run.first + command], { cwd: folder, env: run.env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
   let isLate = false;
   const late = Bun.sleep(run.limitMs).then(() => {
     isLate = true;
