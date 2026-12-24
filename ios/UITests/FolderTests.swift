@@ -120,6 +120,8 @@ final class FolderTests: XCTestCase {
         openTheSheet(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         press("Other folder", above: place)
         press("code")
+        checkThePath("code")
+        XCTAssertGreaterThanOrEqual(app.buttons["atlas"].firstMatch.frame.minX, 0, "a row is wider than the page")
         press("notes")
         press("2026")
         let use = app.buttons["folder.use"].firstMatch

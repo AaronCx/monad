@@ -171,7 +171,7 @@ private struct LevelScreen: View {
     private func label(_ row: FolderModel.Row) -> some View {
         let isLarge = type.isAccessibilitySize
         let symbol = Image(systemName: row.detail == nil ? "folder" : "folder.fill").foregroundStyle(Look.quiet)
-        let detail = row.detail.map { Text($0).font(.fact).foregroundStyle(Look.quiet).fixedSize() }
+        let detail = row.detail.map { Text($0).font(.fact).foregroundStyle(Look.quiet).fixedSize(horizontal: !isLarge, vertical: true) }
         return HStack(spacing: Look.Gap.medium) {
             if !isLarge { symbol.frame(minWidth: 22) }
             VStack(alignment: .leading, spacing: 2) {
