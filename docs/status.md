@@ -65,7 +65,7 @@ started one. Decision record 0020, "On a phone" and "What a command prints", has
 | the tests of Codex and those around them on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | 488 pass, 0 fail (19 files) |
 | 26 mutations, each taking one rule out | 22 caught, three more after a test was sharpened. The last one matters only on Linux, and ran on the Mac |
 | 36 more, each taking out a rule that the two readers' findings brought (below) | 33 caught, three more after a test for each was written |
-| 12 more, for the start files of the shells | 8 caught, the other four after the test was sharpened |
+| 16 more, for the start files of the shells | 12 caught, the other four after the test was sharpened |
 | the repository's CI on Linux and Windows, before the pull request | Linux ok. On Windows two tests expected something else than monad says there, and were corrected |
 | a real account, a real model, a real phone | not tried |
 

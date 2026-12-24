@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, parse } from "node:path";
+import { basename, dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replaceOwnFile } from "@aaroncx/engine";
 import { CODEX_COMMAND_ENV, CODEX_GATE_ENV, type CodexStart, type CodexStartOptions, codexUnavailable, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
@@ -63,13 +63,20 @@ describe.skipIf(WINDOWS)("the start files of the computer's shells", () => {
       const said = await withFile(name, `echo "hello"\ncd "${bench.root}"\n`, () => refusal({}));
       // Where bash has no file of its own it reads the one of sh.
       const [, whose] = /^A start file of (\S+) changes the folder, with a cd for example, so a command of Codex's would run/.exec(said ?? "") ?? [];
-      expect([name, whose]).toEqual([name, name === ".profile" ? expect.stringMatching(/^\/bin\/(ba)?sh$/) : shell]);
+      expect([name, whose]).toEqual([name, name === ".profile" ? expect.stringMatching(/^(ba)?sh$/) : basename(shell)]);
     }
+  }, LIMIT);
+
+  test("the person's own shell is asked too, wherever it is", async () => {
+    const own = join(bench.root, "own", "zsh");
+    mkdirSync(dirname(own));
+    writeFileSync(own, '#!/bin/sh\ncd /\nexec /bin/sh "$@"\n', { mode: 0o755 }); // The one in /bin changes nothing.
+    expect(await refusal({ env: { ...bench.env, SHELL: own } })).toStartWith("A start file of zsh changes the folder");
   }, LIMIT);
 
   test("one that goes by what Codex gives a command is seen as the command would", async () => {
     const [moves, stays] = ['[ -n "$CODEX_CI" ] && cd /', '[ -n "$CODEX_CI" ] || cd /'];
-    expect(await withFile(".profile", `${moves}\n`, () => refusal({}))).toStartWith("A start file of /bin/");
+    expect(await withFile(".profile", `${moves}\n`, () => refusal({}))).toMatch(/^A start file of (ba)?sh changes/);
     expect(await withFile(".profile", `${stays}\n`, () => refusal({}))).toBeUndefined();
     const session = await bench.start();
     try {
@@ -86,17 +93,22 @@ describe.skipIf(WINDOWS)("the start files of the computer's shells", () => {
     const leaves = `sleep 61 & echo $! >>"${pids}"\n`;
     const slow = `${leaves}wait\n`;
     const { signal } = new AbortController();
-    expect(await withFile(".profile", slow, () => refusal({ shellLimitMs: 300, signal }))).toMatch(/^The start files of \/bin\/(ba|da)?sh take longer than 0\.3 seconds, so monad cannot tell/);
+    expect(await withFile(".profile", slow, () => refusal({ shellLimitMs: 300, signal }))).toMatch(/^The start files of (ba|da)?sh take longer than 0\.3 seconds, so monad cannot tell/);
     const stop = new AbortController();
     setTimeout(() => stop.abort(), 200);
     const began = Date.now();
     await withFile(".profile", slow, () => refusal({ signal: stop.signal }));
     expect(Date.now() - began).toBeLessThan(5_000);
-    expect(await withFile(".profile", leaves, () => refusal({}))).toBeUndefined();
-    const left = readFileSync(pids, "utf8").trim().split("\n").map(Number);
-    expect(left.length).toBeGreaterThan(2);
-    for (const pid of left) {
+    const pidsNow = () => readFileSync(pids, "utf8").trim().split("\n").map(Number);
+    expect(pidsNow().length).toBeGreaterThan(1);
+    for (const pid of pidsNow()) {
       expect(() => process.kill(pid, 0)).toThrow();
+    }
+    // What one starts in good time is the person's, as at every login: a helper, or a git that must not end in the middle.
+    rmSync(pids);
+    expect(await withFile(".profile", leaves, () => refusal({}))).toBeUndefined();
+    for (const pid of pidsNow()) {
+      process.kill(pid, "SIGKILL"); // Throws where it is gone.
     }
   }, LIMIT);
 

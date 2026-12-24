@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, parse } from "node:path";
+import { basename, join, parse } from "node:path";
 import { BackendSetupError, containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
 import { defaultChildEnv, isCompiled, vendorGitEnv } from "../claude.ts";
@@ -176,10 +176,10 @@ const SHELL_LIMIT_MS = 10_000;
 /**
  * Why a command would not run where its question says, or undefined. Codex has the person's shell, or another one that the model
  * names, read their start files before each command (`zsh -lc`), and a `cd` there leads the command into another folder. Asked in
- * an empty folder of the start's: start files can run what lies where they are, and nobody said yes to that.
+ * an empty folder of the start's: start files can run what lies where they are, and nobody said yes to that. `own` is the person's.
  */
-async function movedCommands(folder: string, env: Env, signal: AbortSignal | undefined, limitMs = SHELL_LIMIT_MS): Promise<string | undefined> {
-  const all = process.platform === "win32" ? [] : [env.SHELL ?? "", "/bin/zsh", "/bin/bash", "/bin/sh"];
+async function movedCommands(folder: string, own: string, env: Env, signal: AbortSignal | undefined, limitMs = SHELL_LIMIT_MS): Promise<string | undefined> {
+  const all = process.platform === "win32" ? [] : [own, "/bin/zsh", "/bin/bash", "/bin/sh"];
   const shells = [...new Set(all)].filter((shell) => /\/(ba|z|da)?sh$/.test(shell) && existsSync(shell));
   const reasons = await Promise.all(
     shells.map(async (shell, index) => {
@@ -198,13 +198,16 @@ async function movedCommands(folder: string, env: Env, signal: AbortSignal | und
         killSignal: "SIGKILL",
       });
       await child.exited;
-      killGroup(child.pid, "SIGKILL"); // What its start files left running.
+      if (limit.aborted || signal?.aborted) {
+        killGroup(child.pid, "SIGKILL"); // What hung with it. What it started in good time is the person's, as at every login.
+      }
+      const name = basename(shell); // No path: a phone reads this too.
       if (!existsSync(said)) {
-        return limit.aborted ? `The start files of ${shell} take longer than ${limitMs / 1000} seconds, so monad cannot tell where a command of Codex's would run` : undefined;
+        return limit.aborted ? `The start files of ${name} take longer than ${limitMs / 1000} seconds, so monad cannot tell where a command of Codex's would run` : undefined;
       }
       return readFileSync(said, "utf8").trimEnd() === here
         ? undefined
-        : `A start file of ${shell} changes the folder, with a cd for example, so a command of Codex's would run somewhere else than its question says`;
+        : `A start file of ${name} changes the folder, with a cd for example, so a command of Codex's would run somewhere else than its question says`;
     }),
   );
   return reasons.find((reason) => reason !== undefined);
@@ -241,7 +244,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));
   const dispose = () => takeAway(folder);
   try {
-    const moved = await movedCommands(folder, { ...base, ...git }, signal, options.shellLimitMs);
+    const moved = await movedCommands(folder, env.SHELL ?? "", { ...base, ...git }, signal, options.shellLimitMs);
     if (moved !== undefined) {
       throw new GateError(`${moved}. monad starts Codex when that is mended, for example in .zprofile, .zlogin, .zshenv, .bash_profile, .bash_login or .profile.`);
     }
