@@ -81,7 +81,7 @@ struct WaitingMessagesScreen: View {
                 }
                 .padding(Look.Gap.large).card()
             }
-            Text("In fix mode, a message with no signature on record cannot start. Messages behind it wait too. A recorded signature applies only to that send. It does not mean the queue can run.")
+            Text(FolderWords.waiting(isSigned: talk.isSigned))
                 .font(.footnote).foregroundStyle(Look.quiet)
         }
     }

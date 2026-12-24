@@ -157,7 +157,8 @@ struct ChatScreen: View {
         // Only the model ends the page. iOS closes its sheet while the phone is folded, and this screen can be a new one that finds it.
         .comesBack(Binding(get: { sheet == .model }, set: { if $0 { sheet = .model } }), while: talk.agreement != nil)
         // Whoever does not see the notice would wait for an answer that cannot come. How many wait there is no news.
-        .onChange(of: talk.waitsFor) { if talk.waitsFor != nil, let notice = talk.heldNotice { announce(notice) } }
+        .onChange(of: talk.waitsFor) { if talk.waitsFor != nil { sayWhatWaits() } }
+        .onChange(of: talk.holdReason != nil) { if talk.holdReason != nil, talk.waitsFor == nil { sayWhatWaits() } }
         .onChange(of: talk.choiceProblem) { if sheet != .model, let problem = talk.choiceProblem { announce(problem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
@@ -168,6 +169,8 @@ struct ChatScreen: View {
             Task { await talk.close() }
         }
     }
+
+    private func sayWhatWaits() { if let notice = talk.heldNotice { announce(notice) } }
 
     private struct Top: Equatable {
         var isNear: Bool
@@ -424,7 +427,7 @@ struct ChatScreen: View {
                 case .sent: Text("Sent").foregroundStyle(Look.quiet)
                 case .queued:
                     let note = talk.note(for: one)
-                    Text(note ?? "Queued. See Waiting messages in Session. Sending can resume earlier work. Outside fix mode, taking a message back can too.")
+                    Text(note ?? FolderWords.queued(isSigned: talk.isSigned))
                         .foregroundStyle(Look.quiet)
                     if note != nil, talk.canChoose { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
                     small("Take back") { await talk.takeBack(one.id) }
