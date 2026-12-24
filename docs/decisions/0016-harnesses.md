@@ -189,8 +189,8 @@ tests are to read them too, with the app's own pull request for this list; until
 - Codex is the second vendor since record 0020. It has no modes in its row, `monad attach` calls it by its name, and in the engine its kind
   decides what only Claude Code has: a review, a fix, a judge. It is in the list of `monad harness`, with one state more
   (`not_available`, where monad does not start it), and in a phone's, which has that state as `not_installed` with a hint, or leaves
-  Codex out where nobody can change it. Its look also tries the gate, and a start with it waits for a new look and is refused by the
-  state (record 0020, "On a phone").
+  Codex out where nobody can change it. Its look also starts Codex as a session does, and a start with it waits for a new look and is refused by the
+  state (record 0020, "On a phone"). Whoever signs in or out of it with `monad harness` has the monadd that runs look again.
 - The model and effort of a session that is there can change, and on monad's own loop the provider (record 0017). Its harness
   cannot: record 0014, "Another model or effort in a session". Who can say yes in a session is record 0018, and how the models of a server are found is record 0017.
 - The app in `ios/` does not show any of this yet.

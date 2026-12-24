@@ -147,7 +147,9 @@ with the Codex that the person has. monad does not open that file. The state in 
   and says so. That holds for Ctrl-C, and when the program or its terminal is ended: Codex ends with it. Only a monad that is killed outright (SIGKILL) cannot
   end Codex, which then waits for the code until that is worth nothing any more, at the most 15 minutes.
 - A sign-in that Codex cannot read (an empty or broken file) is none: the list names the login, which puts a new one in its place. One that Codex can read and
-  that names no account is `ready` in the list, because Codex says so and monad does not open the file. The start then names the login.
+  that names no account is one for `login status` and for no session. So the list goes by what a session gets, and names the login too.
+- After a login and a logout, however they end, the command has the monadd that runs look again, and waits for that at most ten seconds. So the next list
+  of a phone has it. No monadd is started for it.
 - Where Codex is not available the login is refused before it begins. A logout works there too.
 - Both need the pinned Codex. Without it they say how to fetch it and change nothing: a sign-in that is there stays.
 - After a logout a session that runs can go on with what its Codex holds, until that ends.
