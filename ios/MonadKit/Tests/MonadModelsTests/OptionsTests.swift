@@ -483,6 +483,53 @@ import Testing
         await screen.app.end()
     }
 
+    /// A tap counts at once here, so nothing goes away from under a finger. What comes of a tap is seen at once all the same.
+    @Test func nothingMovesWhileThePersonChooses() async throws {
+        let screen = try await screen(), talk = screen.talk
+        // There is nothing yet that could move.
+        talk.touched()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        try await screen.rests()
+        screen.pauses.end(5)
+        try await eventually("it is over") { screen.pauses.waiting.isEmpty }
+        func names() -> [String] { talk.modelGroups.flatMap(\.items).map(\.name) }
+
+        talk.touched()
+        await screen.host.set(models: [Entry.model("sonnet", "Sonnet 6", ["low"]), Entry.model("fable", "Fable", ["low"])], of: screen.session)
+        await talk.loadOptions()
+        #expect(names() == ["Opus 5.5", "Sonnet 5.5"] && talk.efforts == ["medium", "high"] && screen.marked == "opus, high")
+        // Another touch begins the time anew.
+        talk.touched()
+        try await eventually("one pause") { screen.pauses.waiting == [5] }
+        // Its efforts are seen at once. The rows are not, because the next tap is where the finger was.
+        #expect(await talk.choose(model: "sonnet"))
+        #expect(names() == ["Opus 5.5", "Sonnet 5.5"] && screen.marked == "sonnet, Default" && talk.efforts == ["low"] && talk.optionsNotice == "Effort is Default again.")
+        // From there they hold still again.
+        await screen.host.set(models: [Entry.model("sonnet", "Sonnet 6", ["low", "max"])], of: screen.session)
+        await talk.loadOptions()
+        #expect(names().count == 2 && talk.efforts == ["low"])
+        screen.pauses.end(5)
+        try await eventually("the new list") { names() == ["Sonnet 6"] && talk.efforts == ["low", "max"] }
+        await screen.app.end()
+    }
+
+    /// It stands between the models and the efforts, so with it all of these would move up.
+    @Test func whatATurnMeansForItStaysToo() async throws {
+        let screen = try await screen(), talk = screen.talk
+        try await screen.open()
+        await screen.host.set(state: .running, of: screen.session)
+        try await eventually("a turn runs") { talk.turnNote == "This counts from the next message on." }
+        talk.touched()
+        await screen.host.set(state: .idle, of: screen.session)
+        try await eventually("it is over") { !talk.isWorking }
+        #expect(talk.turnNote != nil)
+        try await eventually("the pause after the touch") { screen.pauses.waiting.contains(5) }
+        screen.pauses.end(5)
+        try await eventually("the line is gone") { talk.turnNote == nil }
+        await screen.app.end()
+    }
+
     // MARK: What did not work
 
     /// It is said where the model is chosen, and the list that it was chosen from is read again.

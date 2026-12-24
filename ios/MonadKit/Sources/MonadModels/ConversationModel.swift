@@ -252,7 +252,7 @@ public final class ConversationModel: Identifiable {
     /// Another model or effort was tapped, and it is not known yet what came of it.
     public private(set) var isChoosing = false
     private var outcome: Outcome?
-    @ObservationIgnored private let choosing: Shown<[ModelGroup]>
+    @ObservationIgnored private let choosing: Shown<OnSheet>
     @ObservationIgnored private var secondLook: Task<Void, Never>?
     /// The page that says who gets this chat, until the person has decided. It is kept here because the screen is another one after folding: one
     /// that finds a page shows it. Only `notNow`, an answer of the computer, or the end of the last screen ends it.
@@ -1481,23 +1481,36 @@ public final class ConversationModel: Identifiable {
     private var present: String? { options?.backend ?? summary?.backend }
     /// Whether it is on the computer's own loop, where it can go to a model of any provider. Else it has only those of its own.
     private var canChangeProvider: Bool { summary.map { machine.info?.canChangeProvider(on: $0.backend) == true } ?? false }
-    /// Empty until the computer has said it. While the person chooses they stay as they are.
-    public var modelGroups: [ModelGroup] { choosing.frozen ?? offer?.groups ?? [] }
+    /// What of the sheet stays as it is while the person chooses: everything that makes something else move when it changes. What is marked does not.
+    private struct OnSheet {
+        var groups: [ModelGroup]
+        /// For all but its groups.
+        var offer: SessionOffer?
+        var turnNote: String?
+    }
+    private var onSheet: OnSheet { choosing.frozen ?? ofNow }
+    private var ofNow: OnSheet {
+        let offer = offer
+        let turnNote = !isWorking ? nil : canChangeProvider ? ModelWords.nextUsesTheNewOne : ModelWords.fromTheNextOn
+        return OnSheet(groups: offer?.groups ?? [], offer: offer, turnNote: turnNote)
+    }
+    /// Empty until the computer has said it.
+    public var modelGroups: [ModelGroup] { onSheet.groups }
     /// The row of what the next message runs on, by its id. It can be the first one, which only says it and cannot be chosen.
     public var markedModel: String? { offer?.markedModel }
     /// Those beside "Default".
-    public var efforts: [String] { offer?.efforts ?? [] }
+    public var efforts: [String] { onSheet.offer?.efforts ?? [] }
     /// Nil is "Default". One that is not among `efforts` is marked nowhere.
     public var markedEffort: String? { offer?.markedEffort }
     /// Not every list has the vendor's own effort, and without it that cannot be asked for.
-    public var canChooseDefault: Bool { offer?.canChooseDefault == true }
+    public var canChooseDefault: Bool { onSheet.offer?.canChooseDefault == true }
     /// Stands in the place of the efforts.
-    public var effortsNote: String? { offer?.effortsNote }
-    public var showsEfforts: Bool { offer?.showsEfforts == true }
+    public var effortsNote: String? { onSheet.offer?.effortsNote }
+    public var showsEfforts: Bool { onSheet.offer?.showsEfforts == true }
     /// Below the models: why there are no others.
-    public var modelsNote: String? { offer?.modelsNote }
+    public var modelsNote: String? { onSheet.offer?.modelsNote }
     /// Below them while a turn runs: what a choice counts for.
-    public var turnNote: String? { !isWorking ? nil : canChangeProvider ? ModelWords.nextUsesTheNewOne : ModelWords.fromTheNextOn }
+    public var turnNote: String? { onSheet.turnNote }
     /// There is no answer yet, and one is on its way.
     public var isAskingOptions: Bool { canChoose && options == nil && !hasMissedOptions }
     /// What went wrong, for where the model is chosen.
@@ -1609,7 +1622,7 @@ public final class ConversationModel: Identifiable {
     }
 
     /// The person is choosing, as `NewSessionModel.touched` has it. While there are no rows yet, none can move away.
-    public func touched(stays: Bool = false) { if options != nil { choosing.touched(offer?.groups ?? [], stays: stays) } }
+    public func touched(stays: Bool = false) { if options != nil { choosing.touched(ofNow, stays: stays) } }
 
     /// The person can ask for it too, where nothing came.
     public func loadOptions() async {
@@ -1640,6 +1653,8 @@ public final class ConversationModel: Identifiable {
     @discardableResult
     public func choose(model: String? = nil, effort: String? = nil) async -> Bool {
         guard canChoose, !isChoosing else { return false }
+        // What came of a tap is seen at once, as the efforts of another model. Only the rows stay, because the next tap is where the finger was.
+        defer { choosing.renew { $0.offer = offer } }
         let (change, now, due, last, on, seq) = (ChangeOptions(model: model, effort: effort), summary, due, outcome, present, heard?.seq ?? 0)
         let news = now?.runsOn
         // The list and the news come one after the other, and either can be old. What held is what the newer one says.

@@ -1,6 +1,7 @@
 import MonadKit
 import MonadModels
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 /// What can be tapped in a `ModelList`: a model by the id of its row, or an effort by the computer's word for it.
 enum ModelPart: Hashable { case model(String), effort(String) }
@@ -124,4 +125,21 @@ struct AskingForModels: View {
             .font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
         }
     }
+}
+
+/// Hears of a finger as soon as it is down, and takes nothing from the buttons and the scrolling: it is over at once.
+struct FingerDown: UIGestureRecognizerRepresentable {
+    var act: () -> Void
+
+    final class Recognizer: UIGestureRecognizer {
+        var act = {}
+
+        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) {
+            act()
+            state = .failed
+        }
+    }
+
+    func makeUIGestureRecognizer(context _: Context) -> Recognizer { Recognizer() }
+    func updateUIGestureRecognizer(_ recognizer: Recognizer, context _: Context) { recognizer.act = act }
 }

@@ -1,7 +1,6 @@
 import MonadKit
 import MonadModels
 import SwiftUI
-import UIKit.UIGestureRecognizerSubclass
 
 struct NewSessionScreen: View {
     @State var new: NewSessionModel
@@ -251,21 +250,4 @@ struct NewSessionScreen: View {
         }
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
-}
-
-/// Hears of a finger as soon as it is down, and takes nothing from the buttons and the scrolling: it is over at once.
-private struct FingerDown: UIGestureRecognizerRepresentable {
-    var act: () -> Void
-
-    final class Recognizer: UIGestureRecognizer {
-        var act = {}
-
-        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) {
-            act()
-            state = .failed
-        }
-    }
-
-    func makeUIGestureRecognizer(context _: Context) -> Recognizer { Recognizer() }
-    func updateUIGestureRecognizer(_ recognizer: Recognizer, context _: Context) { recognizer.act = act }
 }

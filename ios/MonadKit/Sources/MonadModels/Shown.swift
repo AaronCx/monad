@@ -24,6 +24,13 @@ import Observation
         }
     }
 
+    /// For what has to be seen at once all the same. It stands there as long as before.
+    func renew(_ change: (inout Value) -> Void) {
+        guard var value = frozen else { return }
+        change(&value)
+        frozen = value
+    }
+
     func end() {
         quiet?.cancel()
         (quiet, frozen) = (nil, nil)

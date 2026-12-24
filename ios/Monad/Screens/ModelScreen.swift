@@ -9,6 +9,8 @@ struct ModelScreen: View {
     /// The last tap here.
     @State private var tapped: ModelPart?
     @State private var height: CGFloat = 0
+    /// When something in the list came to stand elsewhere.
+    @State private var movedAt: ContinuousClock.Instant?
 
     var body: some View {
         ScrollView {
@@ -36,6 +38,7 @@ struct ModelScreen: View {
             .scrolls(above: max(60, height * 0.4))
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .onChange(of: places) { movedAt = .now }
         .onChange(of: [talk.optionsProblem, talk.optionsNotice]) { _, said in
             for words in said.compactMap(\.self) { AccessibilityNotification.Announcement(words).post() }
         }
@@ -52,17 +55,33 @@ struct ModelScreen: View {
             // Of a change from before the sheet was closed nobody knows here which row it is.
             canChoose: talk.canChoose && !(talk.isChoosing && tapped == nil),
             efforts: talk.showsEfforts
-                ? EffortChoice(values: talk.efforts, marked: talk.markedEffort, canBeDefault: talk.canChooseDefault, note: talk.effortsNote) { effort in
-                    tapped = .effort(effort)
-                    Task { await talk.choose(effort: effort) }
+                ? EffortChoice(values: talk.efforts, marked: talk.markedEffort, canBeDefault: talk.canChooseDefault, note: talk.effortsNote) {
+                    choose(.effort($0), effort: $0)
                 } : nil,
-            choose: { item in
-                tapped = .model(item.id)
-                Task { await talk.choose(model: item.choice?.id) }
-            }
+            choose: { choose(.model($0.id), model: $0.choice?.id) },
+            heard: { talk.touched(stays: $0) }
         ) {
-            if talk.isWorking { QuietLine(text: ModelWords.fromTheNextOn) }
+            if let note = talk.turnNote { QuietLine(text: note) }
         }
+        .gesture(FingerDown { talk.touched() })
+    }
+
+    private func choose(_ part: ModelPart, model: String? = nil, effort: String? = nil) {
+        // The finger was on its way before that, and comes down on something else than it was meant for. Here that would be sent.
+        if let movedAt, .now - movedAt < .seconds(0.5) { return }
+        tapped = part
+        Task { await talk.choose(model: model, effort: effort) }
+    }
+
+    /// Everything that can make something else in the list move. The foot takes room from what is scrolled to its end.
+    private struct Places: Equatable {
+        var groups: [ModelGroup]
+        var efforts: [String]
+        var notes: [String?]
+        var foot: [String?]
+    }
+    private var places: Places {
+        Places(groups: talk.modelGroups, efforts: talk.efforts, notes: [talk.turnNote, talk.effortsNote], foot: [problem] + notices)
     }
 
     /// That there is no list stands in its place.
