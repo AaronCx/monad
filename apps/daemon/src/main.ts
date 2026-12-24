@@ -28,8 +28,10 @@ import {
   HARNESSES,
   lookAtCodex,
   lookAtHarness,
+  OPENCODE_GATE_ENV,
   otherAddress,
   runCodexGate,
+  runOpencodeGate,
 } from "@aaroncx/backends";
 import {
   createMixedResolver,
@@ -130,6 +132,11 @@ function parseFlags(argv: string[]): Flags {
 const gateFile = process.env[CODEX_GATE_ENV];
 if (gateFile !== undefined) {
   await runCodexGate(gateFile, process.argv.slice(2));
+}
+// opencode started it in place of a shell (decision record 0021).
+const gateAddress = process.env[OPENCODE_GATE_ENV];
+if (gateAddress !== undefined) {
+  await runOpencodeGate(gateAddress, process.argv.slice(2));
 }
 
 if (process.argv.includes("--version")) {

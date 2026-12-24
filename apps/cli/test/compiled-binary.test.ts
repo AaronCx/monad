@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { everyActionAsks, FIRST_MODEL } from "../../../packages/backends/test/fixtures/codex-actions.ts";
+import { everyOpencodeActionAsks } from "../../../packages/backends/test/fixtures/opencode-actions.ts";
 
 /**
  * The binaries `bun run build` makes take nothing from the directory they are
@@ -113,13 +114,15 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
   }, 120_000);
 });
 
-describe("a compiled monadd that codex-acp starts in Codex's place is monad's gate (decision record 0019)", () => {
+describe("a compiled monadd that a vendor's program starts is monad's gate: codex-acp in Codex's place (decision record 0019)", () => {
   let monadd: string;
   beforeAll(() => {
     monadd = build("daemon", "monadd", "monadd-gate");
   }, 120_000);
 
   everyActionAsks("agent-full-access", FIRST_MODEL, () => monadd);
+  // Or that opencode starts in place of a shell (decision record 0021).
+  everyOpencodeActionAsks("a compiled monadd as its gate", () => monadd);
 });
 
 // The first two tests compile with "build" alone; a program built for another
