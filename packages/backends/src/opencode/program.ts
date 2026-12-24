@@ -41,6 +41,15 @@ export function opencodeUnavailable(
     : "opencode is not available here: on this kind of computer, monad's tests have not shown yet that opencode asks before everything it does.";
 }
 
+/** The version that a package says it has, or undefined where its file is not there or not whole: then only a part of it was fetched. */
+function versionIn(manifest: string): unknown {
+  try {
+    return (JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown }).version;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The pinned program from the first place that has its package, looked for where the Claude adapter is and nowhere else
  * (claudeAgentSearchRoots). Never an opencode that the user has installed. Throws, and says how to set it up, where
@@ -60,10 +69,10 @@ export function resolveOpencode(
   for (const root of roots) {
     const folder = join(root, "node_modules", name);
     const program = join(folder, "bin", platform === "win32" ? "opencode.exe" : "opencode");
-    if (!existsSync(program)) {
+    const version = versionIn(join(folder, "package.json"));
+    if (version === undefined || !existsSync(program)) {
       continue;
     }
-    const { version } = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { version?: unknown };
     if (version === OPENCODE_VERSION) {
       return program;
     }

@@ -50,6 +50,20 @@ test("no other version is started, and the sentence says how to set up the right
   expect(() => find([packageAt("none", OPENCODE_VERSION)], "freebsd")).toThrow(`There is no opencode ${OPENCODE_VERSION} for this kind of computer (freebsd-x64).`);
 });
 
+test("a package that was fetched only in part is none, and the sentence says how to get it", () => {
+  for (const [name, half] of [["no-manifest", undefined], ["half-manifest", '{ "name": "@opencode/cli-linux-x64", "vers']] as const) {
+    const at = packageAt(name, OPENCODE_VERSION);
+    const manifest = join(at, "node_modules/@opencode/cli-linux-x64/package.json");
+    rmSync(manifest);
+    if (half !== undefined) {
+      writeFileSync(manifest, half);
+    }
+    expect(() => find([at])).toThrow(`monad starts only opencode ${OPENCODE_VERSION}. Set it up once with: `);
+    // And one that is whole further on is taken.
+    expect(find([at, join(root, "right")])).toContain(join(root, "right"));
+  }
+});
+
 test("a program with other bytes is not started, whatever its package says of itself", async () => {
   const at = find([packageAt("changed", OPENCODE_VERSION)]);
   expect(await errorOf(requireOpencodeAsPinned(at, "linux", "x64"))).toBe(
