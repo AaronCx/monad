@@ -400,7 +400,7 @@ public final class NewSessionModel {
 
     // MARK: Who gets it
 
-    /// The page that says who gets the chat, while it is open. It is over the sheet, on which everything stays. What came meanwhile stands there
+    /// The page that says who gets the chat, while it is open. It covers the sheet, on which everything stays. What came meanwhile stands there
     /// once it is gone.
     public private(set) var page: AgreementPage? {
         get { asking.page }

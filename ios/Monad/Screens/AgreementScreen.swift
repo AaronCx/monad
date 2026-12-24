@@ -6,7 +6,7 @@ import SwiftUI
 /// shows it says what the yes is called and what it does.
 ///
 /// The model keeps the page, so a screen that is made anew, as after folding the phone, shows the same one. No finger can pull it away: it ends
-/// with "Not now" or with an answer. It can be a sheet of its own, or the next page in the stack of one.
+/// with "Not now" or with an answer. It is the next page in the stack of the sheet where the model was chosen.
 struct AgreementScreen<Above: View>: View {
     /// Nil once the model has none any more. The last one stays in sight while the screen goes away, with nothing on it to tap.
     var page: AgreementPage?

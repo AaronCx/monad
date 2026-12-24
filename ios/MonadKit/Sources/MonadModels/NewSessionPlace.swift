@@ -308,7 +308,7 @@ extension NewSessionModel {
     // MARK: What the computer says
 
     /// When the computer says that its folders changed. While a read is under way there is no second one, and one more after it, however often it
-    /// was said. Not while the page of who gets it lies over the sheet.
+    /// was said. Not while the page of who gets it covers the sheet.
     func readFoldersAtNews() async {
         var (of, seen) = (machine?.id, machine?.folderNews)
         for await (computer, news, isFree) in Observations({ (self.machine?.id, self.machine?.folderNews, self.reads == 0 && self.page == nil) }) {
@@ -337,7 +337,7 @@ extension NewSessionModel {
     }
 
     /// The first lists wait while the person chooses something below, because that would move down. Any wait while a start is under way, and while
-    /// the page of who gets it lies over the sheet: what the person confirms stays as they read it.
+    /// the page of who gets it covers the sheet: what the person confirms stays as they read it.
     func take(_ list: ProjectList) {
         if isBusy || page != nil || known == nil && frozen != nil {
             held = list

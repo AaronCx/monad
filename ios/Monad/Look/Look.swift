@@ -119,8 +119,8 @@ extension View {
     /// Every sheet is closed in the same way.
     func closeButton() -> some View { modifier(CloseButton()) }
 
-    /// For an alert with a field. iOS takes it away when the phone is folded shut, as if somebody had tapped "Cancel". Only its buttons
-    /// end it, and until then it comes back with what was typed.
+    /// For what only its own buttons end, as an alert with a field. iOS takes it away when the phone is folded shut, as if somebody had tapped
+    /// "Cancel". Until it is over it comes back, with what was typed.
     func comesBack(_ isShown: Binding<Bool>, while isOpen: Bool) -> some View { modifier(ComesBack(isShown: isShown, isOpen: isOpen)) }
 }
 

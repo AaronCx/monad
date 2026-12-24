@@ -14,7 +14,7 @@ enum StartPage: String, CaseIterable {
     case thirtyLarge = "52-thirty-models-large"
     /// Its button leads to the page, where 77 goes on.
     case next = "77-start-next"
-    /// The page over the sheet, which is itself one when the phone is open.
+    /// In the sheet, which is less wide than the phone when that is open.
     case pageUnfolded = "77-start-agreement-unfolded"
     /// The computer went away while the page was open.
     case away = "77-start-agreement-away"

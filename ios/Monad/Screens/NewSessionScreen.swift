@@ -17,8 +17,6 @@ struct NewSessionScreen: View {
     @AccessibilityFocusState private var heardHarness: String?
     @State private var isHeardInList = false
     @FocusState private var isWriting: Bool
-    /// The page that says who gets the chat is over the sheet.
-    @State private var isAsking = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
 
@@ -94,9 +92,8 @@ struct NewSessionScreen: View {
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
-        // Only the model ends it. What iOS takes away while the phone is folded is no "Not now".
-        .sheet(isPresented: $isAsking) { page }
-        .comesBack($isAsking, while: new.page != nil)
+        // Only the model ends it.
+        .navigationDestination(isPresented: .constant(new.page != nil)) { page }
         .task { await new.load() }
         // Whoever comes back to the app can have repaired something at the computer meanwhile.
         .task(id: phase == .active) { if phase == .active { await new.watch() } }
@@ -212,7 +209,7 @@ struct NewSessionScreen: View {
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
             Button {
-                // The page would come up behind the keyboard.
+                // The keyboard would cover the page.
                 isWriting = false
                 // Whatever the computer says a moment later, "Next" starts nothing.
                 if new.needsPage { new.next() } else { start() }
@@ -257,7 +254,6 @@ struct NewSessionScreen: View {
             whyNot
             if let place = new.placeLine ?? new.placeNotice { QuietLine(text: place) }
         }
-        .tint(Look.act)
     }
 
     // MARK: Rows
