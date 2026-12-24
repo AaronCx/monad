@@ -209,11 +209,11 @@ function menu(signedIn: string[]): string {
 }
 
 /** The name of the way that somebody picks; undefined where they pick none. */
-async function pickWay(terminal: Terminal, signedIn: string[]): Promise<string | undefined> {
+async function pickWay(terminal: Terminal, signedIn: string[], signal: AbortSignal): Promise<string | undefined> {
   const names = Object.keys(OPENCODE_SIGN_INS);
   terminal.write(menu(signedIn));
   for (;;) {
-    const typed = (await terminal.ask("Number (Enter for none): "))?.trim().toLowerCase();
+    const typed = (await terminal.ask("Number (Enter for none): ", signal))?.trim().toLowerCase();
     if (typed === undefined || typed === "") {
       return undefined;
     }
@@ -246,7 +246,7 @@ async function loginOpencode(name: string | undefined, terminal: Terminal, optio
     stop.abort();
   }
   const before = await looking;
-  const picked = name ?? (await pickWay(terminal, before.names));
+  const picked = name ?? (await pickWay(terminal, before.names, stop.signal));
   const way = OPENCODE_SIGN_INS[picked ?? ""];
   if (picked === undefined || way === undefined) {
     terminal.write("Nothing was changed.\n");

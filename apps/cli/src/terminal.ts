@@ -117,7 +117,11 @@ export function processTerminal(): Terminal {
         }
         settled = true;
         signal?.removeEventListener("abort", onAbort);
-        rl.close();
+        try {
+          rl.close();
+        } catch {
+          // The terminal is gone, so there is nothing to put back. Who asked hears of it all the same.
+        }
         // readline leaves stdin flowing; paused, it no longer keeps the process alive.
         process.stdin.pause();
         resolve(answer);

@@ -341,7 +341,7 @@ sentence of the session's log, or as 400 `model_unavailable` where it is the mod
   old, after it is there and not before, and the text says it first. One that was stopped changes nothing.
 - **Whether it is done, opencode's list says**, and not its exit code: opencode ends with 0 also where somebody stops it while it still asks for a link. monad lists the sign-ins again, and only a new
   one with this provider counts. Ctrl-C at the terminal does not reach that list and what follows from it. Where monad cannot see it, it says that and takes nothing away.
-- **A stop** leaves opencode three seconds to end by itself, and then monad tells it once. Told twice it prints words for its programmers.
+- **A stop** ends the command at every point, a terminal that closes among them. It leaves opencode three seconds to end by itself, and then monad tells it once: told twice it prints words for its programmers.
 - **A Claude plan is not possible.** opencode has no way to use one. The text beside Anthropic says so, and so does the command with `claude` behind it.
 - `monad harness logout opencode [name]` takes back all or that one. It works where opencode is not available any more, and nobody but this computer hears of it: opencode has nothing that it would tell a provider.
   A session that runs on it finds its model gone. Its log says that the sign-in was taken back, its opencode ends, and the next message waits until somebody signs in again.
@@ -368,7 +368,7 @@ Two readers then attacked all of this. For each of their findings in the code th
 the new rules out: all are caught.
 
 Two more attacked the second part. They found that a sign-in by link that was stopped early counted as done and took the older one away, that a key could stand on the screen, that the list for a
-Copilot plan had models which the plan does not have, and that the sentences after a sign-out were wrong. Those and the smaller ones have a test each that was red, and 48 more mutations are caught.
+Copilot plan had models which the plan does not have, and that the sentences after a sign-out were wrong. Those and the smaller ones have a test each that was red, and 50 more mutations are caught.
 
 ## A new version
 

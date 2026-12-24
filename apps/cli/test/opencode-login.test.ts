@@ -240,6 +240,35 @@ describe.skipIf(NOT_HERE)("a sign-in that somebody stops", () => {
     }
   });
 
+  test.each(["SIGTERM", "SIGHUP"] as const)("while monad asks with whom, by a %s, as from a terminal that closes: nothing changed, and nothing goes on", async (signal) => {
+    const { code, screen } = await atTerminal(["login", "opencode"], ["Number (Enter for none): ", (pid) => process.kill(pid, signal)]);
+    expect([code, screen]).toEqual([1, expect.stringMatching(/\nNumber \(Enter for none\): \nNothing was changed\.\n$/)]);
+  });
+
+  test("while monad asks with whom, by a shell that is ended hard under it: monad ends too, though there is no terminal any more", async () => {
+    let monad = 0;
+    const isThere = () => {
+      try {
+        return process.kill(monad, 0);
+      } catch {
+        return false;
+      }
+    };
+    await onScreen(["sh", "-c", '"$@"; exit $?', "sh", process.execPath, MAIN, "login", "opencode"], [["Number (Enter for none): ", (pid) => {
+      monad = Number(Bun.spawnSync(["pgrep", "-P", String(pid)]).stdout.toString().trim());
+      process.kill(pid, "SIGKILL");
+    }]]);
+    const end = Date.now() + 10_000;
+    while (isThere() && Date.now() < end) {
+      await Bun.sleep(20);
+    }
+    const goesOn = isThere();
+    if (goesOn) {
+      process.kill(monad, "SIGKILL");
+    }
+    expect([monad > 0, goesOn]).toEqual([true, false]);
+  });
+
   test("right after opencode has the key: that one counts, and the one from before is gone", async () => {
     await signedIn(bench, "chatgpt");
     const { ids } = await signIns();
