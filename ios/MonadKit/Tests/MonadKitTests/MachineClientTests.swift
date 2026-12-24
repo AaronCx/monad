@@ -679,6 +679,9 @@ final class Counter: Transport, @unchecked Sendable {
         #""changes":[{"path":"a","old":"b","new":"c","part":false}],"#, #""changes":[{"path":"a","old":"b","new":"c","part":null}],"#,
         #""changes":[{"path":"a","new":"c"},{"path":"a","old":"b","new":"c","part":"yes"}],"#, #""part":true,"#,
         #""noEndsAnswer":false,"#, #""noEndsAnswer":null,"#, #""noEndsAnswer":1,"#, #""noEndsAnswer":{"yes":true},"#,
+        // What goes at that place of the file is not on the card.
+        #""changes":[{"path":"a","new":"c","part":true}],"#, #""changes":[{"path":"a","old":null,"new":"c","part":true}],"#,
+        #""changes":[{"path":"a","old":"b","new":"c","part":true},{"path":"a","new":"","part":true,"whole":true}],"#,
     ]) func aCardThatIsNotWholeCannotBeAllowed(more: String) async throws {
         let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#
         let whole = try QuestionCard(reading: #"{"title":"x","folder":"/w","# + choices)
@@ -701,7 +704,7 @@ final class Counter: Transport, @unchecked Sendable {
         #""kind":"edit","changes":[{"path":"a","old":null,"new":""},{"path":"b","old":"before","new":"after"}],"#,
         #""command":"echo example","changes":[{"path":"a","new":"b"}],"#,
         #""changes":[{"path":"a","old":"b","new":"c","whole":true},{"path":"b","new":"c","whole":true}],"#,
-        #""changes":[{"path":"a","old":"b","new":"c","part":true},{"path":"a","old":"d","new":"e","part":true}],"noEndsAnswer":true,"#,
+        #""changes":[{"path":"a","old":"b","new":"c","part":true},{"path":"a","old":"","new":"e","part":true}],"noEndsAnswer":true,"#,
     ]) func aCompleteActionCanBeAllowed(more: String) throws {
         let card = try QuestionCard(
             reading: #"{"title":"Example","folder":"/w",\#(more)"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
@@ -718,6 +721,11 @@ final class Counter: Transport, @unchecked Sendable {
             #expect(card.endsWithNo == isSaid)
             #expect(card.heading == "Change this file?" && card.changes?.count == 2)
         }
+    }
+
+    @Test func aCardSaysThatTheOldTextOfAPartIsMissing() throws {
+        let card = try QuestionCard(reading: #"{"title":"Change a","kind":"edit","folder":"/w","changes":[{"path":"a","new":"c","part":true}],"choices":[]}"#)
+        #expect(card.whyNotWhole == "The old text of a change is not known.")
     }
 
     @Test func aCardWithAnUnfamiliarChoiceCanOnlyBeDenied() async throws {

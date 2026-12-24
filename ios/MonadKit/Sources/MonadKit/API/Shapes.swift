@@ -529,6 +529,7 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         if missing != nil { return "Something is not on this card." }
         if !isKindKnown { return "This version of the app does not know this kind of action." }
         if changes?.contains(where: \.changesNothing) == true { return "The old and the new text of a change are the same." }
+        if changes?.contains(where: \.hidesWhatGoes) == true { return "The old text of a change is not known." }
         return "It does not say what it is about."
     }
 
@@ -542,7 +543,7 @@ public struct QuestionCard: Codable, Hashable, Sendable {
         func isBlank(_ text: String) -> Bool { Exact.shown(text).allSatisfy(\.isWhitespace) }
         guard !isBlank(title), !isBlank(folder) else { return false }
         if let command, isBlank(command) { return false }
-        if let changes, changes.isEmpty || changes.contains(where: { isBlank($0.path) || $0.changesNothing }) { return false }
+        if let changes, changes.isEmpty || changes.contains(where: { isBlank($0.path) || $0.changesNothing || $0.hidesWhatGoes }) { return false }
         if let paths, paths.contains(where: isBlank) { return false }
 
         switch kind {
@@ -605,6 +606,9 @@ public struct QuestionCard: Codable, Hashable, Sendable {
 extension FileChange {
     /// Both texts are the same bytes. There is nothing to see in it, so nobody can say what a yes would do.
     public var changesNothing: Bool { old.map { $0.utf8.elementsEqual(new.utf8) } ?? false }
+
+    /// One place of the file, and nobody said what stands there now. Without the old text of a whole file all of it goes, and that is said.
+    var hidesWhatGoes: Bool { part == .bool(true) && old == nil }
 }
 
 extension Question {

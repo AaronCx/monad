@@ -492,6 +492,15 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
         #expect(try diff(#""new":"a","whole":true"#).aboutOldText == diff(#""new":"a""#).aboutOldText)
     }
 
+    /// The rest of the file stays, and what goes at that place nobody said.
+    @Test func aPartWithoutItsOldTextDoesNotReplaceTheFile() {
+        for (new, words) in [("a\n", "\(Self.part) \(Self.numbers) The old text is not known."), ("", "\(Self.part) The old text is not known. The new text is empty.")] {
+            let diff = LineDiff(from: nil, to: new, isOnePlace: true)
+            #expect(diff.aboutOldText == words && diff.aboutLineEnds == nil)
+        }
+        #expect(LineDiff(from: nil, to: "a\n").aboutOldText == "The old text is not known. If this file exists, all of it is replaced.")
+    }
+
     private func rows(_ old: String?, _ new: String) -> [String] { shown(LineDiff(from: old, to: new)).joined().map(Exact.shown) }
 
     /// After a backslash, or after the last word of a heredoc, it decides what a script does.

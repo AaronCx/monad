@@ -291,6 +291,7 @@ that it can be a part of longer lines, unless the computer sent whole lines of t
 part can go on before it, and a last line without a line break can go on behind it. A line that comes to such
 a place, or leaves it, is drawn as another one. The numbers count from the start of the part. The card also
 says how many lines are not shown, what can happen to the last line break, and when the old text is not known.
+When it is not known for a part of a file, the change can only be denied.
 
 Until this has been tried on a real iPhone, answer permission questions at the computer.
 
