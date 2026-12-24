@@ -46,7 +46,7 @@ enum Offered {
 @MainActor
 enum StartStep: String, CaseIterable {
     /// The second of two is chosen. Its server was not looked at yet, and another model has no key.
-    case otherHarness = "38-new-session-other-harness"
+    case otherHarness = "39-new-session-other-harness"
     /// As on most computers, after a tap on the one that is not set up.
     case whyNot = "39-new-session-why-not"
     case noneWorks = "40-new-session-none-works"

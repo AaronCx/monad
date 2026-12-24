@@ -104,7 +104,7 @@ final class SwitchTests: XCTestCase {
     }
 
     func testAPullShowsWhatWasFoundMeanwhile() {
-        open("52-model-sheet-before-a-pull")
+        open("51-model-sheet-before-a-pull")
         XCTAssert(row(qwen).waitForExistence(timeout: 60))
         // The computer has it by then, and nothing here asks for it.
         Thread.sleep(forTimeInterval: 8)

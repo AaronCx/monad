@@ -296,7 +296,7 @@ enum Gallery {
     }
 
     /// With a way back, as it is when one comes from the list.
-    private static func pushed(@ViewBuilder _ view: @escaping () -> some View) -> some View {
+    static func pushed(@ViewBuilder _ view: @escaping () -> some View) -> some View {
         NavigationStack(path: .constant([1])) { Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in view() } }
     }
 

@@ -11,7 +11,7 @@ enum TalkStep: String, CaseIterable {
     case chat = "50-chat-on-monad"
     case groups = "51-model-sheet"
     /// The settings have one more model, and only somebody who asks once more finds it.
-    case beforeAPull = "52-model-sheet-before-a-pull"
+    case beforeAPull = "51-model-sheet-before-a-pull"
     /// A server that does not answer, and a company without a key.
     case off = "53-model-sheet-off"
     case claude = "54-model-sheet-claude"
@@ -95,9 +95,7 @@ enum TalkStep: String, CaseIterable {
             await talk.open()
             try await reach(talk, demo.studio)
         }
-        let chat = NavigationStack(path: .constant([1])) {
-            Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in ChatScreen(talk: talk, sheet: self.sheet) }
-        }
+        let chat = Gallery.pushed { ChatScreen(talk: talk, sheet: sheet) }
         return Gallery.Stage(view: AnyView(chat), act: { if !isBefore { try await reach(talk, demo.studio) } })
     }
 

@@ -41,9 +41,7 @@ enum AgreementStep: String, CaseIterable {
         await demo.start(only: ["Studio"])
         if [.start, .startLarge].contains(self) { return try await start(demo) }
         let talk = demo.app.machines[0].conversation(session)
-        let chat = NavigationStack(path: .constant([1])) {
-            Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in ChatScreen(talk: talk, sheet: self == .unfolded ? nil : .model) }
-        }
+        let chat = Gallery.pushed { ChatScreen(talk: talk, sheet: self == .unfolded ? nil : .model) }
         return Gallery.Stage(view: AnyView(chat), act: { try await open(talk, demo.studio) })
     }
 
