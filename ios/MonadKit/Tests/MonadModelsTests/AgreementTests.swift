@@ -316,6 +316,23 @@ import Testing
         await screen.end()
     }
 
+    /// Neither the options nor the news say it, only the log, and there somebody else can have chosen since. The mark goes by that, and so does what
+    /// VoiceOver hears of it.
+    @Test(arguments: [true, false]) func onlyTheLogSaysThatItCounted(isChosenSince: Bool) async throws {
+        let screen = try await S(), name = isChosenSince ? "claude-y" : "claude-x"
+        try await screen.opens(S.claude)
+        await screen.host.withhold("event", "session")
+        await screen.line.before("GET options") { throw URLError(.networkConnectionLost) }
+        await screen.line.after("POST provider") {
+            if isChosenSince { try await screen.airAgrees(to: S.other) }
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(await screen.talk.agree())
+        #expect(screen.talk.agreement == nil && screen.marked == (isChosenSince ? S.other : S.claude) && screen.talk.optionsProblem == nil)
+        #expect(screen.talk.spokenChoice == "\(name) is chosen, Anthropic, paid by use")
+        await screen.end()
+    }
+
     /// The chat is at Anthropic by a gateway, for which this phone agreed. Then the name leads to the company itself, and "go" waits for a yes.
     private func atTheCompany(isKnown: Bool = true) async throws -> SwitchScreen {
         let screen = try await S(S.settings(gateway: "one"))

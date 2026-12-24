@@ -1767,8 +1767,11 @@ public final class ConversationModel: Identifiable {
         case _ where failure.needsAgreement: _ = await ask(about: yes.backend, note: ModelWords.settingsChanged(machine.name))
         case _ where failure.mayHaveRun:
             async let log = try? machine.client.events(of: session)
-            let now = await readPresent(), events = await log?.events ?? []
-            if yes.isDone(on: now) || events.contains(where: { $0.kind == .optionsChanged && yes.isDone(by: OptionsChanged(payload: $0.payload), at: $0.seq, mine: deviceId) }) {
+            let now = await readPresent(), changes = await log?.events.filter { $0.kind == .optionsChanged }.map { (at: $0.seq, to: OptionsChanged(payload: $0.payload)) } ?? []
+            if yes.isDone(on: now) { return true }
+            if changes.contains(where: { yes.isDone(by: $0.to, at: $0.at, mine: deviceId) }) {
+                // Without the options only the log says what the chat is on, and there can be a later choice in it.
+                if now == nil { options?.backend = changes.last?.to?.backend }
                 return true
             }
             (agreement, outcome) = (nil, .unsureYes(yes))
