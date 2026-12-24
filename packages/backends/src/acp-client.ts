@@ -3,6 +3,7 @@ import {
   type AnyMessage,
   client,
   type ClientConnection,
+  type Implementation,
   type InitializeRequest,
   type InitializeResponse,
   type McpServer,
@@ -160,7 +161,7 @@ function withoutReadText(call: RequestPermissionRequest["toolCall"]): RequestPer
  * auto, exit-plan-accept-edits to acceptEdits, exit-plan-bypass to
  * bypassPermissions.
  */
-export function vendorModeAllowed(modes: AcpHarness["modes"], mode: SessionMode, vendorModeId: string): boolean {
+export function vendorModeAllowed(modes: Record<SessionMode, string>, mode: SessionMode, vendorModeId: string): boolean {
   return vendorModeId === modes[mode] || (mode === "interactive" && vendorModeId === "plan");
 }
 
@@ -194,6 +195,8 @@ function fileSinkToWritable(sink: FileSink): WritableStream<Uint8Array> {
 export interface AcpClientBackendOptions {
   /** What the vendor calls its modes and options, from its row in the table of harnesses. */
   harness: Pick<AcpHarness, "modes" | "options" | "ownEffort" | "decides">;
+  /** The effort that each model has by itself, of a vendor that has no word for it (AcpHarness.ownEffort). */
+  effortOf?: (model: string) => string | undefined;
   /** The vendor is to decide by itself, for an interactive session (decision record 0018): then it runs in that mode of its own. */
   decides?: boolean;
   /** Of a vendor that decides by itself: the session was in the mode in which it plans (VendorDecides.planMode), and stays there. */
@@ -215,6 +218,8 @@ export interface AcpClientBackendOptions {
    * never handles tokens.
    */
   env?: Record<string, string | undefined>;
+  /** What monad calls itself in `initialize`, for a vendor that tells it on. Absent says nothing. */
+  clientInfo?: Implementation;
   /** Where child stderr goes. The vendor keeps stdout pure ACP. */
   stderr?: "inherit" | "ignore";
   /**
@@ -423,7 +428,8 @@ export class AcpClientBackend implements SessionBackend {
       .connect(stream);
     options.signal?.addEventListener("abort", () => backend.connection.close(), { once: true });
     try {
-      backend.init = await backend.connection.agent.request(methods.agent.initialize, INITIALIZE);
+      const { clientInfo } = options;
+      backend.init = await backend.connection.agent.request(methods.agent.initialize, { ...INITIALIZE, ...(clientInfo && { clientInfo }) });
     } catch (error) {
       await backend.close().catch(() => {});
       throw error;
@@ -530,7 +536,10 @@ export class AcpClientBackend implements SessionBackend {
         `monad's ${mode} mode needs the vendor session opened again with other options; it cannot be switched in place`,
       );
     }
-    const modeId = this.decides?.mode ?? this.options.harness.modes[mode];
+    const modeId = this.decides?.mode ?? this.options.harness.modes?.[mode];
+    if (modeId === undefined) {
+      throw new Error(`this vendor has no mode for monad's ${mode} mode`);
+    }
     if (!this.offeredModes?.includes(modeId)) {
       const offered = this.offeredModes?.length ? this.offeredModes.join(", ") : "none";
       const message = `vendor does not offer mode "${modeId}" (offered: ${offered}), which monad's ${mode} mode needs; refusing to run the session in the vendor's own mode instead`;
@@ -582,9 +591,9 @@ export class AcpClientBackend implements SessionBackend {
       const option = this.configOptions?.find((candidate) => candidate.id === configId);
       const values = option && selectValues(option);
       let value = wanted[name];
-      const { ownEffort } = this.options.harness;
-      if (value === undefined && name === "effort" && this.effortSet && values?.some((offered) => offered.value === ownEffort)) {
-        value = ownEffort;
+      if (value === undefined && name === "effort") {
+        const own = this.ownEffort();
+        value = values?.some((offered) => offered.value === own) ? own : undefined;
       }
       if (value === undefined) {
         continue;
@@ -620,6 +629,13 @@ export class AcpClientBackend implements SessionBackend {
         this.effortSet = wanted.effort !== undefined;
       }
     }
+  }
+
+  /** The effort that a session without one of its own gets, or undefined where the vendor has that already. */
+  private ownEffort(): string | undefined {
+    const { effortOf, harness } = this.options;
+    const model = this.configOptions?.find(({ id }) => id === harness.options.model)?.currentValue;
+    return effortOf && typeof model === "string" ? effortOf(model) : this.effortSet ? harness.ownEffort : undefined;
   }
 
   /** The model and effort of the next prompt, which sets them before it goes out (applyOptions). */
@@ -805,8 +821,8 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   private modeAllowed(mode: SessionMode, vendorModeId: string): boolean {
-    const { interactive, ...modes } = this.options.harness.modes;
-    return vendorModeAllowed({ ...modes, interactive: this.decides?.mode ?? interactive }, mode, vendorModeId);
+    const { modes } = this.options.harness;
+    return modes === undefined || vendorModeAllowed({ ...modes, interactive: this.decides?.mode ?? modes.interactive }, mode, vendorModeId);
   }
 
   private requireVendorSessionId(): string {

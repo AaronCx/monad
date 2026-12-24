@@ -1,5 +1,5 @@
 import type { BackendSpec, BackendState, SessionMode } from "@aaroncx/protocol";
-import { BACKEND_CMD_ENV, CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
+import { CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
 
 /** What does the work in a session: a vendor's own program, or monad's own loop (decision record 0016). */
 export interface Harness {
@@ -29,21 +29,27 @@ export interface VendorDecides {
 export interface AcpHarness extends Harness {
   /** The one version that monad was checked against, and starts. */
   version: string;
-  /** The command line that starts it. Throws, and says how to set it up, where it is not installed. */
+  /** The variable with which somebody puts another program in its place, whose version nobody knows. */
+  commandEnv?: string;
+  /** The command line of the program that is asked for the sign-in. Throws, and says how to set it up, where it is not installed. */
   command: (env: Env) => string[];
-  /** The vendor's own mode under each of monad's. One that lets the vendor decide by itself may not be here. */
-  modes: Record<SessionMode, string>;
+  /**
+   * The vendor's own mode under each of monad's. One that lets the vendor decide by itself may not be here. Absent where
+   * monad sets none, because something else makes the vendor ask.
+   */
+  modes?: Record<SessionMode, string>;
   /** The one in which it decides by itself, in place of that of an interactive session (decision record 0018). Absent where it has none. */
   decides?: VendorDecides;
   /** The ids of the vendor's session options for the model and the effort. */
   options: Record<"model" | "effort", string>;
-  /** The effort that gives the choice back to the vendor. */
-  ownEffort: string;
+  /** The effort that gives the choice back to the vendor. Absent where it has none (AcpClientBackendOptions.effortOf). */
+  ownEffort?: string;
   /**
    * Starts it to ask whether it is signed in, and gives ACP's word for the answer, undefined where it has none. It may
-   * cost no model request and open no login, and what it learns of the account stays in it.
+   * cost no model request and open no login, and what it learns of the account stays in it. `env` is the program's, and
+   * `own` is monad's, which says where monad keeps things.
    */
-  signInState: (start: { command: string[]; cwd: string; env: Env; signal: AbortSignal }) => Promise<string | undefined>;
+  signInState: (start: { command: string[]; cwd: string; env: Env; own: Env; signal: AbortSignal }) => Promise<string | undefined>;
 }
 
 /**
@@ -99,13 +105,14 @@ export async function lookAtHarness(
     return { state: "not_installed", hint, detail: error instanceof Error ? error.message : String(error) };
   }
   // Nobody knows the version of a program that someone put in its place.
-  const version = env[BACKEND_CMD_ENV]?.trim() ? {} : { version: harness.version };
+  const version = harness.commandEnv && env[harness.commandEnv]?.trim() ? {} : { version: harness.version };
   const limit = AbortSignal.timeout(limitMs);
   try {
     const word = await harness.signInState({
       command,
       cwd,
       env: defaultChildEnv({}, process.platform, env),
+      own: env,
       signal: AbortSignal.any([signal, limit]),
     });
     const state = stateOf(word);

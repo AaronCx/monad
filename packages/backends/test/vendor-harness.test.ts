@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SessionMode } from "@aaroncx/protocol";
 import { AcpClientBackend, type AcpHarness, HARNESSES, lookAtHarness, vendorSessionMeta } from "../src/index.ts";
 import { fakeModelApi, VENDOR } from "./fixtures/real-vendor.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
@@ -90,7 +91,9 @@ test.skipIf(VENDOR === undefined)(
     const backend = await start();
     try {
       await backend.newSession();
-      for (const mode of Object.keys(row.modes) as Array<keyof typeof row.modes>) {
+      const modes = Object.keys(row.modes ?? {}) as SessionMode[];
+      expect(modes.toSorted()).toEqual(["fix", "interactive", "review"]);
+      for (const mode of modes) {
         // Throws where the vendor does not offer the mode, or does not take it.
         expect(await backend.setSessionMode(mode)).toBeUndefined();
       }
