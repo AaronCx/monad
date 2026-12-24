@@ -24,7 +24,12 @@ export interface OpencodeBackendOptions
   extends Pick<OpencodeStartOptions, "env" | "nodeDir" | "passedOn" | "gateProgram" | "machine" | "testProviders" | "proxy"> {
   /** Where opencode's own words for monadd's log go. */
   stderr?: "inherit" | "ignore";
+  /** For tests: how long a start may take. */
+  startLimitMs?: number;
 }
+
+/** A start takes a second or two, and waits for another one's at most 20 (run.ts). One that takes this long hangs. */
+const START_LIMIT_MS = 30_000;
 
 /** ACP's codes for an error of the agent's, for "nobody is signed in" and for "there is no such conversation". */
 const INTERNAL = -32603;
@@ -34,6 +39,8 @@ const NOT_THERE = -32602;
 const LIMIT_REACHED = -32003;
 
 const signInAt = (provider: string): string => `opencode is not signed in with ${PROVIDER_NAMES[provider] ?? provider}. On the computer run: monad harness login opencode`;
+const NO_START = "opencode did not start. The reason is in monadd's log on the computer";
+const TOO_LATE = "opencode did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
 const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
 const ENDED_BEFORE = "opencode ended before it had the message";
 const FAILED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
@@ -82,8 +89,8 @@ function losesWords(prompt: PromptRequest["prompt"]): boolean {
  * process. A session that cannot start says why, and its message waits.
  */
 export function createOpencodeBackend(options: OpencodeBackendOptions = {}): BackendFactory {
-  return async (record, hooks, signal) => {
-    const { stderr, ...rest } = options;
+  return async (record, hooks, stop) => {
+    const { stderr, startLimitMs = START_LIMIT_MS, ...rest } = options;
     if (!existsSync(record.cwd)) {
       throw new BackendSetupError(`the folder of the session is not there: ${record.cwd}`, "The folder of this session is not there any more");
     }
@@ -94,6 +101,9 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
     if (![...OPENCODE_PROVIDERS, ...Object.keys(options.testProviders ?? {})].includes(provider)) {
       throw new SessionOptionError("model", `monad does not let opencode use the model "${record.model}"`);
     }
+    const late = new AbortController();
+    const limit = setTimeout(() => late.abort(), startLimitMs);
+    const signal = AbortSignal.any([stop, late.signal]);
     let start: OpencodeStart | undefined;
     let backend: OpencodeBackend | undefined;
     /** What opencode says before the session has it. */
@@ -130,13 +140,18 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
     } catch (error) {
       await backend?.close().catch(() => {});
       start?.dispose();
-      if (signal.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
+      if (stop.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
         throw error;
+      }
+      if (late.signal.aborted) {
+        throw new BackendSetupError(`opencode did not start within ${startLimitMs / 1000} seconds`, TOO_LATE);
       }
       if (error instanceof GateError) {
         throw new BackendSetupError(error.message, forAnyone(error.message));
       }
-      throw codeOf(error) === NOT_SIGNED_IN ? new BackendSetupError(signInAt(provider), signInAt(provider)) : new BackendSetupError(messageOf(error), "opencode did not start");
+      throw codeOf(error) === NOT_SIGNED_IN ? new BackendSetupError(signInAt(provider), signInAt(provider)) : new BackendSetupError(messageOf(error), NO_START);
+    } finally {
+      clearTimeout(limit);
     }
   };
 }

@@ -132,6 +132,19 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
     expect(bench.outside).toEqual([]);
   }, LIMIT);
 
+  test("is there in time, or not at all: a start that takes too long is ended, whatever part of it runs, and one that came is not ended by that", async () => {
+    const { bench } = setUp();
+    const shown = "opencode did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
+    for (const startLimitMs of [50, 400, 900]) {
+      const error = await bench.monad({ startLimitMs }).open({ backend, model: PLAIN }).then(() => undefined, (error) => error);
+      expect([startLimitMs, error?.message, error?.shown]).toEqual([startLimitMs, `opencode did not start within ${startLimitMs / 1000} seconds`, shown]);
+      expect([programs(OPENCODE), readdirSync(join(bench.state, "opencode/gates"))]).toEqual([[], []]);
+    }
+    const chat = await OpencodeChat.open(bench, {}, bench.monad({ startLimitMs: 8_000 }));
+    await Bun.sleep(8_200);
+    expect((await chat.turn(["still here"])).ended).toBe("end_turn");
+  }, LIMIT);
+
   test("is there after a sign-in: without one no session starts, and it says what to do", async () => {
     const { bench } = setUp();
     const say = "opencode is not signed in with OpenAI. On the computer run: monad harness login opencode";
