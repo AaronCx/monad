@@ -34,11 +34,12 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Claude asks before it acts | `fix/claude-asks-first` | merged (PR #70). See below |
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. The app's side is not there |
-| Models that are found by themselves | `app/find-models` | built on the computer's side and not merged, the next pull request: Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
+| Models that are found by themselves | `app/find-models` | merged on the computer's side (PR #87): Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
+| Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
 | Codex behind a gate | `app/codex-gate` | the gate alone is built (step 6 of the plan for the harness). Nothing offers Codex yet: see below |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
@@ -96,6 +97,66 @@ gate, what it cannot hold, and what a new version has to pass.
   name the folder when it is not the session's: the title does not.
 - When Codex itself crashes, a command that got a yes and still runs goes on, also after the session.
 - monad sets no mode for Codex, since the gate refuses each. The next step needs a row in the table of harnesses that can have none.
+
+## Claude Code 2.1.355: the pinned adapter raised
+
+Built 2026-12-23 on `deps/claude-adapter`, from `fc9ddcb1`. monadd runs one version of `claude-agent-acp` only, because its
+questions, its rules and its records rest on what that version does. It is 0.119.2 now, with Claude Code 2.1.355, instead of
+0.117.1 with 2.1.341. Nothing new comes with it: no mode, no tool, nothing for the phone. Decision record 0007 has what is
+different and what stays open ("Re-verified 2026-12-23"). A reader attacked it, and what was found is fixed or stands there.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 477 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,553 pass, 17 skip, 0 fail (226 files) |
+| the vendor tests on the new version before anything was adapted | 4 failed, each for something that is not true of it any more: two for `DesignSync`, one for the `/design` commands, one for the report of `/insights` |
+| 37 different calls in one session, in both versions, a fake model on loopback | the same 21 questions in the same order, with the same fields. One difference: a question about a write had the file's old text in it |
+| 8 mutations, each taking one rule out (the file's text, twice the old text of an edit, the ask rules for pages, helpers and Monitor, the sandbox setting, `/insights`) | all caught |
+| the settings against hooks taken out, once in a review alone and once in every session | caught both times |
+| an untrusted review with a hook of the user's that says yes, 200 Writes over a file of 1 MB and 200 `touch`, all refused by monad | without the setting 31 and 18 happened all the same (4 and 4 with the old version), with it none |
+| `bun.lock` | changed for the adapter, the Agent SDK and its eight platform packages. The adapter's own copy of the ACP SDK is gone. Nothing else |
+
+### What landed
+
+- **The version**, wherever monad checks it or a person installs it, and the comments in `packages/backends` that say what the
+  pinned version does, each checked against the new one. What was measured on 0.117.1 and not again keeps that number.
+- **A file's text stays out of the question about a write.** The new adapter reads the file that a write is to replace and
+  puts its text into the question, also of a file that the model never read. monad takes it out, so the log and a phone get
+  what they got before.
+- **No hook runs in a review any more.** One of the user's that says yes was often faster than monad's no, and the log said
+  "reject" all the same. That was so before, and it happens more often with the new adapter, which reads the file before it asks.
+- **Two refusals less.** `/design-consent` and `/design-revoke` are not in the program any more. A test sends them.
+- **Tests for what the new version could do with no question**: the helper agent that reads pages, a Monitor in the user's
+  sandbox, a server that offers skills, a link behind an import. monad's rules held all of them already. And two for what a
+  review is asked about now, below.
+
+### What a user of monad will notice
+
+- **An installed monad needs its vendor folder provisioned again.** A compiled `monadd` from this version on refuses any
+  adapter but 0.119.2, and says the command. The [README](../README.md) has it, and so has "Human steps" for Windows.
+- That folder is bigger: 406 MiB instead of 380 MiB on a Mac with Apple's chip. By the packages the program grows by 21 to
+  29 MB on each system, to between 317 and 351 MB. The names of the packages and of the files in them are the same.
+- **The user's own Claude Code hooks do not run in a review any more,** also not one that forbids something, and `/goal`
+  does not work there. In interactive and fix sessions it was so already. What must never happen belongs in
+  `permissions.deny`, which counts in every session.
+- A review refuses a few commands that it let Claude look with before: those with a variable, a bracket or a here-document
+  in them, such as `cat "$PWD/a.txt"` or `ls src/[a-z]*`. Claude Code asks about them now.
+- Claude Code has newer models under the names Sonnet and Opus, also where nobody chose one, and no `/design` any more. Its
+  own instructions no longer tell these two to confirm first what is hard to reverse. That was no rule of monad's, but where
+  [nothing asks](../README.md#a-session-in-which-nothing-asks) no question stands in for it.
+- Claude Code keeps a small program in `~/.claude/rm-guard`. It stands in for `rm` in the commands that it runs, and refuses
+  to delete the home folder or a folder of the system.
+
+### Limits that remain
+
+- The adapter opens the file of a write before anybody was asked. On Windows a call that names a file on another computer
+  could make it connect there and offer the user's login. That was read in its source and not measured, and it has no
+  switch. monad itself never looks such a path up.
+- Run on a Mac only. Of the packages for Windows and Linux only the contents were compared.
+- No real account and no real model were used. A tool or a command that Claude Code offers only with those was not seen.
 
 ## What the app could not close by itself: the computer's side
 
@@ -1252,7 +1313,8 @@ What a user of monad will notice:
   the user's own MCP servers it has those of the scope `user`, not one that was added for this folder. (Fix sessions and
   the phone's have the `CLAUDE.md` and rules too by now: see "The project's instructions in the phone's sessions".)
 - `/loop` is refused in every session. Ctrl-C at a question stops the turn and not only the question.
-- The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
+- The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. (Since
+  2026-12-23 in a review too: see "Claude Code 2.1.355".) A hook that
   guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
   text in it ends with a message.
 - The user's Claude Code plugins are off in these sessions, because one can start a language server, a program that
@@ -3835,8 +3897,8 @@ Each is written up in decision record 0009, "Re-verified for R1 Unit 2".
 
 ## Unit 1: dependency revival
 
-Done 2026-12-13. Pinned now: `@agentclientprotocol/sdk` 2.15.0,
-`@agentclientprotocol/claude-agent-acp` 0.117.1, `@modelcontextprotocol/sdk` 1.32.2, and one zod
+Done 2026-12-13. Pinned then: `@agentclientprotocol/sdk` 2.15.0,
+`@agentclientprotocol/claude-agent-acp` 0.117.1 (0.119.2 since 2026-12-23), `@modelcontextprotocol/sdk` 1.32.2, and one zod
 (4.4.3) for the four packages that use it. The adapter brings its own nested SDK 2.14.0 and zod
 4.6.7. monad stays on stable ACP v1; decision record 0001 says why. Records 0004, 0005, 0006, 0007
 and 0009 each have a section "Re-verified 2026-12-13" that goes through their facts one by one and
@@ -4511,9 +4573,9 @@ None.
   Copy-Item "$env:USERPROFILE\src\monad\apps\cli\dist\monad.exe", "$env:USERPROFILE\src\monad\apps\daemon\dist\monadd.exe" $dist
   $monad = "$dist\monad.exe"       # monad.exe looks for monadd.exe in its own directory
   # A compiled monadd.exe has no checkout, so provision the pinned adapter once
-  # (CLAUDE_AGENT_ACP_VERSION in packages/backends/src/claude.ts, 0.117.1 at this writing):
+  # (CLAUDE_AGENT_ACP_VERSION in packages/backends/src/claude.ts, 0.119.2 at this writing):
   New-Item -ItemType Directory -Force "$env:MONAD_HOME\vendor" | Out-Null
-  Push-Location "$env:MONAD_HOME\vendor"; bun add @agentclientprotocol/claude-agent-acp@0.117.1; Pop-Location
+  Push-Location "$env:MONAD_HOME\vendor"; bun add @agentclientprotocol/claude-agent-acp@0.119.2; Pop-Location
   & $monad daemon start            # expect "monadd started (pid N, port 7331)"
   & $monad daemon status
   # 1. A plain session in your own repository:
@@ -4572,7 +4634,7 @@ None.
   monadd has no such route and answers 404, and the new CLI then refuses to signal it and prints
   its pid. Run `monad daemon stop` before replacing the binaries; if that was missed, end the old
   monadd with `kill <pid>`, which it takes as a graceful shutdown. A compiled `monadd` runs adapter
-  0.117.1 only, from `vendor/` in the state directory (decision record 0005).
+  0.119.2 only, from `vendor/` in the state directory (decision record 0005).
 - **Before using `monad run --backend`, stop a monadd started before Unit 4** (`monad daemon
   stop`). An older monadd ignores the backend and opens a Claude session; the new CLI then stops
   without sending the prompt, and the old monadd keeps an idle session from the attempt.

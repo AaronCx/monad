@@ -53,6 +53,10 @@ and send it away, and it can change monad's own files, its database and its log 
 proof against it. And what it did outlives it: a changed file, a hook in the repository, a line in `CLAUDE.md`, a program that it
 started. The sentences for people say so, and none promises that something is taken back.
 
+Nor does Claude's own caution stand in for a question there. Since Claude Code 2.1.355 its instructions to Opus and Sonnet no
+longer say to confirm first what is hard to reverse or reaches others (record 0007, "Re-verified 2026-12-23"). That was never a
+rule of monad's, and what a session may do is what stands here.
+
 ## Which sessions
 
 Only an interactive session without a pull request, in the folder itself that is registered on the computer, whose kind of trust is

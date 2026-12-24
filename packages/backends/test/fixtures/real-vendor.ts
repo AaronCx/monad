@@ -151,7 +151,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
       if (mainLoop) {
         asked.push({ model: body.model, effort: body.output_config?.effort });
       }
-      const due = mainLoop ? calls[next] : undefined;
+      const due = mainLoop || (body.tools ?? []).some((tool) => calls[next]?.in !== undefined && tool.name === calls[next]?.name) ? calls[next] : undefined;
       const call = JSON.stringify(body.messages?.[0] ?? "").includes(due?.in ?? "") ? due : undefined;
       if (!body.stream) {
         return Response.json({ ...message, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" });

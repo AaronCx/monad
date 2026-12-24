@@ -12,7 +12,7 @@ import { removeDir } from "./fixtures/remove-dir.ts";
  * Decision 0007 vendor layering: every session gets session/set_mode right
  * after the vendor session/new or session/load and before any prompt
  * reaches the vendor: "plan" for review, "default" for fix and interactive.
- * Left alone, claude-agent-acp 0.117.1 starts a session in "auto" and
+ * Left alone, claude-agent-acp 0.119.2 starts a session in "auto" and
  * resumes a loaded one in its transcript's mode. The empty acknowledgment is
  * success; nothing waits for a current_mode_update (the vendor sends none
  * when a client-initiated switch took).

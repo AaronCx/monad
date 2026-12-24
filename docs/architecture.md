@@ -132,7 +132,7 @@ worktree. Trusted work and plain `monad checks` run on any git.
 The vendor agent is a second boundary. It runs monad's prompt but it is a process monad does not
 control, and whatever monad puts in its `mcpServers` config is handed to that process. (Up to
 adapter 0.70.0 the config also sat in the process table, as a command line argument of the
-`claude` binary; on 0.117.1 it was measured absent from the arguments.) The vendor therefore
+`claude` binary; on 0.119.2 it was measured absent from the arguments.) The vendor therefore
 never holds the daemon token. Each session's checks mount takes a token derived for that session
 alone, so reading it buys running that session's own checks and nothing else. Decision record
 0009 has the derivation and the measurements.
@@ -147,7 +147,8 @@ no allow rule or hook of theirs answers in monad's place. No plugin is loaded th
 one can bring a language server, a program that starts with no question. A review keeps the vendor's own
 idea of what only reads, because its policy refuses every command that asks. It loads no plugin either,
 and of the user's rules only those that deny or ask count there, which monad reads from the user's
-settings file and sends along; the user's hooks still run. It has no helper agents, and what else of the
+settings file and sends along. No hook runs there either, because one that says yes was often faster than
+monad's no. A review has no helper agents, and what else of the
 vendor's acts by itself asks there too, and is refused. Every session loads the
 user's settings only, never a project's, so neither a pull request nor a folder of the user's own can bring
 hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the project

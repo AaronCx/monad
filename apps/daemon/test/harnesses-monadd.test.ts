@@ -7,7 +7,7 @@ import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import { ListHarnessesResponseSchema, MachineResponseSchema, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, control, type TestDaemon, waitFor } from "./helpers.ts";
+import { alive, bootDaemon, control, endLeft, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * The list of harnesses of a real monadd (decision record 0016): src/main.ts under bun with a MONAD_HOME of its own, the
@@ -31,11 +31,7 @@ afterEach(async () => {
     daemon.proc.kill("SIGKILL");
     await daemon.proc.exited;
   }
-  for (const { pid } of asked()) {
-    if (alive(pid)) {
-      process.kill(pid, "SIGKILL");
-    }
-  }
+  endLeft(asked().map(({ pid }) => pid));
   await removeDir(root);
 });
 
@@ -48,13 +44,6 @@ function asked(): Array<{ pid: number; method: string; cwd?: string }> {
         .slice(0, -1) // What has no line break yet is still being written.
         .map((line) => JSON.parse(line))
     : [];
-}
-function alive(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
 }
 async function boot(...vendor: string[]): Promise<TestDaemon> {
   const env = { MONAD_APP_TEST: "1", MONAD_BACKEND_CMD: [process.execPath, ...vendor].join(" ") };

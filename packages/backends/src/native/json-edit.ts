@@ -11,7 +11,8 @@ interface Member {
   end: number;
 }
 
-const TOKEN = /\s*("(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+)/y;
+/** The quote that ends a string may be missing here, and never is: so no text makes the expression try twice. */
+const TOKEN = /\s*("(?:[^"\\]|\\.)*"?|[{}[\],:]|[^\s{}[\],:"]+)/y;
 
 /** The members of the object that begins at `open`, in their order, and where it ends. */
 function readObject(text: string, open: number): { members: Member[]; close: number } {

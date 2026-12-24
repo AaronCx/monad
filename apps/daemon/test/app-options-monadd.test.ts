@@ -9,7 +9,7 @@ import { type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type 
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, control, type TestDaemon, waitFor } from "./helpers.ts";
+import { alive, bootDaemon, control, endLeft, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * Another model from a phone against a real monadd (decision record 0014, "Model and effort"): src/main.ts under bun
@@ -41,11 +41,7 @@ afterEach(async () => {
     await daemon.proc.exited;
   }
   daemon = undefined;
-  for (const { pid } of vendorCalls()) {
-    if (alive(pid)) {
-      process.kill(pid, "SIGKILL");
-    }
-  }
+  endLeft(vendorCalls().map(({ pid }) => pid));
   fake.stop();
   await removeDir(root);
 });
@@ -60,14 +56,6 @@ function vendorCalls(): Array<{ pid: number; method: string; text?: string; mode
     : [];
 }
 const vendorRan = () => vendorCalls().flatMap(({ method, text, model, effort }) => (method === "session/prompt" ? [[text, model, effort]] : []));
-function alive(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-}
-
 async function boot(...vendor: string[]): Promise<TestDaemon> {
   const env = {
     MONAD_APP_TEST: "1",

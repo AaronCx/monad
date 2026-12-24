@@ -262,6 +262,18 @@ describe("AcpClientBackend against the fake agent", () => {
     }
   }, 60_000);
 
+  test("the text of a file that the agent read for its question goes no further, and what the model wrote does", async () => {
+    const path = "/repo/a.txt";
+    const shown = async (rawInput: object, ...olds: Array<string | null>) => {
+      const content = olds.map((oldText) => ({ type: "diff", path, oldText, newText: "new" }));
+      const { toolCall } = await askedAs({ toolCall: { kind: "edit", content, rawInput: { file_path: path, ...rawInput } } });
+      return toolCall.content?.map((part) => (part.type === "diff" ? part.oldText : part));
+    };
+    expect(await shown({ content: "new" }, "what the file says")).toEqual([null]);
+    expect(await shown({ content: "new" }, "")).toEqual([null]);
+    expect(await shown({ old_string: "old", new_string: "new" }, "old", "all of the old file", null)).toEqual(["old", null, null]);
+  });
+
   test("restores vendor context on restart without double-appending replayed updates", async () => {
     const store = makeStore();
     const first = makeManager(store);

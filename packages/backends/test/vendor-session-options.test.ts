@@ -21,9 +21,9 @@ import {
  * bypassPermissions out of the session always, the user settings tier only,
  * strict MCP config for every session but a plain interactive one that the
  * computer started in the user's own directory, the project's instructions
- * where the folder is the user's own or a phone's copy of it, no plugin, and
- * the settings that make the vendor ask before it acts, in a review with those
- * that take the user's allow rules away (decision record 0007;
+ * where the folder is the user's own or a phone's copy of it, no plugin, no
+ * hook, and the settings that make the vendor ask before it acts, in a review
+ * with those that take the user's allow rules away (decision record 0007;
  * vendor-asks.test.ts shows what each is for).
  *
  * The fake agent records each session/new and session/load as one JSON line
@@ -42,7 +42,7 @@ const PR: SessionPr = {
   title: "a pull request",
 };
 
-const SETTINGS = { remoteControlAtStartup: false, disableAutoMode: "disable" };
+const SETTINGS = { remoteControlAtStartup: false, disableAutoMode: "disable", disableAllHooks: true };
 
 /** The tools that ask monad, but for Bash, which a review leaves to the vendor. */
 const ASKS = [
@@ -82,7 +82,6 @@ const DENIES = ["Skill(loop)", "Skill(proactive)"];
 const ASKING = {
   permissions: { ask: ["Bash", ...ASKS] },
   sandbox: { autoAllowBashIfSandboxed: false },
-  disableAllHooks: true,
 };
 /** No plugin, which could bring a program that nothing asks about, and no file that a message names. */
 const ENV = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
