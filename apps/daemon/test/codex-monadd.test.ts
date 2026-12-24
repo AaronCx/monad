@@ -182,9 +182,14 @@ test("a message from the phone goes to Codex, a command of Codex's own does not,
   // What it runs with is Codex's own list, and a phone changes it as it does with Claude.
   const options = (await phone.send("GET", `/app/v1/sessions/${id}/options`)).json;
   expect(options.models.filter((model: { id: string }) => !/^gpt-\d/.test(model.id))).toEqual([]);
+  // On Windows no agent decides by itself yet, and that comes first.
+  const auto =
+    process.platform === "win32"
+      ? { reason: "not_available", message: "The mode in which the agent decides by itself is not available yet." }
+      : { reason: "harness_cannot", message: "This agent has no judge that could decide by itself. Only Claude Code has one." };
   expect(options.permissions).toEqual([
     { id: "ask", offered: true },
-    { id: "auto", offered: false, reason: "harness_cannot", message: "This agent has no judge that could decide by itself. Only Claude Code has one." },
+    { id: "auto", offered: false, ...auto },
     { id: "skip", offered: false, reason: "harness_cannot", message: "With Codex every session asks before each command and each change. That cannot be turned off yet." },
   ]);
   const choose = async (body: object) => (await phone.send("PUT", `/app/v1/sessions/${id}/options`, { body, nonce: await phone.challenge() })).status;
