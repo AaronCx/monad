@@ -93,7 +93,8 @@ private struct InAConversation: View {
         NavigationStack(path: .constant([1])) { Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in ChatScreen(talk: talk) } }
             .sheet(isPresented: .constant(!isNew || talk.agreement != nil)) {
                 NavigationStack {
-                    ModelScreen(talk: talk).navigationDestination(isPresented: Binding(get: { talk.agreement != nil }, set: { if !$0 { talk.notNow() } })) {
+                    // Only the model ends the page. What iOS takes away while the phone is folded is no "Not now".
+                    ModelScreen(talk: talk).navigationDestination(isPresented: .constant(talk.agreement != nil)) {
                         AgreementScreen(
                             page: talk.agreement, machine: talk.machine.name, yes: ModelWords.agree, whyNoYes: talk.whyNoYes, saw: { talk.saw($0, of: $1) },
                             notNow: { talk.notNow() }, agree: { Task { await talk.agree() } }) {}
