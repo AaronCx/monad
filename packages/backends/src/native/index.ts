@@ -80,6 +80,8 @@ export interface NativeBackendOptions {
   limits?: Partial<Limits>;
   /** After every model step, and when the turn ends. */
   onStats?: (stats: TurnStats) => void;
+  /** Before a turn on a model whose server says that it has no tools. */
+  onOnlyTalks?: () => void;
   env?: Record<string, string | undefined>;
   /** For tests: used instead of the model the id names. It makes no request, so `beforeSend` is asked as the turn begins. */
   model?: NativeModel["model"];
@@ -218,7 +220,11 @@ export class NativeBackend implements SessionBackend {
    */
   private async lookFirst(looking: ReturnType<NonNullable<NativeModel["look"]>>, signal: AbortSignal): Promise<NativeModel["settings"]> {
     try {
-      return await looking;
+      const settings = await looking;
+      if (settings.onlyTalks) {
+        this.options.onOnlyTalks?.();
+      }
+      return settings;
     } catch (error) {
       if (!signal.aborted) {
         this.message?.ask(this.isOutdated());
