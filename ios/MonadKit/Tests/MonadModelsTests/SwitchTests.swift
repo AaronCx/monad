@@ -638,8 +638,9 @@ import Testing
             try await screen.hears()
         }
         await screen.line.before("GET \(screen.session)") { throw URLError(.networkConnectionLost) }
-        #expect(try await screen.isOvertaken(asking: "llama", by: S.claude, isNewsFirst: true) { await screen.talk.choose(llama) } == .failed)
-        #expect(screen.talk.optionsProblem == Self.unsureOn("claude-x (Anthropic)"))
+        // Read together with the answer: the session is asked once more right after it, and takes the doubt away.
+        let (choice, problem) = try await screen.isOvertaken(asking: "llama", by: S.claude, isNewsFirst: true) { (await screen.talk.choose(llama), screen.talk.optionsProblem) }
+        #expect(choice == .failed && problem == Self.unsureOn("claude-x (Anthropic)"))
         try await eventually("the mark") { screen.marked == S.llama && screen.talk.optionsProblem == nil }
         await screen.end()
     }
