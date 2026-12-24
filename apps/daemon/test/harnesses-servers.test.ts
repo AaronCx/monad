@@ -178,6 +178,9 @@ test("one that monad cannot use says what to do about it", async () => {
     `the LM Studio at http://127.0.0.1:${lm.port}/v1 gives no list of its models, as it does since version 0.4.0`,
     `the llama.cpp at http://127.0.0.1:${llama.port}/v1 is b6100-65c797c4, which does not say what its model can do`,
   ]);
+  llama.state.build = "/Users/somebody/llama.cpp";
+  await looked();
+  expect(harnesses.list(BOX)[2]?.detail).toBe(`the llama.cpp at http://127.0.0.1:${llama.port}/v1 does not say what its model can do`);
   lm.state.old = false;
   lm.state.locked = true;
   llama.state.key = "word";

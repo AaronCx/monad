@@ -17,8 +17,8 @@ import {
   safeBaseUrl,
 } from "@aaroncx/protocol";
 import { elsewhere, isBroken, isCloudName, lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
-import { type ServerLook, type ServerModel, wholeName } from "./found.ts";
-import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, type ServerKind } from "./servers.ts";
+import type { ServerLook, ServerModel } from "./found.ts";
+import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, type ServerKind, wholeName } from "./servers.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";

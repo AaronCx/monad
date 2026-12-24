@@ -30,10 +30,10 @@ import { offeredTools } from "./tools/index.ts";
 import { ProcessTable, shellEnvironment } from "./tools/shell.ts";
 
 export type { TurnStats } from "./loop.ts";
-export { lookAtServer, type ServerLook, type ServerModel, wholeName } from "./found.ts";
+export { lookAtServer, type ServerLook, type ServerModel } from "./found.ts";
 export { askForModels, type Offer, type OfferedModel } from "./catalog.ts";
 export { removeMember, setMember } from "./json-edit.ts";
-export { FOUND_HERE, isFoundHere, nameOf, SERVER_NAMES, type ServerKind } from "./servers.ts";
+export { FOUND_HERE, isFoundHere, nameOf, SERVER_NAMES, type ServerKind, wholeName } from "./servers.ts";
 export { createMixedResolver } from "./mixed.ts";
 export { GET_A_MODEL, isCloudName, OLDEST_OLLAMA } from "./ollama.ts";
 export {

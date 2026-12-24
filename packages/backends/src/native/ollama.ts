@@ -51,11 +51,15 @@ export const parsed = (text = ""): unknown => {
 
 const urlOf = ({ baseURL }: OllamaServer, path: string) => `${baseURL.replace(/\/$/, "")}${path}`;
 
-/** What Bun and the system say when a connection could not be made, or broke before an answer. */
-const NO_ANSWER = new Set(["ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE"]);
+/** What Bun and the system say when a connection could not be made. */
+const NOT_MADE = new Set(["ConnectionRefused", "FailedToOpenSocket", "ECONNREFUSED"]);
+/** And when it broke before an answer. */
+const BROKEN = new Set(["ConnectionClosed", "ECONNRESET", "ETIMEDOUT", "EPIPE"]);
 
+const codeOf = (error: unknown) => String((Object(error) as { code?: unknown }).code);
+export const isRefused = (error: unknown) => NOT_MADE.has(codeOf(error));
 /** Whether a connection could not be made, or broke. */
-export const isBroken = (error: unknown) => NO_ANSWER.has(String((Object(error) as { code?: unknown }).code));
+export const isBroken = (error: unknown) => isRefused(error) || BROKEN.has(codeOf(error));
 
 /** Bun unpacks a packed answer as a whole, and a few bytes can become more than there is memory. So one is read as it comes. */
 export const UNPACKED = { headers: { "accept-encoding": "identity" }, init: { decompress: false } as RequestInit };

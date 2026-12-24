@@ -52,7 +52,7 @@ export interface Held {
 export type Listing =
   | { is: ServerKind; held: Held[]; /** It loads the one model that it has. */ loading?: true; /** It loads any of them when it is asked. */ router?: true }
   /** It would leave a part of a chat out, or does not say enough to be asked. */
-  | { is: "old"; kind: ServerKind; version: string }
+  | { is: "old"; kind: ServerKind; /** Empty where it says none that can be repeated. */ version: string }
   | { is: "locked"; kind: ServerKind };
 
 /** What a request asks for that nobody loaded yet, as with an Ollama: more takes much memory, and a session is soon full with less. */
@@ -80,6 +80,15 @@ async function ask(server: OllamaServer, path: string, signal: AbortSignal, limi
 export function nameOf(id: string): string {
   const isPath = /^(?:[/\\~]|\.{1,2}[/\\]|[a-z]:[\\/])/i.test(id);
   return isPath ? (id.split(/[/\\]/).findLast((part) => part !== "") ?? "") : id;
+}
+
+/**
+ * The name with all that Ollama adds to a shorter one, in small letters: two that are one model to it are one text here. A
+ * path is its last part, which is what monad calls such a model.
+ */
+export function wholeName(name: string): string {
+  const short = nameOf(name).toLowerCase().replace(/^registry\.ollama\.ai\//, "").replace(/^library\//, "");
+  return short.lastIndexOf(":") > short.lastIndexOf("/") ? short : `${short}:latest`;
 }
 
 const Size = z.int().positive().optional().catch(undefined);
@@ -127,8 +136,10 @@ function heldByLmStudio({ type, key, loaded_instances: loaded, max_context_lengt
   return { ...base, fits: capabilities?.trained_for_tool_use === false ? "no-tools" : "yes", context };
 }
 
+/** A build as llama.cpp names one: its number, and what of the source it is. Nothing else in this place is repeated anywhere. */
+const BUILD = /^b\d{1,9}(?:-[\da-f]{1,40}$|(?=-|$))/;
 const Props = z.object({
-  build_info: z.string(),
+  build_info: z.string().transform((text) => BUILD.exec(text)?.[0] ?? ""),
   role: z.string().optional(),
   default_generation_settings: z.object({ n_ctx: z.int().nonnegative() }),
   chat_template_caps: z.object({ supports_tools: z.boolean().optional() }).optional().catch(undefined),
@@ -153,10 +164,13 @@ const isLoading = (answer: Awaited<ReturnType<typeof ask>>) => answer.status ===
 
 /** The first build that refuses a chat that is too long unless its person says otherwise. One before it leaves the beginning out. */
 const OLDEST_LLAMA = 6206;
-/** Whether a llama.cpp is known to leave a part of a chat out. One that somebody built can have any number. */
+/**
+ * Whether one that is old leaves a part of a chat out. Of a llama.cpp its build says it, and one that somebody built can have any
+ * number. Every LM Studio does, and only its list says how much fits.
+ */
 export function cutsChats({ kind, version }: { kind: ServerKind; version: string }): boolean {
-  const build = Number(/^b(\d+)-/.exec(version)?.[1] ?? 0);
-  return kind === "llama-cpp" && build > 1 && build < OLDEST_LLAMA;
+  const build = Number(/^b(\d+)/.exec(version)?.[1] ?? 0);
+  return kind === "lm-studio" || (kind === "llama-cpp" && build > 1 && build < OLDEST_LLAMA);
 }
 
 /**
@@ -188,7 +202,7 @@ async function llamaCpp(server: OllamaServer, signal: AbortSignal, known: Map<st
     if (!props.chat_template_caps) {
       return { is: "old", kind: "llama-cpp", version: props.build_info };
     }
-    return { is: "llama-cpp", held: list.data.slice(0, 1).map((model) => ({ ...namesOf(model), ...saidBy(props), isLoaded: true })) };
+    return { is: "llama-cpp", held: list.data.slice(0, 1).map((model) => ({ ...namesOf(model), ...(isSilent(model) ? NO_CHAT : saidBy(props)), isLoaded: true })) };
   }
   // One that is still being fetched is none yet.
   const models = list.data.filter(({ status }) => status?.value !== "downloading" && status?.value !== "incomplete");
@@ -205,27 +219,35 @@ async function llamaCpp(server: OllamaServer, signal: AbortSignal, known: Map<st
     is: "llama-cpp",
     router: true,
     held: models.map((model) => {
-      const isSilent = model.architecture?.output_modalities.includes("text") === false;
       const said = known.get(model.id) ?? { fits: "yes" as const, context: model.context_length };
-      return { ...namesOf(model), ...(isSilent ? { fits: "no-chat" as const } : said), isLoaded: loaded.includes(model) };
+      return { ...namesOf(model), ...(isSilent(model) ? NO_CHAT : said), isLoaded: loaded.includes(model) };
     }),
   };
 }
 
+/** One for voices or pictures. */
+const isSilent = ({ architecture }: Gguf) => architecture?.output_modalities.includes("text") === false;
+const NO_CHAT = { fits: "no-chat" as const };
 const namesOf = ({ id, aliases }: Gguf) => ({ id, also: aliases, name: /\.gguf$/i.test(id) ? nameOf(`/${id}`) : nameOf(id) });
 const saidBy = ({ chat_template_caps, default_generation_settings: { n_ctx } }: z.infer<typeof Props>) => ({
   fits: chat_template_caps?.supports_tools === false ? ("no-tools" as const) : ("yes" as const),
   ...(n_ctx > 0 ? { context: n_ctx } : {}),
 });
 
-const VllmModel = z.object({ id: z.string(), owned_by: z.literal("vllm"), max_model_len: z.int().positive() });
-/** vLLM says in its list who has the models and how much they hold, and nowhere whether they can use tools. */
+const VllmModel = z.object({ id: z.string(), owned_by: z.literal("vllm"), max_model_len: Size, parent: z.string().nullish().catch(undefined) });
+/**
+ * vLLM says in its list who has the models and how much they hold, and nowhere whether they can use tools. An adapter that it has
+ * beside its model says no size, and names that model as its parent: it holds what that one holds.
+ */
 async function vllm(server: OllamaServer, signal: AbortSignal): Promise<Listing | undefined> {
-  const { data: list } = z.object({ object: z.literal("list"), data: z.array(VllmModel).min(1) }).safeParse((await ask(server, "/v1/models", signal)).json);
-  if (!list || !z.object({ version: z.string() }).safeParse((await ask(server, "/version", signal)).json).success) {
+  const { data: list } = z.object({ object: z.literal("list"), data: z.array(VllmModel) }).safeParse((await ask(server, "/v1/models", signal)).json);
+  const sizes = new Map(list?.data.flatMap(({ id, max_model_len: size }) => (size === undefined ? [] : [[id, size] as const])));
+  const [usual] = sizes.values();
+  if (!list || usual === undefined || !z.object({ version: z.string() }).safeParse((await ask(server, "/version", signal)).json).success) {
     return undefined;
   }
-  return { is: "vllm", held: list.data.map(({ id, max_model_len }) => ({ id, name: nameOf(id), also: [], fits: "yes", context: max_model_len, isLoaded: true })) };
+  const sizeOf = ({ id, parent }: z.infer<typeof VllmModel>) => sizes.get(id) ?? sizes.get(parent ?? "") ?? usual;
+  return { is: "vllm", held: list.data.map((model) => ({ id: model.id, name: nameOf(model.id), also: [], fits: "yes", context: sizeOf(model), isLoaded: true })) };
 }
 
 export type Known = Map<string, Pick<Held, "fits" | "context">>;
@@ -241,16 +263,27 @@ const kinds = new Map<string, ServerKind>();
 /** Whether one of these was the last who answered there. */
 export const isKnownKind = ({ baseURL }: OllamaServer) => kinds.has(baseURL);
 
-/** The same for a server that somebody gave a name: which of them it is, if it is one. */
+/**
+ * The same for a server that somebody gave a name: which of them it is, if it is one. The one that it was is asked for first,
+ * and then all the others at once, since each question can take a while. Throws where nobody says it, and somebody did not answer.
+ */
 export async function listedByAny(server: OllamaServer, signal: AbortSignal, known?: Known): Promise<Listing | undefined> {
   const last = kinds.get(server.baseURL);
-  const order = [...new Set([...(last ? [last] : []), "lm-studio", "llama-cpp", "vllm"] as ServerKind[])];
-  for (const kind of order) {
-    const listing = await listedBy(kind, server, signal, known);
-    if (listing) {
-      kinds.set(server.baseURL, kind);
-      return listing;
+  const listing = last && (await listedBy(last, server, signal, known));
+  if (listing) {
+    return listing;
+  }
+  const rest = (["lm-studio", "llama-cpp", "vllm"] as const).filter((kind) => kind !== last);
+  const answers = await Promise.allSettled(rest.map(async (kind) => ({ kind, listing: await listedBy(kind, server, signal, known) })));
+  for (const answer of answers) {
+    if (answer.status === "fulfilled" && answer.value.listing) {
+      kinds.set(server.baseURL, answer.value.kind);
+      return answer.value.listing;
     }
+  }
+  const failed = answers.find((answer) => answer.status === "rejected");
+  if (failed) {
+    throw failed.reason;
   }
   kinds.delete(server.baseURL);
   return undefined;

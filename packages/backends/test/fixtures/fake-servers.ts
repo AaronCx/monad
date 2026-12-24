@@ -8,7 +8,7 @@
  *   model that is loaded, with 200 and that one's name.
  * - llama-server looks at no name: whatever is asked for, the model that is loaded answers. As a router it knows the names. While
  *   it loads, every page is a 503. A tool for a model without tools is left out without a word.
- * - vLLM knows its names, and refuses tools when it was started without a parser for them.
+ * - vLLM knows its names. An adapter beside its model has that as its parent, and no size. It refuses tools when it was started without a parser for them.
  * - A chat that is too long is refused by all three. An old llama.cpp cuts it (`cuts`).
  *
  * What they say to a chat follows from the last message of the person:
@@ -399,8 +399,8 @@ export function startFakeLlama(options: { models?: Record<string, FakeGguf>; rou
   return { ...server, state };
 }
 
-/** vLLM. `parser`: whether it was started with one for tool calls. */
-export function startFakeVllm(options: { models?: Record<string, number>; parser?: boolean; key?: string; port?: number } = {}) {
+/** vLLM. `parser`: whether it was started with one for tool calls. A model has its size, and an adapter the name of its model. */
+export function startFakeVllm(options: { models?: Record<string, number | string>; parser?: boolean; key?: string; port?: number } = {}) {
   const state = { models: options.models ?? { "ibm-granite/granite-4.0-350m": 32_768 }, parser: options.parser ?? true, version: "0.35.0" };
   const refuse = (code: number, message: string, type: string, param: string | null = null) => Response.json({ error: { message, type, param, code } }, { status: code });
   const server = serve(options.port ?? 0, (asked, { pathname: path }) => {
@@ -414,11 +414,12 @@ export function startFakeVllm(options: { models?: Record<string, number>; parser
     if (path === "/v1/models") {
       return Response.json({
         object: "list",
-        data: Object.entries(state.models).map(([id, max_model_len]) => ({ id, object: "model", created: 1_798_099_141, owned_by: "vllm", root: "/models/granite", parent: null, max_model_len, permission: [{ id: "modelperm-1", object: "model_permission", organization: "*" }] })),
+        data: Object.entries(state.models).map(([id, max_model_len]) => ({ id, object: "model", created: 1_798_099_141, owned_by: "vllm", root: "/models/granite", ...(typeof max_model_len === "string" ? { parent: max_model_len, max_model_len: null } : { parent: null, max_model_len }), permission: [{ id: "modelperm-1", object: "model_permission", organization: "*" }] })),
       });
     }
     if (method === "POST" && path === "/v1/chat/completions") {
-      const size = state.models[body.model];
+      const own = state.models[body.model];
+      const size = typeof own === "string" ? (state.models[own] as number) : own;
       if (size === undefined) {
         return refuse(404, `The model \`${body.model}\` does not exist. Valid aliases: ${Object.keys(state.models).join(", ")}.`, "NotFoundError", "model");
       }

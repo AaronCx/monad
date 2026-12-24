@@ -1,8 +1,8 @@
 import { refuseProxy } from "@aaroncx/engine";
 import { z } from "zod";
-import { BusyServerError, isBroken, isCloudName, isNow, isSilence, isTooOld, listOf, type OllamaServer, saysItIsOllama, shownBy, versionOf, wasOther } from "./ollama.ts";
+import { BusyServerError, isBroken, isCloudName, isRefused, isNow, isSilence, isTooOld, listOf, type OllamaServer, saysItIsOllama, shownBy, versionOf, wasOther } from "./ollama.ts";
 import { goesThroughProxy, isDirect, knock, looksLikeKey, nativeProviderFetch, ollamaRoot } from "./provider.ts";
-import { cutsChats, isLoadingError, type Known, type Listing, listedBy, listedByAny, nameOf, type ServerKind } from "./servers.ts";
+import { cutsChats, isKnownKind, isLoadingError, type Known, type Listing, listedBy, listedByAny, type ServerKind } from "./servers.ts";
 
 /**
  * What a server of the owner's has, seen by asking it (decision record 0017, "Servers that are found"). It is asked for its
@@ -70,15 +70,6 @@ function isPlainName(name: string, kind: "ollama" | ServerKind = "ollama"): bool
   );
 }
 
-/**
- * The name with all that Ollama adds to a shorter one, in small letters: two that are one model to it are one text here. A
- * path is its last part, which is what monad calls such a model.
- */
-export function wholeName(name: string): string {
-  const short = nameOf(name).toLowerCase().replace(/^registry\.ollama\.ai\//, "").replace(/^library\//, "");
-  return short.lastIndexOf(":") > short.lastIndexOf("/") ? short : `${short}:latest`;
-}
-
 /** The list of any other server than an Ollama, with nothing in it that is not for everybody. */
 function modelsIn({ is, held, loading }: Extract<Listing, { held: unknown }>): ServerLook {
   const models = new Map<string, ServerModel>();
@@ -102,7 +93,7 @@ type Said = Pick<ServerModel, "fits" | "context">;
 
 /**
  * Makes the look at one server, which is asked again and again. It never throws. What a model can do is asked once, until its
- * digest is another one. A server that is slow this time keeps what it had, and the questions about its models go on when the
+ * digest is another one. A server that is slow this one time keeps what it had, and the questions about its models go on when the
  * look is over, so that the next one has what it says.
  *
  * `only` is for an address that nobody named, where any program can be: whoever answers there is asked for what this one
@@ -201,10 +192,14 @@ export function lookAtServer(
       }
       return listing && (only || (listing.is === "old" && cutsChats(listing))) ? listing : { is: "other" };
     } catch (error) {
-      if (!only || (!signal.aborted && !isSilence(error))) {
-        return last ?? { is: "other" };
+      if (last) {
+        return last;
       }
-      return last ?? { is: signal.aborted || error instanceof BusyServerError ? "silent" : "off" };
+      if (signal.aborted || error instanceof BusyServerError) {
+        return only || isKnownKind(server) ? { is: "silent" } : { is: "other" };
+      }
+      // It took a connection a moment ago. One that then closes it speaks another language, such as https alone.
+      return only && isRefused((error as { cause?: unknown }).cause) ? { is: "off" } : { is: "other" };
     }
   }
 
@@ -231,7 +226,11 @@ export function lookAtServer(
         return isLoadingError(error as object) ? await lookAtOthers(signal) : { is: "other" };
       }
       const isTaken = server.isDirect && (signal.aborted || error instanceof BusyServerError);
-      return !isTaken ? { is: "off" } : wasOther(server) ? (last ?? { is: "other" }) : { is: "silent" };
+      if (!isTaken) {
+        return { is: "off" };
+      }
+      // Those that monad knows always answer. Another one can do one thing at a time.
+      return wasOther(server) ? (last ?? { is: isKnownKind(server) ? "silent" : "other" }) : { is: "silent" };
     }
     isNow(server, version === undefined ? "other" : "ollama");
     if (version === undefined) {
@@ -253,7 +252,8 @@ export function lookAtServer(
 
   return async (stop) => {
     const seen = await look(stop, AbortSignal.any([stop, AbortSignal.timeout(limitMs)]));
-    last = "models" in seen ? seen : undefined;
+    // What it had counts for one look that hears nothing, and no longer: another program can be there by now.
+    last = "models" in seen && seen !== last ? seen : undefined;
     return seen;
   };
 }

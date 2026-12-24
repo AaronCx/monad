@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { lookAtServer, type ServerLook, wholeName } from "../../src/native/found.ts";
+import { lookAtServer, type ServerLook } from "../../src/native/found.ts";
+import { wholeName } from "../../src/native/servers.ts";
 import { type FakeGguf, startFakeLlama, startFakeLmStudio, startFakeVllm } from "../fixtures/fake-servers.ts";
 
 /** LM Studio, llama.cpp and vLLM in a look for the list of models (decision record 0017, "Other model servers"). */
@@ -61,7 +62,11 @@ describe("LM Studio", () => {
     expect(paths()).toEqual(["GET /lmstudio-greeting", "GET /api/v1/models"]);
     // Under a name of the owner's it is found out after an Ollama was asked for.
     expect(await see(url)).toEqual(models);
-    expect(paths().slice(2)).toEqual(["GET /api/version", "GET /lmstudio-greeting", "GET /api/v1/models"]);
+    expect(paths()[2]).toBe("GET /api/version");
+    expect(paths().slice(3).sort()).toEqual(["GET /api/v1/models", "GET /lmstudio-greeting", "GET /props", "GET /v1/models"]);
+    // And from then on it is asked for alone.
+    expect(await see(url)).toEqual(models);
+    expect(paths().slice(7)).toEqual(["GET /api/version", "GET /lmstudio-greeting", "GET /api/v1/models"]);
   });
 
   test("a model without a file on that computer can run anywhere, so it is left out", async () => {
@@ -69,11 +74,13 @@ describe("LM Studio", () => {
     expect(await see(url)).toEqual({ is: "lm-studio", models: [{ name: "one", fits: "elsewhere" }, { name: "two", fits: "elsewhere" }, { name: "three", fits: "yes", context: 9000 }] });
   });
 
-  test("one that gives no list, or wants a token, has its own word where it stands by itself, and is any server under a name of the owner's", async () => {
+  test("one that gives no list is too old under any name, and one that wants a token is any server under a name of the owner's", async () => {
     const { url, state } = started(startFakeLmStudio());
     state.old = true;
-    expect(await see(url, "lm-studio")).toEqual({ is: "old", kind: "lm-studio", version: "" });
-    expect(await see(url)).toEqual({ is: "other" });
+    // It would leave a part of a chat out, and does not say how much fits.
+    for (const only of ["lm-studio", undefined] as const) {
+      expect(await see(url, only)).toEqual({ is: "old", kind: "lm-studio", version: "" });
+    }
     state.old = false;
     state.locked = true;
     expect(await see(url, "lm-studio")).toEqual({ is: "locked", kind: "lm-studio" });
@@ -98,6 +105,30 @@ describe("llama.cpp", () => {
     }
     // Nothing of such a name is repeated.
     expect(await see(path("/Users/somebody/My Models (new)/a b.gguf").url)).toEqual({ is: "llama-cpp", models: [], odd: 1 });
+  });
+
+  test("one for a voice is no model for a chat, alone as with a router", async () => {
+    const { url } = started(startFakeLlama({ models: { "voice.gguf": { size: 8192, out: ["audio"] } } }));
+    expect(await see(url, "llama-cpp")).toEqual({ is: "llama-cpp", models: [{ name: "voice.gguf", fits: "no-chat" }] });
+  });
+
+  test("of its build only what a build looks like is repeated: anybody can write into that place", async () => {
+    const { url, state } = started(startFakeLlama());
+    state.caps = false;
+    for (const [build, version] of [
+      ["b6100-65c797c4", "b6100-65c797c4"],
+      ["b6100", "b6100"],
+      ["b6100-dirty /Users/somebody/llama.cpp", "b6100"],
+      ["b6100\u001b[2J", ""],
+      ["b1-unknown", "b1"],
+      ["\u001b]0;me\u0007 http://192.0.2.7:8080", ""],
+      ["my own", ""],
+      ["", ""],
+    ] as const) {
+      state.build = build;
+      expect(await see(url, "llama-cpp")).toEqual({ is: "old", kind: "llama-cpp", version });
+      expect(await see(url)).toEqual(version.startsWith("b6100") ? { is: "old", kind: "llama-cpp", version } : { is: "other" });
+    }
   });
 
   test("while it loads it is there without a model, and the next look knows more", async () => {
@@ -155,6 +186,15 @@ describe("vLLM", () => {
     expect(await see(url)).toEqual(models);
   });
 
+  test("an adapter beside its model holds what that one holds", async () => {
+    const models = { small: 4096, granite: 8192, "sql-lora": "granite", "/loras/lost": "gone" };
+    const { url } = started(startFakeVllm({ models }));
+    const held = [["small", 4096], ["granite", 8192], ["sql-lora", 8192], ["lost", 4096]].map(([name, context]) => ({ name, fits: "yes", context }));
+    for (const only of ["vllm", undefined] as const) {
+      expect(await see(url, only)).toEqual({ is: "vllm", models: held } as ServerLook);
+    }
+  });
+
   test("two that would have one name are one model and one that nobody can choose", async () => {
     const { url } = started(startFakeVllm({ models: { "/a/granite": 8192, "/b/granite": 4096 } }));
     expect(await see(url)).toEqual({ is: "vllm", models: [{ name: "granite", fits: "yes", context: 8192 }], odd: 1 });
@@ -176,6 +216,7 @@ describe("a stranger on the port is no model server", () => {
     // Each of these three is as the real one is, but for the one thing that says who it is.
     ["llama.cpp's own page before the list of another program", (path) => (path === "/props" ? Response.json({ build_info: "b13368-7b923e60a", default_generation_settings: { n_ctx: 4096 }, chat_template_caps: { supports_tools: true } }) : Response.json({ data: [{ ...model, owned_by: "koboldcpp" }] }))],
     ["vLLM's list and version from a program of the same kind", (path) => Response.json(path === "/v1/models" ? { object: "list", data: [{ ...model, owned_by: "sglang", max_model_len: 8192 }] } : { version: "0.35.0" })],
+    ["vLLM's list without a size", (path) => Response.json(path === "/v1/models" ? { object: "list", data: [{ ...model, owned_by: "vllm", max_model_len: null, parent: "x" }] } : { version: "0.35.0" })],
     ["llama.cpp's words while it loads, without its name", () => Response.json({ error: { message: "Loading model", type: "unavailable_error", code: 503 } }, { status: 503 })],
     ["LM Studio's greeting that means something else", (path) => (path === "/lmstudio-greeting" ? Response.json({ lmstudio: "maybe" }) : Response.json({ models: [{ key: "x", type: "llm" }] }))],
     ["a list without an end", () => new Response(new ReadableStream({ async pull(out) { out.enqueue(new Uint8Array(65_536).fill(32)); await Bun.sleep(0); } }))],
@@ -201,6 +242,24 @@ describe("a stranger on the port is no model server", () => {
     expect(server.paths).toHaveLength(3);
   });
 
+  test("one that closes the connection, as a server for https alone does, is another program, and one that nobody has is off", async () => {
+    let taken = 0;
+    const open = () => {
+      taken += 1;
+    };
+    const server = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open, data: (socket) => void socket.end() } });
+    const url = `http://127.0.0.1:${server.port}/v1`;
+    for (const kind of KINDS) {
+      expect(await see(url, kind)).toEqual({ is: "other" });
+    }
+    expect(taken).toBeGreaterThan(0);
+    // One that ends right after it took a connection is nobody, and no other program for a minute.
+    const refused = Object.assign(async () => Promise.reject(Object.assign(new Error("no"), { code: "ConnectionRefused" })), { preconnect: () => {} });
+    expect(await lookAtServer(url, { only: "vllm", fetch: refused })(running)).toEqual({ is: "off" });
+    server.stop(true);
+    expect(await see(url, "vllm")).toEqual({ is: "off" });
+  });
+
   test("one of these on the port of another is a stranger there", async () => {
     const urls = [startFakeLmStudio(), startFakeLlama(), startFakeVllm()].map((server) => started(server).url);
     for (const [at, url] of urls.entries()) {
@@ -221,7 +280,27 @@ test("nobody there is off, and a slow one that was known keeps what it had", asy
     expect(first).toMatchObject({ models: [{ fits: "yes" }] });
     server.silent.push("/api/v1/models", "/v1/models", "/props");
     expect(await look(running)).toEqual(first);
+    // Once. Who says nothing for longer may be another program by now.
+    expect(await look(running)).toEqual({ is: "silent" });
+    server.silent.splice(0);
+    expect(await look(running)).toEqual(first);
+    server.silent.push("/api/version");
+    expect(await look(running)).toEqual(first);
+    expect(await look(running)).toEqual({ is: "silent" });
   }
+});
+
+test("one that takes its time for each answer is recognised under a name of the owner's in one look", async () => {
+  await Promise.all(
+    [startFakeLmStudio, startFakeLlama, startFakeVllm].map(async (start) => {
+      const { url } = started(start());
+      const slow = other(async (path) => {
+        await Bun.sleep(450);
+        return await fetch(new URL(path, url));
+      });
+      expect(await see(slow.url)).toMatchObject({ models: [{ fits: "yes" }] });
+    }),
+  );
 });
 
 test("a file and its path are one model to monad", () => {

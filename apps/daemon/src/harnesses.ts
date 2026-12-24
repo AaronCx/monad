@@ -417,7 +417,7 @@ function standing(place: ProviderPlace, look: ServerLook | undefined, model?: st
         detail: {
           ollama: `the Ollama at ${baseURL} is version ${look.version}, and monad needs ${OLDEST_OLLAMA} or later`,
           "lm-studio": `the LM Studio at ${baseURL} gives no list of its models, as it does since version 0.4.0`,
-          "llama-cpp": `the llama.cpp at ${baseURL} is ${look.version}, which does not say what its model can do`,
+          "llama-cpp": `the llama.cpp at ${baseURL}${look.version === "" ? "" : ` is ${look.version}, which`} does not say what its model can do`,
           vllm: undefined,
         }[look.kind ?? "ollama"],
       };
