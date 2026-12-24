@@ -568,21 +568,36 @@ export const CLAUDE_AGENT_ACP_VERSION = "0.117.1";
 /** The Claude Code that the pinned adapter brings along and runs: what a person knows the version of. */
 export const CLAUDE_CODE_VERSION = "2.1.341";
 
+/** A package of npm's that monad starts, in the one version that it was checked against. */
+export interface PinnedPackage {
+  name: string;
+  version: string;
+  /** The name of its command in the manifest's "bin". */
+  bin: string;
+}
+
+const CLAUDE_AGENT_ACP: PinnedPackage = {
+  name: CLAUDE_AGENT_ACP_PACKAGE,
+  version: CLAUDE_AGENT_ACP_VERSION,
+  bin: "claude-agent-acp",
+};
+
 /**
- * What `root` holds: the pinned adapter's entry, read from the package's own
- * manifest, or the version and directory of an adapter that is not the
+ * What `root` holds: the pinned package's entry, read from the package's own
+ * manifest, or the version and directory of one that is not the
  * pinned one, or nothing. Only `<root>/node_modules/<package>` is read. Module
  * resolution is not used: it walks up into every ancestor's node_modules, and
  * from a directory with none it answers from Bun's global install cache, so
  * it can find a package in a directory monad does not control. Since 0.103.0
- * the package exports only "." and "./package.json", so the entry cannot be
+ * the Claude adapter exports only "." and "./package.json", so the entry cannot be
  * resolved as a deep import; the manifest's "bin" names it instead (a string,
  * or an object keyed by command name).
  */
-function claudeAgentAt(
+export function pinnedPackageAt(
   root: string,
+  pinned: PinnedPackage,
 ): { entry: string } | { otherVersion: string; dir: string } | undefined {
-  const manifestPath = join(root, "node_modules", CLAUDE_AGENT_ACP_PACKAGE, "package.json");
+  const manifestPath = join(root, "node_modules", pinned.name, "package.json");
   if (!existsSync(manifestPath)) {
     return undefined;
   }
@@ -590,14 +605,13 @@ function claudeAgentAt(
     bin?: unknown;
     version?: unknown;
   };
-  if (version !== CLAUDE_AGENT_ACP_VERSION) {
+  if (version !== pinned.version) {
     return {
       otherVersion: typeof version === "string" ? version : "an unknown version",
       dir: dirname(manifestPath),
     };
   }
-  const relative =
-    typeof bin === "string" ? bin : (bin as Record<string, unknown> | undefined)?.["claude-agent-acp"];
+  const relative = typeof bin === "string" ? bin : (bin as Record<string, unknown> | undefined)?.[pinned.bin];
   if (typeof relative !== "string") {
     return undefined;
   }
@@ -605,11 +619,16 @@ function claudeAgentAt(
   return existsSync(entry) ? { entry } : undefined;
 }
 
+/** Whether `moduleDir` is inside a compiled program: `/$bunfs/root`, and on Windows `B:\~BUN\root`. */
+export function isCompiled(moduleDir: string): boolean {
+  return moduleDir.startsWith("/$bunfs/") || /^B:[\\/]~BUN[\\/]/i.test(moduleDir);
+}
+
 /**
  * Where monadd looks for the adapter, in order, and the only places it
  * looks: the checkout's backends package when monadd runs from a checkout,
  * then the provisioned vendor tree under the monad state dir. Each root's own
- * node_modules is read and nothing above it (claudeAgentAt). This workspace
+ * node_modules is read and nothing above it (pinnedPackageAt). This workspace
  * installs with Bun's isolated linker, which links each workspace package's
  * dependencies into that package's own node_modules, so in a checkout the
  * adapter is under packages/backends/node_modules.
@@ -628,8 +647,7 @@ export function claudeAgentSearchRoots(
   moduleDir: string = import.meta.dir,
 ): string[] {
   const vendor = join(monadStateDir(env), "vendor");
-  const compiled = moduleDir.startsWith("/$bunfs/") || /^B:[\\/]~BUN[\\/]/i.test(moduleDir);
-  return compiled ? [vendor] : [dirname(moduleDir), vendor];
+  return isCompiled(moduleDir) ? [vendor] : [dirname(moduleDir), vendor];
 }
 
 /**
@@ -647,7 +665,7 @@ export function resolveClaudeAgentBin(
 ): string {
   const others: string[] = [];
   for (const root of roots) {
-    const found = claudeAgentAt(root);
+    const found = pinnedPackageAt(root, CLAUDE_AGENT_ACP);
     if (found !== undefined && "entry" in found) {
       return found.entry;
     }
@@ -683,16 +701,25 @@ export function resolveBackendCommand(
   if (override) {
     return override.split(/\s+/);
   }
-  const dir = nodeDir ?? defaultNodeDir(platform);
-  const node = Bun.which("node", { PATH: nodeSearchPath(env, dir, platform) });
+  const { node, searched } = findNode(env, nodeDir, platform);
   if (!node) {
-    const where = dir === undefined ? "on PATH" : `in ${dir} or on PATH`;
     throw new Error(
-      `claude-agent-acp needs node >= 22 and none was found ${where}; ` +
+      `claude-agent-acp needs node >= 22 and none was found ${searched}; ` +
         `install node or set ${BACKEND_CMD_ENV}`,
     );
   }
   return [node, resolveClaudeAgentBin(env)];
+}
+
+/** The node that a vendor's adapter runs under, and where it was looked for, in words. */
+export function findNode(
+  env: Record<string, string | undefined>,
+  nodeDir?: string,
+  platform: NodeJS.Platform = process.platform,
+): { node: string | null; searched: string } {
+  const dir = nodeDir ?? defaultNodeDir(platform);
+  const node = Bun.which("node", { PATH: nodeSearchPath(env, dir, platform) });
+  return { node, searched: dir === undefined ? "on PATH" : `in ${dir} or on PATH` };
 }
 
 /**
