@@ -105,17 +105,24 @@ import Testing
         await screen.end()
     }
 
+    /// `justGone`: the chat went with its sheet, and its end comes a moment later.
+    enum NotThere: CaseIterable { case left, justGone, unread }
+
     /// Between the tap and the question of Face ID a number is asked for, and by then the phone can be folded or the chat left.
-    @Test(arguments: [true, false]) func nobodyIsAskedOnceItIsNotOnScreen(isLeft: Bool) async throws {
+    @Test(arguments: NotThere.allCases) func nobodyIsAskedOnceItIsNotOnScreen(why: NotThere) async throws {
         let screen = try await S()
         try await screen.opens(S.claude)
         await screen.line.after("POST challenge") { @MainActor in
-            if isLeft { await screen.talk.close() } else { screen.talk.saw(Reading(), of: screen.talk.agreement!.id) }
+            switch why {
+            case .left: await screen.talk.close()
+            case .justGone: screen.talk.leave(UUID())
+            case .unread: screen.talk.saw(Reading(), of: screen.talk.agreement!.id)
+            }
         }
         #expect(await !screen.talk.agree())
         #expect(screen.read.reasons.isEmpty)
         #expect(await screen.count("POST /sessions/*/provider") == 0)
-        #expect((screen.talk.agreement == nil) == isLeft && screen.talk.agreement?.isBusy != true && !screen.talk.isChoosing)
+        #expect((screen.talk.agreement == nil) == (why == .left) && screen.talk.agreement?.isBusy != true && !screen.talk.isChoosing)
         #expect(await screen.backend == S.qwen)
         await screen.end()
     }

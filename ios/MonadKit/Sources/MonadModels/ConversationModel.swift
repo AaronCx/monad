@@ -293,9 +293,11 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var isLoadingOlder = false
     /// How many screens show it. When the phone is folded or unfolded, the new one is there before the old one goes.
     private var screens = 0
-    /// The screens of it with something over them: a sheet, or the app's own lock. The question of the phone for a finger is none, although the app
-    /// is not in front then either: the computer can want it a second time right after.
-    private var covered: Set<UUID> = [] { didSet { cameOnScreen() } }
+    /// How many of these have gone already. `close` counts them out a moment later.
+    private var leaving = 0
+    /// Whether something lies over it, by the word of each screen that is there: a sheet, or the app's own lock. The question of the phone for a
+    /// finger is nothing of that, although the app is not in front then either: the computer can want it a second time right after.
+    private var covered: [UUID: Bool] = [:] { didSet { cameOnScreen() } }
     private(set) var queueRevision = UUID()
 
     func queueChanged() {
@@ -507,7 +509,7 @@ public final class ConversationModel: Identifiable {
     }
 
     public func close() async {
-        screens = max(0, screens - 1)
+        (screens, leaving) = (max(0, screens - 1), max(0, leaving - 1))
         guard screens == 0 else { return }
         agreement = nil
         choosing.end()
@@ -517,13 +519,18 @@ public final class ConversationModel: Identifiable {
         await stopping?.value
     }
 
-    /// Each screen says it for itself, also that nothing is over it when it goes: of two the old one can be the last to say something.
-    public func cover(_ isCovered: Bool, on screen: UUID) {
-        if isCovered { covered.insert(screen) } else { covered.remove(screen) }
+    /// Each screen says it for itself, from when it comes: of two the old one can be the last to say something.
+    public func cover(_ isCovered: Bool, on screen: UUID) { covered[screen] = isCovered }
+
+    /// This screen has gone, and `close` follows. It counts at once, or a finger would be asked for until then over what is there instead. Whoever
+    /// left has read the notice, unless something lay over it. While the phone is folded another screen has it.
+    public func leave(_ screen: UUID) {
+        leaving += 1
+        if covered.removeValue(forKey: screen) == false, covered.isEmpty { machine.forgetNotice() }
     }
 
     /// The question of Face ID and Touch ID has only the last name of the folder, so what it is about has to be there to be seen.
-    private var isOnScreen: Bool { screens > 0 && machine.isOn && covered.isEmpty }
+    private var isOnScreen: Bool { screens > leaving && machine.isOn && !covered.values.contains(true) }
 
     /// What was not signed says so here at each message, so nobody has to be told to open the conversation.
     func cameOnScreen() { if isOnScreen { machine.forgetNotAsked(in: session) } }
@@ -1802,7 +1809,7 @@ public final class ConversationModel: Identifiable {
         var isOut = false, isDone = false
         do {
             let answer = try await machine.client.agree(
-                page.entry, in: session, machine: machine.name, mayAsk: { self.agreement?.isRead == true && self.screens > 0 && self.machine.isOn },
+                page.entry, in: session, machine: machine.name, mayAsk: { self.agreement?.isRead == true && self.screens > self.leaving && self.machine.isOn },
                 onSending: { isOut = $0 })
             // Whatever holds by now, there is no other yes under this page.
             agreement = nil

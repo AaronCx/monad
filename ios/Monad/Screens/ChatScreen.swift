@@ -171,8 +171,7 @@ struct ChatScreen: View {
         .environment(\.deviceId, talk.deviceId)
         .task { await talk.open() }
         .onDisappear {
-            talk.machine.forgetNotice()
-            talk.cover(false, on: screen)
+            talk.leave(screen)
             Task { await talk.close() }
         }
     }

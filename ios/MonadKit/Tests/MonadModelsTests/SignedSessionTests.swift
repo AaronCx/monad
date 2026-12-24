@@ -45,6 +45,7 @@ import Testing
         await app.becomeActive()
         try await eventually("online") { app.machines.first?.reach == .online }
         let talk = app.machines[0].conversation(session)
+        talk.cover(false, on: Self.here)
         await talk.open()
         try await eventually("live") { talk.link == .live && talk.canSend }
         return Screen(host: host, line: line, app: app, session: session, talk: talk, asked: asked)
@@ -328,7 +329,7 @@ import Testing
         talk.cover(true, on: Self.here)
         await talk.open()
         talk.cover(true, on: new)
-        talk.cover(false, on: Self.here)
+        talk.leave(Self.here)
         await talk.close()
         await screen.send("go")
         #expect(screen.asked.reasons.isEmpty && screen.states == [.failed(Self.notYet)] && screen.app.notice == Self.notice)
@@ -337,6 +338,62 @@ import Testing
         await talk.sendAgain(try #require(talk.outbox.first).id)
         try await eventually("in the conversation") { talk.outbox.isEmpty }
         #expect(await screen.prompts() == ["go"])
+        await screen.end()
+    }
+
+    /// The conversation is gone at once, and `close` comes a moment later. The number for the question can come in between.
+    @Test(arguments: [false, true]) func whatHasJustGoneAsksForNoFinger(wasCovered: Bool) async throws {
+        let screen = try await open(signs: true)
+        let talk = screen.talk
+        talk.cover(wasCovered, on: Self.here)
+        await screen.line.before("POST challenge") { @MainActor in talk.leave(Self.here) }
+        await screen.send("go")
+        #expect(screen.asked.reasons.isEmpty && screen.states == [.failed(Self.notYet)] && screen.app.notice == Self.notice)
+        await talk.close()
+        #expect(screen.app.notice == Self.notice)
+        #expect(await screen.prompts().isEmpty)
+        await screen.end()
+    }
+
+    /// Its turn came under the sheet on which the next session was started. Nobody saw the notice there, so the next conversation says it. Whoever
+    /// leaves that one has read it.
+    @Test func aNoticeThatNobodySawGoesAlong() async throws {
+        let screen = try await open(signs: true)
+        let (app, talk, there) = (screen.app, screen.talk, UUID())
+        await screen.line.before("POST challenge") { @MainActor in talk.cover(true, on: Self.here) }
+        await screen.send("go")
+        let other = talk.machine.conversation(await screen.host.tell("Another"))
+        other.cover(false, on: there)
+        talk.leave(Self.here)
+        #expect(app.notice == Self.notice)
+        await other.open()
+        await talk.close()
+        #expect(app.notice == Self.notice)
+        other.leave(there)
+        #expect(app.notice == nil)
+        await other.close()
+        await screen.end()
+    }
+
+    /// The new screen of the same conversation says it too.
+    @Test func aNoticeStaysWhileThePhoneIsFolded() async throws {
+        let screen = try await open(signs: true)
+        let (app, talk, old, new) = (screen.app, screen.talk, UUID(), UUID())
+        let other = talk.machine.conversation(await screen.host.tell("Another"))
+        talk.leave(Self.here)
+        await talk.close()
+        other.cover(false, on: old)
+        await other.open()
+        await screen.send("go")
+        #expect(app.notice == Self.notice)
+        other.cover(false, on: new)
+        other.leave(old)
+        await other.open()
+        await other.close()
+        #expect(app.notice == Self.notice)
+        other.leave(new)
+        #expect(app.notice == nil)
+        await other.close()
         await screen.end()
     }
 
