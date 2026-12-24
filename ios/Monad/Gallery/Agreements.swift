@@ -72,7 +72,7 @@ enum AgreementStep: String, CaseIterable {
         await new.load()
         new.model = new.models.first { $0.backend == Self.wanted }
         guard new.canStart, new.needsPage else { throw Gallery.NotReached(name: rawValue) }
-        return Gallery.Stage(view: AnyView(BeforeAStart(new: new)), act: {
+        return Gallery.Stage(view: AnyView(NewSessionSheet(new: new) { _ in }), act: {
             new.next()
             if self == .start { try await wait { new.page?.canSign == true } } else { try await comeUp() }
         })
@@ -83,27 +83,6 @@ enum AgreementStep: String, CaseIterable {
 
     private func wait(_ isSo: () async -> Bool) async throws {
         guard await Demo.comes(isSo) else { throw Gallery.NotReached(name: rawValue) }
-    }
-}
-
-/// The page over the sheet of a new session.
-private struct BeforeAStart: View {
-    let new: NewSessionModel
-    @State private var isAsking = false
-
-    var body: some View {
-        NavigationStack { NewSessionScreen(new: new) { _ in } }
-            .sheet(isPresented: $isAsking) {
-                AgreementScreen(
-                    page: new.page, machine: new.machine?.name ?? "", yes: ModelWords.start, canSayYes: new.canStart, saw: { new.saw($0, of: $1) },
-                    notNow: { new.notNow() }, agree: { Task { _ = await new.start() } }
-                ) {
-                    if let line = new.placeLine { QuietLine(text: line) }
-                    if let absence = new.machine?.absence { QuietLine(text: absence) }
-                }
-                .tint(Look.act)
-            }
-            .comesBack($isAsking, while: new.page != nil)
     }
 }
 #endif

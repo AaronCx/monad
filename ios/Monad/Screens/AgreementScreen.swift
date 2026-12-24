@@ -117,7 +117,8 @@ private struct OnePage<Above: View>: View {
             ZStack {
                 Label(screen.yes, systemImage: "touchid").opacity(isYes && !page.isBusy ? 1 : 0)
                 Label(ModelWords.readOn, systemImage: "arrow.down").opacity(isYes ? 0 : 1)
-                if page.isBusy { ProgressView().tint(Look.onAct) }
+                // The button is pale meanwhile.
+                if page.isBusy { ProgressView().tint(Look.ink) }
             }
         }
         .buttonStyle(MainButton(isQuiet: !isYes)).disabled(isOff || page.isRead && !(page.canSign && screen.canSayYes))

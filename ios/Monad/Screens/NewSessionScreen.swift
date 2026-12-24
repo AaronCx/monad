@@ -17,6 +17,8 @@ struct NewSessionScreen: View {
     @AccessibilityFocusState private var heardHarness: String?
     @State private var isHeardInList = false
     @FocusState private var isWriting: Bool
+    /// The page that says who gets the chat is over the sheet.
+    @State private var isAsking = false
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
 
@@ -85,9 +87,14 @@ struct NewSessionScreen: View {
         .onChange(of: new.problem) { before, now in if let now, before?.hasSuffix(now) != true { announce(now) } }
         .onChange(of: new.modelNotice) { if let notice = new.modelNotice, !new.isNoticeKnown { announce(notice) } }
         .onChange(of: new.effortNotice) { if let notice = new.effortNotice { announce(notice) } }
+        .onChange(of: new.keyNotice) { if let notice = new.keyNotice { announce(notice) } }
+        .onChange(of: new.machine?.absence) { if let absence = new.machine?.absence { announce(absence) } }
         .navigationTitle("New session")
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
+        // Only the model ends it. What iOS takes away while the phone is folded is no "Not now".
+        .sheet(isPresented: $isAsking) { page }
+        .comesBack($isAsking, while: new.page != nil)
         .task { await new.load() }
         // Whoever comes back to the app can have repaired something at the computer meanwhile.
         .task(id: phase == .active) { if phase == .active { await new.watch() } }
@@ -163,12 +170,14 @@ struct NewSessionScreen: View {
                 touched()
             }
         ) {
-            if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
-            if let notice = new.instructionsNotice { QuietLine(text: notice) }
-            if let model = new.model {
-                Text(verbatim: "\(computer) · \(Exact.shown(model.backend))").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
+            if let words = new.whoGetsIt {
+                QuietLine(text: words)
+            } else if let name = new.runsOn {
+                Text(verbatim: "\(computer) · \(name)").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
                 QuietLine(text: "The computer chooses the endpoint. It may send messages and session context to a remote provider.")
             }
+            if new.isUnchecked { QuietLine(text: ModelWords.unchecked(computer)) }
+            if let notice = new.instructionsNotice { QuietLine(text: notice) }
             if let all = new.allModels { ChoiceRow(name: all, symbol: "list.bullet", opens: true) { new.trail = [.models] }.card() }
         }
     }
@@ -201,20 +210,52 @@ struct NewSessionScreen: View {
             }
             .scrolls(above: max(60, height * 0.5), isEndFirst: true)
             Button {
-                Task { if let item = await new.start() { open(item.id) } }
+                // The page would come up behind the keyboard.
+                isWriting = false
+                // Whatever the computer says a moment later, "Next" starts nothing.
+                if new.needsPage { new.next() } else { start() }
             } label: {
-                if new.isBusy { ProgressView().tint(Look.onAct) } else { Label("Start", systemImage: "touchid") }
+                if new.isBusy {
+                    // The button is pale meanwhile.
+                    ProgressView().tint(Look.ink)
+                } else if new.needsPage {
+                    Text(ModelWords.next)
+                } else {
+                    Label(ModelWords.start, systemImage: "touchid")
+                }
             }
             .buttonStyle(MainButton()).disabled(!new.canStart)
+            .accessibilityLabel(Text(verbatim: new.needsPage ? ModelWords.next : ModelWords.start)).accessibilityValue(new.isBusy ? "In progress" : "")
         }
     }
 
+    private func start() { Task { if let item = await new.start() { open(item.id) } } }
+
     @ViewBuilder private var notices: some View {
         if let problem = new.problem { ProblemLine(text: problem) }
+        whyNot
+        if let notice = new.effortNotice { QuietLine(text: notice) }
+    }
+
+    /// Why nothing can be started now.
+    @ViewBuilder private var whyNot: some View {
         if let notice = new.modelNotice { ProblemLine(text: notice) }
         if let notice = new.keyNotice { ProblemLine(text: notice) }
         if let absence = new.machine?.absence { QuietLine(text: absence) }
-        if let notice = new.effortNotice { QuietLine(text: notice) }
+    }
+
+    // MARK: Who gets it
+
+    /// Whatever goes wrong stands on the sheet once this is gone, or on the page where that stays.
+    private var page: some View {
+        AgreementScreen(
+            page: new.page, machine: new.machine?.name ?? "", yes: ModelWords.start, canSayYes: new.canStart, saw: { new.saw($0, of: $1) }, notNow: { new.notNow() },
+            agree: start
+        ) {
+            whyNot
+            if let place = new.placeLine ?? new.placeNotice { QuietLine(text: place) }
+        }
+        .tint(Look.act)
     }
 
     // MARK: Rows
