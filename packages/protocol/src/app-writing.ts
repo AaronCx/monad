@@ -285,8 +285,8 @@ export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
  * How a backend stands: signed in and able to start; its vendor's login is missing; its program, or the model it
  * needs, is not set up on the computer; its program or its model server does not answer; or monadd does not know,
  * because it has not asked yet or got no clear answer. A session may be started with a "ready" one and with an
- * "unknown" one, whose start says what is wrong. A start with Codex waits for a look at it, and only a "ready" one starts
- * (decision record 0020).
+ * "unknown" one, whose start says what is wrong. A start with Codex or opencode waits for a look at it, and only a "ready" one
+ * starts (decision records 0020 and 0021).
  */
 export const BackendStateSchema = z.enum(["ready", "not_signed_in", "not_installed", "unreachable", "unknown"]);
 export type BackendState = z.infer<typeof BackendStateSchema>;
@@ -320,16 +320,19 @@ export type ModelProvider = z.infer<typeof ModelProviderSchema>;
  */
 export const MachineBackendSchema = z.strictObject({
   /**
-   * As a session names it: "claude-acp", "native:openai-compatible/qwen". Two that no session can name say what is
+   * As a session names it: "claude-acp", "opencode-acp", "native:openai-compatible/qwen". Two that no session can name say what is
    * wrong with the loop's settings: "native:openai", with a provider alone, that models of it cannot run, and "native"
    * what is wrong with them as a whole, no model among them for one.
    */
   id: z.string(),
   name: z.string(),
   state: BackendStateSchema,
-  /** harness-v1: what does the work, "claude-code" or "monad" (decision record 0016). Several backends can share one. */
+  /** harness-v1: what does the work: "claude-code", "codex", "opencode" or "monad" (decision record 0016). Several backends can share one. */
   harness: z.strictObject({ id: z.string(), name: z.string() }).optional(),
-  /** harness-v1: why it is not ready and what to do, in at most two sentences, as plain text. No path, address or account. */
+  /**
+   * harness-v1: why it is not ready and what to do, in at most two sentences, as plain text. No path, address or account. Of a ready
+   * one, which only opencode has: that a provider has more models than the list, and where they are (decision record 0021).
+   */
   hint: z.string().optional(),
   /** harness-v1: of the harness, where monadd starts the version it was checked against. */
   version: z.string().optional(),

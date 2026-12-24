@@ -17,6 +17,7 @@ const VERSION = "2.6.7";
 const SIGNED_OUT = "opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can)";
 const STOPPED = "monad does not start opencode the way this computer is set up. For the reason run there: monad harness";
 const NO_START = "opencode does not start. For the reason run on the computer: monad harness";
+const signedInWith = (names: string) => `opencode is signed in with ${names}. For its models run: monad harness models opencode`;
 
 const closers: Array<() => unknown> = [];
 afterEach(async () => {
@@ -67,8 +68,8 @@ describe.skipIf(NOT_HERE)("ready", () => {
     expect(look).toEqual({
       state: "ready",
       version: VERSION,
-      hint: expect.stringMatching(/^This list has the newest models: 60 of \d{3} from OpenRouter\. .+ monad harness models opencode$/),
-      detail: "Signed in with Anthropic, OpenRouter, GitHub Copilot.",
+      hint: "OpenRouter has more models than this list. For any other one start the session on the computer: monad harness models opencode",
+      detail: signedInWith("Anthropic, OpenRouter and GitHub Copilot"),
     });
     expect(left()).toEqual([]);
     // These two were to say which models they have, and got no word: a look that nobody helps goes by what opencode brings.
@@ -105,7 +106,7 @@ describe.skipIf(NOT_HERE)("ready", () => {
     const { bench, options, signal } = setUp();
     await signedIn(bench, "chatgpt");
     const { models = [], hint, detail } = await opencodeLooks(options)(signal);
-    expect([hint, detail, models.length > 5]).toEqual([undefined, "Signed in with ChatGPT.", true]);
+    expect([hint, detail, models.length > 5]).toEqual([undefined, signedInWith("ChatGPT"), true]);
     const [model] = models;
     expect(model).toMatchObject({ name: expect.stringContaining("(ChatGPT)"), description: "OpenAI gets this whole chat. It counts toward your ChatGPT plan." });
     // Each effort that it names is one that a session starts with. Without a message nothing goes to OpenAI for that.
@@ -206,13 +207,13 @@ describe.skipIf(NOT_HERE)("one look after the other", () => {
     expect(await tried()).toEqual(["ready", 1]);
     now = 3_599_000;
     expect(await tried()).toEqual(["ready", 0]);
-    expect((await looks(signal)).detail).toBe("Signed in with Anthropic.");
+    expect((await looks(signal)).detail).toBe(signedInWith("Anthropic"));
     now = 3_600_000;
     expect(await tried()).toEqual(["ready", 1]);
     // Somebody signed in with one more at the computer.
     await signedIn(bench, "xai");
     expect(await tried()).toEqual(["ready", 1]);
-    expect((await looks(signal)).detail).toBe("Signed in with Anthropic, xAI.");
+    expect((await looks(signal)).detail).toBe(signedInWith("Anthropic and xAI"));
     // Somebody wants to know it now.
     expect(await tried(true)).toEqual(["ready", 1]);
     // Settings that hold for everybody count at once, and after them it is tried again.

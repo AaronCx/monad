@@ -113,12 +113,9 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
           return no(params);
         },
         setAgentSessionId: (id) => void (backend !== undefined && hooks.setAgentSessionId(id)),
-        noteOffer: ({ models: all }) => {
-          const models = all.filter(({ id }) => modelProvider(id) === provider);
-          offered = models.map(({ id }) => id);
-          if (backend !== undefined) {
-            hooks.noteOffer?.({ models });
-          }
+        // For the session alone: what a list has of them comes from the look at opencode (look.ts), which knows the efforts of each.
+        noteOffer: ({ models }) => {
+          offered = models.map(({ id }) => id).filter((id) => modelProvider(id) === provider);
         },
       };
       const { acp, server } = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });

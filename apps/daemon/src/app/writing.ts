@@ -1,4 +1,5 @@
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
+import { unlistedModel } from "@aaroncx/backends";
 import {
   BackendSetupError,
   branchOf,
@@ -10,6 +11,7 @@ import {
   discardOwnCopy,
   gatedHarness,
   hasChanges,
+  modelProvider,
   NEEDS_MODEL,
   oneLine,
   onlyTalks,
@@ -29,6 +31,7 @@ import {
   type SessionStore,
   SessionWriteError,
   whyItAsks,
+  whyNotThisModel,
 } from "@aaroncx/engine";
 import {
   type AppErrorCode,
@@ -721,16 +724,21 @@ export class AppWriting {
 
   /**
    * The models a session can change to, on the harness and the provider it has. Of Claude those that its own vendor
-   * named, because the settings of the session's folder decide too. Of monad's own loop only those of the same provider
+   * named, because the settings of the session's folder decide too. Of opencode those of the provider that has the chat, with
+   * the one that it runs on where the list leaves that out. Of monad's own loop only those of the same provider
    * that providers.json names or that are its `ownOnes`: another provider would get the whole conversation, and so would
    * the server of providers.json for a session whose id names an address of its own, which keeps its model.
    */
-  private modelsOf({ id, backend }: SessionRecord, ownOnes: ListedHarness[]): ModelChoice[] {
+  private modelsOf({ id, backend, model: now }: SessionRecord, ownOnes: ListedHarness[]): ModelChoice[] {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       const { writing } = this.options.store;
       const listed = this.options.harnesses().find((entry) => entry.id === backend)?.models;
       const everywhere = listed ?? choices(writing.catalog(backend)) ?? [];
+      if (spec?.kind === "opencode-acp" && now !== undefined) {
+        const its = everywhere.filter((model) => modelProvider(model.id) === modelProvider(now));
+        return its.some((model) => model.id === now) ? its : [unlistedModel(now), ...its];
+      }
       // A vendor names the efforts of the model that runs, so those of the others are what the look at it saw or what any
       // session learned of them.
       const own = choices(writing.catalog(id))?.map((model) => {
@@ -781,7 +789,8 @@ export class AppWriting {
     const model = change.model ?? now.model;
     const chosen = now.models.find((choice) => choice.id === model);
     if (!spec || (model !== undefined && !chosen)) {
-      return no("model_unavailable");
+      const why = whyNotThisModel(record.backend, record.model, model);
+      return no("model_unavailable", why === undefined ? undefined : new Error(why));
     }
     // Which model the vendor runs when none was chosen is not known, so there any effort it named will do.
     const efforts = chosen ? (chosen.efforts ?? []) : now.models.flatMap((choice) => choice.efforts ?? []);

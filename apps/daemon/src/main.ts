@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } f
 import { basename, dirname, join, resolve } from "node:path";
 import {
   appConfigPath,
+  type BackendFactory,
   containmentOf,
   daemonInfoPath,
   daemonPidPath,
@@ -26,11 +27,14 @@ import {
   codexUnavailable,
   createBackendFactory,
   createCodexBackend,
-  createOpencodeBackend,
   createClaudeBackend,
+  createOpencodeBackend,
   HARNESSES,
   lookAtHarness,
   OPENCODE_GATE_ENV,
+  OPENCODE_PROVIDERS,
+  opencodeLooks,
+  opencodeUnavailable,
   otherAddress,
   runCodexGate,
   runOpencodeGate,
@@ -53,7 +57,7 @@ import { createAppControlRoute } from "./app/master.ts";
 import { APP_TEST_ENV, appTestMode, isDefaultStateDir } from "./app/test-mode.ts";
 import { bunIsTooOld, OLDEST_BUN } from "./bun-version.ts";
 import { createControlHandler } from "./control.ts";
-import { Harnesses, receiverOf, unlisted } from "./harnesses.ts";
+import { type GatedKind, Harnesses, receiverOf, unlisted } from "./harnesses.ts";
 import { createMcpRoute, isMcpMountPath } from "./mcp.ts";
 import { createProjectControlRoute } from "./project-control.ts";
 
@@ -237,9 +241,27 @@ const checksMcp = (sessionId: string) =>
 const scratchRoot = join(stateDir, "scratch");
 // Only in test mode, which no real state directory has: a server on this computer in the place of the account's and the
 // model's, and Codex also where it is not available yet, which is how it gets there (decision record 0020).
+const thisKind = [`${process.platform}-${process.arch}`];
 const codexTestServer = testMode ? process.env.MONAD_CODEX_TEST_SERVER : undefined;
-const codexTest = codexTestServer === undefined ? {} : { testServer: codexTestServer, passedOn: [`${process.platform}-${process.arch}`] };
-const startCodex = createCodexBackend(codexTest);
+const codexTest = codexTestServer === undefined ? {} : { testServer: codexTestServer, passedOn: thisKind };
+// The same for opencode (decision record 0021): the server is in the place of every provider, and whatever else opencode asks for
+// goes to a proxy that lets nothing out. A computer's settings for everybody are not the test's.
+const opencodeTestServer = testMode ? process.env.MONAD_OPENCODE_TEST_SERVER : undefined;
+const opencodeTest = opencodeTestServer === undefined ? {} : { passedOn: thisKind, machine: [], proxy: process.env.MONAD_OPENCODE_TEST_PROXY ?? "http://127.0.0.1:9" };
+const testProvider = { package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: opencodeTestServer ?? "", apiKey: "made-up" } };
+const testProviders = opencodeTestServer === undefined ? undefined : Object.fromEntries(OPENCODE_PROVIDERS.map((name) => [name, testProvider]));
+/** A session that does not start says that something changed since the last look at its harness. */
+const noticed =
+  (kind: GatedKind, start: BackendFactory): BackendFactory =>
+  async (...session) => {
+    try {
+      return await start(...session);
+    } catch (error) {
+      harnesses.sessionFailed(kind);
+      throw error;
+    }
+  };
+const lookAtOpencode = opencodeLooks(opencodeTest);
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager: SessionManager = new SessionManager({
@@ -255,15 +277,8 @@ const manager: SessionManager = new SessionManager({
       copiedFrom: (id) => store.writing.copiedFrom(id),
       commandEnvFile: join(stateDir, "claude-command-env.sh"),
     }),
-    codex: async (...session) => {
-      try {
-        return await startCodex(...session);
-      } catch (error) {
-        harnesses.sessionFailed();
-        throw error;
-      }
-    },
-    opencode: createOpencodeBackend(),
+    codex: noticed("codex-acp", createCodexBackend(codexTest)),
+    opencode: noticed("opencode-acp", createOpencodeBackend({ ...opencodeTest, testProviders })),
     native: createNativeBackend({
       scratchRoot,
       shellEnv: "minimal",
@@ -292,8 +307,20 @@ const mcpRoute = createMcpRoute({ manager, daemonToken: token });
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
   lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
-  lookAtCodex: codexLooks({ cwd: stateDir, ...codexTest }),
-  hasCodex: codexUnavailable(process.platform, process.arch, codexTest.passedOn) === undefined,
+  gated: {
+    "codex-acp": { look: codexLooks({ cwd: stateDir, ...codexTest }), isHere: codexUnavailable(process.platform, process.arch, codexTest.passedOn) === undefined },
+    "opencode-acp": {
+      look: async (signal, again) => {
+        const look = await lookAtOpencode(signal, again);
+        if (look.models !== undefined) {
+          // Its sessions say nothing of models, so this is what is known of them after the next start of monadd.
+          store.writing.setCatalog("opencode-acp", { models: look.models });
+        }
+        return look;
+      },
+      isHere: opencodeUnavailable(process.platform, process.arch, opencodeTest.passedOn) === undefined,
+    },
+  },
   native: (found) => nativeSetup(process.env, [], found),
   isListening,
   lookAtServer: (baseURL, only) => lookAtServer(baseURL, { only }),

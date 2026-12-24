@@ -1,4 +1,4 @@
-import { CODEX_HINTS, CODEX_UNKNOWN, type GatedLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
+import { CODEX_HINTS, CODEX_UNKNOWN, type GatedLook, type HarnessLook, HARNESSES, OPENCODE_HINTS, OPENCODE_UNKNOWN } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
@@ -69,22 +69,40 @@ export function receiverOf(backend: string, env: Record<string, string | undefin
 /** An entry that a phone can get too. Its `detail` is for the computer alone. */
 export type ListedHarness = MachineBackend & Pick<HarnessEntry, "detail">;
 
-/** The entry of Codex, in the states that a list has: one that monad does not start here is as good as not set up. */
-function codexEntry(look: GatedLook): ListedHarness {
-  const { id, name } = HARNESSES["codex-acp"];
-  return { id: "codex-acp", name, harness: { id, name }, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
+/**
+ * The harnesses that monad starts behind a gate of its own, in the order of the list, with what is said of one that hangs and
+ * before the first look.
+ */
+const GATED = {
+  "codex-acp": { hangs: CODEX_HINTS.unreachable, unknown: CODEX_UNKNOWN },
+  "opencode-acp": { hangs: OPENCODE_HINTS.unreachable, unknown: OPENCODE_UNKNOWN },
+} as const;
+export type GatedKind = keyof typeof GATED;
+const GATED_KINDS = Object.keys(GATED) as GatedKind[];
+const isGatedKind = (id: string): id is GatedKind => Object.hasOwn(GATED, id);
+
+/** The entry of such a one, in the states that a list has: one that monad does not start here is as good as not set up. */
+function gatedEntry(kind: GatedKind, look: GatedLook): ListedHarness {
+  const { id, name } = HARNESSES[kind];
+  return { id: kind, name, harness: { id, name }, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
 }
 
+const gatedEntries = (looks: Partial<Record<GatedKind, GatedLook>>): ListedHarness[] =>
+  GATED_KINDS.flatMap((kind) => {
+    const look = looks[kind];
+    return look === undefined ? [] : [gatedEntry(kind, look)];
+  });
+
 /**
- * The list, from what was seen. Claude is always first, Codex right after it where it is available, and monad's own loop is
- * in it without a model too. `seen` says how a server on this computer stands.
+ * The list, from what was seen. Claude is always first, Codex and opencode right after it where they are available (`gated`),
+ * and monad's own loop is in it without a model too. `seen` says how a server on this computer stands.
  */
 export function harnessList(
   claude: HarnessLook,
   native: NativeSetup,
   computer: Computer,
   seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
-  codex?: GatedLook,
+  gated: Partial<Record<GatedKind, GatedLook>> = {},
 ): ListedHarness[] {
   const { id, name } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { ...HARNESSES.native };
@@ -94,7 +112,7 @@ export function harnessList(
     return place && { provider: providerOf(place, computer) };
   };
   const asked = new Map((native.servers ?? []).map(({ provider, look }) => [provider, look]));
-  const list: ListedHarness[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }, ...(codex ? [codexEntry(codex)] : [])];
+  const list: ListedHarness[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }, ...gatedEntries(gated)];
   for (const { id, model, holdsLittle, onlyTalks } of native.models) {
     const place = places.get(providerName(id));
     const look = !place
@@ -228,13 +246,18 @@ class Kept<T> {
 
 const UNKNOWN: HarnessLook = { state: "unknown" };
 
+export interface GatedOptions {
+  /** The same as `lookAtClaude` for this one (codexLooks, opencodeLooks). With `again` it goes by nothing that a look saw before. */
+  look: (signal: AbortSignal, again: boolean) => Promise<GatedLook>;
+  /** Whether it is available on this kind of computer. Where it is not, no phone hears of it: nobody can change that. */
+  isHere: boolean;
+}
+
 export interface HarnessesOptions {
   /** Looks whether Claude Code could run a session now. Never throws, and ends its program when the signal aborts. */
   lookAtClaude: (signal: AbortSignal) => Promise<HarnessLook>;
-  /** The same for Codex (codexLooks). With `again` it goes by nothing that a look saw before. */
-  lookAtCodex: (signal: AbortSignal, again: boolean) => Promise<GatedLook>;
-  /** Whether Codex is available on this kind of computer. Where it is not, no phone hears of it: nobody can change that. */
-  hasCodex: boolean;
+  /** Codex and opencode. */
+  gated: Record<GatedKind, GatedOptions>;
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
   native: (found: Found) => NativeSetup;
   isListening: (baseURL: string) => Promise<boolean>;
@@ -248,9 +271,9 @@ export interface HarnessesOptions {
 export class Harnesses {
   private readonly stopping = new AbortController();
   private readonly claude: Kept<HarnessLook>;
-  private readonly codex: Kept<GatedLook>;
-  /** The next look at Codex starts it. */
-  private again = false;
+  private readonly gated: Record<GatedKind, Kept<GatedLook>>;
+  /** The next look at these starts them. */
+  private readonly again = new Set<GatedKind>();
   /** The servers on this computer that are only knocked at, by their address: two names can be one server. */
   private readonly servers = new Map<string, Kept<HarnessLook>>();
   /** Those that are asked for their models, by what has to be there and the address. */
@@ -258,23 +281,20 @@ export class Harnesses {
 
   constructor(private readonly options: HarnessesOptions) {
     this.claude = new Kept(() => options.lookAtClaude(this.stopping.signal), lookCounts);
-    this.codex = new Kept(() => {
-      const { again } = this;
-      this.again = false;
-      return options.lookAtCodex(this.stopping.signal, again);
-    }, lookCounts);
+    const kept = (kind: GatedKind) => new Kept(() => options.gated[kind].look(this.stopping.signal, this.again.delete(kind)), lookCounts);
+    this.gated = { "codex-acp": kept("codex-acp"), "opencode-acp": kept("opencode-acp") };
   }
 
-  /** After a look that begins from now on and starts Codex, whatever another one saw before. */
-  private tryCodex(): Promise<GatedLook> {
-    this.again = true;
-    return this.codex.anew();
+  /** After a look that begins from now on and starts this one, whatever another look saw before. */
+  private tryIt(kind: GatedKind): Promise<GatedLook> {
+    this.again.add(kind);
+    return this.gated[kind].anew();
   }
 
-  /** A session with Codex did not start. Where the next one would not either, the list says so in a moment. */
-  sessionFailed(): void {
+  /** A session with this one did not start. Where the next one would not either, the list says so in a moment. */
+  sessionFailed(kind: GatedKind): void {
     if (!this.stopping.signal.aborted) {
-      void this.tryCodex();
+      void this.tryIt(kind);
     }
   }
 
@@ -283,19 +303,25 @@ export class Harnesses {
     return this.listed(this.native((server) => server.now()), computer);
   }
 
-  /** The list for the computer's own person, after a new look at everything: Codex is always in it, with the reason, and without its models. */
+  /**
+   * The list for the computer's own person, after a new look at everything: Codex and opencode are always in it, with the reason, and
+   * without their models and what a list of them says.
+   */
   async look(computer: Computer): Promise<HarnessEntry[]> {
-    const codex = this.tryCodex(); // Somebody can have signed in just now, or wants to know why no session starts.
-    const asked: Promise<unknown>[] = [this.claude.fresh(), codex];
+    // Somebody can have signed in just now, or wants to know why no session starts.
+    const gated = GATED_KINDS.map(async (kind): Promise<HarnessEntry> => {
+      const { models: _models, hint, ...seen } = await this.tryIt(kind);
+      return { ...gatedEntry(kind, seen), ...(hint === undefined || seen.state === "ready" ? {} : { hint }), state: seen.state };
+    });
+    const asked: Promise<unknown>[] = [this.claude.fresh(), ...gated];
     const strangers: Promise<unknown>[] = [];
     const native = this.native((server, place) => {
       (isStranger(place, server.seen) ? strangers : asked).push(server.fresh());
       return server.seen;
     });
     await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh()), atMost(CATCH_UP_MS, Promise.all(strangers))]);
-    const { models: _models, ...seen } = await codex;
-    const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer).filter(({ id }) => id !== "codex-acp") as [ListedHarness, ...ListedHarness[]];
-    return [claude, { ...codexEntry(seen), state: seen.state }, ...rest];
+    const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer).filter(({ id }) => !isGatedKind(id)) as [ListedHarness, ...ListedHarness[]];
+    return [claude, ...(await Promise.all(gated)), ...rest];
   }
 
   /**
@@ -320,13 +346,14 @@ export class Harnesses {
 
   /**
    * Waits for a look at the server of a model that somebody names and that the list does not have: it can be there since a
-   * moment ago, or monadd has just started. The same for Codex, which starts only where it is ready: somebody can have signed
-   * in, or out, since the last look. Whoever calls judges everything after that.
+   * moment ago, or monadd has just started. The same for Codex and opencode, which start only where they are ready: somebody can
+   * have signed in, or out, since the last look. Whoever calls judges everything after that.
    */
   async lookFor(backend: string): Promise<void> {
-    if (parseBackendId(backend)?.kind === "codex-acp") {
-      if (this.options.hasCodex && !(await atMost(CODEX_LOOK_FOR_MS, this.codex.anew()))) {
-        this.codex.seen = { state: "unreachable", hint: CODEX_HINTS.unreachable }; // Until the look ends. What was seen before is no answer.
+    if (isGatedKind(backend)) {
+      const kept = this.gated[backend];
+      if (this.options.gated[backend].isHere && !(await atMost(GATED_LOOK_FOR_MS, kept.anew()))) {
+        kept.seen = { state: "unreachable", hint: GATED[backend].hangs }; // Until the look ends. What was seen before is no answer.
       }
       return;
     }
@@ -343,13 +370,14 @@ export class Harnesses {
   /** monadd stops: a vendor's program that is being asked ends first. A question to a server is let go. */
   async close(): Promise<void> {
     this.stopping.abort();
-    await Promise.all([this.claude.idle(), this.codex.idle()]);
+    await Promise.all([this.claude.idle(), ...GATED_KINDS.map((kind) => this.gated[kind].idle())]);
   }
 
   private listed(native: NativeSetup, computer: Computer): ListedHarness[] {
     const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, kept.now() ?? UNKNOWN]));
-    const codex = this.options.hasCodex ? (this.codex.now() ?? CODEX_UNKNOWN) : undefined;
-    return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), codex);
+    const here = GATED_KINDS.filter((kind) => this.options.gated[kind].isHere);
+    const gated = Object.fromEntries(here.map((kind) => [kind, this.gated[kind].now() ?? GATED[kind].unknown]));
+    return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), gated);
   }
 
   /** What there is for monad's own loop, with what `seen` gives of each server that is asked. Any other is forgotten. */
@@ -404,8 +432,8 @@ const CATCH_UP_MS = 500;
 /** For a port where nobody was the last time. A server that was started there a moment ago answers in less. */
 const STRANGER_MS = 100;
 const LOOK_FOR_MS = 2000;
-/** A start of a session takes some seconds too, and a look at Codex one at most, but where Codex hangs. */
-const CODEX_LOOK_FOR_MS = 20_000;
+/** A start of a session takes some seconds too, and a look at Codex or opencode three at most, but where it hangs. */
+const GATED_LOOK_FOR_MS = 20_000;
 /** Whether it was done by then. */
 async function atMost(ms: number, done: Promise<unknown>): Promise<boolean> {
   const { promise: late, resolve } = Promise.withResolvers<false>();

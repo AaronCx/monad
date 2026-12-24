@@ -5,7 +5,7 @@ import type { GatedLook } from "../harness.ts";
 import { type AskOptions, askOpencode, modelsOf } from "./ask.ts";
 import { OPENCODE_HARNESS } from "./harness.ts";
 import { machinePlaces, machineSettings } from "./home.ts";
-import { leftOut, type OpencodeOffer, offerOf } from "./models.ts";
+import { leftOut, type OpencodeOffer, offerOf, readyWith } from "./models.ts";
 import { opencodeUnavailable, requireOpencodeAsPinned, resolveOpencode } from "./program.ts";
 import { startTried } from "./run.ts";
 import { endServer } from "./server.ts";
@@ -108,7 +108,7 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
     }
     const { offer } = started;
     const hint = leftOut(offer);
-    return { state: "ready", ...(hint === undefined ? {} : { hint }), detail: `Signed in with ${offer.signedIn.join(", ")}.`, version, models: offer.models };
+    return { state: "ready", ...(hint === undefined ? {} : { hint }), detail: readyWith(offer), version, models: offer.models };
   };
 
   return async (signal, again = false) => {

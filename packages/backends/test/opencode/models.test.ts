@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { LISTED_OF_EACH, leftOut, ModelsSchema, offerOf, type OpencodeModel } from "../../src/opencode/models.ts";
+import { LISTED_OF_EACH, leftOut, ModelsSchema, offerOf, type OpencodeModel, readyWith } from "../../src/opencode/models.ts";
 
 /** The list of opencode's models for a phone (decision record 0021): who gets the chat, what it costs, and which of hundreds. */
 
@@ -70,8 +70,8 @@ test("only what monad lets opencode use and what can do the work of a session is
     model("google/deep-research", 0, { capabilities: { tools: false, output: ["text"] } }),
     model("google/voice", 0, { capabilities: { tools: true, output: ["audio"] } }),
   ];
-  expect(offerOf(all)).toMatchObject({ signedIn: ["Anthropic"], models: [{ id: "anthropic/claude" }], left: [] });
-  expect(offerOf([])).toEqual({ signedIn: [], models: [], left: [] });
+  expect(offerOf(all)).toMatchObject({ signedIn: ["Anthropic"], models: [{ id: "anthropic/claude" }], haveMore: [] });
+  expect(offerOf([])).toEqual({ signedIn: [], models: [], haveMore: [] });
 });
 
 test("the newest of each family comes first, and a kind of another model after all that are none", () => {
@@ -102,8 +102,10 @@ test("a provider with hundreds fills no list, and the list says so", () => {
   expect(offer.models).toHaveLength(2 * LISTED_OF_EACH + 1);
   expect(offer.models.find(({ id }) => id.startsWith("openrouter/"))?.id).toBe("openrouter/maker/m311");
   expect(leftOut(offer)).toBe(
-    "This list has the newest models: 60 of 80 from OpenAI, 60 of 312 from OpenRouter. A session with any other one starts on the computer. All of them are there with: monad harness models opencode",
+    "OpenAI and OpenRouter have more models than this list. For any other one start the session on the computer: monad harness models opencode",
   );
+  expect(leftOut(offerOf(many("openrouter", 312)))).toStartWith("OpenRouter has more models than this list. ");
+  expect(readyWith(offer)).toBe("opencode is signed in with OpenAI, Google and OpenRouter. For its models run: monad harness models opencode");
 });
 
 test("nothing is kept of what opencode says beside it, which can name an account", () => {

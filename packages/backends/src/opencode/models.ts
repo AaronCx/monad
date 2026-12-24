@@ -66,6 +66,12 @@ function choiceOf(model: OpencodeModel): ModelChoice {
   };
 }
 
+/** What is known of a model that no list has, as one that somebody named at the computer. Who gets the chat is a part of its name. */
+export function unlistedModel(id: string): ModelChoice {
+  const provider = modelProvider(id);
+  return { id, name: `${id.slice(provider.length + 1)} (${PROVIDER_NAMES[provider] ?? provider})` };
+}
+
 /** So many models of one provider are in the list for a phone. OpenRouter alone has more than three hundred. */
 export const LISTED_OF_EACH = 60;
 
@@ -97,13 +103,13 @@ export interface OpencodeOffer {
   signedIn: string[];
   /** The models that a phone gets to choose from. */
   models: ModelChoice[];
-  /** How many of whose are in it, and of how many: of those with more than it has. */
-  left: Array<{ with: string; listed: number; all: number }>;
+  /** Who of them has more models than it has. */
+  haveMore: string[];
 }
 
 /** What there is to choose from, of all that opencode has: the models of the providers that monad lets it use. */
 export function offerOf(all: OpencodeModel[]): OpencodeOffer {
-  const offer: OpencodeOffer = { signedIn: [], models: [], left: [] };
+  const offer: OpencodeOffer = { signedIn: [], models: [], haveMore: [] };
   for (const provider of OPENCODE_PROVIDERS) {
     const models = all.filter((model) => modelProvider(fullName(model)) === provider && canWork(model));
     const [one] = models;
@@ -114,14 +120,20 @@ export function offerOf(all: OpencodeModel[]): OpencodeOffer {
     offer.signedIn.push(signedInWith(one));
     offer.models.push(...listed.map(choiceOf));
     if (listed.length < models.length) {
-      offer.left.push({ with: signedInWith(one), listed: listed.length, all: models.length });
+      offer.haveMore.push(signedInWith(one));
     }
   }
   return offer;
 }
 
-/** What the list says of the models that it leaves out, for a person with a phone; undefined where it has all. */
-export function leftOut({ left }: OpencodeOffer): string | undefined {
-  const parts = left.map(({ with: name, listed, all }) => `${listed} of ${all} from ${name}`);
-  return parts.length === 0 ? undefined : `This list has the newest models: ${parts.join(", ")}. A session with any other one starts on the computer. All of them are there with: monad harness models opencode`;
-}
+/** Names in a sentence: "OpenAI, Google and xAI". */
+const together = (names: string[]): string => new Intl.ListFormat("en-GB").format(names);
+
+/** What a person with a phone reads of a list that has not every model; undefined where it has. */
+export const leftOut = ({ haveMore }: OpencodeOffer): string | undefined =>
+  haveMore.length === 0
+    ? undefined
+    : `${together(haveMore)} ${haveMore.length === 1 ? "has" : "have"} more models than this list. For any other one start the session on the computer: monad harness models opencode`;
+
+/** What the computer's own person reads of an opencode that is ready: with whom they are signed in, and never with which account. */
+export const readyWith = ({ signedIn }: OpencodeOffer): string => `opencode is signed in with ${together(signedIn)}. For its models run: monad harness models opencode`;
