@@ -9,13 +9,13 @@ import { GateError } from "../codex/gate.ts";
 import { holdsOwnFiles, isRunning } from "../codex/start.ts";
 import { AllowedCommands } from "./commands.ts";
 import { GATE_NAME, notAsWritten, writeFolder, writeGate, writeLock, type Wrote } from "./files.ts";
-import { machinePlaces, machineSettings, opencodeHome, opencodeSettings, type ProviderSettings } from "./home.ts";
+import { machinePlaces, machineSettings, opencodeHome, opencodeSettings, type SettingsOptions } from "./home.ts";
 import { opencodeUnavailable, requireOpencodeAsPinned, resolveOpencode } from "./program.ts";
 import { TrialModel, writeBait } from "./trial.ts";
 
 type Env = Record<string, string | undefined>;
 
-export interface OpencodeStartOptions {
+export interface OpencodeStartOptions extends Pick<SettingsOptions, "provider" | "connect" | "testProviders"> {
   /** The session's folder. */
   cwd: string;
   /** monad's own environment. opencode gets nothing of it, and an allowed command what a vendor's program gets (defaultChildEnv). */
@@ -26,13 +26,12 @@ export interface OpencodeStartOptions {
   strangersConfig?: boolean;
   signal?: AbortSignal;
   /**
-   * For tests: the kinds of computer that count as passed, what starts the gate, the places of the computer's settings, providers
-   * with their servers on this computer, and a server there in place of a proxy, so that opencode reaches no other one.
+   * For tests: the kinds of computer that count as passed, what starts the gate, the places of the computer's settings, and a
+   * server on this computer in place of a proxy, so that opencode reaches no other one.
    */
   passedOn?: readonly string[];
   gateProgram?: string[];
   machine?: string[];
-  testProviders?: Record<string, ProviderSettings>;
   testProxy?: string;
 }
 
@@ -91,7 +90,7 @@ async function programOf(env: Env): Promise<string> {
  * not there. It starts nothing itself.
  */
 export async function prepareOpencodeStart(options: OpencodeStartOptions): Promise<OpencodeStart> {
-  const { cwd, env = process.env, signal, machine = machinePlaces(), testProxy } = options;
+  const { cwd, env = process.env, signal, machine = machinePlaces(), provider, connect, testProviders, testProxy } = options;
   const unavailable = opencodeUnavailable(process.platform, process.arch, options.passedOn);
   if (unavailable !== undefined) {
     throw new GateError(unavailable);
@@ -162,7 +161,7 @@ export async function prepareOpencodeStart(options: OpencodeStartOptions): Promi
         HGRCSKIPREPO: "1",
         // It would run commands through another program of its own, if there were one.
         OPENCODE_PTY_BIN: join(process.execPath, "no-program"),
-        OPENCODE_CONFIG_CONTENT: opencodeSettings({ gate, trialServer: trial.url, testProviders: options.testProviders }),
+        OPENCODE_CONFIG_CONTENT: opencodeSettings({ gate, trialServer: trial.url, provider, connect, testProviders }),
         OPENCODE_CONFIG_PROJECT_DISABLE: "1",
         OPENCODE_DISABLE_PROJECT_CONFIG: "1",
         OPENCODE_DISABLE_CLAUDE_CODE: "1",

@@ -7,6 +7,8 @@ import {
   type BackendFactory,
   type BackendHooks,
   BackendSetupError,
+  modelProvider,
+  NEEDS_MODEL,
   type RunOptions,
   type SessionBackend,
   SessionOptionError,
@@ -16,7 +18,7 @@ import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
 import { OPENCODE_HARNESS } from "./harness.ts";
-import { OPENCODE_PROVIDERS, opencodeHome } from "./home.ts";
+import { OPENCODE_PROVIDERS, opencodeHome, PROVIDER_NAMES } from "./home.ts";
 import { endServer, serverOf } from "./server.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
 import { type Heard, tryOpencode } from "./trial.ts";
@@ -36,8 +38,7 @@ const NOT_THERE = -32602;
 /** opencode's code for a provider that wants money first. Its message is the provider's, for a person. */
 const LIMIT_REACHED = -32003;
 
-const SIGN_IN = "opencode is not signed in. On the computer run: monad harness login opencode";
-const NO_MODEL = "This session has no model yet, and opencode takes none by itself. Pick one for it";
+const signInAt = (provider: string): string => `opencode is not signed in with ${PROVIDER_NAMES[provider] ?? provider}. On the computer run: monad harness login opencode`;
 const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
 const ENDED_BEFORE = "opencode ended before it had the message";
 const FAILED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
@@ -65,9 +66,6 @@ const saying = (sentence: string): RequestError => new RequestError(INTERNAL, se
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const codeOf = (error: unknown): number | undefined => (error instanceof RequestError ? error.code : undefined);
-
-/** Whose model it is, by opencode's name for it: `anthropic/claude-sonnet-4-6`. */
-const providerOf = (model: string): string => model.split("/")[0] ?? "";
 
 /** A no to a question of opencode's. */
 function no({ options }: RequestPermissionRequest): RequestPermissionResponse {
@@ -126,14 +124,20 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
     if (!existsSync(record.cwd)) {
       throw new BackendSetupError(`the folder of the session is not there: ${record.cwd}`, "The folder of this session is not there any more");
     }
-    const allowed = [...OPENCODE_PROVIDERS, ...Object.keys(options.testProviders ?? {})];
+    if (record.model === undefined) {
+      throw new BackendSetupError(NEEDS_MODEL, NEEDS_MODEL, "model");
+    }
+    const provider = modelProvider(record.model);
+    if (![...OPENCODE_PROVIDERS, ...Object.keys(options.testProviders ?? {})].includes(provider)) {
+      throw new SessionOptionError("model", `monad does not let opencode use the model "${record.model}"`);
+    }
     let start: OpencodeStart | undefined;
     let acp: AcpClientBackend | undefined;
     let backend: OpencodeBackend | undefined;
     /** What opencode says before the session has it. */
     const heard: Heard = { updates: [], questions: [] };
     try {
-      const ready = await prepareOpencodeStart({ ...rest, cwd: record.cwd, trust: record.trust, signal });
+      const ready = await prepareOpencodeStart({ ...rest, cwd: record.cwd, trust: record.trust, provider, signal });
       start = ready;
       let offered: string[] = [];
       const ours: BackendHooks = {
@@ -148,7 +152,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
         },
         setAgentSessionId: (id) => void (backend !== undefined && hooks.setAgentSessionId(id)),
         noteOffer: ({ models: all }) => {
-          const models = all.filter(({ id }) => allowed.includes(providerOf(id)));
+          const models = all.filter(({ id }) => modelProvider(id) === provider);
           offered = models.map(({ id }) => id);
           if (backend !== undefined) {
             hooks.noteOffer?.({ models });
@@ -172,11 +176,11 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
       );
       const server = await serverOf(acp.pid, ready.command);
       await tryOpencode({ acp, model: ready.trial, commands: ready.commands, bait: ready.bait, heard });
-      backend = new OpencodeBackend(acp, server, ready, hooks, allowed, () => offered);
+      backend = new OpencodeBackend(acp, server, ready, hooks, provider, () => offered);
       await converse(acp, record.agentSessionId, hooks);
       acp.noteOffer();
       if (offered.length === 0) {
-        throw new BackendSetupError(SIGN_IN, SIGN_IN);
+        throw new BackendSetupError(signInAt(provider), signInAt(provider));
       }
       await backend.begin({ model: record.model, effort: record.effort });
       return backend;
@@ -189,7 +193,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
       if (error instanceof GateError) {
         throw new BackendSetupError(error.message, forAnyone(error.message));
       }
-      throw codeOf(error) === NOT_SIGNED_IN ? new BackendSetupError(SIGN_IN, SIGN_IN) : new BackendSetupError(messageOf(error), "opencode did not start");
+      throw codeOf(error) === NOT_SIGNED_IN ? new BackendSetupError(signInAt(provider), signInAt(provider)) : new BackendSetupError(messageOf(error), "opencode did not start");
     }
   };
 }
@@ -242,8 +246,9 @@ class OpencodeBackend implements SessionBackend {
     private readonly server: number | undefined,
     private readonly start: OpencodeStart,
     private readonly hooks: BackendHooks,
-    private readonly providers: string[],
-    /** The models that it offers now, of those that monad lets it use. */
+    /** Who gets the chat, by opencode's name for them. */
+    private readonly provider: string,
+    /** The models of that one which it offers now. */
     private readonly offered: () => string[],
   ) {
     this.calls = new OpencodeCalls(start.folder);
@@ -271,19 +276,14 @@ class OpencodeBackend implements SessionBackend {
   }
 
   /** opencode offers only what its settings let it, and monad's own two of the trial, which are for no session. */
-  private mayRunOn({ model }: Wanted): void {
+  private mayRunOn({ model = "" }: Wanted): void {
     const offered = this.offered();
-    if (model === undefined || offered.includes(model)) {
+    if (offered.includes(model)) {
       return;
     }
-    if (!this.providers.includes(providerOf(model))) {
-      throw new SessionOptionError("model", `monad does not let opencode use the model "${model}"`);
-    }
     // One provider can have hundreds, and a phone reads this too.
-    const near = offered.filter((id) => providerOf(id) === providerOf(model));
-    const names = near.length > 0 ? near : offered;
-    const more = names.length > NAMED ? ` and ${names.length - NAMED} more` : "";
-    throw new SessionOptionError("model", `opencode does not offer the model "${model}" (offered: ${names.slice(0, NAMED).join(", ")}${more})`);
+    const more = offered.length > NAMED ? ` and ${offered.length - NAMED} more` : "";
+    throw new SessionOptionError("model", `opencode does not offer the model "${model}" (offered: ${offered.slice(0, NAMED).join(", ")}${more})`);
   }
 
   update(params: Parameters<BackendHooks["onUpdate"]>[0]): void {
@@ -378,9 +378,6 @@ class OpencodeBackend implements SessionBackend {
       throw saying(SHORTEN_ALONE);
     }
     this.mayRunOn(this.wanted);
-    if (this.wanted.model === undefined) {
-      throw new BackendSetupError(NO_MODEL, NO_MODEL, "model");
-    }
     let isSent = false;
     let kept: unknown;
     this.calls.begin();
@@ -472,7 +469,7 @@ class OpencodeBackend implements SessionBackend {
     if (code === NOT_SIGNED_IN) {
       // A provider that takes the key no more. The next message gets an opencode with the sign-in of then.
       this.end();
-      return saying(SIGN_IN);
+      return saying(signInAt(this.provider));
     }
     if (code === LIMIT_REACHED) {
       return saying(messageOf(error));

@@ -115,7 +115,7 @@ describe.skipIf(NOT_HERE)("opencode does not start", () => {
   const refusal = async (bench: OpencodeBench, options: Parameters<OpencodeBench["monad"]>[0] = {}, cwd = bench.repo) => {
     const log = spyOn(console, "error").mockImplementation(() => {});
     try {
-      const error = await bench.monad(options).open({ backend: "claude-acp", model: PLAIN, cwd }).then(() => undefined, (error) => error);
+      const error = await bench.monad(options).open({ backend: "opencode-acp", model: PLAIN, cwd }).then(() => undefined, (error) => error);
       return [error?.message, error?.shown];
     } finally {
       log.mockRestore();

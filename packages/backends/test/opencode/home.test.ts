@@ -50,6 +50,24 @@ test("the providers are a list of what may be, and nothing on the computer or fo
   expect(effectOf("experimental.tool.auto", "shell:ls")).toBe("deny");
 });
 
+test("a session gets the provider of its model and no other, and what asks another one for its models is off", () => {
+  const testProviders = Object.fromEntries(["anthropic", "openrouter"].map((name) => [name, { settings: { baseURL: "http://127.0.0.1:2", apiKey: "made-up" } }]));
+  for (const provider of OPENCODE_PROVIDERS) {
+    const own = settings({ provider, testProviders });
+    expect(OPENCODE_PROVIDERS.filter((name) => effectOf("provider.use", name, own) === "allow")).toEqual([provider]);
+    expect(effectOf("provider.use", "monad-trial", own)).toBe("allow");
+    expect(Object.keys(own.providers)).toEqual([...(provider in testProviders ? [provider] : []), "monad-trial"]);
+    const off = own.plugins.filter((name: string) => /openrouter|copilot/.test(name));
+    const both = [["openrouter", "-opencode.provider.openrouter"], ["github-copilot", "-opencode.provider.github.copilot"]] as const;
+    expect(off).toEqual(both.filter(([name]) => name !== provider).map(([, plugin]) => plugin));
+  }
+});
+
+test("only the command for a sign-in lets opencode make one, with the one provider that somebody picked", () => {
+  const own = settings({ connect: ["xai"] });
+  expect(OPENCODE_PROVIDERS.filter((name) => effectOf("integration.connect", name, own) === "allow")).toEqual(["xai"]);
+});
+
 test("no message goes to a model for a title, and without a choice every message goes to monad's own", () => {
   const { agents, model, providers, shell } = settings();
   expect(agents).toEqual({ title: { disabled: true } });

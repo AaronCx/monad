@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { within } from "../fixtures/codex.ts";
 import { forever, shell, tool } from "../fixtures/fake-chat.ts";
-import { NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN, providerAt } from "../fixtures/opencode.ts";
+import { NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN, providerAt, signedIn } from "../fixtures/opencode.ts";
 
 /**
  * A session with the pinned opencode through monad's own session manager (decision record 0021): what a person sees and can do
@@ -64,7 +64,7 @@ const isRunning = (pid: number): boolean => {
 const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
 
 describe.skipIf(NOT_HERE)("the model of a session", () => {
-  const backend = "claude-acp"; // What the sessions of these tests are called (OpencodeChat.open).
+  const backend = "opencode-acp";
 
   test("is the one that a person picked, with its effort, and nobody else gets a word of the chat", async () => {
     const { bench } = setUp();
@@ -89,15 +89,26 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
     expect([bench.model.others, bench.outside]).toEqual([[], []]);
   }, LIMIT);
 
-  test("is never one that opencode picks: without a model a message waits, and says so", async () => {
+  test("is never one that opencode picks: without a model no session is made", async () => {
     const { bench } = setUp();
-    const chat = await OpencodeChat.open(bench, { model: undefined });
-    const { ended } = await chat.turn(["hello"], "no", "one");
-    const why = "This session has no model yet, and opencode takes none by itself. Pick one for it. The message waits: choose another model, and it is sent.";
-    expect([ended, bench.model.requests]).toEqual([why, []]);
-    chat.monad.manager.setOptions(chat.id, { backend, model: PLAIN });
-    await until("what waited", () => bench.model.requests.length === 1 && !chat.monad.manager.inTurn(chat.id));
-    expect(bench.model.requests[0]?.text).toContain('"one"');
+    const monad = bench.monad();
+    const said = await monad.open({ backend, model: undefined }).then(() => "started", (error) => error.message);
+    expect([said, monad.manager.list()]).toEqual(["opencode takes no model by itself. Pick one for this chat.", []]);
+  }, LIMIT);
+
+  test("says who gets the chat, and nobody else hears of it, whoever else somebody signed in with", async () => {
+    const { bench } = setUp();
+    await signedIn(bench, "anthropic", "openrouter", "copilot", "chatgpt");
+    const monad = bench.monad({ testProviders: { anthropic: providerAt(bench.model.url, ["claude"]), openai: providerAt(bench.model.url, ["gpt"]) } });
+    const chat = await OpencodeChat.open(bench, { model: "anthropic/claude" }, monad);
+    await chat.turn(["hello"]);
+    // Without the others off, opencode asks openrouter.ai and api.github.com for their models as each session starts.
+    expect([bench.model.requests.map(({ model }) => model), bench.outside]).toEqual([["claude"], []]);
+    // And in that session there is no model of another one, whatever would ask for it.
+    expect(() => chat.monad.manager.setOptions(chat.id, { backend, model: "openai/gpt" })).toThrow("A chat with opencode stays with the provider that it began with");
+    expect(await OpencodeChat.open(bench, { model: "google/none" }, monad).then(() => "started", (error) => error.message)).toBe(
+      "opencode is not signed in with Google. On the computer run: monad harness login opencode",
+    );
   }, LIMIT);
 
   test("is one of a provider that monad knows, or none", async () => {
@@ -107,8 +118,8 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
     const said = async (model: string, monad = bench.monad()) => await OpencodeChat.open(bench, { model }, monad).then(() => "started", (error) => error.message);
     expect(await said("mistral/large")).toBe('monad does not let opencode use the model "mistral/large"');
     expect(await said("monad-trial/trial")).toBe('monad does not let opencode use the model "monad-trial/trial"');
-    // Of what there is monad names none that it would refuse: not the two of its own trial.
-    expect(await said("anthropic/claude-sonnet-4-6")).toBe('opencode does not offer the model "anthropic/claude-sonnet-4-6" (offered: fake/gpt-6, fake/m1)');
+    // Of what there is monad names none that it would refuse: not the two of its own trial, and none of another provider.
+    expect(await said("fake/gone")).toBe('opencode does not offer the model "fake/gone" (offered: fake/gpt-6, fake/m1)');
     const models = Array.from({ length: 60 }, (_, index) => `made-up/m${index}`);
     const many = { anthropic: providerAt(bench.model.url, ["claude"]), openrouter: providerAt(bench.model.url, models), xai: providerAt(bench.model.url, ["grok"]) };
     expect(await said("openrouter/gone", bench.monad({ testProviders: many }))).toMatch(/^opencode does not offer the model "openrouter\/gone" \(offered: (openrouter\/\S+, ){4}openrouter\/\S+ and \d+ more\)$/);
@@ -123,8 +134,8 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
 
   test("is there after a sign-in: without one no session starts, and it says what to do", async () => {
     const { bench } = setUp();
-    const say = "opencode is not signed in. On the computer run: monad harness login opencode";
-    const error = await bench.monad({ testProviders: {} }).open({ model: "openai/gpt-6" }).then(() => undefined, (error) => error);
+    const say = "opencode is not signed in with OpenAI. On the computer run: monad harness login opencode";
+    const error = await bench.monad().open({ backend, model: "openai/gpt-6" }).then(() => undefined, (error) => error);
     expect([error?.message, error?.shown]).toEqual([say, say]);
   }, LIMIT);
 });
@@ -413,7 +424,7 @@ describe.skipIf(NOT_HERE)("a provider that does not answer", () => {
     const { bench, logged } = setUp();
     const chat = await OpencodeChat.open(bench);
     bench.model.instead = refuse(401, "bad key made-up-1234");
-    expect((await chat.turn([])).ended).toBe("opencode is not signed in. On the computer run: monad harness login opencode");
+    expect((await chat.turn([])).ended).toBe("opencode is not signed in with fake. On the computer run: monad harness login opencode");
     bench.model.instead = undefined;
     expect((await chat.turn(["hello"])).ended).toBe("end_turn");
     expect(logged()).not.toContain("made-up-1234");
