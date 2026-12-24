@@ -126,7 +126,8 @@ enum Gallery {
                 return talk.outbox.isEmpty
             },
         ]
-        return (screens + notices + models + messages + PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
+        let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
+        return (screens + notices + models + messages + steps + AgreementStep.allCases.map(\.shot)).sorted { $0.name < $1.name }
     }
 
     private static func pictures(of step: StartStep) -> [Shot] {
