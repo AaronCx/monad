@@ -1,0 +1,272 @@
+import { existsSync, realpathSync } from "node:fs";
+import { type PromptRequest, type PromptResponse, RequestError } from "@agentclientprotocol/sdk";
+import { ENGINE_VERSION } from "@aaroncx/checks";
+import { type BackendFactory, type BackendHooks, BackendSetupError, type RunOptions, type SessionBackend, SessionOptionError } from "@aaroncx/engine";
+import { AcpClientBackend } from "../acp-client.ts";
+import { CodexCalls } from "./calls.ts";
+import { GateError, REFUSED } from "./gate.ts";
+import { CODEX_HARNESS, ownEfforts } from "./harness.ts";
+import { codexHome, machineFolder } from "./home.ts";
+import { type CodexStart, type CodexStartOptions, prepareCodexStart } from "./start.ts";
+
+type Env = Record<string, string | undefined>;
+
+export interface CodexBackendOptions extends Pick<CodexStartOptions, "nodeDir" | "passedOn" | "pair" | "program" | "machine" | "testServer"> {
+  /** monad's own environment, of which Codex gets what a vendor's program gets (defaultChildEnv). */
+  env?: Env;
+  /** Where the words of the adapter and of the gate for monadd's log go. */
+  stderr?: "inherit" | "ignore";
+}
+
+/** Codex tells its servers this name and its own version. The gate reads the version behind it (record 0019). */
+const CLIENT = { name: "monad", version: ENGINE_VERSION };
+
+/** ACP's codes for an error of the agent's, for "nobody is signed in" and for "there is no such conversation". */
+const INTERNAL = -32603;
+const NOT_SIGNED_IN = -32000;
+const NOT_THERE = -32002;
+
+const SIGN_IN = "Codex is not signed in. On the computer run: monad harness login codex";
+const SET_UP = "Codex is not set up for monad. On the computer run: monad harness";
+const ENDED = "Codex ended in the middle of its answer. What it did until then is done, and a command that it started can go on. Your next message starts it again.";
+/** All that the adapter says of an answer that failed. It sends Codex's own words before that, as words of the model's. */
+const TURN_FAILED = "Codex turn failed.";
+const ANSWER_FAILED = "Codex could not finish this answer. What it says about it is above.";
+/** The adapter's code for a limit of the account. Its message is Codex's, for a person. */
+const LIMIT_REACHED = -32003;
+/** How the adapter says that Codex, or the gate in its place, is gone. What Codex printed last stands behind it. */
+const CODEX_GONE = "The Codex app-server ";
+const FAILED = "Codex could not finish this answer. The reason is in monadd's log on the computer.";
+const NO_TO_A_CHANGE = "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.";
+
+/** How long a stop waits for Codex to end its answer. It takes a moment, and one that hangs is ended. */
+const STOP_LIMIT_MS = 5_000;
+
+/** An error with this sentence, as a vendor sends one: monadd hands its message on as it is. */
+const saying = (sentence: string): RequestError => new RequestError(INTERNAL, sentence);
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * BackendFactory for sessions with Codex (decision record 0020): the pinned Codex behind the gate (record 0019), one for each
+ * session, with the conversation that it had. No message goes to one of which the gate has not said that it asks. A session that
+ * cannot start says why, and its message waits.
+ */
+export function createCodexBackend(options: CodexBackendOptions = {}): BackendFactory {
+  return async (record, hooks, signal) => {
+    const { env = process.env, stderr, ...rest } = options;
+    /** A sentence of the gate's without the folders in it, which are nobody's business but the computer's. */
+    const forAnyone = (sentence: string) =>
+      [options.machine ?? machineFolder(env), codexHome(env)].reduce((said, folder) => said.replace(`, in ${folder}`, "").replace(`, ${folder},`, ""), sentence);
+    if (!existsSync(record.cwd)) {
+      throw new BackendSetupError(`the folder of the session is not there: ${record.cwd}`, "The folder of this session is not there any more");
+    }
+    let start: CodexStart | undefined;
+    let acp: AcpClientBackend | undefined;
+    /** Why this start ends, as the engine keeps the message for it. The log says the sentence without a stop at its end. */
+    const failed = (error: unknown): unknown => {
+      if (signal.aborted || error instanceof SessionOptionError) {
+        return error;
+      }
+      const ended = start?.ended() ?? (error instanceof GateError ? error.message : undefined);
+      if (ended !== undefined) {
+        return new BackendSetupError(ended, forAnyone(ended).replace(/\.$/, ""));
+      }
+      if (error instanceof RequestError && error.code === NOT_SIGNED_IN) {
+        return new BackendSetupError(SIGN_IN, SIGN_IN);
+      }
+      // Before the start is made ready only what has to be set up can be missing.
+      return new BackendSetupError(messageOf(error), start === undefined ? SET_UP : "Codex did not start");
+    };
+    try {
+      start = await prepareCodexStart({ ...rest, cwd: record.cwd, env, trust: record.trust, signal });
+      // The gate takes no other name for the folder.
+      const folder = realpathSync.native(record.cwd);
+      const calls = new CodexCalls(folder);
+      const efforts = new Map<string, string>();
+      acp = await AcpClientBackend.start({
+        harness: CODEX_HARNESS,
+        effortOf: (model) => efforts.get(model),
+        command: start.command,
+        cwd: folder,
+        env: start.env,
+        monadSessionId: record.id,
+        hooks: {
+          ...hooks,
+          onUpdate: (params) => {
+            const update = calls.update(params);
+            if (update !== undefined) {
+              hooks.onUpdate(update);
+            }
+          },
+          requestPermission: async (params, signal) => {
+            const answer = await hooks.requestPermission(calls.question(params), signal);
+            calls.answered(params, answer);
+            return answer;
+          },
+        },
+        clientInfo: CLIENT,
+        stderr,
+        sessionMeta: {},
+        signal,
+      });
+      const session = await converse(acp, record.agentSessionId, start, hooks);
+      start.confirm(session);
+      acp.noteOffer();
+      for (const [model, effort] of ownEfforts(env)) {
+        efforts.set(model, effort);
+      }
+      await acp.applyOptions({ model: record.model, effort: record.effort });
+      return new CodexBackend(acp, start, calls, hooks, forAnyone);
+    } catch (error) {
+      await acp?.close().catch(() => {});
+      const why = failed(error);
+      await start?.gone();
+      start?.dispose();
+      throw why;
+    }
+  };
+}
+
+/** Goes on with a conversation, or begins one. Only one that Codex does not have any more is given up, and the log says so. */
+async function converse(acp: AcpClientBackend, known: string | undefined, start: CodexStart, hooks: BackendHooks): Promise<string> {
+  if (known === undefined) {
+    return await acp.newSession();
+  }
+  try {
+    await acp.loadSession(known);
+    if (start.opened(known) || start.ended() !== undefined) {
+      return known;
+    }
+  } catch (error) {
+    if (!(error instanceof RequestError) || error.code !== NOT_THERE || start.ended() !== undefined) {
+      throw error;
+    }
+  }
+  hooks.onError({ message: "Codex does not have this conversation any more, so it does not know what was said before. A new one begins here.", agentSessionId: known });
+  return await acp.newSession();
+}
+
+class CodexBackend implements SessionBackend {
+  private closing?: Promise<void>;
+  /** A person stopped the answer that runs, or whatever goes on after the last one. */
+  private stopped = false;
+  private answering = false;
+
+  constructor(
+    private readonly acp: AcpClientBackend,
+    private readonly start: CodexStart,
+    private readonly calls: CodexCalls,
+    private readonly hooks: BackendHooks,
+    private readonly forAnyone: (sentence: string) => string,
+  ) {}
+
+  /** Also from the moment that it is being ended, or that the gate ended Codex: the adapter runs on then, and helps nobody. */
+  get ended(): boolean {
+    return this.closing !== undefined || this.acp.ended || this.start.ended() !== undefined;
+  }
+
+  useOptions(options: RunOptions): void {
+    this.acp.useOptions(options);
+  }
+
+  async prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
+    let isSent = false;
+    let kept: unknown;
+    this.answering = true;
+    this.stopped = false;
+    this.calls.begin();
+    try {
+      const response = await this.acp.prompt(params, () => {
+        try {
+          beforeSend();
+        } catch (error) {
+          kept = error;
+          throw error;
+        }
+        isSent = true;
+      });
+      if (response.stopReason === "cancelled" && !this.stopped && this.calls.refusedChange) {
+        this.hooks.onError({ message: NO_TO_A_CHANGE });
+      }
+      return response;
+    } catch (error) {
+      if (isSent && this.stopped) {
+        return { stopReason: "cancelled" };
+      }
+      throw error === kept ? error : this.failed(error, isSent);
+    } finally {
+      this.answering = false;
+      this.endWhatRuns();
+    }
+  }
+
+  /**
+   * Codex ends the command that it waits for. One that it does not wait for any more goes on after its answer, and nothing in ACP
+   * ends it: then the adapter goes, which ends Codex and all of its commands, and the next message starts it again.
+   */
+  async cancel(): Promise<void> {
+    this.stopped = true;
+    if (!this.answering) {
+      this.endWhatRuns();
+      return;
+    }
+    const limit = setTimeout(() => {
+      if (this.answering && this.stopped) {
+        this.end();
+      }
+    }, STOP_LIMIT_MS);
+    limit.unref?.();
+    await this.acp.cancel();
+  }
+
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      await this.acp.close();
+      await this.start.gone();
+      this.start.dispose();
+    })();
+    return this.closing;
+  }
+
+  private endWhatRuns(): void {
+    if (this.stopped && this.calls.running) {
+      this.end();
+    }
+  }
+
+  private end(): void {
+    this.close().catch((error) => console.error(`monadd: ending Codex failed: ${messageOf(error)}`));
+  }
+
+  /**
+   * Why an answer failed, for the log and for whoever sent the message. Before Codex had the message the engine keeps it, and
+   * never after that.
+   */
+  private failed(error: unknown, isSent: boolean): unknown {
+    if (error instanceof SessionOptionError) {
+      return error;
+    }
+    const ended = this.start.ended();
+    if (!isSent) {
+      const isGone = ended !== undefined || this.acp.ended || !(error instanceof RequestError);
+      return isGone ? new BackendSetupError(ended ?? messageOf(error), ended === undefined ? "Codex ended before it had the message" : this.forAnyone(ended).replace(/\.$/, "")) : error;
+    }
+    if (ended !== undefined) {
+      console.error(`monadd: the gate ended Codex: ${ended}`);
+      return saying(this.forAnyone(ended));
+    }
+    const { code, message, data } = error instanceof RequestError ? error : { code: undefined, message: "", data: undefined };
+    const { details, message: about } = (data ?? {}) as { details?: unknown; message?: unknown };
+    if (code === undefined || code === NOT_SIGNED_IN || [message, details].some((text) => String(text).startsWith(CODEX_GONE))) {
+      // The adapter would start Codex again by itself. The next message gets a start that is looked at, and the sign-in of then.
+      this.end();
+      return saying(code === NOT_SIGNED_IN ? SIGN_IN : ENDED);
+    }
+    const known = code === LIMIT_REACHED ? message : about === TURN_FAILED ? ANSWER_FAILED : details === REFUSED ? REFUSED : undefined;
+    if (known === undefined) {
+      console.error(`monadd: Codex did not finish an answer: ${message} ${JSON.stringify(data)}`);
+    }
+    return saying(known ?? FAILED);
+  }
+}

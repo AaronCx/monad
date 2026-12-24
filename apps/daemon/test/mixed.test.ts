@@ -1440,6 +1440,7 @@ test("each alias that cannot be used is listed for the owner with its reason, an
       local: `native:openai-compatible/local-fixture@${LOCAL}`,
       keyless: "native:openai/hosted-fixture",
       vendor: "claude-acp",
+      codex: "codex-acp",
       plain: "native:openai-compatible/m@http://192.0.2.1/v1",
       shape: { backend: `native:openai-compatible/m@${FLEET}`, scope: { kind: "cluster", label: "x" } },
       number: 7,
@@ -1456,6 +1457,7 @@ test("each alias that cannot be used is listed for the owner with its reason, an
   expect(body.unavailable).toEqual([
     { name: "keyless", reason: expect.stringContaining("native:openai needs an API key: set OPENAI_API_KEY") },
     { name: "vendor", reason: "it does not name a native model (native:<provider>/<model>)" },
+    { name: "codex", reason: "it does not name a native model (native:<provider>/<model>)" },
     { name: "plain", reason: "its endpoint needs https or a loopback address" },
     { name: "shape", reason: shape },
     { name: "number", reason: shape },

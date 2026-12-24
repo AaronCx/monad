@@ -126,7 +126,7 @@ describe("SessionManager backend ids", () => {
 
   test("an id that does not parse is refused before anything is stored", () => {
     const { manager, backends } = makeManager();
-    for (const backend of ["later:future/x", "native:openai/m@https://h/v1", "codex-acp", ""]) {
+    for (const backend of ["later:future/x", "native:openai/m@https://h/v1", "gemini-acp", ""]) {
       expect(() => manager.createRecord({ cwd: "/tmp/repo", backend })).toThrow(/unknown backend/);
     }
     expect(manager.list()).toEqual([]);

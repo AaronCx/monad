@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { COMMAND_REFUSED, type PermissionsRefusedError } from "@aaroncx/engine";
+import { commandRefusal, PermissionsRefusedError } from "@aaroncx/engine";
 import { type AppError, type AppErrorCode, PROOF_ERRORS } from "@aaroncx/protocol";
 
 /**
@@ -31,7 +31,7 @@ export const APP_ERRORS: Record<AppErrorCode, { status: number; message: string 
   queue_full: { status: 409, message: "Too many messages wait for this session already." },
   prompt_id_reused: { status: 409, message: "This message id was already used for something else." },
   not_queued: { status: 409, message: "This message does not wait any more." },
-  command_refused: { status: 400, message: COMMAND_REFUSED },
+  command_refused: { status: 400, message: commandRefusal(undefined) },
   project_unavailable: { status: 404, message: "A phone cannot use that folder now." },
   folder_changed: { status: 409, message: "That folder changed while the session was starting. Nothing was sent. Choose it again." },
   not_registered: {
@@ -134,12 +134,12 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   endAnswer(res, text);
 }
 
-/** A refusal's status and body, with what else it says. One with a reason says that reason's sentence. */
-export function errorBody(code: AppErrorCode, { why, sessionId }: { why?: PermissionsRefusedError; sessionId?: string } = {}): { status: number; body: AppError } {
+/** A refusal's status and body, with what else it says. One that has a sentence of its own (`why`) says that one. */
+export function errorBody(code: AppErrorCode, { why, sessionId }: { why?: Error; sessionId?: string } = {}): { status: number; body: AppError } {
   const { status, message } = APP_ERRORS[code];
   return {
     status,
-    body: { error: { code, message: why?.message ?? message, ...(why === undefined ? {} : { reason: why.reason }), ...(sessionId === undefined ? {} : { sessionId }) } },
+    body: { error: { code, message: why?.message ?? message, ...(why instanceof PermissionsRefusedError ? { reason: why.reason } : {}), ...(sessionId === undefined ? {} : { sessionId }) } },
   };
 }
 
