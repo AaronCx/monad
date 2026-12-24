@@ -159,7 +159,8 @@ file before the model in any session. In an interactive session a person on a ph
 that monad itself says yes to all of these questions (`permissions: "skip"`, decision record 0018); the vendor asks them all the
 same, and is never put into a mode without questions. Or, with Claude Code, that it decides by itself with a judge of Anthropic's
 (`permissions: "auto"`, the same record): then the engine starts a vendor of its own for each answer, without the ask rules that stand
-above that judge, compares the mode that it reports with the one that was set, and ends it with the answer. monadd runs one
+above that judge and with Anthropic's own address, compares the mode that it reports with the one that was set (a plan stays one from
+answer to answer), looks once a second whether it may go on, and ends it with the answer. monadd runs one
 adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.

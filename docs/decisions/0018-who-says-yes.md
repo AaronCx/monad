@@ -73,24 +73,42 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
 | The judge | What Claude Code does |
 |---|---|
 | agrees | everything runs with nobody asked: commands, changes in the folder and outside it, a hook of git's, a request to the network |
-| objects | the action does not run, and the model is told why. After two that it refused, each further one is a question, with a yes for this one time |
+| objects | the action does not run, and the model is told why. After two in one answer that it refused, each further one is a question, with a yes for this one time. The next answer begins to count anew |
 | is silent, answers with an error, or says what nobody can read | the action does not run, and nobody is asked. That takes about 6 seconds each time |
 | is not there, as behind a server that leaves its word out | what stays in the folder runs with no judgement. With the first action that needs one, Claude Code says that there is none |
 
 - **Changes inside the folder can run without the judge** also where it is there: that is how Claude Code means this mode.
+- **Reading runs without it too, wherever the file is.** MEASURED: a key in `~/.ssh` was read with no word to a judge that objects
+  to everything. In a session that asks Claude Code asks before it reads outside the folder. A rule cannot bring that back: the
+  list of what to ask knows no exception, so one for the folders outside asked about each file inside too (MEASURED, with an
+  exception for the folder and with one at each step of its path). So the sentences say it, and what `permissions.deny` of the
+  person refuses is not read.
+- **An address on the web asks a person** (`WebFetch`), because of that. MEASURED: Claude Code sends one to the hosts that it knows
+  with no word to the judge, and to those that an allow rule of the person's names, and an address can carry out what was read. The
+  judge sees a search.
 - **One process of Claude Code for one answer.** What makes it ask about everything is a list that it gets as it starts (record
   0007). A rule of that list stands above the judge, so in `auto` it is not there. And it cannot come back while that process
   runs: MEASURED, in its normal mode the person's own allow rules then answer in place of the person. So monad starts one for
   `auto` as a message that was signed for it goes out, and ends it with the answer. In front of every other message, and after
   "ask again", there is one that was started to ask. Claude Code loads the session from its own file each time.
+- **A plan stays a plan from one to the next.** MEASURED: that file does not bring the mode for planning back. The new process said
+  `auto` and told the model that it may act, and so the next message carried out a plan that a person had refused. The log has the mode that Claude
+  Code last said it is in (`current_mode_update`). Where that is `plan`, monad sets the new process to `auto`, sees that it holds, sets it
+  to `plan`, sees that too, and lets the message out. And `useAutoModeDuringPlan: false` keeps the judge out of that mode: with it a command
+  that changes something is a question there, and without it such a command ran before anybody had approved the plan.
 - **Between two answers there is none.** So nothing goes on by itself there, as it does in a session that asks when a command
   ends that was left in the background. For that reason the shell tool has no choice to leave one there
-  (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): it would end with the answer, and the model would take it for running. The tool
-  `Monitor` can still be left watching something, and that ends with the answer. A program that a command starts and leaves
-  (`nohup ... &`) goes on.
+  (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`): it would end with the answer, and the model would take it for running. And the tools
+  that say that something comes later are not there: `ScheduleWakeup`, `CronCreate`, `Monitor` and `Workflow` (`COMES_LATER`). They did ask a
+  person, but nobody could keep what they promise: MEASURED, a `Workflow` that was allowed said `launched in background`, and never ran. A
+  program that a command starts and leaves (`nohup ... &`) goes on.
+- **What Claude ran in the background before that** ends as the first message goes out for which it decides, with the process that had
+  begun it. The sentence at the start says so.
 - **What that costs the person in time.** MEASURED on one Mac, eight messages in a row with nothing else running: a message
   reaches the model 0.34 to 0.53 seconds after it was sent, and in a session that asks, whose Claude Code runs already, within
-  0.03.
+  0.03. A start takes about twice as long: 0.66 seconds until the first message is with the model, against 0.33 where the session asks or nothing
+  does (eight of each in turn). The first process shows whether the session can start at all, before anything is chosen or sent, so that
+  the phone hears why not. The second is the one for the answer. To spare the first a start would have to say yes before it knows.
 - **Its word that it is so counts for nothing.** MEASURED: for a model that has no such mode, the adapter says that it is done,
   and takes another mode, in which changes of files run with no question and no judgement. So monad compares what Claude Code
   reports, the mode and the option that names it, after it was set and again as the message leaves. Where it differs that
@@ -99,9 +117,10 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
   settings choose is not: they can change it any time.
 - **When Claude Code leaves the mode, or says that its judge is not there,** in the middle of an answer, that answer is stopped
   and the session asks.
-- **What goes beyond the answer still asks:** a turn that is to start later, another session, another worktree, a workflow,
-  Anthropic's cloud, and the tools of a foreign server, as in a session that asks. The person's own MCP servers do not start
-  there. monad's checks go through monad's policy, as ever.
+- **What goes beyond the answer still asks:** another session, another worktree, a helper agent whose call asks for one or for
+  Anthropic's cloud (`Agent(isolation:*)`), that cloud itself, and the tools of a foreign server, as in a session that asks. The person's own
+  MCP servers do not start there. monad's checks go through monad's policy, as ever. MEASURED: where the file of a helper agent
+  of the person's own (`~/.claude/agents`) asks for the worktree, no rule sees it, and it is made with no question.
 - **The plan** is a person's to approve. Its one yes leads back to `auto`.
 - **The person's own Claude settings:** what `permissions.deny` refuses stays refused, `permissions.ask` asks, and what
   `permissions.allow` allows runs without the judge. The sentence at the start says the last.
@@ -122,10 +141,21 @@ message and each call.
 - **From Claude Code 2.1.345 on** (`version_too_old`). Anthropic takes the older way of judging away on 2027-02-16. The pinned version
   can do it. A program that `MONAD_BACKEND_CMD` put in its place has a version that nobody knows.
 - **Only at Anthropic's own address** (`changed_address`). A server in between can leave the judge's word out, which is the last
-  row of the table above. Claude Code gets nothing of monadd's environment, so what counts is the `env` in the settings that it
-  reads itself: `~/.claude/settings.json` and `~/.claude.json` (MEASURED), and `~/.claude/remote-settings.json` and an
-  administrator's `managed-settings.json` with its folder (READ in the program). `ANTHROPIC_BASE_URL` with another address, or a
-  switch to another provider or gateway, is a no, and so is a file that cannot be read. `HTTPS_PROXY` is not another address.
+  row of the table above. Two things hold that, and each closes what the other leaves open.
+  - **monad gives the address itself:** `ANTHROPIC_BASE_URL` in the settings that a process for `auto` is opened with, which stand above
+    all but an administrator's. MEASURED: of fourteen ways to another address that were tried ten led there without it, and none
+    with it. Requests to Anthropic's own address are the same with it as without, but for their ids.
+  - **It refuses where the person has set up another one** (`otherAddress`), since what would run is not what they set up. Claude Code
+    gets nothing of monadd's environment, so what counts is in files: the `env` in `~/.claude/settings.json`, `~/.claude.json` and
+    `~/.claude/.config.json` (MEASURED), and in `~/.claude/remote-settings.json` and an administrator's `managed-settings.json` with its
+    folder (READ in the program). A no is `ANTHROPIC_BASE_URL` with another address, a switch to another provider or gateway, and what
+    has Claude Code look for its settings or its sign-in in another place (`CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_USE_COWORK_PLUGINS`,
+    `ANTHROPIC_PROFILE`, `ANTHROPIC_CONFIG_DIR`, `XDG_CONFIG_HOME`, `HOME`). So is another `base_url` in the profile that
+    Anthropic's programs share, the active one or else the default (`~/.config/anthropic`, MEASURED), and a file that cannot be read.
+    `HTTPS_PROXY` is not another address.
+
+  The phone hears the sentence below. The computer also names the file and the setting: `monad permissions` and
+  `monad permissions allow auto` say `/home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.` or `monad cannot read <file>.` after it.
 
 monad's own loop has no judge, so it has no `auto` (`harness_cannot`).
 
@@ -299,6 +329,13 @@ By itself, or because somebody wants it. From then on the session asks, from the
 answer that runs is stopped first, before anything is written: a cancel, and where the answer has not ended within 3 seconds the
 process is ended. It is no Stop of a person's, so what waits behind it goes out, and a person is asked about it.
 
+**While such an answer runs monad looks at the whole table again,** at each call of a tool and once a second (`checkDeciding`). In `skip`
+it looks at each question, and here none comes. So a setting with another address, the right of the phone that sent the message, or an "ask
+again" at another monadd stops the answer within a second, also in the middle of a command. What the computer takes from the phone that
+chose `auto`, and a folder that leaves its list, count at once as ever. One look takes about a millisecond. What ends the session's `auto` is in the tables below. Where only the phone that sent this message may
+not any more, while the one that chose `auto` still may, the answer is stopped and the session stays as that one chose. The log says so, as an `error`:
+`The phone that sent this message may not have Claude decide by itself any more. What Claude was doing was stopped. Commands that it has started can go on.`
+
 | `reason` | When | The sentence in the log |
 |---|---|---|
 | `person` | somebody at the computer or on any paired phone wants it to ask, or archives it on a phone | From now on this session asks. What it has already started goes on. |
@@ -320,9 +357,10 @@ sessions, and commands that it has started can go on after it asks again.`
 | `harness` | Claude Code left the mode, reports another one, says that its judge is not there, or is not one that can do it any more | Claude Code did not decide by itself in the way that monad counts on. This session asks again. |
 
 Its sentences of the first table end with `Commands that it has started can go on.` in place of
-`What it has already started goes on.` Where an answer was stopped, `What Claude was doing was stopped.` stands before that,
-with any reason. And as it begins:
-`Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. Changes inside the folder can run without it, and so does what your own Claude settings allow. Some things are refused, and after several refusals you are asked. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.`
+`What it has already started goes on.` Where an answer was stopped, `What Claude was doing was stopped.` stands before that. Three
+reasons never come with it: `hour` and `restart`, since no answer runs then, and `closed`, since a close has ended the answer before the
+session says so. And as it begins:
+`Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own Claude settings allow runs without it too. Some things are refused, and after several refusals in one answer you are asked. What Claude still runs in the background from before ends with the next message. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.`
 
 A session that is loaded again asks, whatever Claude Code's own file says of its mode: monad gives it the list that makes it
 ask, and sets the mode, each time.
@@ -337,7 +375,8 @@ ask, and sets the mode, each time.
   `PATCH /app/v1/sessions/:id` with `"archived": true` has such a session ask again first, exactly as the request above does: the
   open numbers are void, the event is there with `person` and that phone, and what waited for that goes out, and a person is asked.
   Where that fails nothing is archived, but a session that this monadd serves asks all the same (the next point). A session that
-  asks already is only archived, and no number of anybody's is touched. An app needs to know nothing of it. Bringing a session
+  asks already is only archived, and no number of anybody's is touched. An app needs to know nothing of it, but for one thing: where Claude
+  decides, archiving stops the answer that runs, as "ask again" does, and an app has to say that before too. Bringing a session
   back changes nothing of who says yes. The computer has no way to archive one.
 - **It holds before it is written down.** monadd notes the wish in memory first, and from then on says yes to nothing in that session.
   Where the database is locked by another process, monadd waits for it, for up to 5 seconds a try, and answers nothing
@@ -347,7 +386,7 @@ ask, and sets the mode, each time.
 - **Two monadds on one database** (record 0014, "Writing"). The row names the process in which it was chosen and the lock file
   that this one holds, as a turn does. A monadd that starts ends it only where that lock is free, or, where there is none,
   no such process runs. So one that starts beside another changes nothing there. Only the monadd that is named says yes. "Ask
-  again" in either of them counts in both. Three things hold only in the one that serves the session: a queue that waited for the
+  again" in either of them counts in both, and an answer in which Claude decides is stopped by the one that runs it, within a second. Three things hold only in the one that serves the session: a queue that waited for the
   session to ask again goes on by itself, "ask again" counts though the database is locked, and a stop holds the first message
   while the agent still starts. After "ask again" in the other one, that queue goes on with the person's next message.
 - **An idle vendor** ends after 30 minutes as before, and comes back with the next message. That ends nothing here.
@@ -369,7 +408,7 @@ ask, and sets the mode, each time.
 
 | Request on the control API | Answer |
 |---|---|
-| `GET /v1/app/permissions` | `{"phones": [...], "autoPhones": [...], "autoRefused"?, "sessions": [{"id", "title", "permissions", "by", "until"?}], "database": "/.../monad.db"}`; `until` is absent while an answer runs. `phones` may choose `skip`, `autoPhones` may choose `auto`, and `autoRefused` is why nothing can choose `auto` on this computer now |
+| `GET /v1/app/permissions` | `{"phones": [...], "autoPhones": [...], "autoRefused"?, "autoDetail"?, "sessions": [{"id", "title", "permissions", "by", "until"?}], "database": "/.../monad.db"}`; `until` is absent while an answer runs. `phones` may choose `skip`, `autoPhones` may choose `auto`, and `autoRefused` is why nothing can choose `auto` on this computer now. `autoDetail` names the file and the setting behind `changed_address`. No phone is told of it: it has a path |
 | `DELETE /v1/app/permissions/skip`, `/auto` | `{"phones": [...], "sessions": 1}`: who had it, and how many sessions ask again |
 | `POST /v1/sessions/<id>/permissions` with `{"permissions": "ask"}` | `{"changed": true}`, false where it asked already |
 | the same with `skip` | 403 `phone_only`: `Only a phone can choose that nothing asks in a session, with its approval key. Here a session can only be made to ask again.` |
@@ -384,6 +423,7 @@ for each change in a session.
 
 ## What was rejected
 
+- **For `auto`, a rule that asks before a file outside the folder is read.** It asked about each file inside too (above).
 - **The vendor's own mode without questions** for `skip`. monad would hear of nothing, and could not end it in the middle of an
   answer.
 - **For `auto`, to switch the running Claude Code back to its normal mode** after each answer and at "ask again". See "One process".
@@ -409,7 +449,10 @@ for each change in a session.
   asked of the model once it was cancelled, or its process ended, in the middle of a command. That command itself may have done
   its work.
 - A sign-in that leads to a company's gateway, and settings that a device management keeps: the look at the address does not see
-  them. There the message that the judge is missing ends it, and until that comes, what changes only the folder runs unjudged.
+  them. There the message that the judge is missing ends it, and until that comes, what changes only the folder runs unjudged. The address that
+  monad gives does not stand above what an administrator sets.
+- What Claude reads. No judge looks at it, wherever the file is, and what was read is in the next request to Anthropic, as in every session. That it
+  goes somewhere else needs a command, which the judge sees, or an address, which a person is asked about.
 - Other sessions that read what it wrote. A later session in that folder follows a `CLAUDE.md` that this one changed.
 - A command that ends in the middle of the next answer and makes Claude go on by itself: what it does then counts as that answer.
 - What needs no signature elsewhere needs none here: every paired phone can stop an answer, close the session, choose its
@@ -426,10 +469,10 @@ for each change in a session.
 
 For `auto`: `packages/backends/test/vendor-auto.test.ts` (the pinned Claude Code behind monad's own session manager, with a
 judge that agrees, objects, says nothing, fails, says rubbish or is not there; a model without the mode; the person's rules; a
-hostile repository; what goes beyond the answer; what happens after it; "ask again" in the middle; a new start of monadd; the
-words of a denial and a message of the computer; the plan), `claude-decides.test.ts` (the platform, the version, the address,
-and the options of such a process), `packages/engine/test/permissions-auto.test.ts` (which message starts one, that it ends with
-its answer, every end, a vendor that does not stop, another monadd), and in the files below the door with `auto-examples.json`,
+hostile repository; another address in the person's files; what is read; what goes beyond the answer; what happens after it, and to what ran before
+it; "ask again" in the middle; a new start of monadd; the words of a denial and a message of the computer; the plan, over several messages),
+`claude-decides.test.ts` (the platform, the version, the address with every file and setting that counts, and the options of such a process), `packages/engine/test/permissions-auto.test.ts` (which message starts one, that it ends with
+its answer, every end, a right that is lost in the middle, a vendor that does not stop, another monadd), and in the files below the door with `auto-examples.json`,
 and the commands.
 
 `packages/engine/test/permissions.test.ts` (which sessions, which phones, when monad says yes, every message, every end, two

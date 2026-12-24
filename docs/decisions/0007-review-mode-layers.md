@@ -397,8 +397,10 @@ fake model and by their names put something into the vendor's cloud.
 
 One kind of session is opened with less of this since 2026-12-23: a single answer in a session in which a person
 chose, on a phone that the computer allows it, that Claude decides by itself (record 0018). It has no
-`disableAutoMode`, and of VENDOR_ASKS not Bash, PowerShell, Monitor, Write, Edit, NotebookEdit, Agent, WebFetch
-and WebSearch (VENDOR_DECIDES); everything else here is the same, and no MCP server of the user's starts there.
+`disableAutoMode`, and of VENDOR_ASKS not Bash, PowerShell, Write, Edit, NotebookEdit, Agent and WebSearch
+(VENDOR_DECIDES), with `Agent(isolation:*)` in place of Agent (STILL_ASKS). It has no ScheduleWakeup, CronCreate, Monitor
+and Workflow (COMES_LATER), gets Anthropic's own address (`ANTHROPIC_BASE_URL`) and `useAutoModeDuringPlan: false`, and no MCP
+server of the user's starts there. Everything else here is the same.
 
 monad-checks keeps working in all three modes: `mcp__*` makes its tools ask, and the policy answers
 by itself (isMonadChecksTool), but for what "monad's own checks" below says. MEASURED through

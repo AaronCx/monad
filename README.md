@@ -621,13 +621,15 @@ client, `GET /app/v1/machine` lists `modes-v1`, and
 This stands between a session that asks you about everything and one in which nothing asks: you are
 asked much less, and what looks dangerous is held up. Claude Code calls it auto mode. Before Claude
 acts, a judge on Anthropic's server looks at what it wants to do. What the judge lets through runs with
-no question. What it refuses does not run, and Claude is told why. After it has refused several times,
-you are asked.
+no question. What it refuses does not run, and Claude is told why. After it has refused several times in
+one answer, you are asked.
 
 The judge is Anthropic's and not monad's. It can be wrong, and it is no sandbox: what it lets through
-can do everything that you can do on this computer. Two things run without it: changes inside the folder
-can, and so does whatever `permissions.allow` of your own Claude Code settings allows. What
-`permissions.deny` refuses stays refused.
+can do everything that you can do on this computer. Three things run without it: changes inside the folder
+can, reading does, whichever file of yours it is, and so does whatever `permissions.allow` of your own Claude
+Code settings allows. What `permissions.deny` refuses stays refused, so name there what Claude is never to
+read, for example `"Read(~/.ssh/**)"`. That is no wall: a command can still reach the file, if the judge lets it.
+A web address still asks you, since it could carry out what was read.
 
 You allow this apart from the other: a phone that may choose that nothing asks cannot choose this until
 you allow it that too, and the other way round.
@@ -641,14 +643,18 @@ The rest is as in a session in which nothing asks: only a phone chooses it, with
 every message, only in your own project, and it ends in the same ways. What is different:
 
 - **When you have it ask again, what Claude is doing stops.** Your next message goes on from there, and
-  you are asked. Commands that Claude started and left running can go on.
+  you are asked. Commands that Claude started and left running can go on. Archiving the session on a phone does
+  the same.
 - **Nothing goes on after the answer.** monad ends that Claude Code when the answer is over and starts
-  another for the next message. That costs about half a second a message. Your own MCP servers do not
-  start there.
+  another for the next message. That costs about half a second a message. What Claude still ran in the
+  background from before ends with the next message. Your own MCP servers do not start there, and Claude has none
+  of its tools that promise something for later.
+- **A plan stays a plan** until you approve it, also over several messages. While Claude plans, a command that
+  changes something asks you.
 - **Only with Claude Code**, on macOS and Linux, with a model that has this mode, and where Claude Code
   talks to Anthropic's own address. Where your settings name another server or another provider, the
-  judge's word can get lost, so monad refuses and says so. When Claude Code turns out not to do it as it
-  said, the session asks again, and its log says why.
+  judge's word can get lost, so monad refuses and says so. `monad permissions` names the file and the
+  setting. When Claude Code turns out not to do it as it said, the session asks again, and its log says why.
 
 The session's log says of each call that you were not asked about that Claude decided it. For a client,
 `GET /app/v1/machine` lists `auto-v1`, and
