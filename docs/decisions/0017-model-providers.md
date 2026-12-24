@@ -222,7 +222,8 @@ fits, so `contextWindow` in the file has to be right, and an LM Studio or an old
 is not asked again once it has answered a chat to its end and had none of these pages, whatever it said of them (404, 403, 500, a web page). As soon as a chat fails there, it is. These two do not
 count as an answer about a page: silence, and a status about the moment (408, 425, 429, 502 and above). With them monad asks again at the next turn, and an address where it knew the server
 the last time gets no chat until it is recognised again, since the gateway can let the chat through alone. A request that failed is not sent once more either before monad has looked again
-who is there. At first any answer but silence made a gateway for good. So an LM Studio whose key was put right a minute later, or that was started later than its gateway, had its chats
+who is there. Where that is now a server that it knows, the turn ends with `answers again only now. Send your message again.`, because it began without the size. What is remembered is so for one key,
+since a gateway can show more to another one. An LM Studio that says who it is and refuses its list gets no chat. At first any answer but silence made a gateway for good. So an LM Studio whose key was put right a minute later, or that was started later than its gateway, had its chats
 cut until monadd was started anew. Under `openai-compatible` nothing is looked at.
 
 **Names.** llama.cpp calls a model by the path of its file, and vLLM by its folder. monad shows the last part of a path and nothing else of it,

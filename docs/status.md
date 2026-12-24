@@ -38,7 +38,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. The app's side is not there |
 | Models that are found by themselves | `app/find-models` | merged on the computer's side (PR #87): Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
-| Other model servers, and models that only talk | `app/more-local-models` | built on the computer's side (steps 10 and 11 of the same plan); its own pull request: see below. Tried on the real LM Studio, llama.cpp and vLLM. The app's side is not there |
+| Other model servers, and models that only talk | `app/more-local-models` | on the computer's side (steps 10 and 11 of the same plan), attacked by two readers, settled and looked at twice more: see below. Tried on the real LM Studio, llama.cpp and vLLM. The app's side is not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side is not there: see below |
@@ -61,13 +61,14 @@ no request.
 
 | Command | Result |
 |---|---|
-| `bun run lint` | ok, 521 files |
-| `bun run typecheck -- --force` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | ok, 247 of 247 files, 5,256 passed, 0 failed, 18 skipped |
+| `bun run lint` | ok, 540 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, with main of 2026-12-24 in it | ok, 257 of 257 files, 5,428 passed, 0 failed, 19 skipped |
 | 42 changes, each taking one rule out of the finding, the size, the load, the list or the models that only talk | 33 caught at first. For the other nine a test was added, and catches them |
 | 63 more, for what two readers found in all of that | 55 caught at first. For the other eight a test was added, and catches them |
 | the real programs, with monad's own loop: llama.cpp b13368 with one model and as a router, LM Studio (llmster 0.1.6-1), vLLM 0.35.0 | a turn with a tool, a chat taken over and given back, one that is too long, a stop, a server that ends in the middle: all as record 0017 says |
-| Windows and Linux | not run |
+| 40 more, for what a last look and one more reader found | 34 caught at first. For the other six a test was added, and catches them |
+| the repository's CI on Linux and Windows, before the pull request | ok. The first run found a test that passed on a Mac alone, because the length of the temporary folder's name decided it |
 
 ### What landed
 
@@ -80,7 +81,8 @@ no request.
   LM Studio leaves out the middle of a chat of several messages, so monad finds out before each request to it that all of it fits (`lm-studio.ts`).
 - **Who answers is asked right before every request with a chat in it,** each step and each second try, at an Ollama too. A program that takes the port in the middle of a turn gets nothing.
 - **Two chats that need two models of one LM Studio** wait for each other, because it keeps one model at a time that a chat brought in.
-- **A server behind a key** is looked at before a turn as well, with that key, and gets the same. A gateway that answers chats alone gets them as before.
+- **A server behind a key** is looked at before a turn as well, with that key, and gets the same. A gateway that answers chats alone gets them as before, and is asked no more
+  once it has answered one, until a chat fails there.
 - **An answer of another model than the chat's** ends the turn: LM Studio takes whatever is loaded for a name that it does not have.
 - **Models that only talk** are in the list with `Only talks. It cannot read files or run commands.` in the field for a description, an Ollama's too.
 - **`monad model add`** says which program it found, and sends whoever has one on this computer to the name that it has already.

@@ -748,8 +748,8 @@ export function refuseKey(provider: string, apiKey: string, baseURL: string): vo
 }
 
 /**
- * What was at an address behind a key the last time: a server that monad knows, or a gateway, which has none of the pages that monad
- * asks for and answered a chat to its end. Each question to a gateway takes a while, so it is asked no more until a chat fails there.
+ * What a key found at an address the last time: a server that monad knows, or a gateway, which has none of the pages that monad asks
+ * for and answered a chat to its end. Each question to a gateway takes a while, so it is asked no more until a chat fails there.
  */
 export const behindKeys = new Map<string, "known" | "gateway">();
 /** Whether an answer with this status is about the moment, and not about the page. */
@@ -830,6 +830,8 @@ export function buildNativeModel(
   /** Whether it can be one that monad knows. */
   const isAsked = dialect === OLLAMA || isUnknown;
   const root = ollamaRoot(baseURL);
+  /** Another key can see other pages there. */
+  const place = `${apiKey} ${root}`;
   const count = new ChatCount({ ...common, baseURL: root });
   /** One look. `expected` is what the turn began with: another program in its place gets nothing of the chat. */
   const see = async (signal: AbortSignal, { fetch = nativeProviderFetch, isForFiles }: Looking, expected?: Known): Promise<Seen> => {
@@ -854,13 +856,21 @@ export function buildNativeModel(
     }
     // A gateway before a server may let the chat through alone. So what it does not say behind a key is no reason to send it none.
     const isKeyed = !isOpen && expected === undefined;
-    const asGateway: Seen = { ...asAnyOther, after: (isAnswered) => (isAnswered ? behindKeys.set(root, "gateway") : behindKeys.delete(root)) };
-    if (isKeyed && behindKeys.get(root) === "gateway" && !isKnownKind(server)) {
+    const after = (isAnswered: boolean) => {
+      const now = behindKeys.get(place); // Another chat can have found out more since this one began.
+      if (isAnswered && !now) {
+        behindKeys.set(place, "gateway");
+      } else if (!isAnswered && now === "gateway") {
+        behindKeys.delete(place);
+      }
+    };
+    const asGateway: Seen = { ...asAnyOther, after };
+    if (isKeyed && behindKeys.get(place) === "gateway" && !isKnownKind(server)) {
       return asGateway;
     }
     const known = (seen: Seen): Seen => {
       if (!isOpen) {
-        behindKeys.set(root, "known");
+        behindKeys.set(place, "known");
       }
       return seen;
     };
@@ -891,11 +901,15 @@ export function buildNativeModel(
       if (now) {
         return known(now);
       }
-      if (isKeyed && !isSure && behindKeys.get(root) === "known") {
+      isSure &&= shown === "other"; // "busy": it said nothing to the first question, and was asked no other.
+      if (isKeyed && !isSure && behindKeys.get(place) === "known") {
         throw new BusyServerError(); // It can still be there, and a chat that gets through to it alone could be cut.
       }
-      // An Ollama that does not have this model is none that monad does not know.
-      return isKeyed && isSure && wasOther(server) ? asGateway : { ...asAnyOther, after: () => {} };
+      if (!isKeyed || !isSure || !wasOther(server)) { // An Ollama without this model is still an Ollama.
+        return { ...asAnyOther, after: () => {} };
+      }
+      behindKeys.delete(place);
+      return asGateway;
     }
     const onlyTalks = shown.capabilities?.includes("tools") === false;
     if (isForFiles && onlyTalks) {
@@ -954,7 +968,11 @@ function lookedAt(
   const before = async (asked: Parameters<Model["doStream"]>[0]) => {
     const signal = asked.abortSignal ?? new AbortController().signal;
     if (began?.seen.after && hasFailed) {
-      await look(signal, began.how);
+      const { how } = began;
+      await patiently(() => look(signal, how));
+      if (began.seen.is !== "other") {
+        throw new UnfitServerError("answers again only now. Send your message again."); // The turn began without its size.
+      }
     }
     if (!began || began.seen.is === "other") {
       return { asked, seen: began?.seen, model: began?.seen.model ?? usual, leave: () => {} };

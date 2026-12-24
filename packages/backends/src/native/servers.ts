@@ -447,6 +447,10 @@ async function foundFor({ model, only, isInFile, isForFiles }: Wanted, server: O
     if (only) {
       throw new UnfitServerError("wants a key. Give it a name of its own on the computer, with: monad model add <name> --url <address>");
     }
+    if (listing.kind === "lm-studio") {
+      // A gateway can shut the list alone, and a chat would be cut.
+      throw new UnfitServerError("does not accept the API key for its list of models, or wants one and has none. Check it on the computer that monad runs on.");
+    }
     return undefined;
   }
   if (listing.is === "old") {

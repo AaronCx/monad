@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeOllama } from "../fixtures/fake-ollama.ts";
 import type { FakeGguf, FakeLmModel } from "../fixtures/fake-servers.ts";
-import { cleanUpServers, FILE, failed, LLAMA, LM, llama, lmStudio, on, readme, RESULT, said, started, VLLM, vllm } from "./model-servers.ts";
+import { cleanUpServers, FILE, failed, LLAMA, LM, llama, lmStudio, on, readme, RESULT, said, started, until, VLLM, vllm } from "./model-servers.ts";
 import { errors } from "./scripted.ts";
 
 /**
@@ -359,7 +359,7 @@ describe("a server of the owner's behind a key", () => {
     expect(longest(lm).at(-1)).toBe(KNOWS);
   });
 
-  test("a server that starts again in the middle of a turn is looked at before the chat goes there once more", async () => {
+  test("a server that comes back in the middle of a turn gets the chat only with the next message, which knows it", async () => {
     const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
     let isUp = false;
     const { url } = gateway(lm.url, (path) => {
@@ -368,10 +368,110 @@ describe("a server of the owner's behind a key", () => {
       return was ? undefined : new Response("bad gateway", { status: 502 });
     });
     const run = await keyed("native:pc/qwen3-0.6b", `${url}/v1`);
+    expect(await failed(run.prompt("hello"))).toBe("pc answers again only now. Send your message again.");
+    expect(lm.chats()).toEqual([]);
     await run.prompt("hello");
-    // The turn began with the usual size. As much as this model has left beside the chat is the most that LM Studio cannot cut for.
-    expect(longest(lm)).toEqual([expect.any(Number)]);
-    expect(longest(lm)[0]).toBeLessThan(4096);
+    expect(longest(lm)).toEqual([KNOWS]);
+  });
+
+  test("one that monad does not know, and that is slow once after a failure, still gets the chat in that turn", async () => {
+    const lm = lmStudio();
+    let chats = 0;
+    let isSlow = false;
+    const { url, paths } = gateway(lm.url, (path) => {
+      if (isChat(path)) {
+        chats += 1;
+        isSlow = chats === 1;
+        return isSlow ? new Response("no", { status: 503 }) : undefined;
+      }
+      if (isSlow && path === "/lmstudio-greeting") {
+        isSlow = false;
+        return new Promise<Response>(() => {});
+      }
+      return new Response("no", { status: 404 });
+    });
+    const run = await on("native:pc/qwen3-0.6b", {}, { config: { providers: { pc: { baseURL: `${url}/v1` } }, models: { "pc/qwen3-0.6b": {} } } });
+    await run.prompt("hello");
+    expect([said(run), paths.filter(isChat).length]).toEqual(["echo: hello", 2]);
+  });
+
+  test("what one key may see says nothing of what another one may", async () => {
+    const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
+    const LITTLE = "sk-fedcba9876543210";
+    let key = "";
+    const two = started(
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        idleTimeout: 0,
+        async fetch(request) {
+          const { pathname } = new URL(request.url);
+          key = request.headers.get("authorization") ?? "";
+          const body = await request.text();
+          return key.endsWith(LITTLE) && !isChat(pathname) ? new Response("no", { status: 403 }) : await fetch(new URL(pathname, lm.url), { method: request.method, ...(body === "" ? {} : { body }) });
+        },
+      }),
+    );
+    const baseURL = `http://127.0.0.1:${two.port}/v1`;
+    const config = { providers: { pc: { baseURL, apiKey: KEY }, little: { baseURL, apiKey: LITTLE } }, models: { "pc/qwen3-0.6b": {}, "little/qwen3-0.6b": {} } };
+    const [full, little] = [await on("native:pc/qwen3-0.6b", {}, { config }), await on("native:little/qwen3-0.6b", {}, { config })];
+    for (const run of [full, little, full]) {
+      await run.prompt("hello");
+    }
+    expect(longest(lm).map((size) => size === KNOWS)).toEqual([true, false, true]);
+  });
+
+  test("an answer that ends late says nothing of who is there by then", async () => {
+    const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "late" }, finish_reason: "stop" }] };
+    for (const isGood of [true, false]) {
+      const server = started(startFakeOllama());
+      let now: "alone" | "whole" | "sick" = "alone";
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const answer = () =>
+        isGood ? new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } }) : new Response("no", { status: 400 });
+      const { url, paths } = gateway(server.url, (path) => {
+        if (now === "alone") {
+          return isChat(path) ? promise.then(answer) : new Response("no", { status: 404 });
+        }
+        return now === "sick" && !isChat(path) ? new Response("no", { status: 502 }) : undefined;
+      });
+      const [early, later] = [await keyed("native:pc/qwen3:8b", `${url}/v1`), await keyed("native:pc/qwen3:8b", `${url}/v1`)];
+      const first = failed(early.prompt("hello"));
+      await until(() => paths.some(isChat));
+      now = "whole";
+      await later.prompt("hello");
+      resolve();
+      expect((await first) === undefined).toBe(isGood);
+      if (isGood) {
+        await later.prompt("hello");
+      }
+      now = "sick";
+      expect(await failed(later.prompt("hello"))).toStartWith("pc takes the connection but does not answer.");
+      expect(server.chats().map(({ body }) => body.truncate)).toEqual(isGood ? [false, false] : [false]);
+    }
+  });
+
+  test("a gateway in the place of a server that monad knew is one from its first answer on", async () => {
+    const lm = lmStudio();
+    let isServer = true;
+    const { url, paths } = gateway(lm.url, (path) => (isServer || isChat(path) ? undefined : new Response("no", { status: 404 })));
+    const run = await keyed("native:pc/qwen3-0.6b", `${url}/v1`);
+    await run.prompt("hello");
+    isServer = false;
+    await run.prompt("hello");
+    const asked = paths.length;
+    await run.prompt("hello");
+    expect(paths.slice(asked)).toEqual(["/v1/chat/completions"]);
+  });
+
+  test("an LM Studio that says who it is and not what it holds gets no chat, because it would cut it", async () => {
+    const lm = lmStudio();
+    for (const apiKey of [KEY, undefined]) {
+      const { url } = gateway(lm.url, (path) => (path.startsWith("/api/") ? new Response("no", { status: 403 }) : undefined));
+      const run = await on("native:pc/qwen3-0.6b", {}, { config: { providers: { pc: { baseURL: `${url}/v1`, ...(apiKey && { apiKey }) } }, models: { "pc/qwen3-0.6b": {} } } });
+      expect(await failed(run.prompt("hello"))).toBe("pc does not accept the API key for its list of models, or wants one and has none. Check it on the computer that monad runs on.");
+    }
+    expect(lm.chats()).toEqual([]);
   });
 
   test("one that monad knew gets no chat while the gateway before it cannot say that it is there", async () => {
@@ -391,6 +491,29 @@ describe("a server of the owner's behind a key", () => {
         await run.prompt("hello");
         expect(server.requests.length).toBeGreaterThan(before);
       }
+    }
+  });
+
+  test("silence at the first question alone makes neither a gateway of one nor a stranger of one that was known", async () => {
+    for (const isKnown of [true, false]) {
+      const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
+      let now: "well" | "broken" | "quiet" = isKnown ? "well" : "broken";
+      const { url } = gateway(lm.url, (path) => {
+        const isQuiet = now === "quiet" && path === "/api/version";
+        return isQuiet ? new Promise<Response>(() => {}) : now === "broken" ? new Response("no", { status: 502 }) : undefined;
+      });
+      const run = await keyed("native:pc/qwen3-0.6b", `${url}/v1`);
+      const turn = async (next: typeof now) => {
+        now = next;
+        return await failed(run.prompt("hello"));
+      };
+      if (isKnown) {
+        expect(await turn("well")).toBeUndefined();
+      }
+      expect(await turn("broken")).toBeString();
+      expect(await turn("quiet")).toEqual(isKnown ? expect.stringContaining("takes the connection but does not answer") : undefined);
+      expect(await turn("well")).toBeUndefined();
+      expect(longest(lm).map((size) => size === KNOWS)).toEqual(isKnown ? [true, true] : [false, true]);
     }
   });
 
