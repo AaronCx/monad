@@ -148,7 +148,7 @@ struct NewSessionScreen: View {
 
     private var models: some View {
         ModelList(
-            computer: computer, groups: new.modelGroups, marked: new.model?.id,
+            computer: computer, groups: new.groupsOnSheet, marked: new.model?.id,
             efforts: new.showsEfforts ? EffortChoice(values: new.efforts, marked: new.effort) { effort in
                 touched()
                 new.effort = effort
@@ -169,6 +169,7 @@ struct NewSessionScreen: View {
                 Text(verbatim: "\(computer) · \(Exact.shown(model.backend))").font(.fact).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
                 QuietLine(text: "The computer chooses the endpoint. It may send messages and session context to a remote provider.")
             }
+            if let all = new.allModels { ChoiceRow(name: all, symbol: "list.bullet", opens: true) { new.trail = [.models] }.card() }
         }
     }
 

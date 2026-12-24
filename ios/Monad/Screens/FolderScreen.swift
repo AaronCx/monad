@@ -2,8 +2,8 @@ import MonadKit
 import MonadModels
 import SwiftUI
 
-/// The sheet of a new session, and the pages on which another folder is looked for. The way through them is in the model, so it stays when the
-/// phone is folded.
+/// The sheet of a new session, and the pages on which another folder or model is looked for. The way through them is in the model, so it stays when
+/// the phone is folded.
 struct NewSessionSheet: View {
     @State var new: NewSessionModel
     var open: (String) -> Void
@@ -11,7 +11,9 @@ struct NewSessionSheet: View {
     var body: some View {
         NavigationStack(path: $new.trail) {
             NewSessionScreen(new: new, open: open)
-                .navigationDestination(for: FolderPage.self) { FolderScreen(new: new, page: $0) }
+                .navigationDestination(for: FolderPage.self) { page in
+                    if page == .models { ModelsScreen(new: new) } else { FolderScreen(new: new, page: page) }
+                }
         }
         // Also on the pages: a swipe would take with it what was written.
         .interactiveDismissDisabled(!new.text.isEmpty)
