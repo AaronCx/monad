@@ -188,7 +188,10 @@ async function cmdRun(argv: string[]): Promise<void> {
       _meta: { ...(flags.backend && { [BACKEND_META_KEY]: flags.backend }), ...(flags.model && { [MODEL_META_KEY]: flags.model }) },
     });
   } catch (error) {
-    console.error(describeSessionStartError(error));
+    const why = describeSessionStartError(error);
+    // This monad knows the id (parseRunFlags), so a monadd that refuses the id itself is from before there was such a backend.
+    const isOlder = flags.backend !== undefined && why.includes(`_meta["${BACKEND_META_KEY}"]: `);
+    console.error(isOlder ? `could not start the session: the running monadd does not know the backend ${flags.backend}. It is older than this monad: run monad daemon stop, then try again.` : why);
     session.connection.close();
     process.exit(1);
   }
