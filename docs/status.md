@@ -67,7 +67,7 @@ no request.
 | 42 changes, each taking one rule out of the finding, the size, the load, the list or the models that only talk | 33 caught at first. For the other nine a test was added, and catches them |
 | 63 more, for what two readers found in all of that | 55 caught at first. For the other eight a test was added, and catches them |
 | the real programs, with monad's own loop: llama.cpp b13368 with one model and as a router, LM Studio (llmster 0.1.6-1), vLLM 0.35.0 | a turn with a tool, a chat taken over and given back, one that is too long, a stop, a server that ends in the middle: all as record 0017 says |
-| 39 more, for what a last look and one more reader found | 34 caught at first. For the other five a test was added, and catches them |
+| 44 more, for what a last look and one more reader found | 38 caught at first. For the other six a test was added or put right, and catches them |
 | the repository's CI on Linux and Windows, before the pull request | ok. The first run found a test that passed on a Mac alone, because the length of the temporary folder's name decided it |
 
 ### What landed

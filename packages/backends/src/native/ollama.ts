@@ -138,6 +138,9 @@ export const missing = () => new UnfitServerError("does not have this model. Fet
 /** Such a chat would go to another provider than the person agreed to. */
 export const elsewhere = () => new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
 
+/** Its other pages may be open, and a chat too, so it would be cut or passed on. */
+export const locked = () =>
+  new UnfitServerError("does not accept the API key for what it says of its models, or wants one and has none. Check it on the computer that monad runs on.");
 export const onlyToTalk = () =>
   new UnfitServerError("has this model only to talk with: it cannot read files or run commands, and this session has to. Choose a model that can use tools.");
 
@@ -176,8 +179,16 @@ export async function question(
   limitMs = LOOK_LIMIT_MS,
 ): Promise<string | undefined> {
   const limit = AbortSignal.timeout(limitMs);
+  const stops = AbortSignal.any([signal, limit]);
   try {
-    return await textOf(await ask(server, path, body, AbortSignal.any([signal, limit])), LOOK_SIZE_LIMIT);
+    const answer = await ask(server, path, body, stops);
+    return await textOf(answer, LOOK_SIZE_LIMIT).catch((error) => {
+      if (stops.aborted) {
+        throw error;
+      }
+      // Half an answer says nothing of who gave it, so it is none.
+      throw new APICallError({ message: "the answer of the server broke off", url: urlOf(server, path), requestBodyValues: {}, cause: error });
+    });
   } catch (error) {
     if (!limit.aborted || signal.aborted) {
       throw error;
@@ -273,7 +284,8 @@ export async function shownBy(server: OllamaServer, modelId: string, signal: Abo
  *
  * Another program is refused where the name says that it is an Ollama (`isNamedSo`). Under any other name it is nothing
  * wrong, and the answer is "other", or "busy" for one that was another and says nothing now: such a server says itself what
- * else is wrong. Behind a key (`isKeyed`) a gateway may answer a chat alone, so whatever it refuses to say is no reason either.
+ * else is wrong. Behind a key (`isKeyed`) a gateway may answer a chat alone, so it need not say who it is, and can have a model
+ * for one that the Ollama lacks. One that says it is an Ollama has to say who runs the model all the same.
  */
 export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, { isNamedSo, isKeyed }: { isNamedSo: boolean; isKeyed: boolean }) {
   let isBusy = false;
@@ -316,11 +328,14 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
       `is too old for monad: it is version ${version}. Update Ollama there to ${OLDEST_OLLAMA} or later, or choose another model.`,
     );
   }
-  if (!shown && isKeyed) {
-    return "other";
-  }
   if (!shown) {
     const { statusCode } = Object(trouble) as Partial<APICallError>;
+    if (statusCode === 404 && isKeyed) {
+      return "other";
+    }
+    if (isKeyed && (statusCode === 401 || statusCode === 403)) {
+      throw locked();
+    }
     if (statusCode === 404) {
       throw missing();
     }

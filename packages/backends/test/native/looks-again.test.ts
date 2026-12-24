@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { startFakeOllama } from "../fixtures/fake-ollama.ts";
 import type { FakeGguf, FakeLmModel } from "../fixtures/fake-servers.ts";
@@ -326,6 +328,7 @@ describe("a server of the owner's behind a key", () => {
   const isChat = (path: string) => path.endsWith("/chat/completions");
   /** What the longest answer is where the loop knows that the model holds 4,096. */
   const KNOWS = 1024;
+  const LOCKED = "does not accept the API key for what it says of its models, or wants one and has none. Check it on the computer that monad runs on.";
   const longest = (server: { chats: () => { body: { max_tokens?: number } }[] }) => server.chats().map(({ body }) => body.max_tokens);
 
   test("a gateway whose server is off is none: it is asked again as soon as a chat was not answered there", async () => {
@@ -469,7 +472,7 @@ describe("a server of the owner's behind a key", () => {
     for (const apiKey of [KEY, undefined]) {
       const { url } = gateway(lm.url, (path) => (path.startsWith("/api/") ? new Response("no", { status: 403 }) : undefined));
       const run = await on("native:pc/qwen3-0.6b", {}, { config: { providers: { pc: { baseURL: `${url}/v1`, ...(apiKey && { apiKey }) } }, models: { "pc/qwen3-0.6b": {} } } });
-      expect(await failed(run.prompt("hello"))).toBe("pc does not accept the API key for its list of models, or wants one and has none. Check it on the computer that monad runs on.");
+      expect(await failed(run.prompt("hello"))).toBe(`pc ${LOCKED}`);
     }
     expect(lm.chats()).toEqual([]);
   });
@@ -515,6 +518,51 @@ describe("a server of the owner's behind a key", () => {
       expect(await turn("well")).toBeUndefined();
       expect(longest(lm).map((size) => size === KNOWS)).toEqual(isKnown ? [true, true] : [false, true]);
     }
+  });
+
+  test("an answer that breaks off is none, so one that was known gets no chat until it says again who it is", async () => {
+    for (const page of ["/api/version", "/api/show"]) {
+      const server = started(startFakeOllama());
+      let breaks = false;
+      // Bun's own server ends a body that fails as if it were whole.
+      const between = createServer(async (request, response) => {
+        const body = await new Response(request as unknown as ReadableStream).text();
+        if (breaks && request.url === page) {
+          breaks = false;
+          response.writeHead(200, { "content-length": 500 });
+          response.write('{"ver');
+          setTimeout(() => request.socket.destroy(), 50); // At once, even the headers would not arrive.
+          return;
+        }
+        const answer = await fetch(new URL(request.url ?? "", server.url), { method: request.method, ...(body && { body }) });
+        response.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "" });
+        response.end(await answer.text());
+      });
+      await new Promise<void>((resolve) => between.listen(0, "127.0.0.1", resolve));
+      started({ stop: () => between.close() });
+      const run = await keyed("native:pc/qwen3:8b", `http://127.0.0.1:${(between.address() as AddressInfo).port}/v1`);
+      await run.prompt("hello");
+      breaks = true;
+      expect(await failed(run.prompt("hello"))).toStartWith("pc takes the connection but does not answer.");
+      expect(breaks).toBe(false);
+      await run.prompt("hello");
+      expect(server.chats().map(({ body }) => body.truncate)).toEqual([false, false]);
+    }
+  });
+
+  test("an Ollama that says who it is and not who runs the model gets no chat", async () => {
+    const server = started(startFakeOllama());
+    const UNSAID = "does not say who runs this model, so it gets no chat. Try again later, or choose another model.";
+    for (const [status, says] of [
+      [401, LOCKED],
+      [403, LOCKED],
+      [500, UNSAID],
+    ] as const) {
+      const { url } = gateway(server.url, (path) => (path === "/api/show" ? new Response("no", { status }) : undefined));
+      const run = await keyed("native:pc/qwen3:8b", `${url}/v1`);
+      expect(await failed(run.prompt("hello"))).toBe(`pc ${says}`);
+    }
+    expect(server.chats()).toEqual([]);
   });
 
   test("a model that an Ollama does not have makes no gateway of it", async () => {

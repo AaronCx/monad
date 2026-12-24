@@ -1,7 +1,7 @@
 import type { HereProvider } from "@aaroncx/engine";
 import type { APICallError } from "ai";
 import { z } from "zod";
-import { elsewhere, isSilence, missing, type OllamaServer, onlyToTalk, parsed, question, UnfitServerError } from "./ollama.ts";
+import { elsewhere, isSilence, locked, missing, type OllamaServer, onlyToTalk, parsed, question, UnfitServerError } from "./ollama.ts";
 
 /**
  * The model servers beside Ollama that monad knows (decision record 0017, "Other model servers"): how each is told from any
@@ -449,7 +449,7 @@ async function foundFor({ model, only, isInFile, isForFiles }: Wanted, server: O
     }
     if (listing.kind === "lm-studio") {
       // A gateway can shut the list alone, and a chat would be cut.
-      throw new UnfitServerError("does not accept the API key for its list of models, or wants one and has none. Check it on the computer that monad runs on.");
+      throw locked();
     }
     return undefined;
   }
