@@ -111,6 +111,7 @@ describe("Engine public exports", () => {
       "findSecretSpans",
       "redactSecrets",
       "redactSecretsInWindow",
+      "withoutIgnorable",
     ];
     for (const key of expected) {
       expect(runtimeKeys).toContain(key);
