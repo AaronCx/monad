@@ -701,6 +701,7 @@ public actor FakeMachine: Transport {
                 return door.refuse(asked, status, code)
             }
             await lookFor(asking)
+            if isRevoked(asking.sender) { return door.refuse(asked, 401, "device_revoked") }
             if isStream(asking) {
                 let (head, first, sealer) = door.stream(asked)
                 stream = listen(asking, first: first, sealer: sealer)

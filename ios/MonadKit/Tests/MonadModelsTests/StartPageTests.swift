@@ -150,6 +150,24 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// This phone is removed while the computer looks, so nothing starts.
+    @Test func aPhoneThatIsRemovedWhileTheComputerLooks() async throws {
+        let (stage, new) = try await open("native:pc/llama") { host in
+            await host.set(providers: [Self.anthropic])
+            await host.look(finds: [Self.anthropic, Self.pc, Self.studio])
+            await host.holdLook()
+        }
+        new.next()
+        try await new.readPage()
+        let start = Task { await new.start() }
+        try await eventually("it looks") { await stage.host.isLooking }
+        await stage.host.revokeAll()
+        await stage.host.letLookEnd()
+        #expect(await start.value == nil)
+        #expect(!new.isBusy && new.page == nil && !new.canStart && new.problem?.hasPrefix("Studio removed this phone") == true, "\(new.problem ?? "")")
+        await stage.app.end()
+    }
+
     /// Everything on the sheet stays, and nobody is told anything.
     @Test func notNow() async throws {
         let (stage, new) = try await open("native:pc/llama")

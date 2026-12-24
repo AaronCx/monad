@@ -536,6 +536,25 @@ import Testing
         await screen.end()
     }
 
+    /// This phone is removed while the computer looks. Its choice does not count, and neither does its yes.
+    @Test(arguments: [false, true]) func aPhoneThatIsRemovedMeanwhile(isYes: Bool) async throws {
+        let screen = try await S(), llama = try screen.item(S.llama)
+        if isYes { try await screen.opens(S.claude) }
+        await screen.host.set(providers: [S.Provider("pc", ["qwen"], address: "one")])
+        await screen.host.look(finds: S.settings())
+        await screen.host.holdLook()
+        let asked = Task { isYes ? await screen.talk.agree() : await screen.talk.choose(llama) == .done }
+        try await eventually("it looks") { await screen.host.isLooking }
+        await screen.host.revokeAll()
+        await screen.host.letLookEnd()
+        #expect(await !asked.value)
+        #expect(screen.talk.agreement == nil && !screen.talk.isChoosing && screen.marked == S.qwen)
+        #expect(screen.talk.optionsProblem?.hasPrefix("Studio removed this phone") == true, "\(screen.talk.optionsProblem ?? "")")
+        #expect(await screen.backend == S.qwen)
+        #expect(await screen.log(.optionsChanged).isEmpty)
+        await screen.end()
+    }
+
     /// Whether the lost one counted, nobody knows. That another one holds, the computer says.
     @Test(arguments: [true, false], [[], ["details-v1"]] as [Set<String>]) func aLostAnswerAndAnotherChoice(didCount: Bool, lacks: Set<String>) async throws {
         let screen = try await S(lacks: lacks)

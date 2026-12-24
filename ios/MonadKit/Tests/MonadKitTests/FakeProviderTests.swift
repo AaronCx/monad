@@ -346,6 +346,26 @@ struct FakeChat {
         #expect(await studio.log(of: session).allSatisfy { $0.kind != .optionsChanged })
     }
 
+    /// Whether the phone is paired is asked before the look and once more after it. Nothing of what a removed one asked for is done.
+    @Test(arguments: ["choice", "yes", "start"]) func aPhoneThatIsRemovedWhileTheComputerLooks(request: String) async throws {
+        let (chat, qwen, _) = try await Self.looking(on: request == "yes" ? Self.claude : Self.llama), (phone, studio, session) = (chat.phone, chat.studio, chat.session)
+        let start = NewSession(projectId: nil, folder: nil, backend: Self.qwen, model: "qwen", effort: nil, mode: .interactive, ownCopy: false, prompt: NewPrompt(text: "go"), shown: nil)
+        let asked = Task {
+            switch request {
+            case "choice": _ = try await phone.choose(backend: Self.qwen, in: session)
+            case "yes": _ = try await phone.agree(qwen, in: session, machine: "Mac mini")
+            default: _ = try await phone.start(start, reason: "Start")
+            }
+        }
+        while await !studio.isLooking { await Task.yield() }
+        let log = await studio.log(of: session)
+        await studio.revokeAll()
+        await studio.letLookEnd()
+        await #expect(throws: MachineFailure.removed) { try await asked.value }
+        #expect(await studio.log(of: session) == log)
+        #expect(try await Self.phone(studio, named: "Air").sessions().sessions.map(\.id) == [session])
+    }
+
     /// What the look does not find is not offered. A start waits for it as well.
     @Test(arguments: [false, true]) func aModelIsLookedForBeforeItIsRefused(isFound: Bool) async throws {
         let (chat, _, _) = try await Self.looking(), (phone, studio) = (chat.phone, chat.studio)
