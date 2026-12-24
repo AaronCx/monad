@@ -167,7 +167,7 @@ enum FolderPicture: String, CaseIterable {
         case .noHit:
             AnyView(
                 NavigationStack(path: .constant(new.trail)) {
-                    Color.clear.navigationDestination(for: FolderPage.self) { FolderScreen(new: new, page: $0, search: "lighthouse") }
+                    Color.clear.navigationDestination(for: NewSessionPage.self) { FolderScreen(new: new, page: $0, search: "lighthouse") }
                 })
         // Open it is a sheet, which is less wide than the phone.
         case .unfolded: AnyView(Color.clear.sheet(isPresented: .constant(true)) { NewSessionSheet(new: new) { _ in }.tint(Look.act) })

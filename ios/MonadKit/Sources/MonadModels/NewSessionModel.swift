@@ -55,7 +55,7 @@ public final class NewSessionModel {
     /// Of the folders, that are under way.
     var reads = 0
     /// The way through the pages, for the stack of the sheet. A choice ends it.
-    public var trail: [FolderPage] = []
+    public var trail: [NewSessionPage] = []
     /// What the computer had said when the picker was opened.
     var pickerLists: KnownFolders?
 

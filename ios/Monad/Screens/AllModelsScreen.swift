@@ -4,7 +4,7 @@ import SwiftUI
 
 /// All models of the chosen harness, where the sheet of a new session has no room for them. A tap on one goes back there with it. Which page is
 /// open is in the model, so it stays when the phone is folded.
-struct ModelsScreen: View {
+struct AllModelsScreen: View {
     var new: NewSessionModel
     @State private var isScrolling = false
     @State private var isHeard = false

@@ -66,7 +66,7 @@ public struct FolderStep: Hashable, Sendable {
 }
 
 /// A page behind the sheet of a new session.
-public enum FolderPage: Hashable, Sendable {
+public enum NewSessionPage: Hashable, Sendable {
     /// The two of the picker.
     case first
     case level(FolderStep)

@@ -11,8 +11,8 @@ struct NewSessionSheet: View {
     var body: some View {
         NavigationStack(path: $new.trail) {
             NewSessionScreen(new: new, open: open).titleAtTheLeft()
-                .navigationDestination(for: FolderPage.self) { page in
-                    Group { if page == .models { ModelsScreen(new: new) } else { FolderScreen(new: new, page: page) } }.titleAtTheLeft()
+                .navigationDestination(for: NewSessionPage.self) { page in
+                    Group { if page == .models { AllModelsScreen(new: new) } else { FolderScreen(new: new, page: page) } }.titleAtTheLeft()
                 }
         }
         // Also on the pages: a swipe would take with it what was written.
@@ -33,7 +33,7 @@ struct FolderScreen: View {
     /// Nil on the first page.
     @State private var folder: FolderModel?
 
-    init(new: NewSessionModel, page: FolderPage, search: String = "") {
+    init(new: NewSessionModel, page: NewSessionPage, search: String = "") {
         self.new = new
         let folder: FolderModel? = if case .level(let step) = page { new.page(step) } else { nil }
         folder?.search = search
@@ -168,7 +168,7 @@ private struct LevelScreen: View {
                     ForEach(folder.hits) { row in
                         if row.id != folder.hits.first?.id { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, type.isAccessibilitySize ? Look.Gap.medium : 48) }
                         if let step = row.step {
-                            NavigationLink(value: FolderPage.level(step)) { label(row) }.accessibilityHint("Opens")
+                            NavigationLink(value: NewSessionPage.level(step)) { label(row) }.accessibilityHint("Opens")
                         } else {
                             label(row)
                         }
