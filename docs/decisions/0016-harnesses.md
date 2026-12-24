@@ -55,11 +55,11 @@ version is its version.
 
 | `state` | Claude Code | monad's own loop | Can be chosen |
 |---|---|---|---|
-| `ready` | Signed in, or needs no login | The model is in `providers.json` or on a server that was asked. That server answers, has it, and it can use tools. One that is not asked listens, where it is on this computer | yes |
-| `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet, or an Ollama has not said yet what all of its models can do | yes; not an entry without `models` |
+| `ready` | Signed in, or needs no login | The model is in `providers.json` or on a server that was asked. That server answers and has it. One that is not asked listens, where it is on this computer | yes |
+| `unknown` | Not asked yet, or no clear answer within 30 seconds | The server was not looked at yet, or an Ollama has not said yet what all of its models can do, or a llama.cpp still loads its model | yes; not an entry without `models` |
 | `not_signed_in` | It says so | never | no |
-| `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named or found, or in a way that is none, or by what looks like a key; `providers.json` cannot be used; the server is an Ollama that is too old, or has the model not or not for monad | no |
-| `unreachable` | It does not start, or ends before it answers | Nobody answers at the server's address, or it takes the connection and says nothing, or under the name `ollama` another program answers | no |
+| `not_installed` | The pinned version is not there, or no Node.js for it | The provider has no key or no address, or none that monad sends its models to; no model is named or found, or in a way that is none, or by what looks like a key; `providers.json` cannot be used; the server is too old, wants a key that nobody gave monad, or has the model not or not for monad | no |
+| `unreachable` | It does not start, or ends before it answers | Nobody answers at the server's address, or it takes the connection and says nothing, or another program answers under a name that says what is there (`ollama`, `lm-studio`, `llama-cpp`, `llama-cpp-2`, `vllm`) | no |
 
 **Each model that `providers.json` names and that can run is in the list,** by its name. A session's own start judges
 that, so the reason why one cannot is the same: a missing key or address, a subscription's token, a key that would go out in
@@ -69,15 +69,16 @@ that id.
 
 **A model that holds little text says so,** since 2026-12-23: with a `contextWindow` under 16,384 tokens in `providers.json` it has
 `"description": "Holds little text. Good for short tasks."` in its entry of `models`, the field that the models of Claude have
-for theirs. It can be chosen like any other. An Ollama says itself what a model holds, and the smaller of the two sizes counts.
-Where neither has one there are no such words.
+for theirs. It can be chosen like any other. A server that monad knows says itself what a model holds, and the smaller of the two sizes counts.
+Where neither has one there are no such words. Since 2026-12-24 a model without tools has its mark in the same field, before these words
+where both hold: `Only talks. It cannot read files or run commands.` (record 0017, "Models that only talk").
 
 **What is typed in the place of a name can be anything,** a key, an address or a path. So the phone gets no word of it that
 it cannot use:
 
 - Of a model that cannot run it gets the provider, which is a short word: small letters, digits and `-`, with no key in it
   (record 0017). `monad harness` has the names.
-- One that can run keeps its name, also a path, because some servers call a model by its file and a phone could not choose
+- One that can run keeps its name as its id, also a path (then the last part of it is what the phone shows), because some servers call a model by its file and a phone could not choose
   it otherwise. But not one that looks like a key: a provider that needs no key takes one in the place of a name without an
   error. It is counted in the entry `native`, `monad harness` says so without printing it, and a session at the computer
   can still name it. Such a session shows the name to the phone, in the list of sessions and in its options.

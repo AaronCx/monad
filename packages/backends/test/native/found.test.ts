@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { lookAtServer, type ServerLook, wholeName } from "../../src/native/found.ts";
+import { lookAtServer, type ServerLook } from "../../src/native/found.ts";
+import { wholeName } from "../../src/native/servers.ts";
 import { type FakeModel, KOBOLD, startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { forgetServers } from "../fixtures/forget-servers.ts";
 
 /** A look at a server for the list of models (decision record 0017, "Servers that are found"): what it asks, and what it takes. */
 
@@ -11,6 +13,7 @@ afterEach(() => {
   for (const server of servers.splice(0)) {
     server.stop();
   }
+  forgetServers();
 });
 function ollama(options: Parameters<typeof startFakeOllama>[0] = {}) {
   const server = startFakeOllama(options);
@@ -152,8 +155,11 @@ test("an Ollama that is too old says so, and is asked for no list; another progr
   expect(await lookAtServer(server.url, { limitMs: 100 })(running)).toEqual({ is: "silent" });
   const kobold = other((path) => KOBOLD[path]?.() ?? new Response("no", { status: 404 }));
   expect(await see(kobold.url)).toEqual({ is: "other" });
-  expect(kobold.paths).toEqual(["/api/version", "/"]);
+  expect(kobold.paths).toEqual(["/api/version", "/", ...OTHER_LISTS]);
 });
+
+/** What the other servers that monad knows are asked, once it is no Ollama. */
+const OTHER_LISTS = ["/lmstudio-greeting", "/props", "/v1/models"];
 
 /** It waits between its pieces, because server and reader are one process here. */
 const endless = (sent: { bytes: number }) =>
@@ -186,7 +192,7 @@ describe("a program that is no Ollama", () => {
     const start = Date.now();
     expect(await see(server.url)).toEqual({ is: "other" });
     expect(Date.now() - start).toBeLessThan(2500);
-    expect(server.paths.filter((path) => path !== "/api/version" && path !== "/api/tags")).toEqual([]);
+    expect(server.paths.filter((path) => !["/api/version", "/api/tags", ...OTHER_LISTS].includes(path))).toEqual([]);
     expect(sent.bytes).toBeLessThan(20 * 1024 * 1024);
   });
 });

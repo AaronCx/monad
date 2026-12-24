@@ -126,7 +126,7 @@ describe("no connection is tried", () => {
       const config = { providers: { plain: { baseURL: "http://192.0.2.7:8080/v1" }, secure: { baseURL: "https://192.0.2.8/v1" } } };
       for (const provider of ["plain", "secure"]) {
         await buildNativeModel({ kind: "native", provider, model: "m" }, config, { MONAD_HOME: "none" }, { idBaseUrl: "any" })
-          .look(new AbortController().signal, async () => new Response("no", { status: 404 }));
+          .look(new AbortController().signal, { fetch: async () => new Response("no", { status: 404 }) });
       }
       console.log(tried.join(" "));`;
     const run = async (variables: Record<string, string>) => {

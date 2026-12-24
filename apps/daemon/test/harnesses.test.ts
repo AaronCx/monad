@@ -93,7 +93,7 @@ describe("what a phone gets", () => {
     };
     const found = (config: object, looks: Record<string, ServerLook>, used = NO_SERVERS.used()) => {
       writeFileSync(file, JSON.stringify(config), { mode: 0o600 });
-      return nativeSetup({ MONAD_HOME: dir }, [], { look: ({ id }) => looks[id], used: () => used });
+      return nativeSetup({ MONAD_HOME: dir }, [], { look: ({ id }) => looks[id] ?? { is: "off" }, used: () => used });
     };
     const server = (look: HarnessLook) => () => look;
     const made: Record<string, Parameters<typeof harnessList>> = {
@@ -151,6 +151,17 @@ describe("what a phone gets", () => {
             pc: { is: "ollama", models: [{ name: "qwen3:8b", fits: "yes", context: 40_960 }] },
           },
         ),
+        BOX,
+      ],
+      "models of LM Studio, of llama.cpp on both of its ports and of vLLM on the computer, found without a file": [
+        await claude("authenticated"),
+        found({}, {
+          "lm-studio": { is: "lm-studio", models: [{ name: "qwen3-0.6b", fits: "yes", context: 32_768 }, { name: "smollm2-135m-instruct", fits: "no-tools", context: 8192 }, { name: "nomic", fits: "no-chat" }] },
+          "llama-cpp": { is: "llama-cpp", models: [{ name: "Qwen3-0.6B-Q4_K_M.gguf", fits: "yes", context: 8192 }] },
+          "llama-cpp-2": { is: "llama-cpp", models: [], loading: true },
+          vllm: { is: "vllm", models: [{ name: "ibm-granite/granite-4.0-350m", fits: "yes", context: 32_768 }] },
+          ollama: { is: "off" },
+        }),
         BOX,
       ],
       "servers that are off: one with a model of a chat that is not closed, one that chats agreed to, and one of two models that the server does not have": [
@@ -591,21 +602,23 @@ describe("servers that are asked for their models", () => {
     ollama.state.models = { ...QWEN3, a: talks, b: talks, "c:cloud": { context: 4096, remote }, embed: { context: 512, capabilities: ["embedding"] }, "me@example": talks };
     expect(await caughtUp()).toEqual([
       "ollama/qwen3:8b ready",
-      "ollama not_installed: monad leaves out 4 models of ollama: 2 cannot use tools, 1 runs at another company, 1 has a name that monad does not repeat.",
+      "ollama/a ready",
+      "ollama/b ready",
+      "ollama not_installed: monad leaves out 2 models of ollama: 1 runs at another company, 1 has a name that monad does not repeat.",
     ]);
-    const [, , entry] = harnesses.list(BOX);
-    expect([entry?.models, entry?.detail]).toEqual([undefined, `at ${ollama.url}: a, b cannot use tools; c:cloud runs at another company; 1 has a name that monad does not repeat`]);
+    const entry = harnesses.list(BOX).at(-1);
+    expect([entry?.models, entry?.detail]).toEqual([undefined, `at ${ollama.url}: c:cloud runs at another company; 1 has a name that monad does not repeat`]);
     // One that the file names has an entry of its own, with the reason.
     ollama.state.models = { ...ollama.state.models, "d:latest": talks };
     write({ models: { "ollama/a": {}, "ollama/b": {}, "ollama/c:cloud": {}, "ollama/embed": {}, "ollama/d": {} } });
     now(15);
     const why = (what: string) => `not_installed: This model of ollama ${what}, so monad cannot work with it.`;
     expect(await caughtUp()).toEqual([
-      `ollama/a ${why("cannot use tools")}`,
-      `ollama/b ${why("cannot use tools")}`,
+      "ollama/a ready",
+      "ollama/b ready",
       `ollama/c:cloud ${why("runs at another company")}`,
       `ollama/embed ${why("is not for a chat")}`,
-      `ollama/d ${why("cannot use tools")}`,
+      "ollama/d ready",
       "ollama/qwen3:8b ready",
       "ollama not_installed: monad leaves out 1 model of ollama: 1 has a name that monad does not repeat.",
     ]);
@@ -613,15 +626,15 @@ describe("servers that are asked for their models", () => {
 
   test("an Ollama without a model for monad says what to do", async () => {
     const hint = "ollama has no model that monad can work with. On the computer run: ollama pull qwen3:8b";
-    for (const [index, models] of [{}, { embed: { context: 512, capabilities: ["embedding"] } }, { a: { context: 4096, capabilities: ["completion"] } }].entries()) {
+    for (const [index, models] of [{}, { embed: { context: 512, capabilities: ["embedding"] } }, { "a:cloud": { context: 4096, remote: "https://ollama.com:443" } }].entries()) {
       ollama.state.models = models as typeof ollama.state.models;
       now(15 * index);
       expect(await caughtUp()).toEqual([`ollama not_installed: ${hint}`]);
     }
     const get = ". Get one there that monad can work with: ollama pull qwen3:8b";
-    expect(harnesses.list(BOX)[1]?.detail).toBe(`at ${ollama.url}: a cannot use tools${get}`);
+    expect(harnesses.list(BOX)[1]?.detail).toBe(`at ${ollama.url}: a:cloud runs at another company${get}`);
     const place = { id: "ollama", baseURL: ollama.url, here: true, paid: false, keyed: false };
-    const detail = (models: Extract<ServerLook, { is: "ollama" }>["models"]) =>
+    const detail = (models: Extract<ServerLook, { models: unknown }>["models"]) =>
       harnessList({ state: "ready" }, { models: [], servers: [{ provider: "ollama", look: { is: "ollama", models } }], providers: [place] }, BOX)[1]?.detail;
     expect(detail([])).toBe(`the Ollama at ${ollama.url} has no model yet${get}`);
     expect(detail([{ name: "embed", fits: "no-chat" }])).toBe(`the Ollama at ${ollama.url} has no model for a chat${get}`);
@@ -653,7 +666,7 @@ describe("servers that are asked for their models", () => {
     ollama.state.version = "a stranger's";
     now(15);
     harnesses.list(BOX);
-    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
+    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"]);
     used = { backends: ["native:ollama/qwen3:8b"], providers: ["ollama"] };
     expect(said(harnesses.list(BOX))).toEqual(["ollama/qwen3:8b unreachable: Another program answers in the place of ollama. Check it on the computer."]);
   });
@@ -663,7 +676,7 @@ describe("servers that are asked for their models", () => {
     ollama.stop();
     now(15);
     await harnesses.catchUp();
-    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
+    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"]);
     // A chat is on it, one was and can go back, and a key or an address in a stored id is not read out.
     used = { backends: ["native:ollama/qwen3:8b", "native:ollama/sk-0123456789abcdef0123", "native:pc/other"], providers: ["ollama", "pc"] };
     expect(said(harnesses.list(BOX))).toEqual([`ollama/qwen3:8b unreachable: ${OFF}`]);
@@ -697,7 +710,7 @@ describe("servers that are asked for their models", () => {
     // What was seen at an address is forgotten with the address.
     used = { backends: [], providers: [] };
     write({});
-    expect(await caughtUp()).toEqual(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
+    expect(await caughtUp()).toEqual(["native not_installed: No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"]);
     const before = looks.length;
     write({ providers: { pc: { baseURL: `http://127.0.0.1:${llama.port}/v1` } } });
     expect([said(harnesses.list(BOX)), looks.length]).toEqual([[], before + 1]);
@@ -807,7 +820,7 @@ describe("servers that are asked for their models", () => {
     const took = await wait();
     expect([took > 400, took < 1500]).toEqual([true, true]);
     expect(said(harnesses.list(BOX))).toEqual(["ollama/qwen3:8b ready"]); // As far as anybody knows.
-    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"]);
+    await until(["native not_installed: No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"]);
     now(30);
     const again = await wait();
     expect([again > 400, again < 1500]).toEqual([true, true]);
@@ -833,7 +846,7 @@ describe("servers that are asked for their models", () => {
     harnesses = new Harnesses({
       ...CODEX,
       lookAtClaude: async () => ({ state: "ready" }),
-      native: (found) => nativeSetup({ MONAD_HOME: home }, [], found),
+      native: (found) => nativeSetup({ MONAD_HOME: home, MONAD_OLLAMA_PORT: ollama.port }, [], found),
       isListening: async () => true,
       lookAtServer: () => () => new Promise((resolve) => ends.push(resolve)),
       used: () => used,

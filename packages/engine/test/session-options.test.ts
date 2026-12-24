@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse } from "@agentclientprotocol/sdk";
 import { PROMPT_ID_META_KEY, type SessionMode, type SessionRecord } from "@aaroncx/protocol";
-import { BackendSetupError, OLLAMA_MARK, type Receiver, type SessionBackend, type SessionChange, SessionManager, SessionOptionError } from "../src/session.ts";
+import { BackendSetupError, hereMark, OLLAMA_MARK, type Receiver, type SessionBackend, type SessionChange, SessionManager, SessionOptionError } from "../src/session.ts";
 import { type RunOptions, SessionStore } from "../src/store.ts";
 import type { SessionOrigin } from "../src/writing-tables.ts";
 
@@ -881,6 +881,14 @@ describe("another provider (decision record 0017)", () => {
       "nobody agreed that this chat goes to Ollama on this computer, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session",
     );
     expect(seen.turns.length).toBe(0);
+    // So it is with the other model servers that monad finds by themselves.
+    for (const [name, who] of [["lm-studio", "LM Studio"], ["llama-cpp", "llama.cpp"], ["llama-cpp-2", "llama.cpp"], ["vllm", "vLLM"]] as const) {
+      mark = hereMark(name);
+      expect(mark).toMatch(/^[0-9a-f]{16}$/); // As an app expects of any that is no company.
+      const refused = await manager.prompt(id, { sessionId: id, prompt: [{ type: "text", text: "say it" }] }).catch((error: Error) => error);
+      expect((refused as Error).message).toStartWith(`nobody agreed that this chat goes to ${who} on this computer, `);
+    }
+    mark = OLLAMA_MARK;
 
     // Started there it is never asked, a session on another provider needs an agreement like for any other.
     const { id: own } = await manager.create({ cwd: "/tmp/repo", backend: LOCAL });

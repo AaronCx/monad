@@ -41,7 +41,8 @@ It is:
   `openai` (which interface: "The paid providers", below);
 - four tools of its own (`shell`, `read_file`, `edit_file`, `write_file`) plus the three
   `monad-checks` tools in sessions monadd serves;
-- a short system prompt, `packages/backends/src/native/prompt.md`, compiled into the binary;
+- a short system prompt, `packages/backends/src/native/prompt.md`, compiled into the binary, and a shorter one for a model
+  without tools, `talk-prompt.md` (record 0017, "Models that only talk");
 - a loop that keeps no conversation between turns: each turn rebuilds it from the log.
 
 It is not:
@@ -152,8 +153,9 @@ error, not a default), and quotes no value in an error. Its shape:
 
 Defaults: a context window of 200,000 tokens for `anthropic`, 128,000 for `openai` and `openrouter`, 32,768 for
 `ollama`, `openai-compatible` and any other name; `maxOutputTokens` the smaller of 8,192 and half the window, and for
-`ollama` a quarter. `contextWindow` must match the server's context size (`llama-server -c`), but for `ollama`, which is
-asked for that size. An `openai-compatible`
+`ollama` a quarter. `contextWindow` must match the server's context size, but for Ollama, which is
+asked for that size, and for LM Studio, llama.cpp and vLLM, which say it themselves: there it can only make the
+size smaller, and the longest answer is a quarter too (record 0017, "Other model servers"). An `openai-compatible`
 server gets `providerOptions` in its request body as they are. What monad writes into a request itself
 is refused there when the file is read, for every provider: `model`, `messages`, `input`, `prompt`,
 `system`, `instructions`, `tools`, `tool_choice`, `functions`, `function_call`, `stream` and
@@ -255,12 +257,13 @@ a variable of Ollama's first.
 turn: it is an Ollama when it names a version and can show the model, or when its first page says `Ollama is running`. Others have
 some of Ollama's pages for programs that know nothing else. KoboldCpp always names version 0.7.0, which is not its own, and calls
 itself something else on its first page (read in its source, 2026-12-23), so it is no old Ollama. Any other server gets the
-OpenAI-compatible form as before, after these questions. Its trouble is still for the request to say, but for silence (the table below)
+OpenAI-compatible form as before, after these questions and those by which LM Studio, llama.cpp and vLLM are recognised (record 0017,
+"Other model servers", which has the look before a turn there too). Its trouble is still for the request to say, but for silence (the table below)
 and for a gateway that cannot reach it. Where the first page gets 502 or above, nobody has said what the server is, and the turn ends at once with
 the gateway's words. At first the chat went on in the other form there. An Ollama that is started again behind `tailscale serve` or another proxy gives
 502 for some seconds, and the second try of the chat then came to it in that form, in which it can be cut or passed on to another company.
-500 and 501 count as an answer: simple servers say them of a page that they do not have. A `llama-server` of today that loads its model says
-503 too, but not of its first page (read in its source, 2026-12-23), so it is asked as before.
+500 and 501 count as an answer: simple servers say them of a page that they do not have. A `llama-server` that loads its model says
+503 to everything (measured 2026-12-24). It is known by its name in the answer's `Server` header, and the turn waits for it.
 At an Ollama the model's `providerOptions` go into Ollama's own `options`, so one of the other form, such as
 `reasoning_effort`, does nothing there; `think` says it. `openai-compatible` is never asked: it keeps to the form that it is
 called after, and an Ollama behind it has the size that it was started with.
@@ -293,8 +296,9 @@ also the size that a session reports to its clients. Calls of tools have their a
 the name and the id of the call, and calls that a model made at once stand one by one as for any server of the owner's. What
 a model thought is shown and does not go back.
 
-**The look before a turn,** where the entry has no key (a word such as `ollama` is none). Each question has 5
-seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is followed, and a stop ends them.
+**The look before a turn, and before every further request of it.** Each question has 5
+seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is followed, and a stop ends them. Until 2026-12-24 only the turn had one. The next
+step and a second try then went to whatever had the port by that time (record 0017, "Other model servers").
 
 1. `GET /api/version`. Before 0.12.6 an Ollama does not know `truncate` for a chat, and would cut without a word.
 2. `POST /api/show` with the model's name, for who runs the model, what it can do and what it holds. **A chat goes out only after an
@@ -313,7 +317,7 @@ seconds and may bring 1 MiB. Nothing of the chat is in them, no redirect is foll
 | The model is not there (404) | `ollama does not have this model. Fetch it there, or choose another model.` |
 | Another company runs it | `ollama runs this model at another company, and nobody agreed that it gets this chat. Choose another model.` |
 | No answer that says who runs it | `ollama does not say who runs this model, so it gets no chat. Try again later, or choose another model.` |
-| It cannot use tools | `ollama says that this model cannot use tools, so monad cannot work with it. Choose another model.` A mixed turn needs none, and goes on |
+| It cannot use tools | The turn goes on without them, but for one in fix or review (record 0017, "Models that only talk"). Until 2026-12-24 every one ended here |
 
 In all of these the message stays in the chat, no other provider is asked, and monad changes no model by itself.
 
@@ -334,9 +338,10 @@ that company has other prices. Three things say so of one:
 - `remote_host` in a line of the chat's own answer, if the model became another one after the look. That company has the one
   request then. The turn ends, no call in the answer is run, and it gets no more.
 
-An Ollama behind a key is not looked at, because the gateway before it may let the chat alone through. There nobody checks
+An Ollama behind a key is looked at with that key, since 2026-12-24. The gateway before it may let the chat alone through: where it answers
+these questions with an error or with nothing, the chat goes out as before, once with each message and without further questions. There nobody checks
 the version, the size is that of the file, and a model without the tag that such a one passes on is not noticed. The same holds
-behind `openai-compatible`.
+behind `openai-compatible`, which is never looked at.
 
 **How an answer is read.** An answer is asked for as it is, not compressed: Bun unpacks one as a whole before anybody can count it, and
 405 bytes became more than a gigabyte. One that comes compressed all the same is no answer of Ollama's. The answer to a chat is
@@ -668,11 +673,11 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
   at a local model's speed ends any long `write_file`. A stalled server is noticed after 10 minutes;
   a cancel still works at once. Bun's own 300 s fetch limit is off.
 - A server that is off: one on another computer without a key gets a connection test before each turn, which sends nothing,
-  and then, unless it is `openai-compatible`, the question whether it is an Ollama ("Ollama").
+  and then, unless it is `openai-compatible`, the questions which server it is ("Ollama").
   A computer that is asleep neither takes a connection nor refuses one, and a request would wait for that as long as for a
   slow model. After 5 seconds the turn ends with the sentence for no answer. One that refuses the connection is asked as
   before, with the two further tries, and so is one whose network says at once that nobody is there: Bun gives both the
-  same code. A server on this computer needs no such test, only that question, one with a key gets none, and none is made where a proxy gets
+  same code. A server on this computer needs no such test, only those questions, one with a key gets it only where it is known to be one of the four, and none is made where a proxy gets
   the request, because the way past it can be shut. `ollama` has a look of its own ("Ollama"). Test: `silent-server.test.ts`.
 - Steps: 100 per turn by default (`loop.maxSteps`, `--max-steps`). The calls of the last step still
   run.
@@ -719,7 +724,8 @@ monad exec --backend native:<provider>/<model>[@<base url>] [--policy sandbox]
 - So a chat that really is too long is sent at every message, and the server's refusal says so. At its OpenAI-compatible
   address Ollama does not refuse it but leaves out the oldest messages until the rest fits (`chatPrompt` in
   [its source](https://github.com/ollama/ollama/blob/main/server/prompt.go)), and the model answers without them. monad
-  does not notice that and says nothing. Under the name `ollama` it is refused ("Ollama").
+  does not notice that and says nothing. Under the name `ollama` it is refused ("Ollama"). What LM Studio, llama.cpp and vLLM do with one
+  was measured, and is in record 0017 ("The size, and a chat that is too long").
 - When a server refuses a request as too long and the turn fails with that, nobody knows how far it was over. A character
   is then taken for at least two budgets divided by the characters of that request: the next message finds half of the
   chat at the most, if that much can go, and it stays so. With one budget a chat in dense text was refused up to five

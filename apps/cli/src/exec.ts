@@ -208,6 +208,7 @@ export async function cmdExec(argv: string[]): Promise<void> {
         ...(maxSteps && { maxSteps }),
         ...(timeoutMs && { wallClockMs: timeoutMs, deadlineAt: startedAt + timeoutMs }),
       },
+      onOnlyTalks: () => console.error("monad exec: this model only talks. It cannot read files or run commands."),
       onStats: (stats) => {
         latest = stats;
         trySave(summary("running"));
