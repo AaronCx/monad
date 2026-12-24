@@ -58,6 +58,7 @@ describe("Renderer replay divider", () => {
   test("a replay names the agent after the backend that served it", () => {
     for (const [backend, label] of [
       ["claude-acp", "claude"],
+      ["codex-acp", "codex"],
       ["native:openai-compatible/m@http://127.0.0.1:8080/v1", "agent"],
     ]) {
       captured = "";

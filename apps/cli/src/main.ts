@@ -43,7 +43,8 @@ function usage(): string {
     "Usage: monad <command> [options]",
     "",
     "  run [-p \"prompt\"] [--thoughts]   open a session in the current directory",
-    "      [--backend <id>]             served by claude-acp (the default) or by",
+    "      [--backend <id>]             served by claude-acp (the default), by codex-acp",
+    "                                   (Codex) or by monad's own loop:",
     "                                   native:<provider>/<model>[@<base url>]",
     "  attach <id> [--mode review|fix]  replay a session, then follow it live",
     "  review <pr> [--full] [--post]    review a PR in its own worktree",
@@ -56,6 +57,7 @@ function usage(): string {
     "  ls                               list sessions",
     "  harness                          what sessions can run on here, and what to",
     "                                   do where something is missing",
+    "  harness login|logout codex       sign in to Codex for monad, with a link and a code",
     "  model add <provider>             set up a paid provider: asks for its key",
     "  model add <name> --url <address> add a model server of yours, such as the Ollama",
     "                                   on another computer",
@@ -154,7 +156,7 @@ async function cmdRun(argv: string[]): Promise<void> {
   const flags = parseRunFlags(argv);
   const handle = await ensureDaemon();
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: false });
-  const interactive = new InteractiveSession(renderer, process.cwd());
+  const interactive = new InteractiveSession(renderer, process.cwd(), flags.backend);
   const session = await connectAcp(handle, renderer, interactive);
   let created: { sessionId: string; _meta?: Record<string, unknown> | null };
   try {
@@ -239,7 +241,7 @@ async function cmdAttach(argv: string[]): Promise<void> {
   }
 
   const renderer = new Renderer({ thoughts: flags.thoughts, divider: true, backend: record.backend });
-  const interactive = new InteractiveSession(renderer, record.cwd);
+  const interactive = new InteractiveSession(renderer, record.cwd, record.backend);
   const session = await connectAcp(handle, renderer, interactive);
   if (session.init.agentCapabilities?.loadSession !== true) {
     fail("daemon does not advertise loadSession; cannot attach");
