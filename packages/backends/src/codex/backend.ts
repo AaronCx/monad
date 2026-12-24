@@ -146,23 +146,32 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
   };
 }
 
-/** Goes on with a conversation, or begins one. Only one that Codex does not have any more is given up, and the log says so. */
+/**
+ * Goes on with a conversation, or begins one. One is given up only when Codex does not have it any more or cannot open it, and
+ * begins another: where it cannot do that either, it is not the conversation's fault. The log says so.
+ */
 async function converse(acp: AcpClientBackend, known: string | undefined, start: CodexStart, hooks: BackendHooks): Promise<string> {
   if (known === undefined) {
     return await acp.newSession();
   }
+  let why = "does not have this conversation any more";
   try {
     await acp.loadSession(known);
     if (start.opened(known) || start.ended() !== undefined) {
       return known;
     }
   } catch (error) {
-    if (!(error instanceof RequestError) || error.code !== NOT_THERE || start.ended() !== undefined) {
+    if (!(error instanceof RequestError) || ![NOT_THERE, INTERNAL].includes(error.code) || start.ended() !== undefined) {
       throw error;
     }
+    if (error.code === INTERNAL) {
+      why = "cannot open this conversation any more";
+      console.error(`monadd: Codex cannot open the conversation ${known}: ${aboutOf(error).details ?? error.message}`);
+    }
   }
-  hooks.onError({ message: "Codex does not have this conversation any more, so it does not know what was said before. A new one begins here.", agentSessionId: known });
-  return await acp.newSession();
+  const begun = await acp.newSession();
+  hooks.onError({ message: `Codex ${why}, so it does not know what was said before. A new one begins here.`, agentSessionId: known });
+  return begun;
 }
 
 class CodexBackend implements SessionBackend {

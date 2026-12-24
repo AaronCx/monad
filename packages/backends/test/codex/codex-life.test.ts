@@ -290,20 +290,65 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }, LIMIT);
 });
 
-test("a conversation that Codex does not have any more: the log says that a new one begins", async () => {
-  const { bench, monad } = setUp();
+/** The file of the only conversation there is. */
+function conversationOf(bench: CodexBench): string {
+  const sessions = join(bench.codexHome, "sessions");
+  const [file = "", ...more] = (readdirSync(sessions, { recursive: true }) as string[]).filter((name) => name.endsWith(".jsonl"));
+  expect(more).toEqual([]);
+  return join(sessions, file);
+}
+
+test.each([
+  ["does not have", (file: string) => rmSync(file)],
+  ["cannot open", (file: string) => writeFileSync(file, "")],
+  ["cannot open", (file: string) => writeFileSync(file, `{"broken\n${readFileSync(file, "utf8").split("\n").slice(1).join("\n")}`)],
+])("a conversation that Codex %s any more: the log says that a new one begins", async (cannot, change) => {
+  const { bench, monad, logged } = setUp();
   const id = await monad.open();
   monad.send(id, "one");
   await monad.idle(id);
   await monad.manager.shutdown();
-  rmSync(join(bench.codexHome, "sessions"), { recursive: true });
+  const file = conversationOf(bench);
+  change(file);
   const again = codexMonad(bench);
   closers.push(() => again.stop());
+  // Where Codex cannot begin another either it is not the conversation's fault, and that is kept.
+  const [signIn, kept] = [join(bench.codexHome, "auth.json"), join(bench.root, "kept")];
+  renameSync(signIn, kept);
   again.send(id, "two");
   await again.idle(id);
-  const said = "Codex does not have this conversation any more, so it does not know what was said before. A new one begins here.";
-  expect(again.told(id).slice(2)).toEqual(["prompt: two", `error: ${said}`, "turn_ended: end_turn"]);
-  expect(["one", "two"].map((text) => times(bench, text))).toEqual([0, 1]);
+  expect(again.told(id).at(-1)).toStartWith("error: Codex is not signed in. On the computer run: monad harness login codex. The message was not sent. ");
+  renameSync(kept, signIn);
+  again.send(id, "three");
+  await within("both messages", (async () => {
+    while (again.manager.queue(id).prompts.length > 0 || again.manager.inTurn(id)) {
+      await Bun.sleep(5);
+    }
+  })());
+  const said = `Codex ${cannot} this conversation any more, so it does not know what was said before. A new one begins here.`;
+  expect(again.told(id).slice(4)).toEqual(["prompt: two", `error: ${said}`, "turn_ended: end_turn", "prompt: three", "turn_ended: end_turn"]);
+  expect(["one", "two", "three"].map((text) => times(bench, text))).toEqual([0, 1, 1]);
+  expect(logged().includes(file)).toBe(cannot === "cannot open");
+}, LIMIT);
+
+test("a conversation that another Codex still has: the message waits, and goes on in it when that one is gone", async () => {
+  const { bench, monad } = setUp();
+  const id = await monad.open();
+  monad.send(id, "one");
+  await monad.idle(id);
+  const later = codexMonad(bench);
+  closers.push(() => later.stop());
+  later.send(id, "two");
+  await later.idle(id);
+  expect(later.told(id).at(-1)).toStartWith("error: The Codex that had this conversation last has not ended yet. The message was not sent. ");
+  await monad.manager.shutdown();
+  later.send(id, "three");
+  await within("both messages", (async () => {
+    while (later.manager.queue(id).prompts.length > 0 || later.manager.inTurn(id)) {
+      await Bun.sleep(5);
+    }
+  })());
+  expect(["one", "two", "three"].map((text) => times(bench, text))).toEqual([1, 1, 1]);
 }, LIMIT);
 
 test("an answer that the model's server refuses: the log has what Codex says and that it ended, and the next message works", async () => {

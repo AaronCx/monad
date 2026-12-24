@@ -35,6 +35,9 @@ conversation.
 - **A conversation without a message is not loaded.** Codex keeps none, and the engine starts a new one.
 - **One that Codex does not have any more** begins anew, and the log says so. When only its name is left, the adapter says that it
   is loaded, although Codex opened nothing. The gate's report shows that, so monad goes by the report.
+- **One that Codex cannot open** (its file is empty, broken or closed) begins anew too, with a sentence of its own, and what Codex says about it is in monadd's
+  log. Where Codex cannot begin a new one either, it is not the conversation's fault: that is kept, and the message waits.
+- **One that another Codex still has** is left alone. The message waits, and the log says `The Codex that had this conversation last has not ended yet`.
 
 ## The cards
 
