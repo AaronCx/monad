@@ -208,7 +208,8 @@ is a yes to all that the command does.
   comes and goes between two looks is not seen. Whoever writes into the user's own folders at that moment has the user's rights
   already: no command in the sandbox of one of these sessions can, since no session's folder holds that home.
 - **What only reads inside Codex.** It reads the names and descriptions of skills in the folder (`.agents/skills`) and in the user's
-  own `~/.agents/skills`, and the model gets them. An `AGENTS.md` of the folder does not reach the model, because the folder is
+  own `~/.agents/skills`, and the model gets them. When a message names a skill (`$name`), the model gets the whole text of its `SKILL.md` too, without a
+  question. The folder of a skill can be a link to one elsewhere. A `SKILL.md` that is a link itself is left out. An `AGENTS.md` of the folder does not reach the model, because the folder is
   untrusted. Every file that the model wants to read is a command, and asks.
 - **Questions to the account.** With a sign-in Codex asks the account's server where its requests go (`accounts/check`) and whether
   commits are to name Codex (`settings/user`), which it tells the model. On a plan of an organization it also asks for the

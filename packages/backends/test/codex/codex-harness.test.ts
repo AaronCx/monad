@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { lookAtCodex } from "../../src/index.ts";
@@ -353,6 +353,34 @@ describe("the commands of Codex's own", () => {
     expect(monad.told(id).filter((line) => line.startsWith("error"))).toEqual([]);
   }, LIMIT);
 });
+
+test("a skill of the folder is only read: the model gets what it says it is for, and its text when a message names it", async () => {
+  const folder = join(bench.root, "skilled");
+  const skill = (at: string, name: string) => {
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "SKILL.md"), `---\nname: ${name}\ndescription: about ${name}\n---\nthe text of ${name}, and $far\n`);
+  };
+  const [skills, elsewhere] = [join(folder, ".agents", "skills"), join(bench.root, "elsewhere")];
+  skill(join(skills, "near"), "near");
+  skill(elsewhere, "far");
+  mkdirSync(join(skills, "file"));
+  if (!WINDOWS) {
+    symlinkSync(elsewhere, join(skills, "far"));
+    symlinkSync(join(elsewhere, "SKILL.md"), join(skills, "file", "SKILL.md"));
+  }
+  const { id } = monad.manager.createRecord({ cwd: folder, backend: "codex-acp" });
+  const got = async (text: string) => {
+    monad.send(id, text);
+    await monad.idle(id);
+    const input = JSON.stringify(bench.model.requests.at(-1)?.input);
+    return ["about near", "the text of near", "about far", "the text of far", "about file"].filter((words) => input.includes(words));
+  };
+  const linked = WINDOWS ? [] : ["about far"];
+  expect(await got("go")).toEqual(["about near", ...linked]);
+  expect(await got("use $near")).toEqual(["about near", "the text of near", ...linked]);
+  // Nobody answered a question in between.
+  expect(monad.told(id)).toEqual(["prompt: go", "turn_ended: end_turn", "prompt: use $near", "turn_ended: end_turn"]);
+}, LIMIT);
 
 describe("the model and the effort", () => {
   test("come from Codex's own list, without a model of another company", async () => {
