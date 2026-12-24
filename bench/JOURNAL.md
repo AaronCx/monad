@@ -139,7 +139,7 @@ holdout trial may be read, and nothing of one is kept but its row.
 
 ### 2. A step rule after the task
 
-- Date: written and committed 2026-12-21. Run: not yet.
+- Date: written and committed 2026-12-21. Run from 2026-12-21 to 2026-12-24.
 - Seen before this was written: all results of the runs 2026-12-16 and 2026-12-20, with the transcripts of their dev trials. The idea
   comes from them, so the dev suite has already been used once to find it. The run makes new trials, but on the same tasks that suggested
   the change, so a good result here says less than one for an idea from elsewhere. Only the holdout has not seen it.
@@ -172,7 +172,125 @@ holdout trial may be read, and nothing of one is kept but its row.
   tokens of it. The benchmark has one prompt per trial and cannot show that.
 - Builds: baseline 9a30a8b96 (`main` right before the run), change 15b8dbfdc (one commit on exactly that, branch `r1/exp-2`). Written first for
   `main` at 8b7ab26c; `main` moved before the run, so both moved with it, and the change is the same.
-- Run, and earlier runs of the same builds with the reason they do not count: not run yet. No earlier run of these builds.
+- Run: 2026-12-21. No earlier run of these builds.
+- What happened while it ran: it was paused many times, because the PC with the model was used for games and this Mac for other work. The
+  builds took turns on every task the whole time, and the code, the settings and the limits stayed as they were. 7 tries were void and
+  made again: 6 because the server was taken away, 1 because the disk was full. One trial of the baseline (chess-best-move, trial 3) lost
+  its connection to the model after 7 answers and counts as not passed, because a trial with a row is never repeated. Had it
+  passed, the verdict would be the same.
+- Result, as `compare.ts` printed it:
+
+  ```
+  baseline 32 of 72 (44.4%), change 32 of 72 (44.4%), over 24 tasks with 3 trials each
+  1 tasks of the dev suite left out for both, because they ask for more memory than Docker has: mteb-leaderboard
+  tasks: 6 better, 4 worse, 14 the same
+  mean difference 0.0 points, one-sided p = 0.5674
+  median tokens per task: 0.78 times the baseline
+  Smallest improvement that can pass: 5 of 24 tasks better by one trial each and none worse, which is 6.9 points of pass rate (p = 0.031). Every task that gets worse raises that.
+  DROP: the mean difference is not above zero; p is not below 0.05
+  ```
+
+- The second reading: at least one answer was cut in 21 of 72 trials with the change and in 16 of 72 without it (20 and 16 trials ended as
+  `max_tokens`). Counted from the server's log, by the time of each trial. The same count gives 20 and 21 for the two earlier baselines,
+  as above.
+- Verdict: drop, by rules 1 and 2. And by the second reading, as it was fixed before the run (15 or more with the change, and at least 15
+  in the baseline), the hypothesis is wrong.
+- What it means, and what to try next: a sentence after the task does not keep this model from solving the task in one long thought. Two
+  tasks that monad passed in all three trials without the note it passed in none with it (distribution-search and regex-log), and
+  all six of those trials had a cut answer. That is most likely chance: the two earlier baselines had cut answers on both tasks too.
+  The lower median of the tokens is no gain, because all trials with the note together wrote 7% more. So what makes cut answers
+  rare in mini-swe-agent is something else that it does, and two differences are left from above: it has one tool, and it keeps the
+  model's thoughts in the conversation. After two experiments with words to the model, the next one should change what the model gets
+  or may do, not what it is told.
+
+### 3. The model gets its thoughts back
+
+- Date: written, checked by a second reader, corrected and committed 2026-12-24. Run: not yet.
+- Seen before this was written: all results of the runs 2026-12-16, 2026-12-20 and 2026-12-21, the transcripts of their dev trials, and the
+  model server's log of all six harnesses. The idea comes from them, so the dev suite suggested it, as it did for experiment 2, and it is now
+  used for the third time. A good result here says less than one for an idea from elsewhere. Only the holdout has not seen it.
+- What was measured: after an answer of 1,000 tokens or more, the next prompt grew by at least 95% of that answer in 98% of the steps of
+  codex, 98% of opencode, 100% of pi and 92% of mini-swe-agent. These four give the model back what it thought. In monad's three baselines
+  it was 14%, 10% and 8%: monad leaves the thoughts out. terminus-2 had 15%.
+- How everything here is counted, in the baselines and in the run: from the model server's log, by the time of each trial, and only the one
+  try of a trial that has the row, so no void try. Two kinds of requests are left out, because no trial needs them: the runner's own check of the
+  server (one word, answered with one token) and opencode's request for a session title, which is always its first. An answer is cut when it
+  has 9,999 tokens or more. A trial counts as cut "later" when its first cut answer is not its first answer.
+- Hypothesis: trials are lost because the model does not see what it thought before its last calls. It has to work it out again, and some of
+  these long second thoughts hit the output limit (10,000 tokens here). If it gets its thoughts back within the turn, later cuts become rarer,
+  and a trial without one passes as often as other trials do.
+- Change, in one sentence: within the running turn, each request to a server that is not a company's own address has, with every earlier
+  step of that turn, what the model thought in it (`reasoning_content` here), until the request comes near the budget, where all
+  thoughts are dropped at once and collecting begins anew. A server that refuses thoughts gets the same request without them. The one of
+  the benchmark takes them, from four other harnesses too.
+- What speaks for it: the two best harnesses with tool calls do it (mini-swe-agent passed 41 of 72 trials and pi 36, monad's baselines 29,
+  31 and 32), and each of them had only 7 of 72 trials with a later cut, against 12, 12 and 13 in monad's baselines. It is one of the two
+  differences that experiment 2 left between monad and mini-swe-agent. It changes what the model gets, not what it is told.
+- What speaks against it:
+  - The best harness does not do it. terminus-2 passed 42 of 72 and leaves the thoughts out as monad does. It has no tool calls
+    and goes on after a cut answer, so it is no clean comparison, but it shows that the thoughts are not needed for a good result.
+  - The other two that do it are no better than monad: opencode passed 31 and codex 27 (codex's number is not a fair one, see the note of that
+    run). They had 17 and 15 trials with a later cut, more than monad. Over all four the mean is 11.5, against 12.3 in monad's
+    baselines, so taken together they show about as many as monad.
+  - The model does not visibly think less in the harnesses that give the thoughts back. Of the answers after the first, 8.7% were longer than
+    2,000 tokens in mini-swe-agent, 12.3% in pi, 12.2% in codex and 16.6% in opencode, and 11.3%, 10.6% and 11.0% in monad's baselines.
+  - The token rule may drop it whatever it does for the pass rate. Every thought is read again at every later step.
+  - It can do nothing about a first answer that is cut (8, 9 and 3 trials of the baselines).
+- Expected effect, with a number: 0 to +2 passed trials of 72 (0 to +3 points). The upper end: about 12 trials of 72 have a later cut.
+  With 40% fewer, as in mini-swe-agent and pi, that is 5 trials, and trials without a cut answer on the same tasks passed in 39% of
+  cases. The lower end is what the four harnesses show together. If every later cut were avoided it would be +5. Such
+  trials were on 14 tasks, and on only 6 of them more than twice in nine trials, while at least five tasks have to get better with
+  none worse.
+- Median tokens per task: 1.04, 1.21 and 1.18 times the baseline by a first estimate, 1.11, 1.33 and 1.35 by a second, for the trials of the
+  three baselines with the same steps. The first takes all that the next prompt grew by for text that was kept, tool results too, so it is the
+  least. The second takes the words and commands from the transcripts, and the rest of an answer for thought. The rule allows 1.25. The loop
+  drops the thoughts at about 35,200 tokens (90% of the window of 49,152 less the 10,000 for an answer), which some 16 to 22 of 72 trials
+  would reach.
+- Simulation of the three rules, 20,000 draws for each line. The two numbers in the last two columns are for the two estimates of the tokens:
+
+  | If the change | passed, of 72 | rules 1 and 2 | token rule | all three |
+  | --- | --- | --- | --- | --- |
+  | is no change at all, and costs nothing | 0 | 3% | 76% | 2% |
+  | avoids no cut answer | 0 | 3% | 41%, 33% | 1%, 1% |
+  | avoids 40% of the later cuts | +2 | 7% | 24%, 18% | 1%, 1% |
+  | avoids all of them | +5 | 17% | 11%, 7% | 1%, 1% |
+  | makes monad pass as pi does, task by task | +5 | 5% | 41%, 33% | 2%, 1% |
+  | makes monad pass as mini-swe-agent does, task by task | +10 | 40% | 41%, 33% | 15%, 12% |
+
+  What it assumes: both sides draw three trials per task from the nine baseline trials of that task. A trial whose cut is avoided becomes one
+  of the trials of the same task that were never cut, which flatters the change, since cut trials may be the harder ones. It then also has
+  the tokens of a trial that went on, and that is why the token rule gets harder as the change gets better. The model takes the same
+  steps as before, so nothing is counted for steps that the thoughts might save or add. In the last two lines the passes come from the other
+  harness and the tokens from monad, as if its whole lead came from the thoughts, which nobody has shown.
+- So the most likely verdict is drop, even if the change helps, and most likely by the token rule. A keep would need an effect
+  about as large as mini-swe-agent's whole lead. What the run can decide is whether the hypothesis is right, by reading (b). It is
+  worth its time for that or not at all.
+- Second readings, fixed now, which do not change the verdict:
+  - (a) Whether the change did what it says: with the change, at least 85% of the steps after an answer of 1,000 tokens or more grow by at
+    least 95% of that answer (only steps whose prompt grew at all, so a step where the thoughts were dropped does not count). Else the run says
+    nothing about the idea, whatever the pass rate is. The same steps with the thoughts added would give 97% to 99%.
+  - (b) Whether the hypothesis is right: how many trials have a later cut. The three baselines had 12, 12 and 13 of 72. With 11 or more for the
+    change, there is no sign that it makes such cuts rarer, and the hypothesis counts as wrong. With 7 or fewer, as in mini-swe-agent and pi,
+    the change does what the hypothesis says, and with the verdict drop the idea is then not disproven. In between, it says nothing, and also
+    if the baseline of the same run has fewer than 9 itself. How often each comes out, in 40,000 draws made as above:
+
+    | If the change avoids | 7 or fewer | 8 to 10 | 11 or more |
+    | --- | --- | --- | --- |
+    | no later cut | 3% | 21% | 76% |
+    | 20% of them | 17% | 44% | 39% |
+    | 40% | 53% | 38% | 9% |
+    | 60% | 90% | 10% | under 1% |
+
+    A baseline of the run falls below 9 in 6% of draws. Beside it stand the trials that were cut at the first answer (8, 9 and 3 in the
+    baselines), which the change cannot touch, and all trials with a cut (20, 21 and 16). Neither decides anything.
+  - (c) The share of the answers after the first that are longer than 2,000 tokens, as a number without a conclusion. The baselines had 11.3%,
+    10.6% and 11.0%. Without any effect 95% of draws lie between 9.2% and 13.0%, and with every later cut avoided between 8.8% and 11.9%, so it
+    cannot tell one from the other.
+- Known and left as it is: the thoughts of a turn are dropped all at once and not the oldest first, as the loop does for Anthropic and OpenAI. A
+  model whose chat template leaves earlier thoughts out would not show any of this. The benchmark has one prompt per trial, so it cannot show
+  what a long chat does, where every new message begins without thoughts.
+- Builds: to be set right before the run.
+- Run, and earlier runs of the same builds with the reason they do not count: not run yet.
 - Result:
 - Verdict:
 - What it means, and what to try next:

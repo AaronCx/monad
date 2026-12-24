@@ -2707,7 +2707,7 @@ acted on, and every fix came with a test that failed before it.
 | 3, `bunx` resolving a binary the PR committed | `r1/bunx` | done (PR #41), see below |
 | 4, the native loop | `r1/native-loop` | done (PR #42), see below |
 | 5, the scoreboard | `r1/bench` | done (PR #43), see below |
-| 6, the improvement loop | `r1/exp-*` | experiment 1 run and dropped (`bench/JOURNAL.md`); two more to come |
+| 6, the improvement loop | `r1/exp-*` | experiments 1 and 2 run and dropped (`bench/JOURNAL.md`); at least one more to come |
 
 ## Unit 5: the scoreboard
 
@@ -2741,6 +2741,7 @@ the table with intervals, times, errors and void tries.
   limit of 10,000 output tokens without a tool call, on 13 tasks; 34 run out of time, nearly all of it spent in generating; 11 end by
   themselves with a wrong result. None ran out of context. The other harnesses meet the same limit less often: mini-swe-agent hardly ever.
 - Experiment 1 of Unit 6 (go on after a cut answer) ran right after it and was dropped by the rule: `bench/JOURNAL.md`.
+- Experiment 2 (a step rule after the task) ended on 2026-12-24 and was dropped too: 32 of 72 with the change and 32 of 72 without it.
 
 ### The model
 
