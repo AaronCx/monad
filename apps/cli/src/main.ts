@@ -1,9 +1,13 @@
 import { methods, ndJsonStream } from "@agentclientprotocol/sdk";
+import { NEEDS_MODEL } from "@aaroncx/engine";
 import { createHttpStream } from "@aaroncx/engine/transport";
 import {
   BACKEND_META_KEY,
   type BackendId,
   BackendIdSchema,
+  MODEL_META_KEY,
+  ModelIdSchema,
+  parseBackendId,
   REPLAY_COUNT_META_KEY,
   type SessionMode,
   type SessionRecord,
@@ -44,7 +48,8 @@ function usage(): string {
     "",
     "  run [-p \"prompt\"] [--thoughts]   open a session in the current directory",
     "      [--backend <id>]             served by claude-acp (the default), by codex-acp",
-    "                                   (Codex) or by monad's own loop:",
+    "      [--model <model>]            (Codex), by opencode-acp (opencode, which needs a",
+    "                                   model: <provider>/<model>) or by monad's own loop:",
     "                                   native:<provider>/<model>[@<base url>]",
     "  attach <id> [--mode review|fix]  replay a session, then follow it live",
     "  review <pr> [--full] [--post]    review a PR in its own worktree",
@@ -58,6 +63,9 @@ function usage(): string {
     "  harness                          what sessions can run on here, and what to",
     "                                   do where something is missing",
     "  harness login|logout codex       sign in to Codex for monad, with a link and a code",
+    "  harness login|logout opencode    sign in to opencode for monad: shows with whom",
+    "                                   you can and what it costs, and lets you pick",
+    "  harness models opencode          every model that opencode can use then",
     "  model add <provider>             set up a paid provider: asks for its key",
     "  model add <name> --url <address> add a model server of yours, such as the Ollama",
     "                                   on another computer",
@@ -124,6 +132,7 @@ interface RunFlags {
   prompt?: string;
   thoughts: boolean;
   backend?: BackendId;
+  model?: string;
 }
 
 function parseRunFlags(argv: string[]): RunFlags {
@@ -145,9 +154,22 @@ function parseRunFlags(argv: string[]): RunFlags {
         fail(`--backend: ${error.issues[0]?.message}`);
       }
       flags.backend = data;
+    } else if (arg === "--model") {
+      const { data } = ModelIdSchema.safeParse(argv[++i] ?? "");
+      if (data === undefined) {
+        fail("--model needs the id of a model");
+      }
+      flags.model = data;
     } else {
       fail(`unknown flag ${arg}`);
     }
+  }
+  const kind = parseBackendId(flags.backend ?? "claude-acp")?.kind;
+  if (kind === "native" && flags.model !== undefined) {
+    fail("--model: the id of a native backend has its model already");
+  }
+  if (kind === "opencode-acp" && flags.model === undefined) {
+    fail(`${NEEDS_MODEL} Name it with --model. What there is shows: monad harness models opencode`);
   }
   return flags;
 }
@@ -163,19 +185,23 @@ async function cmdRun(argv: string[]): Promise<void> {
     created = await session.connection.agent.request(methods.agent.session.new, {
       cwd: process.cwd(),
       mcpServers: [],
-      ...(flags.backend && { _meta: { [BACKEND_META_KEY]: flags.backend } }),
+      _meta: { ...(flags.backend && { [BACKEND_META_KEY]: flags.backend }), ...(flags.model && { [MODEL_META_KEY]: flags.model }) },
     });
   } catch (error) {
     console.error(describeSessionStartError(error));
     session.connection.close();
     process.exit(1);
   }
-  // A monadd from before --backend ignores it, opens a claude-acp session and names no backend in its answer.
-  if (flags.backend !== undefined && (created._meta?.[BACKEND_META_KEY] ?? "claude-acp") !== flags.backend) {
+  // A monadd from before --backend ignores it, opens a claude-acp session and names no backend in its answer. It is the same with --model.
+  const other =
+    flags.backend !== undefined && (created._meta?.[BACKEND_META_KEY] ?? "claude-acp") !== flags.backend
+      ? `backend than ${flags.backend}`
+      : flags.model !== undefined && created._meta?.[MODEL_META_KEY] !== flags.model
+        ? `model than ${flags.model}`
+        : undefined;
+  if (other !== undefined) {
     session.connection.close();
-    fail(
-      `the running monadd opened a session with another backend than ${flags.backend}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.`,
-    );
+    fail(`the running monadd opened a session with another ${other}, so nothing was sent to it. It is older than this monad: run monad daemon stop, then try again.`);
   }
   if (flags.prompt === undefined) writeRunBanner(processTerminal());
   console.log(`session: ${created.sessionId}`);
@@ -223,8 +249,8 @@ async function cmdAttach(argv: string[]): Promise<void> {
     rest.splice(modeIndex, 2);
   }
   const flags = parseRunFlags(rest);
-  if (flags.backend !== undefined) {
-    fail("--backend applies to run only");
+  if (flags.backend !== undefined || flags.model !== undefined) {
+    fail(`${flags.backend === undefined ? "--model" : "--backend"} applies to run only`);
   }
   const handle = await ensureDaemon();
   const record = await resolveSession(handle, id);

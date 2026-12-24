@@ -409,7 +409,7 @@ const controlHandler = createControlHandler({
     void shutdown(reason);
   },
 });
-const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: VERSION }), {
+const server = createAcpHttpServer(createDaemonAgentFactory({ manager, version: VERSION, whyNotReady: (backend) => harnesses.whyNotReady(backend) }), {
   authToken: token,
   // The mount route does its own bearer check; the blanket daemon-token
   // check must not run in front of it (decision record 0009).

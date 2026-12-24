@@ -76,7 +76,7 @@ const PromptTextSchema = z
 export const NewPromptSchema = z.strictObject({ id: PromptIdSchema, text: PromptTextSchema });
 export type NewPrompt = z.infer<typeof NewPromptSchema>;
 
-const ModelIdSchema = z.string().min(1).max(200);
+export const ModelIdSchema = z.string().min(1).max(200);
 const EffortSchema = z.string().min(1).max(100);
 /** The id of a backend in the machine's list. Any text: one that is not in it gets a refusal that says so. */
 const ListedBackendSchema = z.string().min(1).max(300);

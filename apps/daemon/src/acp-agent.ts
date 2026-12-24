@@ -20,6 +20,8 @@ import {
   ERROR_NOTIFICATION_METHOD,
   type ErrorPayload,
   type EventRecord,
+  MODEL_META_KEY,
+  ModelIdSchema,
   parseBackendId,
   PERMISSIONS_NOTIFICATION_METHOD,
   type PermissionsChangedPayload,
@@ -45,6 +47,8 @@ import {
 export interface DaemonAgentDeps {
   manager: SessionManager;
   version: string;
+  /** Why no session begins with this backend now, for the person at the computer (Harnesses.whyNotReady). */
+  whyNotReady?: (backend: BackendId) => Promise<string | undefined>;
 }
 
 /**
@@ -264,6 +268,18 @@ function requestedBackend(meta: Record<string, unknown> | null | undefined): Bac
   return id;
 }
 
+/** The model that a session/new names in its _meta; undefined when it names none. */
+function requestedModel(meta: Record<string, unknown> | null | undefined, backend: BackendId | undefined): string | undefined {
+  if (meta?.[MODEL_META_KEY] === undefined) {
+    return undefined;
+  }
+  const { data: model } = ModelIdSchema.safeParse(meta[MODEL_META_KEY]);
+  if (model === undefined || parseBackendId(backend ?? "claude-acp")?.kind === "native") {
+    throw RequestError.invalidParams(undefined, `_meta["${MODEL_META_KEY}"]: ${model === undefined ? "a model's id is expected" : "the id of a native backend names its model"}`);
+  }
+  return model;
+}
+
 /**
  * Builds the per-connection agent factory handed to createAcpHttpServer.
  * Initialize shape, verified against SDK 2.15.0: loadSession plus
@@ -288,7 +304,12 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
       }))
       .onRequest(methods.agent.session.new, async (ctx) => {
         const backend = requestedBackend(ctx.params._meta);
-        const record = await deps.manager.create({ cwd: ctx.params.cwd, backend });
+        const model = requestedModel(ctx.params._meta, backend);
+        const why = backend && (await deps.whyNotReady?.(backend));
+        if (why !== undefined) {
+          throw new Error(why);
+        }
+        const record = await deps.manager.create({ cwd: ctx.params.cwd, backend, model });
         const { client, events } = conn.subscribe(record.id, ctx.client);
         // Updates the backend emitted while starting (the vendor fires an
         // available_commands_update during session/new) are already in the
@@ -298,7 +319,7 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
             client.sendLogged(event);
           }
         }
-        return { sessionId: record.id, _meta: { [BACKEND_META_KEY]: record.backend } };
+        return { sessionId: record.id, _meta: { [BACKEND_META_KEY]: record.backend, ...(model === undefined ? {} : { [MODEL_META_KEY]: model }) } };
       })
       .onRequest(methods.agent.session.load, (ctx) => {
         const sessionId = ctx.params.sessionId;

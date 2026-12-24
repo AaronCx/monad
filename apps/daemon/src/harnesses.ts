@@ -351,9 +351,8 @@ export class Harnesses {
    */
   async lookFor(backend: string): Promise<void> {
     if (isGatedKind(backend)) {
-      const kept = this.gated[backend];
-      if (this.options.gated[backend].isHere && !(await atMost(GATED_LOOK_FOR_MS, kept.anew()))) {
-        kept.seen = { state: "unreachable", hint: GATED[backend].hangs }; // Until the look ends. What was seen before is no answer.
+      if (this.options.gated[backend].isHere) {
+        await this.standsNow(backend);
       }
       return;
     }
@@ -365,6 +364,31 @@ export class Harnesses {
       return server.seen;
     });
     await atMost(LOOK_FOR_MS, looking);
+  }
+
+  /** How one of the gated stands after a look that begins now. */
+  private async standsNow(kind: GatedKind): Promise<GatedLook> {
+    const kept = this.gated[kind];
+    if (!(await atMost(GATED_LOOK_FOR_MS, kept.anew()))) {
+      kept.seen = { state: "unreachable", hint: GATED[kind].hangs }; // Until the look ends. What was seen before is no answer.
+    }
+    return kept.seen ?? GATED[kind].unknown;
+  }
+
+  /**
+   * Why no session begins at the computer with this backend now, for its own person; undefined where one can. Only Codex and opencode
+   * are looked at, by the rule of a phone's start: anything else says it as it starts, in the session's log.
+   */
+  async whyNotReady(backend: string): Promise<string | undefined> {
+    if (!isGatedKind(backend)) {
+      return undefined;
+    }
+    const { state, detail, hint } = await this.standsNow(backend);
+    if (state === "ready") {
+      return undefined;
+    }
+    // Of one that is not available the reason is a whole sentence, which names it.
+    return state === "not_available" || detail === undefined ? (detail ?? hint) : `${HARNESSES[backend].name}: ${detail}`;
   }
 
   /** monadd stops: a vendor's program that is being asked ends first. A question to a server is let go. */

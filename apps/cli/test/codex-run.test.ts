@@ -120,13 +120,16 @@ test("an answer that fails says what Codex says, and never that something intern
 
 test("without a sign-in the start fails with the command that signs in, and not with Claude's", async () => {
   const signIn = join(bench.codexHome, "auth.json");
+  const before = (await monad(["ls"])).stdout.split("\n").length;
   renameSync(signIn, join(bench.root, "kept"));
   try {
     expect(await monad(["run", "--backend", "codex-acp", "-p", "hello"])).toEqual({
       code: 1,
       stdout: "",
-      stderr: "could not start the session: Codex is not signed in. On the computer run: monad harness login codex\n",
+      stderr: "could not start the session: Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)\n",
     });
+    // It was looked at before a session was made.
+    expect((await monad(["ls"])).stdout.split("\n")).toHaveLength(before);
     const { stdout } = await monad(["harness"]);
     expect(stdout).toContain("\nCodex is not signed in. Run this in your terminal:\n  monad harness login codex\n");
   } finally {

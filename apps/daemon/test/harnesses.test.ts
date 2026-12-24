@@ -593,6 +593,17 @@ describe("what was seen is kept", () => {
       expect(begun()).toBe(2);
     });
 
+    test("the person at the computer is told why no session begins, with what is only for them, and of another backend nothing", async () => {
+      const why = (look: Awaited<ReturnType<GatedOptions["look"]>>, isHere?: boolean) => set(async () => look, isHere).whyNotReady(kind);
+      expect(await why({ state: "ready", hint: "There are more models.", detail })).toBeUndefined();
+      expect(await why({ state: "not_signed_in", hint: "Sign in." })).toBe("Sign in.");
+      expect(await why({ state: "not_installed", hint: "Ask the computer.", detail: "Set it up with: bun" })).toBe(`${name}: Set it up with: bun`);
+      expect(await why({ state: "not_available", hint: "Ask the computer.", detail }, false)).toBe(detail);
+      let looks = 0;
+      const harnesses = set(async () => ({ state: ++looks > 0 ? "not_signed_in" : "ready" }));
+      expect([await harnesses.whyNotReady("claude-acp"), await harnesses.whyNotReady(QWEN.id), looks]).toEqual([undefined, undefined, 0]);
+    });
+
     test("a look that began before the start is not enough for it: somebody can have signed in since", async () => {
       const { look, begun, end } = looks();
       const harnesses = set(look);

@@ -71,11 +71,15 @@ async function pairedPhone({ port, token }: TestDaemon): Promise<TestPhone> {
   return phone;
 }
 
-/** Codex is right after Claude on every computer that it is available on, and how it stands is codex-look.test.ts's and app-codex-monadd.test.ts's. */
-const withoutCodex = <Entry extends { id: string }>(list: Entry[] = []): Entry[] => {
-  const at = list.findIndex(({ id }) => id === "codex-acp");
-  expect(at === -1 || at === 1).toBe(true);
-  return list.filter(({ id }) => id !== "codex-acp");
+/**
+ * Codex and then opencode are right after Claude on every computer that they are available on, and how they stand is for the tests of
+ * their looks and for app-codex-monadd.test.ts and app-opencode-monadd.test.ts.
+ */
+const withoutGated = <Entry extends { id: string }>(list: Entry[] = []): Entry[] => {
+  const gated = ["codex-acp", "opencode-acp"];
+  const there = gated.filter((kind) => list.some(({ id }) => id === kind));
+  expect(list.slice(1, 1 + there.length).map(({ id }) => id)).toEqual(there);
+  return list.filter(({ id }) => !gated.includes(id));
 };
 
 test("a phone learns what is wrong, and only the computer learns where", async () => {
@@ -101,7 +105,7 @@ test("a phone learns what is wrong, and only the computer learns where", async (
   expect((await machine()).capabilities).toContain("harness-v1");
   // Who can say yes there, which only this phone is told (decision record 0018): that is app-permissions.test.ts's.
   const permissions = expect.any(Array);
-  expect(withoutCodex((await machine()).backends)).toEqual([
+  expect(withoutGated((await machine()).backends)).toEqual([
     {
       id: "claude-acp",
       name: "Claude",
@@ -135,8 +139,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
   const looks = asked().length;
 
   const list = ListHarnessesResponseSchema.parse(await control(running, "/v1/harness")).backends;
-  const here = { backends: withoutCodex(list) };
-  const told = withoutCodex((await machine()).backends).map(({ permissions: _, ...entry }) => entry);
+  const here = { backends: withoutGated(list) };
+  const told = withoutGated((await machine()).backends).map(({ permissions: _, ...entry }) => entry);
   expect(here.backends.map(({ detail: _, ...entry }) => entry)).toEqual(told as typeof here.backends);
   expect(here.backends[1]?.detail).toBe(`nothing listens at ${baseURL}, the base URL in providers.json`);
   expect(asked().length).toBeGreaterThan(looks);
@@ -145,7 +149,7 @@ test("a phone learns what is wrong, and only the computer learns where", async (
 
   // Without a restart, and as something that cannot be started.
   writeFileSync(join(home, "providers.json"), "{", { mode: 0o600 });
-  expect(withoutCodex((await machine()).backends)[1]).toMatchObject({ id: "native", state: "not_installed" });
+  expect(withoutGated((await machine()).backends)[1]).toMatchObject({ id: "native", state: "not_installed" });
   const start = { backend: "native", mode: "interactive", ownCopy: false, prompt: { id: "p1", text: "hi" } };
   const refused = await phone.send("POST", "/app/v1/sessions", { body: start, nonce: await phone.challenge() });
   expect([refused.status, refused.json.error.code]).toEqual([400, "backend_unavailable"]);
