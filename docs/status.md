@@ -44,6 +44,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is not there |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
+| opencode, not offered yet | `app/opencode` | the program, its gate, its cards and its conversation are built; its own pull request: see below. No list, command or phone has it. That is the next part |
 | Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8 |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
@@ -133,6 +134,47 @@ again on the pinned pair before it was settled, and each has a test that failed 
 - A Codex that crashes leaves a command that got a yes running (record 0019).
 - monad's own checks are not there in such a session, and a folder's `AGENTS.md` is not read.
 - No phone starts one yet, and the app has no picture or word of its own for Codex.
+
+## opencode, not offered yet
+
+Built 2026-12-24 on `app/opencode`, from `1b21d415`. After Codex, opencode is to be the third program that a person can pick for a session.
+This is all that has to stand before that: the pinned program, its settings, monad's gate in place of its shell, the trial before each session, the
+cards, and the conversation as a backend. Decision record 0021 has the design, what it cannot hold, and what a new version has to pass.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 555 files |
+| `bun run typecheck -- --force` | ok, 6 of 6 packages, and the types and lint of each commit by itself |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,577 pass, 19 skip, 0 fail (261 files) |
+| of these, the tests of opencode with the pinned program and made-up servers on loopback | 225 pass, and 65 of the compiled programs |
+| 28 mutations, each taking one rule out | 24 caught, three more after a test for each was written. One is not: other settings hold the same (the record, "Tests") |
+| the sign-in, with made-up keys and a proxy that refuses | measured as far as the first address, and written down in the record |
+| Linux, Windows, a real account, a real model | not tried. CI runs the tests on Linux, and those without the program on Windows |
+
+### What landed
+
+- **opencode 2.6.7 is pinned** by its version and its bytes, as an optional dependency, so `bun install` fetches 230 MB more on a Mac with Apple's chip.
+- **The gate** runs a command only after a yes to exactly this one in exactly this folder, once. A compiled monadd is its own gate.
+- **A second lock** ends every shell that opencode takes where the gate's file is gone.
+- **`createOpencodeBackend`**, a factory like the others, with the model and effort, a stop, an idle end, and the same conversation after a restart.
+- `AcpClientBackend` can start a program in another folder than the session's, make a conversation in a folder of the caller's, and delete one.
+  Claude Code and Codex use none of that.
+
+### Found on the way, and closed
+
+- Two first starts at once broke opencode's making of its database for one of them. Starts wait for each other now.
+- opencode's second process went on by itself when the first one was ended while it hung. monad ends it.
+- What opencode says of a provider that does not answer is in a field of its own, and the log said nothing.
+
+### Limits that remain
+
+- Nobody can pick it yet. The row in the list, `monad harness login opencode` and the phone are the next part. How the sign-in goes is measured and
+  in the record.
+- It is available on a Mac with Apple's chip only, until somebody has seen the tests pass elsewhere. Windows stays out, and the record says why.
+- opencode has no sandbox, so a yes to a command is a yes to all that it does. Each card says so.
+- A no ends opencode's answer, and so does everything that monad refuses by itself, such as an edit whose old text is not in the file.
 
 ## Codex behind a gate
 

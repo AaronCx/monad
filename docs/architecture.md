@@ -178,6 +178,13 @@ the gate has reported, and joins each call with its question, so that a card has
 that a yes can count outside Codex's sandbox. `monad harness login codex` runs Codex's own sign-in for that home. Decision record 0019 has the
 list, the proofs, what a caller has to do and what the gate cannot hold.
 
+A third program is built and offered to nobody yet: opencode, which speaks ACP itself (`src/opencode`, decision record 0021). Its settings are
+all monad's, in its environment, and it asks before each call of its seven tools. monad takes a question only in the form that it knows and
+looks at the disk itself for what a person reads. In place of a shell opencode starts monad's gate, which runs only what a person said yes to, once;
+an installed monadd is that gate when `MONAD_OPENCODE_GATE` is in its environment. Behind it a second lock holds where the gate's file is
+gone. Before each session opencode has to pass a trial in the same process, with monad as its model. `createOpencodeBackend` is its factory, and
+no row in the table of harnesses names it.
+
 A native session has no second process to contain: its tools run inside monadd. So its file tools
 refuse monad's state directory (the token, the keys for phones, `providers.json`, the database) and device files in
 every mode, before any question; its shell gets a short list of variables and no credential, and
@@ -251,7 +258,7 @@ activity.
   monad's, its names for the model and the effort, and how to ask whether it is signed in. An id
   without a row starts nothing. What makes Claude Code ask before it acts is in `claude.ts`, for
   every way in which a session starts (decision record 0007). `src/codex/` has what makes Codex ask (decision record 0019)
-  and its sessions (decision record 0020). `@aaroncx/backends/native` is the native loop
+  and its sessions (decision record 0020), and `src/opencode/` both for opencode (decision record 0021). `@aaroncx/backends/native` is the native loop
   (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
   under `tools/`, the system prompt in `prompt.md`). It loads the model SDK, so only monadd and
   `monad exec` import it.
