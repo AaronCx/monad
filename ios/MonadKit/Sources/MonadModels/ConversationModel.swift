@@ -274,6 +274,8 @@ public final class ConversationModel: Identifiable {
     private var openChoice: UUID?
     /// The newest event of the log that has come. Not each has a row.
     private var logEnd: Int64 = 0
+    /// The last that was `sure`. The news are ahead of the log for a moment in each turn, and it holds until a row says that something changed.
+    private var wasSure: Seen?
     /// What the chat went to by the newest choice in the log.
     private var newestChoice: Seen?
     /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
@@ -393,11 +395,16 @@ public final class ConversationModel: Identifiable {
     public func note(on row: TranscriptRow) -> RowNote? {
         if let held = row.held { return RowNote(words: ModelWords.messageHeld, said: held.message) }
         var note = RowNote(row.content, info: machine.info, mine: deviceId, isMonad: canChangeProvider)
-        guard canChangeProvider, case .failure = row.content, let summary else { return note }
-        // The news of the session can be ahead of its log. Then nobody knows whether there is a change between this row and them.
-        let isKnown = lastChoice < row.position && lastChoice <= summary.lastSeq && summary.lastSeq <= logEnd
-        note?.provider = RowNote.provider(of: row, in: window.rows, isFromStart: isAtStart, now: isKnown ? summary.backend : nil)
+        guard canChangeProvider, case .failure = row.content else { return note }
+        let last = sure ?? wasSure.flatMap { lastChoice <= $0.seq ? $0 : nil }
+        note?.provider = RowNote.provider(of: row, in: window.rows, isFromStart: isAtStart, now: lastChoice < row.position ? last?.backend : nil)
         return note
+    }
+
+    /// What the news of the session say, where they are of a time that the rows here have. Else nobody knows whether there is a change between the two.
+    private var sure: Seen? {
+        guard let summary, let first = isAtStart ? 0 : window.rows.first?.position, first <= summary.lastSeq, summary.lastSeq <= logEnd else { return nil }
+        return Seen(backend: summary.backend, seq: summary.lastSeq)
     }
 
     // MARK: On screen
@@ -564,6 +571,8 @@ public final class ConversationModel: Identifiable {
         case .reset(let rows):
             isCatchingUp = false
             let items = await renderer.render(Array(rows.suffix(window.limit)))
+            // The log can go on much later than it ended here.
+            wasSure = nil
             window = TranscriptWindow(newest: rows)
             rendered = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
             note(rows)
@@ -610,6 +619,7 @@ public final class ConversationModel: Identifiable {
             link = .ended(Words.of(failure, machine.name))
         }
         if let end = (try? await machine.store.place(of: session))?.cursor, end != logEnd { logEnd = end }
+        if let sure { wasSure = sure }
     }
 
     private func show() {

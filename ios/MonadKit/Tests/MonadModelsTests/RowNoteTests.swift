@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import MonadKit
@@ -206,7 +207,28 @@ import Testing
         await screen.end()
     }
 
-    /// The news of the session can be ahead of its log. That the chat is at somebody else says nothing of an error of before then.
+    /// Of the session the phone has only what it was long before the rows of the screen. What lies between them it has read, or not even that.
+    @Test(arguments: [true, false]) @MainActor func theNoteOfAnErrorLongAfterTheNews(isRead: Bool) async throws {
+        let screen = try await SwitchScreen()
+        await screen.talk.close()
+        if !isRead { try await screen.machine.store.forget(session: screen.session) }
+        await screen.host.withhold("session")
+        await screen.line.before("GET \(screen.session)", times: .max) { throw URLError(.networkConnectionLost) }
+        try await screen.airAgrees(to: SwitchScreen.claude)
+        for _ in 0..<320 { await screen.host.add(.prompt, ["text": "go"], to: screen.session) }
+        await screen.host.add(.error, ["message": "Bad Gateway"], to: screen.session)
+        await screen.talk.open()
+        try await eventually("its row") { screen.talk.items.last?.row.content == Self.failed && screen.talk.link == .live }
+        let row = try #require(screen.talk.items.last).row
+        #expect(screen.talk.summary?.backend == SwitchScreen.qwen && screen.talk.note(on: row)?.provider == nil)
+        await screen.host.withhold(nil)
+        await screen.host.set(state: .idle, of: screen.session)
+        try await eventually("the news") { screen.talk.note(on: row)?.provider == "anthropic" }
+        await screen.end()
+    }
+
+    /// The news of the session can be ahead of its log, in each turn and when somebody chooses. That says nothing of an error of before then, and its name
+    /// does not come and go with them.
     @Test @MainActor func theNoteOfAnErrorBeforeTheRowOfAChange() async throws {
         let screen = try await SwitchScreen()
         await screen.host.add(.error, ["message": "Bad Gateway"], to: screen.session)
@@ -217,10 +239,12 @@ import Testing
         screen.talk.draft = "go"
         await screen.talk.send()
         try await eventually("answered") { screen.talk.summary?.state == .idle && screen.talk.items.count == 3 }
-        try await eventually("its provider") { screen.talk.note(on: row)?.provider == "pc" }
         await screen.host.withhold("event")
         try await screen.airAgrees(to: SwitchScreen.claude)
         try await eventually("the news") { screen.marked == SwitchScreen.claude && screen.talk.summary?.backend == SwitchScreen.claude }
+        #expect(screen.talk.note(on: row)?.provider == "pc")
+        await screen.host.withhold(nil)
+        try await eventually("the row of the change") { screen.talk.items.count == 4 }
         #expect(screen.talk.note(on: row)?.provider == nil)
         await screen.end()
     }
