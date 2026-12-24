@@ -127,7 +127,8 @@ the effort"), so no server can give a model more tools than were compared.
 What a command was approved for is approved once: a yes that would last is a no, and leaves no rule.
 
 A name in that home which Codex 0.179.0 does not make by itself ends the start. So does a `rules` or `hooks` folder, or a skill that
-somebody put there. Of its own two files the gate keeps the text and compares it: a changed `config.toml` could name a tool server or a
+somebody put there. Codex writes some of its files under a name like `.tmpj0CPm9` first, and that counts as made by itself: it looks for
+nothing by such a name. Of its own two files the gate keeps the text and compares it: a changed `config.toml` could name a tool server or a
 program to notify, which Codex starts with the next conversation, and Codex calls it by the same name as monad's. What came in while a
 conversation ran does not count in that conversation, and Codex is ended before it starts another or tries another model. The next
 start writes both files anew. Which model server Codex begins with is said on its command line too, because a server that the file

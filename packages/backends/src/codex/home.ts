@@ -42,6 +42,8 @@ const CODEX_MAKES = [
   /^(auth\.json|config\.toml|models\.json)$/,
   // The same two files a moment before they are in place, from another session's start.
   /^(config\.toml|models\.json)\.\d+\.tmp$/,
+  // A file of Codex's own before it has its name, for a moment, or for good where Codex was ended just then. Codex looks for none by such a name.
+  /^\.tmp[A-Za-z0-9]{6}$/,
   /\.lock$/,
   // What was said, and what Codex notes of it. It opens each by its own name and takes no settings from them.
   /^\w+\.sqlite(-shm|-wal|-journal)?$/,
