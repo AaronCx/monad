@@ -52,7 +52,7 @@ export interface Held {
 export type Listing =
   | { is: ServerKind; held: Held[]; /** It loads the one model that it has. */ loading?: true; /** It loads any of them when it is asked. */ router?: true }
   /** It would leave a part of a chat out, or does not say enough to be asked. */
-  | { is: "old"; kind: ServerKind; /** Empty where it says none that can be repeated. */ version: string }
+  | { is: "old"; kind: ServerKind; /** Empty where it says none that can be repeated. */ version: string; /** Whether it leaves a part of a chat out. */ cuts: boolean }
   | { is: "locked"; kind: ServerKind };
 
 /** What a request asks for that nobody loaded yet, as with an Ollama: more takes much memory, and a session is soon full with less. */
@@ -118,7 +118,7 @@ async function lmStudio(server: OllamaServer, signal: AbortSignal): Promise<List
   }
   const list = z.object({ models: z.array(z.unknown()) }).safeParse(json).data?.models;
   if (!list) {
-    return { is: "old", kind: "lm-studio", version: "" };
+    return { is: "old", kind: "lm-studio", version: "", cuts: true }; // Every one does, and only its list says how much fits.
   }
   return { is: "lm-studio", held: list.flatMap((entry) => LmModel.safeParse(entry).data ?? []).map(heldByLmStudio) };
 }
@@ -139,7 +139,8 @@ function heldByLmStudio({ type, key, loaded_instances: loaded, max_context_lengt
 /** A build as llama.cpp names one: its number, and what of the source it is. Nothing else in this place is repeated anywhere. */
 const BUILD = /^b\d{1,9}(?:-[\da-f]{1,40}$|(?=-|$))/;
 const Props = z.object({
-  build_info: z.string().transform((text) => BUILD.exec(text)?.[0] ?? ""),
+  /** One of 2024 says none. */
+  build_info: z.string().transform((text) => BUILD.exec(text)?.[0] ?? "").optional(),
   role: z.string().optional(),
   default_generation_settings: z.object({ n_ctx: z.int().nonnegative() }),
   chat_template_caps: z.object({ supports_tools: z.boolean().optional() }).optional().catch(undefined),
@@ -164,13 +165,10 @@ const isLoading = (answer: Awaited<ReturnType<typeof ask>>) => answer.status ===
 
 /** The first build that refuses a chat that is too long unless its person says otherwise. One before it leaves the beginning out. */
 const OLDEST_LLAMA = 6206;
-/**
- * Whether one that is old leaves a part of a chat out. Of a llama.cpp its build says it, and one that somebody built can have any
- * number. Every LM Studio does, and only its list says how much fits.
- */
-export function cutsChats({ kind, version }: { kind: ServerKind; version: string }): boolean {
-  const build = Number(/^b(\d+)/.exec(version)?.[1] ?? 0);
-  return kind === "lm-studio" || (kind === "llama-cpp" && build > 1 && build < OLDEST_LLAMA);
+/** Whether a llama.cpp of this build leaves a part of a chat out. One that somebody built can have any number, and says 0 or 1. */
+function cutsChats(version: string | undefined): boolean {
+  const build = Number(/^b(\d+)/.exec(version ?? "")?.[1] ?? 0);
+  return version === undefined || (build > 1 && build < OLDEST_LLAMA);
 }
 
 /**
@@ -200,7 +198,8 @@ async function llamaCpp(server: OllamaServer, signal: AbortSignal, known: Map<st
   }
   if (!isRouter) {
     if (!props.chat_template_caps) {
-      return { is: "old", kind: "llama-cpp", version: props.build_info };
+      const { build_info: version } = props;
+      return { is: "old", kind: "llama-cpp", version: version ?? "", cuts: cutsChats(version) };
     }
     return { is: "llama-cpp", held: list.data.slice(0, 1).map((model) => ({ ...namesOf(model), ...(isSilent(model) ? NO_CHAT : saidBy(props)), isLoaded: true })) };
   }
@@ -281,12 +280,25 @@ export async function listedByAny(server: OllamaServer, signal: AbortSignal, kno
       return answer.value.listing;
     }
   }
-  const failed = answers.find((answer) => answer.status === "rejected");
-  if (failed) {
-    throw failed.reason;
+  for (const [at, answer] of answers.entries()) {
+    if (answer.status === "rejected" && !(await isNone(rest[at] as ServerKind, server, signal))) {
+      throw answer.reason;
+    }
   }
   kinds.delete(server.baseURL);
   return undefined;
+}
+
+/**
+ * Whether one that did not answer the question about this kind is none that would cut a chat. A gateway can take long for a page that
+ * it asks others for. A vLLM never cuts, and a llama.cpp has its name in every answer.
+ */
+async function isNone(kind: ServerKind, server: OllamaServer, signal: AbortSignal): Promise<boolean> {
+  if (kind !== "llama-cpp") {
+    return kind === "vllm";
+  }
+  const { status, by } = await ask(server, "/lmstudio-greeting", signal);
+  return status !== 200 && by !== "llama.cpp";
 }
 
 /** What a chat goes to. */
@@ -379,12 +391,17 @@ export async function lookForChat(wanted: Wanted, server: OllamaServer, signal: 
   const chat = {};
   const leave = () => room.leave(chat);
   await room.enter(chat, signal);
+  let loading: Promise<Held> | undefined;
   try {
     let found = await foundFor(wanted, server, signal);
     if (found?.is === "lm-studio" && !found.held.isLoaded) {
       await room.enter(chat, signal, true);
       found = await foundFor(wanted, server, signal); // Somebody may have loaded it while this one waited.
-      found &&= { ...found, held: await loaded(found, server, signal, wanted) };
+      if (found) {
+        // A stop ends the wait and not the load: LM Studio loads on, and refuses every other load until it is done.
+        loading = loaded(found, server, new AbortController().signal, wanted);
+        found = { ...found, held: await unlessStopped(loading, signal) };
+      }
       room.share();
     } else if (found && !found.held.isLoaded) {
       found = { ...found, held: await loaded(found, server, signal, wanted) }; // A router lets each answer end first.
@@ -399,7 +416,7 @@ export async function lookForChat(wanted: Wanted, server: OllamaServer, signal: 
     }
     return { ready: { kind, id, answers: [id, ...also], size: context, onlyTalks: fits === "no-tools" }, leave };
   } catch (error) {
-    leave();
+    void Promise.resolve(loading).then(leave, leave);
     throw error;
   }
 }
@@ -432,7 +449,7 @@ async function foundFor({ model, only, isInFile, isForFiles }: Wanted, server: O
     return undefined;
   }
   if (listing.is === "old") {
-    if (only || cutsChats(listing)) {
+    if (only || listing.cuts) {
       const { kind, version } = listing;
       throw new UnfitServerError(`is too old for monad${version === "" ? "" : `: it is ${version}`}. Update ${SERVER_NAMES[kind]} there, or choose another model.`);
     }
@@ -467,6 +484,21 @@ async function foundFor({ model, only, isInFile, isForFiles }: Wanted, server: O
 /** The model when it is loaded, which it may be already. */
 async function loaded({ is, held }: FoundModel, server: OllamaServer, signal: AbortSignal, { size }: Wanted): Promise<Held> {
   return held.isLoaded ? held : is === "lm-studio" ? await loadedByLmStudio(held, server, signal, size) : await loadedByRouter(held, server, signal);
+}
+
+/** What `work` gives, or the reason of a stop at once. The work itself goes on. */
+export async function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  const { promise: stopped, reject } = Promise.withResolvers<never>();
+  const stop = () => reject(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) {
+    stop();
+  }
+  try {
+    return await Promise.race([work, stopped]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 /** A stop ends it. */

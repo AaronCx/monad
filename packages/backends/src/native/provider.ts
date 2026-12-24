@@ -18,9 +18,9 @@ import {
   safeBaseUrl,
 } from "@aaroncx/protocol";
 import { ChatCount } from "./lm-studio.ts";
-import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOllama, ollamaModel, onlyToTalk, UnfitServerError, wasOther } from "./ollama.ts";
+import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOllama, ollamaModel, onlyToTalk, UnfitServerError } from "./ollama.ts";
 import type { ServerLook, ServerModel } from "./found.ts";
-import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, type ServerKind, wholeName } from "./servers.ts";
+import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, SERVER_NAMES, type ServerKind, wholeName } from "./servers.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
 import { APICallError, type LanguageModel, RetryError, type streamText } from "ai";
 import { z } from "zod";
@@ -383,14 +383,14 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
   }
   const named = [...new Set([...Object.keys(config.models ?? {}), ...more.map((id) => id.replace(/^native:/, ""))])];
   const configured = secretKeys(config, env);
-  const servers = found ? foundServers(config, env, found) : [];
+  const { servers, barred } = found ? foundServers(config, env, found) : { servers: [], barred: [] };
   const inFile = new Set(named.map(oneName));
   /** What each is, by a server's own word. */
   const said = new Map<string, ServerModel>(
     servers.flatMap(({ place, look }) => (look && "models" in look ? look.models.map((model) => [oneName(`${place.id}/${model.name}`), model] as const) : [])),
   );
   /** The one model of a llama.cpp answers for whatever name the file has. */
-  const alone = new Map(servers.flatMap(({ place, look }) => (look?.is === "llama-cpp" && look.models.length === 1 ? [[place.id, look.models[0] as ServerModel] as const] : [])));
+  const alone = new Map(servers.flatMap(({ place, look }) => (look?.is === "llama-cpp" && !look.router && look.models.length === 1 ? [[place.id, look.models[0] as ServerModel] as const] : [])));
   const names = [
     ...named,
     ...servers.flatMap(({ place, has }) =>
@@ -445,7 +445,10 @@ export function nativeSetup(env: Env, more: string[] = [], found?: Found): Nativ
     names.length === 0 && servers.length === 0
       ? {
           hint: "No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic",
-          detail: "no model was found for monad's own loop. Start Ollama, LM Studio, llama.cpp's server or vLLM on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
+          detail: [
+            "no model was found for monad's own loop. Start Ollama, LM Studio, llama.cpp's server or vLLM on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
+            ...barred,
+          ].join(". "),
         }
       : details.length > 0
         ? { hint: `providers.json names a model in a way that monad does not know. ${look}`, detail: details.join(". ") }
@@ -476,7 +479,9 @@ function foundServers(config: ProvidersConfig, env: Env, { look, used }: Found) 
   const ids = [...new Set([OLLAMA, ...FOUND_HERE, ...Object.keys(config.providers ?? {})])].filter((id) => !isCompany(id) && id !== "openai-compatible");
   const places = ids.flatMap((id) => placeOf(id, config, env) ?? []);
   const portsInFile = new Set(places.filter(({ builtIn, here }) => here && !builtIn).map(({ baseURL }) => new URL(baseURL).port));
-  return places.filter(({ keyed }) => !keyed).flatMap((place) => {
+  /** Why nobody is asked where any program can be. For the person at the computer alone. */
+  const barred: string[] = [];
+  const servers = places.filter(({ keyed }) => !keyed).flatMap((place) => {
     const { id, kind } = place;
     const prefix = `native:${id}/`;
     const inUse = backends.filter((backend) => backend.startsWith(prefix)).map((backend) => backend.slice(prefix.length));
@@ -499,8 +504,12 @@ function foundServers(config: ProvidersConfig, env: Env, { look, used }: Found) 
         : [];
     // On a port of any developer's a proxy is no sign of a model server.
     const isThere = seen !== undefined && ("models" in seen || seen.is === "old" || seen.is === "locked" || (seen.is === "barred" && !kind));
+    if (kind && seen?.is === "barred") {
+      barred.push(`A program listens where ${SERVER_NAMES[kind]} is by itself, and monad could not ask it what it is: ${seen.why}`);
+    }
     return isKnown || isThere || seen === undefined ? [{ place, look: seen, has }] : [];
   });
+  return { servers, barred };
 }
 
 /** A server on this computer takes or refuses a connection at once; Windows tries for 2 s before it says so. */
@@ -738,6 +747,14 @@ export function refuseKey(provider: string, apiKey: string, baseURL: string): vo
   }
 }
 
+/**
+ * The addresses behind a key that have none of the pages that monad asks for. Such a gateway stays one, and each question to it takes a
+ * while, so it is asked no more. A wrong key, or a server that still starts behind it, says nothing of what is there.
+ */
+const gateways = new Set<string>();
+/** Whether an answer with this status is about something else than the page: the key, the moment, or a server behind the one that gave it. */
+const isPassing = (status: number) => [401, 403, 407, 408, 425, 429].includes(status) || (status >= 500 && status !== 501);
+
 /** Whether what goes there leaves this computer with nothing that hides it. */
 export const isOpenToRead = (baseURL: string) => baseURL.startsWith("http:") && !isLoopbackUrl(baseURL);
 
@@ -819,14 +836,25 @@ export function buildNativeModel(
     if (isElsewhere) {
       throw elsewhere();
     }
-    const server = { ...common, baseURL: root, fetch, isDirect: isDirect(baseURL) };
+    /** Whether each question had an answer about the page that it asked for. */
+    let isSure = true;
+    const asked = async (...request: Parameters<typeof fetch>) => {
+      try {
+        const answer = await fetch(...request);
+        isSure &&= !isPassing(answer.status);
+        return answer;
+      } catch (error) {
+        isSure = false;
+        throw error;
+      }
+    };
+    const server = { ...common, baseURL: root, fetch: asked as typeof fetch, isDirect: isDirect(baseURL) };
     if (dialect !== OLLAMA && !isHereUrl(baseURL) && (isOpen || isKnownKind(server))) {
       await refuseSilence(baseURL, signal);
       signal.throwIfAborted();
     }
     const asAnyOther: Seen = { is: "other", model: usualModel, settings, leave: () => {} };
-    // A gateway stays one, and each question to it takes a while. So one that was is not asked again.
-    const isGateway = !isOpen && expected === undefined && wasOther(server) && !isKnownKind(server);
+    const isGateway = !isOpen && expected === undefined && gateways.has(root) && !isKnownKind(server);
     if (!isAsked || isGateway) {
       return asAnyOther;
     }
@@ -854,7 +882,11 @@ export function buildNativeModel(
       return isNone && !signal.aborted ? ("other" as const) : orAnyOther(error);
     });
     if (shown === undefined || typeof shown === "string") {
-      return (shown === "other" && isUnknown ? await asOneOfThese().catch(orAnyOther) : undefined) ?? asAnyOther;
+      const now = shown === "other" && isUnknown ? await asOneOfThese().catch(orAnyOther) : undefined;
+      if (!now && isKeyed && isSure) {
+        gateways.add(root);
+      }
+      return now ?? asAnyOther;
     }
     const onlyTalks = shown.capabilities?.includes("tools") === false;
     if (isForFiles && onlyTalks) {

@@ -152,7 +152,7 @@ describe("llama.cpp", () => {
     const { url, state, paths } = started(startFakeLlama({ router: true, models }));
     const look = lookAtServer(url, { only: "llama-cpp" });
     expect(await look(running)).toEqual({
-      is: "llama-cpp",
+      is: "llama-cpp", router: true,
       models: [{ name: "Qwen3-0.6B-Q4_K_M", fits: "yes", context: 40_960 }, { name: "SmolLM2-135M", fits: "no-tools", context: 8192 }, { name: "voice", fits: "no-chat" }],
     });
     expect(paths()).toEqual(["GET /props", "GET /v1/models", "GET /props?model=SmolLM2-135M&autoload=false"]);
@@ -171,6 +171,8 @@ describe("llama.cpp", () => {
       expect(await see(url, "llama-cpp")).toEqual({ ...old, version: build });
       expect(await see(url)).toEqual({ is: "other" });
     }
+    state.build = undefined; // One of 2024 says none, and cuts.
+    expect([await see(url, "llama-cpp"), await see(url)]).toEqual(Array(2).fill({ ...old, version: "" }));
     state.key = "word";
     expect(await see(url, "llama-cpp")).toEqual({ is: "locked", kind: "llama-cpp" });
     expect(await see(url)).toEqual({ is: "other" });
@@ -299,6 +301,31 @@ test("one that takes its time for each answer is recognised under a name of the 
         return await fetch(new URL(path, url));
       });
       expect(await see(slow.url)).toMatchObject({ models: [{ fits: "yes" }] });
+    }),
+  );
+});
+
+test("one that needs longer than a look has all that it said in the next look", async () => {
+  await Promise.all(
+    [startFakeLmStudio, startFakeLlama, startFakeVllm].map(async (start) => {
+      const server = started(start());
+      const slow = other(async (path) => {
+        await Bun.sleep(200);
+        return await fetch(new URL(path, server.url));
+      });
+      const look = lookAtServer(slow.url, { limitMs: 500 });
+      expect(await look(running)).toEqual({ is: "other" });
+      await Bun.sleep(300);
+      expect(await look(running)).toMatchObject({ models: [{ fits: "yes" }] });
+      await Bun.sleep(300);
+      expect(await look(running)).toMatchObject({ models: [{ fits: "yes" }] });
+      // What it said once does not count for good.
+      server.silent.push("/lmstudio-greeting", "/props", "/v1/models");
+      const seen: ServerLook[] = [];
+      for (let at = 0; at < 4; at += 1) {
+        seen.push(await look(running));
+      }
+      expect(seen.at(-1)).toEqual({ is: "silent" });
     }),
   );
 });

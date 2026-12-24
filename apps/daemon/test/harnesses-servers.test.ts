@@ -244,6 +244,21 @@ test("the file's model is there once, whether it has the path or the name of the
   expect(await looked()).toEqual(["llama-cpp/mine ready", "llama-cpp/Qwen3-0.6B-Q4_K_M.gguf ready"]);
 });
 
+test("a router with one model answers only for that model's own name", async () => {
+  const llama = started(startFakeLlama({ router: true, models: { "SmolLM2-135M": { size: 40_960 } } }));
+  write({ providers: { pc: { baseURL: llama.url } }, models: { "pc/mine": {} } });
+  expect(await looked()).toEqual(["pc/mine not_installed: pc does not have this model. On the computer run: monad harness", "pc/SmolLM2-135M ready"]);
+  expect(harnesses.list(BOX).slice(1).map(({ models }) => models?.[0]?.description)).toEqual([undefined, TALKS]);
+});
+
+test("where a proxy is all that keeps monad from a model server, the person at the computer reads that", () => {
+  const found: Found = { look: ({ id }) => (id === "lm-studio" ? { is: "barred", why: "HTTP_PROXY is set" } : { is: "off" }), used: () => used };
+  const { wrong, servers: listed } = nativeSetup({ MONAD_HOME: home }, [], found);
+  expect(listed).toBeUndefined();
+  expect(`native not_installed: ${wrong?.hint}`).toBe(NOBODY); // Anybody can be on that port, so a phone hears nothing of it.
+  expect(wrong?.detail).toEndWith(". A program listens where LM Studio is by itself, and monad could not ask it what it is: HTTP_PROXY is set");
+});
+
 test("a proxy between monad and a port that nobody named is no news", () => {
   const found: Found = { look: ({ id }) => (id === "vllm" || id === "ollama" ? { is: "barred", why: "a proxy" } : { is: "off" }), used: () => used };
   const { servers: listed = [] } = nativeSetup(env, [], found);

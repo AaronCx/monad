@@ -359,7 +359,8 @@ export function startFakeLlama(options: { models?: Record<string, FakeGguf>; rou
     loading: false,
     /** Whether a router loads a model when it is asked for. */
     autoload: true,
-    build: "b13368-7b923e60a",
+    /** One of before 2025 says none. */
+    build: "b13368-7b923e60a" as string | undefined,
     /** One of before 2026 does not say what a chat template can do. */
     caps: true,
     /** One of before b6206, or with --context-shift until 2026, leaves the beginning of a long chat out. */

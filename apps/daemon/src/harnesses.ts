@@ -465,8 +465,8 @@ function served(place: ProviderPlace, look: Extract<ServerLook, { models: unknow
     return { state: "ready" };
   }
   const named = wholeName(model);
-  // A llama.cpp with one model answers with that one, whatever name the file has for it.
-  const isAlone = look.is === "llama-cpp" && look.models.length === 1;
+  // A llama.cpp with one model answers with that one, whatever name the file has for it. A router does not.
+  const isAlone = look.is === "llama-cpp" && !look.router && look.models.length === 1;
   const found = look.models.find(({ name }) => isAlone || wholeName(name) === named);
   if (!found && !look.more) {
     return {

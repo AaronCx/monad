@@ -258,6 +258,58 @@ describe("what a server does with a chat that it cannot answer", () => {
     expect(server.chats()).toEqual([]);
   });
 
+  test("one of 2024 says no build, and leaves out the beginning of a chat all the same", async () => {
+    const server = llama();
+    Object.assign(server.state, { caps: false, build: undefined, cuts: true });
+    for (const [backend, name] of [[LLAMA, "llama-cpp"], ["native:pc/any", "pc"]] as const) {
+      const run = await on(backend, { "llama-cpp": server.port }, { config: { providers: { pc: { baseURL: server.url } }, models: { "pc/any": {} } } });
+      expect(await failed(run.prompt("hello"))).toBe(`${name} is too old for monad. Update llama.cpp there, or choose another model.`);
+    }
+    expect(server.chats()).toEqual([]);
+  });
+
+  test("a server that monad does not know gets its chat, however slow the pages are that it has not", async () => {
+    const vllmLike = vllm();
+    await Promise.all(
+      ["/v1/models", "/props"].map(async (slow) => {
+        const paths: string[] = [];
+        const any = started(
+          Bun.serve({
+            hostname: "127.0.0.1",
+            port: 0,
+            idleTimeout: 0,
+            async fetch(request) {
+              const { pathname } = new URL(request.url);
+              paths.push(pathname);
+              if (pathname === slow) {
+                return await new Promise<Response>(() => {});
+              }
+              return pathname.endsWith("/chat/completions")
+                ? await fetch(new URL(pathname, vllmLike.url), { method: "POST", body: JSON.stringify({ ...(await request.json() as object), model: "ibm-granite/granite-4.0-350m" }) })
+                : new Response("no", { status: 404 });
+            },
+          }),
+        );
+        const run = await on("native:pc/any", {}, { config: { providers: { pc: { baseURL: `http://127.0.0.1:${any.port}/v1` } }, models: { "pc/any": {} } } });
+        await run.prompt("hello");
+        expect([said(run), paths.at(-1)]).toEqual(["echo: hello", "/v1/chat/completions"]);
+      }),
+    );
+  });
+
+  test("but one that is a llama.cpp by its own word, or says nothing at all, gets none while it does not say what it holds", async () => {
+    const [old, lm] = [llama(), lmStudio()];
+    old.silent.push("/props");
+    lm.silent.push("/lmstudio-greeting");
+    await Promise.all(
+      [old, lm].map(async (server) => {
+        const run = await on("native:pc/any", {}, { config: { providers: { pc: { baseURL: server.url } }, models: { "pc/any": {} } } });
+        expect(await failed(run.prompt("hello"))).toStartWith("pc takes the connection but does not answer.");
+        expect(server.chats()).toEqual([]);
+      }),
+    );
+  });
+
   test("a vLLM without a parser for tools, and a llama.cpp that several chats filled, have sentences that help", async () => {
     const v = vllm({ parser: false });
     const run = await on(VLLM, { vllm: v.port });

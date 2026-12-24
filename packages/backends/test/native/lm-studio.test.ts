@@ -244,6 +244,24 @@ describe("two chats that need two models", () => {
     expect(await one.prompt("hello")).toMatchObject({ stopReason: "end_turn" });
   });
 
+  test("a stop while it loads: LM Studio loads on, and whoever comes next waits for that", async () => {
+    for (const next of ["the same", "another"]) {
+      const server = two();
+      server.state.loadMs = 600;
+      const [one, other] = await pair(server);
+      const first = one.prompt("hello");
+      await until(() => loads(server).length === 1);
+      const start = Date.now();
+      await one.manager.cancel(one.id);
+      expect(await first).toMatchObject({ stopReason: "cancelled" });
+      expect(Date.now() - start).toBeLessThan(400);
+      const run = next === "another" ? other : one;
+      expect(await run.prompt("hello")).toMatchObject({ stopReason: "end_turn" });
+      expect([said(run), errors(run.log())]).toEqual(["echo: hello", []]);
+      expect(loads(server)).toEqual(next === "another" ? ["qwen3-0.6b", "other"] : ["qwen3-0.6b"]);
+    }
+  });
+
   test("a model that somebody takes away in the middle has the sentence for that", async () => {
     for (const words of ["Model unloaded by user or API request.", "Model is unloaded.", "Model does not exist."]) {
       const server = two();

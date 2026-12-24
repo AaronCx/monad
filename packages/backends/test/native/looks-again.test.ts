@@ -261,9 +261,9 @@ describe("a server of the owner's behind a key", () => {
     expect(server.chats()).toHaveLength(2);
   });
 
-  test("a gateway that answers nothing but chats gets them as before, and is asked only once what it is", async () => {
+  test("a gateway that answers nothing but chats gets them as before, and is asked only once what it is where it has no such pages", async () => {
     const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "plain" }, finish_reason: "stop" }] };
-    for (const [status, version] of [[401], [403], [404], [500], [502], [502, "0.21.2"]] as const) {
+    for (const [status, version] of [[401], [403], [404], [405], [500], [501], [502], [502, "0.21.2"]] as const) {
       const paths: string[] = [];
       const gateway = started(
         Bun.serve({
@@ -285,10 +285,47 @@ describe("a server of the owner's behind a key", () => {
       await run.prompt("again");
       expect([said(run), errors(run.log())]).toEqual(["plainplain", []]);
       expect(paths.at(-1)).toBe("/v1/chat/completions");
-      if (!version) {
-        expect(paths.slice(asked)).toHaveLength(1);
-      }
+      // Any other of these can be over at the next turn, and then a server that would cut a chat can be there.
+      const isOver = status === 404 || status === 405 || status === 501;
+      expect(paths.slice(asked).length === 1).toBe(isOver);
     }
+  });
+
+  test("a key that was put right, and a gateway that is well again, count at the next turn", async () => {
+    const KEY_OF = (apiKey: string, baseURL: string) => JSON.stringify({ providers: { pc: { baseURL, apiKey } } });
+    const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
+    const ollama = started(startFakeOllama({ key: KEY }));
+    lm.state.key = KEY;
+    for (const [server, model] of [[lm, "qwen3-0.6b"], [ollama, "qwen3:8b"]] as const) {
+      const run = await keyed(`native:pc/${model}`, server.url);
+      writeFileSync(join(run.home, "providers.json"), KEY_OF("sk-fedcba9876543210", server.url), { mode: 0o600 });
+      expect(await failed(run.prompt("hello"))).toContain("key");
+      writeFileSync(join(run.home, "providers.json"), KEY_OF(KEY, server.url), { mode: 0o600 });
+      await run.prompt("hello");
+      expect(server.chats().at(-1)?.body).toMatchObject(server === lm ? { max_tokens: 1024 } : { truncate: false });
+    }
+    // The server behind it still starts.
+    let isUp = false;
+    const { url } = lm;
+    const gateway = started(
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        idleTimeout: 0,
+        async fetch(request) {
+          const { pathname } = new URL(request.url);
+          const body = await request.text();
+          const { method, headers } = request;
+          return isUp ? await fetch(new URL(pathname, url), { method, headers, ...(body === "" ? {} : { body }) }) : new Response("bad gateway", { status: 502 });
+        },
+      }),
+    );
+    const run = await keyed("native:pc/qwen3-0.6b", `http://127.0.0.1:${gateway.port}/v1`);
+    expect(await failed(run.prompt("hello"))).toBeString();
+    isUp = true;
+    const before = lm.chats().length;
+    await run.prompt("hello");
+    expect(lm.chats().slice(before).map(({ body }) => body.max_tokens)).toEqual([1024]); // A quarter of what the model holds as it is loaded.
   });
 
   test("one that says nothing to a question gets the chat as before too, and is asked again the next time", async () => {
