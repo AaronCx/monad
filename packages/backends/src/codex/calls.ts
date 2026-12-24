@@ -1,7 +1,9 @@
-import { existsSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionNotification, ToolCallContent } from "@agentclientprotocol/sdk";
-import { pathWithin } from "@aaroncx/engine";
+import { containmentOf, pathWithin, resolvePhysicalPath } from "@aaroncx/engine";
 import { UNREAD_META_KEY } from "@aaroncx/protocol";
+import { isThere } from "./gate.ts";
 
 /**
  * What Codex says of a call, put together. codex-acp 2.17.0 says it in two messages with the same id: the call, with the diffs
@@ -95,11 +97,32 @@ export function scriptOf(line: string): string | undefined {
 
 const kindOf = ({ _meta }: Diff): unknown => _meta?.kind;
 
+/** The adapter shows no longer change than this either. */
+const SHOWN_MAX = 1024 * 1024;
+
+/** The text that a file has now, or undefined where a card cannot show it: it is too large, no text or no file, or closed to monad. */
+function textOf(path: string): string | undefined {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() && stat.size <= SHOWN_MAX ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a path leads into the folder. What monad itself reads for a card goes into its log, and a link can lead anywhere. */
+function leadsInto(folder: string, path: string): boolean {
+  const [root, place] = [resolvePhysicalPath(folder), resolvePhysicalPath(path)];
+  return root !== undefined && place !== undefined && containmentOf(root, place) === "inside";
+}
+
 /** What a patch does, in words for each file, and which of its diffs a person can read as a change. */
 interface PatchRead {
   words: string[];
   kinds: Set<"edit" | "delete" | "move">;
-  /** What the diffs and the question do not say alike, or not at all. */
+  /** The text of each file that a new one takes the place of. */
+  replaced: Map<string, string>;
+  /** What the diffs, the question and the disk do not say alike, or not at all. */
   unread: string[];
 }
 
@@ -174,19 +197,28 @@ export class CodexCalls {
     return toolCall.kind === "edit" ? this.patch(params, call) : this.command(params, call);
   }
 
-  /** What became of a question, as Codex asked it. */
-  answered({ toolCall, options }: RequestPermissionRequest, { outcome }: RequestPermissionResponse): void {
+  /**
+   * What became of a question: `params` as Codex asked it, `asked` as the person saw it. Gives the question once more where the
+   * files of a change with a yes are not as they were then, because Codex would go by what they are now.
+   */
+  answered(params: RequestPermissionRequest, asked: RequestPermissionRequest, { outcome }: RequestPermissionResponse): RequestPermissionRequest | undefined {
+    const { toolCall, options } = params;
     const chosen = outcome.outcome === "selected" ? options.find(({ optionId }) => optionId === outcome.optionId)?.kind : undefined;
     const isYes = chosen?.startsWith("allow") === true;
     if (toolCall.kind === "edit") {
       this.refusedChange ||= chosen !== undefined && !isYes;
-    } else if (isYes) {
+      // Of a call that is over nothing is left to say, and Codex does nothing with the answer.
+      const now = isYes && this.calls.has(toolCall.toolCallId) ? this.question(params) : asked;
+      return isDeepStrictEqual(now, asked) ? undefined : now;
+    }
+    if (isYes) {
       this.started.add(toolCall.toolCallId);
       const call = this.calls.get(toolCall.toolCallId);
       if (call) {
         call.allowed = lineOf(toolCall);
       }
     }
+    return undefined;
   }
 
   private command(params: RequestPermissionRequest, call: Call): RequestPermissionRequest {
@@ -202,15 +234,16 @@ export class CodexCalls {
     return { ...params, toolCall: { ...toolCall, name: "exec_command", kind: "execute", title: command, rawInput: { ...input, command, description } } };
   }
 
-  private patch(params: RequestPermissionRequest, { diffs }: Call): RequestPermissionRequest {
+  private patch(params: RequestPermissionRequest, call: Call): RequestPermissionRequest {
     const { toolCall, _meta } = params;
-    const { words, kinds, unread } = this.readPatch(diffs, toolCall.locations?.map(({ path }) => path) ?? []);
+    const { words, kinds, replaced, unread } = this.readPatch(call.diffs, toolCall.locations?.map(({ path }) => path) ?? []);
     const before = _meta?.[UNREAD_META_KEY];
-    const left = [...(typeof before === "string" ? [before] : []), ...unread].join(", ");
+    const left = [...(typeof before === "string" ? [before] : []), ...new Set(unread)].join(", ");
     // An empty file that goes or moves is no change of a text. A new one has no old text.
+    const diffs = call.diffs.map((diff) => (replaced.has(diff.path) ? { ...diff, oldText: replaced.get(diff.path) } : diff));
     const content = diffs.filter(({ oldText, newText }) => oldText !== newText);
     const [first] = kinds;
-    const isPlain = first === "edit" && kinds.size === 1;
+    const isPlain = first === "edit" && kinds.size === 1 && content.length > 0;
     const more = words.length - 3;
     return {
       ...params,
@@ -230,9 +263,12 @@ export class CodexCalls {
    * What happens to each file of a question. Its files are those of the patch in order, a file that moves with its new place
    * behind it, and each diff names the place that its file has in the end. A file without a diff can be one that moves, or one
    * whose diff the adapter left out because it is too large: it moves only where nothing is at the new place yet.
+   *
+   * Codex goes by what is there when it does it: a new file takes the place of one that is there, and what is deleted is what
+   * the file has then. Its diff says neither, so monad looks itself, each time that it makes the question.
    */
   private readPatch(diffs: Diff[], files: string[]): PatchRead {
-    const read: PatchRead = { words: [], kinds: new Set(), unread: [] };
+    const read: PatchRead = { words: [], kinds: new Set(), replaced: new Map(), unread: [] };
     const say = (file: string) => {
       const path = pathWithin(this.folder, file);
       return /^[^\s"',]+$/.test(path) ? path : JSON.stringify(path);
@@ -250,14 +286,25 @@ export class CodexCalls {
       const [kind, before] = [parts[0] && kindOf(parts[0]), files.slice(next, at)];
       const [from] = before;
       next = at + 1;
-      if (kind === "update" && from !== undefined && before.length === 1 && !existsSync(path) && existsSync(from)) {
+      if (new Set(parts.map(kindOf)).size > 1) {
+        // Two things at one place, and only one of them would be in the words.
+        untold([path]);
+      }
+      if (kind === "update" && from !== undefined && before.length === 1 && !isThere(path) && isThere(from)) {
         const changes = parts.some(({ oldText, newText }) => oldText !== newText);
         read.words.push(`Move ${say(from)} to ${say(path)}${changes ? " and change it" : ""}`);
         read.kinds.add("move");
         continue;
       }
       untold(before);
-      read.words.push(`${kind === "add" ? "Add" : kind === "delete" ? "Delete" : "Change"} ${say(path)}`);
+      const isReplaced = kind === "add" && isThere(path);
+      const now = kind === "delete" || (isReplaced && leadsInto(this.folder, path)) ? textOf(path) : undefined;
+      if (isReplaced ? now === undefined : kind === "delete" && now !== parts[0]?.oldText) {
+        read.unread.push(`the text that ${say(path)} has now`);
+      } else if (isReplaced) {
+        read.replaced.set(path, now as string);
+      }
+      read.words.push(`${isReplaced ? "Replace" : kind === "add" ? "Add" : kind === "delete" ? "Delete" : "Change"} ${say(path)}`);
       read.kinds.add(kind === "delete" ? "delete" : "edit");
     }
     untold(files.slice(next));

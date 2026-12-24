@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionNotification } from "@agentclientprotocol/sdk";
@@ -19,6 +19,7 @@ beforeAll(() => {
   for (const name of ["a.txt", "b.txt", "big.txt"]) {
     writeFileSync(join(folder, name), "one\ntwo\n");
   }
+  writeFileSync(join(folder, "nothing-in-it.txt"), "");
 });
 afterAll(() => removeDir(folder));
 
@@ -83,9 +84,9 @@ describe("a command", () => {
     expect(description("c1", "touch x")).toBe(LEAVES);
     // Asked again without an answer, or after a no, it was not tried.
     expect(description("c1", "touch x")).toBe(LEAVES);
-    calls.answered(commandQuestion("c1", "touch x"), NO);
+    calls.answered(commandQuestion("c1", "touch x"), commandQuestion("c1", "touch x"), NO);
     expect(description("c1", "touch x")).toBe(LEAVES);
-    calls.answered(commandQuestion("c1", "touch x"), YES);
+    calls.answered(commandQuestion("c1", "touch x"), commandQuestion("c1", "touch x"), YES);
     expect(description("c1", "touch x")).toBe(TRIED);
     // Another call with the same command is another one.
     calls.update(commandCall("c2", "touch x"));
@@ -98,8 +99,8 @@ describe("a command", () => {
     calls.update(commandCall("c1", "sleep 9"));
     calls.update(commandCall("c2", "sleep 9"));
     expect(calls.running).toBe(false);
-    calls.answered(commandQuestion("c1", "sleep 9"), YES);
-    calls.answered(commandQuestion("c2", "sleep 9"), NO);
+    calls.answered(commandQuestion("c1", "sleep 9"), commandQuestion("c1", "sleep 9"), YES);
+    calls.answered(commandQuestion("c2", "sleep 9"), commandQuestion("c2", "sleep 9"), NO);
     expect(calls.running).toBe(true);
     end("c2", "failed");
     expect(calls.running).toBe(true);
@@ -186,9 +187,45 @@ describe("a patch", () => {
     const moved = joined([part("moved.txt", "", "", "update")], ["a.txt", "moved.txt"]);
     // A change from nothing to nothing is none, and an app that finds one takes the yes away.
     expect(moved).toMatchObject({ kind: "move", title: "Move a.txt to moved.txt", rawInput: "Move a.txt to moved.txt", changes: undefined, unread: undefined });
-    const both = joined([part("moved.txt", "one\n", "uno\n", "update"), part("b.txt", "", "", "delete")], ["a.txt", "moved.txt", "b.txt"]);
-    expect(both).toMatchObject({ kind: "edit", title: "Move a.txt to moved.txt and change it, Delete b.txt", rawInput: "Move a.txt to moved.txt and change it\nDelete b.txt", unread: undefined });
+    const both = joined([part("moved.txt", "one\n", "uno\n", "update"), part("nothing-in-it.txt", "", "", "delete")], ["a.txt", "moved.txt", "nothing-in-it.txt"]);
+    expect(both).toMatchObject({ kind: "edit", title: "Move a.txt to moved.txt and change it, Delete nothing-in-it.txt", rawInput: "Move a.txt to moved.txt and change it\nDelete nothing-in-it.txt", unread: undefined });
     expect(both.changes).toHaveLength(1);
+  });
+
+  test("that adds a file where one is replaces it, and shows the text that goes away", () => {
+    const replaced = joined([part("a.txt", null, "x\n", "add"), part("new.txt", null, "y\n", "add")], ["a.txt", "new.txt"]);
+    expect(replaced).toMatchObject({ kind: "edit", title: "Replace a.txt, Add new.txt", unread: undefined });
+    expect(replaced.changes).toEqual([[join(folder, "a.txt"), "one\ntwo\n", "x\n"], [join(folder, "new.txt"), null, "y\n"]]);
+    // With the same text again nothing changes, and an app that finds no change takes the yes away.
+    expect(joined([part("a.txt", null, "one\ntwo\n", "add")], ["a.txt"])).toMatchObject({ title: "Replace a.txt", rawInput: "Replace a.txt", changes: undefined, unread: undefined });
+  });
+
+  test("that takes away what a card cannot show says so", () => {
+    const outside = mkdtempSync(join(tmpdir(), "monad-codex-calls-secret-"));
+    writeFileSync(join(outside, "key"), "SECRET");
+    writeFileSync(join(folder, "picture"), new Uint8Array([0xff, 0xd8, 0xff]));
+    writeFileSync(join(folder, "huge"), "x".repeat(1024 * 1024 + 1));
+    mkdirSync(join(folder, "folder"));
+    symlinkSync(outside, join(folder, "leads-out"), "junction");
+    symlinkSync(join(folder, "nowhere"), join(folder, "leads-nowhere"), "junction");
+    try {
+      for (const name of ["picture", "huge", "folder", join("leads-out", "key"), "leads-nowhere"]) {
+        const over = joined([part(name, null, "x\n", "add")], [name]);
+        expect(over).toMatchObject({ title: `Replace ${name}`, unread: `the text that ${name} has now`, changes: [[join(folder, name), null, "x\n"]] });
+      }
+      // Codex read this file when it made the patch, and deletes what is there when it gets its yes.
+      expect(joined([part("a.txt", "before\n", "", "delete")], ["a.txt"])).toMatchObject({ title: "Delete a.txt", unread: "the text that a.txt has now" });
+    } finally {
+      for (const name of ["picture", "huge", "folder", "leads-out", "leads-nowhere"]) {
+        rmSync(join(folder, name), { recursive: true });
+      }
+      rmSync(outside, { recursive: true });
+    }
+  });
+
+  test("that does two things at one place says that it is not all there", () => {
+    const both = joined([part("moved.txt", "one\n", "uno\n", "update"), part("moved.txt", null, "x\n", "add")], ["a.txt", "moved.txt"]);
+    expect(both.unread).toBe("the changes of moved.txt");
   });
 
   test("of many files names three", () => {
@@ -235,17 +272,40 @@ describe("a patch", () => {
     expect(calls.question(asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations })).toolCall.title).toBe(`Add ${/\s/.test(outside) ? JSON.stringify(outside) : outside}`);
   });
 
+  test("whose files are not as they were at the question is asked about once more after a yes, and never after a no", () => {
+    const calls = new CodexCalls(folder);
+    const [path, locations] = [join(folder, "late.txt"), [{ path: join(folder, "late.txt") }]];
+    const content = [{ type: "diff", path, oldText: null, newText: "x\n", _meta: { kind: "add" } }];
+    calls.update(update({ sessionUpdate: "tool_call", toolCallId: "p", kind: "edit", title: "Editing files", status: "in_progress", content, locations }));
+    const question = asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations });
+    const asked = calls.question(question);
+    expect(calls.answered(question, asked, YES)).toBeUndefined();
+    writeFileSync(path, "written meanwhile\n");
+    try {
+      expect(calls.answered(question, asked, NO)).toBeUndefined();
+      const again = calls.answered(question, asked, YES);
+      expect([asked.toolCall.title, again?.toolCall.title]).toEqual(["Add late.txt", "Replace late.txt"]);
+      expect(again?.toolCall.content).toMatchObject([{ oldText: "written meanwhile\n", newText: "x\n" }]);
+      expect(calls.answered(question, again as RequestPermissionRequest, YES)).toBeUndefined();
+      // The answer ended while the question waited: Codex does nothing with a yes to it.
+      calls.update(update({ sessionUpdate: "tool_call_update", toolCallId: "p", status: "failed" }));
+      expect(calls.answered(question, asked, YES)).toBeUndefined();
+    } finally {
+      rmSync(path);
+    }
+  });
+
   test("that got a no is known, because Codex ends its answer there", () => {
     const calls = new CodexCalls(folder);
     const question = asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations: [] });
-    calls.answered(question, YES);
+    calls.answered(question, question, YES);
     expect(calls.refusedChange).toBe(false);
-    calls.answered(question, NO);
+    calls.answered(question, question, NO);
     expect(calls.refusedChange).toBe(true);
     calls.begin();
     expect(calls.refusedChange).toBe(false);
     // Nobody said no: the turn was stopped, say.
-    calls.answered(question, { outcome: { outcome: "cancelled" } });
+    calls.answered(question, question, { outcome: { outcome: "cancelled" } });
     expect(calls.refusedChange).toBe(false);
   });
 });

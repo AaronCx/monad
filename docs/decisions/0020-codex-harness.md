@@ -45,10 +45,17 @@ the command's folder. Neither names the tool. `calls.ts` puts them together befo
 |---|---|
 | A command | the command, without the shell around it where the shell is one that the computer brings along; the folder that it runs in; the reason below |
 | The same command of the same call, after a yes | the same, with the second reason |
-| A change | each file with its change, line by line; a title that says add, change, delete or move |
+| A change | each file with its change, line by line; a title that says add, replace, change, delete or move |
+| A new file where one is | `Replace`, with the text that goes away. Codex says "add" and writes over it. A text that a card cannot show is named in `missing` |
+| A deleted file that is not as it was when Codex read it | `missing` says so |
+| Two things for one place | `missing` names it |
 | A file without a diff | `missing` names it, so no phone can allow it. The adapter leaves a diff over 1 MiB out without a word |
 | A diff of a file that the question does not name | `missing` says so |
 | A question without its call | as it came. `missing` says what is not there |
+
+The files can change while the question waits, and Codex goes by what is there when it does the change. So monad makes the question again after a yes,
+and where it is another one now, the person gets that one. This holds for a phone and for a terminal. A file that changes in the moment
+between that look and Codex's own is not seen.
 
 The two reasons:
 

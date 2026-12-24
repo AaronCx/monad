@@ -100,9 +100,14 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
             }
           },
           requestPermission: async (params, signal) => {
-            const answer = await hooks.requestPermission(calls.question(params), signal);
-            calls.answered(params, answer);
-            return answer;
+            for (let asked = calls.question(params); ; ) {
+              const answer = await hooks.requestPermission(asked, signal);
+              const again = calls.answered(params, asked, answer);
+              if (again === undefined) {
+                return answer;
+              }
+              asked = again;
+            }
           },
         },
         clientInfo: CLIENT,

@@ -129,6 +129,24 @@ describe("the cards", () => {
     expect([there("b.txt", "c.txt"), read("d.txt")]).toEqual([[false, false], "d\n"]);
   }, LIMIT);
 
+  test("a new file where one is: the card shows the text that goes away, also of one that comes while the question waits", async () => {
+    writeFileSync(join(bench.repo, "precious.txt"), "precious\n");
+    says(patch("*** Add File: precious.txt", "+new"));
+    expect(await monad.answer(id, "reject_once")).toMatchObject({ title: "Replace precious.txt", changes: [{ path: inRepo("precious.txt")[0] as string, old: "precious\n", new: "new\n" }] });
+    await monad.idle(id);
+    writeFileSync(join(bench.repo, "goes.txt"), "as it was\n");
+    says(patch("*** Add File: comes.txt", "+new", "*** Delete File: goes.txt"));
+    await monad.question(id);
+    writeFileSync(join(bench.repo, "comes.txt"), "written meanwhile\n");
+    writeFileSync(join(bench.repo, "goes.txt"), "written meanwhile\n");
+    expect((await monad.answer(id, "allow_once")).title).toBe("Add comes.txt, Delete goes.txt");
+    const again = await monad.answer(id, "reject_once");
+    expect([again.title, again.missing]).toEqual(["Replace comes.txt, Delete goes.txt", "what monad could not read: the text that goes.txt has now"]);
+    expect(again.changes?.[0]).toMatchObject({ old: "written meanwhile\n", new: "new\n" });
+    await monad.idle(id);
+    expect(["precious.txt", "comes.txt", "goes.txt"].map(read)).toEqual(["precious\n", "written meanwhile\n", "written meanwhile\n"]);
+  }, LIMIT);
+
   test("a patch with one place for two things does nothing and asks nobody, and the answer goes on", async () => {
     const files = ["m1.txt", "m2.txt"];
     for (const name of files) {
