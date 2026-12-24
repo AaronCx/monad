@@ -698,6 +698,21 @@ import Testing
         await screen.end()
     }
 
+    /// The form of before, for the screen of before. It says yes only for the model that holds too.
+    @Test(arguments: [[], ["details-v1"]] as [Set<String>]) func theOlderFormCanBeOvertakenToo(lacks: Set<String>) async throws {
+        let screen = try await S(lacks: lacks)
+        await screen.line.after("PUT options") {
+            try await screen.airAgrees(to: S.claude)
+            try await screen.hears()
+        }
+        #expect(await !screen.talk.choose(model: "llama"))
+        #expect(try await screen.changes == [["model": "llama"]])
+        #expect(screen.marked == S.claude && screen.talk.optionsProblem == Self.meanwhile("claude-x (Anthropic)") && !screen.talk.isChoosing)
+        #expect(await screen.talk.choose(model: "claude-y"))
+        #expect(screen.marked == S.other && screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
     /// "go" waited for a choice, and the one of the other phone sent it. Nothing says of it that it still waits.
     @Test(arguments: [true, false]) func whatWaitedWentOutWithTheOtherChoice(isNewsFirst: Bool) async throws {
         let screen = try await S(on: S.claude)

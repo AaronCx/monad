@@ -1629,7 +1629,7 @@ public final class ConversationModel: Identifiable {
     @discardableResult
     public func choose(model: String? = nil, effort: String? = nil) async -> Bool {
         guard canChoose, !isChoosing else { return false }
-        let (change, now, due, last) = (ChangeOptions(model: model, effort: effort), summary, due, outcome)
+        let (change, now, due, last, on, seq) = (ChangeOptions(model: model, effort: effort), summary, due, outcome, present, heard?.seq ?? 0)
         let news = now?.runsOn
         // The list and the news come one after the other, and either can be old. What held is what the newer one says.
         let before = news == newsBeforeOptions?.runsOn ? options?.runsOn ?? news : news
@@ -1641,7 +1641,15 @@ public final class ConversationModel: Identifiable {
         (isChoosing, outcome) = (true, nil)
         optionsOrder.drop()
         do {
-            (options, newsBeforeOptions) = (try await machine.client.choose(model: model, effort: effort, in: session), now)
+            let answer = try await machine.client.choose(model: model, effort: effort, in: session)
+            if canChangeProvider, let model, let loop = on.flatMap(LoopModel.init) {
+                guard await take(answer, of: "native:\(loop.provider)/\(model)", before: on, after: now, seq) else {
+                    await chosen(isDone: false, for: due)
+                    return false
+                }
+            } else {
+                (options, newsBeforeOptions) = (answer, now)
+            }
         } catch {
             if !error.mayHaveRun { outcome = .refused(machine.words(for: error)) }
             await readAnew(after: error)
