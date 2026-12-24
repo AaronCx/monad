@@ -107,10 +107,10 @@ describe("the native backends a phone may start (decision record 0014)", () => {
     expect(wrong?.detail).not.toContain(SECRET);
 
     const form =
-      '"<provider>/<model>", without an address. The provider is anthropic, openai, openrouter or ollama, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
+      '"<provider>/<model>", without an address. The provider is anthropic, openai, openrouter, ollama, lm-studio, llama-cpp or vllm, or the name of an entry with a "baseURL" under "providers", in small letters, digits and -';
     const nothing = {
-      hint: "No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic",
-      detail: "no model was found for monad's own loop. Start Ollama on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
+      hint: "No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic",
+      detail: "no model was found for monad's own loop. Start Ollama, LM Studio, llama.cpp's server or vLLM on this computer, or run: monad model add anthropic, openai or openrouter, or for a server of yours: monad model add <name> --url <address>",
     };
     write({ providers: { openai: { apiKey: SECRET } } });
     expect(nativeSetup(env)).toEqual({ models: [], wrong: nothing });
@@ -289,7 +289,7 @@ describe("the native backends a phone may start (decision record 0014)", () => {
         provider: provider as string,
         wrong: {
           hint: `A model of ${provider} is not set up for monad. On the computer run: monad harness`,
-          detail: `${provider}/${model} cannot run: native:${provider} needs a base URL: set providers["${provider}"].baseURL in ${file()}. Only anthropic, openai, openrouter and ollama have one of their own`,
+          detail: `${provider}/${model} cannot run: native:${provider} needs a base URL: set providers["${provider}"].baseURL in ${file()}. Only anthropic, openai, openrouter, ollama, lm-studio, llama-cpp and vllm have one of their own`,
         },
       })),
     );

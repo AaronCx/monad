@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { startFakeOpenAI } from "../../../packages/backends/test/fixtures/fake-openai.ts";
+import { startFakeLmStudio } from "../../../packages/backends/test/fixtures/fake-servers.ts";
 // A killed command left a zombie in a container with no init, which process.kill(pid, 0) takes for alive.
 import { alive } from "../../../packages/backends/test/native/helpers.ts";
 
@@ -342,6 +343,19 @@ test("a model of the Ollama on this computer needs no file at all", async () => 
     expect(ollama.state.cut).toBe(0);
   } finally {
     ollama.stop();
+  }
+}, 30_000);
+
+test("a model that only talks says so beside its answer, which is no work done", async () => {
+  const lm = startFakeLmStudio({ models: { small: { max: 8192 }, large: { max: 8192, tools: true } } });
+  try {
+    const run = async (model: string) => await exec(["--backend", `native:lm-studio/${model}`, "hello"], { ...place(), env: { MONAD_LM_STUDIO_PORT: lm.port } });
+    const small = await run("small");
+    expect([small.code, small.summary.status]).toEqual([0, "end_turn"]);
+    expect(small.stderr).toContain("monad exec: this model only talks. It cannot read files or run commands.\n");
+    expect((await run("large")).stderr).not.toContain("only talks");
+  } finally {
+    lm.stop();
   }
 }, 30_000);
 

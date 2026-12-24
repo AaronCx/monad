@@ -228,6 +228,9 @@ describe("while its message is on the way", () => {
       port: 0,
       idleTimeout: 0,
       async fetch(request) {
+        if (request.method === "GET") {
+          return new Response("no", { status: 404 }); // It is asked once what it is, with nothing of the chat.
+        }
         asked.push(((await request.json()) as { messages: Array<{ role: string }> }).messages.at(-1)?.role ?? "");
         keys.push(request.headers.get("authorization"));
         return (await answers.shift()?.()) ?? new Response("no more", { status: 500 });

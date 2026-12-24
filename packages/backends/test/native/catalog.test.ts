@@ -103,6 +103,20 @@ test("what is no model's name, or has the key in it, is left out", async () => {
   expect(await askForModels("studio", `${own.url}v1`, "my-house-key")).toMatchObject({ models: [{ id: "m" }] });
 });
 
+test("a llama.cpp and a vLLM can call a model by its path, of which only the last part is offered", async () => {
+  const at = (owned_by: string, hasVersion = true) =>
+    serve((path) => (path === "/v1/models" ? list({ id: "/Users/somebody/models/small.gguf", owned_by }, { id: "org/small", owned_by }) : path === "/version" && hasVersion ? Response.json({ version: "0.35.0" }) : new Response("no", { status: 404 })));
+  const offered = async ({ url }: { url: string }) => {
+    const offer = await askForModels("pc", `${url}v1`, KEY);
+    return offer.is === "models" ? offer.models.map(({ id }) => id) : offer;
+  };
+  expect(await offered(at("llamacpp"))).toEqual(["small.gguf", "org/small"]);
+  expect(await offered(at("vllm"))).toEqual(["small.gguf", "org/small"]);
+  // A gateway that lets the chat through alone would not know the short name, and nobody else says what a short one does.
+  expect(await offered(at("vllm", false))).toEqual(["/Users/somebody/models/small.gguf", "org/small"]);
+  expect(await offered(at("somebody"))).toEqual(["/Users/somebody/models/small.gguf", "org/small"]);
+});
+
 test("a list that comes packed is not unpacked, but for one of a company's own", async () => {
   const packed = () => new Response(Bun.gzipSync(JSON.stringify({ data: [{ id: "m" }] })), { headers: { "content-encoding": "gzip" } });
   const { url, asked } = serve(packed);

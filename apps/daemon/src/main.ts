@@ -287,7 +287,7 @@ const harnesses = new Harnesses({
   hasCodex: codexUnavailable(process.platform, process.arch, codexTest.passedOn) === undefined,
   native: (found) => nativeSetup(process.env, [], found),
   isListening,
-  lookAtServer: (baseURL) => lookAtServer(baseURL),
+  lookAtServer: (baseURL, only) => lookAtServer(baseURL, { only }),
   used: () => store.providersInUse(),
 });
 // The phone's door: a listener of its own with its own routes, on only while a pairing is open or a device

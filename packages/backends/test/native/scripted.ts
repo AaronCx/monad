@@ -16,6 +16,7 @@ import {
   type TurnStats,
 } from "../../src/native/index.ts";
 import { addressMark, providerPlace } from "../../src/native/provider.ts";
+import { forgetServers } from "../fixtures/forget-servers.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
 
 type Stream = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"];
@@ -211,6 +212,7 @@ export async function cleanUpDaemons(): Promise<void> {
   for (const { root } of all) {
     await removeDir(root);
   }
+  forgetServers();
 }
 
 export const updateOf = (event: EventRecord | undefined) => (event?.payload as SessionNotification).update;

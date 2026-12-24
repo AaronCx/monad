@@ -255,7 +255,7 @@ activity.
   every way in which a session starts (decision record 0007). `src/codex/` has what makes Codex ask (decision record 0019)
   and its sessions (decision record 0020). `@aaroncx/backends/native` is the native loop
   (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
-  under `tools/`, the system prompt in `prompt.md`). It loads the model SDK, so only monadd and
+  under `tools/`, the system prompt in `prompt.md` and that of a model without tools in `talk-prompt.md`). It loads the model SDK, so only monadd and
   `monad exec` import it.
 - `packages/checks` (`@aaroncx/checks`): placeholder in M1. The LastGate check engine port
   lands here in M2.
@@ -369,8 +369,10 @@ every message: `providers.<provider>`,
 any number of them, each under a short name of the user's (`apiKey`, `baseURL`, `paid`; decision record 0017), `models["<provider>/<model>"]` (`contextWindow`, `maxOutputTokens`,
 `providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). The name `ollama` needs no address: it leads to port 11434 on this
 computer (another port with `MONAD_OLLAMA_PORT`, for tests) and speaks Ollama's own interface, with a look at its version and
-at who runs the model, what it can do and what it holds before every turn (decision record 0011, "Ollama"). So does an Ollama under any other name without a
-key, but for `openai-compatible`. Such servers are also asked for their models, so these are in the list without a line in the file
+at who runs the model, what it can do and what it holds before every request (decision record 0011, "Ollama"). So does an Ollama under any other name, but for
+`openai-compatible`. LM Studio, llama.cpp's server and vLLM are recognised there too, and looked for on this computer under names of their
+own (`lm-studio`, `llama-cpp`, `llama-cpp-2`, `vllm`; `packages/backends/src/native/servers.ts`, record 0017, "Other model servers"). LM Studio would cut a chat that is
+too long in silence, so the length of each request to it is known before it goes out (`packages/backends/src/native/lm-studio.ts`). Such servers are also asked for their models, so these are in the list without a line in the file
 (`packages/backends/src/native/found.ts`, `apps/daemon/src/harnesses.ts`; decision record 0017, "Servers that are found"). On POSIX the file is refused when another
 user owns it or can write it, or can read it while it holds a key. A key also comes from
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`, which win over the

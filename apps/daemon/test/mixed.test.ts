@@ -20,6 +20,7 @@ import {
   sha256Hex,
 } from "@aaroncx/protocol";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
+import { startFakeLmStudio } from "../../../packages/backends/test/fixtures/fake-servers.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { createControlHandler } from "../src/control.ts";
 import { DAEMON_MAIN, waitFor } from "./helpers.ts";
@@ -1248,6 +1249,23 @@ test("a mixed turn on an Ollama under a name of the owner's is one on Ollama too
     expect([status, body.usage]).toEqual([200, { inputTokens: expect.any(Number), outputTokens: 7 }]);
     expect(server.paths()).toEqual(["GET /api/version", "POST /api/show", "POST /api/chat"]);
     expect(server.chats()[0]?.body).toMatchObject({ truncate: false, options: { num_ctx: 32_768, num_predict: 2048 } });
+  } finally {
+    server.stop();
+  }
+});
+
+test("a mixed turn on LM Studio has the model loaded, and a text that does not fit says so", async () => {
+  const server = startFakeLmStudio();
+  try {
+    writeConfig({ mixedModels: { local: "native:lm-studio/qwen3-0.6b" } });
+    sessions = new MixedSessions(store, createMixedResolver({ MONAD_HOME: dir, MONAD_LM_STUDIO_PORT: server.port }));
+    const id = await start();
+    expect((await turn(id, draft)).status).toBe(200);
+    expect(server.paths().slice(-1)).toEqual(["POST /v1/chat/completions"]);
+    server.state.models = { "qwen3-0.6b": { max: 40_960, loaded: { "qwen3-0.6b": 2100 } } };
+    const { body } = await turn(id, { ...draft, text: "1 2 3 4 5 6 7 8 9 0 ".repeat(200) });
+    expect(body.error).toBe("mixed destination failed: the text does not fit the model at the endpoint");
+    expect(server.state.cut).toBe(0);
   } finally {
     server.stop();
   }

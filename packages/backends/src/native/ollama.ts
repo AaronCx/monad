@@ -12,7 +12,7 @@ type Message = Asked["prompt"][number];
 type StreamPart = Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer P> ? P : never;
 type Finish = Omit<Extract<StreamPart, { type: "finish" }>, "type">;
 
-/** Where an Ollama is, and what goes there with each request. */
+/** Where an Ollama is, or another server that is asked in this way, and what goes there with each request. */
 export interface OllamaServer {
   baseURL: string;
   apiKey?: string;
@@ -40,8 +40,11 @@ type Answer = z.infer<typeof Answer>;
 /** Ollama's own form of an error, and the one of a gateway before it. */
 const Failure = z.object({ error: z.union([z.string(), z.object({ message: z.string() }).transform(({ message }) => message)]) });
 
+/** Ollama's own words of a model that it does not have, the same in all versions (server/routes.go, read 2026-12-24). */
+const LACKS_IT = /^model '.*' not found$/s;
+
 const notOllama = () => new Error("the server sent something that is no answer of Ollama's");
-const parsed = (text = ""): unknown => {
+export const parsed = (text = ""): unknown => {
   try {
     return JSON.parse(text);
   } catch {
@@ -51,11 +54,15 @@ const parsed = (text = ""): unknown => {
 
 const urlOf = ({ baseURL }: OllamaServer, path: string) => `${baseURL.replace(/\/$/, "")}${path}`;
 
-/** What Bun and the system say when a connection could not be made, or broke before an answer. */
-const NO_ANSWER = new Set(["ConnectionRefused", "ConnectionClosed", "FailedToOpenSocket", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE"]);
+/** What Bun and the system say when a connection could not be made. */
+const NOT_MADE = new Set(["ConnectionRefused", "FailedToOpenSocket", "ECONNREFUSED"]);
+/** And when it broke before an answer. */
+const BROKEN = new Set(["ConnectionClosed", "ECONNRESET", "ETIMEDOUT", "EPIPE"]);
 
+const codeOf = (error: unknown) => String((Object(error) as { code?: unknown }).code);
+export const isRefused = (error: unknown) => NOT_MADE.has(codeOf(error));
 /** Whether a connection could not be made, or broke. */
-export const isBroken = (error: unknown) => NO_ANSWER.has(String((Object(error) as { code?: unknown }).code));
+export const isBroken = (error: unknown) => isRefused(error) || BROKEN.has(codeOf(error));
 
 /** Bun unpacks a packed answer as a whole, and a few bytes can become more than there is memory. So one is read as it comes. */
 export const UNPACKED = { headers: { "accept-encoding": "identity" }, init: { decompress: false } as RequestInit };
@@ -94,7 +101,7 @@ async function ask(server: OllamaServer, path: string, body: object | undefined,
     if (!isBroken(error)) {
       throw error;
     }
-    const message = `Cannot connect to Ollama: ${(error as Error).message}`;
+    const message = `Cannot connect to the server: ${(error as Error).message}`;
     throw new APICallError({ message, url, requestBodyValues: {}, cause: error, isRetryable: true });
   }
   const answer = { body: response.body && closing(response.body, stop) };
@@ -130,9 +137,15 @@ export class BusyServerError extends UnfitServerError {
     super("takes the connection but does not answer. It may be busy with another chat. Try again later or choose another model.");
   }
 }
-const missing = () => new UnfitServerError("does not have this model. Fetch it there, or choose another model.");
+export const missing = () => new UnfitServerError("does not have this model. Fetch it there, or choose another model.");
 /** Such a chat would go to another provider than the person agreed to. */
 export const elsewhere = () => new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
+
+/** Its other pages may be open, and a chat too, so it would be cut or passed on. */
+export const locked = () =>
+  new UnfitServerError("does not accept the API key for what it says of its models, or wants one and has none. Check it on the computer that monad runs on.");
+export const onlyToTalk = () =>
+  new UnfitServerError("has this model only to talk with: it cannot read files or run commands, and this session has to. Choose a model that can use tools.");
 
 /** The first one that knows `truncate` for a chat. One before it leaves messages out without a word. */
 const OLDEST = [0, 12, 6];
@@ -161,10 +174,24 @@ export function isTooOld(version: string): boolean {
 }
 
 /** What a server says to a question that is no chat. Undefined where that is more than anybody reads. */
-async function question(server: OllamaServer, path: string, body: object | undefined, signal: AbortSignal): Promise<string | undefined> {
-  const limit = AbortSignal.timeout(LOOK_LIMIT_MS);
+export async function question(
+  server: OllamaServer,
+  path: string,
+  body: object | undefined,
+  signal: AbortSignal,
+  limitMs = LOOK_LIMIT_MS,
+): Promise<string | undefined> {
+  const limit = AbortSignal.timeout(limitMs);
+  const stops = AbortSignal.any([signal, limit]);
   try {
-    return await textOf(await ask(server, path, body, AbortSignal.any([signal, limit])), LOOK_SIZE_LIMIT);
+    const answer = await ask(server, path, body, stops);
+    return await textOf(answer, LOOK_SIZE_LIMIT).catch((error) => {
+      if (stops.aborted) {
+        throw error;
+      }
+      // Half an answer says nothing of who gave it, so it is none.
+      throw new APICallError({ message: "the answer of the server broke off", url: urlOf(server, path), requestBodyValues: {}, cause: error });
+    });
   } catch (error) {
     if (!limit.aborted || signal.aborted) {
       throw error;
@@ -172,7 +199,7 @@ async function question(server: OllamaServer, path: string, body: object | undef
     if (server.isDirect) {
       throw new BusyServerError();
     }
-    const message = `Ollama did not answer within ${LOOK_LIMIT_MS / 1000} s`;
+    const message = `the server did not answer within ${limitMs / 1000} s`;
     throw new APICallError({ message, url: urlOf(server, path), requestBodyValues: {}, cause: error });
   }
 }
@@ -184,7 +211,7 @@ export const isSilence = (error: unknown) => (APICallError.isInstance(error) && 
  * The addresses where the last who said what it is was another program than an Ollama. One that does one thing at a time says
  * nothing while it has a chat. It is taken for what it was then, and the next chat waits for its turn there.
  */
-const others = new Set<string>();
+export const others = new Set<string>();
 export const wasOther = ({ baseURL }: OllamaServer) => others.has(baseURL);
 export function isNow({ baseURL }: OllamaServer, what: "ollama" | "other"): void {
   if (what === "other") {
@@ -259,26 +286,34 @@ export async function shownBy(server: OllamaServer, modelId: string, signal: Abo
  * whether one does. Nothing of a chat goes out.
  *
  * Another program is refused where the name says that it is an Ollama (`isNamedSo`). Under any other name it is nothing
- * wrong, and the answer is undefined: such a server is asked as all others are, and says itself what else is wrong.
+ * wrong, and the answer is "other", or "busy" for one that was another and says nothing now: such a server says itself what
+ * else is wrong. Behind a key (`isKeyed`) a gateway may answer a chat alone, so it need not say who it is, and can have a model
+ * for one that the Ollama lacks. One that says it is an Ollama has to say who runs the model all the same: "silent" where it
+ * says nothing of that now.
  */
-export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, isNamedSo: boolean) {
+export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, { isNamedSo, isKeyed }: { isNamedSo: boolean; isKeyed: boolean }) {
+  let isBusy = false;
   const version = await versionOf(server, signal).catch(async (error) => {
     if (error instanceof BusyServerError && wasOther(server)) {
+      isBusy = true;
       return undefined;
     }
     // Only its own first page makes it another program. In the other way the chat of an Ollama could be cut or passed on.
-    if (signal.aborted || isNamedSo || isSilence(error) || (await saysItIsOllama(server, signal))) {
+    if (signal.aborted || isNamedSo || isSilence(error) || (!isKeyed && (await saysItIsOllama(server, signal)))) {
       throw error;
     }
     return undefined;
   });
   const isOld = version !== undefined && isTooOld(version);
   let trouble: unknown;
+  let isSilent = false;
   const shown =
     version === undefined || isOld
       ? undefined
-      : await shownBy(server, modelId, signal).catch((error) => {
-          if (signal.aborted || isSilence(error)) {
+      : await shownBy(server, modelId, signal).catch(async (error) => {
+          isSilent = isSilence(error);
+          const isKnown = !isSilent || (isKeyed && (await saysItIsOllama(server, signal).catch(() => false)));
+          if (signal.aborted || !isKnown) {
             throw error;
           }
           trouble = error;
@@ -288,22 +323,31 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
   if (!shown && (version === undefined || !(await saysItIsOllama(server, signal)))) {
     isNow(server, "other");
     if (!isNamedSo) {
-      return undefined;
+      return isBusy ? "busy" : "other";
     }
     throw new UnfitServerError(
       "does not answer like Ollama does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.",
     );
   }
   isNow(server, "ollama");
+  if (isSilent) {
+    return "silent";
+  }
   if (isOld) {
     throw new UnfitServerError(
       `is too old for monad: it is version ${version}. Update Ollama there to ${OLDEST_OLLAMA} or later, or choose another model.`,
     );
   }
   if (!shown) {
-    const { statusCode } = Object(trouble) as Partial<APICallError>;
-    if (statusCode === 404) {
+    const { statusCode, message = "" } = Object(trouble) as Partial<APICallError>;
+    if (isKeyed && (statusCode === 401 || statusCode === 403)) {
+      throw locked();
+    }
+    if (statusCode === 404 && !isKeyed) {
       throw missing();
+    }
+    if (statusCode === 404 && LACKS_IT.test(message)) {
+      return "other"; // Any other 404 is of whoever stands before it.
     }
     throw statusCode === 401
       ? trouble // That has a sentence of its own.

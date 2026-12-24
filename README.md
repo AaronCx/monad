@@ -74,8 +74,11 @@ monad run --backend native:ollama/qwen3:8b
 ```
 
 There is nothing to set up in monad, and nothing to write. A model that you fetch or remove with Ollama comes into the list or
-leaves it by itself, also on a paired phone. It has to be able to use tools: at ollama.com such models are marked `tools`. `qwen3:8b` is
-a download of about 5 GB, and a larger model works better if your computer can hold it.
+leaves it by itself, also on a paired phone. To work on your files it has to be able to use tools: at ollama.com such models are marked `tools`.
+`qwen3:8b` is a download of about 5 GB, and a larger model works better if your computer can hold it.
+
+Do you have another program for models already? monad finds these by itself while they run: **Ollama**, **LM Studio**, **llama.cpp** and **vLLM**.
+Run `monad harness` and look for your model in the list. [More about each](#the-models-it-can-use).
 
 **A paid one.** Make an API key at Anthropic, OpenAI or [OpenRouter](https://openrouter.ai) (a Claude or ChatGPT subscription is
 no API key, and does not work here), then:
@@ -97,8 +100,8 @@ monad model add pc --url http://my-pc:11434
 `pc` is any short name you like. What Ollama has there is then in the list by itself, and while that computer is off or asleep monad says
 so. Ollama answers only its own computer at first: set `OLLAMA_HOST` to `0.0.0.0:11434` there, as
 [its FAQ](https://docs.ollama.com/faq) shows for each system. Whoever is in the same network can then use it, and can read what
-goes there over plain `http`, so do it at home or inside a private network such as Tailscale's. Another kind of server (LM Studio,
-llama.cpp, vLLM, a gateway) is added in the same way; there you choose the models from its list.
+goes there over plain `http`, so do it at home or inside a private network such as Tailscale's. LM Studio, llama.cpp and vLLM on another computer
+are added in the same way, with their address. So is any other server that speaks OpenAI's interface; there you choose the models from its list.
 
 `monad harness` shows all that is set up, `monad run --backend <id>` starts a session on one, and `monad model remove pc` takes it out again.
 
@@ -433,12 +436,15 @@ For a local OpenAI-compatible server that exposes a model named `local-model`, t
 monad run --backend native:openai-compatible/local-model@http://127.0.0.1:8080/v1
 ```
 
+monad does not ask a server under this name what it is or how much it holds. For Ollama, LM Studio, llama.cpp and vLLM the names that `monad harness` shows are the better way, or
+`monad model add <name> --url <address>` for one in another place: only then does monad know when a chat is too long for it.
+
 Attach, replay, a daemon restart and permission holds work as for a Claude session, and every
 tool call goes through the same policy. The loop has four tools (`shell`, `read_file`,
 `edit_file`, `write_file`) plus the checks, a short system prompt, and no project configuration:
 it reads no `CLAUDE.md`, `AGENTS.md`, hooks or `.mcp.json` from the repository. Keys and
-per-model settings (`contextWindow`, which must match the server's context size, but for Ollama,
-which is asked for it; `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
+per-model settings (`contextWindow`, which must match the server's context size, but for Ollama, LM Studio,
+llama.cpp and vLLM, where monad finds it out; `maxOutputTokens`, `providerOptions`) go in `~/.monad/providers.json` (chmod 600), or keys in
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`. The `openai` and
 `anthropic` providers take `providerOptions` by their SDK's names (`inferenceGeo`, not
 `inference_geo`) and leave out any other; monadd's log says so when it starts. A key is sent only to
@@ -448,11 +454,11 @@ the one configured in `providers.json`. If a monadd from before the native loop 
 
 ### The models it can use
 
-[Your first model](#your-first-model) has the commands. What a server of yours has is in the list by itself where that is an
-Ollama. Every other model is chosen with `monad model add`, any number of them side by side. All of it stands in
+[Your first model](#your-first-model) has the commands. What a server of yours has is in the list by itself where that is
+Ollama, LM Studio, llama.cpp or vLLM. Every other model is chosen with `monad model add`, any number of them side by side. All of it stands in
 `~/.monad/providers.json`, which you can also write by hand: `monad model` changes only the entry that you name, and leaves the rest
-of the file as you wrote it. Under `providers`, `anthropic`, `openai` and `openrouter` need only a key, and the Ollama on this
-computer needs no entry at all. Every other server has a short name of your own (small letters, digits and `-`) and its
+of the file as you wrote it. Under `providers`, `anthropic`, `openai` and `openrouter` need only a key, and those four need no entry at all on this
+computer. Every other server has a short name of your own (small letters, digits and `-`) and its
 address, with a key only if it wants one. Under `models`, each model is `<provider>/<the model's name there>`:
 
 ```json
@@ -461,7 +467,7 @@ address, with a key only if it wants one. Under `models`, each model is `<provid
     "anthropic": { "apiKey": "<your API key>" },
     "openrouter": { "apiKey": "<your API key>" },
     "pc": { "baseURL": "http://my-pc:11434" },
-    "studio": { "baseURL": "http://127.0.0.1:1234/v1" }
+    "studio": { "baseURL": "http://127.0.0.1:5000/v1" }
   },
   "models": {
     "anthropic/claude-sonnet-5-6": { "contextWindow": 200000, "maxOutputTokens": 32000 },
@@ -475,16 +481,48 @@ Claude's thinking counts as output, which is why it has room for 32,000 tokens h
 ~/.monad/providers.json` when you wrote it by hand. `monad harness` shows which models can run, who gets a chat there, whether that is
 paid by use, and what the others lack. Models get text only: a picture in a message reaches none of them.
 
+**Programs that are found by themselves** on this computer, while they run:
+
+| Program | What to do in it | Its name in monad |
+|---|---|---|
+| [Ollama](https://ollama.com) 0.12.6 or later | `ollama pull <model>` | `ollama` |
+| [LM Studio](https://lmstudio.ai) 0.4.0 or later | download a model, and start its server: on the page **Developer**, or with `lms server start` | `lm-studio` |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | `llama-server -m <file.gguf> -c 32768`, on its usual port (9931, or 8080 in older versions) | `llama-cpp`, or `llama-cpp-2` on port 8080 |
+| [vLLM](https://docs.vllm.ai) | `vllm serve <model> --enable-auto-tool-choice --tool-call-parser <parser>`; vLLM's pages name the parser for each model | `vllm` |
+
+monad looks at the port that each has by itself, asks whoever is there only what it is and which models it has, and leaves any other program alone.
+A model that LM Studio has not loaded is loaded when a chat goes to it, which can take a minute. It keeps one such model at a time, so when two of your chats need two of
+them, the second one waits until the answer of the first is there. A chat that is too long for a model
+is made shorter by monad where that is possible, or ends with a sentence that says so. LM Studio itself would leave out the middle of such a chat without telling
+anybody, so monad finds out before each request that all of it fits. An old llama.cpp would leave out the beginning, and monad does not use it.
+
+**Yours is not in the list?** `monad harness` says why, where monad knows the program. Is it on another port, on another computer, behind a key, or another program? Then
+give it a name and its address, and monad finds out the rest or asks you:
+
+```sh
+monad model add studio --url http://127.0.0.1:5000
+```
+
+That works with every server that speaks OpenAI's interface (`/v1/chat/completions`). Of a program that is not in the table monad does not know how much text a
+model holds: write it as `contextWindow` beside the model, as in the file above. The same is so behind a gateway with a key that answers chats and nothing else. A model that you write
+into the file yourself needs the name that its server has for it: monad does not send a chat to LM Studio under any other, because that would answer with whatever model is loaded.
+
+**"Only talks. It cannot read files or run commands."** Some models never learned to use tools. You can choose one and chat with it, but it sees only what is
+written in the chat: it cannot open your files, change them or run anything. When you change to it in the middle of a chat it
+gets the words that were said, and a note where another model used tools. Change back to a model with tools and that one has everything again. A
+session in fix or review mode has to work on files and does not take such a model. A llama.cpp that serves a whole folder of models knows this about a
+model only after it was loaded once. `monad exec` with such a model says so beside the answer.
+
 **Ollama** has to be 0.12.6 or later, and nothing has to be set in it. monad asks for the size of text that a chat needs with
 every request: 32,768 tokens, or the model's `contextWindow` in `providers.json`, and never more than the model holds. A larger
 size needs more memory. When a chat gets too long the turn says so, and nothing is left out in silence. After a stop Ollama still
 reads the text of that turn to its end, which can take a minute or more for a long chat, and the next message waits for it. For an Ollama on
 another computer, give it a name and its address: `monad model add pc --url http://my-pc:11434`. An entry of any
-name but `openai-compatible` is asked before each turn whether it is an Ollama, and gets the same. Models that Ollama only passes on to its
+name but `openai-compatible` is asked which of the four programs it is, also behind a key, and gets the same. Models that Ollama only passes on to its
 own company (their tag is `cloud`) get no chat: you agreed to your server, and not to that company.
 
-Ollama has no way to show who it is. If another program takes its port while it is not running, that program gets the next message
-of a chat that is on Ollama there. Before you choose one of its models it is only asked for its lists.
+None of these four can prove who it is. monad tells them from other programs by what they say, asks again before every request, and gives a chat to nobody who does not say it. A program on this computer that wants to be taken for one, and
+takes its port while it is not running, gets the next message of a chat that is on it. Before you choose one of its models it is only asked for its lists.
 
 A server that is off, asleep on another computer, or too busy to answer ends the turn after a few seconds with a sentence that says so. The
 message stays in the chat, and no other model gets it by itself.
@@ -501,7 +539,7 @@ next message on, and the next model gets the whole chat: your messages, the answ
   agreed, you are asked again, unless the chat is on it at that moment: there the file decides, from the next message on. A
   server that you take out gets no message more, and a key that you put right helps at once.
 - **A lost file sends no chat to a company.** `anthropic`, `openai` and `openrouter` lead to the company when `providers.json` has
-  no address for them, and `ollama` to the one on this computer. A chat that was on a server of yours under such a name
+  no address for them, and `ollama`, `lm-studio`, `llama-cpp` and `vllm` to the one on this computer. A chat that was on a server of yours under such a name
   waits until you agree to that.
 - **A message is not lost** when its provider cannot be used as it is set up: it waits until you choose another model.
 - **A program of a company keeps to its own models.** A chat on Claude Code stays on Claude Code, with every model that it

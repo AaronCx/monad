@@ -456,10 +456,14 @@ describe("a message to another session of the user's", () => {
       // A message that was refused was never on its way.
       until: () => over && (without === undefined || theirs.made().includes("by-the-other-session.txt")),
     });
-    const names = () =>
-      existsSync(home)
-        ? readdirSync(home).filter((file) => file.endsWith(".json")).map((file) => JSON.parse(readFileSync(join(home, file), "utf8")).name as string)
-        : [];
+    const nameIn = (file: string): string[] => {
+      try {
+        return [JSON.parse(readFileSync(join(home, file), "utf8")).name];
+      } catch {
+        return []; // Claude Code writes it in place, so a read can find half of it. The next one has the rest.
+      }
+    };
+    const names = () => (existsSync(home) ? readdirSync(home).filter((file) => file.endsWith(".json")).flatMap(nameIn) : []);
     while (names().length === 0) {
       await Bun.sleep(50);
     }
