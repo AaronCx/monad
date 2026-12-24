@@ -321,13 +321,8 @@ struct ChatScreen: View {
         .buttonStyle(.plain)
     }
 
-    /// It fades before its lower edge, or a line that ends just there would look like the last one.
     private func scrolling(_ content: some View) -> some View {
-        ScrollView { content.padding(.bottom, Look.fade - Look.Gap.medium) }
-            .overlay(alignment: .bottom) {
-                LinearGradient(colors: [Look.waitsWash.opacity(0), Look.waitsWash], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Look.fade).allowsHitTesting(false)
-            }
+        ScrollView { content.padding(.bottom, Look.fade - Look.Gap.medium) }.overlay(alignment: .bottom) { Fade(color: Look.waitsWash) }
     }
 
     private var composer: some View {

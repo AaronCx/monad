@@ -86,10 +86,7 @@ extension View {
                     .padding(.horizontal, Look.Gap.large).padding(.vertical, Look.Gap.small)
                     .frame(maxWidth: .infinity)
                     .background { Look.page.ignoresSafeArea(edges: .bottom) }
-                    .overlay(alignment: .top) {
-                        LinearGradient(colors: [Look.page.opacity(0), Look.page], startPoint: .top, endPoint: .bottom)
-                            .frame(height: Look.fade).offset(y: -Look.fade).allowsHitTesting(false)
-                    }
+                    .overlay(alignment: .top) { Fade().offset(y: -Look.fade) }
             }
         }
     }
@@ -346,13 +343,22 @@ struct Capped: Layout {
     }
 }
 
+/// Before the lower edge of what scrolls, or a line that ends just there would look like the last one.
+struct Fade: View {
+    var color = Look.page
+
+    var body: some View {
+        LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom).frame(height: Look.fade).allowsHitTesting(false)
+    }
+}
+
 extension View {
     /// Scrolls where it is higher than this, as some sentences are with very large letters.
     func scrolls(above height: CGFloat) -> some View {
         Capped(height: height) {
             ViewThatFits(in: .vertical) {
                 self
-                ScrollView { self }.scrollIndicatorsFlash(onAppear: true)
+                ScrollView { self.padding(.bottom, Look.fade) }.scrollIndicatorsFlash(onAppear: true).overlay(alignment: .bottom) { Fade() }
             }
         }
     }

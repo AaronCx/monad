@@ -145,5 +145,7 @@ struct ProblemLine: View {
 struct QuietLine: View {
     var text: String
 
-    var body: some View { Text(text).font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair) }
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair).frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
