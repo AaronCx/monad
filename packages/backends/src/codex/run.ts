@@ -24,16 +24,21 @@ export interface GateFile {
   testServer?: string;
 }
 
-/** A line of the gate's report, which is in a file beside its own: a conversation that Codex asks in, or why it ended. */
-export type ReportLine = { proved: string } | { ended: string };
+/**
+ * A line of the gate's report, which is in a file beside its own: which process the gate is and which its Codex, a conversation
+ * that Codex asks in, one that Codex gets a message in, a change that the gate refused by itself, or why it ended.
+ */
+export type ReportLine = { gate: number } | { codex: number } | { proved: string } | { given: string } | { refused: "change" } | { ended: string };
 const REPORT = "report";
 
 /** How long Codex has to end by itself. The adapter ends the gate after two seconds. */
 const END_LIMIT_MS = 1_500;
 
+type Env = Record<string, string | undefined>;
+
 /** Codex gets the environment that monad made for it, without what was for monad or for the adapter. */
-function codexEnv(home: string): Record<string, string> {
-  const kept = Object.entries(process.env).filter(([name, value]) => value !== undefined && !/^(MONAD|CODEX)_/i.test(name));
+function codexEnv(home: string, made: Env = process.env): Record<string, string> {
+  const kept = Object.entries(made).filter(([name, value]) => value !== undefined && !/^(MONAD|CODEX)_/i.test(name));
   return { ...(Object.fromEntries(kept) as Record<string, string>), ...NO_REPOSITORY, CODEX_HOME: home };
 }
 
@@ -55,13 +60,16 @@ async function factsOf(codex: string[], empty: string): Promise<CodexFacts> {
   return { catalog, featuresOn };
 }
 
-/** Linux can forbid the sandbox, and then a yes to a command gives only an error. A Mac always has it. */
-async function requireSandbox(codex: string[], empty: string): Promise<void> {
+/**
+ * Linux can forbid the sandbox, and then a yes to a command gives only an error. A Mac always has it. `made` is the environment
+ * that monad made for Codex: a gate has nothing else.
+ */
+export async function requireSandbox(codex: string[], empty: string, made?: Env): Promise<void> {
   if (process.platform === "linux") {
-    await say(codex, ["sandbox", "--", "true"], codexEnv(empty), empty).catch((error) => {
-      console.error(error);
+    await say(codex, ["sandbox", "--", "true"], codexEnv(empty, made), empty).catch((error) => {
       throw new GateError(
         "This computer does not let programs make the sandbox that Codex runs commands in (user namespaces are off), so monad does not start it.",
+        { cause: error },
       );
     });
   }
@@ -117,9 +125,14 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
     stderr: "inherit",
     windowsHide: true,
   });
+  report({ codex: child.pid });
   const write = (sink: Bun.FileSink, message: Message) => {
-    sink.write(`${JSON.stringify(message)}\n`);
-    void sink.flush();
+    try {
+      sink.write(`${JSON.stringify(message)}\n`);
+      void sink.flush();
+    } catch {
+      // Whoever reads there is gone by itself, and nobody ended it. The end of its own stream ends the gate (below).
+    }
   };
   const toAdapter = Bun.stdout.writer();
   const gate = new Gate({
@@ -130,6 +143,8 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
     toCodex: (message) => write(child.stdin, message),
     toAdapter: (message) => write(toAdapter, message),
     proved: (thread) => report({ proved: thread }),
+    given: (thread) => report({ given: thread }),
+    refused: () => report({ refused: "change" }),
     ended: (sentence) => report({ ended: sentence }),
   });
 
@@ -163,11 +178,12 @@ async function serve(file: GateFile, own: string, report: (line: ReportLine) => 
 /** Runs the gate until the adapter or Codex ends. `words` are those that the adapter has for Codex. */
 export async function runCodexGate(path: string, words: string[]): Promise<never> {
   const report = (line: ReportLine) => appendFileSync(reportPath(path), `${JSON.stringify(line)}\n`);
-  // The adapter has other uses for Codex too, its sign-in and a list of models. And when Codex ends it starts it again:
-  // not after the gate ended it.
-  if (words[0] !== "app-server" || endedIn(readReport(path)) !== undefined) {
+  // The adapter has other uses for Codex too, its sign-in and a list of models. And when Codex or its gate is gone it starts
+  // them again, into the middle of what monad knows of the session. The next one is monad's to start (CodexStart.isRunning).
+  if (words[0] !== "app-server" || readReport(path).some((line) => "gate" in line)) {
     process.exit(1);
   }
+  report({ gate: process.pid });
   try {
     await serve(JSON.parse(readFileSync(path, "utf8")) as GateFile, dirname(path), report);
   } catch (error) {

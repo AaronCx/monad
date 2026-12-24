@@ -418,10 +418,12 @@ describe("Claude's model and effort", () => {
 describe("a native session", () => {
   test("runs the model its id names, and has no effort", async () => {
     let started = 0;
+    const notThisOne = () => {
+      throw new Error("not this one");
+    };
     const factory = createBackendFactory({
-      claude: () => {
-        throw new Error("not this one");
-      },
+      claude: notThisOne,
+      codex: notThisOne,
       native: () => {
         started += 1;
         return { prompt: async () => ({ stopReason: "end_turn" }), cancel: async () => {}, close: async () => {} };

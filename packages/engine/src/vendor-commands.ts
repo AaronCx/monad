@@ -1,8 +1,12 @@
 import type { ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
 import { parseBackendId } from "@aaroncx/protocol";
 
-/** What a person is told of a message that monad does not send. */
-export const COMMAND_REFUSED = "This command works only in Claude's own terminal.";
+/** What a person is told of a message that monad does not send to the session's backend. */
+export function commandRefusal(backend: string | undefined): string {
+  return `This command works only in ${kindOf(backend) === "codex-acp" ? "Codex" : "Claude"}'s own terminal.`;
+}
+
+const kindOf = (backend = "claude-acp") => parseBackendId(backend)?.kind;
 
 /**
  * The commands that act by themselves when a message to Claude begins with one: no tool is called, so monad would not
@@ -44,28 +48,44 @@ export const REFUSED_COMMANDS: readonly string[] = [
   "workflow-launch-exec",
 ];
 
-/** The first word of a message with a slash before it, and whether "(MCP)" follows. */
-const COMMAND = /^[\s\p{C}]*\/(\S+)(\s+\(MCP\))?/iu;
+/**
+ * The commands of codex-acp 2.17.0 that do what monad's gate refuses (decision record 0019): Codex's own reviews and goals, which
+ * run with a policy of their own, its modes, its sign-out and changes of the conversation. The gate holds without this list, and
+ * a refusal of its own would come only as an error of the answer. packages/backends/test/codex/codex-harness.test.ts sends every
+ * other one that Codex offers.
+ */
+const REFUSED_CODEX_COMMANDS: readonly string[] = ["plan", "rename", "compact", "mcp", "review", "review-branch", "review-commit", "goal", "logout"];
+
+/** The first word of a message with a slash before it. Codex's adapter also takes one with white space behind the slash. */
+const COMMAND = /^[\s\p{C}]*\/(\S+)/u;
+const CODEX_COMMAND = /^[\s\p{C}]*\/\s*(\S+)/u;
+
+/** What stands behind the slash of a prompt of an MCP server. Without `u`: with it Bun can overlook the blank (letters.ts in the protocol). */
+const MCP_PROMPT = /^\S+\s+\(MCP\)/i;
 
 /**
  * Whether monad refuses to send this message to the session's backend. It reads more as a command than the vendor does:
- * the adapter takes a message of one block, also after white space, and Claude Code the last block, only at its start,
+ * Claude's adapter takes a message of one block, also after white space, and Claude Code the last block, only at its start,
  * and both only in small letters. Here any block counts, a link's address too, which the adapter sends as text.
  *
- * A prompt of an MCP server is refused as well: it calls a program that is not the vendor's, which a tool call would
+ * A prompt of an MCP server is refused to Claude as well: it calls a program that is not the vendor's, which a tool call would
  * ask about. The adapter lists it as `/mcp:server:name` and sends `/server:name (MCP)`, and Claude Code also takes
  * `/mcp__server__name`, which nothing lists.
  */
 export function refusesCommand(backend: string | undefined, prompt: readonly ContentBlock[]): boolean {
-  if (parseBackendId(backend ?? "claude-acp")?.kind !== "claude-acp") {
+  const kind = kindOf(backend);
+  if (kind !== "claude-acp" && kind !== "codex-acp") {
     return false;
   }
   return prompt.some((block) => {
     const text =
       block.type === "text" ? block.text : block.type === "resource_link" ? block.uri : block.type === "resource" ? block.resource.uri : "";
-    const [, word = "", mcpPrompt] = COMMAND.exec(text) ?? [];
+    const [, word = ""] = (kind === "codex-acp" ? CODEX_COMMAND : COMMAND).exec(text) ?? [];
     const name = word.replace(/\p{C}/gu, "").toLowerCase();
-    return REFUSED_COMMANDS.includes(name) || /^mcp(:|__)/.test(name) || mcpPrompt !== undefined;
+    if (kind === "codex-acp") {
+      return REFUSED_CODEX_COMMANDS.includes(name);
+    }
+    return REFUSED_COMMANDS.includes(name) || /^mcp(:|__)/.test(name) || (word !== "" && MCP_PROMPT.test(text.slice(text.indexOf("/") + 1)));
   });
 }
 

@@ -17,7 +17,6 @@ import {
 import {
   type AppConfig,
   type AppPermissions,
-  type HarnessEntry,
   type NotAsking,
   type OpenPairingResponse,
   type PairingStatus,
@@ -28,7 +27,7 @@ import {
   TailnetAddressSchema,
   type Unasked,
 } from "@aaroncx/protocol";
-import { harnessList } from "../harnesses.ts";
+import { harnessList, type ListedHarness } from "../harnesses.ts";
 import { DeviceConnections } from "./connections.ts";
 import { FailureLimiter } from "./limiter.ts";
 import { openLogStream } from "./log-stream.ts";
@@ -66,9 +65,9 @@ export interface AppDoorOptions {
   /** The registered folders (milestone 3b); over the same store with the real file system by default. */
   projects?: Projects;
   /** The list of harnesses as far as it is known now (Harnesses.list). Without it nothing is known and nothing asked. */
-  harnesses?: (machine: string) => HarnessEntry[];
+  harnesses?: (machine: string) => ListedHarness[];
   /** The same for models that the list does not have (unlisted). Without it there is none. */
-  unlisted?: (ids: string[], machine: string) => HarnessEntry[];
+  unlisted?: (ids: string[], machine: string) => ListedHarness[];
   /** The waits for the servers that are asked for their models (Harnesses). Without them nobody waits. */
   catchUp?: () => Promise<void>;
   lookFor?: (backend: string) => Promise<void>;

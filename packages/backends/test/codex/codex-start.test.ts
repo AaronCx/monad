@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replaceOwnFile } from "@aaroncx/engine";
 import { CODEX_GATE_ENV, type CodexStart, type CodexStartOptions, codexUnavailable, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
-import { type CodexBench, codexBench, type CodexSession, speak, THIS_KIND, within } from "../fixtures/codex.ts";
+import { type CodexBench, codexBench, type CodexSession, lateCodex, speak, THIS_KIND, within } from "../fixtures/codex.ts";
 import { call, command } from "../fixtures/fake-responses.ts";
 
 /**
@@ -44,6 +44,44 @@ test("nothing starts where the tests have not passed, whoever forgets to ask fir
   expect(await refusal({ passedOn: [] })).toBe(codexUnavailable("any", "other") as string);
   expect(await refusal({ passedOn: undefined })).toBe(codexUnavailable());
 });
+
+test.skipIf(WINDOWS)("the end of a start that waited in vain ends no other program that got the number of its gate or its Codex since", async () => {
+  const start = await prepareCodexStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND] });
+  const other = Bun.spawn(["sleep", "60"], { stdin: "ignore", stdout: "ignore" });
+  try {
+    writeFileSync(join(dirname(start.env[CODEX_GATE_ENV] as string), "report"), `{"gate":${other.pid}}\n{"codex":${other.pid}}\n`);
+    await start.gone();
+    expect(start.isRunning()).toBe(true);
+  } finally {
+    other.kill("SIGKILL");
+    await other.exited;
+    await start.dispose();
+  }
+}, LIMIT);
+
+// On Windows a folder is in use for a moment after the last program in it has ended. Here a folder without the right to write does.
+test.skipIf(WINDOWS)("the folder of a start goes as soon as the system lets go of it, and one that stays fails nothing", async () => {
+  const heldOne = async () => {
+    const start = await prepareCodexStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND] });
+    const folder = dirname(start.env[CODEX_GATE_ENV] as string);
+    const held = join(folder, "held");
+    mkdirSync(join(held, "in it"), { recursive: true });
+    chmodSync(held, 0o500);
+    return { start, folder, letGo: () => chmodSync(held, 0o700) };
+  };
+  const [late, never] = [await heldOne(), await heldOne()];
+  const [gone, stays] = [late.start.dispose(), never.start.dispose()];
+  await Bun.sleep(200);
+  expect(existsSync(late.folder)).toBe(true);
+  late.letGo();
+  await gone;
+  expect(existsSync(late.folder)).toBe(false);
+  await stays;
+  expect(existsSync(never.folder)).toBe(true);
+  never.letGo();
+  await never.start.dispose();
+  expect(existsSync(never.folder)).toBe(false);
+}, LIMIT);
 
 /** In its sandbox a command may write in the whole folder of the session. */
 test("nothing starts in a folder whose sandbox would hold monad's own files", async () => {
@@ -367,6 +405,40 @@ async function runs(repo: string): Promise<boolean> {
   return marks() > before;
 }
 
+/** The gate alone, without the adapter: this program speaks to it as the adapter does. */
+async function gate(own: CodexBench, pair?: CodexStartOptions["pair"]) {
+  const start = await prepareCodexStart({ cwd: own.repo, env: own.env, testServer: own.model.url, passedOn: [THIS_KIND], pair });
+  const env = Object.fromEntries(Object.entries(start.env).filter(([, value]) => value !== undefined));
+  const main = fileURLToPath(new URL("../../src/codex/gate-main.ts", import.meta.url));
+  const child = Bun.spawn([process.execPath, main, "app-server"], {
+    cwd: dirname(env[CODEX_GATE_ENV] ?? ""),
+    env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const { ask } = speak(child, ({ method }) => (method?.endsWith("requestApproval") ? { result: { decision: "accept" } } : undefined));
+  await ask("initialize", { clientInfo: { name: "monad", version: "0" }, capabilities: { experimentalApi: true } });
+  return { start, child, ask };
+}
+
+test.skipIf(WINDOWS)("a gate that writes to a Codex that is gone does not say that it ended it", async () => {
+  const own = codexBench();
+  try {
+    // The gate does not see the end yet, and cannot write.
+    const { start, child, ask } = await gate(own, lateCodex(own));
+    const { result } = await within("a start", ask("thread/start", { cwd: own.repo }));
+    process.kill(Number(readFileSync(join(own.root, "pid"), "utf8")), "SIGKILL");
+    await Bun.sleep(300);
+    const input = [{ type: "text", text: "go" }];
+    expect((await ask("turn/start", { threadId: result.thread.id, input })).error).toEqual({ code: 0, message: "the program ended" });
+    expect([await child.exited, start.ended(), start.given()]).toEqual([0, undefined, 0]);
+    await start.dispose();
+  } finally {
+    await own.close();
+  }
+}, LIMIT);
+
 describe("a command that still runs", () => {
   test("ends with the session", async () => {
     const own = codexBench();
@@ -381,20 +453,9 @@ describe("a command that still runs", () => {
     }
   }, LIMIT);
 
-  /** The gate alone, without the adapter: this program speaks to it as the adapter does. */
+  /** The gate alone, with a command that runs. */
   async function gateAlone(own: CodexBench) {
-    const start = await prepareCodexStart({ cwd: own.repo, env: own.env, testServer: own.model.url, passedOn: [THIS_KIND] });
-    const env = Object.fromEntries(Object.entries(start.env).filter(([, value]) => value !== undefined));
-    const main = fileURLToPath(new URL("../../src/codex/gate-main.ts", import.meta.url));
-    const child = Bun.spawn([process.execPath, main, "app-server"], {
-      cwd: dirname(env[CODEX_GATE_ENV] ?? ""),
-      env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    const { ask } = speak(child, ({ method }) => (method?.endsWith("requestApproval") ? { result: { decision: "accept" } } : undefined));
-    await ask("initialize", { clientInfo: { name: "monad", version: "0" }, capabilities: { experimentalApi: true } });
+    const { start, child, ask } = await gate(own);
     const { result } = await within("a start", ask("thread/start", { cwd: own.repo }));
     own.model.next.push(command(LONG, { yield_time_ms: 30_000 }));
     await ask("turn/start", { threadId: result.thread.id, input: [{ type: "text", text: "go" }] });
@@ -414,7 +475,7 @@ describe("a command that still runs", () => {
         end(child);
         await within("the end of the gate", child.exited);
         await waitFor("the end of the command", async () => !(await runs(own.repo)));
-        start.dispose();
+        await start.dispose();
       } finally {
         await own.close();
       }

@@ -19,6 +19,7 @@ const COMPATIBLE = { kind: "native", provider: "openai-compatible" } as const;
 
 const VALID: [string, BackendSpec][] = [
   ["claude-acp", { kind: "claude-acp" }],
+  ["codex-acp", { kind: "codex-acp" }],
   [
     "native:openai-compatible/qwen-coder@http://127.0.0.1:8080/v1",
     { ...COMPATIBLE, model: "qwen-coder", baseURL: "http://127.0.0.1:8080/v1" },
@@ -63,12 +64,16 @@ const INVALID = [
   "native:openai-compatible/",
   "native:openai-compatible/a b",
   "native:openai-compatible/a\u0007b",
+  "native:openai-compatible/a\ufeffb",
+  "native:openai-compatible/a\ufb01\ufeffb",
   `native:openai/${"m".repeat(201)}`,
   "native:/x",
   "native:x",
   "native:",
   "NATIVE:openai/x",
-  "codex-acp",
+  "codex",
+  "codex-acp/gpt",
+  "Codex-acp",
   " claude-acp",
   "",
 ];
@@ -83,7 +88,7 @@ describe("backend ids", () => {
     expect(parseBackendId(id)).toBeUndefined();
     const result = BackendIdSchema.safeParse(id);
     expect(result.success).toBe(false);
-    expect(result.error?.issues[0]?.message).toContain("native:<provider>/<model>");
+    expect(result.error?.issues[0]?.message).toStartWith('expected "claude-acp", "codex-acp" or "native:<provider>/<model>[@<base url>]"');
   });
 
   test("a base URL that only needs respelling is named in its canonical form", () => {

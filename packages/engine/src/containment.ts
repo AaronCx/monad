@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, posix, relative, sep, win32 } from "node:path";
+import { withoutIgnorable } from "@aaroncx/checks";
 
 /** node:path's posix or win32 (the two have one type). */
 export type PathFlavor = typeof posix;
@@ -255,8 +256,14 @@ export function resolvePhysicalPath(
   return physicalPath(host.path.resolve(base, path), host);
 }
 
-/** White space or a format character (ZWSP, U+180E) at either end. */
-const EDGE_SPACE = /^[\s\p{Cf}]|[\s\p{Cf}]$/u;
+/** White space or a format character (ZWSP, U+180E). */
+const SPACE = /^[\s\p{Cf}]$/u;
+
+/** Whether one is at either end. Each by itself: over a whole path Bun can overlook the last one (letters.ts in the protocol). */
+function hasSpaceAtEnd(path: string): boolean {
+  const letters = Array.from(path);
+  return SPACE.test(letters[0] ?? "") || SPACE.test(letters.at(-1) ?? "");
+}
 
 /**
  * True when the vendor's file tool opens `path` exactly as written, so that
@@ -276,7 +283,7 @@ const EDGE_SPACE = /^[\s\p{Cf}]|[\s\p{Cf}]$/u;
  */
 export function vendorOpensAsWritten(path: string, host: ContainmentHost = {}): boolean {
   return (
-    !EDGE_SPACE.test(path) &&
+    !hasSpaceAtEnd(path) &&
     path === path.normalize("NFC") &&
     pathForm(path, hostFrom(host)) === "absolute"
   );
@@ -307,15 +314,17 @@ function upperDrive(path: string): string {
 /**
  * A path folded further than any filesystem monad runs on folds names:
  * NFD (APFS, HFS+ and Linux casefold directories ignore normalization), the
- * ignorable code points removed (IGNORABLE_CODE_POINTS), and each code
+ * ignorable code points removed (withoutIgnorable), and each code
  * point lower-, upper- then lower-cased, so ß, ẞ and ss, ſ and s, the Kelvin
  * sign and k, σ and ς each fold together. Per code point, so the result
  * does not depend on the letters around one (toLowerCase picks ς or σ by
- * position). Only for the unsure band (containmentOf), where folding too
- * much turns an outside into unsure and never anything into inside.
+ * position). Only where folding too much is the safe side: for the unsure
+ * band (containmentOf), where it turns an outside into unsure and never
+ * anything into inside, and for a patch that may name one file twice, which
+ * Codex's gate then refuses.
  */
-function foldLoosely(path: string): string {
-  return Array.from(path.normalize("NFD").replace(IGNORABLE_CODE_POINTS, ""), (char) =>
+export function foldLoosely(path: string): string {
+  return Array.from(withoutIgnorable(path.normalize("NFD")), (char) =>
     char.toLowerCase().toUpperCase().toLowerCase(),
   )
     .join("")
@@ -405,29 +414,26 @@ export function componentsInside(
 }
 
 /**
- * Code points a filesystem may leave out when it compares names. HFS+ ignores
- * sixteen of them (U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and
- * U+FEFF), so there `pack\u200Cage.json` opens package.json (measured on an
- * HFS+ image, R1 Unit 2 verify pass F2). Linux casefold directories dropped
- * every default ignorable code point in the kernels before the change that
- * stopped it (inferred from the kernel history, not run). All of them go.
- */
-const IGNORABLE_CODE_POINTS = /\p{Default_Ignorable_Code_Point}/gu;
-
-/**
  * A file name the way a filesystem may match it, for comparing a name with a
  * fixed one on every OS (where stricter is the safe direction): everything
  * from the first ":" removed (an alternate data stream on Windows,
  * `package.json::$DATA`), the ignorable code points removed
- * (IGNORABLE_CODE_POINTS), trailing dots and spaces removed (Windows strips
+ * (withoutIgnorable), trailing dots and spaces removed (Windows strips
  * them: `package.json.`), and the case folded. Upper-casing before
  * lower-casing also catches characters that fold onto an ASCII letter only
  * when upper-cased (U+017F long s, U+0131 dotless i).
+ *
+ * HFS+ ignores sixteen of the ignorable code points in a name (U+200C to
+ * U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF), so there
+ * `pack\u200Cage.json` opens package.json (measured on an HFS+ image, R1 Unit 2
+ * verify pass F2). Linux casefold directories dropped every one of them in the
+ * kernels before the change that stopped it (inferred from the kernel history,
+ * not run). All of them go.
  */
 export function normalizeFileName(name: string): string {
   const colon = name.indexOf(":");
   const stream = colon === -1 ? name : name.slice(0, colon);
-  return trimEnd(stream.replace(IGNORABLE_CODE_POINTS, ""), ". ")
+  return trimEnd(withoutIgnorable(stream), ". ")
     .toUpperCase()
     .toLowerCase();
 }

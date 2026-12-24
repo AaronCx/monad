@@ -23,8 +23,10 @@ import {
   CODEX_GATE_ENV,
   claudeCanDecide,
   createBackendFactory,
+  createCodexBackend,
   createClaudeBackend,
   HARNESSES,
+  lookAtCodex,
   lookAtHarness,
   otherAddress,
   runCodexGate,
@@ -224,6 +226,10 @@ const checksMcp = (sessionId: string) =>
     ? undefined
     : { port: bound.port, mountToken: deriveMountToken(token, sessionId) };
 const scratchRoot = join(stateDir, "scratch");
+// Only in test mode, which no real state directory has: a server on this computer in the place of the account's and the
+// model's, and Codex also where it is not available yet, which is how it gets there (decision record 0020).
+const codexTestServer = testMode ? process.env.MONAD_CODEX_TEST_SERVER : undefined;
+const codexTest = codexTestServer === undefined ? {} : { testServer: codexTestServer, passedOn: [`${process.platform}-${process.arch}`] };
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager: SessionManager = new SessionManager({
@@ -239,6 +245,7 @@ const manager: SessionManager = new SessionManager({
       copiedFrom: (id) => store.writing.copiedFrom(id),
       commandEnvFile: join(stateDir, "claude-command-env.sh"),
     }),
+    codex: createCodexBackend(codexTest),
     native: createNativeBackend({
       scratchRoot,
       shellEnv: "minimal",
@@ -267,6 +274,7 @@ const mcpRoute = createMcpRoute({ manager, daemonToken: token });
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
   lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
+  lookAtCodex: (signal) => lookAtCodex({ cwd: stateDir, signal, passedOn: codexTest.passedOn }),
   native: (found) => nativeSetup(process.env, [], found),
   isListening,
   lookAtServer: (baseURL, only) => lookAtServer(baseURL, { only }),

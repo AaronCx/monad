@@ -65,5 +65,7 @@ test("Codex is available only where the tests of this folder have passed", () =>
   expect(codexUnavailable("win32", "x64", ["linux-x64"])).toBe(sentence);
   expect(codexUnavailable("linux", "arm64", ["linux-x64"])).toBe(sentence);
   expect(codexUnavailable("freebsd", "x64")).toBe(sentence);
+  // By the list as it is: Windows has no sandbox of Codex's, and a crash there is untried (decision record 0020).
+  expect([codexUnavailable("linux", "x64"), codexUnavailable("win32", "x64")]).toEqual([undefined, sentence]);
   expect(codexUnavailable()).toBe(CODEX_PASSED_ON.includes(`${process.platform}-${process.arch}`) ? undefined : sentence);
 });

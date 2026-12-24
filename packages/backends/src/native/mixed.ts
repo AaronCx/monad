@@ -5,7 +5,7 @@ import {
   MixedRouteUnavailable,
   MixedSessionError,
 } from "@aaroncx/engine";
-import { isLoopbackUrl, MixedNameSchema, MixedScopeSchema, type MixedUnavailable, parseBackendId } from "@aaroncx/protocol";
+import { isLoopbackUrl, isWellFormed, MixedNameSchema, MixedScopeSchema, type MixedUnavailable, parseBackendId } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { z } from "zod";
 import { TooLongError } from "./lm-studio.ts";
@@ -208,7 +208,7 @@ function buildDestination(
         }
         const oversized = new MixedDestinationFailed(`the answer is longer than ${ANSWER_LIMIT} characters`);
         if (answer.length > ANSWER_LIMIT) throw oversized;
-        if (/[\uD800-\uDFFF]/u.test(answer)) {
+        if (!isWellFormed(answer)) {
           throw new MixedDestinationFailed("the answer has half a character in it");
         }
         let text = answer;

@@ -12,7 +12,7 @@ afterEach(() => {
   }
 });
 
-/** A manager over the dispatch, with two backends that only say they were chosen. */
+/** A manager over the dispatch, with backends that only say they were chosen. */
 function dispatching() {
   const started: string[] = [];
   const named = (name: string): BackendFactory => (record) => {
@@ -21,7 +21,7 @@ function dispatching() {
   };
   const store = new SessionStore({ dbPath: ":memory:" });
   stores.push(store);
-  const createBackend = createBackendFactory({ claude: named("claude"), native: named("native") });
+  const createBackend = createBackendFactory({ claude: named("claude"), codex: named("codex"), native: named("native") });
   return { started, store, manager: new SessionManager({ store, createBackend }) };
 }
 
@@ -29,14 +29,16 @@ test("the id on the record chooses the backend", async () => {
   const { started, manager } = dispatching();
   const cwd = process.cwd();
   await manager.create({ cwd });
+  await manager.create({ cwd, backend: "codex-acp" });
   await manager.create({ cwd, backend: "native:openai-compatible/org/m@http://127.0.0.1:8080/v1" });
   expect(started).toEqual([
     "claude: claude-acp",
+    "codex: codex-acp",
     "native: native:openai-compatible/org/m@http://127.0.0.1:8080/v1",
   ]);
 });
 
-test("shutdown reaches a backend of either kind that is still starting", async () => {
+test("shutdown reaches a backend of each kind that is still starting", async () => {
   const stopped: string[] = [];
   // Never hands a backend back by itself, like a vendor that does not answer initialize.
   const hanging = (name: string): BackendFactory => (_record, _hooks, signal) =>
@@ -48,15 +50,15 @@ test("shutdown reaches a backend of either kind that is still starting", async (
     });
   const store = new SessionStore({ dbPath: ":memory:" });
   stores.push(store);
-  const createBackend = createBackendFactory({ claude: hanging("claude"), native: hanging("native") });
+  const createBackend = createBackendFactory({ claude: hanging("claude"), codex: hanging("codex"), native: hanging("native") });
   const manager = new SessionManager({ store, createBackend });
   const cwd = process.cwd();
-  const starts = [undefined, "native:openai-compatible/m@http://127.0.0.1:8080/v1"].map((backend) =>
+  const starts = [undefined, "codex-acp", "native:openai-compatible/m@http://127.0.0.1:8080/v1"].map((backend) =>
     manager.create({ cwd, ...(backend && { backend }) }).catch(() => {}),
   );
   await manager.shutdown();
   await Promise.all(starts);
-  expect(stopped.sort()).toEqual(["claude", "native"]);
+  expect(stopped.sort()).toEqual(["claude", "codex", "native"]);
 });
 
 test("an id this monad does not know fails its own session only, and says so", async () => {
@@ -78,8 +80,8 @@ test("no other id starts anything, least of all Claude under the name of another
     started.push(name);
     throw new Error("started");
   };
-  const create = createBackendFactory({ claude: starts("claude"), native: starts("native") });
-  for (const backend of ["codex-acp", "codex", "claude", "Claude-acp", "claude-acp ", "native", "native:", "toString", ""]) {
+  const create = createBackendFactory({ claude: starts("claude"), codex: starts("codex"), native: starts("native") });
+  for (const backend of ["Codex-acp", "codex-acp ", "codex", "claude", "Claude-acp", "claude-acp ", "native", "native:", "toString", ""]) {
     const record = { id: "s", backend } as unknown as SessionRecord;
     expect(() => create(record, {} as never, new AbortController().signal)).toThrow(
       `session s names backend "${backend}", which this monad cannot run`,

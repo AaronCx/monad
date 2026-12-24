@@ -1,7 +1,7 @@
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { COMMANDS_META_KEY, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, isWellFormed, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 import { pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
 import { isMonadChecksTool, permissionToolNameTrusted, VENDOR_MUTATING_TOOL_KINDS } from "./policy.ts";
 
@@ -31,14 +31,16 @@ const OLD_KEYS = ["old_string"];
 const NEW_KEYS = ["new_string", "content", "file_text", "file_content"];
 /**
  * The kind of every tool of monad's agents that cannot be called with nothing, by its name: Claude's (claude-agent-acp
- * 0.117.1, tool-calls/reporters) and those of monad's own loop. An agent can leave out the kind or give another one, so
- * the name is evidence beside it, and either can only ask for more.
+ * 0.117.1, tool-calls/reporters), those of monad's own loop, and Codex's two. An agent can leave out the kind or give
+ * another one, so the name is evidence beside it, and either can only ask for more.
  */
 const TOOL_KINDS: ReadonlyMap<string, string> = new Map([
   ...VENDOR_MUTATING_TOOL_KINDS,
   ["shell", "execute"],
   ["edit_file", "edit"],
   ["write_file", "edit"],
+  ["exec_command", "execute"],
+  ["apply_patch", "edit"],
   ["Read", "read"],
   ["read_file", "read"],
   ["Glob", "search"],
@@ -130,6 +132,10 @@ function notShown(args: Json, shown: { command?: string; reason?: string; change
 
 /** The file tools of monad's own loop, which open a path as it is. */
 const OWN_FILE_TOOLS = ["read_file", "edit_file", "write_file"];
+/** Those, and Codex's one tool that changes files, which opens a path as it is too. */
+const OPENED_AS_WRITTEN = [...OWN_FILE_TOOLS, "apply_patch"];
+/** Codex's tool that runs a command. Each call has the folder that it runs in, which the model can choose. */
+const SAYS_WHERE = "exec_command";
 /** Longer paths no system opens. */
 const PATH_MAX_LENGTH = 4096;
 /** The parts of paths that are looked up on the disk for one card, so that no call takes much time. */
@@ -137,7 +143,7 @@ const LOOKUPS_MAX = 10_000;
 
 /** The place of a file on the disk as the tool will open it, or undefined where monad cannot tell. */
 function placeOf(file: string, tool: string | undefined): string | undefined {
-  if (tool !== undefined && OWN_FILE_TOOLS.includes(tool)) {
+  if (tool !== undefined && OPENED_AS_WRITTEN.includes(tool)) {
     return resolvePhysicalPath(file);
   }
   // Claude's file tools compose the letters of a path, and change some others in ways that depend on them.
@@ -269,6 +275,15 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
   if (!bare && !isRecord(input)) {
     command ??= JSON.stringify(input);
   }
+  let runsIn: string | undefined;
+  if (tool === SAYS_WHERE) {
+    const { cwd, ...others } = rest;
+    if (typeof cwd === "string" && isAbsolute(cwd)) {
+      [runsIn, rest] = [cwd, others];
+    } else {
+      missing.push("where it runs");
+    }
+  }
   // Its title is the agent's word for it, and not what runs, changes or is agreed to. An agent may leave out the kind
   // and the arguments: a call that says it has none ({}) is whole where its tool can do without, one that says nothing
   // of them is not. Only for a file editor does a diff say all that the arguments would.
@@ -294,6 +309,11 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
     // Nor could monad tell that it leads somewhere else by the time of the yes, which is about a command as well.
     missing.push("where its folder is");
   }
+  const runsAt = runsIn === undefined ? undefined : resolvePhysicalPath(runsIn);
+  if (runsIn !== undefined && runsAt === undefined) {
+    missing.push("where it runs");
+  }
+  const inFolder = runsIn === undefined || runsAt === places.root ? folderShown(folder, places.root) : folderShown(runsIn, runsAt);
   // To a read, and to a search, whose place can be a pattern, it is only said where monad can tell.
   const changed = new Set(changes.map(({ path }) => path));
   const unsure = alters ? unknown : unknown.filter((path) => changed.has(path));
@@ -336,7 +356,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
     ...(tool === undefined ? {} : { tool }),
     ...(kind === undefined ? {} : { kind }),
     ...(command === undefined ? {} : { command }),
-    folder: folderShown(folder, places.root) + (params._meta?.[WORKTREE_META_KEY] === true ? ", or a git worktree of it" : ""),
+    folder: inFolder + (params._meta?.[WORKTREE_META_KEY] === true ? ", or a git worktree of it" : ""),
     ...(reason === undefined ? {} : { reason }),
     ...(changes.length === 0 ? {} : { changes }),
     ...(paths.length === 0 ? {} : { paths }),
@@ -349,7 +369,7 @@ function wholeCard(params: RequestPermissionRequest, folder: string): PlacedCard
   }
   return {
     card: missing.length === 0 ? card : { ...card, missing: [...new Set(missing)].join("; ") },
-    isCurrent: () => isDeepStrictEqual(whereFilesLead(files, tool, folder), places),
+    isCurrent: () => isDeepStrictEqual(whereFilesLead(files, tool, folder), places) && (runsIn === undefined || resolvePhysicalPath(runsIn) === runsAt),
   };
 }
 
@@ -358,7 +378,7 @@ const HALF_CHARACTER = /\\ud[89a-f][0-9a-f]{2}/;
 /** Whether every text of a value is well formed: a command can also just say "\\ud800". */
 function isWhole(value: unknown): boolean {
   if (typeof value === "string") {
-    return !/\p{Surrogate}/u.test(value); // One of a pair is no character of its own there.
+    return isWellFormed(value);
   }
   return typeof value !== "object" || value === null || Object.values(value).every(isWhole);
 }

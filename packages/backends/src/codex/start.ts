@@ -1,10 +1,11 @@
-import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
-import { containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
+import { BackendSetupError, containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
-import { defaultChildEnv, findNode, isCompiled, vendorGitEnv } from "../claude.ts";
+import { defaultChildEnv, isCompiled, vendorGitEnv } from "../claude.ts";
 import { GateError } from "./gate.ts";
+import { requireNode } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
 import { type CodexPair, codexUnavailable, resolveCodexPair } from "./pair.ts";
 import { CODEX_GATE_ENV, endedIn, type GateFile, readReport } from "./run.ts";
@@ -41,10 +42,23 @@ export interface CodexStart {
    * may go out: a Codex without the gate starts and answers just as well.
    */
   confirm(session: string): void;
+  /** Whether Codex has opened this conversation behind the gate. The adapter calls one loaded of which only the name is left. */
+  opened(session: string): boolean;
   /** Why the gate ended Codex, in a sentence for a person, or undefined when it did not. */
   ended(): string | undefined;
-  /** Takes the files of the start away. After the adapter has ended. */
-  dispose(): void;
+  /** Whether the gate still runs, and Codex with it. A start has one of each and no other, whatever the adapter does. */
+  isRunning(): boolean;
+  /** How many messages of the person's Codex has got. */
+  given(): number;
+  /** How many changes the gate has refused by itself, so that nobody was asked about them. */
+  refused(): number;
+  /**
+   * After the adapter has ended: waits for the gate, which ends Codex and its commands, because until then the conversation is
+   * that Codex's and another one cannot go on with it. One that takes longer than it may hangs, and is ended.
+   */
+  gone(): Promise<void>;
+  /** Takes the files of the start away. After the adapter has ended. What the system does not let go of in time stays. */
+  dispose(): Promise<void>;
 }
 
 /**
@@ -56,6 +70,68 @@ const LAUNCHER = {
   posix: '#!/bin/sh\ncd "${MONAD_CODEX_GATE%/*}" && exec "$MONAD_BUN" "$MONAD_GATE_SOURCE" "$1"\n',
   win32: '@cd /d "%~dp0"\r\n@"%MONAD_BUN%" "%MONAD_GATE_SOURCE%" %1\r\n',
 };
+
+/** The gate gives Codex a second and a half to end by itself (run.ts). */
+const GONE_LIMIT_MS = 3_000;
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Takes a folder away. On Windows it is in use for a moment after the last program in it has ended, and no session fails for that. */
+async function takeAway(folder: string): Promise<void> {
+  for (let waited = 0; ; waited += 50) {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (waited >= GONE_LIMIT_MS) {
+        console.error(`monadd: the folder of a start of Codex is left behind: ${(error as Error).message}`);
+        return;
+      }
+      await Bun.sleep(50);
+    }
+  }
+}
+
+/** Ends a process that does not end by itself. */
+async function end(pid: number): Promise<void> {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // It ended just now.
+  }
+  await lateOnes([pid]);
+}
+
+/** Waits until these processes are gone, and gives those that are not by then. */
+async function lateOnes(pids: number[]): Promise<number[]> {
+  for (let waited = 0; waited < GONE_LIMIT_MS && pids.some(isRunning); waited += 10) {
+    await Bun.sleep(10);
+  }
+  return pids.filter(isRunning);
+}
+
+/** The command line of a process, or nothing where it is gone or the system does not say (Windows). */
+function lineOf(pid: number): string {
+  if (process.platform === "darwin") {
+    return Bun.spawnSync(["/bin/ps", "-ww", "-o", "command=", "-p", String(pid)]).stdout.toString();
+  }
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+  } catch {
+    return "";
+  }
+}
+
+/** Where a test has a server of its own, no program of Codex's reaches another one: that server is no proxy. */
+export const nowhereElse = (testServer: string | undefined): Env =>
+  testServer === undefined ? {} : { HTTPS_PROXY: testServer, ALL_PROXY: testServer, NO_PROXY: "127.0.0.1" };
 
 /** What the adapter starts in Codex's place: a compiled monad itself, and from source a launcher in the start's folder. */
 function gateProgram(folder: string): { path: string; env: Env } {
@@ -80,6 +156,15 @@ function holdsOwnFiles(folder: string, env: Env): boolean {
   return isRoot || isIn || containmentOf(folder, state) !== "outside";
 }
 
+/** The programs that a person sets up once. */
+function programsOf({ pair, nodeDir }: CodexStartOptions, env: Env): Required<CodexStartOptions>["pair"] & { node: string } {
+  try {
+    return { ...(pair ?? resolveCodexPair(env)), node: requireNode(env, nodeDir) };
+  } catch (error) {
+    throw new BackendSetupError((error as Error).message, "Codex is not set up for monad. On the computer run: monad harness");
+  }
+}
+
 /**
  * Makes ready what starts the pinned Codex behind the gate for one session. Throws where Codex is not available, and
  * where the pair, node or the gate is not there. It starts nothing itself.
@@ -96,15 +181,11 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
       "This folder holds monad's own files or lies among them, and a command in it could change what makes Codex ask. So monad does not start Codex here. Pick another folder.",
     );
   }
-  const { adapter, codex } = options.pair ?? resolveCodexPair(env);
-  const { node, searched } = findNode(env, options.nodeDir);
-  if (node === null) {
-    throw new Error(`codex-acp needs node >= 22 and none was found ${searched}; install node`);
-  }
+  const { adapter, codex, node } = programsOf(options, env);
   const base = defaultChildEnv({ nodeDir: options.nodeDir }, process.platform, env);
   const git = await vendorGitEnv(options.trust ?? "untrusted", cwd, base, options.strangersConfig ?? true, signal);
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));
-  const dispose = () => rmSync(folder, { recursive: true, force: true });
+  const dispose = () => takeAway(folder);
   try {
     const gate = options.program === undefined ? gateProgram(folder) : { path: options.program, env: {} };
     // The adapter starts a Codex of its own, without the gate, when it is given no path. A path that leads nowhere it
@@ -122,20 +203,38 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
     const path = join(folder, "gate.json");
     writeFileSync(path, JSON.stringify(file), { mode: 0o600 });
     const ended = () => endedIn(readReport(path));
+    const pidOf = (what: "gate" | "codex"): number[] => readReport(path).flatMap((line) => Object.entries(line).flatMap(([key, value]) => (key === what ? [value] : [])));
+    const count = (what: "given" | "refused") => readReport(path).filter((line) => what in line).length;
+    const opened = (session: string) => readReport(path).some((line) => "proved" in line && line.proved === session);
     return {
       command: [node, adapter],
-      env: { ...base, ...git, ...gate.env, NO_BROWSER: "1", CODEX_PATH: gate.path, [CODEX_GATE_ENV]: path },
+      env: { ...base, ...git, ...gate.env, ...nowhereElse(options.testServer), NO_BROWSER: "1", CODEX_PATH: gate.path, [CODEX_GATE_ENV]: path },
       ended,
+      opened,
       confirm(session) {
-        const isProved = readReport(path).some((line) => "proved" in line && line.proved === session);
-        if (!isProved || ended() !== undefined) {
+        if (!opened(session) || ended() !== undefined) {
           throw new GateError(ended() ?? "monad's gate for Codex did not report, so monad does not go on with this Codex.");
+        }
+      },
+      isRunning: () => pidOf("gate").some(isRunning),
+      given: () => count("given"),
+      refused: () => count("refused"),
+      async gone() {
+        // The gate first: without it Codex ends by itself, and ends its commands, which nobody else knows.
+        for (const [what, program] of [["gate", gate.env.MONAD_GATE_SOURCE ?? gate.path], ["codex", file.codex.at(-1) as string]] as const) {
+          for (const pid of await lateOnes(pidOf(what))) {
+            // Still that program, and no other that got its number since: the adapter's word stands behind the path.
+            if (lineOf(pid).includes(`${program} app-server`)) {
+              console.error(`monadd: a ${what === "gate" ? "gate" : "Codex"} (${pid}) did not end, so monad ends it`);
+              await end(pid);
+            }
+          }
         }
       },
       dispose,
     };
   } catch (error) {
-    dispose();
+    await dispose();
     throw error;
   }
 }

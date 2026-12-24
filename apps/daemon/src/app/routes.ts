@@ -657,7 +657,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
       }
       const outcome = body ? questions.answer(from, id, key, body) : no<AnswerReceipt>("invalid_request");
       // Kept with its number for the same request again, a refusal too; the dispatcher keeps a failure.
-      const reply: KeptReply = outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code);
+      const reply: KeptReply = outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code, { why: outcome.why });
       ctx.keepReply?.(reply);
       ctx.reply.json(reply.status, reply.body);
     },

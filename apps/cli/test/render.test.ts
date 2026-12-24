@@ -58,6 +58,7 @@ describe("Renderer replay divider", () => {
   test("a replay names the agent after the backend that served it", () => {
     for (const [backend, label] of [
       ["claude-acp", "claude"],
+      ["codex-acp", "codex"],
       ["native:openai-compatible/m@http://127.0.0.1:8080/v1", "agent"],
     ]) {
       captured = "";
@@ -173,6 +174,7 @@ describe("text monad did not write", () => {
       expect(displayText(`rm a${char}b`)).toBe(`rm a\\u{${code.toString(16)}}b`);
       expect(displayProse(`rm a${char}b`)).toBe(`rm a${char}b`);
     }
+    expect(displayText("rm \ufb01\ufeff\ufe0f")).toBe("rm \ufb01\\u{feff}\\u{fe0f}");
     expect(displayProse("a\x1b[2K\r\u202eb")).toBe("a\\u{1b}[2K\\u{d}\\u{202e}b");
   });
 

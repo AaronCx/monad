@@ -86,7 +86,7 @@ import {
   type SessionRun,
   type SessionStore,
 } from "./store.ts";
-import { COMMAND_REFUSED, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
+import { commandRefusal, refusesCommand, withoutRefusedCommands } from "./vendor-commands.ts";
 import { ensureFixBranch, fixBranchName, readFileAtRef, worktreesRoot } from "./worktree.ts";
 import { type QueueEntry, textSha256 } from "./writing-tables.ts";
 
@@ -168,9 +168,10 @@ export class ProjectRulesError extends Error {
 }
 
 /**
- * A backend that cannot run as it is set up on this computer now: thrown as it starts, or as it hears what to run on. The
- * message is for the person there, and can name files and addresses. `shown` is what the session's log says, which phones
- * read. `option` is what another choice of would help, if anything.
+ * A backend that cannot run as it is set up on this computer now: thrown as it starts, as it hears what to run on, or for a
+ * message that it let out and that its vendor never had. The message is for the person there, and can name files and
+ * addresses. `shown` is what the session's log says, which phones read. `option` is what another choice of would help, if
+ * anything.
  */
 export class BackendSetupError extends Error {
   constructor(
@@ -1014,6 +1015,7 @@ export class SessionManager {
     if (parseBackendId(backend) === undefined) {
       throw new Error(`unknown backend ${backend}`);
     }
+    mustBeFor(backend, mode, params.pr !== undefined);
     const record: SessionRecord = {
       id: params.id ?? Bun.randomUUIDv7(),
       cwd: params.cwd,
@@ -1196,6 +1198,7 @@ export class SessionManager {
    * A session in which nothing asks asks again from the moment a switch to review or fix begins, also when that fails.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
+    mustBeFor(this.mustGet(id).backend, mode);
     const session = this.ensureLive(id);
     if (session.switching) {
       throw new Error(`cannot switch session ${id} to ${mode} while another switch of its mode is running: try again when that one has ended`);
@@ -1534,7 +1537,7 @@ export class SessionManager {
       this.markActive(id, client);
     }
     if (refusesCommand(record.backend, params.prompt)) {
-      throw new RequestError(INVALID_PARAMS_ERROR_CODE, COMMAND_REFUSED, { sessionId: id });
+      throw new RequestError(INVALID_PARAMS_ERROR_CODE, commandRefusal(record.backend), { sessionId: id });
     }
     const now = this.permissionsNow(id);
     if (now !== "ask") {
@@ -1581,7 +1584,7 @@ export class SessionManager {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
     }
     if (refusesCommand(record.backend, phonePrompt(id, prompt).prompt)) {
-      throw new SessionWriteError("command_refused", COMMAND_REFUSED);
+      throw new SessionWriteError("command_refused", commandRefusal(record.backend));
     }
     if (now !== "ask" && !prompt.withDenial) {
       if (prompt.permissions !== now) {
@@ -2261,7 +2264,9 @@ export class SessionManager {
       }
       let notSent: KeptError | undefined =
         error instanceof SessionOptionError || error instanceof BackendSetupError || error instanceof NotSentError ? error : undefined;
-      if (!notSent && !session.sent) {
+      if (notSent) {
+        session.sent = false; // A vendor's program can also end with the message on its way there.
+      } else if (!session.sent) {
         // Did the end of monadd or a switch of the mode take the vendor from the message? One that failed by itself, or
         // that monad stopped for what it did, fails the turn: the next one could do the same, without an end.
         if (this.shuttingDown) {
@@ -2612,7 +2617,7 @@ export class SessionManager {
       if (this.store.writing.withdraw(id, head.promptId)) {
         this.changed({ sessionId: id, kind: "queue" });
         if (refused) {
-          this.appendAndPublish(id, "error", { message: `A waiting message was not sent. ${COMMAND_REFUSED}` });
+          this.appendAndPublish(id, "error", { message: `A waiting message was not sent. ${commandRefusal(record.backend)}` });
         }
       }
     }
@@ -2901,7 +2906,7 @@ export class SessionManager {
     if (!(this.idleEndMs > 0) || !session.backend || this.shuttingDown) {
       return;
     }
-    if (parseBackendId(this.store.get(id)?.backend ?? "")?.kind !== "claude-acp") {
+    if ((parseBackendId(this.store.get(id)?.backend ?? "")?.kind ?? "native") === "native") {
       return;
     }
     session.idleTimer = setTimeout(() => {
@@ -3407,8 +3412,9 @@ export class SessionManager {
       const record: SessionRecord = { ...stored, ...runsOn, permissions: decides ? "auto" : "ask" };
       session.hasDecided ||= decides;
       const waits = session.promptLock.inTurn && !session.sent ? session.promptSeq : undefined;
-      if (session.hasDecided && !this.promptsLetOut(id).some(({ seq }) => seq !== waits)) {
-        record.agentSessionId = undefined; // No message went out in it yet, so the vendor that ended for this kept nothing to load.
+      const keepsOnlyMessages = session.hasDecided || parseBackendId(record.backend)?.kind === "codex-acp";
+      if (keepsOnlyMessages && !this.promptsLetOut(id).some(({ seq }) => seq !== waits)) {
+        record.agentSessionId = undefined; // No message went out in it yet, so the vendor that ended kept nothing to load.
       }
       const deciding: Deciding | undefined = decides ? { model: record.model, asked: new Set(), stopped: false } : undefined;
       session.deciding = deciding;
@@ -3561,6 +3567,13 @@ function notSentOf({ sent, promptSeq }: LiveSession, becomes: Unsent = "dropped"
   return sent ? {} : { notSent: promptSeq, becomes };
 }
 
+/** Codex is there for a session that a person talks with, and nothing else yet (decision record 0020). */
+function mustBeFor(backend: string, mode: SessionMode, pullRequest = false): void {
+  if (parseBackendId(backend)?.kind === "codex-acp" && (mode !== "interactive" || pullRequest)) {
+    throw new Error(CODEX_TALKS);
+  }
+}
+
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */
 function isOver({ over }: LiveSession): boolean {
   return over.signal.aborted;
@@ -3570,6 +3583,9 @@ function isOver({ over }: LiveSession): boolean {
 function signedFor({ signed, withDenial, permissions }: SubmittedPrompt): Permissions {
   return signed === true && !withDenial ? (permissions ?? "ask") : "ask";
 }
+
+/** What somebody hears who wants Codex for anything but a session to talk with. */
+export const CODEX_TALKS = "Codex is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.";
 
 /** Why `auto` ends, by why it cannot be any more; for every other reason it is the computer that does not allow it. */
 const ENDS_FOR: Partial<Record<PermissionsRefusal, PermissionsReason>> = {

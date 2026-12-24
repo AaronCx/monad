@@ -587,7 +587,9 @@ describe("remove", () => {
 
 describe("with a running monadd", () => {
   let daemon: TestDaemon;
-  const backends = async () => (await control<{ backends: HarnessEntry[] }>(daemon, "/v1/harness")).backends.map(({ id, state }) => `${id} ${state}`);
+  /** Without Codex, which stands as it does on this computer. */
+  const backends = async () =>
+    (await control<{ backends: HarnessEntry[] }>(daemon, "/v1/harness")).backends.filter(({ id }) => id !== "codex-acp").map(({ id, state }) => `${id} ${state}`);
 
   test("a new model is in its list without a restart, and the change of the file asks nobody else", async () => {
     daemon = await bootDaemon(home);

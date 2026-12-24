@@ -65,7 +65,7 @@ export const SessionSummarySchema = z.strictObject({
    * the person's own. That stays with the session.
    */
   picked: z.literal(true).optional(),
-  /** As the session names it: "claude-acp", "native:<provider>/<model>[@<base url>]". */
+  /** As the session names it: "claude-acp", "codex-acp", "native:<provider>/<model>[@<base url>]". */
   backend: z.string(),
   /** The model chosen for it; for a native session its backend's; null for the backend's own default. */
   model: z.string().nullable(),

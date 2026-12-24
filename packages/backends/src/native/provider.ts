@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type AnthropicLanguageModelOptions, createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI, type OpenAILanguageModelChatOptions, type OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { withoutIgnorable } from "@aaroncx/checks";
 import { checkOwnFile, COMPANY_MARK, type HereProvider, hereMark, monadStateDir, refuseProxy, replaceOwnFile } from "@aaroncx/engine";
 import {
   type BackendSpec,
@@ -356,7 +357,7 @@ export function looksLikeKey(typed: string, configured: string[]): boolean {
 /** What percent encoding stands for, and no character that nobody sees. */
 function decoded(text: string): string {
   const plain = text.replace(/(?:%[\da-f]{2})+/gi, (run) => Buffer.from(run.replaceAll("%", ""), "hex").toString());
-  return plain.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+  return withoutIgnorable(plain);
 }
 
 /**

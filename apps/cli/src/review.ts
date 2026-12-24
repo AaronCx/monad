@@ -1,5 +1,5 @@
 import { diffBetween, execFile } from "@aaroncx/checks";
-import { SAFE_GIT_ARGS } from "@aaroncx/engine";
+import { CODEX_TALKS, SAFE_GIT_ARGS } from "@aaroncx/engine";
 import { methods } from "@agentclientprotocol/sdk";
 import {
   REPLAY_COUNT_META_KEY,
@@ -44,7 +44,7 @@ export interface ReviewFlags {
   trust?: TrustLevel;
   /** --install: install an untrusted PR's dependencies anyway. */
   install?: boolean;
-  /** The protocol value; --backend claude is the only accepted spelling in M2. */
+  /** The only one that a review runs with (decision record 0020); --backend claude is the same. */
   backend: "claude-acp";
 }
 
@@ -81,10 +81,13 @@ export function parseReviewFlags(argv: string[]): ReviewFlags {
     } else if (arg === "--backend") {
       const value = argv[++i];
       if (value === undefined) {
-        throw new Error("--backend needs a value (claude is the only one in M2)");
+        throw new Error("--backend needs a value: claude-acp, the only one for a review");
+      }
+      if (value === "codex" || value === "codex-acp") {
+        throw new Error(CODEX_TALKS);
       }
       if (value !== "claude" && value !== "claude-acp") {
-        throw new Error(`unknown backend ${value}; M2 ships claude only`);
+        throw new Error(`unknown backend ${value}: a review runs only with claude-acp`);
       }
     } else if (arg.startsWith("-")) {
       throw new Error(`unknown flag ${arg}`);

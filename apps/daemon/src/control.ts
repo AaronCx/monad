@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  CODEX_TALKS,
   MixedDestinationFailed,
   MixedRouteUnavailable,
   MixedSessionError,
@@ -126,6 +127,10 @@ async function handleReview(
   const parsed = ReviewRequestSchema.safeParse(body);
   if (!parsed.success) {
     sendJson(res, 400, { error: `invalid review request: ${parsed.error.message}` });
+    return;
+  }
+  if (parsed.data.backend === "codex-acp") {
+    sendJson(res, 400, { error: CODEX_TALKS });
     return;
   }
   res.writeHead(200, { "content-type": "application/x-ndjson" });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ContentBlock, SessionNotification } from "@agentclientprotocol/sdk";
-import { refusesCommand, withoutRefusedCommands } from "../src/vendor-commands.ts";
+import { commandRefusal, refusesCommand, withoutRefusedCommands } from "../src/vendor-commands.ts";
 
 /** What each of these does when it is sent: packages/backends/test/vendor-commands.test.ts. */
 
@@ -13,6 +13,7 @@ test("a command that acts by itself is refused however it is written", () => {
     "/plugin", "/plugin install x", "/plugins", "/marketplace add /x", "/remote-control", "/mcp", "/mcp enable all", "/config a=b", "/settings a=b", "/loop", "/loop 5m", "/proactive check it",
     " /plugin", "\n\n/plugin", "\t/plugin", "/plugin\ninstall x", "/plugin\u00a0x", "\u00a0/plugin", "\ufeff/plugin", "\u200b/plugin", "/plug\u200bin",
     "/plugin\u200b", "/PLUGIN", "/Remote-Control", "/mcp:server:prompt", "/mcp:server:prompt x", "/mcp__server__prompt", "/MCP__server__prompt x", "/server:prompt (MCP)", " /server:prompt\t(mcp) x",
+    "/server:prompt\ufeff(MCP)", "/server:pro\ufb01\ufeff(MCP)",
   ]) {
     expect({ command, refused: refused(text(command)) }).toEqual({ command, refused: true });
   }
@@ -27,7 +28,7 @@ test("in any block, and as the address of a link or a file", () => {
 
 test("another text goes, also one that speaks of such a command", () => {
   for (const words of [
-    "", "/", "go", "What does /plugin do?", "go\n/plugin", "/config/app.json is wrong", "/pluginx", "/plugin-dev", "/usr/bin/env", "/compact", "/model opus",
+    "", "/", "go", "What does /plugin do?", "go\n/plugin", "/config/app.json is wrong", "/pluginx", "/plugin-dev", "/usr/bin/env", "/compact", "/model opus", "/ config a=b",
     "/code-review low", "/mine", "!touch a", "# a note",
   ]) {
     expect({ words, refused: refused(text(words)) }).toEqual({ words, refused: false });
@@ -39,6 +40,19 @@ test("only for Claude: to another agent it is a text like any other", () => {
   expect(refusesCommand("native:openai-compatible/qwen", [text("/plugin")])).toBe(false);
 });
 
+test("for Codex those that monad's gate refuses, each with Codex's name in the sentence", () => {
+  const codex = (...prompt: ContentBlock[]) => refusesCommand("codex-acp", prompt);
+  for (const name of ["plan", "rename", "compact", "mcp", "review", "review-branch", "review-commit", "goal", "logout"]) {
+    expect([name, codex(text(`/${name}`)), codex(text(` /${name.toUpperCase()} it`)), codex(text("so"), text(`/${name}`)), codex(text(`/ \t${name}`))]).toEqual([name, true, true, true, true]);
+  }
+  for (const words of ["/status", "/skills", "$skill", "/plugin", "/config a=b", "/reviews", "/mine", "review it", "go\n/review"]) {
+    expect([words, codex(text(words))]).toEqual([words, false]);
+  }
+  expect(refused(text("/review"))).toBe(false);
+  expect(commandRefusal("codex-acp")).toBe("This command works only in Codex's own terminal.");
+  expect([commandRefusal("claude-acp"), commandRefusal(undefined)]).toEqual(Array(2).fill("This command works only in Claude's own terminal."));
+});
+
 test("a refused command is not in the list that clients offer, and nothing else of an update changes", () => {
   const offer = (...names: string[]): SessionNotification => ({
     sessionId: "s",
@@ -47,6 +61,7 @@ test("a refused command is not in the list that clients offer, and nothing else 
   const offered = offer("compact", "config", "mcp:server:prompt", "plugin", "mine");
   expect(withoutRefusedCommands("claude-acp", offered)).toEqual(offer("compact", "mine"));
   expect(withoutRefusedCommands("native:openai-compatible/qwen", offered)).toEqual(offered);
+  expect(withoutRefusedCommands("codex-acp", offer("status", "review", "compact", "skills"))).toEqual(offer("status", "skills"));
   const said: SessionNotification = {
     sessionId: "s",
     update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "/plugin" } },

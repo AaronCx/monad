@@ -205,6 +205,8 @@ describe("vendorOpensAsWritten", () => {
       [" /a", posix],
       ["/a ", posix],
       ["/a\u180e", posix],
+      ["/pro\ufb01\ufeff", posix],
+      ["\ufeff/a", posix],
       ["/a/cafe\u0301", posix],
       ["/a/../b", posix],
       ["a\\b", win],

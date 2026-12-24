@@ -94,6 +94,25 @@ test("what is left out is not called not installed, a server that has not said a
   );
 });
 
+test("Codex: its state, and the one next step", () => {
+  const codex: HarnessEntry = { id: "codex-acp", name: "Codex", state: "ready", harness: { id: "codex", name: "Codex" }, version: "0.179.0" };
+  const lines = (entry: Partial<HarnessEntry>) => harnessText([claude, { ...codex, ...entry }]).split("\n").slice(2);
+  expect(lines({})).toEqual(["Codex        codex-acp             ready  0.179.0", ""]);
+  expect(lines({ state: "not_signed_in" })).toEqual([
+    "Codex        codex-acp             not signed in  0.179.0",
+    "",
+    "Codex is not signed in. Run this in your terminal:",
+    "  monad harness login codex",
+    "",
+  ]);
+  expect(lines({ state: "not_available", version: undefined, detail: "Codex is not available here: because." })).toEqual([
+    "Codex        codex-acp             not available",
+    "",
+    "Codex is not available here: because.",
+    "",
+  ]);
+});
+
 test("what to do about each state", () => {
   const reason = (entry: Partial<HarnessEntry>) => harnessText([{ ...claude, ...entry }]).split("\n").slice(3).join("\n");
   expect(reason({ state: "not_signed_in" })).toBe(
@@ -136,7 +155,11 @@ async function monad(...args: string[]) {
 
 test("the command itself", async () => {
   const file = join(daemon.home, "providers.json");
-  expect(await monad("harness")).toEqual({
+  const listed = await monad("harness");
+  // How Codex stands is of this computer, and codex-login.test.ts and codex-monadd.test.ts say what it is.
+  expect(listed.stdout.split("\n")[2]).toMatch(/^Codex +codex-acp /);
+  const isCodex = (line: string) => /codex/i.test(line);
+  expect({ ...listed, stdout: listed.stdout.split("\n").filter((line) => !isCodex(line)).join("\n") }).toEqual({
     code: 0,
     stdout: [
       "HARNESS      BACKEND                   PROVIDER  STATE          VERSION",
@@ -152,6 +175,10 @@ test("the command itself", async () => {
     ].join("\n"),
     stderr: "",
   });
-  expect(await monad("harness", "codex")).toEqual({ code: 1, stdout: "", stderr: "monad: monad harness takes no arguments\n" });
+  expect(await monad("harness", "codex")).toEqual({
+    code: 1,
+    stdout: "",
+    stderr: "monad: monad harness: use monad harness, monad harness login codex or monad harness logout codex\n",
+  });
   expect((await monad("harness", "--help")).stdout).toStartWith("Usage: monad harness\n");
 });

@@ -18,6 +18,7 @@ import {
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
   NOBODY_TO_ASK_META_KEY,
+  parseBackendId,
   PERMISSIONS_NOTIFICATION_METHOD,
   PermissionsNotificationSchema,
   type QuestionCard,
@@ -294,7 +295,12 @@ export class InteractiveSession implements PermissionPrompter {
   /** What was asked and cancelled here because nobody could answer. */
   private readonly unanswered: string[] = [];
 
-  constructor(renderer: Renderer, folder: string) {
+  constructor(
+    renderer: Renderer,
+    folder: string,
+    /** What the session runs on, for what a person is told to do. */
+    private readonly backend = "claude-acp",
+  ) {
     this.renderer = renderer;
     this.folder = folder;
   }
@@ -403,9 +409,12 @@ export class InteractiveSession implements PermissionPrompter {
     if (this.unanswered.length === 0) {
       return 0;
     }
-    console.error(
-      `monad: nobody could answer, so this did not run: ${this.unanswered.join("; ")}. Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${this.sessionId} --mode fix).`,
-    );
+    // Codex has no fix mode, and no phone starts it (decision record 0020).
+    const what =
+      parseBackendId(this.backend)?.kind === "codex-acp"
+        ? `Answer in a terminal: monad attach ${this.sessionId}`
+        : `Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${this.sessionId} --mode fix).`;
+    console.error(`monad: nobody could answer, so this did not run: ${this.unanswered.join("; ")}. ${what}`);
     return UNANSWERED_EXIT_CODE;
   }
 

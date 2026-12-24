@@ -40,6 +40,7 @@ beforeEach(() => {
   now(0);
   harnesses = new Harnesses({
     lookAtClaude: async () => ({ state: "ready" }),
+    lookAtCodex: async () => ({ state: "not_available" }),
     native: (found) => nativeSetup(env, [], found),
     isListening,
     lookAtServer: (baseURL, only) => {
@@ -62,8 +63,8 @@ afterEach(async () => {
 });
 
 type Entry = ReturnType<Harnesses["list"]>[number];
-/** The list but for Claude, as "id state: hint". */
-const said = (list: Entry[]) => list.slice(1).map(({ id, state, hint }) => `${id.replace("native:", "")} ${state}${hint === undefined ? "" : `: ${hint}`}`);
+/** The list but for Claude and Codex, as "id state: hint". */
+const said = (list: Awaited<ReturnType<Harnesses["look"]>>) => list.filter(({ id }) => id !== "claude-acp" && id !== "codex-acp").map(({ id, state, hint }) => `${id.replace("native:", "")} ${state}${hint === undefined ? "" : `: ${hint}`}`);
 const caughtUp = async () => {
   await harnesses.catchUp();
   return said(harnesses.list(BOX));
@@ -225,8 +226,9 @@ test("a name of these with an address in the file is a server of the owner's as 
   Object.assign(env, { MONAD_LM_STUDIO_PORT: String(other.port) });
   const list = await harnesses.look(BOX);
   expect(said(list)).toEqual(["vllm/mine ready", "lm-studio not_installed: A model of lm-studio is not set up for monad. On the computer run: monad harness"]);
-  expect(list[1]?.provider?.mark).toMatch(/^[0-9a-f]{16}$/);
-  expect(list[1]?.provider?.mark).not.toBe("766c6c6d00000000");
+  const mark = list.find(({ id }) => id === "native:vllm/mine")?.provider?.mark;
+  expect(mark).toMatch(/^[0-9a-f]{16}$/);
+  expect(mark).not.toBe("766c6c6d00000000");
 });
 
 test("the file's model is there once, whether it has the path or the name of the file", async () => {

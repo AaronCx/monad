@@ -1,3 +1,4 @@
+import { type CodexLookOptions, type CodexSignInOptions, hasCodexSignIn, requireCodex, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
 import { type HarnessEntry, ListHarnessesResponseSchema } from "@aaroncx/protocol";
 import { claudeLoginCommand } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon } from "./daemon.ts";
@@ -36,6 +37,8 @@ function providerOf({ provider }: HarnessEntry): string {
   return [displayText(name), here ? "on this computer" : "", paid ? "paid by use" : ""].filter((word) => word !== "").join(", ");
 }
 
+const CODEX_LOGIN = "monad harness login codex";
+
 /** What the person at this computer can do about an entry that is not ready. */
 function reasonOf(entry: HarnessEntry): string | undefined {
   if (entry.state === "ready") {
@@ -43,6 +46,12 @@ function reasonOf(entry: HarnessEntry): string | undefined {
   }
   if (entry.state === "not_signed_in" && entry.harness?.id === "claude-code") {
     return `${nameOf(entry)} is not signed in. Run this in your terminal:\n  ${claudeLoginCommand()}`;
+  }
+  if (entry.state === "not_signed_in" && entry.harness?.id === "codex") {
+    return `${nameOf(entry)} is not signed in. Run this in your terminal:\n  ${CODEX_LOGIN}`;
+  }
+  if (entry.state === "not_available" && entry.detail !== undefined) {
+    return displayText(entry.detail); // A whole sentence, which names it.
   }
   if (entry.state === "unknown" && entry.detail === undefined) {
     return `${nameOf(entry)} did not say whether it is signed in. A session can still be started.`;
@@ -83,15 +92,76 @@ export function harnessText(entries: HarnessEntry[]): string {
   return `${[...table, ...(reasons.length > 0 ? ["", ...reasons] : [])].join("\n")}\n`;
 }
 
-export async function cmdHarness(argv: string[], terminal: Terminal = processTerminal()): Promise<number> {
-  const [first] = argv;
-  if (first === "--help" || first === "-h" || first === "help") {
-    terminal.write("Usage: monad harness\n\nWhat sessions can run on here, how it stands, and what to do where something is missing.\n");
-    return 0;
+const HELP = `Usage: monad harness
+       monad harness login codex
+       monad harness logout codex
+
+What sessions can run on here, how it stands, and what to do where something is missing.
+
+login codex signs you in to Codex for monad: Codex shows a link and a code, and you can finish that on any device.
+It keeps its sign-in in a folder of monad's own. The Codex that you may have installed is not touched, and it does
+not know of this one. A new login ends the one from before at once. logout codex signs monad's Codex out again.
+`;
+
+/** For tests, what they put in the place of the issuer, of the computer and of Codex. */
+export type CodexLoginOptions = CodexSignInOptions & Pick<CodexLookOptions, "passedOn" | "pair">;
+
+/** Has `work` end when somebody ends this program, or its terminal: Codex would go on alone, and sign them in later. */
+async function untilStopped<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const listener = () => stop.abort();
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  signals.forEach((signal) => process.on(signal, listener));
+  try {
+    return await work(stop.signal);
+  } finally {
+    signals.forEach((signal) => process.off(signal, listener));
   }
-  if (first !== undefined) {
-    throw new Error("monad harness takes no arguments");
+}
+
+async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promise<number> {
+  const why = await whyNoCodex(options);
+  if (why !== undefined) {
+    terminal.write(`${why}\n`);
+    return 1;
   }
-  terminal.write(harnessText(await harnessesOf(await ensureDaemon())));
+  requireCodex(options.env);
+  if (hasCodexSignIn(options.env)) {
+    terminal.write("You are signed out of Codex for monad now, until this sign-in is finished.\n\n");
+  }
+  if (!(await untilStopped((signal) => signInCodex((text) => terminal.write(text), { ...options, signal })))) {
+    terminal.write(`\nThe sign-in did not finish, and nobody is signed in to Codex for monad now. Try again with: ${CODEX_LOGIN}\n`);
+    return 1;
+  }
+  terminal.write("\nCodex is signed in for monad. Start a session with: monad run --backend codex-acp\n");
   return 0;
+}
+
+async function logoutCodex(terminal: Terminal, options: CodexLoginOptions): Promise<number> {
+  terminal.write(
+    (await signOutCodex(options)) === "was_out"
+      ? "Codex was not signed in for monad.\n"
+      : "Codex is signed out for monad. A session that runs now can go on until its Codex ends. monad daemon stop ends it at once.\n",
+  );
+  return 0;
+}
+
+export async function cmdHarness(argv: string[], terminal: Terminal = processTerminal(), codex: CodexLoginOptions = {}): Promise<number> {
+  const words = argv.join(" ");
+  switch (words) {
+    case "--help":
+    case "-h":
+    case "help":
+      terminal.write(HELP);
+      return 0;
+    case "":
+      terminal.write(harnessText(await harnessesOf(await ensureDaemon())));
+      return 0;
+    case "login codex":
+      return await loginCodex(terminal, codex);
+    case "logout codex":
+      return await logoutCodex(terminal, codex);
+    default:
+      throw new Error("monad harness: use monad harness, monad harness login codex or monad harness logout codex");
+  }
 }

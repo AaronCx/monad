@@ -90,7 +90,7 @@ describe("SessionRecordSchema", () => {
   test("rejects unknown status and backend", () => {
     const record = makeSessionRecord();
     expect(SessionRecordSchema.safeParse({ ...record, status: "paused" }).success).toBe(false);
-    expect(SessionRecordSchema.safeParse({ ...record, backend: "codex-acp" }).success).toBe(
+    expect(SessionRecordSchema.safeParse({ ...record, backend: "gemini-acp" }).success).toBe(
       false,
     );
   });

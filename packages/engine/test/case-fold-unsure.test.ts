@@ -102,6 +102,7 @@ describe("the unsure band folds as loosely as any filesystem might", () => {
         ["k", "\u212a/a"],
         ["caf\u00e9", "cafe\u0301/a"],
         ["mon\u200cad", "monad/a"],
+        ["\ufb01\ufe0fx", "fix/a"],
       ] as const) {
         expect([root, containmentOf(p(root), p(path), host)]).toEqual([root, "unsure"]);
       }
