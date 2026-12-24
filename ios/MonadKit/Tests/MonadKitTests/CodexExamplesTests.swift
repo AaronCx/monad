@@ -109,7 +109,9 @@ struct CodexExamples: Decodable {
             asks(1, "Count"), calls(2, "t", ["title": "make", "status": "in_progress"]), prints(3, "t", "1\n"), says(4, "It runs."), prints(5, "t", "2\n"),
             prints(6, "t", "\n[The rest comes when the command has ended.]", isNote: true), ends(7, "t", "0\n1\n2\n3\n"),
         ]
-        for log in [recorded, recorded.dropLast(), made, made.dropLast()] {
+        // The id once more in the same turn, after its end.
+        func twice(_ log: [LogEvent], _ id: String) -> [LogEvent] { log + [calls(90, id, ["title": "again", "status": "in_progress"]), prints(91, id, "5\n"), prints(92, id, "6\n")] }
+        for log in [recorded, recorded.dropLast(), made, made.dropLast(), twice(recorded, "call_8_0"), twice(made, "t")] {
             for cut in 1..<log.count {
                 let store = try MachineStore()
                 await store.begin("s", with: EventPage(events: Array(log[cut...]), isFirst: false, startsInTurn: true))

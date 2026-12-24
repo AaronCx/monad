@@ -49,6 +49,15 @@ private struct Story {
                         print(name)
                     }
                     if !chance(3) { end(name) }
+                    // Its id is taken for another one, once it is over.
+                    if chance(6) {
+                        update(["sessionUpdate": "tool_call_update", "toolCallId": .string(name), "status": chance(2) ? "completed" : "failed"])
+                        update(["sessionUpdate": "tool_call", "toolCallId": .string(name), "title": .string("again \(name)"), "status": "in_progress"])
+                        for _ in 0..<Int.random(in: 0...2, using: &dice) {
+                            if chance(4) { cuts.append(events.count) }
+                            print(name)
+                        }
+                    }
                 case 6:
                     update(["sessionUpdate": "plan", "entries": [["content": .string(name), "status": "pending"]]])
                 case 7:
