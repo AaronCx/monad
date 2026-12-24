@@ -27,10 +27,12 @@ nobody agreed to?
   needs no entry, and its models are found ("Servers that are found", below). A `baseURL` in the entry wins, with or without the
   `/v1` of its other interface. It is no company: nothing is paid unless its entry has a real key, no variable of the
   environment has a key for it, and in every other way it is a server of the owner's. Any other name
-  needs a `baseURL`, `openai-compatible` among them, which is an ordinary name but for one thing: only its ids can have an
+  needs a `baseURL`, but for the four of the next point. `openai-compatible` is an ordinary name but for one thing: only its ids can have an
   address in them.
+- **`lm-studio`, `llama-cpp`, `llama-cpp-2` and `vllm` have one each,** since 2026-12-24, on this computer as well ("Other model servers", below).
 - **The interface.** `anthropic` and `openai` speak their company's own, and `ollama` Ollama's (record 0011, "Ollama"). All
-  others speak the OpenAI-compatible one, chat completions, but for one that a look before the turn finds to be an Ollama (record 0011). A gateway that speaks Anthropic's stands under `anthropic` with its address.
+  others speak the OpenAI-compatible one, chat completions, but for one that a look before the turn finds to be an Ollama (record 0011).
+  The questions before a turn are each server's own. A gateway that speaks Anthropic's stands under `anthropic` with its address.
 - **The key** of an entry goes to that entry's address alone. The variables of the environment are for the names that monad
   knows: `OPENROUTER_API_KEY` is new, and the key of any other name is in the file only. The keys of all entries are blacked
   out in what a session writes, looked for in every name, and kept from the tools, whichever provider the session is on.
@@ -81,7 +83,7 @@ Each entry of monad's own loop in `GET /app/v1/machine` and `GET /v1/harness` ha
   proxy may stand (record 0011, "Where a key may go"), so none gets a chat that goes to one "on Mac mini". A program here
   can still pass a chat on.
 - `mark` stands for the address, which `ask` does not say ("The mark", below). At a company's own address it is the word
-  `company`, and at Ollama's own always the same 16 digits. It is never shown, and an app sends it back as it is.
+  `company`, and at those that Ollama and the other model servers have by themselves always the same 16 digits for each. It is never shown, and an app sends it back as it is.
 - `paid`: a real key goes there, or it is a company at its own address; `paid` in the entry wins. A plain word such as `ollama`
   is no key. It errs on the side of "paid", and it is a word on a screen: nothing that monad allows or refuses depends on it.
 
@@ -91,7 +93,7 @@ Each entry of monad's own loop in `GET /app/v1/machine` and `GET /v1/harness` ha
 | `openrouter` at its own | `OpenRouter gets this whole chat and passes it on to whoever runs the model: ...` |
 | one of the three at another address | `The server that is set up on Mac mini under the name anthropic gets this whole chat: ...` |
 | `openai-compatible` | `The model server that is set up in monad's settings on Mac mini gets this whole chat: ...` |
-| any other, here, `ollama` among them | `The server studio, on Mac mini, gets this whole chat: ...` |
+| any other, here, `ollama`, `lm-studio`, `llama-cpp`, `llama-cpp-2` and `vllm` among them | `The server studio, on Mac mini, gets this whole chat: ...` |
 | any other, elsewhere | `The server pc, on another computer, gets this whole chat: ...` |
 
 Each goes on with `your messages, the answers, and what the tools read and wrote, files included.` and ends with
@@ -106,11 +108,12 @@ for one address are one look.
 
 Since 2026-12-23 a model that a server has is in the list without a line in `providers.json`, and gone when the server has it no
 more, with no restart. The owner's wish was that a local model is plug and play. An address is still never found: monad looks
-where Ollama is on this computer, and where the file says. It searches no network.
+where Ollama, LM Studio, llama.cpp and vLLM are on this computer by themselves, and where the file says. It searches no network. This section
+has what holds for all of them, with Ollama as the example, and the next one what is different at the others.
 
-**Which servers.** Ollama on this computer, and every entry under `providers` that has an address and no key, here or elsewhere.
+**Which servers.** Those four on this computer, and every entry under `providers` that has an address and no key, here or elsewhere.
 Not the three companies' names, also at another address, not an entry with a key, and not `openai-compatible`: for these the file
-says which models there are. A program that is no Ollama is found out by its answer and has the models of the file too.
+says which models there are. A program that is none of the four is found out by its answer and has the models of the file too.
 
 **What they are asked.** Their lists, and nothing else, until a person has chosen one of their models:
 `GET /api/version`, `GET /api/tags`, and once for each model and digest `POST /api/show` (`packages/backends/src/native/found.ts`).
@@ -119,12 +122,12 @@ is named, `GET /` says whether it is an Ollama at all (record 0011, "Ollama"). T
 compressed. The questions about models go on when the look is over, each for five seconds at most and four at a time, and what they bring is in
 the next one. Of a longer list the first 200 names count, the newest ones, and the rest is a number: monadd compares and shows no more.
 
-**What comes into the list.** A model that takes tools, as an entry like any other: `ready`, with the provider's sentence and mark, and
+**What comes into the list.** Every model for a chat, as an entry like any other: `ready`, with the provider's sentence and mark, and
 with `Holds little text. ...` where Ollama says that it holds less than 16,384 tokens. What the file says of a model wins, its
 name and its settings, whichever way the name is written (`qwen3` is `qwen3:latest`).
 
-- *One without tools* is no help to monad's loop. All of them together are one entry that nobody can choose, `native:<provider>`,
-  with their number: `monad leaves out 2 models of ollama: 2 cannot use tools.` One for embeddings is left out without a word.
+- *One without tools* has a mark ("Models that only talk", below). One for embeddings is left out without a word.
+- *What nobody can choose* is one entry together, `native:<provider>`, with the numbers: `monad leaves out 1 model of ollama: 1 runs at another company.`
 - *One that another company runs,* by `remote_host` or by its tag (`cloud`, `-cloud`), is counted there too, and is refused as well when
   the file names it: nobody agreed to that company (record 0011, "Ollama").
 - *One of which the server has not said yet* what it can do is no missing model and no broken one. While there is any, the server's entry is
@@ -139,7 +142,8 @@ a new one, half a second at most, whatever the server said the last time. What c
 counts for nothing on this computer, where a connection is refused at once. Elsewhere it counts for 3 seconds, and so does one at a
 server that takes the connection and says nothing, since each of these takes the half second. At first one that was off kept nobody
 waiting, and then it was not asked again for the 15 seconds. Both times whoever read "Start it there", and did, read the same once more.
-(Windows tries a refused connection for two seconds. There a list takes the half second as long as no Ollama runs.) A start, a change and an agreement that name a model which the list does not
+(Windows tries a refused connection for two seconds. There a list takes the half second as long as no Ollama runs, and the tenth of a second
+of the other ports beside it.) A start, a change and an agreement that name a model which the list does not
 have wait for a look at its server that begins after they came, two seconds at most, because the model can be there since a moment
 ago, and monadd too.
 What the request asks for is judged after that: the chat can be closed by then, the folder taken off the list, the phone removed
@@ -167,6 +171,139 @@ Until a person has chosen one of its models, such a program learns that monad ru
 already runs as somebody on this computer, and could read more than that. Whoever wants proof puts a server with `https`
 and a key in front.
 
+## Other model servers
+
+Since 2026-12-24 LM Studio, llama.cpp's server and vLLM are found on this computer as Ollama is, and recognised under any name of the
+owner's (`packages/backends/src/native/servers.ts`). Each has a name of its own in the list and needs no entry in `providers.json`:
+
+| Name | Program | Port | Why this one |
+|---|---|---|---|
+| `lm-studio` | LM Studio | 1234 | its server's own |
+| `llama-cpp` | llama.cpp | 9931 | its own since October 2026 (pull request 30159 there) |
+| `llama-cpp-2` | llama.cpp | 8080 | its own before that, and still that of its containers |
+| `vllm` | vLLM | 8000 | its own |
+
+An entry with a `baseURL` or a key under one of these names is the owner's word, and then the name is only a name. Where an entry of any name has the
+address of such a port on this computer, that name has its models, and the name of the table is not in the list a second time.
+`MONAD_LM_STUDIO_PORT`, `MONAD_LLAMA_CPP_PORT`, `MONAD_LLAMA_CPP_2_PORT` and `MONAD_VLLM_PORT` are for tests, as `MONAD_OLLAMA_PORT`
+is: where that one is set and one of these is not, monad does not look there at all.
+
+**How each is told from a stranger.** On 8000 and 8080 any developer's own program answers. So a program counts only by what it alone
+says, and for a name of the table only the questions of that one program are asked, all of them `GET`:
+
+- *LM Studio:* `/lmstudio-greeting` says `{"lmstudio":true}`. Then `/api/v1/models`, its documented list, which it has since 0.4.0.
+- *llama.cpp:* `/props` has its build, its size and the abilities of the model's chat template, and `/v1/models` says `"owned_by":"llamacpp"`.
+  While it loads its model it answers everything with 503, and is known then by its name in the `Server` header.
+- *vLLM:* `/v1/models` has only entries with `"owned_by":"vllm"` and their `max_model_len`, and `/version` names a version. One that wants a key says
+  `{"error":"Unauthorized"}`, as any program could, so it is a stranger until it has a name and its key.
+
+The limits are those for Ollama: no redirect, no proxy, two seconds, 1 MiB, 200 models, no key. A stranger is never in the list and never gets a chat:
+the turn asks the same questions again right before it, and ends with a sentence where the answer is not that of the program that the name says. It
+is asked once in 60 seconds at most, and once nobody was found on such a port, a list waits a tenth of a second for it.
+Under a name of the owner's all are tried, Ollama first, and whatever is none of them is a server as before, with the models of the file.
+
+**Names.** llama.cpp calls a model by the path of its file, and vLLM by its folder. monad shows the last part of a path and nothing else of it,
+to the phone and in the ids: `native:llama-cpp/Qwen3-0.6B-Q4_K_M.gguf`. What a server gets in a request is its own name for the model.
+The rules for names above hold for all of them.
+
+**Companies behind a local server.** LM Studio had no model of another company in any answer that was seen. One without a file on that
+computer is left out, as one of Ollama's `cloud` is. With LM Link it can have models that run on another computer of
+its owner, and its answers do not say so.
+
+### The size, and a chat that is too long
+
+Each says how much a model holds as it is loaded, and the loop goes by nine tenths of that, or of the `contextWindow` of the file where
+that is less. The longest answer is a quarter of the size, 8,192 tokens at most.
+
+What each does with a chat that is too long was measured on the real programs on 2026-12-24:
+
+| Program | A chat that is longer than the size | An answer that reaches the end of it |
+|---|---|---|
+| llama.cpp b13368 (1.2.0) | 400, `request (18108 tokens) exceeds the available context size (8192 tokens), try increasing it`, with and without `--context-shift` | ends with `length`. With `--context-shift` it goes on, and **the beginning of the chat is dropped without a word** |
+| llama.cpp b6210 | the same without `--context-shift`. With it, **cut without a word** | |
+| llama.cpp b6100 | **cut without a word**: of 18,108 tokens 3,772 were read, with status 200 | |
+| LM Studio (llmster 0.1.6-1) | an error in LM Studio's own words around the same sentence: 400, or 200 with `event: error` in a stream | ends with `length` at exactly the size |
+| vLLM 0.35.0 | 400, `This model's maximum context length is 8192 tokens. However, your prompt contains at least 8193 input tokens, ...` | ends with `length`; a longest answer that does not fit any more is lowered |
+
+So:
+
+- **Every refusal** ends the turn with `This chat no longer fits this model. Choose a model with more room.` Before that monad makes a
+  chat shorter in the way of record 0011, by its own count.
+- **To a llama.cpp every request has `n_keep: -1`:** with `--context-shift` it then keeps the whole chat and drops only from its own answer (measured).
+- **A llama.cpp before build 6206 gets no chat,** under any name, because it leaves out what does not fit (pull request 15416 there). One that does not
+  say what its chat template can do is too old as well where monad looks by itself; b6210 is one. Under a name of the owner's that is a server as any other.
+
+### A model that is not loaded
+
+llama.cpp with one model and vLLM have theirs loaded. A look loads nothing anywhere. When a chat goes to a model that is not loaded, monad has it
+loaded first, as Ollama does it by itself. That can take minutes, a stop ends the wait, and after ten minutes the turn ends.
+
+- *LM Studio* loads a model for a chat with whatever size its owner has set. So monad first sends a chat of one word, `Hi`, that is stored
+  nowhere, with 32,768 tokens or what the model holds (or the `contextWindow` of the file), and one token as an answer. A load by its own
+  command would stay in the memory for good and be a second copy. This one goes after the time that its owner has set, as any that a chat brought in.
+  Where it does not fit into the memory, LM Studio's own size is tried. Where Just in Time loading is off, the turn says so.
+- *llama.cpp with many models* (a router, `--models-dir`) loads one when its page `/props` is asked for, and then says its size. Not where it was started
+  without loading by itself.
+- **What it can do and what it holds is known of a router's model only once it was loaded.** Until then it is in the list without a mark. monadd keeps what it
+  learned, and each turn looks first, so no chat goes out on a guess.
+
+LM Studio answers for a name that it does not have with **whatever model is loaded**, without a word (measured; also with Just in Time loading off). So the turn
+looks for the model first, and ends when an answer names another one: `lm-studio answered with another model than the one of this chat. Load that one there again,
+or choose another model.` A llama.cpp with one model does not look at the name either. Where it runs another model than the chat's, it does not get the chat, unless
+`providers.json` names that model for it: there people have always written whatever name they liked.
+
+### Models that only talk
+
+A model whose server says that it has no tools can be chosen since 2026-12-24, an Ollama's too. It was left out before. Its entry has
+`"description": "Only talks. It cannot read files or run commands."`, the field that is there for that, and before `Holds little text. ...` where both hold.
+
+- It gets no tools, and the short text of `talk-prompt.md` in place of `prompt.md`.
+- Of the turns before it gets the words, and under an answer that used tools one line: `[Tools used for this answer: read_file, shell]`. Nothing of what they
+  read or wrote is there. The log keeps it all, so the next model with tools has everything again.
+- A call that it makes up all the same is refused and ends the turn.
+- **Where a session has to work on files (fix and review) it is refused** before anything goes out: `ollama has this model only to talk with: it cannot read files or run
+  commands, and this session has to. Choose a model that can use tools.`
+
+*Who says it:* Ollama and LM Studio in their lists. llama.cpp by the chat template of the model: tools for one without them are left out
+there without a word (measured), so the model would never know of them. vLLM says nothing of it. It refuses tools that it was not started for, and then
+the turn says how to start it.
+
+### How a turn ends when something is wrong
+
+After the name of the provider:
+
+| What is found | The sentence |
+|---|---|
+| Another program on the port | `... does not answer like LM Studio does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.` |
+| It wants a key, and is a name of the table | `... wants a key. Give it a name of its own on the computer, with: monad model add <name> --url <address>` |
+| It is too old | `... is too old for monad: it is b6100-65c797c4. Update llama.cpp there, or choose another model.` |
+| It still loads after ten minutes | `... still loads its model. Try again later or choose another model.` |
+| A llama.cpp with another model | `... runs another model now. Choose that one, or start it with this one again.` |
+| The model is not there | `... does not have this model. Fetch it there, or choose another model.` |
+| The model is not for a chat | `... says that this model is not for a chat. Choose another model.` |
+| LM Studio with Just in Time loading off | `... does not load models by itself, as it is set up there. Load this one in LM Studio, or switch Just in Time Model Loading on in its server settings.` |
+| A router that loads none by itself | `... does not load models by itself, as it was started there. Load this one there, or choose another model.` |
+| Several chats filled the memory of a llama.cpp together | `... has no room left for all the chats that it has at once. Try again in a moment or choose another model.` |
+| A vLLM without tools for this model | `... was started without tools for this model. Start vLLM there with --enable-auto-tool-choice and a --tool-call-parser, or choose another model.` |
+| It ends in the middle | `... stopped in the middle of its answer. Try again later or choose another model.` |
+
+### What was tried on the real programs
+
+On 2026-12-24, on a Mac with Apple's chip, each in a folder of its own: monad's own loop with a turn that uses a tool, a chat taken over from another
+model and back, a chat that is too long, a stop in the middle of an answer, and a server that was stopped or killed in the middle of one. Each time the turn ended as this
+record says, and after a stop the next message was answered.
+
+- **llama.cpp** b13368, the release for this Mac with its published checksum, alone with a model and as a router, with Qwen3 0.6B and with SmolLM2
+  135M, which has no tools; b6100 and b6210 for what older ones do.
+- **LM Studio** as `llmster` 0.1.6-1, its program without windows, in a home of its own, with the same two models.
+- **vLLM** 0.35.0 for processors without a graphics card, on Linux on ARM in a container, with Granite 4.0 350M; also with a key, and without a parser for tools.
+
+After a stop LM Studio and vLLM were idle within about half a second. llama.cpp stops an answer at once, and notices a stop later while it still reads the chat.
+
+*Not tried:* the LM Studio with windows, its setting that wants a token (read in its documentation), its LM Link, any of the three on Windows or on another computer,
+one with a graphics card of NVIDIA's, and a large model. **SGLang, KoboldCpp, MLX's server, Jan and any other program are not found by themselves,** because none of
+them was tried. They work as a server with a name and an address, whose models the owner chooses: `monad model add <name> --url <address>`.
+
 ## `monad model`
 
 `monad model add` and `monad model remove` change `providers.json` for a person who does not want to (`apps/cli/src/model.ts`). What is set up
@@ -178,11 +315,12 @@ is shown by `monad harness`. They need no monadd: that reads the file for each r
   and at OpenAI those whose name says that they are for something else than a chat, because its list does not say it.
   An address that the file has for such a name stays, and gets the key and the question. It is shown before the key is asked for, and gets
   a missing `/v1` where the list is under that.
-- **A server of the owner's:** `monad model add pc --url http://my-pc:11434`. Of an Ollama only the address is written. Of any other one
+- **A server of the owner's:** `monad model add pc --url http://my-pc:11434`. Of an Ollama, LM Studio, llama.cpp or vLLM only the address is written. Of any other one
   the models are chosen from its list, under `/v1` where the address has no path, and a key is asked for where it wants one or
   where it is reached over `https`; then also whether it is paid by use. One that does not answer can be written down all the same.
   When it is added again and answers, the entry gets the address that its list is under. An Ollama has 15 seconds here to say what
-  its models can do, and what is still open then is said.
+  its models can do, and what is still open then is said. The address of one that monad finds on this computer by itself is
+  refused with the name that it has already, once it has answered as that program.
 - **The sizes** that the list has: `contextWindow` at most 200,000, because a chat that grows further makes every step dear, and
   `maxOutputTokens` at most 32,000 and a quarter of the window. Where the list has none, neither has the file.
 - **The key** is asked for in a terminal, without showing it or its length. It is no argument, so the shell's history does not have it,
@@ -198,10 +336,11 @@ is shown by `monad harness`. They need no monadd: that reads the file for each r
   program has open, and monadd reads this one for each list and message. So there it is tried again for a fifth of a second
   (`replaceOwnFile`), and a lock that cannot be taken away for that reason makes no written change a failed one. This was read and tried
   with a stand-in, not on Windows.
-- **`monad model remove pc/<model>`** takes the settings of a model out. Where that has it from an Ollama it stays in the list, and the
+- **`monad model remove pc/<model>`** takes the settings of a model out. Where that is found on a server it stays in the list, and the
   command says so before it asks. A chat that is on it goes on, there and at any other server, with the usual size. Only one whose
   provider was taken out waits until somebody chooses another model for it.
-- **What is refused:** `--url` for `anthropic`, `openai`, `openrouter`, `ollama` and `openai-compatible`, and another address for a name that
+- **What is refused:** `--url` for `anthropic`, `openai`, `openrouter`, `ollama` and `openai-compatible`, for the four names of "Other model
+  servers" unless the file has an address for one, and another address for a name that
   exists: chats agreed to the old one, and its owner may think so too. `monad model remove` first.
 - It ends with the advice to set a spending limit at the provider, which is the only hard stop, and says so when plain `http`
   leaves this computer. That is not refused, because inside a private network such as Tailscale's it is safe.
@@ -262,6 +401,7 @@ the mark now:
 **Ollama on this computer** is the same case. When the file stops naming an address for `ollama`, the name leads to port 11434
 here. A chat that was with an Ollama on another computer waits then until a person agrees to the one here, in the same way
 and with the same sentence. At the computer the reason says `nobody agreed that this chat goes to Ollama on this computer`.
+The names of "Other model servers" are the same case, each with a mark of its own (`hereMark`).
 The agreement also covers the case that the file names that very address, since the mark is the same.
 
 The other way round the rule of record 0011 holds: a chat is on the company, and the file then names a server for that
@@ -318,8 +458,12 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 - **The old address until somebody chooses again.** Also how it was first built: a server whose entry was gone went on getting
   the chat, and a corrected key did not help the chat that needed it.
 - **To search the network for servers.** It would knock at every computer of a home or an office, and find other people's.
-- **A list of ports of other model servers,** LM Studio's and llama.cpp's. None of them is installed where this could be tried. One line
-  with `--url` does it, and the choice is then the person's.
+- **A list of ports without a proof of who is there.** Until 2026-12-24 this said that no other server than Ollama is looked for, because none of
+  them could be tried. Three were tried since, and each has something that only it says. A program without that stays out.
+- **LM Studio's own command to load a model.** A model that came in so stays in the memory until somebody takes it out, beside a second copy that a
+  chat brought in (measured).
+- **To ask whoever is at 8000 or 8080 which program it is,** with the questions for all. A stranger there would hear from monad five times in place of
+  once.
 - **A look all the time.** Nobody may be there who wants to know.
 - **To send the found models with the marks of their digests,** and to ask again when a model is another one under the same name.
   The agreement is about who gets a chat, and not about what answers.
@@ -347,7 +491,9 @@ that something was there, and cannot see it. A chat with Claude Code is another 
 - **What a provider does with a chat, and what it costs.** The sentence says who gets it and that it is paid by use. monad
   counts no money.
 - Whether the program behind an address is the one that the owner means ("Servers that are found", what remains).
-- The models of a server that is no Ollama do not come and go by themselves: `monad model add <name>` again.
+- The models of a server that is none of the four do not come and go by themselves: `monad model add <name>` again.
+- What the model of a llama.cpp router can do and holds, before it was loaded for the first time ("A model that is not loaded").
+- Whether a vLLM's model can use tools, before the first message says it; and on which computer a model of LM Studio's LM Link runs.
 - What a gateway passes on: an Ollama says of a model that another company runs it, and a program that lies does not. Behind a key, and
   under `openai-compatible`, only the tag of such a model is seen (record 0011, "Ollama").
 - Two companies that refuse the step after a call because they want what the model thought, at an address of their own:
@@ -361,7 +507,8 @@ three keys and where each goes, the companies at their own and at another addres
 and the key at every message, an entry that was taken out, and both in the pause before the next try),
 `apps/daemon/test/harnesses.test.ts` (every sentence, the mark, a look for each server), `app-providers-monadd.test.ts` (a real monadd, a
 phone and four fake servers that take the companies' places). Servers that are found: `native/found.test.ts` (what is asked, and what a
-stranger on the port can send), `harnesses.test.ts` (the list, its waits and its reasons), `app-providers.test.ts` (what can change while a
+stranger on the port can send), `native/servers.test.ts` and `native/servers-turn.test.ts` (the other model servers: how each is told, the sizes, the loads, every
+sentence, the models that only talk), `harnesses-servers.test.ts` (their entries, strangers on their ports), `harnesses.test.ts` (the list, its waits and its reasons), `app-providers.test.ts` (what can change while a
 request waits) and `app-providers-monadd.test.ts` (an Ollama that comes, gets a model, loses one and goes, without a restart). `monad model`:
 `apps/cli/test/model.test.ts` (the dialog, also on a pseudo terminal, and a running monadd), `native/catalog.test.ts` (the lists) and
 `native/json-edit.test.ts` (3,000 random files in which only the one entry changes). The agreement: `packages/engine/test/session-options.test.ts`,

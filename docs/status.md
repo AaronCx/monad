@@ -6,8 +6,8 @@ every open question and answer it. Phone and computer now prove themselves to ea
 paired yet. monadd says which programs can do the work and how each stands, which the app does not show yet, and lets
 a phone change the model or effort of a session. A phone may start a session in any folder of an area that the computer
 named; the app has no picker for it yet. A chat on monad's own loop can go on at any model of the list, a local or a paid
-one, once a person agreed that this provider gets it; what an Ollama has is in that list by itself, and `monad model` sets up the
-rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
+one, once a person agreed that this provider gets it; what an Ollama, LM Studio, llama.cpp or vLLM has is in that list by itself, and
+`monad model` sets up the rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
 nothing, or that Claude decides there by itself; the app has no screen for that yet. The phone's general screens, the one for
 questions among them, are in this source tree, and
@@ -36,6 +36,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | The choice of the harness, and another model in a session | `app/harness-options` | both are merged on the computer's side (PR #75): see below. The app's side is not in the source tree |
 | Any model in a chat | `app/any-model`, `app/any-model-switch` | merged on the computer's side: what the loop sends (steps 1 to 3 of the plan, PR #82), providers with names (4), the agreement and the switch (5, PR #84). See below. The app's side is not there |
 | Models that are found by themselves | `app/find-models` | merged on the computer's side (PR #87): Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
+| Other model servers, and models that only talk | `app/more-local-models` | built on the computer's side (steps 10 and 11 of the same plan); its own pull request: see below. Tried on the real LM Studio, llama.cpp and vLLM. The app's side is not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
 | Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side is not there: see below |
@@ -45,6 +46,51 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled. Nothing offers Codex yet: see below |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## Any model in a chat: LM Studio, llama.cpp and vLLM, and models that only talk
+
+Built 2026-12-24 on `app/more-local-models`, from `5a1ebdc2`. Steps 10 and 11 of the plan, its last on the computer's side. The model servers that people run
+beside Ollama are found by themselves too, and a model without tools can be chosen, with a mark. Decision record 0017 has how each is told from any
+other program, what each does with a chat that is too long, and what was tried ("Other model servers"). Nothing is new for the phone: no field, no code and
+no request.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 517 files |
+| `bun run typecheck -- --force` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | ok, 245 of 245 files, 5,216 passed, 0 failed, 18 skipped |
+| 42 changes, each taking one rule out of the finding, the size, the load, the list or the models that only talk | 33 caught at first. For the other nine a test was added, and catches them |
+| the real programs, with monad's own loop: llama.cpp b13368 with one model and as a router, LM Studio (llmster 0.1.6-1), vLLM 0.35.0 | a turn with a tool, a chat taken over and given back, one that is too long, a stop, a server that ends in the middle: all as record 0017 says |
+| Windows and Linux | not run |
+
+### What landed
+
+- **Four more names that need nothing in `providers.json`:** `lm-studio` (port 1234), `llama-cpp` (9931), `llama-cpp-2` (8080) and `vllm` (8000), all on this computer alone
+  (`packages/backends/src/native/servers.ts`). The same programs are recognised under any name of the owner's.
+- **A stranger on such a port** is asked for lists only, once a minute at most, and never gets a chat, a key or a word of one. It is not in the list.
+- **The true size.** The loop goes by what the server says of the model as it is loaded. A model that LM Studio or a router has not loaded is
+  loaded right before the chat, in LM Studio with a size that is enough for a session.
+- **No cut without a word.** A llama.cpp that is known to leave the beginning of a chat out gets none, and one that may drop it in the middle of an answer is told not to.
+- **An answer of another model than the chat's** ends the turn: LM Studio takes whatever is loaded for a name that it does not have.
+- **Models that only talk** are in the list with `Only talks. It cannot read files or run commands.` in the field for a description, an Ollama's too.
+- **`monad model add`** says which program it found, and sends whoever has one on this computer to the name that it has already.
+
+### What a user of monad will notice
+
+- LM Studio, llama.cpp and vLLM are in the list while they run. A chat goes to one only when a person chose it, and agreed where it comes from another provider.
+- Models of an Ollama without tools were counted as left out, and are now in the list with their mark.
+- An entry of any name that leads to one of these programs needs its models no longer in the file. A `contextWindow` there can only make the size smaller.
+- The first message to a model that is not loaded can wait for minutes, until it is.
+
+### Limits that remain
+
+- **Whoever has the port gets the chat** (record 0017, "What remains") holds for these as for Ollama: a program that wants to be taken for one can be.
+- A router's model has no mark until it was loaded once. A vLLM says nothing of tools in its list, and the first message then says how to start it.
+- LM Studio with windows, with its token and with models on another computer (LM Link), a vLLM with a graphics card, and all three on Windows or on another computer were not tried.
+- Any other server is one with a name and an address, as before.
+- The app has no screen for the change of the model yet.
 
 ## Codex behind a gate
 
