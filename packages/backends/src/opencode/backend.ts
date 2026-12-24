@@ -15,7 +15,7 @@ import { AcpClientBackend } from "../acp-client.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
-import { OPENCODE_PROVIDERS, opencodeHome } from "./home.ts";
+import { OPENCODE_PROVIDERS, opencodeHome, reason } from "./home.ts";
 import { endServer, serverOf } from "./server.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
 import { type Heard, tryOpencode } from "./trial.ts";
@@ -189,15 +189,12 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
         throw error;
       }
       if (error instanceof GateError) {
-        throw new BackendSetupError(error.message, forAnyone(error.message));
+        throw reason(error.message);
       }
       throw codeOf(error) === NOT_SIGNED_IN ? new BackendSetupError(SIGN_IN, SIGN_IN) : new BackendSetupError(messageOf(error), "opencode did not start");
     }
   };
 }
-
-/** A sentence for the log, which phones read: without a stop at its end, and without the folders of this computer. */
-const forAnyone = (sentence: string): string => sentence.replace(/, in \/.*?(?=[.,] |$)/g, "").replace(/\.$/, "");
 
 /** Goes on with a conversation, or begins one. One is given up only when opencode does not have it any more, and the log says so. */
 async function converse(acp: AcpClientBackend, known: string | undefined, hooks: BackendHooks): Promise<void> {
@@ -350,7 +347,7 @@ class OpencodeBackend implements SessionBackend {
       }
       const strange = this.start.strange();
       if (strange !== undefined) {
-        this.last = strange;
+        this.last = strange.message;
         this.end();
         return no(params);
       }
@@ -394,9 +391,10 @@ class OpencodeBackend implements SessionBackend {
     try {
       const response = await this.acp.prompt(params, () => {
         try {
-          this.last = this.start.strange();
-          if (this.last !== undefined) {
-            throw new BackendSetupError(this.last, forAnyone(this.last));
+          const strange = this.start.strange();
+          if (strange !== undefined) {
+            this.last = strange.message;
+            throw strange;
           }
           beforeSend();
         } catch (error) {
@@ -416,7 +414,7 @@ class OpencodeBackend implements SessionBackend {
       throw error === kept ? error : this.failed(error, isSent);
     } finally {
       this.answering = false;
-      this.last ??= isSent && this.closing === undefined ? this.start.strange() : undefined;
+      this.last ??= isSent && this.closing === undefined ? this.start.strange()?.message : undefined;
       if (this.last !== undefined) {
         if (isSent) {
           this.hooks.onError({ message: this.last });

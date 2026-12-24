@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join, posix } from "node:path";
-import { monadStateDir } from "@aaroncx/engine";
+import { BackendSetupError, monadStateDir } from "@aaroncx/engine";
 
 type Env = Record<string, string | undefined>;
 
@@ -49,12 +49,20 @@ function hasSomething(path: string): boolean {
   }
 }
 
-/** Why nothing may start with the settings of this computer, in a sentence for a person, or undefined. */
-export function machineSettings(places: string[] = machinePlaces()): string | undefined {
+/** A reason in a sentence for a person: whole for the one at the computer, and for a log that a phone reads without its place and its stop. */
+export const reason = (before: string, place = "", after = ""): BackendSetupError =>
+  new BackendSetupError(`${before}${place}${after}`, `${before}${after}`.replace(/\.$/, ""));
+
+/** Why nothing may start with the settings of this computer, or undefined. */
+export function machineSettings(places: string[] = machinePlaces()): BackendSetupError | undefined {
   const place = places.find(hasSomething);
   return place === undefined
     ? undefined
-    : `This computer has settings for opencode that hold for everybody on it, in ${place}. They can let opencode act without a question, so monad does not start it.`;
+    : reason(
+        "This computer has settings for opencode that hold for everybody on it",
+        `, in ${place}`,
+        ". They can let opencode act without a question, so monad does not start it.",
+      );
 }
 
 /** A provider as opencode's settings name it. */
