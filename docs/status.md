@@ -45,7 +45,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
 | Codex behind a gate | `app/codex-gate` | the gate alone (step 6 of the plan for the harness), attacked and settled; its own pull request: see below |
-| Codex as a harness | `app/codex-harness` | built at the computer (step 7), not merged: see below. A phone reads and answers such a session. That it starts one is step 8 |
+| Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers and settled, not merged: see below. A phone reads and answers such a session. That it starts one is step 8 |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -61,10 +61,11 @@ does not cover.
 |---|---|
 | `bun run lint` | ok, 526 files |
 | `bun run typecheck` | ok, 6 of 6 packages, also for each commit by itself |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,201 pass, 19 skip, 0 fail (250 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,251 pass, 19 skip, 0 fail (250 files) |
 | the tests of Codex, of the list and of the command line, on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | all pass |
 | the login and the look on a Linux that forbids the sandbox | one sentence that says why, and no sign-in |
 | 26 mutations, each taking one rule out | 22 caught. Three more after a test for each was written: the look at the gate's report before the first message, the keys of the shell at the login, the place of the sign-in. One has no test (record 0020, "Tests") |
+| 57 more, each taking out one rule, or a part of one, that the two readers' findings brought (below) | all caught |
 | the login against a made-up issuer on loopback | a link and a code, then signed in; a logout; a login that is refused |
 | a real account, a real model, Windows | not tried |
 
@@ -87,6 +88,26 @@ does not cover.
 - Codex's login takes the old sign-in away before it begins. A login that does not finish says that nobody is signed in now.
 - Where Linux forbids Codex's sandbox, the login printed a whole error beside its sentence.
 - After a run in which nobody could answer, the command line told people to use fix mode and the phone, which Codex has not. It names `monad attach`.
+
+### Found by two readers, and closed
+
+Two readers attacked the branch, one the questions and the cards, one the life of a session and the sign-in. Each finding was tried
+again on the pinned pair before it was settled, and each has a test that failed before.
+
+- **A yes could count for another command.** A model can give two calls one name, and Codex then keeps one question for both: a yes to `ls` ran
+  the other one outside the sandbox. The gate ends Codex when it asks about two things under one name.
+- **A patch could delete a file while its card said "Change".** A file that moves onto itself is gone, and so is one of two that go to one place.
+  A patch that names one place twice gets a no by itself.
+- **"Add" for a file that is there** writes over it. The card says "Replace" and shows the text that goes away, and after a yes monad looks
+  once more: what changed meanwhile is asked about again.
+- **A Codex or a gate that died before the first message** lost every message after it. The gate now reports each message that it lets
+  through, and one that Codex never had waits. The adapter gets no second Codex by itself.
+- **A conversation that Codex cannot open** made a session that nobody could go on with. A new one begins, and the log says so.
+- **A gate that hangs** kept its conversation for good. It is ended after three seconds.
+- **A command that goes on after an answer** could not be stopped from anywhere. The log says that one runs and how to end it.
+- **A login that somebody stops** said nothing, or went on alone. It ends with the command and says that nobody is signed in.
+- **"Not set up"** was said for things that nobody can set up, and a broken sign-in had no next step.
+- Found while settling: where Codex died in the moment of a message, the log said that monad had ended it.
 
 ### What a user of monad will notice
 

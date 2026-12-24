@@ -165,7 +165,7 @@ On a Linux that forbids the sandbox Codex is `not_available`, and the list and t
 ## Tests
 
 `packages/backends/test/codex/calls.test.ts` (the cards), `codex-harness.test.ts` (cards, stop, commands, model and effort through monad's session manager),
-`codex-life.test.ts` (a restart, each crash, a gate that ended Codex, each start that fails), `packages/engine/test/codex-backend.test.ts` (the
+`codex-life.test.ts` (a restart, each crash and each hang, a gate that ended Codex, each start that fails, a conversation that is broken or taken), `packages/engine/test/codex-backend.test.ts` (the
 modes, the idle end, the refused commands), `apps/daemon/test/codex-monadd.test.ts` (a real monadd, a phone and a kill of monadd),
 `app-card-codex.test.ts` (its card on a phone), `apps/cli/test/codex-login.test.ts` (against a made-up issuer) and `codex-run.test.ts` (the
 command line). Those that start Codex start the pinned pair, and judge by the disk. On 2026-12-24 all of them passed on a Mac with Apple's
@@ -178,4 +178,5 @@ last rule has no test, because in one that fails Codex would go to OpenAI's own 
 
 - the owner has signed in once with a real account;
 - the phone is to start such a session: its list, its words for the sign-in, and the app's own tests;
-- the pinned pair moves: the list of refused commands, the words of the adapter that `backend.ts` reads, and the two messages of a call.
+- the pinned pair moves: the list of refused commands, the codes and words of the adapter that `backend.ts` reads, the words of `login status`, and
+  the two messages of a call.
