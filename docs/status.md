@@ -45,7 +45,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
 | Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
-| Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers and settled; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8 |
+| Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8 |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -61,7 +61,7 @@ does not cover.
 |---|---|
 | `bun run lint` | ok, 526 files |
 | `bun run typecheck` | ok, 6 of 6 packages, also for each commit by itself |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,251 pass, 19 skip, 0 fail (250 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip, with main of 2026-12-24 in it | 5,294 pass, 19 skip, 0 fail (250 files) |
 | the tests of Codex, of the list and of the command line, on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | all pass |
 | the login and the look on a Linux that forbids the sandbox | one sentence that says why, and no sign-in |
 | 26 mutations, each taking one rule out | 22 caught. Three more after a test for each was written: the look at the gate's report before the first message, the keys of the shell at the login, the place of the sign-in. One has no test (record 0020, "Tests") |
@@ -108,6 +108,15 @@ again on the pinned pair before it was settled, and each has a test that failed 
 - **A login that somebody stops** said nothing, or went on alone. It ends with the command and says that nobody is signed in.
 - **"Not set up"** was said for things that nobody can set up, and a broken sign-in had no next step.
 - Found while settling: where Codex died in the moment of a message, the log said that monad had ended it.
+
+### Found in the last look and on GitHub's Windows, and closed
+
+- **A Mac takes more for one name than capitals and small letters**, for example a sharp s for ss. A patch that used two such names for one
+  file got a whole card, and after the yes a text was gone. It gets a no by itself now, and the log says so.
+- The log told people at the computer to close a session, which nothing there does. The README fetched Codex after the sign-in. The login said
+  "signed out" where the pinned Codex was missing and nobody was.
+- **On Windows a folder is in use for a moment** after the last program in it has ended, and the end of a session failed for that. It waits now.
+- On Windows the card shows a command with PowerShell around it. Codex is not offered there yet, and this is one of the things to settle first.
 
 ### What a user of monad will notice
 
