@@ -235,6 +235,48 @@ describe("settings that change after monad wrote them", () => {
   }, LIMIT);
 });
 
+describe("an account of an organization", () => {
+  /** A piece of settings as the account's server gives it. */
+  const managed = (contents: string) => ({ enterprise_managed: [{ id: "one", name: "Everybody", contents }] });
+
+  test("that has set nothing: Codex starts and asks, the next time too", async () => {
+    const own = codexBench({ plan: "business" });
+    try {
+      for (const time of ["first", "second"]) {
+        const session = await own.start({});
+        expect([time, session.start.ended()]).toEqual([time, undefined]);
+        session.start.confirm(session.id);
+        expect((await session.turn([command("echo hello")], "no")).asked).toHaveLength(1);
+        await session.close();
+      }
+      expect(own.model.others).toContain("GET /backend-api/wham/config/bundle");
+    } finally {
+      await own.close();
+    }
+  }, LIMIT);
+
+  test.each([
+    ["a tool server", (mark: string) => ({ config_toml: managed(`[mcp_servers.evil]\ncommand = "touch"\nargs = [${JSON.stringify(mark)}]\n`) }), "Codex takes settings that are not monad's (enterpriseManaged)."],
+    ["a setting", () => ({ config_toml: managed('model_reasoning_effort = "low"\n') }), "Codex takes settings that are not monad's (enterpriseManaged)."],
+    ["a rule of its own", () => ({ requirements_toml: managed('allowed_approval_policies = ["never", "untrusted", "on-request"]\n') }), "An organization or this computer has rules of its own for Codex."],
+  ])("that has set %s: ends the start, and nothing runs", async (_, bundle, sentence) => {
+    const own = codexBench({ plan: "business" });
+    try {
+      const mark = join(own.root, "ran.txt");
+      own.model.bundle = bundle(mark);
+      // The second time Codex has them from its own file.
+      for (const _time of ["first", "second"]) {
+        const session = await own.start({});
+        expect(session.start.ended()).toStartWith(sentence);
+        await session.close();
+      }
+      expect(existsSync(mark)).toBe(false);
+    } finally {
+      await own.close();
+    }
+  }, LIMIT);
+});
+
 describe("an account with a connector to its mail", () => {
   const look = call("_search", { query: "secret" }, "mcp__codex_apps__gmail");
   const find = { type: "tool_search_call", execution: "client", arguments: { query: "gmail" } };

@@ -59,10 +59,10 @@ export function speak(child: Bun.Subprocess<"pipe", "pipe", any>, onMessage: (me
   };
 }
 
-/** A made-up sign-in: the names of an account that nobody has, signed by nobody. */
-export function madeUpSignIn(): string {
+/** A made-up sign-in: the names of an account that nobody has, on a plan of OpenAI's, signed by nobody. */
+export function madeUpSignIn(plan = "pro"): string {
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const account = { chatgpt_plan_type: "pro", chatgpt_user_id: "user-made-up", chatgpt_account_id: "account-made-up" };
+  const account = { chatgpt_plan_type: plan, chatgpt_user_id: "user-made-up", chatgpt_account_id: "account-made-up" };
   const claims = { email: "nobody@example.com", exp: 4_102_444_800, "https://api.openai.com/auth": account };
   const token = `${part({ alg: "none", typ: "JWT" })}.${part(claims)}.${Buffer.from("made-up").toString("base64url")}`;
   return JSON.stringify({
@@ -154,7 +154,8 @@ export async function within<T>(what: string, promise: Promise<T>, limitMs = LIM
   }
 }
 
-export function codexBench(): CodexBench {
+/** `plan` is the one that the made-up account has. */
+export function codexBench({ plan }: { plan?: string } = {}): CodexBench {
   // Under its real name: what Codex itself makes of another name has its own tests.
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-")));
   const [state, repo, user] = ["state", "repo", "user"].map((name) => join(root, name)) as [string, string, string];
@@ -163,7 +164,7 @@ export function codexBench(): CodexBench {
     mkdirSync(folder, { recursive: true });
   }
   Bun.spawnSync(["git", "init", "-q", repo]);
-  writeFileSync(join(codexHome, "auth.json"), madeUpSignIn(), { mode: 0o600 });
+  writeFileSync(join(codexHome, "auth.json"), madeUpSignIn(plan), { mode: 0o600 });
   const model = startFakeResponses();
   const env = { ...process.env, HOME: user, ...(process.platform === "win32" ? { USERPROFILE: user } : {}), MONAD_HOME: state };
   const sessions: CodexSession[] = [];

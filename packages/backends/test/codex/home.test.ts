@@ -123,7 +123,7 @@ describe("nothing starts", () => {
 });
 
 test("what Codex makes there by itself is known", () => {
-  for (const name of ["auth.json", "auth.lock", "state_5.sqlite", "state_5.sqlite-wal", "sessions/2026/one.jsonl", "skills/.system/one/SKILL.md", "installation_id", "config.toml.123.tmp"]) {
+  for (const name of ["auth.json", "auth.lock", "state_5.sqlite", "state_5.sqlite-wal", "sessions/2026/one.jsonl", "skills/.system/one/SKILL.md", "installation_id", "config.toml.123.tmp", "cloud-config-bundle-cache.json"]) {
     put(join(home, name));
   }
   expect(strangeSettings(home, machine)).toBeUndefined();

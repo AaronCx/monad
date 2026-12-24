@@ -17,6 +17,8 @@ export interface FakeResponses {
   others: string[];
   /** The names of the connector tools that were called at the account's server. */
   connectorCalls: string[];
+  /** The settings of the account's organization, as its server gives them to a plan that can have some. */
+  bundle: Record<string, unknown>;
   /** How long the model takes for each answer. */
   delayMs: number;
   stop(): void;
@@ -94,7 +96,7 @@ export function startFakeResponses(): FakeResponses {
   const others: string[] = [];
   const connectorCalls: string[] = [];
   let count = 0;
-  const fake = { next, requests, others, connectorCalls, delayMs: 0 };
+  const fake = { next, requests, others, connectorCalls, bundle: {}, delayMs: 0 };
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -112,6 +114,9 @@ export function startFakeResponses(): FakeResponses {
         others.push(`${request.method} ${pathname}`);
         if (pathname.endsWith("/models")) {
           return Response.json({ models: [] });
+        }
+        if (pathname.endsWith("/config/bundle")) {
+          return Response.json(fake.bundle);
         }
         return pathname.endsWith("/mcp") && request.method === "POST"
           ? connectorAnswer(JSON.parse(text), connectorCalls)

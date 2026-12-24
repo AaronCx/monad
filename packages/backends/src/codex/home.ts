@@ -47,6 +47,9 @@ const CODEX_MAKES = [
   /^\w+\.sqlite(-shm|-wal|-journal)?$/,
   /^(\.sandbox_migration|installation_id|version\.json|models_cache\.json|history\.jsonl|session_index\.jsonl)$/,
   /^(\.tmp|tmp|cache|log|db-backups|sessions|archived_sessions|shell_snapshots|skills|thread-writer-locks)$/,
+  // What the organization of an account has set, or that it has set nothing. It counts as settings, and those the gate
+  // sees in Codex's answers.
+  /^cloud-config-bundle-cache\.json$/,
   // The sandbox on Windows.
   /^(\.sandbox|\.sandbox-bin|\.sandbox-secrets|cap_sid)$/,
   // Finder.
