@@ -59,10 +59,14 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
   api.judge = judge;
   const dbPath = join(place.root, "monad.db");
   const asked: Array<{ title?: string | null; options: string[] }> = [];
-  const will = { answer };
+  const will = { answer, words: undefined as string | undefined };
   const person: SessionClient = {
     onEvent() {},
     requestPermission: async ({ toolCall, options }) => {
+      const { words } = will;
+      if (words !== undefined) {
+        queueMicrotask(() => manager.submit(id, { promptId: words, text: words, deviceId: "phone", signed: true, withDenial: true }));
+      }
       asked.push({ title: toolCall.title, options: options.map(({ optionId, kind }) => `${kind} ${optionId}`) });
       return { outcome: { outcome: "selected", optionId: options.find(({ kind }) => kind === will.answer)?.optionId as string } };
     },
@@ -702,6 +706,29 @@ describe("a plan", () => {
       await session.send("go on");
       expect(session.asked.slice(2).map(({ title }) => title)).toEqual(["touch acted.txt", expect.stringContaining("written.txt")]);
       expect([place.made(), session.errors(), session.now()]).toEqual([[], [], "auto"]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("that a person refused with words: they wait until the session asks, and the log says so", async () => {
+    const calls: ToolCall[] = [];
+    const session = await deciding(calls);
+    try {
+      session.choose();
+      const file = await plan(session, calls);
+      calls.push(write(file), approval);
+      session.will.words = "make the second step smaller";
+      await session.send();
+      session.will.words = undefined;
+      const queue = () => session.manager().queue(session.id);
+      expect([session.ends().at(-1), queue()]).toMatchObject(["cancelled", { heldFor: "asking", prompts: [{ text: "make the second step smaller" }] }]);
+      expect(session.errors()).toEqual([expect.stringContaining("A message waits: Claude decides by itself in this session")]);
+      const requests = session.api.sent.length;
+      expect(session.manager().askAgain(session.id)).toBe(true);
+      await session.until(() => session.ends().length === 3);
+      expect(session.api.sent.slice(requests).some((text) => text.includes("make the second step smaller"))).toBe(true);
+      expect([queue().prompts, session.now()]).toEqual([[], "ask"]);
     } finally {
       await session.close();
     }

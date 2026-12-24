@@ -708,7 +708,7 @@ first two words are those of `waits` ("Model and effort"), and mean the same:
 |---|---|---|
 | `message` | after a stop, after an answer that failed or that the agent broke off, after a restart, where a phone may not write any more, and for everything that is none of the others | with a person's message, and where messages are not signed also as one is taken back |
 | `choice` | the vendor refused the model or the effort, or nobody agreed to its provider yet (record 0017) | with another choice alone, too, and an agreement is one |
-| `asking` | nothing asks in the session, or Claude decides there, and the first message was not signed for that (record 0018), also after that one was taken back | by itself once the session asks again, too |
+| `asking` | nothing asks in the session, or Claude decides there, and the first message was not signed for that (record 0018), also after that one was taken back. Or Claude decided, and broke its answer off after a denial with words, which wait | by itself once the session asks again, too |
 | `switch` | the first message may not go out while a switch to fix mode or, where nothing asked, to a review runs | by itself when the switch fails, too. After one that works it is `message` |
 
 A message lets the queue try whatever the word is, signed where messages are signed. It does not help a first message that may never

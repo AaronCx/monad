@@ -294,7 +294,11 @@ fix mode or to a review neither, and after a new start of monadd every queue wai
 message sends these too. A queue that waits because somebody pressed Stop is another thing: that waits for a person, and where
 nothing asks only a message that may go there is one. A queue after an answer that failed, or that the agent broke off, waits for a
 person too. Where the session asks, the words of a denial let it go on after such a break. Where nothing asks they do not: they
-wait with the rest, with no line in the log, also after the session asks again, and the person's next message sends them.
+wait with the rest, with no line in the log, also after the session asks again, and the person's next message sends them. In `auto` such
+a break is the usual end after a plan that was refused (MEASURED), where a person is most likely to say what else to do. So there these words
+wait as they do after every other answer: for the session to ask again, with `"heldFor": "asking"` and the line above, and then they go.
+What was sent before them waits for that too, or for the next message, since the words let nothing go. After an answer that failed, or that
+somebody stopped, they wait with the rest there as well.
 A message that waited for another choice of the model since before (record 0017) waits for that choice, or for a message, also after.
 
 ## At the phone
@@ -495,13 +499,15 @@ for each change in a session.
 
 ## Tests
 
-For `auto`: `packages/backends/test/vendor-auto.test.ts` (the pinned Claude Code behind monad's own session manager, with a
-judge that agrees, objects, says nothing, fails, says rubbish or is not there; a model without the mode; the person's rules; a
-hostile repository; another address in the person's files; what is read; the memory that later sessions read; what goes beyond the answer; what happens after it, and to what ran before
-it; "ask again" in the middle; a new start of monadd; the words of a denial and a message of the computer; the plan, over several messages),
-`claude-decides.test.ts` (the platform, the version, the address with every file and setting that counts, the folders of the memory, and the options of such a process), `packages/engine/test/permissions-auto.test.ts` (which message starts one, that it ends with
-its answer, every end, a right that is lost in the middle, a vendor that does not stop, another monadd), and in the files below the door with `auto-examples.json`,
-and the commands.
+For `auto`: `packages/backends/test/vendor-auto.test.ts` (the pinned Claude Code behind monad's own session manager, with a judge that
+agrees, objects, says nothing, fails, says rubbish or is not there; a model without the mode; the person's rules; a hostile repository;
+another address in the person's files; what is read; the memory that later sessions read; what goes beyond the answer; what happens after
+it, and to what ran before it; "ask again" in the middle; a new start of monadd; the words of a denial, also those with a refused plan, and
+a message of the computer; the plan, over several messages and until it is over; what a program of the person's gets of monad's variables),
+`claude-decides.test.ts` (the platform, the version, the address with every file and setting that counts, the folders of the memory, and the
+options of such a process), `packages/engine/test/permissions-auto.test.ts` (which message starts one, that it ends with its answer, every
+end, a right that is lost in the middle, a vendor that does not stop, another monadd), and in the files below the door with
+`auto-examples.json`, and the commands.
 
 `packages/engine/test/permissions.test.ts` (which sessions, which phones, when monad says yes, every message, every end, two
 monadds with real locks and one that is killed; what waits, what it says and what lets it go; a database that is locked),

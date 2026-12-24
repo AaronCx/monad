@@ -297,6 +297,62 @@ describe("the vendor decides", () => {
     expect([s.now().permissions, s.now().turns[0]?.text]).toEqual(["ask", "rather this"]);
   });
 
+  // Claude Code breaks its answer off after a plan that a person refused, where they are most likely to say what else to do.
+  test("so do those after which the vendor breaks its answer off, whatever was sent before and after them", async () => {
+    for (const before of [false, true]) {
+      const s = await setup();
+      const turn = await s.turn();
+      const queued = [...(before ? ["before"] : []), "words", "after"];
+      for (const text of queued) {
+        s.manager.submit(s.id, s.message({ promptId: text, text, ...(text === "words" ? { withDenial: true } : {}) }));
+      }
+      turn.end("cancelled");
+      await s.idle();
+      const waits = () => [s.manager.queue(s.id).heldFor, s.manager.queue(s.id).prompts.map(({ promptId }) => promptId)];
+      expect([waits(), s.log("error").map(({ promptId, heldFor }) => [promptId, heldFor])]).toEqual([["asking", queued], [["words", "asking"]]]);
+      if (before) {
+        // The next message that Claude may decide about sends what may go, in its order, and nobody is told of the same words again.
+        s.manager.submit(s.id, s.message({ promptId: "last", text: "last" }));
+        await until(() => s.now().turns.at(-1)?.text === "before", "the one before them");
+        expect(s.now().permissions).toBe("auto");
+        s.now().turns.at(-1)?.end();
+        await s.idle();
+        expect([waits(), s.log("error").length]).toEqual([["asking", ["words", "after", "last"]], 1]);
+      }
+      expect(s.manager.askAgain(s.id)).toBe(true);
+      for (const text of before ? ["words", "after", "last"] : ["words", "after"]) {
+        await until(() => s.now().turns.at(-1)?.text === text, text);
+        expect(s.now().permissions).toBe("ask");
+        s.now().turns.at(-1)?.end();
+      }
+      await s.idle();
+    }
+  });
+
+  test("not where somebody stopped the answer or it failed: then all of it waits for a message, as in every session", async () => {
+    for (const how of ["stopped", "failed"] as const) {
+      const s = await setup();
+      const turn = await s.turn();
+      s.manager.submit(s.id, s.message({ promptId: "words", withDenial: true }));
+      how === "stopped" ? await s.manager.cancel(s.id) : await s.now().close();
+      turn.end("cancelled");
+      await s.idle();
+      expect([how, s.manager.queue(s.id)]).toMatchObject([how, { held: true, heldFor: "message", prompts: [{ promptId: "words" }] }]);
+      expect(s.log("error").filter(({ heldFor }) => heldFor !== undefined)).toEqual([]);
+    }
+  });
+
+  test("words that were sent just before somebody has the session ask go out, and the vendor asks then", async () => {
+    const s = await setup();
+    await s.turn();
+    s.manager.submit(s.id, s.message({ promptId: "words", text: "words", withDenial: true }));
+    expect(s.manager.askAgain(s.id)).toBe(true);
+    await until(() => s.now().turns.at(-1)?.text === "words", "the words");
+    expect(s.now().permissions).toBe("ask");
+    s.now().turns.at(-1)?.end();
+    await s.idle();
+  });
+
   test("a question that it asks goes to a person, and the log says of every other call that Claude decided", async () => {
     const s = await setup();
     const turn = await s.turn();
