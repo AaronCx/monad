@@ -46,13 +46,17 @@ enum StartStep: String, CaseIterable {
     case noneWorksOlder = "40-new-session-none-works-older"
     /// The computer does not offer the chosen one any more.
     case modelGone = "41-new-session-model-gone"
+    /// After a tap on another model, which does not have the effort of before.
+    case effortLost = "41-new-session-effort-lost"
+    /// The computer is there, and the key that a finger unlocks is void.
+    case cannotConfirm = "41-new-session-cannot-confirm"
     case unfolded = "42-new-session-unfolded"
     case large = "43-new-session-large"
 
     private var offered: [JSONValue] {
         switch self {
         case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
-        case .whyNot, .modelGone, .large: [Offered.claude(), Offered.noModel]
+        case .whyNot, .modelGone, .effortLost, .cannotConfirm, .large: [Offered.claude(), Offered.noModel]
         case .noneWorks: [Offered.claude("not_installed", models: nil, hint: "Claude Code is not set up for monad. On the computer run: monad harness"), Offered.unreadable]
         case .noneWorksOlder: [Offered.claude("not_signed_in", models: nil)]
         case .unfolded: [Offered.claude(), Offered.qwen()]
@@ -62,6 +66,7 @@ enum StartStep: String, CaseIterable {
     func stage() async throws -> Gallery.Stage {
         let demo = Demo(pace: .milliseconds(1))
         await demo.studio.set(backends: offered)
+        if self == .cannotConfirm { demo.phone.loseApprovalKeys() }
         if self == .noneWorksOlder { await demo.studio.set(harnessCapabilities: []) }
         await demo.start(only: ["Studio"])
         // Open it is a sheet, which is less wide than the phone.
@@ -77,7 +82,10 @@ enum StartStep: String, CaseIterable {
         case .modelGone:
             await demo.studio.set(backends: [Offered.claude(models: [Offered.sonnet, Offered.haiku]), Offered.noModel])
             await demo.app.machines.first?.refresh()
-        case .noneWorks, .noneWorksOlder, .unfolded: break
+        case .effortLost:
+            new.effort = "max"
+            new.model = new.models.first { $0.name == "Sonnet 5.5" }
+        case .noneWorks, .noneWorksOlder, .cannotConfirm, .unfolded: break
         }
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
         return Gallery.Stage(view: AnyView(NavigationStack { NewSessionScreen(new: new) { _ in } }))
@@ -90,6 +98,8 @@ enum StartStep: String, CaseIterable {
         case .noneWorks: new.shown.noneWorks && new.model == nil
         case .noneWorksOlder: new.shown.noneWorks && !new.shown.showsHarnesses
         case .modelGone: new.modelNotice != nil && !new.canStart
+        case .effortLost: new.effortNotice != nil && new.canStart
+        case .cannotConfirm: new.keyNotice != nil && new.model != nil && !new.canStart
         case .unfolded: true
         }
     }
