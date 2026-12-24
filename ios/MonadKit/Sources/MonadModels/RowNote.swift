@@ -5,6 +5,8 @@ import MonadKit
 public struct RowNote: Equatable, Sendable {
     public var words: String
     public var said: String?
+    /// Beside an error whose words do not name it: who had the chat then, as far as the log says that. It is not who said these words. Shown as it is.
+    public var provider: String?
 
     /// Nil for a row that is no note. `info` has the names of the models, and `mine` is the id that the computer has for this phone. `isMonad`: the
     /// chat is on the computer's own loop.
@@ -33,4 +35,25 @@ public struct RowNote: Equatable, Sendable {
     }
 
     init(words: String, said: String? = nil) { (self.words, self.said) = (words, said) }
+
+    /// The words of a server or of a gateway, as "Bad Gateway", name nobody. `now` is what the chat is on, where nothing changed that after this row.
+    /// An answer under way can still come from the model of before, so a change in the middle of its turn says something only where the provider stayed.
+    static func provider(of row: TranscriptRow, in rows: [TranscriptRow], now: String?) -> String? {
+        guard case .failure(let message) = row.content else { return nil }
+        let before = rows.prefix { $0.position < row.position }, turn = before.last(where: \.isPrompt)?.position ?? 0
+        let changes = before.compactMap { row in if case .options(let change) = row.content { (at: row.position, to: change.backend) } else { nil } }
+        let during = changes.filter { $0.at > turn }.map(\.to)
+        let start = changes.last { $0.at < turn }?.to ?? (during.isEmpty ? now : nil)
+        // As the row of a change names it: what the provider was called then, nobody knows now.
+        let providers = Set(([start] + during).map { $0.flatMap(LoopModel.init)?.provider })
+        guard providers.count == 1, let provider = providers.first ?? nil, !isNamed(provider, in: message) else { return nil }
+        return Exact.shown(provider)
+    }
+
+    /// As a word: the "pc" in "rpc" is none.
+    private static func isNamed(_ provider: String, in message: String) -> Bool {
+        let message = message.lowercased()
+        func isWord(_ character: Character?) -> Bool { character.map { $0.isLetter || $0.isNumber } ?? false }
+        return message.ranges(of: provider.lowercased()).contains { !isWord(message[..<$0.lowerBound].last) && !isWord(message[$0.upperBound...].first) }
+    }
 }

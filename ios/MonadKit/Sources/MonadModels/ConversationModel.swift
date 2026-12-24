@@ -382,7 +382,12 @@ public final class ConversationModel: Identifiable {
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {
         if let held = row.held { return RowNote(words: ModelWords.messageHeld, said: held.message) }
-        return RowNote(row.content, info: machine.info, mine: deviceId, isMonad: canChangeProvider)
+        var note = RowNote(row.content, info: machine.info, mine: deviceId, isMonad: canChangeProvider)
+        guard canChangeProvider else { return note }
+        // The news of the session can be ahead of its rows, and then the options are not read yet.
+        let isSame = lastChoice < row.position && options?.backend == summary?.backend
+        note?.provider = RowNote.provider(of: row, in: window.rows, now: isSame ? present : nil)
+        return note
     }
 
     // MARK: On screen

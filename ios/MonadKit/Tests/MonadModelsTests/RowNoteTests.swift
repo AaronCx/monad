@@ -102,4 +102,66 @@ import Testing
             RowNote(.refused(OptionRefused(refused: .effort, promptId: "p", waits: .choice)))
                 == RowNote(words: "The agent did not get a message: the effort was not accepted."))
     }
+
+    // MARK: An error in the words of a server
+
+    private static func rows(_ contents: [TranscriptRow.Content]) -> [TranscriptRow] {
+        contents.enumerated().map { TranscriptRow(position: Int64($0 + 1), lastSeq: Int64($0 + 1), ts: "", content: $1) }
+    }
+    nonisolated private static func on(_ backend: String) -> TranscriptRow.Content { .options(OptionsChanged(backend: backend)) }
+    nonisolated private static let (go, failed) = (TranscriptRow.Content.prompt(text: "go", id: nil), TranscriptRow.Content.failure(message: "Bad Gateway"))
+
+    /// Such words name nobody. Who had the chat is known where the log says it, or where nothing changed since.
+    @Test(arguments: [
+        ([go, failed], "native:pc/qwen", "pc"), ([go, failed], nil, nil), ([go, failed], "claude-acp", nil),
+        // The last change before the message counts, whatever the chat is on now.
+        ([on("native:pc/qwen"), on("native:openrouter/a/b"), go, failed], "native:pc/qwen", "openrouter"),
+        ([on("native:pc/qwen"), go, .agent(text: "ok", messageId: nil), failed], nil, "pc"), ([on("claude-acp"), go, failed], "native:pc/qwen", nil),
+        // One in the middle of the turn counts for it or not, and nobody says which.
+        ([on("native:pc/qwen"), go, on("native:openrouter/a/b"), failed], "native:openrouter/a/b", nil), ([go, on("native:pc/qwen"), failed], "native:pc/qwen", nil),
+        ([on("native:pc/qwen"), go, on("native:pc/llama"), failed], nil, "pc"),
+        // The rows can begin in the middle of a turn.
+        ([on("native:pc/qwen"), failed], "native:pc/qwen", nil), ([failed], "native:pc/qwen", "pc"),
+    ] as [([TranscriptRow.Content], String?, String?)]) func whoHadTheChatWhenAnErrorCame(contents: [TranscriptRow.Content], now: String?, provider: String?) throws {
+        let rows = Self.rows(contents)
+        #expect(RowNote.provider(of: try #require(rows.last), in: rows + Self.rows([Self.go]), now: now) == provider)
+    }
+
+    /// monad's own sentences have the name, and a server can say its own.
+    @Test(arguments: [
+        ("pc does not answer. It may be off or asleep. Try again later or choose another model.", nil), ("A request to pc failed (HTTP 502).", nil), ("PC: busy", nil),
+        ("rpc error: Unavailable", "pc"), ("Service Unavailable", "pc"), ("", "pc"),
+    ] as [(String, String?)]) func aNameThatIsThereIsNotAdded(message: String, provider: String?) {
+        let rows = Self.rows([Self.go, .failure(message: message)])
+        #expect(RowNote.provider(of: rows[1], in: rows, now: "native:pc/qwen") == provider)
+    }
+
+    /// Only an error has it, and a name is text of somebody.
+    @Test func nothingElseHasAProvider() {
+        for content in [Self.go, .stopped(reason: "refusal"), Self.on("native:pc/qwen"), .other(kind: "checks")] {
+            #expect(RowNote.provider(of: Self.rows([content])[0], in: Self.rows([content]), now: "native:pc/qwen") == nil)
+        }
+        #expect(RowNote.provider(of: Self.rows([Self.failed])[0], in: [], now: "native:p\u{202E}c/qwen") == #"p\u{202E}c"#)
+    }
+
+    /// In a chat: the row says it as long as that is known. After a change nobody can say any more what the chat was on before, unless the log has that
+    /// too.
+    @Test(arguments: [[], ["details-v1"], ["details-v1", "providers-v1"]] as [Set<String>]) @MainActor func theNoteOfAnErrorInAChat(lacks: Set<String>) async throws {
+        let screen = try await SwitchScreen(lacks: lacks)
+        func fails() async throws -> RowNote? {
+            await screen.host.add(.error, ["message": "Bad Gateway"], to: screen.session)
+            try await eventually("its row") { screen.talk.items.last.map { $0.row.content == Self.failed } == true }
+            return screen.talk.note(on: try #require(screen.talk.items.last).row)
+        }
+        let first = try await fails()
+        #expect(first?.words == "An error was reported:" && first?.said == "Bad Gateway" && first?.provider == (lacks.isEmpty ? "pc" : nil))
+        guard !lacks.contains("providers-v1") else { return await screen.end() }
+        let row = try #require(screen.talk.items.last).row
+        try await screen.airAgrees(to: SwitchScreen.claude)
+        try await eventually("the news") { screen.marked == SwitchScreen.claude && screen.talk.items.last?.id != row.id }
+        #expect(screen.talk.note(on: row)?.provider == nil)
+        await screen.host.add(.prompt, ["text": "go"], to: screen.session)
+        #expect(try await fails()?.provider == "anthropic")
+        await screen.end()
+    }
 }
