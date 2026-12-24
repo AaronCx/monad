@@ -131,7 +131,7 @@ public final class ConversationModel: Identifiable {
         /// Nor to the one that the chat is on, which was to send this message.
         case unsureAgain(String)
         /// Nor to the yes on this page.
-        case unsureYes(AgreementPage)
+        case unsureYes(AskedYes)
     }
 
     /// What came of a tap on a model.
@@ -246,9 +246,13 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private let choosing: Shown<[ModelGroup]>
     /// The page that says who gets this chat, until the person has decided. It is kept here because the screen is another one after folding: one
     /// that finds a page shows it. Only `notNow`, an answer of the computer, or the end of the last screen ends it.
-    public private(set) var agreement: AgreementPage?
-    /// The moment that a sentence stays on screen before the yes under it counts.
-    @ObservationIgnored private var settling: Task<Void, Never>?
+    public private(set) var agreement: AgreementPage? {
+        get { asking.page }
+        set { asking.page = newValue }
+    }
+    @ObservationIgnored private let asking: OpenPage
+    /// The yes under it.
+    @ObservationIgnored private var yes: AskedYes?
     /// Goes up with every connection of the feed.
     private var connections = 0
     /// Of each message the newest refusal that came. They are kept apart, because the window can be elsewhere.
@@ -290,6 +294,7 @@ public final class ConversationModel: Identifiable {
         self.machine = machine
         self.backoff = backoff
         choosing = Shown { await machine.pause($0) }
+        asking = OpenPage { await machine.pause($0) }
     }
 
     public var summary: SessionSummary? { machine.summary(of: session) }
@@ -1465,7 +1470,7 @@ public final class ConversationModel: Identifiable {
         case .unsure(let change, let before) where options.map({ !$0.has(change) || $0.runsOn == before }) ?? true: return ModelWords.unsure(machine.name)
         case .unsureMove(let backend) where present != backend: return ModelWords.unsure(machine.name)
         case .unsureAgain(let message) where machine.heldIds(in: session)?.contains(message) == true: return ModelWords.unsureAgain
-        case .unsureYes(let page) where !page.isDone(on: present) && !items.contains(where: { isYes($0.row, on: page) }): return ModelWords.unsureYes(machine.name)
+        case .unsureYes(let yes) where !yes.isDone(on: present) && !items.contains(where: { isRow($0.row, of: yes) }): return ModelWords.unsureYes(machine.name)
         default: return options == nil && hasMissedOptions ? ModelWords.noOptions(machine.name) : nil
         }
     }
@@ -1650,16 +1655,7 @@ public final class ConversationModel: Identifiable {
 
     /// What of the sentence on the page is on screen, each time that this changes: also when something covers it, and then it is nothing. `page` is
     /// the id for which it was measured.
-    public func saw(_ reading: Reading, of page: AgreementPage.ID) {
-        guard let agreement, agreement.id == page, agreement.reading != reading else { return }
-        settling?.cancel()
-        self.agreement?.saw(reading)
-        guard reading.isComplete else { return }
-        settling = Task { [weak self, machine] in
-            await machine.pause(.seconds(1))
-            if !Task.isCancelled, self?.agreement?.id == page { self?.agreement?.canSign = true }
-        }
-    }
+    public func saw(_ reading: Reading, of page: AgreementPage.ID) { asking.saw(reading, of: page) }
 
     /// In the place of the yes, where this phone cannot give one.
     public var whyNoYes: String? { machine.isKeyGone ? ModelWords.noKey : nil }
@@ -1668,7 +1664,7 @@ public final class ConversationModel: Identifiable {
     /// when the chat goes on at this model.
     @discardableResult
     public func agree() async -> Bool {
-        guard let page = agreement, page.canSign, whyNoYes == nil, !isChoosing else { return false }
+        guard let page = agreement, let yes, page.canSign, whyNoYes == nil, !isChoosing else { return false }
         let (now, due) = (summary, due)
         (isChoosing, outcome) = (true, nil)
         agreement?.isBusy = true
@@ -1681,7 +1677,7 @@ public final class ConversationModel: Identifiable {
             await take(answer, of: page.entry.id, after: now)
             isDone = true
         } catch {
-            isDone = await counted(page, despite: error, isOut: isOut)
+            isDone = await counted(yes, despite: error, isOut: isOut)
         }
         if isDone { agreement = nil }
         await chosen(isDone: isDone, for: due)
@@ -1751,25 +1747,25 @@ public final class ConversationModel: Identifiable {
             outcome = .refused(ModelWords.nobodyNamed(machine.name))
             return false
         }
-        agreement = AgreementPage(entry, note: note, before: present, since: known)
+        (agreement, yes) = (AgreementPage(entry, note: note), AskedYes(backend: entry.id, before: present, since: known))
         return true
     }
 
     /// What becomes of the page when the yes got no 200, and whether that counted all the same. `isOut`: it went out. Before that it needs a number and
     /// a finger, and what fails there is not said of the yes.
-    private func counted(_ page: AgreementPage, despite failure: MachineFailure, isOut: Bool) async -> Bool {
+    private func counted(_ yes: AskedYes, despite failure: MachineFailure, isOut: Bool) async -> Bool {
         switch failure {
         case _ where !isOut, .refused(_, "signature_invalid", _): agreement?.stays(machine.words(for: failure))
         case .refused(_, "nonce_refused", _): agreement?.stays(ModelWords.tooLate)
         // The settings are others since the page opened. What they say now is read before anything is signed, also when it reads the same.
-        case _ where failure.needsAgreement: _ = await ask(about: page.entry.id, note: ModelWords.settingsChanged(machine.name))
+        case _ where failure.needsAgreement: _ = await ask(about: yes.backend, note: ModelWords.settingsChanged(machine.name))
         case _ where failure.mayHaveRun:
             async let log = try? machine.client.events(of: session)
             let now = await readPresent(), events = await log?.events ?? []
-            if page.isDone(on: now) || events.contains(where: { $0.kind == .optionsChanged && page.isDone(by: OptionsChanged(payload: $0.payload), at: $0.seq, mine: deviceId) }) {
+            if yes.isDone(on: now) || events.contains(where: { $0.kind == .optionsChanged && yes.isDone(by: OptionsChanged(payload: $0.payload), at: $0.seq, mine: deviceId) }) {
                 return true
             }
-            (agreement, outcome) = (nil, .unsureYes(page))
+            (agreement, outcome) = (nil, .unsureYes(yes))
         default:
             agreement = nil
             await refused(failure)
@@ -1777,8 +1773,8 @@ public final class ConversationModel: Identifiable {
         return false
     }
 
-    /// Whether this row is the agreement of this phone on that page.
-    private func isYes(_ row: TranscriptRow, on page: AgreementPage) -> Bool {
-        if case .options(let change) = row.content { page.isDone(by: change, at: row.position, mine: deviceId) } else { false }
+    /// Whether this row of the conversation is that yes.
+    private func isRow(_ row: TranscriptRow, of yes: AskedYes) -> Bool {
+        if case .options(let change) = row.content { yes.isDone(by: change, at: row.position, mine: deviceId) } else { false }
     }
 }

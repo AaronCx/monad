@@ -102,6 +102,7 @@ public final class NewSessionModel {
     public private(set) var isBusy = false
 
     @ObservationIgnored private let choosing: Shown<ModelOffer>
+    @ObservationIgnored private let asking: OpenPage
     /// What stood there when the person began to choose.
     var frozen: ModelOffer? { choosing.frozen }
     /// The harness that was tapped although it cannot be chosen.
@@ -123,6 +124,7 @@ public final class NewSessionModel {
     public init(_ app: AppModel, machine: MachineModel? = nil) {
         self.app = app
         choosing = Shown(pause: app.environment.pause)
+        asking = OpenPage(pause: app.environment.pause)
         // The sheet awaits the initial load. Only a subsequent computer selection schedules another one.
         selectedMachine = machine ?? app.machines.first { $0.id == app.filter } ?? app.machines.first { $0.reach.isOnline } ?? app.machines.first
     }
@@ -316,9 +318,10 @@ public final class NewSessionModel {
     // MARK: Who gets it
 
     /// The page that says who gets the chat, while it is open. It is over the sheet, on which everything stays.
-    public private(set) var page: StartPage?
-    /// The moment that a sentence stays on screen before a tap under it counts.
-    @ObservationIgnored private var settling: Task<Void, Never>?
+    public private(set) var page: AgreementPage? {
+        get { asking.page }
+        set { asking.page = newValue }
+    }
 
     /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.
     private func entry(of model: ModelItem) -> MachineInfo.Backend? { machine?.info?.backends?.first { $0.id == model.backend } }
@@ -332,7 +335,7 @@ public final class NewSessionModel {
     /// Opens the page. Nothing is sent.
     public func next() {
         guard canStart, page == nil, needsPage, let entry else { return }
-        (page, isOpen) = (StartPage(entry), false)
+        (page, isOpen) = (AgreementPage(entry), false)
     }
 
     /// Back to the sheet. Nothing was sent, and nothing is remembered.
@@ -348,19 +351,10 @@ public final class NewSessionModel {
 
     /// What of the sentence on the page is on screen, each time that this changes: also when something covers it, and then it is nothing. `page` is
     /// the id for which it was measured.
-    public func saw(_ reading: Reading, of page: StartPage.ID) {
-        guard let now = self.page, now.id == page, now.reading != reading else { return }
-        settling?.cancel()
-        self.page?.saw(reading)
-        guard reading.isComplete else { return }
-        settling = Task { [weak self, pause = app.environment.pause] in
-            await pause(.seconds(1))
-            if !Task.isCancelled, self?.page?.id == page { self?.page?.canSign = true }
-        }
-    }
+    public func saw(_ reading: Reading, of page: AgreementPage.ID) { asking.saw(reading, of: page) }
 
     /// Asks once more who gets the chat, right before the person confirms. Where it is not what they read, nothing is signed.
-    private func isStillSo(_ page: StartPage, on machine: MachineModel) async -> Bool {
+    private func isStillSo(_ page: AgreementPage, on machine: MachineModel) async -> Bool {
         if let failure = await machine.askForOffer() {
             self.page?.stays(machine.words(for: failure))
             return false
@@ -374,7 +368,7 @@ public final class NewSessionModel {
     private func showWhoGetsItNow(on machine: MachineModel) {
         // Why nothing can start with it stands on the sheet then.
         guard let entry, entry.provider != nil, !modelUnavailable else { return backToTheSheet() }
-        page = StartPage(entry, note: ModelWords.changedBeforeTheStart(machine.name))
+        page = AgreementPage(entry, note: ModelWords.changedBeforeTheStart(machine.name))
     }
 
     /// What stood on the sheet of all this, for the computer to compare. Nil for one that would refuse the field.
@@ -402,8 +396,10 @@ public final class NewSessionModel {
         guard canStart, page?.canSign != false, let machine, let model, let named else { return nil }
         let provider = page.map(\.entry.provider) ?? entry?.provider
         (isBusy, isOpen, problem, isOfPlace) = (true, false, nil, false)
+        page?.isBusy = true
         defer {
             isBusy = false
+            page?.isBusy = false
             takeHeld()
             lookIfDue()
         }

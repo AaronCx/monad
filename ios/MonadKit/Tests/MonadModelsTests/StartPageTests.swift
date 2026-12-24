@@ -135,6 +135,29 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// It is the page of a chat that goes to another provider, with the sentence whole and nothing beside it. There is no way back while the tap under
+    /// it is under way, and after it there is one, whatever came of it.
+    @Test func whileTheStartIsUnderWay() async throws {
+        let (stage, new) = try await open("native:pc/llama"), gate = Gate()
+        new.next()
+        let page: AgreementPage = try #require(new.page)
+        #expect(page.title == "llama" && page.sentence == ask(stage, "native:pc/llama").map(Exact.shown) && !page.isBusy)
+        try await new.readPage()
+        await stage.host.refuse("POST /sessions", 401, "nonce_refused")
+        await stage.line.after("POST sessions") { await gate.wait() }
+        let start = Task { await new.start() }
+        try await eventually("it is out") { await gate.isWaitedFor }
+        #expect(new.page?.isBusy == true)
+        new.notNow()
+        #expect(new.page?.isBusy == true)
+        await gate.open()
+        #expect(await start.value == nil)
+        #expect(new.page?.isBusy == false && new.page?.note == Self.tooLate)
+        new.notNow()
+        #expect(new.page == nil)
+        await stage.app.end()
+    }
+
     /// In fix mode the words that count most stay at the end.
     @Test func theProviderStandsBeforeWhatFixModeDoes() async throws {
         let (stage, new) = try await open("native:pc/llama")
