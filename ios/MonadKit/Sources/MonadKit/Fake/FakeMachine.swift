@@ -1521,6 +1521,9 @@ public actor FakeMachine: Transport {
             holdRest(of: session)
             end(session, wasCancelled: false, stopReason: "max_tokens")
         case .switched:
+            // monadd says first why the agent stopped, and then what becomes of the message.
+            let mode = talks[session]?.summary.mode.rawValue ?? ""
+            append(.error, ["message": .string("switching to fix failed, so the session's vendor process was stopped and it stays in \(mode) mode: no answer")], to: session)
             guard let message else { return fail(session, "The message was not sent while the mode of this session was being switched.") }
             (turns[session], unsent[session]) = (nil, nil)
             let isSent = keepsBack(message, in: session) == nil && !heldQueues.contains(session)

@@ -213,7 +213,9 @@ public actor MachineStore {
             now.builder.apply(event) { id in
                 Self.newest(id, in: known) ?? (isAnew ? nil : try? self.storedRow(id, of: session, except: gone, isFirst: false))
             } findPrompt: { id in
-                try? self.prompt(id, of: session, unsaved: known, gone: gone, isAnew: isAnew)
+                try? self.prompt(of: session, unsaved: known, gone: gone, isAnew: isAnew) { $0.promptId == id }
+            } promptAt: { position in
+                try? self.prompt(of: session, unsaved: known, gone: gone, isAnew: isAnew) { $0.isPrompt && $0.position == position }
             }
         }
         guard restarts == before else { throw Missing() }
@@ -565,14 +567,17 @@ public actor MachineStore {
 
     /// The newest message with this id. It is looked for among the messages, because a call of the agent can have any id.
     public func prompt(_ id: String, of session: String) throws -> TranscriptRow? {
-        try prompt(id, of: session, unsaved: open[session]?.unsaved ?? [:], gone: open[session]?.gone ?? [], isAnew: open[session]?.isAnew ?? false)
+        let now = open[session]
+        return try prompt(of: session, unsaved: now?.unsaved ?? [:], gone: now?.gone ?? [], isAnew: now?.isAnew ?? false) { $0.promptId == id }
     }
 
-    private func prompt(_ id: String, of session: String, unsaved: [Int64: TranscriptRow], gone: Set<Int64>, isAnew: Bool) throws -> TranscriptRow? {
-        let known = unsaved.values.filter { $0.promptId == id }.max { $0.position < $1.position }
+    private func prompt(
+        of session: String, unsaved: [Int64: TranscriptRow], gone: Set<Int64>, isAnew: Bool, where isIt: (TranscriptRow) -> Bool
+    ) throws -> TranscriptRow? {
+        let known = unsaved.values.filter(isIt).max { $0.position < $1.position }
         if isAnew || dropped.contains(session) { return known }
         let stored = try read(session, "SELECT body FROM rows WHERE session = ? AND is_prompt = 1 ORDER BY position DESC")
-            .first { $0.promptId == id && !gone.contains($0.position) }
+            .first { isIt($0) && !gone.contains($0.position) }
         // The same row can be on disk in an older version.
         if let known, known.position >= stored?.position ?? 0 { return known }
         return stored

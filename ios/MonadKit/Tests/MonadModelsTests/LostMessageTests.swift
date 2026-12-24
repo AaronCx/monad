@@ -23,7 +23,7 @@ import Testing
         var builder = TranscriptBuilder()
         var rows: [Int64: TranscriptRow] = [:]
         for event in events {
-            builder.apply(event) { _ in nil } findPrompt: { id in rows.values.filter { $0.promptId == id }.max { $0.position < $1.position } }
+            builder.apply(event) { _ in nil } findPrompt: { id in rows.values.filter { $0.promptId == id }.max { $0.position < $1.position } } promptAt: { rows[$0] }
             for row in builder.takeChanges() { rows[row.position] = row }
         }
         return LostMessage(try #require(rows[row]), in: rows.values.sorted { $0.position < $1.position }, hasLeft: hasLeft)
@@ -179,6 +179,33 @@ import Testing
         try await eventually("what can be done") { stage.phone.lost == (how == "too long" ? .chooseFirst : .again) }
         #expect(stage.phone.lost.words == (how == "too long" ? "The agent did not get this. The chat is too long for its model." : "The agent did not get this."))
         #expect(await stage.count("GET /sessions/SESSION/queue") == asked && stage.phone.talk.problem == nil)
+        await stage.end()
+    }
+
+    /// The computer says first what went wrong, and only later what becomes of the message. By then the phone has shown the one as the end.
+    @Test(arguments: ["stopped", "failed", "goes on"]) func whatWentWrongIsSaidBeforeIt(how: String) async throws {
+        let stage = try await Stage()
+        await stage.host.holdVendor()
+        await stage.phone.send("go")
+        await stage.host.add(.error, ["message": "vendor session/load failed"], to: stage.session)
+        try await eventually("the first error") { stage.phone.talk.items.last?.row.content == .failure(message: "vendor session/load failed") }
+        #expect(stage.phone.shown == ["go"])
+        switch how {
+        case "stopped": await stage.phone.talk.stop()
+        case "failed": await stage.host.endNext(.failed("The agent ended."))
+        default: await stage.host.endNext(.switched)
+        }
+        await stage.host.letVendorGo()
+        if how == "goes on" {
+            try await eventually("it went out") {
+                let sent = await stage.host.log(of: stage.session).filter { $0.kind == .prompt }.map(\.seq)
+                return sent.count == 2 && stage.phone.last == sent.last
+            }
+            try await stage.phone.isShown(["go"])
+        } else {
+            try await stage.phone.isShown(["(go)"])
+            try await stage.offersIt()
+        }
         await stage.end()
     }
 

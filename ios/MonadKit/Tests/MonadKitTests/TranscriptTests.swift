@@ -56,7 +56,7 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
     for event in events {
         builder.apply(event) { key in rows.values.filter { $0.key == key }.max { $0.position < $1.position } } findPrompt: { id in
             rows.values.filter { $0.promptId == id }.max { $0.position < $1.position }
-        }
+        } promptAt: { rows[$0] }
         for row in builder.takeChanges() { rows[row.position] = row }
     }
     return rows.values.sorted { $0.position < $1.position }

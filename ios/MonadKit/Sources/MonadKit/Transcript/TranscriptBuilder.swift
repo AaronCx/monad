@@ -84,9 +84,10 @@ public struct TranscriptBuilder: Sendable {
     }
 
     /// `find` looks for the row of an older tool call: a command left in the background can end turns later. `findPrompt` looks for the
-    /// newest message with an id.
+    /// newest message with an id, and `promptAt` for the one with a number.
     public mutating func apply(
-        _ event: LogEvent, find: (String) -> TranscriptRow? = { _ in nil }, findPrompt: (String) -> TranscriptRow? = { _ in nil }
+        _ event: LogEvent, find: (String) -> TranscriptRow? = { _ in nil }, findPrompt: (String) -> TranscriptRow? = { _ in nil },
+        promptAt: (Int64) -> TranscriptRow? = { _ in nil }
     ) {
         guard event.seq > cursor else { return }
         let last = cursor
@@ -114,7 +115,7 @@ public struct TranscriptBuilder: Sendable {
             let reason = event.payload["stopReason"]?.string ?? "end_turn"
             if reason != "end_turn" {
                 begin(.stopped(reason: reason), event)
-                keepBack(event)
+                keepBack(event, promptAt)
             }
         case .error:
             // monadd writes no other end of a turn that failed, and some errors are only said on the way. When a turn goes on
@@ -128,7 +129,7 @@ public struct TranscriptBuilder: Sendable {
             } else {
                 begin(.failure(message: event.payload["message"]?.string ?? ""), event)
                 if let newest { live[newest]?.held = MessageHeld(payload: event.payload) }
-                keepBack(event)
+                keepBack(event, promptAt)
             }
         case .optionsChanged:
             guard let change = OptionsChanged(payload: event.payload) else { return other(event.kind.rawValue, event) }
@@ -244,12 +245,13 @@ public struct TranscriptBuilder: Sendable {
         }
     }
 
-    /// The message is the one of the turn that ends, so it is here or on an older page.
-    private mutating func keepBack(_ event: LogEvent) {
+    /// The message is the one of the turn that ends. An error before this one can have closed that turn here, and then the message is not held
+    /// any more. Or it is on an older page.
+    private mutating func keepBack(_ event: LogEvent, _ promptAt: (Int64) -> TranscriptRow?) {
         guard let newest, let position = event.notSent else { return }
         live[newest]?.notSent = position
         live[newest]?.becomes = event.becomes
-        if let row = live[position], row.isPrompt { mark(row, event) }
+        if let row = live[position] ?? promptAt(position), row.isPrompt { mark(row, event) }
     }
 
     /// The agent did not get this message, as the event says.

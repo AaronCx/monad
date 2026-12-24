@@ -106,7 +106,10 @@ import Testing
             await chat.studio.set(isWritable: isWritable, of: chat.session)
             if let how { await chat.studio.endNext(how) }
             await chat.studio.letVendorGo()
-            #expect(try await chat.next(.error).payload["message"]?.string == words)
+            // Why the agent stopped can come first.
+            var told = try await chat.next(.error)
+            while told.notSent == nil { told = try await chat.next(.error) }
+            #expect(told.payload["message"]?.string == words)
         }
     }
 

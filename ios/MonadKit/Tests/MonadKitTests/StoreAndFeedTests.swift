@@ -140,6 +140,20 @@ private func summary(_ id: String, at time: String = "2026-12-16T20:00:00Z") -> 
         #expect(try await store?.prompt("q", of: "s") == nil)
     }
 
+    /// monadd can write why as an error of its own before the end that names the message, and the phone can have taken that in already.
+    @Test(arguments: [true, false], [true, false]) func theEndOfATurnFindsItsMessageAfterAnotherError(isCancelled: Bool, isOnDisk: Bool) async throws {
+        let why = LogEvent(seq: 3, kind: .error, payload: ["message": "vendor session/load failed"])
+        let events = [asks(1, "one"), asks(2, "go"), why, keepsBack(4, 2, isCancelled: isCancelled, becomes: "dropped")]
+        let store = try MachineStore(file: temporaryFile())
+        await store.begin("s", with: EventPage(events: [events[0]], isFirst: true))
+        if !isOnDisk { try await store.fill() }
+        for event in events[1...2] { try await store.apply([event], to: "s") }
+        if isOnDisk { try await store.save(session: "s") }
+        let changed = try await store.apply([events[3]], to: "s")
+        #expect(changed.map(\.position) == [2, 4] && changed.first?.wentBack == true && changed.first?.becomes == .dropped)
+        #expect(try await store.rows(of: "s") == build(events))
+    }
+
     /// The message is on the older page, and what became of it on the newer one, also with the second time that it went out.
     @Test(arguments: [2, 3, 4]) func aRefusalFindsItsMessageOnAnOlderPage(cut: Int) async throws {
         let events = [

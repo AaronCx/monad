@@ -69,6 +69,8 @@ private struct Story {
                 if !chance(3) { back = message }
             case 0: add(.error, ["message": "failed"])
             case 1 where chance(2):
+                // Why it failed can stand before the end that names the message.
+                if chance(2) { add(.error, ["message": "on the way"]) }
                 if chance(2) { add(.turnEnded, ["stopReason": "cancelled", "notSent": .integer(number)]) } else { add(.error, ["message": "failed", "notSent": .integer(number), "becomes": becomes]) }
                 if !chance(3) { back = message }
             case 1: break
