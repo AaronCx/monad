@@ -69,7 +69,7 @@ const listening = (heard: Heard): BackendHooks => ({
 /**
  * The looks at opencode of one monadd, one after the other. What is on the disk is looked at each time, and opencode is started only
  * where somebody signed in for monad (signInMark), and then where that has not been for an hour, after another sign-in, after a look
- * that was not ready, or with `again`. None of them ever throws.
+ * that found something wrong, or with `again`. None of them ever throws.
  */
 export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => number = Date.now): (signal: AbortSignal, again?: boolean) => Promise<GatedLook> {
   const { limitMs = LOOK_LIMIT_MS, roots, ...ask } = options;
@@ -118,7 +118,7 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
     const limit = AbortSignal.timeout(limitMs);
     const isNot = (detail: string): GatedLook => ({ state: "unreachable", hint: OPENCODE_HINTS.unreachable, detail, version });
     let seen = await look(AbortSignal.any([signal, limit])).catch((error: Error) => isNot(error.message));
-    if (seen.state !== "ready") {
+    if (seen.state !== "ready" && seen.state !== "not_signed_in") {
       started = undefined;
       // What a look says that was ended says nothing of opencode. One that took too long says that a session would too.
       seen = signal.aborted ? OPENCODE_UNKNOWN : limit.aborted ? isNot(`it did not answer within ${limitMs / 1000} seconds.`) : seen;

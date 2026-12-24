@@ -8,11 +8,13 @@ import { inTurn } from "./run.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
 
 /**
- * What monad asks opencode itself, without a session: in an empty folder, and with no way to any other computer. opencode asks some
+ * What monad has opencode do without a session: in an empty folder, and with no way to any other computer. opencode asks some
  * providers for their models by itself as soon as it runs (home.ts), and nobody chose that they hear of a look.
  */
 
-export interface AskOptions extends Pick<OpencodeStartOptions, "env" | "passedOn" | "machine" | "gateProgram" | "connect" | "proxy"> {
+export interface AskOptions extends Pick<OpencodeStartOptions, "env" | "passedOn" | "machine" | "gateProgram" | "provider" | "connect" | "proxy"> {
+  /** It may go where it wants: for a sign-in, of which the provider has to hear. */
+  isOnline?: boolean;
   signal: AbortSignal;
 }
 
@@ -23,7 +25,7 @@ export async function askOpencode<T>(options: AskOptions, work: (start: Opencode
   const nowhere = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: (socket) => void socket.end() } });
   let start: OpencodeStart | undefined;
   try {
-    start = await prepareOpencodeStart({ ...options, cwd: folder, proxy: options.proxy ?? `http://127.0.0.1:${nowhere.port}` });
+    start = await prepareOpencodeStart({ ...options, cwd: folder, proxy: options.proxy ?? (options.isOnline ? undefined : `http://127.0.0.1:${nowhere.port}`) });
     return await work(start);
   } finally {
     start?.dispose();

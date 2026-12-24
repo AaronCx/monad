@@ -113,6 +113,21 @@ test("Codex: its state, and the one next step", () => {
   ]);
 });
 
+test("opencode: its state, with whom somebody is signed in, and the one next step", () => {
+  const opencode: HarnessEntry = { id: "opencode-acp", name: "opencode", state: "ready", harness: { id: "opencode", name: "opencode" }, version: "2.6.7" };
+  const lines = (entry: Partial<HarnessEntry>) => harnessText([claude, { ...opencode, ...entry }]).split("\n").slice(2);
+  const detail = "opencode is signed in with Anthropic and OpenRouter. For its models run: monad harness models opencode";
+  expect(lines({ detail })).toEqual(["opencode     opencode-acp            ready  2.6.7", "", detail, ""]);
+  expect(lines({ state: "not_signed_in" })).toEqual([
+    "opencode     opencode-acp            not signed in  2.6.7",
+    "",
+    "opencode is not signed in. Run this in your terminal:",
+    "  monad harness login opencode",
+    "",
+  ]);
+  expect(lines({ state: "not_installed", version: undefined, hint: "for a phone", detail: "Set it up once with: bun add it" }).slice(2)).toEqual(["opencode: Set it up once with: bun add it", ""]);
+});
+
 test("what to do about each state", () => {
   const reason = (entry: Partial<HarnessEntry>) => harnessText([{ ...claude, ...entry }]).split("\n").slice(3).join("\n");
   expect(reason({ state: "not_signed_in" })).toBe(
@@ -156,10 +171,10 @@ async function monad(...args: string[]) {
 test("the command itself", async () => {
   const file = join(daemon.home, "providers.json");
   const listed = await monad("harness");
-  // How Codex stands is of this computer, and codex-login.test.ts and codex-monadd.test.ts say what it is.
-  expect(listed.stdout.split("\n")[2]).toMatch(/^Codex +codex-acp /);
-  const isCodex = (line: string) => /codex/i.test(line);
-  expect({ ...listed, stdout: listed.stdout.split("\n").filter((line) => !isCodex(line)).join("\n") }).toEqual({
+  // How Codex and opencode stand is of this computer, and their own tests say what it is.
+  expect(listed.stdout.split("\n").slice(2, 4)).toEqual([expect.stringMatching(/^Codex +codex-acp /), expect.stringMatching(/^opencode +opencode-acp /)]);
+  const isTheirs = (line: string) => /codex|opencode/i.test(line);
+  expect({ ...listed, stdout: listed.stdout.split("\n").filter((line) => !isTheirs(line)).join("\n") }).toEqual({
     code: 0,
     stdout: [
       "HARNESS      BACKEND                   PROVIDER  STATE          VERSION",
@@ -178,7 +193,7 @@ test("the command itself", async () => {
   expect(await monad("harness", "codex")).toEqual({
     code: 1,
     stdout: "",
-    stderr: "monad: monad harness: use monad harness, monad harness login codex or monad harness logout codex\n",
+    stderr: "monad: monad harness: use monad harness, or monad harness login or logout with codex or opencode, or monad harness models opencode\n",
   });
   expect((await monad("harness", "--help")).stdout).toStartWith("Usage: monad harness\n");
 });

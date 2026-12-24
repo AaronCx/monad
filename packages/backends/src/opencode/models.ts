@@ -108,7 +108,7 @@ export interface OpencodeOffer {
 }
 
 /** What there is to choose from, of all that opencode has: the models of the providers that monad lets it use. */
-export function offerOf(all: OpencodeModel[]): OpencodeOffer {
+export function offerOf(all: OpencodeModel[], ofEach: number = LISTED_OF_EACH): OpencodeOffer {
   const offer: OpencodeOffer = { signedIn: [], models: [], haveMore: [] };
   for (const provider of OPENCODE_PROVIDERS) {
     const models = all.filter((model) => modelProvider(fullName(model)) === provider && canWork(model));
@@ -116,7 +116,7 @@ export function offerOf(all: OpencodeModel[]): OpencodeOffer {
     if (one === undefined) {
       continue;
     }
-    const listed = byUse(models).slice(0, LISTED_OF_EACH);
+    const listed = byUse(models).slice(0, ofEach);
     offer.signedIn.push(signedInWith(one));
     offer.models.push(...listed.map(choiceOf));
     if (listed.length < models.length) {
