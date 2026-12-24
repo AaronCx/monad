@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,11 +18,21 @@ let root: string;
 let env: Record<string, string | undefined>;
 let issuer: ReturnType<typeof startIssuer>;
 
-/** What stands where auth.openai.com is. `refuse` lets nobody in. */
+/** The environments of the programs that this one started, as the system has them; "" on Windows, which does not say. */
+function environments(): string {
+  if (process.platform === "win32") {
+    return "";
+  }
+  const rows = Bun.spawnSync(["ps", "-ax", "-o", "pid=,ppid="]).stdout.toString().trim().split("\n").map((row) => row.trim().split(/\s+/));
+  const mine = rows.flatMap(([pid, parent]) => (parent === String(process.pid) ? [pid as string] : []));
+  return Bun.spawnSync(["ps", "eww", "-o", "command=", "-p", mine.join(",")]).stdout.toString();
+}
+
+/** What stands where auth.openai.com is. `refuse` lets nobody in, and `seen` is what Codex runs with while it waits. */
 function startIssuer() {
   const { tokens } = JSON.parse(madeUpSignIn());
   const asked: string[] = [];
-  const state = { refuse: false, polls: 0 };
+  const state = { refuse: false, polls: 0, seen: "" };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -37,6 +47,7 @@ function startIssuer() {
       }
       if (pathname.endsWith("/deviceauth/token")) {
         state.polls += 1;
+        state.seen += environments();
         return state.polls < 2 ? new Response("{}", { status: 403 }) : Response.json({ authorization_code: "code", code_challenge: "c", code_verifier: "v" });
       }
       const { id_token, access_token } = tokens;
@@ -94,7 +105,10 @@ test("a person signs in with a link and a code, in monad's own folder, and with 
   }
   // The folder of the Codex that the person has is not theirs to use, and stays as it is.
   expect([existsSync(join(root, "theirs")), existsSync(join(root, "user", ".codex"))]).toEqual([false, false]);
-  expect(issuer.asked.join("\n")).not.toContain("from-the-shell");
+  if (process.platform !== "win32") {
+    expect(issuer.state.seen).toContain(`CODEX_HOME=${home()}`);
+  }
+  expect(`${issuer.state.seen} ${issuer.asked.join("\n")}`).not.toContain("from-the-shell");
   for (const secret of [issuer.access, "refresh-made-up", "nobody@example.com", "account-made-up"]) {
     expect(said).not.toContain(secret);
   }
@@ -115,10 +129,30 @@ test("a sign-in that comes to nothing says so, and that the one from before is g
   expect(existsSync(signIn())).toBe(false);
 });
 
+test("the sign-in is in a file of monad's, whatever settings are there", async () => {
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home(), "config.toml"), 'cli_auth_credentials_store = "ephemeral"\n');
+  expect((await harness(["login", "codex"])).code).toBe(0);
+  expect(existsSync(signIn())).toBe(true);
+});
+
 test("where Codex is not available nobody signs in, and is told why", async () => {
   const why = "Codex is not available here: on this kind of computer, monad's tests have not shown yet that Codex asks before everything it does.";
   expect(await harness(["login", "codex"], { passedOn: [] })).toEqual({ code: 1, said: `${why}\n` });
   expect([existsSync(home()), issuer.asked]).toEqual([false, []]);
+});
+
+test.skipIf(process.platform !== "linux")("on a Linux that forbids Codex's sandbox nobody signs in, and reads one sentence", async () => {
+  const codex = join(root, "codex");
+  writeFileSync(codex, "#!/bin/sh\necho 'bwrap: No permissions' >&2\nexit 1\n", { mode: 0o755 });
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const why = "This computer does not let programs make the sandbox that Codex runs commands in (user namespaces are off), so monad does not start it.";
+    expect(await harness(["login", "codex"], { pair: { codex } })).toEqual({ code: 1, said: `${why}\n` });
+    expect([log.mock.calls, issuer.asked]).toEqual([[], []]);
+  } finally {
+    log.mockRestore();
+  }
 });
 
 test("a logout works also where Codex is not available any more", async () => {

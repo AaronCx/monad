@@ -67,9 +67,9 @@ async function factsOf(codex: string[], empty: string): Promise<CodexFacts> {
 export async function requireSandbox(codex: string[], empty: string, made?: Env): Promise<void> {
   if (process.platform === "linux") {
     await say(codex, ["sandbox", "--", "true"], codexEnv(empty, made), empty).catch((error) => {
-      console.error(error);
       throw new GateError(
         "This computer does not let programs make the sandbox that Codex runs commands in (user namespaces are off), so monad does not start it.",
+        { cause: error },
       );
     });
   }

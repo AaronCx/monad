@@ -1,4 +1,4 @@
-import { type CodexSignInOptions, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
+import { type CodexLookOptions, type CodexSignInOptions, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
 import { type HarnessEntry, ListHarnessesResponseSchema } from "@aaroncx/protocol";
 import { claudeLoginCommand } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon } from "./daemon.ts";
@@ -103,10 +103,8 @@ It keeps its sign-in in a folder of monad's own. The Codex that you may have ins
 not know of this one. logout codex signs monad's Codex out again.
 `;
 
-export interface CodexLoginOptions extends CodexSignInOptions {
-  /** For tests: the kinds of computer on which Codex counts as available. */
-  passedOn?: readonly string[];
-}
+/** For tests, what they put in the place of the issuer, of the computer and of Codex. */
+export type CodexLoginOptions = CodexSignInOptions & Pick<CodexLookOptions, "passedOn" | "pair">;
 
 async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promise<number> {
   const why = await whyNoCodex(options);
