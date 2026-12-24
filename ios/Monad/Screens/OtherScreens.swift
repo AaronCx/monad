@@ -16,7 +16,6 @@ struct NeedsYouScreen: View {
         .navigationTitle("Needs you")
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
-        .onDisappear { app.forgetNotice() }
     }
 }
 

@@ -298,8 +298,8 @@ public final class ConversationModel: Identifiable {
     /// Whether something lies over it, by the word of each screen that is there: a sheet, the list, or the app's own lock. The question of the phone
     /// for a finger is nothing of that, although the app is not in front then either: the computer can want it a second time right after.
     private var covered: [UUID: Bool] = [:] { didSet { cameOnScreen() } }
-    /// What the notice said when something came to lie over the conversation. What it says beyond that nobody has seen there.
-    @ObservationIgnored private var readNotice: String?
+    /// How many notices there had been when something came to lie over the conversation. One that came later nobody has seen there.
+    @ObservationIgnored private var readNotices: Int?
     private(set) var queueRevision = UUID()
 
     func queueChanged() {
@@ -521,9 +521,13 @@ public final class ConversationModel: Identifiable {
         await stopping?.value
     }
 
-    /// Each screen says it for itself, from when it comes: of two the old one can be the last to say something.
+    /// Each screen says for itself whether something lies over it, from when it comes: of two the old one can be the last to say something.
+    public func enter(_ screen: UUID, isCovered: Bool) { covered[screen] = isCovered }
+
+    /// What a screen says after it has gone counts no more. Nobody would take it back.
     public func cover(_ isCovered: Bool, on screen: UUID) {
-        if isCovered, covered[screen] == false { readNotice = machine.notice }
+        guard let before = covered[screen], before != isCovered else { return }
+        if isCovered { readNotices = machine.noticesSoFar }
         covered[screen] = isCovered
     }
 
@@ -533,8 +537,8 @@ public final class ConversationModel: Identifiable {
         leaving += 1
         let wasCovered = covered.removeValue(forKey: screen) == true
         guard covered.isEmpty else { return }
-        if !wasCovered || machine.notice == readNotice { machine.forgetNotice() }
-        readNotice = nil
+        if !wasCovered || machine.noticesSoFar == readNotices { machine.forgetNotice() }
+        readNotices = nil
     }
 
     /// The question of Face ID and Touch ID has only the last name of the folder, so what it is about has to be there to be seen.

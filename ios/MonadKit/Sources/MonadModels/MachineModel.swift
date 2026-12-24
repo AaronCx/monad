@@ -687,9 +687,11 @@ public final class MachineModel: Identifiable {
     }
 
     /// What an answer did not do. The card that it was for can be gone by then, so it is said elsewhere too.
-    private var answerNotice: String?
+    private var answerNotice: String? { didSet { if answerNotice != nil { noticesSoFar += 1 } } }
     /// Messages that need a finger, and whose conversation was not on screen when their turn came.
     private var notAsked: [(message: String, session: String, isUnsure: Bool)] = []
+    /// Two of them can have the same words, as for two sessions of one name. So whoever wants to know whether there is a new one compares this.
+    @ObservationIgnored private(set) var noticesSoFar = 0
 
     /// What did not go out, and is not said where the person is. Neither hides the other.
     public var notice: String? {
@@ -702,7 +704,10 @@ public final class MachineModel: Identifiable {
     }
     public func forgetNotice() { (answerNotice, notAsked) = (nil, []) }
 
-    func sayNotAsked(_ message: String, in session: String, isUnsure: Bool) { notAsked.append((message, session, isUnsure)) }
+    func sayNotAsked(_ message: String, in session: String, isUnsure: Bool) {
+        notAsked.append((message, session, isUnsure))
+        noticesSoFar += 1
+    }
     /// Nil for all of the session: its conversation is open, and says it at each of them.
     func forgetNotAsked(_ messages: [String]? = nil, in session: String) {
         notAsked.removeAll { $0.session == session && messages?.contains($0.message) != false }

@@ -166,7 +166,7 @@ struct ChatScreen: View {
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
         // No finger is asked for a message while somebody cannot see what it goes to.
-        .onAppear { talk.cover(isCovered, on: screen) }
+        .onAppear { talk.enter(screen, isCovered: isCovered) }
         .onChange(of: isCovered) { talk.cover(isCovered, on: screen) }
         .environment(\.deviceId, talk.deviceId)
         .task { await talk.open() }

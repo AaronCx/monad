@@ -76,6 +76,8 @@ struct RootView: View {
         }
         // One that began before the app was ended goes on by itself, and the person has to see it.
         .onChange(of: app.pairing.goesOn, initial: true) { if app.pairing.goesOn, sheet == nil { sheet = .pair } }
+        // It says there what a yes did not do. What comes while the sheet goes away nobody has read.
+        .onChange(of: sheet) { before, _ in if before == .questions { app.forgetNotice() } }
         .sheet(item: $sheet) { sheet in
             Group {
                 switch sheet {

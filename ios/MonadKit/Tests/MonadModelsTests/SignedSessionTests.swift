@@ -45,7 +45,7 @@ import Testing
         await app.becomeActive()
         try await eventually("online") { app.machines.first?.reach == .online }
         let talk = app.machines[0].conversation(session)
-        talk.cover(false, on: Self.here)
+        talk.enter(Self.here, isCovered: false)
         await talk.open()
         try await eventually("live") { talk.link == .live && talk.canSend }
         return Screen(host: host, line: line, app: app, session: session, talk: talk, asked: asked)
@@ -328,7 +328,7 @@ import Testing
         let (talk, new) = (screen.talk, UUID())
         talk.cover(true, on: Self.here)
         await talk.open()
-        talk.cover(true, on: new)
+        talk.enter(new, isCovered: true)
         talk.leave(Self.here)
         await talk.close()
         await screen.send("go")
@@ -363,7 +363,7 @@ import Testing
         await screen.line.before("POST challenge") { @MainActor in talk.cover(true, on: Self.here) }
         await screen.send("go")
         let other = talk.machine.conversation(await screen.host.tell("Another"))
-        other.cover(false, on: there)
+        other.enter(there, isCovered: false)
         talk.leave(Self.here)
         #expect(app.notice == Self.notice)
         await other.open()
@@ -377,6 +377,40 @@ import Testing
         await screen.end()
     }
 
+    /// Two sessions can have the same name, and then the words are the same. Whoever read them for one knows nothing of the other.
+    @Test func aNoticeWithTheWordsOfOneThatWasReadIsAnotherOne() async throws {
+        let screen = try await open(signs: true)
+        let (app, machine, there) = (screen.app, screen.talk.machine, UUID())
+        let other = machine.conversation(await screen.host.tell("Another"))
+        other.enter(there, isCovered: false)
+        machine.sayNotAsked("m1", in: "one", isUnsure: false)
+        let words = try #require(app.notice)
+        other.cover(true, on: there)
+        machine.sayNotAsked("m2", in: "two", isUnsure: false)
+        #expect(app.notice == words)
+        other.leave(there)
+        #expect(app.notice == words)
+        await screen.end()
+    }
+
+    /// Whatever a screen says after it has gone counts no more. Nothing would be signed for that conversation again, and no notice would ever go.
+    @Test(arguments: [true, false]) func aScreenThatHasGoneSaysNothing(isCovered: Bool) async throws {
+        let screen = try await open(signs: true)
+        let (talk, back) = (screen.talk, UUID())
+        talk.leave(Self.here)
+        talk.cover(isCovered, on: Self.here)
+        await talk.close()
+        talk.enter(back, isCovered: false)
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.canSend }
+        await screen.send("go")
+        #expect(await screen.count("POST /challenge") == 1 && !screen.states.contains(.failed(Self.notYet)))
+        talk.machine.sayNotAsked("m1", in: "another", isUnsure: false)
+        talk.leave(back)
+        #expect(screen.app.notice == nil)
+        await screen.end()
+    }
+
     /// The new screen of the same conversation says it too.
     @Test func aNoticeStaysWhileThePhoneIsFolded() async throws {
         let screen = try await open(signs: true)
@@ -384,11 +418,11 @@ import Testing
         let other = talk.machine.conversation(await screen.host.tell("Another"))
         talk.leave(Self.here)
         await talk.close()
-        other.cover(false, on: old)
+        other.enter(old, isCovered: false)
         await other.open()
         await screen.send("go")
         #expect(app.notice == Self.notice)
-        other.cover(false, on: new)
+        other.enter(new, isCovered: false)
         other.leave(old)
         await other.open()
         await other.close()
