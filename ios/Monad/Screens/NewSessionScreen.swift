@@ -188,8 +188,9 @@ struct NewSessionScreen: View {
 
     private func reason(_ off: ModelOffer.Off) -> String { off.hint.map(Exact.shown) ?? ModelWords.notAvailable(computer) }
 
+    /// Each with its name, where that does not stand above them already: an older computer names no harness.
     private func reasons(_ harness: ModelOffer.Harness) -> [String] {
-        harness.off.map { harness.off.count > 1 ? "\(Exact.shown($0.name)): \(reason($0))" : reason($0) }
+        harness.off.map { harness.off.count > 1 || harness.name.isEmpty ? "\(Exact.shown($0.name)): \(reason($0))" : reason($0) }
     }
 
     // MARK: Below

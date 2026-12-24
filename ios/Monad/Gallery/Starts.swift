@@ -42,6 +42,8 @@ enum StartStep: String, CaseIterable {
     /// As on most computers, after a tap on the one that is not set up.
     case whyNot = "39-new-session-why-not"
     case noneWorks = "40-new-session-none-works"
+    /// It names no harness and gives no reason.
+    case noneWorksOlder = "40-new-session-none-works-older"
     /// The computer does not offer the chosen one any more.
     case modelGone = "41-new-session-model-gone"
     case unfolded = "42-new-session-unfolded"
@@ -52,6 +54,7 @@ enum StartStep: String, CaseIterable {
         case .otherHarness: [Offered.claude(), Offered.qwen("unknown"), Offered.noKey]
         case .whyNot, .modelGone, .large: [Offered.claude(), Offered.noModel]
         case .noneWorks: [Offered.claude("not_installed", models: nil, hint: "Claude Code is not set up for monad. On the computer run: monad harness"), Offered.unreadable]
+        case .noneWorksOlder: [Offered.claude("not_signed_in", models: nil)]
         case .unfolded: [Offered.claude(), Offered.qwen()]
         }
     }
@@ -59,6 +62,7 @@ enum StartStep: String, CaseIterable {
     func stage() async throws -> Gallery.Stage {
         let demo = Demo(pace: .milliseconds(1))
         await demo.studio.set(backends: offered)
+        if self == .noneWorksOlder { await demo.studio.set(harnessCapabilities: []) }
         await demo.start(only: ["Studio"])
         // Open it is a sheet, which is less wide than the phone.
         if self == .unfolded { return Gallery.Stage(view: AnyView(RootView(app: demo.app, sheet: .new))) }
@@ -73,7 +77,7 @@ enum StartStep: String, CaseIterable {
         case .modelGone:
             await demo.studio.set(backends: [Offered.claude(models: [Offered.sonnet, Offered.haiku]), Offered.noModel])
             await demo.app.machines.first?.refresh()
-        case .noneWorks, .unfolded: break
+        case .noneWorks, .noneWorksOlder, .unfolded: break
         }
         guard isReached(new) else { throw Gallery.NotReached(name: rawValue) }
         return Gallery.Stage(view: AnyView(NavigationStack { NewSessionScreen(new: new) { _ in } }))
@@ -84,6 +88,7 @@ enum StartStep: String, CaseIterable {
         case .otherHarness: new.harness == "monad" && new.canStart
         case .whyNot, .large: new.harness == "claude-code" && new.explained == "monad" && new.canStart
         case .noneWorks: new.shown.noneWorks && new.model == nil
+        case .noneWorksOlder: new.shown.noneWorks && !new.shown.showsHarnesses
         case .modelGone: new.modelNotice != nil && !new.canStart
         case .unfolded: true
         }
