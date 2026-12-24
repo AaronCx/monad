@@ -412,7 +412,8 @@ final class DemoTests: XCTestCase {
         XCTAssert(sees("Look around", timeout: 5) || app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Look around'")).firstMatch.exists, "a swipe took the text away")
         XCTAssert(app.buttons["Start"].waitForExistence(timeout: 5))
         app.buttons["Start"].tap()
-        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
+        // The sheet goes and the session comes, and a Mac with much to do took 40 s for that.
+        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")
         XCTAssert(sees("Look around"))
     }
 
@@ -436,8 +437,9 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(app.buttons["Opus 5.5"].exists, "a model of the harness before is still there")
 
         // Another computer, so all of it is chosen anew.
-        let tower = app.buttons["Tower"].firstMatch
-        for _ in 0..<6 where !tower.isHittable { app.swipeDown(velocity: .slow) }
+        let tower = app.buttons["Tower"].firstMatch, title = app.navigationBars["New session"].firstMatch
+        // Half under the title a tap is for the system, which takes the page to its top.
+        for _ in 0..<6 where !tower.isHittable || tower.frame.minY < title.frame.maxY { app.swipeDown(velocity: .slow) }
         tower.tap()
         XCTAssert(app.buttons["Opus 5.5"].firstMatch.waitForExistence(timeout: 10))
         let grey = choose("monad")
@@ -449,7 +451,7 @@ final class DemoTests: XCTestCase {
         XCTAssert(app.buttons["Effort, Default"].firstMatch.isSelected, "an effort is chosen that nobody asked for")
         XCTAssert(choose("Effort, High").wait(for: \.isSelected, toEqual: true, timeout: 5))
         app.buttons["Start"].firstMatch.tap()
-        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
+        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")
         XCTAssert(sees("Look around"))
         XCTAssert(element("chat.model").wait(for: \.label, toEqual: "Model, Sonnet 5.5, effort High", timeout: 10), "it runs on something else")
     }

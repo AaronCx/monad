@@ -99,7 +99,8 @@ final class FolderTests: XCTestCase {
         XCTAssert(app.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS 'Look around'")).firstMatch.exists, "the text is gone")
 
         app.buttons["Start"].firstMatch.tap()
-        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
+        // The sheet goes and the session comes, and a Mac with much to do took 40 s for that.
+        XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 60), "the session did not open")
         element("session.details").tap()
         XCTAssert(app.navigationBars["Session"].firstMatch.waitForExistence(timeout: 10))
         XCTAssert(app.staticTexts["Folder"].firstMatch.waitForExistence(timeout: 5) && app.staticTexts["lighthouse"].firstMatch.exists, "the session is somewhere else")
