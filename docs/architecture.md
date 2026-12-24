@@ -138,7 +138,7 @@ alone, so reading it buys running that session's own checks and nothing else. De
 0009 has the derivation and the measurements.
 
 monad also decides how the vendor session is opened. Every session gets Remote Control off, the
-vendor's auto mode off and `bypassPermissions` removed, and monad sets the vendor mode (`plan`
+vendor's auto mode off (but for one kind, below) and `bypassPermissions` removed, and monad sets the vendor mode (`plan`
 for review, `default` for fix and interactive) before any prompt reaches the vendor; a session
 whose mode cannot be set does not start. In interactive and fix sessions the vendor asks monad before
 every command, file change and foreign tool: ask rules, the user's sandbox setting and
@@ -157,7 +157,10 @@ along, in a trusted folder and in every session that a phone started. The vendor
 them out of the folder. A review and a session of a pull request get neither. A path with `@` in a message puts no
 file before the model in any session. In an interactive session a person on a phone can choose
 that monad itself says yes to all of these questions (`permissions: "skip"`, decision record 0018); the vendor asks them all the
-same, and is never put into a mode without questions. monadd runs one adapter version, the pinned one,
+same, and is never put into a mode without questions. Or, with Claude Code, that it decides by itself with a judge of Anthropic's
+(`permissions: "auto"`, the same record): then the engine starts a vendor of its own for each answer, without the ask rules that stand
+above that judge, compares the mode that it reports with the one that was set, and ends it with the answer. monadd runs one
+adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
 
@@ -263,10 +266,10 @@ every request:
   `not_installed`, `unreachable`, `unknown`) and why, after a new look at each. `monad harness` prints it. A paired
   phone gets the same list in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
   addresses and the names of models that cannot run.
-- `POST /v1/sessions/<id>/permissions` with `{"permissions":"ask"}`: a session in which nothing asks does so again (decision
-  record 0018). Any other word is refused: only a phone can choose it, with a signature. `GET /v1/app/permissions` lists the
-  phones that may and the sessions where nothing asks, and `DELETE /v1/app/permissions/skip` takes it from all of them. No request
-  lets a phone do it.
+- `POST /v1/sessions/<id>/permissions` with `{"permissions":"ask"}`: a session in which nothing asks, or Claude decides, asks
+  again (decision record 0018). Any other word is refused: only a phone can choose it, with a signature.
+  `GET /v1/app/permissions` lists the phones that may, for each of the two by itself, and the sessions where it is so, and
+  `DELETE /v1/app/permissions/skip` or `/auto` takes it from all of them. No request lets a phone do it.
 - `PATCH /v1/sessions/<id>` (Link): `{ "title": "..." }` sets a manual title that prompt
   derivation never overwrites; `{ "title": null }` re-derives it from the first prompt.
   `session/list` over ACP carries the title in `SessionInfo.title`.
@@ -316,6 +319,11 @@ In a session in which nothing asks (decision record 0018), monad answers instead
 message runs that a phone signed for that, that nobody stopped, and whose phone the computer still allows it
 (`SessionManager.answersItself`). At every other moment the question is a person's. Which sessions can be one is
 `whyItAsks` in `packages/engine/src/permissions.ts`; the event `permissions_changed` says when it begins and why it ends.
+
+In one in which Claude decides by itself, monad answers nothing: what Claude Code asks is a person's, and of every other call
+the log says in `_meta["monad.sh/decidedBy"]` of the update that ends it that Claude decided. Such a vendor runs only while the
+answer to a message does that was signed for it (`SessionManager.backendFor`), and "ask again" stops that answer
+(`stopDeciding`). Whether Claude Code can do it here is `claudeCanDecide` in `packages/backends/src/claude.ts`.
 
 monad extensions on top of ACP, all under the `monad.sh` prefix: the `_meta` keys
 `monad.sh/replayCount` (session/load response) and `monad.sh/status` (session/list entries),
@@ -468,13 +476,15 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   `POST /app/v1/sessions/<id>/ask-again` is not signed, works from every paired phone, and takes back every open one-time number
   first (`AppDoor.askAgain`). A summary has `permissions`, `permissionsBy` and `permissionsUntil`, and in `mode` the same word; the
   machine's backends and a session's options say what this phone can choose. `modes-examples.json` in `packages/protocol/src`
-  has the requests with their answers for the tests of both sides;
+  has the requests with their answers for the tests of both sides. With `auto` in place of `skip` Claude decides by itself (capability
+  `auto-v1`, `auto-examples.json`);
 - small things that an app needs beside these (capability `details-v1`, decision record 0014): `shown` in a start, what the person
   saw as they signed it, which refuses the start when it is not so any more (`AppWriting.changedSince`); `becomes` beside
   every `notSent` in the log (`waits`, `goes_on` or `dropped`); `folder` and `picked` in a summary; `backend` in a session's
   options; `sessionId` in the `prompt_id_reused` of a start; `heldFor` beside `held`, what a held queue waits for (`message`,
   `choice`, `asking` or `switch`, from `LiveSession.heldFor`), and with `promptId` in the two events of a message that waits;
-  `withDenial` at a waiting message; and a session in which nothing asks asks again as it is archived (`AppSessions.update`);
+  `withDenial` at a waiting message; and a session in which nothing asks, or Claude decides, asks again as it is archived
+  (`AppSessions.update`);
 - the questions (milestone 4, capability `questions-v1`): `GET /app/v1/permissions` (every question that waits, of
   every session, each with its card, the exact text a phone shows and signs, and a one-time number for this device
   and this question) and `POST /app/v1/sessions/<id>/permissions/<key>` (`choiceId`, `cardSha256`, `note` with a
@@ -510,8 +520,8 @@ The engine under the writing (decision record 0014, "Writing"): `SessionManager.
 message, at most 20, and a message id never runs twice; a turn that ends well starts the next message in the same
 step, and a cancel, a failed turn or a restart holds the queue until a person sends or takes something back (where
 messages are signed, a signed act). A waiting message is judged again as it starts: never unsigned where messages are
-signed (fix mode, and a picked folder that is no repository), never into a session in which nothing asks unless its signature covered
-that (decision record 0018), never where the phone may no longer write (the daemon's
+signed (fix mode, and a picked folder that is no repository), never into a session in which nothing asks or Claude decides unless its
+signature covered that (decision record 0018), never where the phone may no longer write (the daemon's
 gate holds the queue), never from a revoked device (taken back). The
 model and effort a session keeps are set on its vendor after every start and wake, and again before every prompt
 where the vendor or a person changed them, through ACP's `session/set_config_option`, and a value it does not offer stops
@@ -556,10 +566,11 @@ The command line (`apps/cli/src/device.ts`), against the local monadd:
   folders a paired phone may start sessions in and write to, and with `--area` those below which it may pick one, by
   their real path; a `..` is left for monadd to refuse. An older monadd refuses `--area`, and the command says why.
 
-- `monad permissions`, `allow skip`, `forbid skip` and `ask <session>` (`apps/cli/src/permissions.ts`, decision record 0018):
-  the phones that may choose that nothing asks in a session, and the sessions where that is so. `allow skip` needs a
-  terminal, the numbers of the phones where several are paired, and a typed word. It writes into monadd's database itself, whose path
-  monadd says, because the daemon token is not to be enough for it.
+- `monad permissions`, `allow skip`, `forbid skip`, `allow auto`, `forbid auto` and `ask <session>`
+  (`apps/cli/src/permissions.ts`, decision record 0018): the phones that may choose that nothing asks in a session, or that
+  Claude decides there, and the sessions where that is so. Each `allow` needs a terminal, the numbers of the phones where
+  several are paired, and a typed word. It writes into monadd's database itself, whose path monadd says, because the daemon
+  token is not to be enough for it.
 
 ## The native loop in monadd
 
