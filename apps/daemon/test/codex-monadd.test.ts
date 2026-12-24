@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { methods, type RequestError } from "@agentclientprotocol/sdk";
 import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
@@ -37,12 +37,13 @@ let phone: TestPhone;
 let projectId: string;
 const clients: TestClient[] = [];
 
-const boot = () =>
-  bootDaemon(
-    bench.state,
-    { MONAD_APP_TEST: "1", MONAD_CODEX_TEST_SERVER: bench.model.url, HOME: bench.env.HOME as string, USERPROFILE: bench.env.HOME as string },
-    ["--app-port", "0"],
-  );
+/** One of these is killed, and leaves the folder of each start then: in the bench's, which goes at the end. */
+function boot(): Promise<TestDaemon> {
+  const temporary = join(bench.root, "temporary");
+  mkdirSync(temporary, { recursive: true });
+  const folders = { HOME: bench.env.HOME as string, USERPROFILE: bench.env.HOME as string, TMPDIR: temporary, TEMP: temporary, TMP: temporary };
+  return bootDaemon(bench.state, { ...folders, MONAD_APP_TEST: "1", MONAD_CODEX_TEST_SERVER: bench.model.url }, ["--app-port", "0"]);
+}
 
 async function master(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
   const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
