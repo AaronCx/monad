@@ -6,3 +6,4 @@ export * from "./claude.ts";
 export * from "./codex/index.ts";
 export * from "./factory.ts";
 export * from "./harness.ts";
+export * from "./opencode/index.ts";

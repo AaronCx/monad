@@ -149,7 +149,7 @@ function gateProgram(folder: string): { path: string; env: Env } {
  * Whether Codex's sandbox, in which a command may write anywhere in the session's folder, could hold what monad keeps:
  * the settings of its Codex and the programs. The worktrees and folders that monad makes for sessions hold none of it.
  */
-function holdsOwnFiles(folder: string, env: Env): boolean {
+export function holdsOwnFiles(folder: string, env: Env): boolean {
   const [state, worktrees] = [monadStateDir(env), worktreesRoot(env)].map((path) => resolvePhysicalPath(path) ?? path) as [string, string];
   const isRoot = parse(folder).root === folder;
   const isIn = containmentOf(state, folder) !== "outside" && containmentOf(worktrees, folder) !== "inside";

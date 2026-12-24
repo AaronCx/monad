@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { type OpenQuestion, questionCard, SessionManager, SessionStore } from "@aaroncx/engine";
+import { type BackendFactory, type OpenQuestion, questionCard, SessionManager, SessionStore } from "@aaroncx/engine";
 import type { QuestionCard, SessionRecord } from "@aaroncx/protocol";
 import { type CodexBackendOptions, createBackendFactory, createCodexBackend } from "../../src/index.ts";
 import { type CodexBench, THIS_KIND, within } from "./codex.ts";
@@ -33,13 +33,22 @@ export interface CodexMonad {
 
 let messages = 0;
 
-export function codexMonad(bench: CodexBench, { idleEndMs = 0, db = "monad.db", ...codexOptions }: { idleEndMs?: number; db?: string } & CodexBackendOptions = {}): CodexMonad {
-  const store = new SessionStore({ dbPath: join(bench.root, db), index: false });
+export function codexMonad(bench: CodexBench, { idleEndMs, db, ...codexOptions }: { idleEndMs?: number; db?: string } & CodexBackendOptions = {}): CodexMonad {
   const other = () => {
     throw new Error("no other harness runs here");
   };
   const codex = createCodexBackend({ env: bench.env, testServer: bench.model.url, passedOn: [THIS_KIND], stderr: "ignore", ...codexOptions });
-  const manager = new SessionManager({ store, idleEndMs, createBackend: createBackendFactory({ claude: other, native: other, codex }) });
+  return monadWith(bench, createBackendFactory({ claude: other, native: other, codex }), { idleEndMs, db });
+}
+
+/** The same with any backend behind it, by whatever name its sessions have. */
+export function monadWith(
+  bench: Pick<CodexBench, "root" | "repo">,
+  createBackend: BackendFactory,
+  { idleEndMs = 0, db = "monad.db" }: { idleEndMs?: number; db?: string } = {},
+): CodexMonad {
+  const store = new SessionStore({ dbPath: join(bench.root, db), index: false });
+  const manager = new SessionManager({ store, idleEndMs, createBackend });
   const waiting = (id: string): OpenQuestion | undefined => manager.questions().find(({ sessionId }) => sessionId === id);
   const until = (what: string, ready: () => unknown) =>
     within(what, (async () => {

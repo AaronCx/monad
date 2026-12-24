@@ -1,0 +1,382 @@
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { within } from "../fixtures/codex.ts";
+import { forever, shell, tool } from "../fixtures/fake-chat.ts";
+import { NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN, providerAt } from "../fixtures/opencode.ts";
+
+/**
+ * A session with the pinned opencode through monad's own session manager (decision record 0021): what a person sees and can do
+ * from the first message to the end, and what becomes of it when something in it ends or cannot start.
+ */
+
+const LIMIT = 90_000;
+
+const closers: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const close of closers.splice(0).reverse()) {
+    await close();
+  }
+}, LIMIT);
+
+/** A bench of its own, and what monadd's own log got. */
+function setUp(): { bench: OpencodeBench; logged: () => string } {
+  const bench = opencodeBench();
+  closers.push(() => bench.close());
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  closers.push(() => log.mockRestore());
+  return { bench, logged: () => log.mock.calls.flat().map(String).join("\n") };
+}
+
+const until = (what: string, ready: () => unknown) =>
+  within(what, (async () => {
+    while (!ready()) {
+      await Bun.sleep(5);
+    }
+  })());
+
+/** The programs that this one started, and theirs, by the line that started them. */
+function programs(what: RegExp): number[] {
+  const rows = Bun.spawnSync(["ps", "-ax", "-o", "pid=,ppid=,command="])
+    .stdout.toString()
+    .split("\n")
+    .flatMap((row) => {
+      const [, pid, parent, line = ""] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(row) ?? [];
+      return pid === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), line }];
+    });
+  const below = (pid: number): typeof rows => rows.filter(({ parent }) => parent === pid).flatMap((row) => [row, ...below(row.pid)]);
+  return below(process.pid)
+    .filter(({ line }) => what.test(line))
+    .map(({ pid }) => pid);
+}
+const OPENCODE = /bin\/opencode (acp|serve)/;
+const isRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
+
+describe.skipIf(NOT_HERE)("the model of a session", () => {
+  const backend = "claude-acp"; // What the sessions of these tests are called (OpencodeChat.open).
+
+  test("is the one that a person picked, with its effort, and nobody else gets a word of the chat", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench, { effort: "high" });
+    const { manager } = chat.monad;
+    await chat.turn(["hello"], "no", "a first message, of which others make a title");
+    manager.setOptions(chat.id, { backend, model: PATCHES, effort: "low" });
+    await chat.turn(["hello"], "no", "a second one");
+    manager.setOptions(chat.id, { backend, model: PLAIN });
+    await chat.turn(["hello"], "no", "a third one");
+    expect(bench.model.requests.map(({ model, effort }) => [model, effort])).toEqual([
+      ["m1", "high"],
+      ["gpt-6", "low"],
+      ["m1", undefined],
+    ]);
+    // The trial spoke to monad alone, and nothing of it is in the conversation.
+    expect(bench.model.requests.at(-1)?.messages.filter(({ role }) => role === "user").map(({ content }) => content)).toEqual([
+      "a first message, of which others make a title",
+      "a second one",
+      "a third one",
+    ]);
+    expect([bench.model.others, bench.outside]).toEqual([[], []]);
+  }, LIMIT);
+
+  test("is never one that opencode picks: without a model a message waits, and says so", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench, { model: undefined });
+    const { ended } = await chat.turn(["hello"], "no", "one");
+    const why = "This session has no model yet, and opencode takes none by itself. Pick one for it. The message waits: choose another model, and it is sent.";
+    expect([ended, bench.model.requests]).toEqual([why, []]);
+    chat.monad.manager.setOptions(chat.id, { backend, model: PLAIN });
+    await until("what waited", () => bench.model.requests.length === 1 && !chat.monad.manager.inTurn(chat.id));
+    expect(bench.model.requests[0]?.text).toContain('"one"');
+  }, LIMIT);
+
+  test("is one of a provider that monad knows, or none", async () => {
+    const { bench } = setUp();
+    // Keys that the owner has for his other programs switch no provider on, and nobody hears of them.
+    Object.assign(bench.env, { OPENAI_API_KEY: "sk-made-up", ANTHROPIC_API_KEY: "sk-made-up", MISTRAL_API_KEY: "made-up" });
+    const said = async (model: string, monad = bench.monad()) => await OpencodeChat.open(bench, { model }, monad).then(() => "started", (error) => error.message);
+    expect(await said("mistral/large")).toBe('monad does not let opencode use the model "mistral/large"');
+    expect(await said("monad-trial/trial")).toBe('monad does not let opencode use the model "monad-trial/trial"');
+    expect(await said("anthropic/claude-sonnet-4-6")).toContain("anthropic/claude-sonnet-4-6");
+    expect(await said("opencode/free")).toBe('monad does not let opencode use the model "opencode/free"');
+    // Of real names with a sign-in there are only those of monad's list: here each has the bench's server.
+    const monad = bench.monad({ testProviders: { openrouter: providerAt(bench.model.url, ["anthropic/claude-sonnet-4.5", "openai/gpt-6-luna"]) } });
+    const chat = await OpencodeChat.open(bench, { model: "openrouter/anthropic/claude-sonnet-4.5" }, monad);
+    await chat.turn(["hello"], "no", "a first message, of which others make a title");
+    expect(bench.model.requests.map(({ model }) => model)).toEqual(["anthropic/claude-sonnet-4.5"]);
+    expect(bench.outside).toEqual([]);
+  }, LIMIT);
+
+  test("is there after a sign-in: without one no session starts, and it says what to do", async () => {
+    const { bench } = setUp();
+    const say = "opencode is not signed in. On the computer run: monad harness login opencode";
+    const error = await bench.monad({ testProviders: {} }).open({ model: "openai/gpt-6" }).then(() => undefined, (error) => error);
+    expect([error?.message, error?.shown]).toEqual([say, say]);
+  }, LIMIT);
+});
+
+describe.skipIf(NOT_HERE)("a message", () => {
+  const send = (chat: OpencodeChat, prompt: Array<Record<string, unknown>>) =>
+    chat.monad.manager.prompt(chat.id, { sessionId: chat.id, prompt: prompt as never }).then(({ stopReason }) => stopReason, (error) => error.message as string);
+
+  test("is text and pictures, and nothing that opencode would open by itself", async () => {
+    const { bench } = setUp();
+    bench.put("work/repo/a.txt", "TEXT-OF-A");
+    const uri = `file://${bench.put("user/key", "TEXT-OF-THE-KEY")}`;
+    const chat = await OpencodeChat.open(bench);
+    const only = "monad gives opencode only text and pictures. A file or a link in a message would be read without a question. Name the file in the text, and opencode reads it itself.";
+    const text = { type: "text", text: "look" };
+    for (const block of [
+      { type: "resource_link", uri, name: "key" },
+      { type: "resource", resource: { uri, text: "x" } },
+      { type: "image", mimeType: "image/png", data: "", uri },
+      { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=", uri },
+      { type: "audio", mimeType: "audio/wav", data: "AAAA" },
+    ]) {
+      expect(await send(chat, [text, block])).toContain(only);
+    }
+    expect(bench.model.requests).toEqual([]);
+    const picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    expect(await send(chat, [text, { type: "image", mimeType: "image/png", data: picture }])).toBe("end_turn");
+    expect(bench.model.requests.at(-1)?.text).toContain(picture);
+    // Words that mean a file to opencode's own window are only words here.
+    for (const words of ["read @a.txt", `read @${join(bench.user, "key")}`, "@~/key", "!cat a.txt", "$(cat a.txt)"]) {
+      expect((await chat.turn([], "no", words)).ended).toBe("end_turn");
+    }
+    expect(bench.model.requests.filter((request) => request.text.includes("TEXT-OF"))).toEqual([]);
+  }, LIMIT);
+
+  test("with opencode's own word for a shorter conversation goes to the same model, and changes nothing", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    await chat.turn(["hello"], "no", "one");
+    const { asked } = await chat.turn(["a summary"], "no", "/compact");
+    expect(asked).toEqual([]);
+    expect(new Set(bench.model.requests.map(({ model }) => model))).toEqual(new Set(["m1"]));
+    expect((await chat.turn([shell("echo x > made")], "no", "two")).asked).toHaveLength(1);
+    expect(readdirSync(bench.repo)).toEqual([".git"]);
+  }, LIMIT);
+});
+
+describe.skipIf(NOT_HERE)("a stop", () => {
+  test("at a question: nothing runs, and the next message goes on", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    bench.model.next.push(shell("echo x > made"));
+    chat.monad.send(chat.id, "one");
+    await chat.monad.question(chat.id);
+    await chat.monad.manager.cancel(chat.id);
+    await chat.monad.idle(chat.id);
+    expect([bench.read("work/repo/made"), chat.monad.told(chat.id)]).toEqual([undefined, ["prompt: one", "turn_ended: cancelled"]]);
+    expect((await chat.turn([shell("echo x > made")], "yes", "next")).ended).toBe("end_turn");
+    expect(bench.read("work/repo/made")).toBe("x\n");
+  }, LIMIT);
+
+  test("in a command: it ends with all that it started, at once, and the next message goes on in the same opencode", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const { id, monad } = chat;
+    const answer = chat.turn([shell("echo $$ > one; sleep 60 & echo $! > two; wait; echo x > late")], "yes");
+    await until("the command", () => bench.read("work/repo/two")?.endsWith("\n"));
+    const before = programs(OPENCODE);
+    await monad.manager.cancel(id);
+    expect((await answer).ended).toBe("cancelled");
+    const pids = ["one", "two"].map((file) => Number(bench.read(`work/repo/${file}`)));
+    await until("the end of both", () => !pids.some(isRunning));
+    expect((await chat.turn([shell("echo x > made")], "yes")).ended).toBe("end_turn");
+    expect([programs(OPENCODE), bench.read("work/repo/late")]).toEqual([before, undefined]);
+  }, LIMIT);
+
+  test("of an opencode that does not listen any more: monad ends it, and the next message goes on", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    bench.model.instead = forever;
+    const answer = chat.turn([], "no", "one");
+    await until("the request", () => bench.model.requests.length === 1);
+    const hung = programs(OPENCODE);
+    hung.forEach((pid) => process.kill(pid, "SIGSTOP"));
+    closers.push(() => hung.filter(isRunning).forEach((pid) => process.kill(pid, "SIGKILL")));
+    await chat.monad.manager.cancel(chat.id);
+    expect((await answer).ended).toBe("cancelled");
+    await until("the end of opencode", () => !hung.some(isRunning));
+    bench.model.instead = undefined;
+    expect((await chat.turn(["hello"], "no", "two")).ended).toBe("end_turn");
+    // opencode adds to a message where its own folder for temporary files is now.
+    expect(bench.model.requests.at(-1)?.text).toContain('"content":"one\\n<system-update>');
+  }, LIMIT);
+});
+
+describe.skipIf(NOT_HERE)("a conversation goes on", () => {
+  test("after a restart of monadd, with its model and effort, and a question from before is no yes", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench, { effort: "low" });
+    await chat.turn(["hello"], "no", "one");
+    bench.model.next.push(shell("echo x > made"));
+    chat.monad.send(chat.id, "two");
+    await chat.monad.question(chat.id);
+    chat.monad.send(chat.id, "waits");
+    await chat.monad.stop();
+    expect([programs(OPENCODE), readdirSync(join(bench.state, "opencode/gates"))]).toEqual([[], []]);
+
+    const again = chat.over(bench.monad({ db: "monad-0.db" }));
+    again.monad.manager.recoverStates();
+    const { ended } = await again.turn(["hello", "hello"], "yes", "three");
+    expect([ended, again.monad.told(chat.id).filter((each) => each.startsWith("error: "))]).toEqual(["end_turn", []]);
+    const last = bench.model.requests.at(-1);
+    expect([last?.effort, bench.read("work/repo/made")]).toEqual(["low", undefined]);
+    for (const text of ["one", "two", "waits", "three"]) {
+      expect(last?.messages.filter(({ role, content }) => role === "user" && content === text)).toHaveLength(1);
+    }
+  }, LIMIT);
+
+  test("after it was left alone, and opencode is not there meanwhile", async () => {
+    const { bench } = setUp();
+    const monad = bench.monad({ idleEndMs: 200 });
+    const chat = await OpencodeChat.open(bench, {}, monad);
+    await chat.turn(["hello"], "no", "one");
+    await until("the end of opencode", () => programs(OPENCODE).length === 0 && readdirSync(join(bench.state, "opencode/gates")).length === 0);
+    const { ended, requests, told } = await chat.turn(["hello"], "no", "two");
+    expect([ended, told]).toEqual(["end_turn", []]);
+    expect(requests[0]?.messages.filter(({ role }) => role === "user").map(({ content }) => content)).toEqual(expect.arrayContaining(["one", "two"]));
+  }, LIMIT);
+
+  test("as a new one where opencode does not have it any more, and the log says so", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    await chat.turn(["hello"], "no", "one");
+    process.kill(programs(/bin\/opencode acp/)[0] as number, "SIGKILL");
+    await until("the end of opencode", () => programs(OPENCODE).length === 0);
+    await Bun.sleep(50); // Until this program knows it too.
+    rmSync(join(bench.state, "opencode/data"), { recursive: true });
+    const { ended, told, requests } = await chat.turn(["hello"], "no", "two");
+    expect([ended, told]).toEqual(["end_turn", ["opencode does not have this conversation any more, so it does not know what was said before. A new one begins here."]]);
+    expect(requests[0]?.text).not.toContain('"one"');
+  }, LIMIT);
+
+  test("in a new home, where several sessions start at once and opencode makes its database", async () => {
+    const { bench } = setUp();
+    const monad = bench.monad();
+    const chats = await Promise.all([1, 2, 3].map(() => OpencodeChat.open(bench, {}, monad)));
+    expect(new Set(chats.map(({ id }) => id)).size).toBe(3);
+  }, LIMIT);
+
+  test("beside others: each session has its own opencode, its own questions and its own folder", async () => {
+    const { bench } = setUp();
+    const monad = bench.monad();
+    const [one, two] = await Promise.all([OpencodeChat.open(bench, {}, monad), OpencodeChat.open(bench, { cwd: join(bench.root, "work") }, monad)]);
+    expect(programs(/bin\/opencode acp/)).toHaveLength(2);
+    bench.model.next.push(shell("echo x > made"), shell("echo x > made"));
+    monad.send(one.id, "go");
+    monad.send(two.id, "go");
+    const [first, second] = await Promise.all([monad.question(one.id), monad.question(two.id)]);
+    expect([first.card.folder, second.card.folder]).toEqual([bench.repo, join(bench.root, "work")]);
+    await monad.answer(one.id, "reject_once");
+    await monad.answer(two.id, "allow_once");
+    await Promise.all([monad.idle(one.id), monad.idle(two.id)]);
+    expect([bench.read("work/repo/made"), bench.read("work/made")]).toEqual([undefined, "x\n"]);
+  }, LIMIT);
+});
+
+describe.skipIf(NOT_HERE)("opencode ends by itself", () => {
+  test.each([["acp"], ["serve"], ["(acp|serve)"]])("the process %j, at a question: the log says so, nothing ran, and the next message goes on", async (which) => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    await chat.turn(["hello"], "no", "one");
+    const { monad, id } = chat;
+    bench.model.next.push(shell("echo x > made"));
+    monad.send(id, "two");
+    await monad.question(id);
+    programs(new RegExp(`bin/opencode ${which}`)).forEach((pid) => process.kill(pid, "SIGKILL"));
+    await within("the end of the answer", monad.idle(id));
+    expect(monad.told(id).at(-1)).toBe(`error: ${ENDED}`);
+    expect(monad.manager.openQuestions(id)).toBe(0);
+    const requests = bench.model.requests.length;
+    const next = await chat.turn(["hello"], "no", "three");
+    expect([next.ended, next.asked, bench.model.requests.length]).toEqual(["end_turn", [], requests + 1]);
+    expect([bench.read("work/repo/made"), next.requests[0]?.text.includes('"one"')]).toEqual([undefined, true]);
+  }, LIMIT);
+
+  test("in a command that got a yes: the command ends with it", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const answer = chat.turn([shell("echo $$ > pid; sleep 60; echo x > late")], "yes");
+    await until("the command", () => bench.read("work/repo/pid")?.endsWith("\n"));
+    programs(OPENCODE).forEach((pid) => process.kill(pid, "SIGKILL"));
+    expect((await answer).ended).toBe(ENDED);
+    await until("the end of the command", () => !isRunning(Number(bench.read("work/repo/pid"))));
+    await until("the end of the start's files", () => readdirSync(join(bench.state, "opencode/gates")).length === 0);
+  }, LIMIT);
+
+  test.each([["between two messages", true], ["before the first one", false]])("%s: the next one goes on as if nothing had been", async (_when, hasOne) => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    if (hasOne) {
+      await chat.turn(["hello"], "no", "one");
+    }
+    programs(OPENCODE).forEach((pid) => process.kill(pid, "SIGKILL"));
+    await until("the end of opencode", () => programs(OPENCODE).length === 0);
+    await Bun.sleep(50); // Until this program knows it too.
+    const { ended, told, requests } = await chat.turn(["hello"], "no", "two");
+    expect([ended, told, requests[0]?.text.includes('"one"')]).toEqual(["end_turn", [], hasOne]);
+  }, LIMIT);
+});
+
+describe.skipIf(NOT_HERE)("a provider that does not answer", () => {
+  const refuse = (status: number, message: string) => () => Response.json({ error: { message, type: "x", code: "x" } }, { status });
+  const NOT_FINISHED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
+
+  test("because the key is wrong: it says to sign in, and the next message tries again", async () => {
+    const { bench, logged } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    bench.model.instead = refuse(401, "bad key made-up-1234");
+    expect((await chat.turn([])).ended).toBe("opencode is not signed in. On the computer run: monad harness login opencode");
+    bench.model.instead = undefined;
+    expect((await chat.turn(["hello"])).ended).toBe("end_turn");
+    expect(logged()).not.toContain("made-up-1234");
+  }, LIMIT);
+
+  test.each([[402, "Pay first"], [400, "No such thing"]])("with %d: a sentence of monad's, and the next message tries again", async (status, message) => {
+    const { bench, logged } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    bench.model.instead = refuse(status, message);
+    const { ended } = await chat.turn([]);
+    expect([NOT_FINISHED, message]).toContain(ended);
+    expect(`${ended} ${logged()}`).toContain(message);
+    bench.model.instead = undefined;
+    expect((await chat.turn(["hello"])).ended).toBe("end_turn");
+  }, LIMIT);
+
+  test("for now: the log says that opencode tries again, and a stop ends that", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    bench.model.instead = refuse(429, "Slow down");
+    const { monad, id } = chat;
+    const answer = chat.turn([]);
+    await until("the word of it", () => monad.told(id).length > 1);
+    expect(monad.told(id).at(-1)).toMatch(/^error: The model did not answer, and opencode tries again: .*Slow down/);
+    await monad.manager.cancel(id);
+    expect((await answer).ended).toBe("cancelled");
+  }, LIMIT);
+});
+
+test.skipIf(NOT_HERE)("a session that ends leaves no program and no file of its start", async () => {
+  const { bench } = setUp();
+  const chat = await OpencodeChat.open(bench);
+  await chat.turn([tool("read", { path: ".git/HEAD" })]);
+  const running = programs(OPENCODE);
+  const starts = () => readdirSync(tmpdir()).filter((name) => name.startsWith("monad-opencode-start-"));
+  const before = starts();
+  expect(running).toHaveLength(2);
+  await chat.monad.manager.close(chat.id);
+  expect(running.filter(isRunning)).toEqual([]);
+  expect([readdirSync(join(bench.state, "opencode/gates")), before.length - starts().length]).toEqual([[], 1]);
+}, LIMIT);
