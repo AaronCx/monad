@@ -111,11 +111,19 @@ open and shows what came of it. What the computer did not take is said there, or
 you closed the sheet before the answer came. The phone sends no choice a second time by itself. While you
 choose, the list stays as it is, and a tap right after something in it moved does not count. When another model
 does not have the effort of now, that is **Default** again. The first row can be one that you cannot choose: the
-harness uses its own model, or the model of now is not offered any more. A tap on it looks again.
+harness uses its own model, or the model of now is not offered any more. A tap on it looks again, and so does
+the phone when you pull the list down.
+
+A chat on monad's own loop can go to a model of any provider that the computer has. Where the computer wants an
+agreement first, a page says who gets the whole chat, in the computer's words. **Agree for this chat** comes
+when all of it was on screen, and asks for a face or a finger. **Not now** leaves everything as it was. The page
+cannot be pulled away, and it is there again after you folded the phone. The conversation keeps the sentence that
+was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat on
+Claude Code has only the models of that.
 
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
-conversation with who made it, also when that was on another device. The harness is also in the sheet that the
-session ring at the top right opens.
+conversation with who made it, also when that was on another device. The harness and the provider are also in the
+sheet that the session ring at the top right opens.
 
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.
@@ -171,8 +179,9 @@ all that is in it without asking. The computer says of each session whether it i
 `prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.
 An unavailable queue or a failed read does not mean the queue is empty.
 
-**On hold** describes the whole queue. A stop, an error or a restart can also leave it on
-hold, and this view does not say why. It only reads the queue while open and active.
+**On hold** describes the whole queue. It says what the messages wait for where the computer said
+that. A stop, an error or a restart can also leave it on hold, and then this view does not say why.
+It only reads the queue while open and active.
 It never sends a message or releases a hold. Sending a new message can restart earlier work.
 Where messages are not signed, taking a message back can do that too. Where they are, as in fix mode
 or where nothing asks, that starts nothing: the phone needs a signed send to resume a held queue.
@@ -195,7 +204,11 @@ of the message, and from an older one the phone asks the queue. When the message
 
 A message that the agent did not get and that is not **Queued** here stays where it was in the conversation, for
 example one that you took back, or one from another device. It is pale, with **The agent did not get this.**, and
-below it stands how its turn ended.
+below it stands how its turn ended. As long as no other message came after it and nothing sends it any more, it has
+**Send again**. The phone then asks the computer first what became of it, and it runs once, however often and on
+however many phones you tap. When the chat is too long for its model, **Choose** stands there until another model is
+chosen, because the same one would not take it either. A row that says that a message had to wait has **Take back**
+while that waits.
 
 Messages of one conversation go out one after the other. One that still waits on the phone has not
 gone out, so **Take back** in the conversation returns it at once. When the app ends before its turn,
