@@ -251,6 +251,8 @@ struct Chip: View {
     nonisolated static let reach = Look.Gap.small
 
     var text: String
+    /// Right behind it, and never cut or broken.
+    var end: String?
     var symbol: String?
     var isOn = false
     /// It cannot be chosen now.
@@ -259,7 +261,10 @@ struct Chip: View {
     var body: some View {
         HStack(spacing: Look.Gap.hair) {
             if let symbol { Image(systemName: symbol).imageScale(.small) }
-            Text(text)
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                Text(text)
+                if let end { Text(end).fixedSize() }
+            }
         }
         .font(.footnote.weight(isOn ? .semibold : .medium))
         .foregroundStyle(isOff ? Look.quiet : isOn ? Look.act : Look.ink)

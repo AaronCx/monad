@@ -325,7 +325,7 @@ final class DemoTests: XCTestCase {
 
         XCTAssert(notice.waitForNonExistence(timeout: 15), "it still waits")
         XCTAssertFalse(choose.exists || app.buttons["Take back"].exists)
-        XCTAssertEqual(element("chat.model").label, "Model: Sonnet 5.5, High")
+        XCTAssertEqual(element("chat.model").label, "Model, Sonnet 5.5, effort High")
         // The agent works on by now, and its question can cover the lower half.
         let change = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "From the next message on: Sonnet 5.5, effort High. Chosen by you.")).firstMatch
         for _ in 0..<8 where !change.exists || !sent.firstMatch.exists {
@@ -364,7 +364,7 @@ final class DemoTests: XCTestCase {
         open("Why is the map slow on first load?")
         let chip = element("chat.model")
         XCTAssert(chip.waitForExistence(timeout: 10))
-        XCTAssertEqual(chip.label, "Model: Sonnet 5.5, High")
+        XCTAssertEqual(chip.label, "Model, Sonnet 5.5, effort High")
         chip.tap()
         let sheet = app.navigationBars["Claude Code"].firstMatch
         XCTAssert(sheet.waitForExistence(timeout: 10), "it does not say what runs the session")
@@ -386,7 +386,7 @@ final class DemoTests: XCTestCase {
         XCTAssert(sheet.exists)
         app.buttons["Close"].firstMatch.tap()
         XCTAssert(sheet.waitForNonExistence(timeout: 10))
-        XCTAssert(chip.wait(for: \.label, toEqual: "Model: Opus 5.5, Medium", timeout: 10), chip.label)
+        XCTAssert(chip.wait(for: \.label, toEqual: "Model, Opus 5.5, effort Medium", timeout: 10), chip.label)
         XCTAssert(sees("From the next message on: Opus 5.5, effort High. Chosen by you."))
         XCTAssert(sees("From the next message on: Opus 5.5, effort Medium. Chosen by you."))
     }
@@ -451,7 +451,7 @@ final class DemoTests: XCTestCase {
         app.buttons["Start"].firstMatch.tap()
         XCTAssert(app.buttons["Changes"].waitForExistence(timeout: 15), "the session did not open")
         XCTAssert(sees("Look around"))
-        XCTAssert(element("chat.model").wait(for: \.label, toEqual: "Model: Sonnet 5.5, High", timeout: 10), "it runs on something else")
+        XCTAssert(element("chat.model").wait(for: \.label, toEqual: "Model, Sonnet 5.5, effort High", timeout: 10), "it runs on something else")
     }
 
     /// Rows that were not there come above those on screen, and nothing jumps.

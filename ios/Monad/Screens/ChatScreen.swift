@@ -397,19 +397,23 @@ struct ChatScreen: View {
     /// What the next message runs on. A tap opens where another one is chosen, and where none can be it is only text.
     @ViewBuilder private var model: some View {
         if let model = talk.model {
-            let words = [Exact.shown(model), talk.effort].compactMap(\.self).joined(separator: ", ")
+            let words = [Exact.shown(model), talk.effort].compactMap(\.self).joined(separator: ", "), paid = talk.isPaid ? ModelWords.paid : nil
             Group {
                 if talk.canChoose {
                     Button { sheet = .model } label: {
-                        Chip(text: words).opacity(talk.isChanging ? 0.3 : 1).overlay { if talk.isChanging { ProgressView().controlSize(.small) } }
+                        Chip(text: words, end: paid).opacity(talk.isChanging ? 0.3 : 1).overlay { if talk.isChanging { ProgressView().controlSize(.small) } }
                             .frame(minHeight: 44).contentShape(.rect)
                     }
                     .accessibilityValue(talk.isChanging ? ModelWords.changing : "").accessibilityHint("Shows the models and efforts")
                 } else {
-                    Text(verbatim: words).font(.footnote.weight(.medium)).foregroundStyle(Look.quiet).frame(minHeight: 44)
+                    HStack(alignment: .lastTextBaseline, spacing: 0) {
+                        Text(verbatim: words)
+                        if let paid { Text(paid).fixedSize() }
+                    }
+                    .font(.footnote.weight(.medium)).foregroundStyle(Look.quiet).frame(minHeight: 44).accessibilityElement(children: .ignore)
                 }
             }
-            .accessibilityLabel("Model: \(words)").accessibilityIdentifier("chat.model")
+            .accessibilityLabel(Text(verbatim: talk.spokenModel ?? words)).accessibilityIdentifier("chat.model")
         }
     }
 
@@ -504,6 +508,7 @@ struct SessionScreen: View {
     @State private var title: String
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var type
 
     init(talk: ConversationModel, choose: @escaping () -> Void) {
         (self.talk, self.choose) = (talk, choose)
@@ -544,9 +549,13 @@ struct SessionScreen: View {
                         fact(ModelWords.harness, Exact.shown(harness))
                         line
                     }
+                    if let provider = talk.provider {
+                        fact("Provider", provider)
+                        line
+                    }
                     fact(ModelWords.model, Exact.shown(talk.model ?? ""))
                     line
-                    fact("Permissions", talk.permissions)
+                    fact("Permissions", talk.permissions, more: talk.whySigned)
                 }
                 .card()
                 if let problem { ProblemLine(text: problem) }
@@ -563,13 +572,20 @@ struct SessionScreen: View {
 
     private var line: some View { Rectangle().fill(Look.line).frame(height: 0.5).padding(.leading, Look.Gap.large) }
 
-    private func fact(_ name: String, _ value: String) -> some View {
-        HStack {
-            Text(name).foregroundStyle(Look.quiet)
-            Spacer()
-            Text(verbatim: value).foregroundStyle(Look.ink).multilineTextAlignment(.trailing)
+    /// `more`: what has to be said of it in a sentence.
+    private func fact(_ name: String, _ value: String, more: String? = nil) -> some View {
+        // With very large letters two columns would break the words.
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Look.Gap.hair)) : AnyLayout(HStackLayout(spacing: Look.Gap.medium))
+        return VStack(alignment: .leading, spacing: Look.Gap.small) {
+            layout {
+                Text(name).foregroundStyle(Look.quiet)
+                if !type.isAccessibilitySize { Spacer(minLength: 0) }
+                Text(verbatim: value).foregroundStyle(Look.ink).multilineTextAlignment(type.isAccessibilitySize ? .leading : .trailing)
+            }
+            if let more { Text(more).font(.footnote).foregroundStyle(Look.quiet) }
         }
-        .font(.subheadline).padding(Look.Gap.large)
+        .font(.subheadline).fixedSize(horizontal: false, vertical: true).padding(Look.Gap.large).frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private func act(thenLeave: Bool = false, _ what: @escaping () async -> String?) {
