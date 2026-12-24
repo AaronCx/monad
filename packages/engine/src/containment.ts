@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, posix, relative, sep, win32 } from "node:path";
+import { withoutIgnorable } from "@aaroncx/checks";
 
 /** node:path's posix or win32 (the two have one type). */
 export type PathFlavor = typeof posix;
@@ -307,7 +308,7 @@ function upperDrive(path: string): string {
 /**
  * A path folded further than any filesystem monad runs on folds names:
  * NFD (APFS, HFS+ and Linux casefold directories ignore normalization), the
- * ignorable code points removed (IGNORABLE_CODE_POINTS), and each code
+ * ignorable code points removed (withoutIgnorable), and each code
  * point lower-, upper- then lower-cased, so ß, ẞ and ss, ſ and s, the Kelvin
  * sign and k, σ and ς each fold together. Per code point, so the result
  * does not depend on the letters around one (toLowerCase picks ς or σ by
@@ -317,7 +318,7 @@ function upperDrive(path: string): string {
  * Codex's gate then refuses.
  */
 export function foldLoosely(path: string): string {
-  return Array.from(path.normalize("NFD").replace(IGNORABLE_CODE_POINTS, ""), (char) =>
+  return Array.from(withoutIgnorable(path.normalize("NFD")), (char) =>
     char.toLowerCase().toUpperCase().toLowerCase(),
   )
     .join("")
@@ -407,29 +408,26 @@ export function componentsInside(
 }
 
 /**
- * Code points a filesystem may leave out when it compares names. HFS+ ignores
- * sixteen of them (U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and
- * U+FEFF), so there `pack\u200Cage.json` opens package.json (measured on an
- * HFS+ image, R1 Unit 2 verify pass F2). Linux casefold directories dropped
- * every default ignorable code point in the kernels before the change that
- * stopped it (inferred from the kernel history, not run). All of them go.
- */
-const IGNORABLE_CODE_POINTS = /\p{Default_Ignorable_Code_Point}/gu;
-
-/**
  * A file name the way a filesystem may match it, for comparing a name with a
  * fixed one on every OS (where stricter is the safe direction): everything
  * from the first ":" removed (an alternate data stream on Windows,
  * `package.json::$DATA`), the ignorable code points removed
- * (IGNORABLE_CODE_POINTS), trailing dots and spaces removed (Windows strips
+ * (withoutIgnorable), trailing dots and spaces removed (Windows strips
  * them: `package.json.`), and the case folded. Upper-casing before
  * lower-casing also catches characters that fold onto an ASCII letter only
  * when upper-cased (U+017F long s, U+0131 dotless i).
+ *
+ * HFS+ ignores sixteen of the ignorable code points in a name (U+200C to
+ * U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF), so there
+ * `pack\u200Cage.json` opens package.json (measured on an HFS+ image, R1 Unit 2
+ * verify pass F2). Linux casefold directories dropped every one of them in the
+ * kernels before the change that stopped it (inferred from the kernel history,
+ * not run). All of them go.
  */
 export function normalizeFileName(name: string): string {
   const colon = name.indexOf(":");
   const stream = colon === -1 ? name : name.slice(0, colon);
-  return trimEnd(stream.replace(IGNORABLE_CODE_POINTS, ""), ". ")
+  return trimEnd(withoutIgnorable(stream), ". ")
     .toUpperCase()
     .toLowerCase();
 }

@@ -167,7 +167,7 @@ it outside the sandbox, and goes on to the person. A new start under a name that
 where two files move to one place, or one moves to where a new one comes, one of them is lost without a word. A patch that names one
 place twice gets a no by itself, and the answer goes on. Places are compared as the file system has them: through links, by a
 second name of the same file, and on a Mac and on Windows in capitals and in the other letters that the Mac takes for the same, such as a sharp s
-for ss. Windows takes fewer, and gets a no too many there.
+for ss. Some names that are two files get a no too, above all on Windows, which takes fewer letters for the same. That loses nothing.
 
 ## What a yes means
 

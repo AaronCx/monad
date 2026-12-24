@@ -49,6 +49,7 @@ export {
 
 // How monad starts a program and waits for it
 export { execFile } from "./exec-file";
+export { withoutIgnorable } from "./ignorable";
 
 // Diff + git helpers
 export { parseAddedLines } from "./diff/parse";

@@ -95,6 +95,7 @@ describe("allowlist input names are normalized", () => {
   test("normalizeFileName", () => {
     expect(normalizeFileName("Package.JSON::$DATA")).toBe("package.json");
     expect(normalizeFileName("bun.lock. ")).toBe("bun.lock");
+    expect(normalizeFileName("bun\ufb01\ufe0fg.toml")).toBe("bunfig.toml");
     expect(normalizeFileName("A~1")).toBe("a~1");
   });
 
