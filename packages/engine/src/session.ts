@@ -349,14 +349,26 @@ export interface SessionWatch {
  */
 export const COMPANY_MARK = "company";
 /**
- * The same for the address that Ollama has on every computer by itself. In the form of the owner's servers, because that is
- * what an app expects of any that is no company.
+ * The same for the addresses that model servers have on every computer by themselves, by the name of the provider. In the form
+ * of the owner's servers, because that is what an app expects of any that is no company.
  */
-export const OLLAMA_MARK = "6f6c6c616d610000";
+const HERE = {
+  ollama: { mark: "6f6c6c616d610000", name: "Ollama" },
+  "lm-studio": { mark: "6c6d73747564696f", name: "LM Studio" },
+  "llama-cpp": { mark: "6c6c616d61637070", name: "llama.cpp" },
+  "llama-cpp-2": { mark: "6c6c616d63707032", name: "llama.cpp" },
+  vllm: { mark: "766c6c6d00000000", name: "vLLM" },
+} as const;
+export type HereProvider = keyof typeof HERE;
+export const hereMark = (provider: HereProvider): string => HERE[provider].mark;
+export const OLLAMA_MARK = hereMark("ollama");
+
+/** What a mark of such an address belongs to. */
+const serverHere = (mark: string | undefined): string | undefined => Object.values(HERE).find((server) => server.mark === mark)?.name;
 
 /** Who gets a chat on one backend id, as it is set up at this moment (decision record 0017). */
 export interface Receiver {
-  /** Stands for the address: the same for the same server, also after a restart. A company's own and Ollama's have fixed ones. */
+  /** Stands for the address: the same for the same server, also after a restart. COMPANY_MARK and those of HERE are fixed. */
   mark: string;
   /** What a person is told of it, and agrees to word for word. */
   ask: string;
@@ -2472,20 +2484,21 @@ export class SessionManager {
 
   /**
    * Whether a chat that stays on its provider would come to the address now that the name has by itself (`mark`: the company,
-   * or Ollama on this computer), though the last one that it had there was a server of the settings. Such an address is gone
+   * or a model server on this computer), though the last one that it had there was a server of the settings. Such an address is gone
    * by a file that is lost as well, so this is nobody's word on who gets the chat, as another address in the settings is.
    * Nothing is known of a chat from before there was such a list.
    */
   private comesUnasked(id: SessionId, provider: string | undefined, mark: string | undefined): boolean {
     const last = provider === undefined ? undefined : this.store.agreed(id).get(provider);
-    return (mark === COMPANY_MARK || mark === OLLAMA_MARK) && last !== undefined && last !== mark;
+    return (mark === COMPANY_MARK || serverHere(mark) !== undefined) && last !== undefined && last !== mark;
   }
 
   /** Throws where a message would take the chat to one that nobody agreed to (comesUnasked): it waits for that. */
   private mustBeAgreed(id: SessionId, backend: string, mark: string | undefined): void {
     const provider = providerName(backend);
     if (this.comesUnasked(id, provider, mark)) {
-      const whom = mark === OLLAMA_MARK ? "Ollama on this computer" : `${provider} itself`;
+      const server = serverHere(mark);
+      const whom = server ? `${server} on this computer` : `${provider} itself`;
       throw new BackendSetupError(
         `nobody agreed that this chat goes to ${whom}, and that is where the name leads now: put its address back into providers.json, agree on a phone by choosing the model again, or start a new session`,
         `Nobody has agreed yet that ${provider} gets this chat as it is set up now. To agree, choose its model again`,
