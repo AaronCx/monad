@@ -1,0 +1,1487 @@
+{
+  "note": "How a phone starts a session with opencode (decision record 0021, \"On a phone\"), from a monadd that has it in the list of GET /app/v1/machine; machine-examples.json has that entry in each of its states. It is as with Codex (codex-examples.json), but for this: a start names its model, the model says who gets the chat, and a chat stays with that provider. Nothing here needs a capability of its own: whether a computer offers opencode says the entry. monadd's test sends the requests in this order to a real monadd with the pinned opencode behind it, and compares each answer; the app's are to read them. The last two are of an opencode that is not ready: no session was made, and the same request can be sent again as it is, once that is mended. `offers` are the permissions of the entry. `cards` are the questions about what the model wanted (`item`, on `model`), as the text in `card` of a question. `log` is the part of a session's log about `command`, which got a yes: what it prints comes with its end, and no piece before. `no` is the end of an answer in which a person said no to a command: opencode ends its answer then, and the log says so.",
+  "machineId": "a8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70",
+  "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
+  "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+  "areaId": "8c2f4e6a-1b3d-4c5e-9f70-1a2b3c4d5e6f",
+  "number": "Zk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE",
+  "folder": "/Users/somebody/app",
+  "offers": [
+    {
+      "id": "ask",
+      "offered": true
+    },
+    {
+      "id": "auto",
+      "offered": false,
+      "reason": "harness_cannot",
+      "message": "This agent has no judge that could decide by itself. Only Claude Code has one."
+    },
+    {
+      "id": "skip",
+      "offered": false,
+      "reason": "harness_cannot",
+      "message": "With opencode every session asks before each command and each change. That cannot be turned off yet."
+    }
+  ],
+  "requests": [
+    {
+      "name": "a start in a project, with a model and an effort",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "effort": "high",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000001",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nd6d3f40f490994c90ebb05c27159d64df2372b9558a8d2f47ebb7471af4f9394",
+      "status": 200,
+      "answer": {
+        "id": "01b5c1de-7a10-7c22-8e44-6f1a2b3c4d5e",
+        "title": "Mend the test that fails",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "App"
+        },
+        "backend": "opencode-acp",
+        "model": "anthropic/claude-opus-5-6",
+        "effort": "high",
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-24T19:36:13.810Z",
+        "lastActiveAt": "2026-12-24T19:36:15.003Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 3
+      }
+    },
+    {
+      "name": "the same once more, after its answer",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "effort": "high",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000001",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nd6d3f40f490994c90ebb05c27159d64df2372b9558a8d2f47ebb7471af4f9394",
+      "status": 200,
+      "answer": {
+        "id": "01b5c1de-7a10-7c22-8e44-6f1a2b3c4d5e",
+        "title": "Mend the test that fails",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "App"
+        },
+        "backend": "opencode-acp",
+        "model": "anthropic/claude-opus-5-6",
+        "effort": "high",
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "idle",
+        "openQuestions": 0,
+        "lastLine": "done",
+        "context": {
+          "used": 12,
+          "size": 432000
+        },
+        "createdAt": "2026-12-24T19:36:13.810Z",
+        "lastActiveAt": "2026-12-24T19:36:15.027Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 6
+      }
+    },
+    {
+      "name": "another start under the id of that one",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000001",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n8ef808083153ce2162cbe6fb8d0feaee70ec716cb136f4c7050e58529547ee35",
+      "status": 409,
+      "answer": {
+        "error": {
+          "code": "prompt_id_reused",
+          "message": "This message id was already used for something else.",
+          "sessionId": "01b5c1de-7a10-7c22-8e44-6f1a2b3c4d5e"
+        }
+      }
+    },
+    {
+      "name": "a start in a copy of the project",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": true,
+        "model": "anthropic/claude-opus-5-6",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000002",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n946519a1c8609c0ffd34e56bb553f293ad58f811b551a10dd8f3fceb9b2a83cc",
+      "status": 200,
+      "answer": {
+        "id": "01b5c1de-a2c4-7d18-b7f2-0a1b2c3d4e5f",
+        "title": "Mend the test that fails",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "App"
+        },
+        "backend": "opencode-acp",
+        "model": "anthropic/claude-opus-5-6",
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-24T19:36:15.100Z",
+        "lastActiveAt": "2026-12-24T19:36:16.211Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 9
+      }
+    },
+    {
+      "name": "a start in a folder that the person picked",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "folder": {
+          "areaId": "8c2f4e6a-1b3d-4c5e-9f70-1a2b3c4d5e6f",
+          "path": [
+            "notes"
+          ]
+        },
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000003",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nde85ac19f2ba8add50e4ea144855e1f800b2fc5926d53b6d37d359ed3bdd4f06",
+      "status": 200,
+      "answer": {
+        "id": "01b5c1de-c3d5-7e29-a803-1b2c3d4e5f60",
+        "title": "Mend the test that fails",
+        "project": {
+          "id": "5f9c5ddc-d73f-4990-bc84-2226e854e1b0",
+          "name": "notes"
+        },
+        "folder": {
+          "areaId": "8c2f4e6a-1b3d-4c5e-9f70-1a2b3c4d5e6f",
+          "path": [
+            "notes"
+          ]
+        },
+        "picked": true,
+        "backend": "opencode-acp",
+        "model": "anthropic/claude-opus-5-6",
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-24T19:36:16.221Z",
+        "lastActiveAt": "2026-12-24T19:36:17.503Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": true,
+        "lastSeq": 15
+      }
+    },
+    {
+      "name": "a plain chat",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "openai/gpt-6.2-sol",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000004",
+          "text": "What is a monad?"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nd30578262a27f83d2554e73bf5f59a296ce2f59c37c141716eab2857c3789446",
+      "status": 200,
+      "answer": {
+        "id": "01b5c1df-01a2-7f3a-9b14-2c3d4e5f6071",
+        "title": "What is a monad?",
+        "project": null,
+        "backend": "opencode-acp",
+        "model": "openai/gpt-6.2-sol",
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "What is a monad?",
+        "context": null,
+        "createdAt": "2026-12-24T19:36:17.513Z",
+        "lastActiveAt": "2026-12-24T19:36:18.930Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 21
+      }
+    },
+    {
+      "name": "a start without a model",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000005",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\ndb9d5e10f211492c46ce0964e63b59839b28116ca39d12931475b203fa661d95",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "opencode takes no model by itself. Pick one for this chat."
+        }
+      }
+    },
+    {
+      "name": "a model that the list does not have",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "google/gemini-3.5-pro",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000006",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n202e1ed8e767dbd54cc17904a9149d39392be7ed9e0fdc4727c4eb46da89a1ee",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "That model is not offered here."
+        }
+      }
+    },
+    {
+      "name": "an effort that the model does not have",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "effort": "turbo",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000007",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n20902bc25dc182b4c840f7f152cd92ba4a5340f086f92b91c9c326ce29b08825",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "effort_unavailable",
+          "message": "That effort is not offered for this model."
+        }
+      }
+    },
+    {
+      "name": "a review",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "review",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000008",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nf39ea5f9a0d65c06a2b319fc8c90ca6c1f91bdf40a3b931f2a11c0a61dfa9b5f",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "mode_refused",
+          "message": "opencode is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp."
+        }
+      }
+    },
+    {
+      "name": "a fix",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "fix",
+        "ownCopy": true,
+        "model": "anthropic/claude-opus-5-6",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-000000000009",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n3ba4aabe917a2d7fae57567e9c9e2cb31f519ed18fe8b6d606f0d61cc1eac3e6",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "mode_refused",
+          "message": "opencode is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp."
+        }
+      }
+    },
+    {
+      "name": "a start in which nothing is to ask",
+      "method": "POST",
+      "target": "/app/v1/sessions?permissions=skip",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-00000000000a",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions?permissions=skip\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n5af3ba9b7bc601ab97452c5d83f40622c46037fe91f58c81162cfccac281d053",
+      "status": 403,
+      "answer": {
+        "error": {
+          "code": "permissions_refused",
+          "message": "With opencode every session asks before each command and each change. That cannot be turned off yet.",
+          "reason": "harness_cannot"
+        }
+      }
+    },
+    {
+      "name": "another model of the same provider",
+      "method": "PUT",
+      "target": "/app/v1/sessions/01b5c1de-7a10-7c22-8e44-6f1a2b3c4d5e/options",
+      "signed": false,
+      "body": {
+        "model": "anthropic/claude-sonnet-5",
+        "effort": "low"
+      },
+      "status": 200,
+      "answer": {
+        "backend": "opencode-acp",
+        "models": [
+          {
+            "id": "anthropic/claude-opus-5-6",
+            "name": "Claude Opus 5.6 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-sonnet-5-6",
+            "name": "Claude Sonnet 5.6 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-fable-5-2",
+            "name": "Claude Fable 5.2 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-haiku-5-5",
+            "name": "Claude Haiku 5.5 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-sonnet-5-5",
+            "name": "Claude Sonnet 5.5 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-opus-5-5",
+            "name": "Claude Opus 5.5 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-fable-5-1",
+            "name": "Claude Fable 5.1 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-haiku-4-5",
+            "name": "Claude Haiku 4.5 (latest) (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "high",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-opus-5",
+            "name": "Claude Opus 5 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-sonnet-5",
+            "name": "Claude Sonnet 5 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-fable-5",
+            "name": "Claude Fable 5 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-opus-4-8",
+            "name": "Claude Opus 4.8 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-sonnet-4-6",
+            "name": "Claude Sonnet 4.6 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-opus-4-7",
+            "name": "Claude Opus 4.7 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-opus-4-6",
+            "name": "Claude Opus 4.6 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-fable-5-2-fast",
+            "name": "Claude Fable 5.2 Fast (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-opus-5-5-fast",
+            "name": "Claude Opus 5.5 Fast (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-haiku-4-5-20251001",
+            "name": "Claude Haiku 4.5 (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "high",
+              "max",
+              "default"
+            ]
+          },
+          {
+            "id": "anthropic/claude-opus-5-fast",
+            "name": "Claude Opus 5 Fast (Anthropic)",
+            "description": "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              "default"
+            ]
+          }
+        ],
+        "model": "anthropic/claude-sonnet-5",
+        "effort": "low",
+        "permissions": [
+          {
+            "id": "ask",
+            "offered": true
+          },
+          {
+            "id": "auto",
+            "offered": false,
+            "reason": "harness_cannot",
+            "message": "This agent has no judge that could decide by itself. Only Claude Code has one."
+          },
+          {
+            "id": "skip",
+            "offered": false,
+            "reason": "harness_cannot",
+            "message": "With opencode every session asks before each command and each change. That cannot be turned off yet."
+          }
+        ]
+      }
+    },
+    {
+      "name": "a model of another provider",
+      "method": "PUT",
+      "target": "/app/v1/sessions/01b5c1de-7a10-7c22-8e44-6f1a2b3c4d5e/options",
+      "signed": false,
+      "body": {
+        "model": "openai/gpt-6.2-sol"
+      },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "A chat with opencode stays with the provider that it began with, because another one would get all of it. For a model of another provider start a new chat."
+        }
+      }
+    },
+    {
+      "name": "another agent for a chat with opencode",
+      "method": "PUT",
+      "target": "/app/v1/sessions/01b5c1de-7a10-7c22-8e44-6f1a2b3c4d5e/options",
+      "signed": false,
+      "body": {
+        "backend": "claude-acp"
+      },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "A chat stays with the agent that it began with. For another agent start a new chat."
+        }
+      }
+    },
+    {
+      "name": "another agent for a chat with opencode, with an agreement",
+      "method": "POST",
+      "target": "/app/v1/sessions/01b5c1de-7a10-7c22-8e44-6f1a2b3c4d5e/provider",
+      "signed": true,
+      "body": {
+        "backend": "native:ollama/qwen3:8b",
+        "ask": "The model server ollama on Mac mini gets this whole chat.",
+        "mark": "7c353269a6fdfb25"
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions/01b5c1de-7a10-7c22-8e44-6f1a2b3c4d5e/provider\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\nf3902df0b737a33eaa94fe52bfaeb159e1adb49dcabc31ffb46890b8afb7c0f0",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "A chat stays with the agent that it began with. For another agent start a new chat."
+        }
+      }
+    },
+    {
+      "name": "a chat with Claude",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "claude-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-00000000000b",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n4a3fbf3857d65401c524b6291941e44efe814496e74d4ca4a489db91738a7045",
+      "status": 200,
+      "answer": {
+        "id": "01b5c1df-13b2-7a55-9c06-2d3e4f5a6b7c",
+        "title": "Mend the test that fails",
+        "project": {
+          "id": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+          "name": "App"
+        },
+        "backend": "claude-acp",
+        "model": null,
+        "effort": null,
+        "mode": "interactive",
+        "permissions": "ask",
+        "state": "running",
+        "openQuestions": 0,
+        "lastLine": "Mend the test that fails",
+        "context": null,
+        "createdAt": "2026-12-24T19:36:19.010Z",
+        "lastActiveAt": "2026-12-24T19:36:19.185Z",
+        "pinned": false,
+        "archived": false,
+        "writable": true,
+        "signsMessages": false,
+        "lastSeq": 28
+      }
+    },
+    {
+      "name": "opencode for that chat",
+      "method": "PUT",
+      "target": "/app/v1/sessions/01b5c1df-13b2-7a55-9c06-2d3e4f5a6b7c/options",
+      "signed": false,
+      "body": {
+        "backend": "opencode-acp"
+      },
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "model_unavailable",
+          "message": "A chat stays with the agent that it began with. For another agent start a new chat."
+        }
+      }
+    },
+    {
+      "name": "an opencode that does not start, which no look had seen",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-00000000000c",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n355c9cab0f77ab33cb9d1ade43cef05deed53855f9b68199dd2019fa9e7d0eb9",
+      "status": 502,
+      "answer": {
+        "error": {
+          "code": "start_failed",
+          "message": "opencode did not start. The reason is in monadd's log on the computer."
+        }
+      }
+    },
+    {
+      "name": "the next start, once a look has seen it",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-00000000000d",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n8a11fd607a28462336990ef17181812772da5b2a5b4dabd23dfa46fb8f6826f2",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "backend_unavailable",
+          "message": "opencode does not start. For the reason run on the computer: monad harness"
+        }
+      }
+    },
+    {
+      "name": "nobody is signed in",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "opencode-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "model": "anthropic/claude-opus-5-6",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": {
+          "id": "9e1f0a2b-3c4d-4e5f-8a6c-00000000000d",
+          "text": "Mend the test that fails"
+        }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n8a11fd607a28462336990ef17181812772da5b2a5b4dabd23dfa46fb8f6826f2",
+      "status": 400,
+      "answer": {
+        "error": {
+          "code": "backend_unavailable",
+          "message": "opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can)"
+        }
+      }
+    }
+  ],
+  "cards": [
+    {
+      "name": "a command",
+      "model": "anthropic/claude-opus-5-6",
+      "item": [
+        "shell",
+        {
+          "command": "touch new.txt"
+        }
+      ],
+      "card": {
+        "title": "touch new.txt",
+        "tool": "exec_command",
+        "kind": "execute",
+        "command": "touch new.txt",
+        "folder": "/Users/somebody/app",
+        "reason": "opencode has no sandbox: with a yes this can do all that you can on this computer, the network included. It ends after 120 seconds at the latest.",
+        "choices": [
+          {
+            "id": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "id": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a new file",
+      "model": "anthropic/claude-opus-5-6",
+      "item": [
+        "write",
+        {
+          "path": "added.txt",
+          "content": "hello\n"
+        }
+      ],
+      "card": {
+        "title": "Add added.txt",
+        "tool": "write_file",
+        "kind": "edit",
+        "folder": "/Users/somebody/app",
+        "changes": [
+          {
+            "path": "/Users/somebody/app/added.txt",
+            "new": "hello\n"
+          }
+        ],
+        "paths": [
+          "/Users/somebody/app/added.txt"
+        ],
+        "choices": [
+          {
+            "id": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "id": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a change in a file",
+      "model": "anthropic/claude-opus-5-6",
+      "item": [
+        "edit",
+        {
+          "path": "text.txt",
+          "oldString": "one",
+          "newString": "1"
+        }
+      ],
+      "card": {
+        "title": "Change text.txt",
+        "tool": "edit_file",
+        "kind": "edit",
+        "folder": "/Users/somebody/app",
+        "changes": [
+          {
+            "path": "/Users/somebody/app/text.txt",
+            "old": "one\ntwo\n",
+            "new": "1\ntwo\n"
+          }
+        ],
+        "paths": [
+          "/Users/somebody/app/text.txt"
+        ],
+        "choices": [
+          {
+            "id": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "id": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a file outside the folder",
+      "model": "anthropic/claude-opus-5-6",
+      "item": [
+        "read",
+        {
+          "path": "../notes/list.txt"
+        }
+      ],
+      "card": {
+        "title": "Read /Users/somebody/notes/list.txt",
+        "tool": "read_file",
+        "kind": "read",
+        "command": "{\n  \"path\": \"../notes/list.txt\"\n}",
+        "folder": "/Users/somebody/app",
+        "paths": [
+          "/Users/somebody/notes/list.txt"
+        ],
+        "choices": [
+          {
+            "id": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "id": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a patch of OpenAI's newest models: a new file, and a change in another",
+      "model": "openai/gpt-6.2-sol",
+      "item": [
+        "patch",
+        "*** Add File: more.txt",
+        "+hello",
+        "*** Update File: text.txt",
+        "@@",
+        "-two",
+        "+2"
+      ],
+      "card": {
+        "title": "Add more.txt, Change text.txt",
+        "tool": "apply_patch",
+        "kind": "edit",
+        "folder": "/Users/somebody/app",
+        "changes": [
+          {
+            "path": "/Users/somebody/app/more.txt",
+            "new": "hello\n"
+          },
+          {
+            "path": "/Users/somebody/app/text.txt",
+            "old": "1\ntwo\n",
+            "new": "1\n2\n"
+          }
+        ],
+        "paths": [
+          "/Users/somebody/app/more.txt",
+          "/Users/somebody/app/text.txt"
+        ],
+        "choices": [
+          {
+            "id": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "id": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a file goes, and one gets another name",
+      "model": "openai/gpt-6.2-sol",
+      "item": [
+        "patch",
+        "*** Delete File: old.txt",
+        "*** Update File: text.txt",
+        "*** Move to: moved.txt",
+        "@@",
+        "-1",
+        "+one"
+      ],
+      "card": {
+        "title": "Delete old.txt, Move text.txt to moved.txt",
+        "tool": "apply_patch",
+        "kind": "edit",
+        "command": "Delete old.txt\nMove text.txt to moved.txt",
+        "folder": "/Users/somebody/app",
+        "changes": [
+          {
+            "path": "/Users/somebody/app/old.txt",
+            "old": "one\ntwo\n",
+            "new": ""
+          },
+          {
+            "path": "/Users/somebody/app/moved.txt",
+            "old": "1\n2\n",
+            "new": "one\n2\n"
+          }
+        ],
+        "paths": [
+          "/Users/somebody/app/old.txt",
+          "/Users/somebody/app/text.txt",
+          "/Users/somebody/app/moved.txt"
+        ],
+        "choices": [
+          {
+            "id": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "id": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ]
+      }
+    }
+  ],
+  "command": "echo zero; sleep 1; echo one",
+  "log": [
+    {
+      "seq": 60,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:26.385Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "toolCallId": "call-9-0",
+          "title": "shell",
+          "name": "shell",
+          "kind": "execute",
+          "status": "pending",
+          "locations": [
+            {
+              "path": "/Users/somebody/app"
+            }
+          ],
+          "rawInput": {
+            "cwd": "/Users/somebody/app"
+          },
+          "sessionUpdate": "tool_call"
+        }
+      }
+    },
+    {
+      "seq": 61,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:26.386Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "toolCallId": "call-9-0",
+          "kind": "execute",
+          "status": "in_progress",
+          "title": "echo zero; sleep 1; echo one",
+          "locations": [
+            {
+              "path": "/Users/somebody/app"
+            }
+          ],
+          "rawInput": {
+            "command": "echo zero; sleep 1; echo one",
+            "cwd": "/Users/somebody/app"
+          },
+          "sessionUpdate": "tool_call_update"
+        }
+      }
+    },
+    {
+      "seq": 62,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:26.386Z",
+      "kind": "permission_requested",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "toolCall": {
+          "toolCallId": "call-9-0",
+          "kind": "execute",
+          "status": "pending",
+          "title": "echo zero; sleep 1; echo one",
+          "name": "exec_command",
+          "locations": [],
+          "rawInput": {
+            "command": "echo zero; sleep 1; echo one",
+            "cwd": "/Users/somebody/app",
+            "description": "opencode has no sandbox: with a yes this can do all that you can on this computer, the network included. It ends after 120 seconds at the latest."
+          }
+        },
+        "options": [
+          {
+            "optionId": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ],
+        "_meta": {
+          "monad.sh/questionKey": "737c38e4-5373-4a2c-94bf-93852704a40d"
+        }
+      }
+    },
+    {
+      "seq": 63,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:26.403Z",
+      "kind": "permission_resolved",
+      "payload": {
+        "outcome": {
+          "outcome": "selected",
+          "optionId": "once"
+        },
+        "by": "Pocket",
+        "requestSeq": 62,
+        "optionId": "once",
+        "toolCallId": "call-9-0",
+        "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+      }
+    },
+    {
+      "seq": 64,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:26.411Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "toolCallId": "call-9-0",
+          "kind": "execute",
+          "status": "in_progress",
+          "title": "echo zero; sleep 1; echo one",
+          "locations": [
+            {
+              "path": "/Users/somebody/app"
+            }
+          ],
+          "rawInput": {
+            "command": "echo zero; sleep 1; echo one",
+            "cwd": "/Users/somebody/app"
+          },
+          "sessionUpdate": "tool_call_update"
+        }
+      }
+    },
+    {
+      "seq": 65,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.628Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "toolCallId": "call-9-0",
+          "status": "completed",
+          "content": [
+            {
+              "content": {
+                "text": "zero\none\n",
+                "type": "text"
+              },
+              "type": "content"
+            }
+          ],
+          "locations": [
+            {
+              "path": "/Users/somebody/app"
+            }
+          ],
+          "rawOutput": {
+            "metadata": {
+              "status": "completed",
+              "truncated": false,
+              "exit": 0
+            }
+          },
+          "sessionUpdate": "tool_call_update"
+        }
+      }
+    }
+  ],
+  "no": [
+    {
+      "seq": 66,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.634Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "toolCallId": "call-10-0",
+          "title": "shell",
+          "name": "shell",
+          "kind": "execute",
+          "status": "pending",
+          "locations": [
+            {
+              "path": "/Users/somebody/app"
+            }
+          ],
+          "rawInput": {
+            "cwd": "/Users/somebody/app"
+          },
+          "sessionUpdate": "tool_call"
+        }
+      }
+    },
+    {
+      "seq": 67,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.635Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "toolCallId": "call-10-0",
+          "kind": "execute",
+          "status": "in_progress",
+          "title": "touch never.txt",
+          "locations": [
+            {
+              "path": "/Users/somebody/app"
+            }
+          ],
+          "rawInput": {
+            "command": "touch never.txt",
+            "cwd": "/Users/somebody/app"
+          },
+          "sessionUpdate": "tool_call_update"
+        }
+      }
+    },
+    {
+      "seq": 68,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.635Z",
+      "kind": "permission_requested",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "toolCall": {
+          "toolCallId": "call-10-0",
+          "kind": "execute",
+          "status": "pending",
+          "title": "touch never.txt",
+          "name": "exec_command",
+          "locations": [],
+          "rawInput": {
+            "command": "touch never.txt",
+            "cwd": "/Users/somebody/app",
+            "description": "opencode has no sandbox: with a yes this can do all that you can on this computer, the network included. It ends after 120 seconds at the latest."
+          }
+        },
+        "options": [
+          {
+            "optionId": "once",
+            "name": "Allow once",
+            "kind": "allow_once"
+          },
+          {
+            "optionId": "reject",
+            "name": "Reject",
+            "kind": "reject_once"
+          }
+        ],
+        "_meta": {
+          "monad.sh/questionKey": "7a686404-33d4-4265-a711-4740ad09135b"
+        }
+      }
+    },
+    {
+      "seq": 69,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.659Z",
+      "kind": "permission_resolved",
+      "payload": {
+        "outcome": {
+          "outcome": "selected",
+          "optionId": "reject"
+        },
+        "by": "Pocket",
+        "requestSeq": 68,
+        "optionId": "reject",
+        "toolCallId": "call-10-0",
+        "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
+      }
+    },
+    {
+      "seq": 70,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.668Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "toolCallId": "call-10-0",
+          "kind": "execute",
+          "status": "failed",
+          "title": "touch never.txt",
+          "content": [
+            {
+              "content": {
+                "text": "The user declined this tool call",
+                "type": "text"
+              },
+              "type": "content"
+            }
+          ],
+          "locations": [
+            {
+              "path": "/Users/somebody/app"
+            }
+          ],
+          "rawInput": {
+            "command": "touch never.txt",
+            "cwd": "/Users/somebody/app"
+          },
+          "rawOutput": {
+            "metadata": {},
+            "error": "The user declined this tool call"
+          },
+          "sessionUpdate": "tool_call_update"
+        }
+      }
+    },
+    {
+      "seq": 71,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.671Z",
+      "kind": "update",
+      "payload": {
+        "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+        "update": {
+          "used": 12,
+          "size": 432000,
+          "cost": {
+            "amount": 0.000576,
+            "currency": "USD"
+          },
+          "sessionUpdate": "usage_update"
+        }
+      }
+    },
+    {
+      "seq": 72,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.672Z",
+      "kind": "error",
+      "payload": {
+        "message": "A no ends opencode's answer. Write a message to go on: what waits goes out then too."
+      }
+    },
+    {
+      "seq": 73,
+      "sessionId": "01b5c1e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
+      "ts": "2026-12-24T19:36:27.673Z",
+      "kind": "turn_ended",
+      "payload": {
+        "stopReason": "cancelled"
+      }
+    }
+  ]
+}
