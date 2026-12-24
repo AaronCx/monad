@@ -14,10 +14,12 @@ import type { AcpClientBackend } from "../acp-client.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
-import { nameOf, OPENCODE_PROVIDERS, signInAt } from "./home.ts";
+import { asksForModels, nameOf, OPENCODE_PROVIDERS, signInAt } from "./home.ts";
 import { startTried } from "./run.ts";
 import { endServer } from "./server.ts";
+import { signInMark } from "./sign-in.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
+import { noteTold } from "./told.ts";
 import type { Heard } from "./trial.ts";
 
 export interface OpencodeBackendOptions
@@ -26,6 +28,8 @@ export interface OpencodeBackendOptions
   stderr?: "inherit" | "ignore";
   /** For tests: how long a start may take. */
   startLimitMs?: number;
+  /** A provider has other models for this account than were known of it (told.ts): a list from before does not count any more. */
+  onTold?: () => void;
 }
 
 /** A start takes a second or two, and waits for another one's at most 20 (run.ts). One that takes this long hangs. */
@@ -94,7 +98,7 @@ function losesWords(prompt: PromptRequest["prompt"]): boolean {
  */
 export function createOpencodeBackend(options: OpencodeBackendOptions = {}): BackendFactory {
   return async (record, hooks, stop) => {
-    const { stderr, startLimitMs = START_LIMIT_MS, ...rest } = options;
+    const { stderr, startLimitMs = START_LIMIT_MS, onTold, ...rest } = options;
     if (!existsSync(record.cwd)) {
       throw new BackendSetupError(`the folder of the session is not there: ${record.cwd}`, "The folder of this session is not there any more");
     }
@@ -110,6 +114,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
     const signal = AbortSignal.any([stop, late.signal]);
     let start: OpencodeStart | undefined;
     let backend: OpencodeBackend | undefined;
+    const signIns = signInMark(options.env);
     /** What opencode says before the session has it. */
     const heard: Heard = { updates: [], questions: [] };
     try {
@@ -130,6 +135,9 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
         // For the session alone: what a list has of them comes from the look at opencode (look.ts), which knows the efforts of each.
         noteOffer: ({ models }) => {
           offered = models.map(({ id }) => id).filter((id) => modelProvider(id) === provider);
+          if (asksForModels(provider) && noteTold(provider, offered, signIns, options.env)) {
+            onTold?.();
+          }
         },
       };
       const { acp, server } = await startTried(ready, { env: options.env, id: record.id, hooks: ours, heard, stderr, signal });
@@ -237,7 +245,10 @@ class OpencodeBackend implements SessionBackend {
     this.acp.useOptions(options);
   }
 
-  /** opencode offers only what its settings let it, and monad's own two of the trial, which are for no session. */
+  /**
+   * opencode offers only what its settings let it, and monad's own two of the trial, which are for no session. Of a provider that says
+   * itself what an account has, that is the reason.
+   */
   private mayRunOn({ model = "" }: Wanted): void {
     const offered = this.offered();
     if (offered.includes(model)) {
@@ -245,7 +256,9 @@ class OpencodeBackend implements SessionBackend {
     }
     // One provider can have hundreds, and a phone reads this too.
     const more = offered.length > NAMED ? ` and ${offered.length - NAMED} more` : "";
-    throw new SessionOptionError("model", `opencode does not offer the model "${model}" (offered: ${offered.slice(0, NAMED).join(", ")}${more})`);
+    const who = asksForModels(this.provider) ? `${nameOf(this.provider)} does not offer your account` : "opencode does not offer";
+    const why = `${who} the model "${model}" (offered: ${offered.slice(0, NAMED).join(", ")}${more})`;
+    throw new BackendSetupError(why, why, "model");
   }
 
   update(params: Parameters<BackendHooks["onUpdate"]>[0]): void {

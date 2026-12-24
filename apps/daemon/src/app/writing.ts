@@ -145,7 +145,7 @@ function startRefusal(error: unknown): Refused {
   }
   if (error instanceof BackendSetupError) {
     // No stop comes after a command, which somebody may copy.
-    return no("start_failed", new Error(/(\.|: monad [a-z ]+)$/.test(error.shown) ? error.shown : `${error.shown}.`));
+    return no(error.option === undefined ? "start_failed" : `${error.option}_unavailable`, new Error(/(\.|: monad [a-z ]+)$/.test(error.shown) ? error.shown : `${error.shown}.`));
   }
   return no(error instanceof ProjectRulesError ? "project_rules_unreadable" : "start_failed");
 }
@@ -318,7 +318,7 @@ export class AppWriting {
       }
       if (row.failed !== undefined) {
         const [, code, more = ""] = /^(\S+) ?(.*)$/s.exec(row.failed) ?? [];
-        const why = more === "" ? undefined : code === "start_failed" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions, body.backend) : undefined;
+        const why = more === "" ? undefined : code !== "permissions_refused" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions, body.backend) : undefined;
         return no(code as AppErrorCode, why);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
@@ -479,7 +479,7 @@ export class AppWriting {
     const { manager, store } = this.options;
     const refusal: Refused = typeof why === "string" ? { ok: false, code: why } : why;
     const { code, why: kept } = refusal;
-    const more = kept instanceof PermissionsRefusedError ? kept.reason : code === "start_failed" ? kept?.message : undefined;
+    const more = kept instanceof PermissionsRefusedError ? kept.reason : kept?.message;
     store.writing.failStart(device.id, body.prompt.id, more === undefined ? code : `${code} ${more}`);
     // "session_closed" is for the session as it was started: the computer can have opened it again since.
     if (code !== "session_closed" && manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {

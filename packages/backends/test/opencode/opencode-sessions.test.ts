@@ -123,7 +123,7 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
     expect(await said("fake/gone")).toBe('opencode does not offer the model "fake/gone" (offered: fake/gpt-6, fake/m1)');
     const models = Array.from({ length: 60 }, (_, index) => `made-up/m${index}`);
     const many = { anthropic: providerAt(bench.model.url, ["claude"]), openrouter: providerAt(bench.model.url, models), xai: providerAt(bench.model.url, ["grok"]) };
-    expect(await said("openrouter/gone", bench.monad({ testProviders: many }))).toMatch(/^opencode does not offer the model "openrouter\/gone" \(offered: (openrouter\/\S+, ){4}openrouter\/\S+ and \d+ more\)$/);
+    expect(await said("openrouter/gone", bench.monad({ testProviders: many }))).toMatch(/^OpenRouter does not offer your account the model "openrouter\/gone" \(offered: (openrouter\/\S+, ){4}openrouter\/\S+ and \d+ more\)$/);
     expect(await said("opencode/free")).toBe('monad does not let opencode use the model "opencode/free"');
     // Of real names with a sign-in there are only those of monad's list: here each has the bench's server.
     const monad = bench.monad({ testProviders: { openrouter: providerAt(bench.model.url, ["anthropic/claude-sonnet-4.5", "openai/gpt-6-luna"]) } });

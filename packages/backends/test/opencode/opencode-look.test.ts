@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type OpencodeLookOptions, opencodeLooks } from "../../src/index.ts";
+import { type OpencodeLookOptions, opencodeLooks, opencodeModels } from "../../src/index.ts";
 import { askOpencode } from "../../src/opencode/ask.ts";
 import { forgetSignIn, noteSignIn } from "../../src/opencode/sign-in.ts";
 import { THIS_KIND } from "../fixtures/codex.ts";
-import { NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, signedIn } from "../fixtures/opencode.ts";
+import { NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, providerAt, signedIn } from "../fixtures/opencode.ts";
 
 /**
  * The look at opencode for the lists (decision record 0021, "On a phone"): it is ready only where a session would start and somebody
@@ -68,7 +68,7 @@ describe.skipIf(NOT_HERE)("ready", () => {
     expect(look).toEqual({
       state: "ready",
       version: VERSION,
-      hint: "OpenRouter has more models than this list. For any other one start the session on the computer: monad harness models opencode",
+      hint: "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins. OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode",
       detail: signedInWith("Anthropic, OpenRouter and GitHub Copilot"),
     });
     expect(left()).toEqual([]);
@@ -83,6 +83,43 @@ describe.skipIf(NOT_HERE)("ready", () => {
       description: "Anthropic gets this whole chat. You pay by use, with the key on the computer.",
       efforts: ["low", "medium", "high", "xhigh", "max", "default"],
     });
+  }, LIMIT);
+
+  test("with a plan that lacks some of the models: once a session heard that, the list has only what there is, until somebody signs in or out", async () => {
+    const { bench, options, signal } = setUp();
+    await signedIn(bench, "copilot");
+    const looks = opencodeLooks(options);
+    const list = async () => {
+      const { models = [], hint } = await looks(signal);
+      return { ids: models.map(({ id }) => id).toSorted(), hint };
+    };
+    const { ids, hint } = await list();
+    expect(hint).toBe("Your Copilot plan can lack some of these models: GitHub says that only as a chat begins.");
+    const [lacks = "", has = ""] = ids;
+    // What GitHub does with a plan's, in opencode's own words for it.
+    const copilot = { ...providerAt(bench.model.url, []), models: { [lacks.slice("github-copilot/".length)]: { disabled: true } } };
+    const told: string[] = [];
+    const monad = bench.monad({ testProviders: { "github-copilot": copilot }, onTold: () => void told.push("other models") });
+    const start = (model: string) => OpencodeChat.open(bench, { model }, monad).then(() => "started", (error) => error);
+    const error = await start(lacks);
+    expect([error.option, error.shown]).toEqual(["model", expect.stringMatching(/^GitHub Copilot does not offer your account the model "github-copilot\/\S+" \(offered: (github-copilot\/\S+, ){4}github-copilot\/\S+ and \d+ more\)$/)]);
+    expect([told, await list()]).toEqual([["other models"], { ids: ids.slice(1), hint: undefined }]);
+    expect((await opencodeModels(options)).models.map(({ id }) => id).toSorted()).toEqual(ids.slice(1));
+    // Of a provider whose models are those that opencode brings a session teaches nothing. And the same once more is no news.
+    await signedIn(bench, "anthropic");
+    const claude = { ...providerAt(bench.model.url, []), models: { "claude-opus-5-6": { disabled: true } } };
+    const other = bench.monad({ testProviders: { anthropic: claude }, onTold: () => void told.push("other models") });
+    expect(await OpencodeChat.open(bench, { model: "anthropic/claude-sonnet-5" }, other).then(() => "started")).toBe("started");
+    expect((await list()).ids).toContain("anthropic/claude-opus-5-6");
+    expect([await start(has), told]).toEqual(["started", ["other models", "other models"]]);
+    expect([await start(has), told]).toEqual(["started", ["other models", "other models"]]);
+    // Another sign-in can be another plan. A session from before knows nothing of it, whatever it hears later.
+    const chat = await OpencodeChat.open(bench, { model: has }, monad);
+    await signedIn(bench, "copilot");
+    monad.manager.setOptions(chat.id, { backend: "opencode-acp", model: ids[2] });
+    await chat.turn([]); // The change is made with the message, whatever becomes of that: opencode says then what it offers.
+    expect((await list()).ids).toEqual(expect.arrayContaining(ids));
+    expect((await list()).hint).toBe(hint);
   }, LIMIT);
 
   test("by default it has no way out of the computer at all", async () => {

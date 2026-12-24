@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type AskOptions, askOpencode, modelsOf } from "./ask.ts";
 import { OPENCODE_PROVIDERS, opencodeHome } from "./home.ts";
-import { type OpencodeModel, offerOf } from "./models.ts";
+import { type OpencodeModel, type OpencodeOffer, offerOf } from "./models.ts";
 import { inTurn } from "./run.ts";
 import type { OpencodeStart } from "./start.ts";
+import { toldModels } from "./told.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -196,8 +197,8 @@ export async function signOutOpencode(name: string | undefined, options: Opencod
 }
 
 /** Every model that a session can run on with the sign-ins that there are, without the bound of a list for a phone. */
-export async function opencodeModels(options: OpencodeSignInOptions = {}): Promise<ReturnType<typeof offerOf>> {
+export async function opencodeModels(options: OpencodeSignInOptions = {}): Promise<OpencodeOffer> {
   const all = withSignal(options);
   const models: OpencodeModel[] = await askOpencode(all, (start) => modelsOf(start, all.env, all.signal));
-  return offerOf(models, Number.POSITIVE_INFINITY);
+  return offerOf(models, Number.POSITIVE_INFINITY, toldModels(all.env));
 }

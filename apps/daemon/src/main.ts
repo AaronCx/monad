@@ -249,7 +249,9 @@ const codexTest = codexTestServer === undefined ? {} : { testServer: codexTestSe
 const opencodeTestServer = testMode ? process.env.MONAD_OPENCODE_TEST_SERVER : undefined;
 const opencodeTest = opencodeTestServer === undefined ? {} : { passedOn: thisKind, machine: [], proxy: process.env.MONAD_OPENCODE_TEST_PROXY ?? "http://127.0.0.1:9" };
 const testProvider = { package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: opencodeTestServer ?? "", apiKey: "made-up" } };
-const testProviders = opencodeTestServer === undefined ? undefined : Object.fromEntries(OPENCODE_PROVIDERS.map((name) => [name, testProvider]));
+// These are not there for a session, as with a plan that does not have them. A look does not know that.
+const testOff = Object.fromEntries((process.env.MONAD_OPENCODE_TEST_OFF ?? "").split(" ").map((model) => [model, { disabled: true }]));
+const testProviders = opencodeTestServer === undefined ? undefined : Object.fromEntries(OPENCODE_PROVIDERS.map((name) => [name, { ...testProvider, ...(name === "github-copilot" ? { models: testOff } : {}) }]));
 /** A session that does not start says that something changed since the last look at its harness. */
 const noticed =
   (kind: GatedKind, start: BackendFactory): BackendFactory =>
@@ -278,7 +280,7 @@ const manager: SessionManager = new SessionManager({
       commandEnvFile: join(stateDir, "claude-command-env.sh"),
     }),
     codex: noticed("codex-acp", createCodexBackend(codexTest)),
-    opencode: noticed("opencode-acp", createOpencodeBackend({ ...opencodeTest, testProviders })),
+    opencode: noticed("opencode-acp", createOpencodeBackend({ ...opencodeTest, testProviders, onTold: () => harnesses.offersOther("opencode-acp") })),
     native: createNativeBackend({
       scratchRoot,
       shellEnv: "minimal",

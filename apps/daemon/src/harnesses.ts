@@ -298,6 +298,13 @@ export class Harnesses {
     }
   }
 
+  /** A session of this one learned that what it offers is not what its last look saw. */
+  offersOther(kind: GatedKind): void {
+    if (!this.stopping.signal.aborted) {
+      void this.gated[kind].anew();
+    }
+  }
+
   /** The list as far as it is known now, in the words for this computer. */
   list(computer: Computer): ListedHarness[] {
     return this.listed(this.native((server) => server.now()), computer);

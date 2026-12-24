@@ -102,10 +102,25 @@ test("a provider with hundreds fills no list, and the list says so", () => {
   expect(offer.models).toHaveLength(2 * LISTED_OF_EACH + 1);
   expect(offer.models.find(({ id }) => id.startsWith("openrouter/"))?.id).toBe("openrouter/maker/m311");
   expect(leftOut(offer)).toBe(
-    "OpenAI and OpenRouter have more models than this list. For any other one start the session on the computer: monad harness models opencode",
+    "OpenAI and OpenRouter have more models than this list, and you start a session with any of those on the computer: monad harness models opencode",
   );
-  expect(leftOut(offerOf(many("openrouter", 312)))).toStartWith("OpenRouter has more models than this list. ");
+  expect(leftOut(offerOf(many("openrouter", 312)))).toStartWith("OpenRouter has more models than this list, and ");
   expect(readyWith(offer)).toBe("opencode is signed in with OpenAI, Google and OpenRouter. For its models run: monad harness models opencode");
+});
+
+test("of a provider that told a session what this account has it is that, and before it did a person hears that a plan can lack some", () => {
+  const all = [model("github-copilot/gpt", 3), model("github-copilot/claude", 2), model("github-copilot/grok", 1), model("openrouter/z-ai/glm"), model("openai/gpt")];
+  const MAY_LACK = "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins.";
+  expect([ids(all).length, leftOut(offerOf(all))]).toEqual([5, MAY_LACK]);
+  const told = { "github-copilot": ["github-copilot/claude", "github-copilot/made-up-since", "github-copilot/gpt"], openrouter: ["openrouter/z-ai/glm"] };
+  const offer = offerOf(all, LISTED_OF_EACH, told);
+  expect([offer.models.map(({ id }) => id), leftOut(offer)]).toEqual([["openai/gpt", "openrouter/z-ai/glm", "github-copilot/gpt", "github-copilot/claude"], undefined]);
+  // Where opencode brings none of them the person is signed in all the same.
+  const strangers = offerOf(all, LISTED_OF_EACH, { "github-copilot": ["github-copilot/made-up-since"] });
+  expect([strangers.models.length, leftOut(strangers)]).toEqual([5, MAY_LACK]);
+  // Both words, and the one with the command last.
+  const many = Array.from({ length: 80 }, (_, day) => model(`openrouter/maker/m${day}`, day));
+  expect(leftOut(offerOf([...many, ...all]))).toBe(`${MAY_LACK} OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode`);
 });
 
 test("nothing is kept of what opencode says beside it, which can name an account", () => {

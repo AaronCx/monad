@@ -1,7 +1,8 @@
 import { modelProvider } from "@aaroncx/engine";
 import type { ModelChoice } from "@aaroncx/protocol";
 import { z } from "zod";
-import { OPENCODE_PROVIDERS, PROVIDER_NAMES } from "./home.ts";
+import { nameOf, OPENCODE_PROVIDERS } from "./home.ts";
+import type { Told } from "./told.ts";
 
 /**
  * A model as opencode itself describes it (GET /api/model of its server). Only what is read here is kept: what stands beside it can
@@ -31,22 +32,24 @@ const FOR_A_DAY = "persistent";
 /** opencode's word for the effort that the model has by itself. It gives that one back once another was chosen. */
 const ITS_OWN = "default";
 
+const COPILOT = "github-copilot";
+
 /** The sign-in with ChatGPT and a key of OpenAI's are one provider to opencode, and only the address says which it is. */
 const isChatGpt = ({ providerID, settings }: OpencodeModel): boolean =>
   providerID === "openai" && settings?.baseURL !== undefined && new URL(settings.baseURL).hostname === "chatgpt.com";
 
 /** With whom somebody is signed in for this model, in a word or two. */
-export const signedInWith = (model: OpencodeModel): string => (isChatGpt(model) ? "ChatGPT" : (PROVIDER_NAMES[model.providerID] ?? model.providerID));
+export const signedInWith = (model: OpencodeModel): string => (isChatGpt(model) ? "ChatGPT" : nameOf(model.providerID));
 
 /** Who gets a chat on this model and how it is paid: what a person reads before the first message. */
 function aboutOf(model: OpencodeModel): string {
   const { providerID, cost } = model;
-  const who = providerID === "github-copilot" ? "GitHub" : (PROVIDER_NAMES[providerID] ?? providerID);
-  const passesOn = providerID === "openrouter" || providerID === "github-copilot" ? " and passes it on to whoever runs the model" : "";
+  const who = providerID === COPILOT ? "GitHub" : nameOf(providerID);
+  const passesOn = providerID === "openrouter" || providerID === COPILOT ? " and passes it on to whoever runs the model" : "";
   const isFree = cost.length > 0 && cost.every(({ input, output }) => input === 0 && output === 0);
   const pays = isChatGpt(model)
     ? "It counts toward your ChatGPT plan."
-    : providerID === "github-copilot"
+    : providerID === COPILOT
       ? "It counts toward your Copilot plan."
       : providerID === "xai"
         ? "You pay by use with a key, or it counts toward your plan at xAI." // opencode does not say which sign-in it is.
@@ -69,7 +72,7 @@ function choiceOf(model: OpencodeModel): ModelChoice {
 /** What is known of a model that no list has, as one that somebody named at the computer. Who gets the chat is a part of its name. */
 export function unlistedModel(id: string): ModelChoice {
   const provider = modelProvider(id);
-  return { id, name: `${id.slice(provider.length + 1)} (${PROVIDER_NAMES[provider] ?? provider})` };
+  return { id, name: `${id.slice(provider.length + 1)} (${nameOf(provider)})` };
 }
 
 /** So many models of one provider are in the list for a phone. OpenRouter alone has more than three hundred. */
@@ -105,16 +108,26 @@ export interface OpencodeOffer {
   models: ModelChoice[];
   /** Who of them has more models than it has. */
   haveMore: string[];
+  /** What a person has to know of a plan that may lack some of them. */
+  mayLack?: string;
 }
 
-/** What there is to choose from, of all that opencode has: the models of the providers that monad lets it use. */
-export function offerOf(all: OpencodeModel[], ofEach: number = LISTED_OF_EACH): OpencodeOffer {
+/**
+ * What there is to choose from, of all that opencode has: the models of the providers that monad lets it use. Of a provider that told
+ * the last session what it has for this account it is that, where opencode brings any of it.
+ */
+export function offerOf(all: OpencodeModel[], ofEach: number = LISTED_OF_EACH, told: Told = {}): OpencodeOffer {
   const offer: OpencodeOffer = { signedIn: [], models: [], haveMore: [] };
   for (const provider of OPENCODE_PROVIDERS) {
-    const models = all.filter((model) => modelProvider(fullName(model)) === provider && canWork(model));
+    const brought = all.filter((model) => modelProvider(fullName(model)) === provider && canWork(model));
+    const its = brought.filter((model) => told[provider]?.includes(fullName(model)));
+    const models = its.length > 0 ? its : brought;
     const [one] = models;
     if (one === undefined) {
       continue;
+    }
+    if (provider === COPILOT && its.length === 0) {
+      offer.mayLack = "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins.";
     }
     const listed = byUse(models).slice(0, ofEach);
     offer.signedIn.push(signedInWith(one));
@@ -129,11 +142,12 @@ export function offerOf(all: OpencodeModel[], ofEach: number = LISTED_OF_EACH): 
 /** Names in a sentence: "OpenAI, Google and xAI". */
 const together = (names: string[]): string => new Intl.ListFormat("en-GB").format(names);
 
-/** What a person with a phone reads of a list that has not every model; undefined where it has. */
-export const leftOut = ({ haveMore }: OpencodeOffer): string | undefined =>
-  haveMore.length === 0
-    ? undefined
-    : `${together(haveMore)} ${haveMore.length === 1 ? "has" : "have"} more models than this list. For any other one start the session on the computer: monad harness models opencode`;
+/** What a person with a phone reads of a list that has not every model, or too many; undefined where it is as it is. */
+export function leftOut({ haveMore, mayLack }: OpencodeOffer): string | undefined {
+  const more = `${together(haveMore)} ${haveMore.length === 1 ? "has" : "have"} more models than this list, and you start a session with any of those on the computer: monad harness models opencode`;
+  const said = [mayLack, haveMore.length === 0 ? undefined : more].filter((each) => each !== undefined);
+  return said.length === 0 ? undefined : said.join(" ");
+}
 
 /** What the computer's own person reads of an opencode that is ready: with whom they are signed in, and never with which account. */
 export const readyWith = ({ signedIn }: OpencodeOffer): string => `opencode is signed in with ${together(signedIn)}. For its models run: monad harness models opencode`;

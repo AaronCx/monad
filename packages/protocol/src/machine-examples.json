@@ -998,7 +998,7 @@
               "id": "opencode",
               "name": "opencode"
             },
-            "hint": "OpenRouter has more models than this list. For any other one start the session on the computer: monad harness models opencode",
+            "hint": "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins. OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode",
             "version": "2.6.7",
             "models": [
               {
@@ -1031,6 +1031,12 @@
                 "id": "openrouter/qwen/qwen4-max",
                 "name": "Qwen4 Max (OpenRouter)",
                 "description": "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer.",
+                "efforts": []
+              },
+              {
+                "id": "github-copilot/claude-haiku-4.5",
+                "name": "Claude Haiku 4.5 (GitHub Copilot)",
+                "description": "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.",
                 "efforts": []
               }
             ]

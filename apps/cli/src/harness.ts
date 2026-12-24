@@ -286,13 +286,16 @@ async function logoutOpencode(name: string | undefined, terminal: Terminal, opti
 }
 
 async function listOpencodeModels(terminal: Terminal, options: OpencodeLoginOptions): Promise<number> {
-  const { models } = await opencodeModels(options);
+  const { models, mayLack } = await opencodeModels(options);
   if (models.length === 0) {
     terminal.write(`opencode is not signed in with anybody. Run this in your terminal:\n  ${OPENCODE_LOGIN}\n`);
     return 1;
   }
   const width = Math.max(...models.map(({ id }) => id.length));
   terminal.write(models.map(({ id, name }) => `${displayText(id.padEnd(width))}  ${displayText(name)}\n`).join(""));
+  if (mayLack !== undefined) {
+    terminal.write(`\n${mayLack}\n`);
+  }
   return 0;
 }
 

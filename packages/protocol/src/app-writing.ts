@@ -331,7 +331,8 @@ export const MachineBackendSchema = z.strictObject({
   harness: z.strictObject({ id: z.string(), name: z.string() }).optional(),
   /**
    * harness-v1: why it is not ready and what to do, in at most two sentences, as plain text. No path, address or account. Of a ready
-   * one, which only opencode has: that a provider has more models than the list, and where they are (decision record 0021).
+   * one, which only opencode has: that a plan can lack some of its models, and that a provider has more than the list, and where they
+   * are (decision record 0021).
    */
   hint: z.string().optional(),
   /** harness-v1: of the harness, where monadd starts the version it was checked against. */

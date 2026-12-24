@@ -26,6 +26,47 @@ const STAYS_WITH_PROVIDER =
 const CLAUDE = "anthropic/claude-opus-5-6";
 const GPT = "openai/gpt-6.2-sol";
 
+test.skipIf(NOT_HERE)("a Copilot plan without all models: the list says that it can be so, and has only what there is once a session heard it", async () => {
+  const [lacks, has] = ["github-copilot/claude-opus-5.6", "github-copilot/gpt-6.2-sol"];
+  const on = await OpencodeMonadd.signedIn(["copilot"], { MONAD_OPENCODE_TEST_OFF: "claude-opus-5.6" });
+  try {
+    await on.start();
+    const entry = async () => (await on.phone.machine()).json.backends.find(({ id }: { id: string }) => id === "opencode-acp");
+    const list = async () => {
+      const { hint, models = [] } = await entry();
+      return [hint, [lacks, has].map((model) => models.some(({ id }: { id: string }) => id === model))];
+    };
+    const start = async (model: string, id: string) => {
+      const body = { backend: "opencode-acp", projectId: on.projectId, mode: "interactive", ownCopy: false, model, prompt: { id, text: "go" } };
+      const { status, json } = await on.phone.send("POST", "/app/v1/sessions", { body, nonce: await on.phone.challenge() });
+      return { status, id: json.id, said: [json.error?.code, json.error?.message] };
+    };
+    const HINT = "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins.";
+    await waitFor(async () => (await entry()).state === "ready", "the first look");
+    expect(await list()).toEqual([HINT, [true, true]]);
+    // The list has it at once, and not when the next look is due.
+    const { status, id } = await start(has, "one");
+    expect(status).toBe(200);
+    await waitFor(async () => (await list())[0] === undefined, "the look after it", 5_000);
+    expect(await list()).toEqual([undefined, [false, true]]);
+    const NOT_HERE_ANY_MORE = ["model_unavailable", "That model is not offered here."];
+    const change = await on.phone.send("PUT", `/app/v1/sessions/${id}/options`, { body: { model: lacks } });
+    expect([change.status, change.json.error.code, change.json.error.message]).toEqual([400, ...NOT_HERE_ANY_MORE]);
+    expect((await start(lacks, "two")).said).toEqual(NOT_HERE_ANY_MORE);
+    // Another sign-in can be another plan. The first start on such a model says why it does not come, and once more to who asks again.
+    await signedIn(on.bench, "copilot");
+    const refused = await start(lacks, "three");
+    expect([refused.status, refused.said]).toEqual([
+      400,
+      ["model_unavailable", expect.stringMatching(/^GitHub Copilot does not offer your account the model "github-copilot\/claude-opus-5\.6" \(offered: .+ and \d+ more\)\.$/)],
+    ]);
+    await waitFor(async () => (await list())[0] === undefined, "the look after it");
+    expect([await start(lacks, "three"), await list()]).toEqual([refused, [undefined, [false, true]]]);
+  } finally {
+    await on.close();
+  }
+});
+
 describe.skipIf(NOT_HERE)("opencode from a phone", () => {
   let on: OpencodeMonadd;
   let bench: OpencodeBench;

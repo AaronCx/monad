@@ -115,6 +115,9 @@ const PARTS_OFF = [
  */
 const ASKS_FOR_MODELS: Record<string, string> = { openrouter: "provider.openrouter", "github-copilot": "provider.github.copilot" };
 
+/** Whether what a session can run on is what this provider says as it starts, and not what opencode brings. */
+export const asksForModels = (provider: string): boolean => Object.hasOwn(ASKS_FOR_MODELS, provider);
+
 /** Of several policies for one thing the last one counts. */
 const POLICIES = [
   // Each call needs a decision of its own: no rule, and no yes from before, settles it.

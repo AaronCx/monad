@@ -68,7 +68,7 @@ export const HARNESSES = {
 /** How a harness stands now. */
 export interface HarnessLook {
   state: BackendState;
-  /** For a phone, where there is something to do: at most two sentences of monad's own, no path, address or account. */
+  /** For a phone, where there is something to do or to know: at most two sentences of monad's own, no path, address or account. */
   hint?: string;
   /** For the person at this computer: why, with the paths and commands. No phone gets it. */
   detail?: string;

@@ -58,7 +58,14 @@ const OF_PROVIDERS = [
     description: "OpenRouter gets this whole chat and passes it on to whoever runs the model. You pay by use, with the key on the computer.",
     efforts: [],
   },
+  {
+    id: "github-copilot/claude-haiku-4.5",
+    name: "Claude Haiku 4.5 (GitHub Copilot)",
+    description: "GitHub gets this whole chat and passes it on to whoever runs the model. It counts toward your Copilot plan.",
+    efforts: [],
+  },
 ];
+const OF_PLAN = "Your Copilot plan can lack some of these models: GitHub says that only as a chat begins.";
 const NONE: NativeSetup = { models: [], wrong: { hint: "", detail: "" } };
 
 /** A computer that Codex and opencode are not available on: only its own person hears of them, right after Claude (their own tests are below). */
@@ -224,7 +231,7 @@ describe("what a phone gets", () => {
       "nothing is known of Codex yet": await codex(CODEX_UNKNOWN),
       "opencode is ready beside Codex, with models of those that somebody is signed in with, and one of them has more": await gated({
         "codex-acp": { state: "ready", version: "0.179.0", models: NAMED },
-        "opencode-acp": { state: "ready", version: "2.6.7", models: OF_PROVIDERS, hint: leftOut({ signedIn: [], models: [], haveMore: ["OpenRouter"] }), detail: "for the computer" },
+        "opencode-acp": { state: "ready", version: "2.6.7", models: OF_PROVIDERS, hint: leftOut({ signedIn: [], models: [], haveMore: ["OpenRouter"], mayLack: OF_PLAN }), detail: "for the computer" },
       }),
       "opencode is not signed in with anybody": await opencode({ state: "not_signed_in", hint: OPENCODE_HINTS.not_signed_in, version: "2.6.7" }),
       "opencode is not set up for monad": await opencode({ state: "not_installed", hint: OPENCODE_HINTS.not_installed }),

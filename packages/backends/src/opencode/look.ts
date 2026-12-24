@@ -5,11 +5,12 @@ import type { GatedLook } from "../harness.ts";
 import { type AskOptions, askOpencode, modelsOf } from "./ask.ts";
 import { OPENCODE_HARNESS } from "./harness.ts";
 import { machinePlaces, machineSettings } from "./home.ts";
-import { leftOut, type OpencodeOffer, offerOf, readyWith } from "./models.ts";
+import { leftOut, type OpencodeModel, offerOf, readyWith } from "./models.ts";
 import { opencodeUnavailable, requireOpencodeAsPinned, resolveOpencode } from "./program.ts";
 import { startTried } from "./run.ts";
 import { endServer } from "./server.ts";
 import { signInMark } from "./sign-in.ts";
+import { toldModels } from "./told.ts";
 import type { Heard } from "./trial.ts";
 
 /** What a person with a phone reads of each state: why, and the one next step. The computer's own person gets `detail` too. */
@@ -34,21 +35,21 @@ const LOOK_LIMIT_MS = 30_000;
 const STARTED_COUNTS_MS = 60 * 60_000;
 
 /**
- * What opencode offers with the sign-ins that it keeps, and that a session would start: the same start and the same trial as each
- * session's, in an empty folder. Without a sign-in nothing is tried. No provider hears of it, so it says nothing of whether a sign-in
- * is still good.
+ * Every model that opencode has with the sign-ins that it keeps, and that a session would start: the same start and the same trial as
+ * each session's, in an empty folder. Without a sign-in nothing is tried. No provider hears of it, so it says nothing of whether a
+ * sign-in is still good.
  */
-async function lookInside(options: AskOptions): Promise<OpencodeOffer> {
+async function lookInside(options: AskOptions): Promise<OpencodeModel[]> {
   return await askOpencode(options, async (start) => {
     const { env, signal } = options;
-    const offer = offerOf(await modelsOf(start, env, signal));
-    if (offer.models.length > 0) {
+    const models = await modelsOf(start, env, signal);
+    if (offerOf(models).models.length > 0) {
       const heard: Heard = { updates: [], questions: [] };
       const { acp, server } = await startTried(start, { env, id: "look", hooks: listening(heard), heard, stderr: "ignore", signal });
       await acp.close().catch(() => {});
       await endServer(server, start.command);
     }
-    return offer;
+    return models;
   });
 }
 
@@ -75,8 +76,8 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
   const { limitMs = LOOK_LIMIT_MS, roots, ...ask } = options;
   const { env = process.env, machine = machinePlaces() } = options;
   const { version } = OPENCODE_HARNESS;
-  /** What opencode offered as it last started, and until when that counts. */
-  let started: { mark: string; until: number; offer: OpencodeOffer } | undefined;
+  /** What opencode had as it last started, and until when that counts. */
+  let started: { mark: string; until: number; models: OpencodeModel[] } | undefined;
 
   const look = async (signal: AbortSignal): Promise<GatedLook> => {
     const isKind = opencodeUnavailable(process.platform, process.arch, options.passedOn);
@@ -95,7 +96,7 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
     const mark = signInMark(env);
     if (mark !== undefined && (started === undefined || started.mark !== mark || started.until <= now())) {
       try {
-        started = { mark, until: now() + STARTED_COUNTS_MS, offer: await lookInside({ ...ask, signal }) };
+        started = { mark, until: now() + STARTED_COUNTS_MS, models: await lookInside({ ...ask, signal }) };
       } catch (error) {
         if (error instanceof GateError) {
           return { state: "not_available", hint: OPENCODE_HINTS.stopped, detail: error.message, version };
@@ -103,10 +104,10 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
         throw error;
       }
     }
-    if (mark === undefined || started === undefined || started.offer.models.length === 0) {
+    const offer = offerOf(mark === undefined ? [] : (started?.models ?? []), undefined, toldModels(env));
+    if (offer.models.length === 0) {
       return { state: "not_signed_in", hint: OPENCODE_HINTS.not_signed_in, version };
     }
-    const { offer } = started;
     const hint = leftOut(offer);
     return { state: "ready", ...(hint === undefined ? {} : { hint }), detail: readyWith(offer), version, models: offer.models };
   };

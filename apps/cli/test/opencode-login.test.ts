@@ -344,7 +344,9 @@ describe.skipIf(NOT_HERE)("signed in", () => {
   test("models opencode names every model, and logout takes one sign-in back or all, and nobody else hears of it", async () => {
     await signedIn(bench, "openrouter", "chatgpt", "copilot", "xai");
     const { code, stdout } = await without("models", "opencode");
-    const lines = stdout.trimEnd().split("\n");
+    const [list = "", ...after] = stdout.split("\n\n");
+    expect(after).toEqual(["Your Copilot plan can lack some of these models: GitHub says that only as a chat begins.\n"]);
+    const lines = list.split("\n");
     expect([code, lines.filter((line) => /^openrouter\/\S+ +\S.* \(OpenRouter\)$/.test(line)).length > 200]).toEqual([0, true]);
     expect(lines.every((line) => /^\S+ +\S.* \((OpenRouter|ChatGPT|GitHub Copilot|xAI)\)$/.test(line))).toBe(true);
     const goesOn = "A session that runs on it gets no further answer until you sign in again.\n";
