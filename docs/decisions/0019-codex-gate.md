@@ -174,8 +174,9 @@ for ss. Some names that are two files get a no too, above all on Windows, which 
 **A command runs where its question says.** Codex has a shell read the person's start files before each command (`zsh -lc`), and a `cd` in one of
 them leads the command into another folder: `pwd` ran beside the repository that its question named (measured on 2026-12-24 with `.zprofile` and `.zshenv`).
 So before each start monad has the person's shell, zsh, bash and sh each say where they are after their start files. Where one is somewhere else, Codex does not
-start, and the sentence names the shell. They are asked in an empty folder, because a start file can run what lies where it is. *What remains:* a start
-file that changes the folder only in some folders, or that is changed while the session runs.
+start, and the sentence names the shell. The shells get what Codex gives every command (`TERM=dumb` and more), and one that has not answered after ten seconds
+leaves no start either. They are asked in an empty folder, because a start file can run what lies where it is. *What remains:* a start file that changes the
+folder only in some folders, only for a shell that is no login shell, or in a restricted shell, and one that is changed while the session runs.
 
 ### What a command prints
 

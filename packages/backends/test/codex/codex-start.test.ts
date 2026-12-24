@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replaceOwnFile } from "@aaroncx/engine";
-import { CODEX_GATE_ENV, type CodexStart, type CodexStartOptions, codexUnavailable, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
+import { CODEX_COMMAND_ENV, CODEX_GATE_ENV, type CodexStart, type CodexStartOptions, codexUnavailable, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
 import { type CodexBench, codexBench, type CodexSession, lateCodex, speak, THIS_KIND, within } from "../fixtures/codex.ts";
 import { call, command } from "../fixtures/fake-responses.ts";
 
@@ -64,6 +64,39 @@ describe.skipIf(WINDOWS)("the start files of the computer's shells", () => {
       // Where bash has no file of its own it reads the one of sh.
       const [, whose] = /^A start file of (\S+) changes the folder, with a cd for example, so a command of Codex's would run/.exec(said ?? "") ?? [];
       expect([name, whose]).toEqual([name, name === ".profile" ? expect.stringMatching(/^\/bin\/(ba)?sh$/) : shell]);
+    }
+  }, LIMIT);
+
+  test("one that goes by what Codex gives a command is seen as the command would", async () => {
+    const [moves, stays] = ['[ -n "$CODEX_CI" ] && cd /', '[ -n "$CODEX_CI" ] || cd /'];
+    expect(await withFile(".profile", `${moves}\n`, () => refusal({}))).toStartWith("A start file of /bin/");
+    expect(await withFile(".profile", `${stays}\n`, () => refusal({}))).toBeUndefined();
+    const session = await bench.start();
+    try {
+      const { output } = await session.turn([command("/usr/bin/env")], "yes");
+      const given = Object.fromEntries((JSON.parse(output) as string).split("\n").map((line) => [line.split("=", 1)[0], line.slice(line.indexOf("=") + 1)]));
+      expect(given).toMatchObject(CODEX_COMMAND_ENV);
+    } finally {
+      await session.close();
+    }
+  }, LIMIT);
+
+  test("one that takes too long leaves no start and no program, also where a person stops it", async () => {
+    const pids = join(bench.root, "pids");
+    const leaves = `sleep 61 & echo $! >>"${pids}"\n`;
+    const slow = `${leaves}wait\n`;
+    const { signal } = new AbortController();
+    expect(await withFile(".profile", slow, () => refusal({ shellLimitMs: 300, signal }))).toMatch(/^The start files of \/bin\/(ba|da)?sh take longer than 0\.3 seconds, so monad cannot tell/);
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 200);
+    const began = Date.now();
+    await withFile(".profile", slow, () => refusal({ signal: stop.signal }));
+    expect(Date.now() - began).toBeLessThan(5_000);
+    expect(await withFile(".profile", leaves, () => refusal({}))).toBeUndefined();
+    const left = readFileSync(pids, "utf8").trim().split("\n").map(Number);
+    expect(left.length).toBeGreaterThan(2);
+    for (const pid of left) {
+      expect(() => process.kill(pid, 0)).toThrow();
     }
   }, LIMIT);
 
