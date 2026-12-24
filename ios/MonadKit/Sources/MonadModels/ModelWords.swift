@@ -64,11 +64,12 @@ public enum ModelWords {
     static let nextUsesTheNewOne = "The answer under way can still come from the model of before. The next message uses the new one."
     static func notOfferedNow(_ machine: String) -> String { "Not offered on \(machine) now. Nothing changed." }
     /// The tap changed nothing, or not for long. The log has the provider in the same place.
-    static func overtaken(by model: String, _ provider: String?) -> String {
-        "Somebody chose another model meanwhile: \(Exact.shown(model))\(provider.map { " (\(Exact.shown($0)))" } ?? "")."
-    }
+    static func overtaken(by model: String, _ provider: String) -> String { "Somebody chose another model meanwhile: \(holds(model, provider))." }
     /// No answer came.
     static func unsure(_ machine: String) -> String { "Not sure whether that counted. The mark shows what \(machine) said last." }
+    /// The same where the chat is on neither the model of the tap nor on the one of before. Who chose that, and when, nobody knows.
+    static func unsure(on model: String, _ provider: String) -> String { "Not sure whether that counted. By the last news the chat is on \(holds(model, provider))." }
+    private static func holds(_ model: String, _ provider: String) -> String { "\(Exact.shown(model)) (\(Exact.shown(provider)))" }
     /// Nor where the mark would not move.
     static let unsureAgain = "Not sure whether that counted. Choose it again."
 

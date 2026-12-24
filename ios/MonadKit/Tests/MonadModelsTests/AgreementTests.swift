@@ -8,6 +8,7 @@ import Testing
 @MainActor @Suite struct AgreementTests {
     private typealias S = SwitchScreen
     private static let changed = "The settings on Studio changed, perhaps only the address. Nothing changed for this chat."
+    private static func unsureOn(_ holds: String) -> String { "Not sure whether that counted. By the last news the chat is on \(holds)." }
     private static let unsure = "Not sure whether Studio got your yes. Choose the model again. If it asks once more, the yes did not count."
     private static let reason = "Give this whole chat to Anthropic, paid by use"
 
@@ -199,6 +200,22 @@ import Testing
         await screen.end()
     }
 
+    /// The 200 is all that the page waits for. The news of this very yes come first, and whatever is read after them has no answer yet.
+    @Test(arguments: [[], ["details-v1"]] as [Set<String>]) func thePageGoesWithTheAnswer(lacks: Set<String>) async throws {
+        let screen = try await S(lacks: lacks), gate = Gate()
+        try await screen.opens(S.claude)
+        await screen.line.after("POST provider") { [line = screen.line, session = screen.session] in
+            for read in ["GET options", "GET \(session)"] { await line.before(read, times: .max) { await gate.wait() } }
+            try await screen.hears()
+        }
+        let yes = Task { await screen.talk.agree() }
+        try await eventually("the page is gone") { screen.talk.agreement == nil }
+        await gate.open()
+        #expect(await yes.value)
+        #expect(screen.marked == S.claude && screen.talk.optionsProblem == nil && screen.read.reasons.count == 1)
+        await screen.end()
+    }
+
     /// The computer looks for the model of the page, up to 2 s. All that time the yes is under way, and nothing else is asked for.
     @Test func thePageIsBusyForAsLongAsTheComputerLooks() async throws {
         let screen = try await S(), llama = try screen.item(S.llama)
@@ -356,6 +373,24 @@ import Testing
         await screen.end()
     }
 
+    /// Somebody chose before this yes came there, and that is all that the news have said. The log knows the later one, and it is this yes.
+    @Test func theLogIsNewerThanTheNews() async throws {
+        let screen = try await S()
+        try await screen.opens(S.claude)
+        await screen.line.before("POST provider") {
+            _ = try await screen.air.choose(backend: S.llama, in: screen.session)
+            try await screen.hears()
+            await screen.host.withhold("event", "session")
+        }
+        await screen.line.after("POST provider") { [line = screen.line, session = screen.session] in
+            for read in ["GET options", "GET \(session)"] { await line.before(read, times: 2) { throw URLError(.networkConnectionLost) } }
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(await screen.talk.agree())
+        #expect(screen.talk.agreement == nil && screen.marked == S.claude && screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
     /// The chat is at Anthropic by a gateway, for which this phone agreed. Then the name leads to the company itself, and "go" waits for a yes.
     private func atTheCompany(isKnown: Bool = true) async throws -> SwitchScreen {
         let screen = try await S(S.settings(gateway: "one"))
@@ -416,11 +451,13 @@ import Testing
         let screen = try await atTheCompany()
         await screen.host.withhold("event")
         await screen.line.after("POST provider") { [line = screen.line] in
-            await line.before("GET events") { throw URLError(.networkConnectionLost) }
+            // The queue asks for it too, because "go" went out.
+            await line.before("GET events", times: .max) { throw URLError(.networkConnectionLost) }
             throw URLError(.networkConnectionLost)
         }
         #expect(await !screen.talk.agree())
         #expect(screen.talk.optionsProblem == Self.unsure)
+        await screen.line.forget()
         await screen.host.withhold(nil)
         await screen.host.hangUp()
         await screen.app.networkChanged()
@@ -493,7 +530,7 @@ import Testing
         if didCount { await screen.line.after("POST provider", lose) } else { await screen.line.before("POST provider", lose) }
         #expect(await !screen.talk.agree())
         #expect(screen.talk.agreement == nil && screen.marked == later)
-        #expect(screen.talk.optionsProblem == (isBack ? didCount ? Self.meanwhile("qwen (pc)") : Self.unsure : Self.meanwhile("llama (pc)")))
+        #expect(screen.talk.optionsProblem == (didCount ? Self.meanwhile(isBack ? "qwen (pc)" : "llama (pc)") : isBack ? Self.unsure : Self.unsureOn("llama (pc)")))
         await screen.end()
     }
 

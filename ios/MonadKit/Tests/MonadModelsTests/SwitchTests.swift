@@ -98,6 +98,11 @@ import Testing
         _ = try await air.agree(entry, in: session, machine: "Studio")
     }
 
+    /// The phone knows of the session what the computer does.
+    func hears() async throws {
+        try await eventually("the news") { [now = await host.summary(of: session)] in talk.summary?.lastSeq == now?.lastSeq && talk.summary?.backend == now?.backend }
+    }
+
     /// This phone asks for this model, for which the computer has to look, and before that is over the other phone agrees to another one. `isNewsFirst`:
     /// this phone hears of that before its answer comes, and else not before `withhold(nil)`.
     func isOvertaken<T: Sendable>(asking model: String, by backend: String, isNewsFirst: Bool, _ ask: @escaping @MainActor () async -> T) async throws -> T {
@@ -162,6 +167,7 @@ import Testing
 @MainActor @Suite struct SwitchTests {
     private typealias S = SwitchScreen
     private static let unsure = "Not sure whether that counted. The mark shows what Studio said last."
+    private static func unsureOn(_ holds: String) -> String { "Not sure whether that counted. By the last news the chat is on \(holds)." }
     private static let gone = "Not offered on Studio now. Nothing changed."
     private static let nobody = "Studio did not say who would get this chat. Nothing changed."
 
@@ -311,6 +317,34 @@ import Testing
         await screen.end()
     }
 
+    /// The line of the news holds, and that of the requests does not.
+    @Test func onlyTheNewsSayThatItCounted() async throws {
+        let screen = try await S()
+        await screen.line.after("PUT options") { [line = screen.line] in
+            await line.before("GET options", times: .max) { throw URLError(.networkConnectionLost) }
+            try await screen.hears()
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(screen.marked == S.llama && screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
+    /// The news name the model of the tap, and the options another one. Which of the two is the newer one, the session does not say either.
+    @Test func theNewsAndTheOptionsSpeakAgainstEachOther() async throws {
+        let screen = try await S()
+        await screen.line.before("GET \(screen.session)") { throw URLError(.networkConnectionLost) }
+        await screen.line.after("PUT options") {
+            try await screen.hears()
+            await screen.host.withhold("event", "session")
+            try await screen.airAgrees(to: S.claude)
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(try await screen.tap(S.llama) == .failed)
+        #expect(screen.marked == S.claude && screen.talk.optionsProblem == Self.unsureOn("claude-x (Anthropic)"))
+        await screen.end()
+    }
+
     /// It has the status of `agreement_needed`, and says nothing of who gets the chat.
     @Test func aRepeatedRequestIsNoQuestionForAnAgreement() async throws {
         let screen = try await S()
@@ -385,6 +419,23 @@ import Testing
         if !didCount { #expect(try await screen.tap(S.claude) == .done) }
         try await screen.wentOut()
         #expect(screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
+    /// "go" is out, but nobody says to whom: neither the options nor the news. The queue alone does not.
+    @Test func theMarkedRowWhereOnlyTheQueueAnswers() async throws {
+        let screen = try await S(on: S.claude)
+        try await screen.isRefused(with: Self.noKey)
+        await screen.host.set(providers: S.settings())
+        await screen.talk.lookAgain()
+        await screen.host.withhold("event", "session", "queue")
+        await screen.line.after("PUT options") { [line = screen.line] in
+            await line.before("GET options") { throw URLError(.networkConnectionLost) }
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(try await screen.tap(S.claude) == .failed)
+        #expect(screen.talk.optionsProblem == "Not sure whether that counted. Choose it again.")
+        #expect(await screen.log(.prompt).count == 2)
         await screen.end()
     }
 
@@ -522,6 +573,131 @@ import Testing
         await screen.end()
     }
 
+    /// Somebody chose another one meanwhile, and that was said. Then the chat went to the model of the tap, and what comes after that is not said of it.
+    @Test(arguments: [[], ["details-v1"]] as [Set<String>]) func whatWasOvertakenHoldsAfterAll(lacks: Set<String>) async throws {
+        let screen = try await S(lacks: lacks), llama = try screen.item(S.llama)
+        #expect(try await screen.isOvertaken(asking: "llama", by: S.claude, isNewsFirst: true) { await screen.talk.choose(llama) } == .failed)
+        for next in [S.llama, S.claude] {
+            _ = try await screen.air.choose(backend: next, in: screen.session)
+            try await eventually("the mark") { screen.marked == next }
+            try await screen.rests()
+        }
+        #expect(screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
+    /// The computer took the change, and the session is asked what holds. Somebody chooses while that answer is on its way, and the news say it first.
+    /// They are the newer ones. `isBack`: somebody chose before that too, and it is the model of the tap again.
+    @Test(arguments: [true, false], [true, false]) func theNewsAreNewerThanTheSession(isYes: Bool, isBack: Bool) async throws {
+        let screen = try await S(lacks: ["details-v1"]), gate = Gate()
+        let (asked, other) = isYes ? (S.claude, S.llama) : (S.llama, S.claude), item = try screen.item(asked)
+        if isYes { try await screen.opens(asked) }
+        if isBack { await screen.line.after(isYes ? "POST provider" : "PUT options") { try await screen.airAgrees(to: other) } }
+        await screen.line.after("GET \(screen.session)") { await gate.wait() }
+        let tap = Task { isYes ? await screen.talk.agree() : await screen.talk.choose(item) == .done }
+        try await eventually("the session is asked") { await gate.isWaitedFor }
+        try await screen.airAgrees(to: isBack ? asked : other)
+        try await screen.hears()
+        await gate.open()
+        #expect(await tap.value == isBack)
+        #expect(screen.marked == (isBack ? asked : other) && screen.talk.agreement == nil && !screen.talk.isChoosing)
+        #expect(screen.talk.optionsProblem == (isBack ? nil : Self.meanwhile(isYes ? "llama (pc)" : "claude-x (Anthropic)")))
+        await screen.end()
+    }
+
+    /// The news of another model come before the answer, and nobody says which of the two is the newer one.
+    @Test(arguments: [true, false], [[], ["details-v1"]] as [Set<String>]) func theNewsSpeakAgainstTheAnswer(isYes: Bool, lacks: Set<String>) async throws {
+        let screen = try await S(lacks: lacks), (asked, other) = isYes ? (S.claude, S.llama) : (S.llama, S.claude), item = try screen.item(asked)
+        if isYes { try await screen.opens(asked) }
+        await screen.line.after(isYes ? "POST provider" : "PUT options") {
+            try await screen.airAgrees(to: other)
+            try await screen.hears()
+        }
+        await screen.line.before("GET \(screen.session)") { throw URLError(.networkConnectionLost) }
+        #expect(await (isYes ? screen.talk.agree() : screen.talk.choose(item) == .done) == false)
+        #expect(screen.marked == other && screen.talk.agreement == nil && !screen.talk.isChoosing)
+        #expect(screen.talk.optionsProblem == Self.unsureOn(isYes ? "llama (pc)" : "claude-x (Anthropic)"))
+        await screen.end()
+    }
+
+    /// The answer names the choice that overtook this one, and the news say that the chat is on the model of the tap after all. Nobody says which of the
+    /// two is the newer one, so the mark stands at the other one, and that is said.
+    @Test func theNewsSpeakForTheTapAndTheAnswerDoesNot() async throws {
+        let screen = try await S(), llama = try screen.item(S.llama)
+        await screen.line.after("PUT options") {
+            _ = try await screen.air.choose(backend: S.llama, in: screen.session)
+            try await screen.hears()
+        }
+        await screen.line.before("GET \(screen.session)") { throw URLError(.networkConnectionLost) }
+        #expect(try await screen.isOvertaken(asking: "llama", by: S.claude, isNewsFirst: true) { await screen.talk.choose(llama) } == .failed)
+        #expect(screen.talk.optionsProblem == Self.unsureOn("claude-x (Anthropic)"))
+        try await eventually("the mark") { screen.marked == S.llama && screen.talk.optionsProblem == nil }
+        await screen.end()
+    }
+
+    /// This one and the other counted, and their rows come after the answer. The earlier row takes nothing back.
+    @Test func theRowsOfBothComeLate() async throws {
+        let screen = try await S()
+        await screen.host.withhold("event")
+        await screen.line.after("PUT options") {
+            try await screen.airAgrees(to: S.claude)
+            try await screen.hears()
+        }
+        #expect(try await screen.tap(S.llama) == .failed)
+        await screen.host.withhold(nil)
+        try await eventually("the rows") { screen.talk.items.count == 2 }
+        try await screen.rests()
+        #expect(screen.marked == S.claude && screen.talk.optionsProblem == Self.meanwhile("claude-x (Anthropic)"))
+        await screen.end()
+    }
+
+    /// The rows can be ahead of the news and of an answer about the session, and then the newest row says what holds.
+    @Test func theRowsAreAheadOfTheNews() async throws {
+        let screen = try await S(lacks: ["details-v1"]), gate = Gate()
+        await screen.host.withhold("session")
+        await screen.line.after("GET \(screen.session)") { await gate.wait() }
+        let llama = try screen.item(S.llama), tap = Task { await screen.talk.choose(llama) }
+        try await eventually("the session is asked") { await gate.isWaitedFor }
+        try await screen.airAgrees(to: S.claude)
+        try await eventually("the rows") { screen.talk.items.count == 2 }
+        await gate.open()
+        #expect(await tap.value == .failed)
+        #expect(screen.marked == S.claude && screen.talk.optionsProblem == Self.meanwhile("claude-x (Anthropic)"))
+        await screen.end()
+    }
+
+    /// The list still marks the model of the tap, and the news name another one. Without an answer nobody knows whether the tap brought it back.
+    @Test func theMarkIsOlderThanTheNews() async throws {
+        let screen = try await S(), qwen = try screen.item(S.qwen)
+        await screen.line.before("GET options", times: .max) { throw URLError(.networkConnectionLost) }
+        try await screen.airAgrees(to: S.claude)
+        try await screen.hears()
+        try await screen.rests()
+        #expect(screen.marked == S.qwen)
+        await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) }
+        #expect(await screen.talk.choose(qwen) == .failed)
+        #expect(screen.talk.optionsProblem == Self.unsure)
+        await screen.line.forget()
+        await screen.talk.loadOptions()
+        #expect(screen.marked == S.claude)
+        await screen.end()
+    }
+
+    /// Two questions about one session can be under way, and the earlier answer comes last. It is given, and changes nothing.
+    @Test func anEarlierAnswerChangesNothing() async throws {
+        let screen = try await S(), gate = Gate()
+        await screen.host.withhold("event", "session")
+        await screen.line.after("GET \(screen.session)") { await gate.wait() }
+        let first = Task { await screen.machine.find(screen.session, again: true)?.backend }
+        try await eventually("asked") { await gate.isWaitedFor }
+        _ = try await screen.air.choose(backend: S.llama, in: screen.session)
+        #expect(await screen.machine.find(screen.session, again: true)?.backend == S.llama)
+        await gate.open()
+        #expect(await first.value == S.qwen)
+        #expect(screen.machine.summary(of: screen.session)?.backend == S.llama)
+        await screen.end()
+    }
+
     /// "go" waited for a choice, and the one of the other phone sent it. Nothing says of it that it still waits.
     @Test(arguments: [true, false]) func whatWaitedWentOutWithTheOtherChoice(isNewsFirst: Bool) async throws {
         let screen = try await S(on: S.claude)
@@ -565,7 +741,59 @@ import Testing
         }
         if didCount { await screen.line.after("PUT options", lose) } else { await screen.line.before("PUT options", lose) }
         #expect(try await screen.tap(S.llama) == .failed)
-        #expect(screen.marked == S.claude && screen.talk.optionsProblem == Self.meanwhile("claude-x (Anthropic)"))
+        #expect(screen.marked == S.claude && screen.talk.optionsProblem == Self.unsureOn("claude-x (Anthropic)"))
+        await screen.end()
+    }
+
+    /// One phone and a bad line. The first tap counted, and the second never came there. Nobody else chose anything.
+    @Test func twoLostTapsOfOnePhone() async throws {
+        let screen = try await S(), claude = try screen.item(S.claude)
+        await screen.host.withhold("event", "session")
+        await screen.line.after("PUT options") { throw URLError(.networkConnectionLost) }
+        await screen.line.before("GET options") { throw URLError(.networkConnectionLost) }
+        #expect(try await screen.tap(S.llama) == .failed)
+        #expect(screen.talk.optionsProblem == Self.unsure)
+        await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) }
+        #expect(await screen.talk.choose(claude) == .failed)
+        #expect(screen.marked == S.llama && screen.talk.optionsProblem == Self.unsureOn("llama (pc)"))
+        await screen.end()
+    }
+
+    /// The tap counted, and the chat was seen on that model. What somebody chooses after that is not said of the tap.
+    @Test(arguments: [true, false], [true, false]) func aLostAnswerThatWasSeenSince(isYes: Bool, onlyTheRowsSayIt: Bool) async throws {
+        let screen = try await S(), (asked, other) = isYes ? (S.claude, S.llama) : (S.llama, S.claude), item = try screen.item(asked)
+        if isYes { try await screen.opens(asked) }
+        await screen.host.withhold("event", "session")
+        await screen.line.after(isYes ? "POST provider" : "PUT options") { [line = screen.line] in
+            await line.before("GET options", times: onlyTheRowsSayIt ? .max : 1) { throw URLError(.networkConnectionLost) }
+            await line.before("GET events") { throw URLError(.networkConnectionLost) }
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(await (isYes ? screen.talk.agree() : screen.talk.choose(item) == .done) == false)
+        #expect(screen.talk.optionsProblem?.hasPrefix("Not sure whether") == true && screen.marked == S.qwen)
+        await screen.host.withhold(nil)
+        try await eventually("it counted") { screen.marked == (onlyTheRowsSayIt ? S.qwen : asked) && screen.talk.optionsProblem == nil }
+        await screen.line.forget()
+        try await screen.airAgrees(to: other)
+        try await eventually("the other one") { screen.marked == other }
+        try await screen.rests()
+        #expect(screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
+    /// The computer compares ids by their bytes, and Swift takes the two for the same. It is on the other one, and was not at the tap.
+    @Test func twoSpellingsOfOneNameAreTwoModels() async throws {
+        let (one, two) = ("native:pc/cafe\u{301}", "native:pc/caf\u{E9}")
+        let screen = try await S([S.Provider("pc", ["qwen", "cafe\u{301}"], address: "one")]), item = try screen.item(one)
+        await screen.host.withhold("event", "session")
+        await screen.line.before("PUT options") {
+            await screen.host.set(providers: [S.Provider("pc", ["qwen", "caf\u{E9}"], address: "one")])
+            _ = try await screen.air.choose(backend: two, in: screen.session)
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(await screen.talk.choose(item) == .failed)
+        #expect(screen.talk.options?.backend?.utf8.elementsEqual(two.utf8) == true)
+        #expect(screen.talk.optionsProblem == Self.unsureOn("caf\u{E9} (pc)"))
         await screen.end()
     }
 
@@ -576,7 +804,7 @@ import Testing
         #expect(try await screen.tap(S.llama) == .failed)
         #expect(screen.talk.optionsProblem == Self.unsure)
         try await screen.airAgrees(to: S.claude)
-        try await eventually("the news") { screen.talk.optionsProblem == Self.meanwhile("claude-x (Anthropic)") }
+        try await eventually("the news") { screen.talk.optionsProblem == Self.unsureOn("claude-x (Anthropic)") }
         await screen.end()
     }
 
@@ -592,7 +820,7 @@ import Testing
             throw URLError(.networkConnectionLost)
         }
         #expect(try await screen.tap(S.claude) == .failed)
-        #expect(screen.marked == S.qwen && screen.talk.optionsProblem == Self.meanwhile("qwen (pc)") && screen.talk.waitsFor == nil)
+        #expect(screen.marked == S.qwen && screen.talk.optionsProblem == Self.unsureOn("qwen (pc)") && screen.talk.waitsFor == nil)
         await screen.end()
     }
 
@@ -808,6 +1036,10 @@ import Testing
         await screen.host.set(providers: [])
         await screen.machine.refresh()
         #expect(screen.talk.modelsNote == nil)
+        // It names its models at once, so there is nothing to look for a moment later.
+        await screen.talk.lookAgain()
+        try await screen.rests()
+        #expect(screen.pauses.waiting.isEmpty)
         await screen.end()
     }
 

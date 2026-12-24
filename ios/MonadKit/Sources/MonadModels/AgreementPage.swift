@@ -11,9 +11,13 @@ extension MachineInfo.Provider {
     func needsPage(isCompared: Bool) -> Bool { paid || !here || !isCompared }
 }
 
+extension String {
+    /// Whether two ids are the same for the computer, which goes by their bytes. Swift takes two spellings of an accent for the same.
+    func isSameId(_ other: String?) -> Bool { other.map { utf8.elementsEqual($0.utf8) } ?? false }
+}
+
 extension [MachineInfo.Backend] {
-    /// By the bytes of the id, as the computer has it. Swift takes two spellings of an accent for the same.
-    func entry(_ id: String) -> MachineInfo.Backend? { first { $0.id.utf8.elementsEqual(id.utf8) } }
+    func entry(_ id: String) -> MachineInfo.Backend? { first { $0.id.isSameId(id) } }
 }
 
 /// Who gets a whole chat, in the computer's words, and whether the person has read that. It is the same for a chat that is there and for a new one: a
@@ -82,11 +86,11 @@ struct AskedYes: Equatable {
     let since: Int64
 
     /// Whether the chat went to this model since. When it was on it before, that says nothing.
-    func isDone(on backend: String?) -> Bool { backend == self.backend && before != backend }
+    func isDone(on backend: String?) -> Bool { self.backend.isSameId(backend) && !self.backend.isSameId(before) }
 
     /// Whether an event of the log is this yes. An earlier one of this phone to the same model is none.
     func isDone(by change: OptionsChanged?, at seq: Int64, mine: String) -> Bool {
         guard let change, seq > since else { return false }
-        return change.agreed != nil && change.deviceId == mine && change.backend == backend
+        return change.agreed != nil && change.deviceId == mine && backend.isSameId(change.backend)
     }
 }

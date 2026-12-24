@@ -58,6 +58,7 @@ import Testing
     private static let whereAProviderIsChosen = [
         ModelWords.keepsItsModel, ModelWords.runsOnlyThese("Claude Code", other: "monad"), ModelWords.nextUsesTheNewOne, ModelWords.notOfferedNow("Studio"),
         ModelWords.unsureAgain, ModelWords.noKey, ModelWords.nobodyNamed("Studio"), ModelWords.settingsChanged("Studio"), ModelWords.tooLate, ModelWords.unsureYes("Studio"),
+        ModelWords.overtaken(by: "qwen", "pc"), ModelWords.unsure(on: "qwen", "pc"),
     ]
     /// What is no sentence.
     private static let parts = titles + [
@@ -135,6 +136,7 @@ import Testing
                 "Studio did not say who would get this chat. Nothing changed.",
                 "The settings on Studio changed, perhaps only the address. Nothing changed for this chat.", "That did not count: it came too late. Agree once more.",
                 "Not sure whether Studio got your yes. Choose the model again. If it asks once more, the yes did not count.",
+                "Somebody chose another model meanwhile: qwen (pc).", "Not sure whether that counted. By the last news the chat is on qwen (pc).",
             ])
         #expect([ModelWords.onlyHere, ModelWords.agree, ModelWords.readOn, ModelWords.notNow] == ["Only in this chat", "Agree for this chat", "Read on", "Not now"])
     }
