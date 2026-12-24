@@ -54,6 +54,7 @@ private actor Known: Transport {
     private static let changed = "The settings on Studio changed. Read this once more."
     private static let tooLate = "That did not count: it came too late. Start once more."
     private static let mayRun = "The session may have started all the same. Check the list of sessions."
+    private static let earlier = "An earlier try may have started a session. Check the list of sessions."
 
     /// A sheet on which this model is chosen.
     private func open(
@@ -269,6 +270,42 @@ private actor Known: Transport {
         #expect(await new.start() != nil)
         let starts = try await stage.starts
         #expect(starts.count == 2 && starts[0].prompt.id != starts[1].prompt.id)
+        await stage.app.end()
+    }
+
+    /// An earlier start had no answer, and this one has another text. That the settings changed says nothing of the first, and whoever reads only that
+    /// starts a second session beside one that runs.
+    @Test(arguments: [("native:pc/llama", false), ("native:pc/llama", true), ("native:studio/qwen", true)]) func whatMayRunIsSaidThenToo(backend: String, isAfterTheTap: Bool) async throws {
+        let (stage, new) = try await open(backend)
+        await stage.line.after("POST sessions") { throw URLError(.networkConnectionLost) }
+        new.next()
+        if new.needsPage { try await new.readPage() }
+        #expect(await new.start() == nil)
+        #expect(new.problem?.hasSuffix(Self.mayRun) == true && new.page == nil)
+        new.text = "Look at the tests"
+        new.next()
+        if new.needsPage { try await new.readPage() }
+        let change: @Sendable () async -> Void = { [host = stage.host] in
+            await host.set(providers: [Provider("studio", ["qwen"], address: "three", isHere: true), Provider("pc", ["llama"], address: "four")])
+        }
+        if isAfterTheTap { await stage.line.before("POST sessions", change) } else { await change() }
+        #expect(await new.start() == nil)
+        #expect((new.needsPage ? new.page?.note : new.problem) == "\(Self.changed) \(Self.earlier)")
+        await stage.app.end()
+    }
+
+    /// The same where the model is gone. Why nothing starts is said beside it.
+    @Test func whatMayRunIsSaidWhereTheModelIsGoneToo() async throws {
+        let (stage, new) = try await open("native:studio/qwen")
+        await stage.line.after("POST sessions") { throw URLError(.networkConnectionLost) }
+        #expect(await new.start() == nil)
+        new.text = "Look at the tests"
+        await stage.line.before("POST sessions") { [host = stage.host] in
+            await host.refuse("POST /sessions", 409, "agreement_needed")
+            await host.set(providers: [Self.anthropic])
+        }
+        #expect(await new.start() == nil)
+        #expect(new.problem == Self.earlier && new.modelNotice != nil && !new.canStart)
         await stage.app.end()
     }
 

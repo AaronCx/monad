@@ -359,7 +359,7 @@ public final class NewSessionModel {
     /// Asks once more who gets the chat, right before the person confirms. Where it is not what they read, nothing is signed.
     private func isStillSo(_ page: AgreementPage, on machine: MachineModel) async -> Bool {
         if let failure = await machine.askForOffer() {
-            self.page?.stays(machine.words(for: failure))
+            self.page?.stays(withEarlier(machine.words(for: failure)))
             return false
         }
         if let entry, Agreement(entry) == Agreement(page.entry), !modelUnavailable { return true }
@@ -371,7 +371,7 @@ public final class NewSessionModel {
     private func showWhoGetsItNow(on machine: MachineModel) {
         // Why nothing can start with it stands on the sheet then.
         guard let entry, entry.provider != nil, !modelUnavailable else { return backToTheSheet() }
-        page = AgreementPage(entry, note: ModelWords.changedBeforeTheStart(machine.name))
+        page = AgreementPage(entry, note: withEarlier(ModelWords.changedBeforeTheStart(machine.name)))
     }
 
     /// What stood on the sheet of all this, for the computer to compare. Nil for one that would refuse the field.
@@ -470,7 +470,7 @@ public final class NewSessionModel {
         // Without an answer the words of the computer have to do.
         if failure.needsAgreement, await machine.readOffer() {
             if page != nil { return showWhoGetsItNow(on: machine) }
-            problem = modelUnavailable ? nil : ModelWords.changedBeforeTheStart(machine.name)
+            if modelUnavailable { backToTheSheet() } else { problem = withEarlier(ModelWords.changedBeforeTheStart(machine.name)) }
         // It did not go out, or was too late. Whoever is on the page can tap once more there.
         } else if page != nil, code == "nonce_refused" || !isSent && !failure.isFinal {
             page?.stays(words)
@@ -478,6 +478,9 @@ public final class NewSessionModel {
             (page, problem) = (nil, words)
         }
     }
+
+    /// The same with that an earlier try may have started a session, where one may.
+    private func withEarlier(_ words: String) -> String { unsure.isEmpty ? words : "\(MachineModel.sentence(words)) \(Self.earlier)" }
 
     /// Whoever reads only that this try failed would start a second session beside one that runs.
     private func words(for failure: MachineFailure, _ machine: MachineModel, isUnsure: Bool) -> String {
@@ -489,6 +492,6 @@ public final class NewSessionModel {
         }
         let doubt = isUnsure ? "The session may have started all the same. Check the list of sessions." : Self.earlier
         if failure.isDoubt { return doubt }
-        return "\(MachineModel.sentence(words)) \(doubt)"
+        return isUnsure ? "\(MachineModel.sentence(words)) \(doubt)" : withEarlier(words)
     }
 }
