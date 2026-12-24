@@ -83,6 +83,12 @@ Ordinary providers can receive conversation context and use workspace tools. A `
 backend can be hosted. Its name alone says nothing about where it runs. The computer
 advertises its ordinary models separately from mixed destinations.
 
+The models of an Ollama that runs on the computer, and of each server without a key that its owner
+named, are among them by themselves, and they come and go with that server. A server that has no model
+for monad is nothing to choose, however it stands: the computer says what to do there. No event says that
+the list changed, so `MonadKit` reads it for a screen that opens it or pulls it down, and once more 2 s
+later, because the computer looks meanwhile.
+
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.
 If a computer removes the phone, its search results disappear. You can still read the ordinary
