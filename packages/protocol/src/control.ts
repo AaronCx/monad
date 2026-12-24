@@ -39,7 +39,10 @@ export const DaemonStatusSchema = z.object({
 });
 export type DaemonStatus = z.infer<typeof DaemonStatusSchema>;
 
-/** How a harness stands. No phone hears of one that this computer cannot have at all (`not_available`). */
+/**
+ * How a harness stands. `not_available`: monad does not start it here, whatever is set up in monad. No phone gets that word:
+ * where nobody can change it the harness is not in the phone's list, and else it is there as `not_installed` with its hint.
+ */
 export const HarnessStateSchema = z.enum([...BackendStateSchema.options, "not_available"]);
 export type HarnessState = z.infer<typeof HarnessStateSchema>;
 

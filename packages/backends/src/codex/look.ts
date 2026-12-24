@@ -25,7 +25,7 @@ export type CodexLook = Omit<HarnessLook, "state"> & {
 };
 
 /** What a person with a phone reads of each state: why, and the one next step. The computer's own person gets `detail` too. */
-const HINTS: Record<Exclude<BackendState, "ready">, string> & { stopped: string } = {
+export const CODEX_HINTS: Record<Exclude<BackendState, "ready">, string> & { stopped: string } = {
   not_installed: "Codex is not set up for monad. On the computer run: monad harness (it shows what is missing)",
   not_signed_in: `${SIGN_IN} (it shows a link and a code for any device)`,
   unreachable: "Codex does not start. For the reason run on the computer: monad harness",
@@ -33,7 +33,7 @@ const HINTS: Record<Exclude<BackendState, "ready">, string> & { stopped: string 
   stopped: "monad does not start Codex the way this computer is set up. For the reason run there: monad harness",
 };
 /** What is known before the first look has ended. */
-export const CODEX_UNKNOWN = { state: "unknown", hint: HINTS.unknown } as const;
+export const CODEX_UNKNOWN = { state: "unknown", hint: CODEX_HINTS.unknown } as const;
 
 export interface CodexLookOptions extends Pick<CodexStartOptions, "passedOn" | "machine" | "pair" | "program" | "testServer"> {
   /** A folder of monad's own, in which Codex is asked for its sign-in. */
@@ -209,11 +209,11 @@ export function codexLooks(options: Omit<CodexLookOptions, "signal">, now: () =>
     const why = await whyNoCodex({ ...options, pair: undefined, signal: stop });
     if (why !== undefined) {
       const isKind = codexUnavailable(process.platform, process.arch, options.passedOn) !== undefined;
-      return { state: "not_available", ...(isKind ? {} : { hint: HINTS.stopped }), detail: why };
+      return { state: "not_available", ...(isKind ? {} : { hint: CODEX_HINTS.stopped }), detail: why };
     }
     const seen = await lookAtHarness(CODEX_HARNESS, { cwd: options.cwd, env, signal: stop, limitMs });
     if (seen.state !== "ready") {
-      return { ...seen, hint: HINTS[seen.state] };
+      return { ...seen, hint: CODEX_HINTS[seen.state] };
     }
     const { version } = seen;
     const mark = signIn();
@@ -225,8 +225,8 @@ export function codexLooks(options: Omit<CodexLookOptions, "signal">, now: () =>
           return { ...CODEX_UNKNOWN, version };
         }
         return error instanceof GateError
-          ? { state: "not_available", hint: HINTS.stopped, detail: error.message, version }
-          : { state: "unreachable", hint: HINTS.unreachable, detail: "it did not start, or ended before it had answered.", version };
+          ? { state: "not_available", hint: CODEX_HINTS.stopped, detail: error.message, version }
+          : { state: "unreachable", hint: CODEX_HINTS.unreachable, detail: "it did not start, or ended before it had answered.", version };
       }
     }
     return { state: "ready", version, models: held.models };

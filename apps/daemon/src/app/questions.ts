@@ -139,7 +139,7 @@ export class AppQuestions {
     const note = answer.note ?? undefined;
     const refuse = (why: AppErrorCode, sentence?: string) => {
       devices.audit("answer_refused", { deviceId: device.id, detail: { sessionId, question: key, why } });
-      return no<AnswerReceipt>(why, sentence === undefined ? undefined : new Error(sentence));
+      return no(why, sentence === undefined ? undefined : new Error(sentence));
     };
     const late = (settled: SettledQuestion) => {
       const mine = settled.by?.kind === "device" && settled.by.deviceId === device.id;
