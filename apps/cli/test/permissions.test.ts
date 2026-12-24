@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DeviceStore, writeAppConfig } from "@aaroncx/engine";
+import { DeviceStore, PermissionsRefusedError, writeAppConfig } from "@aaroncx/engine";
 import {
   type AppPermissions,
   type DaemonInfo,
@@ -305,11 +305,12 @@ test("against a real monadd: the phones of now and not a later one, what the oth
   await pair("Later");
   expect((await control.list()).phones.map(({ name }) => name)).toEqual(["Pocket"]);
   await control.forbid("skip");
-  // The other one, by itself. The agent of this monadd is not Claude Code of a version that monad knows.
+  // The other one, by itself. The agent of this monadd is not Claude Code of a version that monad knows, and on Windows none can.
+  const refused = process.platform === "win32" ? "not_available" : "version_too_old";
   await control.allow("auto", [pocket]);
   const auto = await control.list();
-  expect([auto.phones, auto.autoPhones?.map(({ name }) => name), auto.autoRefused]).toEqual([[], ["Pocket"], "version_too_old"]);
-  expect((await run(["allow", "auto"], control, { answers: ["1", "ALLOW"] })).out).toBe("The Claude Code that runs here is no version of which monad knows that it can decide by itself.\n");
+  expect([auto.phones, auto.autoPhones?.map(({ name }) => name), auto.autoRefused]).toEqual([[], ["Pocket"], refused]);
+  expect((await run(["allow", "auto"], control, { answers: ["1", "ALLOW"] })).out).toBe(`${new PermissionsRefusedError(refused, "auto").message}\n`);
   expect((await run(["forbid", "auto"], control)).out).toBe("No phone may choose it any more. It was: Pocket.\n");
   expect(existsSync(join(home, "monad.db"))).toBe(false);
 

@@ -114,7 +114,9 @@ test("a program with the daemon token pairs itself and gets nothing by it; one t
   const start = { projectId: added.json.project.id, backend: "claude-acp", mode: "interactive", ownCopy: false, prompt: { id: "one", text: "hello" } };
   expect(refusal(await signed(program, "/app/v1/sessions?permissions=skip", start))).toEqual(NOT_ALLOWED);
   expect(refusal(await signed(program, `/app/v1/sessions/${sessionId}/asking?permissions=skip`, {}))).toEqual(NOT_ALLOWED);
-  expect(await list()).toEqual({ phones: [], autoPhones: [], autoRefused: "version_too_old", sessions: [], database: join(home, "monad.db") });
+  // The agent of this monadd is not Claude Code of a version that monad knows, and on Windows none can decide by itself.
+  const autoRefused = process.platform === "win32" ? "not_available" : "version_too_old";
+  expect(await list()).toEqual({ phones: [], autoPhones: [], autoRefused, sessions: [], database: join(home, "monad.db") });
 
   // What no request does, monad's own database does: whoever writes there is monad.
   const write = (pid: number) => {
