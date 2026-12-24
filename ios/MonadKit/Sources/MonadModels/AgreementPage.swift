@@ -5,7 +5,10 @@ import Observation
 extension MachineInfo.Provider {
     /// Whether who gets a new chat stands on a page of its own, and only a tap under that starts it. Of any other the sheet says it under the
     /// chosen model. The one place that decides this. In a chat that is there already the page comes when the computer asks for it.
-    var needsPage: Bool { paid || !here }
+    ///
+    /// `isCompared`: the computer takes what was shown and starts nothing where that is not so any more. An older one starts with whatever its
+    /// settings say by then, and only the page looks at them once more before anything is signed.
+    func needsPage(isCompared: Bool) -> Bool { paid || !here || !isCompared }
 }
 
 /// Who gets a whole chat, in the computer's words, and whether the person has read that. It is the same for a chat that is there and for a new one: a

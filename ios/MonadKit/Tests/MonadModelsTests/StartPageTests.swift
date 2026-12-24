@@ -74,9 +74,10 @@ private actor Known: Transport {
 
     // MARK: Where it is said
 
-    /// The one rule for this.
+    /// The one rule for this. Only a computer that compares what was shown can do without it.
     @Test(arguments: [(true, false, false), (true, true, true), (false, false, true), (false, true, true)]) func whichOnesHaveAPage(isHere: Bool, isPaid: Bool, needsPage: Bool) {
-        #expect(MachineInfo.Provider(id: "a", name: "a", here: isHere, paid: isPaid, ask: "a", mark: "a").needsPage == needsPage)
+        let provider = MachineInfo.Provider(id: "a", name: "a", here: isHere, paid: isPaid, ask: "a", mark: "a")
+        #expect(provider.needsPage(isCompared: true) == needsPage && provider.needsPage(isCompared: false))
     }
 
     @Test func aModelOnThisComputerSaysItOnTheSheet() async throws {
@@ -216,6 +217,26 @@ private actor Known: Transport {
         try await new.readPage()
         #expect(await new.start() != nil)
         #expect(stage.read.reasons.count == 1)
+        await stage.app.end()
+    }
+
+    /// This computer takes no `shown`, so it would start on whatever its settings say by then. The model is on it and has no price as the sheet is read,
+    /// and at the tap the name leads to the company.
+    @Test func whereTheComputerComparesNothingThePhoneDoes() async throws {
+        let backend = "native:anthropic/claude-x"
+        let (stage, new) = try await open(backend, [Provider("anthropic", ["claude-x"], address: "one", isHere: true)], capabilities: ["harness-v1", "options-v1", "providers-v1"])
+        #expect(new.needsPage && new.whoGetsIt == nil)
+        new.next()
+        try await new.readPage()
+        #expect(new.page?.sentence.hasPrefix("The server that is set up on Studio under the name anthropic") == true)
+        await stage.host.set(providers: [Self.anthropic])
+        #expect(await new.start() == nil)
+        #expect(new.page?.note == Self.changed && new.page?.canSign == false && new.page?.sentence.hasPrefix("Anthropic gets this whole chat") == true)
+        #expect(await stage.asked("POST /challenge") == 0 && stage.read.reasons.isEmpty)
+        try await new.readPage()
+        #expect(await new.start() != nil)
+        #expect(stage.read.reasons == ["Start a session in \u{201C}monad\u{201D} on Studio, with Anthropic, paid by use"])
+        #expect(try await stage.starts.map(\.shown) == [nil])
         await stage.app.end()
     }
 

@@ -327,7 +327,7 @@ public final class NewSessionModel {
     private var entry: MachineInfo.Backend? { model.flatMap { model in machine?.info?.backends?.first { $0.id == model.backend } } }
 
     /// Whether the button of the sheet leads to the page, and only the one there starts.
-    public var needsPage: Bool { entry?.provider?.needsPage == true }
+    public var needsPage: Bool { entry?.provider?.needsPage(isCompared: machine?.info?.supportsDetails == true) == true }
     /// Under the chosen model, whole, where there is no page for it. Nil also where the computer does not say it, and for Claude Code.
     public var whoGetsIt: String? { needsPage ? nil : (entry?.provider?.ask).map(Exact.shown) }
 
