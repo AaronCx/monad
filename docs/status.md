@@ -61,7 +61,7 @@ does not cover.
 |---|---|
 | `bun run lint` | ok, 526 files |
 | `bun run typecheck` | ok, 6 of 6 packages, also for each commit by itself |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip, with main of 2026-12-24 in it | 5,294 pass, 19 skip, 0 fail (250 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip, with main of 2026-12-24 in it | 5,300 pass, 19 skip (251 files; one test, a list of exports, only after it was corrected) |
 | the tests of Codex, of the list and of the command line, on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | all pass |
 | the login and the look on a Linux that forbids the sandbox | one sentence that says why, and no sign-in |
 | 26 mutations, each taking one rule out | 22 caught. Three more after a test for each was written: the look at the gate's report before the first message, the keys of the shell at the login, the place of the sign-in. One has no test (record 0020, "Tests") |
@@ -113,6 +113,8 @@ again on the pinned pair before it was settled, and each has a test that failed 
 
 - **A Mac takes more for one name than capitals and small letters**, for example a sharp s for ss. A patch that used two such names for one
   file got a whole card, and after the yes a text was gone. It gets a no by itself now, and the log says so.
+- **Bun 1.3.14 overlooks an invisible letter behind a ligature** in a compiled regular expression with `u`. Five places that drop such letters from
+  a name had it, the gate's look at a patch among them. They go letter by letter now.
 - The log told people at the computer to close a session, which nothing there does. The README fetched Codex after the sign-in. The login said
   "signed out" where the pinned Codex was missing and nobody was.
 - **On Windows a folder is in use for a moment** after the last program in it has ended, and the end of a session failed for that. It waits now.
