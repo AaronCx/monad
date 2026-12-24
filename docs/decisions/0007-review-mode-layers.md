@@ -158,9 +158,10 @@ These add to the Decision above; they are RULEs unless marked otherwise.
      the start mode and the list.
    - `settingSources: ["user"]`, and `strictMcpConfig: true` unless vendorMayStartUserServers.
      Decision 0009. Until 2026-12-22 a trusted interactive session without a pull request had neither.
-   - Since 2026-12-22, in every mode but review: `settings.permissions.ask`,
-     `settings.sandbox.autoAllowBashIfSandboxed: false` and `settings.disableAllHooks: true`; in every
-     mode `settings.env` and `managedSettings`. See "Interactive and fix sessions ask first" below.
+   - Since 2026-12-22, in every mode but review: `settings.permissions.ask` and
+     `settings.sandbox.autoAllowBashIfSandboxed: false`; in every mode `settings.env`, `managedSettings`
+     and `settings.disableAllHooks: true`, the last in a review since 2026-12-23 only. See "Interactive
+     and fix sessions ask first" below.
 3. When the vendor leaves the mode monad set. acp-client.ts, handleUpdate: once a set_mode has
    succeeded, a current_mode_update outside monad's own set_mode that names a mode
    vendorModeAllowed refuses (anything but the mode monad sets, or `plan` in an interactive session)
@@ -295,7 +296,8 @@ RULE policy.ts, decisionKind and lessTrusted:
 
 ### Read-only shell commands the vendor runs without asking
 
-(Since 2026-12-22 only in a review; see "Interactive and fix sessions ask first" below.)
+(Since 2026-12-22 only in a review; see "Interactive and fix sessions ask first" below. With 0.119.2 a few
+less: "Re-verified 2026-12-23".)
 
 MEASURED: in `default` mode `echo hi` ran with no permission request (probe S4b,
 s4b-default-mode.jsonl:50), while `touch shell-probe.txt && ls -la shell-probe.txt` and `touch`
@@ -387,10 +389,10 @@ wrote; ScheduleWakeup, which sends one too, and with `<<loop.md>>` for its text 
 rule ran a command on being told to; ReadMcpResourceTool, which `mcp__*` does not cover; WebFetch and
 WebSearch, whose address and words can carry what the agent read out of the computer, with an allow
 rule of the user's and, for the hosts that the vendor knows, without one; and
-RemoteTrigger and DesignSync, whose calls that only list something in the vendor's cloud asked
-nothing. Seven more are there as a precaution: LSP, which is offered only where a plugin brings a
-language server, and six that were never offered to the fake model and by their names put something
-into the vendor's cloud.
+RemoteTrigger, whose call that only lists something in the vendor's cloud asked nothing. Eight more are
+there as a precaution: DesignSync, which did the same up to 2.1.341 and is not offered any more, LSP,
+which is offered only where a plugin brings a language server, and six that were never offered to the
+fake model and by their names put something into the vendor's cloud.
 
 monad-checks keeps working in all three modes: `mcp__*` makes its tools ask, and the policy answers
 by itself (isMonadChecksTool), but for what "monad's own checks" below says. MEASURED through
@@ -422,8 +424,8 @@ What it costs:
 - A switch between review and fix opens the vendor session again (point 4 above), so it is refused
   while a turn runs.
 
-A review has of these the settings against plugins, the project's settings and `@` in a message, and the
-ask rules but for Bash: its policy refuses every command that asks, so it would lose `git diff` and
+A review has of these the settings against plugins, hooks, the project's settings and `@` in a message, and
+the ask rules but for Bash: its policy refuses every command that asks, so it would lose `git diff` and
 `git log`. The rest is under "A review" below.
 
 ### What a project brings
@@ -507,9 +509,10 @@ and in the first request to the model: the text of any file of the computer, whe
 user's own folder. And in every mode, a phone's session and a review of a stranger's pull request too:
 `.claude/loop.md`, after `/loop`, `/loop 5m` or `/proactive`, after a call of the skill `loop`, which an
 allow rule of the user's for skills let through, and at the time that ScheduleWakeup had set, with
-`<<loop.md>>` for its text. MEASURED not to be followed: a link in `.claude/rules` or in place of it, an
-import that is a link or goes through one, `AGENTS.md`, `REVIEW.md`, `CLAUDE.local.md`,
-`.claude/launch.json`.
+`<<loop.md>>` for its text. MEASURED not to be followed: `AGENTS.md`, `REVIEW.md`, `CLAUDE.local.md`,
+`.claude/launch.json`. Nor a link in `.claude/rules` or in place of it, or an import that is a link or goes
+through one, but only as long as the user has not allowed, in Claude Code itself, that this folder imports
+from outside: MEASURED 2026-12-23, with that yes each of them is followed.
 
 RULE: where one of the first three leads out of the session's folder, or nowhere, the model gets none of the
 project's instructions, and a line in the log names the link (`instructionsLedOut`). `/loop` and `/proactive`
@@ -691,7 +694,7 @@ apps/daemon/test/checks-question.test.ts hold this.
 
 A message that begins with a command can act before there is any tool call. The adapter serves /plugin,
 /plugins, /marketplace and /remote-control by itself, and Claude Code has more. MEASURED on Claude Code
-2.1.341 with a fake model, by the files before and after:
+2.1.341 with a fake model, by the files before and after, and again on 2.1.355:
 
 | Message | What it did, with nothing asked |
 |---|---|
@@ -700,9 +703,8 @@ A message that begins with a command can act before there is any tool call. The 
 | `/output-style X` | wrote `.claude/settings.local.json` in the folder, while the project's settings were loaded |
 | `/mcp disable`, `enable`, `reconnect` | wrote `~/.claude.json`, or started a server again |
 | `/heapdump` | wrote the program's memory to the desktop |
-| `/insights` | read the user's other sessions, called the model nine times, and wrote a report |
+| `/insights` | had the model look at how the user works, in several requests, and in 2.1.341 read the user's other sessions and wrote a report |
 | `/loop`, `/proactive` | gave the model the project's `.claude/loop.md`, which can be a link to any file |
-| `/design-consent`, `/design-revoke` | tried to reach the user's account in the vendor's cloud |
 | `/mcp:server:prompt`, `/mcp__server__prompt` | called a program that is not the vendor's |
 
 RULE: monad does not send such a message (`refusesCommand`, packages/engine/src/vendor-commands.ts).
@@ -763,8 +765,20 @@ counts from the settings file's folder there and from the session's folder here,
 When the file cannot be read, no review starts, and the message names the file.
 
 MEASURED with both: `ls`, `git log`, `git diff`, `git status`, `grep` and `cat a | head` still ran with no
-question; a deny rule still refused; `touch` and `npm test` did not run, with an allow rule, with the
-user's sandbox setting, and with a hook of the user's that says yes.
+question; a deny rule still refused; `touch` and `npm test` did not run, with an allow rule and with the
+user's sandbox setting.
+
+RULE vendorSessionMeta: no hook runs in a review either, the user's own included (`disableAllHooks`). Until
+2026-12-23 theirs did, and this record said that `touch` and `npm test` did not run with a PermissionRequest
+hook of the user's that says yes. That was luck. The vendor asks the hook and monad at the same time and takes
+the first answer, and the log says that monad refused, whichever came first. MEASURED through SessionManager
+with such a hook, on a pull request that is not trusted: 31 of 200 Writes over a file of 1 MB were on the disk,
+and 18 of 200 `touch` had run, each with `policy:review` and `reject` in the log. With adapter 0.117.1 it was 4
+and 4 of 200, and 7 and 8 of 60 while the computer had other work. The new one loses more often because it
+reads the file before it asks ("Re-verified 2026-12-23" below), and how large that file is, the pull request
+says. With the setting it was none of 200 and none of 200. It holds for a hook in a command or a skill of the
+user's own too. To take Write and Edit out of a review would not have been enough, since a command gets through
+as well, and the vendor has no setting for this kind of hook alone (READ, the SDK's sdk.d.ts).
 
 The tools that act by themselves act in a review too. MEASURED on a trusted pull request: SendMessage told
 another session of the user's to run a command, which that session's own allow rule let it do, and
@@ -777,8 +791,9 @@ What it costs: a review reads no web page, also not one that an allow rule for W
 that the vendor knows; no review has the Agent tool, so only a skill of the user's own with
 `context: fork` starts a helper agent there, whose calls go through the review's policy like all others;
 a file that the vendor's plan mode writes for its plan is refused too; on Windows PowerShell asks there,
-so it can look at nothing (not measured); and a rule of the user's that changes while the review is open
-counts from its next start.
+so it can look at nothing (not measured); a rule of the user's that changes while the review is open
+counts from its next start; and a hook of the user's that forbids something forbids nothing there, nor does
+`/goal` work. Such a guard belongs in the user's deny rules, which count in a review.
 
 ### The question in a terminal
 
@@ -842,7 +857,6 @@ Residuals:
   can say yes, and the vendor drops monad's `managedSettings` beside them, so plugins are back, in a
   review the user's allow rules too, and the project's deny and ask rules are lost. READ in the vendor's documentation and the SDK's sdk.d.ts, not
   measured.
-- The user's own hooks run in a review, as they did.
 - Tools that the vendor offers only after its own servers said so were never offered to the fake model,
   also not with a made-up login, so nothing about them is measured. The test has their names.
 - The user's own settings still count: an `env` or a login helper there does what the user wrote.
@@ -861,3 +875,38 @@ Residuals:
 Revisit when a new adapter is pinned (its commands and what `allowManagedPermissionRulesOnly` takes
 away among the first things), or when the owner wants a short list of commands that need no
 question.
+
+## Re-verified 2026-12-23 (claude-agent-acp 0.119.2, Claude Code 2.1.355)
+
+The adapter went from 0.117.1 to 0.119.2, Claude Code with it from 2.1.341 to 2.1.355. MEASURED: every vendor test in
+packages/backends/test ran on the new one against a fake model, and 37 different calls in one session asked the same 21
+questions in the same order in both. The modes, their names and the options of a plan are the same, and no tool is new.
+What those tests hold monad to is still true of the pinned vendor, but for the following.
+
+| What is different | What it means here |
+|---|---|
+| Before it asks about a Write, the adapter opens the file and puts its text into the question | monad takes it out again (record 0014, "What the agent says about itself"). And the question comes later, so in a review a hook that says yes was faster more often: no hook runs there any more ("A review" above). See the limit below |
+| A command that looks now asks where it has a variable, a bracket or a here-document in it: `cat "$PWD/a.txt"`, `echo $HOME`, `ls src/[a-z]*`, `grep -c x src/[id].ts`, `[ -f a.txt ] && echo y`, `cat <<'X'` | a review refuses it, and lost it with that. MEASURED: 7 of the 49 commands that were tried, and the old version ran each of the 7. `ls src/*`, a pattern in quotes, a pipe, and `git` with `status`, `log`, `diff`, `show`, `blame` and `grep` run as before. The review's prompt asks for no command at all, so it stays as it is. In every other session each command asks anyway |
+| ExitPlanMode with the plan in its input, and in no file, is an error. The old version asked "Approve Plan" | nobody is asked, and a review stays in plan mode. In a review there is never such a file, because its policy refuses it. With no plan in the input both versions ask, with the same choices, and the no ends the turn |
+| The models are Opus 5.6 and Sonnet 5.6, also where nobody chose one, in place of 5.5 | for these two Claude's own instructions lost the sentence that says to confirm first what is hard to reverse or reaches others. MEASURED, with a login and with a key; Haiku and Fable still get it. Sonnet is told in its place to go ahead with a loss that cannot be undone only once the user has acknowledged it. No rule of monad's stood on that sentence. It counts most where nothing asks (record 0018) |
+| The tool DesignSync is offered no more, not even to a user who is logged in | it stays in VENDOR_ASKS as a precaution |
+| `/design`, `/design-consent` and `/design-revoke` are gone | the last two left REFUSED_COMMANDS. A test fails when one comes back |
+| `/insights` wrote no report in a home folder without other sessions, but still has the model look at how the user works, in several requests with no question | still refused |
+| Claude Code keeps a program of its own in `~/.claude/rm-guard`, which stands in for `rm` in the commands it runs and refuses to delete the home folder or one of the system's | asks nothing by itself, and a question shows the command as the model wrote it. On Windows there is a check in its place (READ, the changelog) |
+| An allow rule for WebFetch also covers the helper agent that reads pages | the ask rule holds: MEASURED, each page of the helper asks. Without it none does |
+| `permissions.webFetchAllowRulesSkipAsk` lets an allow rule for a site win over an ask rule | it counts only in an administrator's settings (READ, the changelog). MEASURED: in the user's it changes nothing. One more way in which an administrator's settings stand above monad's |
+| With the user's sandbox on there can be files `project-sandbox-*.json` in `~/.claude/state` | REPORTED by a reader of this change. In 20 sessions with a sandbox here there were none, but only the new program has the name in it (READ). monad looks at none of them |
+
+Still needed, because the same turn without it still acts with no question: every setting of vendorSessionMeta that the
+tests take out one at a time, `sandbox.autoAllowBashIfSandboxed: false` among them.
+
+Limits:
+
+- The adapter opens that file before anybody was asked. MEASURED: nothing of it reaches the model, monad's log or a
+  phone. Claude Code first refuses a Write over a file outside the session's folder that the model may not read. But a
+  path on another computer gets as far as the adapter, so on Windows a call that names `\\server\share\file` could make
+  it connect there and offer the user's login (READ in the adapter's source, not measured). monad never looks such a path
+  up itself, for this reason, but it hears of the call only after the adapter did. The adapter has no switch for it.
+- An MCP server can offer skills, and Claude Code's own terminal gives them to the model. MEASURED: a session of monad's
+  does not ask a server for them, and a test fails when it does. That is the vendor's choice. No setting of monad's
+  holds it.

@@ -23,7 +23,7 @@ import {
  * the user's repository, with git settings of the vendor's own in place of
  * monad's. In an untrusted session that writes the pull request's tree
  * outside its worktree with no human, so the session is started without
- * those tools. Measured on the vendor of adapter 0.117.1 in the vendor's
+ * those tools. Measured on the vendor of adapter 0.119.2 in the vendor's
  * `default` mode, which a fix session uses.
  */
 

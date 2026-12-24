@@ -41,12 +41,12 @@ Many tests start a real `monadd`, so `bun test` needs that Bun too. To keep anot
 1.3.14 in front for one command: `PATH="/path/to/bun-1.3.14:$PATH" bun test`.
 
 The default Claude backend requires Node.js 22 or later and a Claude Code login. For a compiled
-daemon, install `@agentclientprotocol/claude-agent-acp@0.117.1` in the daemon's `vendor`
+daemon, install `@agentclientprotocol/claude-agent-acp@0.119.2` in the daemon's `vendor`
 directory. In a POSIX shell, run
 
 ```sh
 vendor="${MONAD_HOME:-$HOME/.monad}/vendor"
-mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/claude-agent-acp@0.117.1)
+mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/claude-agent-acp@0.119.2)
 ```
 
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
@@ -172,7 +172,8 @@ nothing else: your allow rules count for nothing in a review, your `permissions.
 `permissions.ask` still do, and your plugins are off. A review reads no web page, sends no message to
 another session of yours, and starts no helper agent, whether you trust the pull request or not;
 only a skill of your own with `context: fork` still does, under the same rules. When monad cannot
-read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do run in a review.
+read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do not run in a review
+either, because one that says yes can be faster than monad's no: a guard has to be a deny rule there too.
 
 No session loads a project's Claude Code settings, not even one in your own folder on the computer.
 There they could send your conversation and your login to another server, start programs and open

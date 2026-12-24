@@ -134,6 +134,17 @@ function claudeCodeOf(call: { _meta?: unknown }): Json {
 }
 
 /**
+ * A call without the text of a file that claude-agent-acp read for the question about it. Since 0.119 it does that for a
+ * Write, up to 1 MiB, also of a file that the model never read: all of it would go into monad's log and to a phone, and
+ * a question that long cannot be allowed from there. The old text of an Edit is one that the model wrote, and stays.
+ */
+function withoutReadText(call: RequestPermissionRequest["toolCall"]): RequestPermissionRequest["toolCall"] {
+  const known = isRecord(call.rawInput) ? call.rawInput.old_string : undefined;
+  const content = call.content?.map((part) => (part.type === "diff" && part.oldText !== known ? { ...part, oldText: null } : part));
+  return content === undefined ? call : { ...call, content };
+}
+
+/**
  * Whether a vendor mode the vendor switched to on its own (a
  * current_mode_update monad did not ask for) is one a session in monad's
  * `mode` may run in: the mode monad sets for it (AcpHarness.modes), or plan in
@@ -143,7 +154,7 @@ function claudeCodeOf(call: { _meta?: unknown }): Json {
  * bypassPermissions, dontAsk, or plan outside interactive) lets the vendor
  * decide requests that monad's policy and a human must see.
  *
- * claude-agent-acp 0.117.1 maps the plan approval's options to modes in
+ * claude-agent-acp 0.119.2 maps the plan approval's options to modes in
  * permissions/effects.js: exit-plan-default to default, exit-plan-auto to
  * auto, exit-plan-accept-edits to acceptEdits, exit-plan-bypass to
  * bypassPermissions.
@@ -485,7 +496,7 @@ export class AcpClientBackend implements SessionBackend {
    * Decision 0007 fact 4: a client-initiated set_mode returns an empty
    * response and emits no current_mode_update when it took; the empty
    * acknowledgment IS success, so nothing here waits for a notification.
-   * claude-agent-acp 0.117.1 sends current_mode_update during the request
+   * claude-agent-acp 0.119.2 sends current_mode_update during the request
    * only when the mode in effect differs from the one asked for
    * (session-mode.js setSessionMode), and over stdio that notification is
    * handled before the response resolves, so it is checked afterwards.
@@ -726,7 +737,7 @@ export class AcpClientBackend implements SessionBackend {
     params: RequestPermissionRequest,
     signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
-    const request = { ...withUnread(params), sessionId: this.options.monadSessionId };
+    const request = { ...withUnread(params), sessionId: this.options.monadSessionId, toolCall: withoutReadText(params.toolCall) };
     const { toolCall } = params;
     // A helper agent, which its call names, can have a worktree of its own.
     const isHelper = claudeCodeOf(toolCall).parentToolUseId !== undefined;

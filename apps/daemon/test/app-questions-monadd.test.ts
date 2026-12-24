@@ -9,7 +9,7 @@ import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import { type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, type Question, QuestionListSchema, sha256Hex } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { type PhoneEventStream, TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, connectClient, initialize, type TestClient, type TestDaemon, waitFor } from "./helpers.ts";
+import { bootDaemon, connectClient, endLeft, initialize, type TestClient, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * Questions from anywhere against a real monadd (decision record 0014, milestone 4): src/main.ts under bun with a
@@ -143,13 +143,7 @@ afterAll(async () => {
     daemon.proc.kill("SIGKILL");
     await daemon.proc.exited;
   }
-  for (const pid of new Set(vendorCalls().map((call) => call.pid))) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // It has exited.
-    }
-  }
+  endLeft(vendorCalls().map(({ pid }) => pid));
   await removeDir(root);
 });
 
