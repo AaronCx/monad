@@ -165,7 +165,7 @@ extension FakeMachine {
         await sheet.close()
     }
 
-    enum Touch: CaseIterable { case harness, grey, model, effort, scroll, start }
+    enum Touch: CaseIterable { case harness, grey, model, effort, finger, start }
 
     /// Whoever touched any of it has seen what is chosen, also when it is the same afterwards.
     @Test(arguments: Touch.allCases) func whatThePersonTouchedIsNotChosenAnew(touch: Touch) async throws {
@@ -179,18 +179,44 @@ extension FakeMachine {
         case .grey: new.choose(harness: "claude-code")
         case .model: new.model = new.modelGroups[0].items[0]
         case .effort: new.effort = nil
-        case .scroll:
+        case .finger:
             new.touched()
             new.choosingEnded()
         case .start:
             await studio.refuse("POST /sessions", 500, "internal")
             #expect(await new.start() == nil)
         }
+        // A scroll after it changes nothing about that.
+        new.scrolled()
+        new.choosingEnded()
         await studio.set(backends: Self.ready)
         await sheet.app.machines[0].refresh()
         #expect(new.shown.harnesses.first?.state == .ready)
         for _ in 0..<20 { try await Task.sleep(for: .milliseconds(1)) }
         #expect(new.model?.name == "qwen" && new.harness == "monad" && new.canStart)
+        await sheet.close()
+    }
+
+    /// On a folded phone the choices are below the computers and the projects. Whoever scrolls there has not seen what the app took from the old
+    /// answer, so that is not theirs yet. Only the rows stay where they are.
+    @Test(arguments: [false, true]) func aScrollIsNoChoice(isRefresh: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.silent)
+        let sheet = try await Sheet(studio)
+        let new = sheet.new
+        try await sheet.rests(2)
+        #expect(new.model?.name == "qwen")
+        new.scrolled(stays: true)
+        await studio.set(backends: Self.ready)
+        if isRefresh { await sheet.app.machines[0].refresh() } else { sheet.pauses.end(2) }
+        try await sheet.rests(isRefresh ? 2 : 5)
+        #expect(new.model?.name == "qwen" && new.shown.harnesses.map(\.state) == [.off, .ready])
+        new.scrolled()
+        try await eventually("the time after it") { sheet.pauses.waiting.count == 2 }
+        #expect(new.model?.name == "qwen" && new.shown.harnesses.map(\.state) == [.off, .ready])
+        sheet.pauses.end(5)
+        try await eventually("Claude") { new.model?.name == "Opus" }
+        #expect(new.harness == "claude-code" && new.canStart)
         await sheet.close()
     }
 
@@ -249,13 +275,13 @@ extension FakeMachine {
     }
 
     /// There is nothing yet that could move, and an empty sheet would stand there until long after the answer.
-    @Test func whatIsTouchedBeforeTheFirstAnswerHoldsNothing() async throws {
+    @Test(arguments: [false, true]) func whatIsTouchedBeforeTheFirstAnswerHoldsNothing(isScroll: Bool) async throws {
         let studio = FakeMachine(name: "Studio")
         await studio.set(backends: Self.ready)
         let sheet = try await Sheet(studio, isRead: false, opens: false)
         let new = sheet.new
         #expect(new.isAsking)
-        new.touched(stays: true)
+        if isScroll { new.scrolled(stays: true) } else { new.touched(stays: true) }
         await new.load()
         #expect(!new.isAsking && new.shown.harnesses.map(\.state) == [.ready, .ready])
         #expect(new.model?.name == "Opus" && new.modelGroups.flatMap(\.items).count == 2 && new.canStart)

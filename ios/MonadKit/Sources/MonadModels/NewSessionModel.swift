@@ -219,12 +219,19 @@ public final class NewSessionModel {
         }
     }
 
-    /// The person is choosing: a touch, a scroll, or VoiceOver on something that can be chosen. It is over 5 s after the last of these.
+    /// The person is choosing: a finger or VoiceOver is on something that can be chosen. It is over 5 s after the last of these.
     /// `stays`: it goes on until the next call, as while VoiceOver is there.
     public func touched(stays: Bool = false) {
+        // Whoever watches would hear of it each time.
+        if isOpen { isOpen = false }
+        scrolled(stays: stays)
+    }
+
+    /// The page moves under a finger. No row there goes or comes then either, but the choices can be out of sight, so what the app chose is not
+    /// the person's yet.
+    public func scrolled(stays: Bool = false) {
         // Nothing stands there before the first answer, and what comes with it is not held back.
         guard machine?.info != nil else { return }
-        if frozen == nil { isOpen = false }
         choosing.touched(offer, stays: stays) { [weak self] in self?.choosingEnded() }
     }
 

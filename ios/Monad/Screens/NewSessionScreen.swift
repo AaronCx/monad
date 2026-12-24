@@ -77,7 +77,7 @@ struct NewSessionScreen: View {
         .scrollDismissesKeyboard(.interactively)
         // Only by a finger. The page also moves by itself, for the keyboard.
         .onScrollPhaseChange { _, phase in isScrolling = phase == .interacting || phase == .decelerating }
-        .onChange(of: isScrolling) { touched() }
+        .onChange(of: isScrolling) { new.scrolled(stays: stays) }
         .onChange(of: heardHarness) { touched() }
         .onChange(of: isWriting) { if isWriting { new.choosingEnded() } }
         .disabled(new.isBusy)
@@ -98,7 +98,8 @@ struct NewSessionScreen: View {
     // MARK: What it runs on
 
     /// The person is choosing, and no row may move under their finger or under VoiceOver.
-    private func touched() { new.touched(stays: isScrolling || heardHarness != nil || isHeardInList) }
+    private func touched() { new.touched(stays: stays) }
+    private var stays: Bool { isScrolling || heardHarness != nil || isHeardInList }
 
     @ViewBuilder private var whatItRunsOn: some View {
         let offer = new.shown, hasList = !new.modelGroups.isEmpty
