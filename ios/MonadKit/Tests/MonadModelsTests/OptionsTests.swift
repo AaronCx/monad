@@ -723,6 +723,21 @@ import Testing
         try await eventually("it waits") { screen.talk.waitsFor != nil }
     }
 
+    /// Also where nothing can be written: the list of what waits still says why it does.
+    @Test func whyTheQueueIsOnHold() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        #expect(screen.talk.holdReason == nil)
+        try await refuse("model", in: screen)
+        let words = "1 message waits here. The model was not accepted. Choose another one, then send a message. That can start it first."
+        #expect(screen.talk.holdReason == words && screen.talk.heldNotice == words)
+        await screen.host.set(isWritable: false, of: screen.session)
+        try await eventually("only to be read") { screen.talk.heldNotice == nil }
+        #expect(screen.talk.holdReason == words)
+        await screen.app.end()
+    }
+
     /// The tap would seem to do nothing. For a refused effort the computer is asked, and it can say that nothing is to be dropped.
     @Test(arguments: ["model", "effort"]) func whatHoldsAlreadySendsNothing(option: String) async throws {
         let screen = try await screen()

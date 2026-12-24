@@ -32,6 +32,13 @@ struct HeldQueue: Equatable {
         }
     }
 
+    /// Where they are listed. The computer's word holds also where a phone may not write. Nil where that is not why they wait, but only what sends them.
+    var reason: String? {
+        var open = self
+        open.isWritable = true
+        return open.waitsFor != nil || heldFor == .asking || heldFor == .switching ? open.notice : nil
+    }
+
     /// Where one writes.
     var notice: String {
         if let waitsFor { return ModelWords.notice(waitsFor, count, isMonad: isMonad, isSigned: !saysWhy || needsSignature != false) }

@@ -45,6 +45,17 @@ import Testing
         #expect(Self.queue(.choice, model, isWritable: false).waitsFor == .choiceAndMessage(model) && Self.queue(.choice, isWritable: false).waitsFor == nil)
     }
 
+    /// In the list of what waits, also where nothing can be written. What sends them is not why they wait.
+    @Test func whyTheyWaitIsSaidOnlyWhereItIsKnown() {
+        for word in [HeldFor.asking, .switching, .choice] {
+            for isWritable in [true, false] { #expect(Self.queue(word, isWritable: isWritable).reason == Self.queue(word).notice) }
+        }
+        #expect(Self.queue(.choice, Self.refused(), isWritable: false).reason == "1 message waits here. The model was not accepted. Choose another one, then it can go out.")
+        #expect(Self.queue(.message, Self.refused()).reason == Self.queue(.message, Self.refused()).notice)
+        #expect(Self.queue(nil, Self.refused(), saysWhy: false).reason == Self.queue(.choice, Self.refused()).notice)
+        #expect(Self.queue(.message).reason == nil && Self.queue(nil).reason == nil && Self.queue(nil, saysWhy: false).reason == nil)
+    }
+
     @Test func atAnOlderComputerTheRefusalDecides() {
         let (model, later) = (Self.refused(), Self.refused(waits: .init(rawValue: "luck")))
         #expect(Self.queue(nil, model, saysWhy: false).waitsFor == .choice(model) && Self.queue(nil, Self.refused(waits: .message), saysWhy: false).waitsFor != nil)
@@ -155,6 +166,7 @@ import Testing
         try await screen.says(Self.refused + "it can go out.")
         await screen.host.set(isWritable: false, of: screen.session)
         try await screen.says(nil)
+        #expect(screen.talk.holdReason == Self.refused + "it can go out.")
         await screen.host.set(isWritable: true, of: screen.session)
         try await screen.says(Self.refused + "it can go out.")
         await screen.app.end()

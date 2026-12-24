@@ -83,7 +83,7 @@ enum Gallery {
             Shot("15-large-text", type: .accessibility2) { busy in pushed { ChatScreen(talk: busy.upload) } },
             Shot("16-large-text-home", type: .accessibility1) { RootView(app: $0.app) },
             Shot("17-settings") { busy in NavigationStack { SettingsScreen(app: busy.app) {} } },
-            Shot("18-session") { busy in NavigationStack { SessionScreen(talk: busy.upload) } },
+            Shot("18-session") { busy in NavigationStack { SessionScreen(talk: busy.upload) {} } },
             Shot("19-changes") { busy in NavigationStack { ChangesScreen(changes: ChangesModel(busy.upload)) } },
         ]
         let notices = [
@@ -117,6 +117,8 @@ enum Gallery {
         let messages = [
             refused("46-refused"),
             refused("46-refused-large", type: .accessibility3),
+            refused("46-refused-waiting", sheet: .waiting),
+            refused("46-refused-waiting-large", type: .accessibility3, sheet: .waiting),
             refused("47-refused-in-fix-mode", mode: .fix),
             changed("48-change-in-a-reply"),
             refused("49-did-not-arrive") { talk in
@@ -208,7 +210,7 @@ enum Gallery {
     /// A message that is sent here and does not reach the agent, because its vendor does not have the model any more. `then`: what comes of
     /// it, and whether it did.
     private static func refused(
-        _ name: String, type: DynamicTypeSize = .large, mode: SessionSummary.Mode = .interactive,
+        _ name: String, type: DynamicTypeSize = .large, mode: SessionSummary.Mode = .interactive, sheet: ChatScreen.Sheet? = nil,
         then: @escaping @MainActor (ConversationModel) async -> Bool = { _ in true }
     ) -> Shot {
         Shot(name, type: type, stage: {
@@ -218,7 +220,7 @@ enum Gallery {
                 turns: [("Which rows does the import skip?", [.say("Those without a date, 14 of them. The log of the import names each one.")])])
             await demo.start(only: ["Studio"])
             let talk = demo.app.machines[0].conversation(session)
-            return Stage(view: AnyView(pushed { ChatScreen(talk: talk) }), act: {
+            return Stage(view: AnyView(pushed { ChatScreen(talk: talk, sheet: sheet) }), act: {
                 try await reach(name) { talk.link == .live && talk.canSend }
                 await demo.studio.set(refusedModels: ["opus"])
                 talk.draft = "Give them the date of the file."

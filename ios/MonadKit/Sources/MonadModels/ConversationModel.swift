@@ -393,6 +393,8 @@ public final class ConversationModel: Identifiable {
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. Where
     /// messages are signed only one that was starts, and taking one back starts none.
     public var heldNotice: String? { canSend && openChoice == nil ? held?.notice : nil }
+    /// The same for the list of them, where they can also only be read. Nil where the computer did not say why they wait.
+    public var holdReason: String? { openChoice == nil ? held?.reason : nil }
 
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {

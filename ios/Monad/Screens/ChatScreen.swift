@@ -128,13 +128,13 @@ struct ChatScreen: View {
             NavigationStack {
                 switch sheet {
                 case .changes: ChangesScreen(changes: ChangesModel(talk))
-                case .session: SessionScreen(talk: talk)
+                case .session: SessionScreen(talk: talk) { self.sheet = .model }
                 case .questions:
                     QuestionList(items: talk.questions, now: talk.machine.now, notice: talk.machine.notice, isReadOnly: { _ in isReadOnly }, whenDone: { self.sheet = nil }) { item, yes, note in
                         _ = await talk.machine.answer(item, yes: yes, note: note)
                     }
                     .navigationTitle("Needs you").navigationBarTitleDisplayMode(.inline).closeButton()
-                case .waiting: WaitingMessagesScreen(talk: talk).id(ObjectIdentifier(talk)).closeButton()
+                case .waiting: WaitingMessagesScreen(talk: talk) { self.sheet = .model }.id(ObjectIdentifier(talk)).closeButton()
                 case .model: ModelScreen(talk: talk)
                 case .commands: CommandsScreen(commands: talk.commands) { talk.draft = "/\($0.name) " + talk.draft; isWriting = true }
                 }
@@ -459,12 +459,14 @@ struct CommandsScreen: View {
 /// What a session is, and what can be done with it.
 struct SessionScreen: View {
     var talk: ConversationModel
+    /// Opens where another model or effort is chosen.
+    private let choose: () -> Void
     @State private var title: String
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(talk: ConversationModel) {
-        self.talk = talk
+    init(talk: ConversationModel, choose: @escaping () -> Void) {
+        (self.talk, self.choose) = (talk, choose)
         _title = State(initialValue: talk.summary?.title ?? "")
     }
 
@@ -482,7 +484,7 @@ struct SessionScreen: View {
                     }
                 }
                 NavigationLink {
-                    WaitingMessagesScreen(talk: talk).id(ObjectIdentifier(talk))
+                    WaitingMessagesScreen(talk: talk, choose: choose).id(ObjectIdentifier(talk))
                 } label: {
                     Label("Waiting messages", systemImage: "list.bullet")
                 }
