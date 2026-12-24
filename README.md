@@ -117,7 +117,7 @@ monad harness login codex
 Codex shows a link and a code. Open the link on any device, your phone too, sign in to ChatGPT there and type the code. ChatGPT can ask
 you to allow this kind of sign-in in its security settings first. monad's Codex keeps this sign-in in a folder of its own,
 `~/.monad/codex`, and monad never opens it. If you use Codex already, that one stays as it is: neither knows of the other.
-`monad harness logout codex` signs monad's Codex out again.
+A new login ends the one from before at once. `monad harness logout codex` signs monad's Codex out again.
 
 If you installed monad as a program and not from this source, `monad harness` prints one more command first, which fetches Codex. It takes
 385 to 433 MB, and needs Node.js 22 or later.

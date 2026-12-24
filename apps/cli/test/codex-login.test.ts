@@ -28,11 +28,11 @@ function environments(): string {
   return Bun.spawnSync(["ps", "eww", "-o", "command=", "-p", mine.join(",")]).stdout.toString();
 }
 
-/** What stands where auth.openai.com is. `refuse` lets nobody in, and `seen` is what Codex runs with while it waits. */
+/** What stands where auth.openai.com is. `refuse` lets nobody in, with `waits` the person never comes, and `seen` is what Codex runs with while it waits. */
 function startIssuer() {
   const { tokens } = JSON.parse(madeUpSignIn());
   const asked: string[] = [];
-  const state = { refuse: false, polls: 0, seen: "" };
+  const state = { refuse: false, waits: false, polls: 0, seen: "" };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -48,7 +48,7 @@ function startIssuer() {
       if (pathname.endsWith("/deviceauth/token")) {
         state.polls += 1;
         state.seen += environments();
-        return state.polls < 2 ? new Response("{}", { status: 403 }) : Response.json({ authorization_code: "code", code_challenge: "c", code_verifier: "v" });
+        return state.waits || state.polls < 2 ? new Response("{}", { status: 403 }) : Response.json({ authorization_code: "code", code_challenge: "c", code_verifier: "v" });
       }
       const { id_token, access_token } = tokens;
       return pathname.endsWith("/oauth/token") ? Response.json({ id_token, access_token, refresh_token: "refresh-made-up" }) : new Response("no", { status: 404 });
@@ -90,6 +90,7 @@ async function harness(args: string[], more: Partial<CodexLoginOptions> = {}) {
   return { code, said };
 }
 
+const UNFINISHED = "\nThe sign-in did not finish, and nobody is signed in to Codex for monad now. Try again with: monad harness login codex\n";
 const home = () => join(root, "state", "codex");
 const signIn = () => join(home(), "auth.json");
 
@@ -97,6 +98,7 @@ test("a person signs in with a link and a code, in monad's own folder, and with 
   const { code, said } = await harness(["login", "codex"]);
   expect(said).toContain(`${issuer.url}/codex/device`);
   expect(said).toContain("ABCD-12345");
+  expect(said).not.toContain("signed out");
   expect(said).toEndWith("\nCodex is signed in for monad. Start a session with: monad run --backend codex-acp\n");
   expect(code).toBe(0);
   expect(existsSync(signIn())).toBe(true);
@@ -125,8 +127,26 @@ test("a sign-in that comes to nothing says so, and that the one from before is g
   issuer.state.refuse = true;
   const { code, said } = await harness(["login", "codex"]);
   expect(code).toBe(1);
-  expect(said).toEndWith("\nThe sign-in did not finish, and nobody is signed in to Codex for monad now. Try again with: monad harness login codex\n");
+  expect(said).toStartWith("You are signed out of Codex for monad now, until this sign-in is finished.\n\n");
+  expect(said).toEndWith(UNFINISHED);
   expect(existsSync(signIn())).toBe(false);
+});
+
+test.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("a sign-in that %s stops says that nobody is signed in, and Codex does not go on alone", async (signal) => {
+  issuer.state.waits = true;
+  const listeners = process.listenerCount(signal);
+  const running = harness(["login", "codex"]);
+  while (issuer.state.polls === 0) {
+    await Bun.sleep(5);
+  }
+  process.emit(signal, signal);
+  const { code, said } = await running;
+  expect([code, said.endsWith(UNFINISHED), process.listenerCount(signal)]).toEqual([1, true, listeners]);
+  // Codex would ask again within a second, and the person comes now.
+  issuer.state.waits = false;
+  const { polls } = issuer.state;
+  await Bun.sleep(2_500);
+  expect([issuer.state.polls, existsSync(signIn())]).toEqual([polls, false]);
 });
 
 test("the sign-in is in a file of monad's, whatever settings are there", async () => {

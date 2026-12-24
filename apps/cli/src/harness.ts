@@ -1,4 +1,4 @@
-import { type CodexLookOptions, type CodexSignInOptions, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
+import { type CodexLookOptions, type CodexSignInOptions, hasCodexSignIn, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
 import { type HarnessEntry, ListHarnessesResponseSchema } from "@aaroncx/protocol";
 import { claudeLoginCommand } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon } from "./daemon.ts";
@@ -100,11 +100,24 @@ What sessions can run on here, how it stands, and what to do where something is 
 
 login codex signs you in to Codex for monad: Codex shows a link and a code, and you can finish that on any device.
 It keeps its sign-in in a folder of monad's own. The Codex that you may have installed is not touched, and it does
-not know of this one. logout codex signs monad's Codex out again.
+not know of this one. A new login ends the one from before at once. logout codex signs monad's Codex out again.
 `;
 
 /** For tests, what they put in the place of the issuer, of the computer and of Codex. */
 export type CodexLoginOptions = CodexSignInOptions & Pick<CodexLookOptions, "passedOn" | "pair">;
+
+/** Has `work` end when somebody ends this program, or its terminal: Codex would go on alone, and sign them in later. */
+async function untilStopped<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const listener = () => stop.abort();
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  signals.forEach((signal) => process.on(signal, listener));
+  try {
+    return await work(stop.signal);
+  } finally {
+    signals.forEach((signal) => process.off(signal, listener));
+  }
+}
 
 async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promise<number> {
   const why = await whyNoCodex(options);
@@ -112,7 +125,10 @@ async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promi
     terminal.write(`${why}\n`);
     return 1;
   }
-  if (!(await signInCodex((text) => terminal.write(text), options))) {
+  if (hasCodexSignIn(options.env)) {
+    terminal.write("You are signed out of Codex for monad now, until this sign-in is finished.\n\n");
+  }
+  if (!(await untilStopped((signal) => signInCodex((text) => terminal.write(text), { ...options, signal })))) {
     terminal.write(`\nThe sign-in did not finish, and nobody is signed in to Codex for monad now. Try again with: ${CODEX_LOGIN}\n`);
     return 1;
   }

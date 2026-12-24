@@ -119,7 +119,9 @@ environment, and the sign-in is kept in a file (`cli_auth_credentials_store = "f
 with the Codex that the person has. monad does not open that file. The state in `monad harness` is Codex's own answer to
 `login status`.
 
-- Codex takes an old sign-in away before it begins a new one. So a login that does not finish leaves nobody signed in, and says so.
+- Codex takes an old sign-in away before it begins a new one. The command says that first, and a login that does not finish leaves nobody signed in,
+  and says so. That holds for Ctrl-C, and when the program or its terminal is ended: Codex ends with it. Only a monad that is killed outright (SIGKILL) cannot
+  end Codex, which then waits for the code until that is worth nothing any more, at the most 15 minutes.
 - A sign-in that Codex cannot read (an empty or broken file) is none: the list names the login, which puts a new one in its place. One that Codex can read and
   that names no account is `ready` in the list, because Codex says so and monad does not open the file. The start then names the login.
 - Where Codex is not available the login is refused before it begins. A logout works everywhere.
