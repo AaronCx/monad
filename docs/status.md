@@ -9,7 +9,8 @@ named; the app has no picker for it yet. A chat on monad's own loop can go on at
 one, once a person agreed that this provider gets it; what an Ollama has is in that list by itself, and `monad model` sets up the
 rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
-nothing; the app has no screen for that yet. The phone's general screens, the one for questions among them, are in this source tree, and
+nothing, or that Claude decides there by itself; the app has no screen for that yet. The phone's general screens, the one for
+questions among them, are in this source tree, and
 were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what
 landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
 For what it is and does, see the [project guide](../README.md) and the [iPhone guide](../ios/README.md).
@@ -37,10 +38,11 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Models that are found by themselves | `app/find-models` | merged on the computer's side (PR #87): Ollama through its own interface (step 8 of the same plan), what a server has in the list by itself (9), and `monad model` (7). See below. The app's side is not there |
 | A Bun that one request cannot hang | `fix/bun-that-hangs` | merged (PR #76): monadd needs Bun 1.3.14. See below |
 | Folders for the phone's sessions | `app/folders` | merged on the computer's side (PR #79): see below. The app's picker is not in the source tree yet |
-| Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side and the automatic mode of Claude Code are not there: see below |
+| Sessions in which nothing asks | `app/modes` | merged on the computer's side (PR #85): the field, the rule, the ends, the phones that may, `monad permissions`, and the phone's signed requests (`modes-v1`). The app's side is not there: see below |
+| Sessions in which Claude decides by itself | `app/auto-mode` | built on the computer's side (`auto-v1`), attacked and settled; its own pull request: see below. Never tried with Anthropic's real judge. The app's side is not there |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
-| Codex behind a gate | `app/codex-gate` | the gate alone is built (step 6 of the plan for the harness), attacked and settled; its own pull request. Nothing offers Codex yet: see below |
+| Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled. Nothing offers Codex yet: see below |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
 
@@ -232,6 +234,73 @@ capability, which no app has seen yet. A reader went over that list too, and wha
   disk, and what happened while the phone was away it learns when it loads the lists.
 - What the app's list has beside these is not built: how much a model can take, a field that says a provider is a company,
   events for a message that was taken back or went along to another provider, and the folder of a closed session.
+
+## Sessions in which Claude decides by itself: the computer's side
+
+Built 2026-12-23 on `app/auto-mode`, from `08a0ef7e`. The third word beside `ask` and `skip`: Claude Code's own automatic mode,
+in which a judge of Anthropic's looks at what Claude wants to do. It uses what `skip` brought (the field, the one check for
+messages, the ends, the requests), and has a right of its own at the computer. Record 0018 has the rules, what was measured and
+every sentence. Two readers went over it, and one more after that. What they found is fixed or stands in that record.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 495 files |
+| `bun run typecheck` | ok, 6 of 6 packages |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,871 pass, 17 skip, 0 fail (236 files) |
+| the pinned Claude Code (2.1.355) behind monad's session manager, with a fake model that plays the judge | 51 tests on macOS, 50 of them also in Ubuntu 24.04 (arm64), which has no zsh: the judge agrees, objects, is silent, is down, says rubbish, is not there; a model without the mode; the person's own rules, and another address in their files; a hostile repository; what is read; what goes beyond the answer, what happens after it, and to what ran before it; "ask again" in the middle, a new start, the words of a denial, a plan over several messages and its end, what a later session reads again, a program that Claude starts |
+| what a message costs the person in time, until the model has it | eight messages in a row on one Mac: 0.34 to 0.53 seconds, against at most 0.03 in a session that asks, whose Claude Code runs already |
+| what a start costs until the model has the first message, eight in turn of each | 0.66 seconds, against 0.33 where the session asks or nothing does |
+| what the last reader found in the code, as tests against the code of before | they failed there, and pass now |
+| a real monadd with the pinned Claude Code and a fake model, in a sandbox that lets nothing but loopback out: a phone starts, writes, denies with words, refuses and accepts a plan, stops, asks again, archives; and the computer's commands | as the record says. A monadd of `main` refuses a start and a choice for `auto` with `not_available`, and makes no session |
+| 68 mutations, each taking one rule out (which phone, which message, the end with the answer, the stop and its time, what the vendor reports, the address, the version, the sentences, and so on) | 55 caught at first. For 9 a test was added or made sharper, and catches them. 4 showed conditions that nothing needed, and they are gone |
+| 45 more, of what the readers' findings brought | 38 caught at first. For 4 a test was added or made sharper, and catches them. 3 showed conditions that nothing needed, and they are gone |
+
+### What landed
+
+- `whyItAsks` for `auto`, with four reasons of its own (`harness_cannot`, `model_cannot`, `changed_address`, `version_too_old`), and
+  `claudeCanDecide`: not on Windows, from Claude Code 2.1.345 on, and only at Anthropic's own address.
+- A process of Claude Code for one answer, without the ask rules that stand above the judge (`SessionManager.backendFor`,
+  `VENDOR_DECIDES`). It is ended with the answer, so nothing goes on between two. What it reports of its mode is compared, after
+  it was set and as the message leaves.
+- "Ask again" stops the answer that runs (`stopDeciding`), and what waited goes on and asks. Three new reasons for the end: `model`,
+  `address` and `harness`.
+- The log says of each call that nobody was asked about that Claude decided (`monad.sh/decidedBy`).
+- What the readers found: a plan that a person refused is not carried out by the next message (`lastVendorMode`); an answer ends within a
+  second when the phone that sent its message may not any more, or another monadd had the session ask (`checkDeciding`); monad gives the process Anthropic's own address, and looks at more
+  files for another one (`otherAddress`); web addresses and a helper agent's worktree ask; tools that promise something for later are
+  not there; and the repeat of a refused start names its own word.
+- What the last reader found. What Claude writes for its later sessions asks: its memory of the project, that of its helper agents
+  and workflow scripts, also through a link or where the person's settings put that folder (`STILL_ASKS`, `memoryFolders`). A plan
+  that is over, because the session asked in between, does not come back with the next answer of `auto`. The address that monad
+  gives Claude Code does not reach the programs that Claude starts (`commandEnv`, a file in monad's own folder that their shell
+  reads). Words with a plan that was refused wait as all words with a denial in `auto`, and the log says so.
+- `monad permissions allow auto` and `forbid auto`, `app_may_auto`, `DELETE /v1/app/permissions/auto`, and `autoPhones` and
+  `autoRefused` in the list, with the file and the setting behind it (`autoDetail`). `monad ls` shows `auto`.
+- For the phone, capability `auto-v1`: the word `auto` where `skip` was the only one. `auto-examples.json` beside
+  `modes-examples.json`, in which nothing changed.
+
+### What a user of monad will notice
+
+- `monad permissions` lists both words. Nothing else changes until a person allows it.
+
+### Limits that remain
+
+- **No real judge was ever asked.** Everything was measured against a stand-in on loopback. The first use with a real account shows
+  how often it refuses, and how long it takes.
+- Not on Windows, where nothing of it was measured.
+- Which models have the mode shows only as one is tried: the message then goes to a session that asks, and the log says why.
+- A company's gateway that comes with the sign-in, and settings of a device management, are not seen beforehand. There Claude
+  Code itself says that its judge is missing, and that ends it. Until then, changes that stay in the folder run unjudged.
+- Claude reads any file that the person can read with no word of the judge. The sentences say it. `permissions.deny` of their Claude Code
+  settings refuses it a file, but a command can still reach it where the judge lets that.
+- A helper agent whose own file asks for a worktree gets one with no question.
+- While Claude plans, what the person's own Claude settings allow runs with no question, also where it changes something.
+- Where the person's own shell sets exactly Anthropic's address, their programs do not see that in `auto`. That is no other address
+  than the one that they have without it, unless the program's own file names another. An administrator's `CLAUDE_ENV_FILE`
+  stands above monad's file: there the address reaches the programs.
+- The app cannot choose it yet. It says "Decides by itself" at such a session.
 
 ## Sessions in which nothing asks: the computer's side
 
@@ -4070,7 +4139,8 @@ server was started, and the HTTP server named in `.mcp.json` received no request
   `strictMcpConfig` also keeps the user's own MCP servers out of those sessions. By the Agent
   SDK's documentation the project's `CLAUDE.md` files are not loaded either; that part was read,
   not measured. `monad run` in the user's own repository is unchanged.
-- No monad session can reach the vendor's `auto` or `bypassPermissions` mode. The plan approval
+- No monad session can reach the vendor's `auto` or `bypassPermissions` mode. (Since 2026-12-23 `auto`, for one answer that a
+  person signed for: record 0018.) The plan approval
   still offers "Yes, and use auto mode"; picking it puts the session in `default`, and monad
   logs an error event saying it set the mode again.
 - Remote Control is off in every monad session, whatever the user's Claude Code setting.

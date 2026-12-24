@@ -23,12 +23,19 @@ export type SessionMode = z.infer<typeof SessionModeSchema>;
 /**
  * Who says yes to what an agent wants to do (decision record 0018), beside the mode and never mixed with it. `ask`: a
  * person, as the mode's policy has it. `skip`: monad itself, to everything, but only while it answers a message that was
- * signed for that. `auto`: the agent decides by itself what is safe, which nothing can choose yet.
+ * signed for that. `auto`: the vendor decides by itself, with a judge of its own, and as well only in the answer to a message
+ * that was signed for that. What it asks all the same goes to a person.
  */
 export const PermissionsSchema = z.enum(["ask", "auto", "skip"]);
 export type Permissions = z.infer<typeof PermissionsSchema>;
+/** The two in which not a person says yes. */
+export type Unasked = Exclude<Permissions, "ask">;
 
-/** Why a session goes on asking although somebody wanted it to stop that (decision record 0018). */
+/**
+ * Why a session goes on asking although somebody wanted it to stop that (decision record 0018). The last four (auto-v1) are
+ * said of `auto` alone: its harness has no judge, its model none of the harness's, the harness may talk to another address
+ * than its vendor's, or runs in a version of which monad does not know that it can.
+ */
 export const PermissionsRefusalSchema = z.enum([
   "not_available",
   "review",
@@ -41,6 +48,10 @@ export const PermissionsRefusalSchema = z.enum([
   "not_trusted",
   "not_registered",
   "allow_on_computer",
+  "harness_cannot",
+  "model_cannot",
+  "changed_address",
+  "version_too_old",
 ]);
 export type PermissionsRefusal = z.infer<typeof PermissionsRefusalSchema>;
 

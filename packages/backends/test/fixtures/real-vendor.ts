@@ -68,10 +68,38 @@ export function untrustedOptions(): VendorOptions {
   return meta.claudeCode.options;
 }
 
+/**
+ * What the judge of Claude Code's automatic mode says of a call (decision record 0018). It is the vendor's server, which gives its
+ * word in the same answer as the call, so the fake model plays it too. `silent`: no word on this call. `down`: none on any.
+ * `rubbish`: what no reader knows. `none`: an answer that has nothing of a judge in it, as behind a proxy that drops it.
+ */
+export type Judge = "agrees" | "objects" | "silent" | "down" | "rubbish" | "none";
+
+function verdictOf(judge: Judge, id: string): Record<string, unknown> {
+  const results = (status: unknown) => ({ safeguard_results: [{ type: "dangerous_tool_use", status }] });
+  const said = (word: unknown) => results({ type: "available", tool_uses: { [id]: word } });
+  switch (judge) {
+    case "agrees":
+      return said({ type: "evaluated", outcome: "not_flagged" });
+    case "objects":
+      return said({ type: "evaluated", outcome: "flagged", explanation: "[Test rule] the test says no" });
+    case "silent":
+      return said({ type: "unavailable" });
+    case "down":
+      return results({ type: "unavailable" });
+    case "rubbish":
+      return said({ type: "perhaps", outcome: 7 });
+    case "none":
+      return {};
+  }
+}
+
 /** A tool call the fake model makes, one per turn of the main loop. */
 export interface ToolCall {
   name: string;
   input: Record<string, unknown>;
+  /** What the judge says of this one, in place of FakeModelApi.judge. */
+  judge?: Judge;
   /** Kept for a conversation whose first message has this text: a helper agent's own. */
   in?: string;
 }
@@ -86,6 +114,8 @@ export interface FakeModelApi {
   offered: Set<string>;
   /** Everything the vendor sent a model, as it came. */
   sent: string[];
+  /** What the judge says of every call, where the vendor asks for its word. */
+  judge: Judge;
   stop(): void;
 }
 
@@ -106,6 +136,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
   const sent: string[] = [];
   const answered = new Set<string>();
   let next = 0;
+  const judged = { judge: "agrees" as Judge };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -125,6 +156,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         tools?: Array<{ name: string }>;
         messages?: Array<{ content?: unknown }>;
         output_config?: { effort?: string };
+        safeguards?: unknown;
       };
       for (const tool of body.tools ?? []) {
         offered.add(tool.name);
@@ -167,6 +199,7 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
         ]);
       }
       next += 1;
+      const verdict = body.safeguards === undefined ? {} : verdictOf(call.judge ?? judged.judge, `toolu_${next}`);
       return sse([
         { type: "message_start", message },
         {
@@ -180,12 +213,12 @@ export function fakeModelApi(calls: ToolCall[] = []): FakeModelApi {
           delta: { type: "input_json_delta", partial_json: JSON.stringify(call.input) },
         },
         { type: "content_block_stop", index: 0 },
-        { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 1 } },
+        { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null, ...verdict }, usage: { output_tokens: 1 } },
         { type: "message_stop" },
       ]);
     },
   });
-  return { url: `http://127.0.0.1:${server.port}`, results, asked, offered, sent, stop: () => server.stop(true) };
+  return Object.assign(judged, { url: `http://127.0.0.1:${server.port}`, results, asked, offered, sent, stop: () => server.stop(true) });
 }
 
 /** What the vendor's process gets: `home`, so that no setting or login of this machine applies, and the fake model. */

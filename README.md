@@ -128,7 +128,9 @@ choices. A key counts from 0.7 seconds after the question appeared, so nothing y
 answers it; monad says when one came too soon. `q` says no to that one question; Ctrl-C stops the
 turn, and Ctrl-D stops it and leaves. What asks was measured on macOS and Linux, not on Windows.
 A phone that you allowed it can choose, for one session at a time, that
-[nothing asks](#a-session-in-which-nothing-asks). Nothing in your own Claude Code settings changes any of that:
+[nothing asks](#a-session-in-which-nothing-asks), or that
+[Claude decides by itself](#a-session-in-which-claude-decides-by-itself). Where nobody chose that,
+nothing in your own Claude Code settings changes any of this:
 
 - Such a question offers Yes and No, and no "don't ask again". Only one about a file that Claude wants
   to read outside the session's folder still offers a yes for the rest of the session. An allow rule of
@@ -613,7 +615,55 @@ The app has no screen for this yet. It shows "Nothing asks" at such a session, a
 client, `GET /app/v1/machine` lists `modes-v1`, and
 [modes-examples.json](packages/protocol/src/modes-examples.json) has each request with its answer.
 [Decision record 0018](docs/decisions/0018-who-says-yes.md) has the rules, and what they do not protect against.
-A mode in which Claude Code decides by itself what to ask about is not there yet.
+
+### A session in which Claude decides by itself
+
+This stands between a session that asks you about everything and one in which nothing asks: you are
+asked much less, and what looks dangerous is held up. Claude Code calls it auto mode. Before Claude
+acts, a judge on Anthropic's server looks at what it wants to do. What the judge lets through runs with
+no question. What it refuses does not run, and Claude is told why. After it has refused several times in
+one answer, you are asked.
+
+The judge is Anthropic's and not monad's. It can be wrong, and it is no sandbox: what it lets through
+can do everything that you can do on this computer. Three things run without it: changes inside the folder
+can, reading does, whichever file of yours it is, and so does whatever `permissions.allow` of your own Claude
+Code settings allows. What `permissions.deny` refuses stays refused, so name there what Claude is never to
+read, for example `"Read(~/.ssh/**)"`. That is no wall: a command can still reach the file, if the judge lets it.
+A web address still asks you, since it could carry out what was read. So does what Claude wants to write into
+its memory, which later sessions read, also those that you start in a terminal.
+
+You allow this apart from the other: a phone that may choose that nothing asks cannot choose this until
+you allow it that too, and the other way round.
+
+```
+monad permissions allow auto          # asks which of your paired phones, says what it means, and you type ALLOW
+monad permissions forbid auto         # no phone may any more, and the sessions where it is so ask again at once
+```
+
+The rest is as in a session in which nothing asks: only a phone chooses it, with Face ID or Touch ID for
+every message, only in your own project, and it ends in the same ways. What is different:
+
+- **When you have it ask again, what Claude is doing stops.** Your next message goes on from there, and
+  you are asked. Commands that Claude started and left running can go on. Archiving the session on a phone does
+  the same.
+- **Nothing goes on after the answer.** monad ends that Claude Code when the answer is over and starts
+  another for the next message. That costs about half a second a message. What Claude still ran in the
+  background from before ends with the next message. Your own MCP servers do not start there, and Claude has none
+  of its tools that promise something for later.
+- **A plan stays a plan** until you approve it, also over several messages. While Claude plans, a command that
+  changes something asks you, but for what your own Claude settings allow. When the session asks again, the
+  next message that you send ends the plan, and Claude asks you about each change. If you let Claude decide again
+  before you send one, it still plans.
+- **Only with Claude Code**, on macOS and Linux, with a model that has this mode, and where Claude Code
+  talks to Anthropic's own address. Where your settings name another server or another provider, the
+  judge's word can get lost, so monad refuses and says so. `monad permissions` names the file and the
+  setting. When Claude Code turns out not to do it as it said, the session asks again, and its log says why.
+
+The session's log says of each call that you were not asked about that Claude decided it. For a client,
+`GET /app/v1/machine` lists `auto-v1`, and
+[auto-examples.json](packages/protocol/src/auto-examples.json) has the requests. The app has no screen
+for this yet either. So far it was tried with the real Claude Code and a stand-in for the model and the
+judge, never with Anthropic's own.
 
 ### Inspect a waiting message
 

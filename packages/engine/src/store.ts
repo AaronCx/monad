@@ -1093,6 +1093,17 @@ export class SessionStore {
     return rows.map(rowToEvent);
   }
 
+  /** The mode in the last current_mode_update of a session's log. */
+  lastVendorMode(sessionId: SessionId): string | undefined {
+    return this.db
+      .query<{ mode: string }, { sessionId: string }>(
+        `SELECT json_extract(payload, '$.update.currentModeId') AS mode FROM events
+         WHERE session_id = $sessionId AND kind = 'update' AND json_extract(payload, '$.update.sessionUpdate') = 'current_mode_update'
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get({ sessionId })?.mode;
+  }
+
   /**
    * All sessions, oldest first. Ordered by created_at, then id: monad's own
    * v7 ids sort by creation time, but imported sessions keep vendor v4 ids,

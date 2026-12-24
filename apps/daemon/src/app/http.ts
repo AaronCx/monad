@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { COMMAND_REFUSED, PermissionsRefusedError } from "@aaroncx/engine";
+import { COMMAND_REFUSED, type PermissionsRefusedError } from "@aaroncx/engine";
 import { type AppError, type AppErrorCode, PROOF_ERRORS } from "@aaroncx/protocol";
 
 /**
@@ -135,9 +135,12 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
 }
 
 /** A refusal's status and body, with what else it says. One with a reason says that reason's sentence. */
-export function errorBody(code: AppErrorCode, more: Pick<AppError["error"], "reason" | "sessionId"> = {}): { status: number; body: AppError } {
+export function errorBody(code: AppErrorCode, { why, sessionId }: { why?: PermissionsRefusedError; sessionId?: string } = {}): { status: number; body: AppError } {
   const { status, message } = APP_ERRORS[code];
-  return { status, body: { error: { code, message: more.reason === undefined ? message : new PermissionsRefusedError(more.reason).message, ...more } } };
+  return {
+    status,
+    body: { error: { code, message: why?.message ?? message, ...(why === undefined ? {} : { reason: why.reason }), ...(sessionId === undefined ? {} : { sessionId }) } },
+  };
 }
 
 export function sendError(res: ServerResponse, code: AppErrorCode, headers: Record<string, string> = {}): void {

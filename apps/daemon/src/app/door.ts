@@ -16,14 +16,17 @@ import {
 } from "@aaroncx/engine";
 import {
   type AppConfig,
+  type AppPermissions,
   type HarnessEntry,
   type NotAsking,
   type OpenPairingResponse,
   type PairingStatus,
   type PermissionsChangedPayload,
+  type PermissionsRefusal,
   proofPairingLink,
   type SessionId,
   TailnetAddressSchema,
+  type Unasked,
 } from "@aaroncx/protocol";
 import { harnessList } from "../harnesses.ts";
 import { DeviceConnections } from "./connections.ts";
@@ -69,6 +72,10 @@ export interface AppDoorOptions {
   /** The waits for the servers that are asked for their models (Harnesses). Without them nobody waits. */
   catchUp?: () => Promise<void>;
   lookFor?: (backend: string) => Promise<void>;
+  /** Whether Claude Code can decide by itself as it is set up on this computer now, or why not (claudeCanDecide). Absent is no. */
+  canDecide?: () => true | PermissionsRefusal | undefined;
+  /** Of `changed_address`: what it is that names another one, for the person at the computer (otherAddress). */
+  otherAddress?: () => string | undefined;
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
   /** For tests: how long the machine stream waits between two news of one session (500 ms). */
@@ -147,6 +154,7 @@ export class AppDoor {
       catchUp: async () => await options.catchUp?.(),
       lookFor: async (backend) => await options.lookFor?.(backend),
       env: options.env,
+      canDecide: options.canDecide,
     });
     this.questions = new AppQuestions({
       manager: options.manager,
@@ -328,11 +336,18 @@ export class AppDoor {
     return changed;
   }
 
-  /** Takes the right to choose that nothing asks from every phone, and ends it in every session, at once. */
-  forbidSkip(): { phones: DeviceRecord[]; sessions: number } {
+  /** Takes the right to choose one of the two words from every phone, and ends it in every session, at once. */
+  forbid(to: Unasked): { phones: DeviceRecord[]; sessions: number } {
     this.nonces.dropOpen();
-    const phones = this.devices.forbidSkip();
+    const phones = this.devices.forbid(to);
     return { phones, sessions: this.recheckPermissions() };
+  }
+
+  /** Why Claude Code cannot decide by itself on this computer now, whichever phone wants it. Empty where it can. */
+  whyNoAuto(): Pick<AppPermissions, "autoRefused" | "autoDetail"> {
+    const { canDecide, otherAddress } = this.options;
+    const can = canDecide?.() ?? "not_available";
+    return can === true ? {} : { autoRefused: can, ...(can === "changed_address" ? { autoDetail: otherAddress?.() } : {}) };
   }
 
   /** Ends it where the computer does not allow it any more (SessionManager.recheckPermissions). */

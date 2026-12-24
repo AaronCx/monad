@@ -137,10 +137,10 @@ approval key signs the request too ("Signed requests").
 | `POST /app/v1/search` | device | Over titles and what was said (milestone 3a). A POST, because a target is not sealed |
 | `GET /app/v1/projects` | device | The registered folders, without their paths (milestone 3b); the areas and the folders picked last (`folders-v1`) |
 | `POST /app/v1/folders` | device | The names of the folders on one level of an area (`folders-v1`). A POST like the search |
-| `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b); with `?permissions=skip` one in which nothing asks (`modes-v1`, record 0018) |
-| `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b), in a picked folder that is no repository, or one in which nothing asks, and whenever its address has another word than `ask` in `permissions` (`modes-v1`) |
-| `POST /app/v1/sessions/:id/asking?permissions=skip` | device+signature | The session stops asking, between two answers (`modes-v1`, record 0018) |
-| `POST /app/v1/sessions/:id/ask-again` | device | The session asks a person again, at any moment (`modes-v1`) |
+| `POST /app/v1/sessions` | device+signature | Start a session (milestone 3b); with `?permissions=skip` one in which nothing asks (`modes-v1`, record 0018), with `auto` there one in which Claude decides (`auto-v1`) |
+| `POST /app/v1/sessions/:id/prompt` | device+signature-in-fix | A message; signed when the session is in fix mode at that moment (milestone 3b), in a picked folder that is no repository, or one in which nothing asks or Claude decides, and whenever its address has another word than `ask` in `permissions` (`modes-v1`) |
+| `POST /app/v1/sessions/:id/asking?permissions=skip`, or `auto` | device+signature | The session stops asking, between two answers (`modes-v1`, `auto-v1`, record 0018) |
+| `POST /app/v1/sessions/:id/ask-again` | device | The session asks a person again, at any moment (`modes-v1`). Where Claude decides the answer that runs is stopped |
 | `GET /app/v1/sessions/:id/queue` | device | The messages that wait for the turn to end (milestone 3b) |
 | `GET /app/v1/sessions/:id/queue?signatures=true` | device | The same queue with a signature flag per message (`queue-signatures-v1`) |
 | `DELETE /app/v1/sessions/:id/queue/:promptId` | device | Take a waiting message back (milestone 3b) |
@@ -169,7 +169,8 @@ Only while monadd runs with `MONAD_APP_MIXED=1`:
 `stream-v1`, `remove-self-v1`, from milestone 3a `sessions-v1`, `events-v1` and `search-v1`, from milestone 3b
 `start-v1`, `prompt-v1` and `projects-v1`, for queue inspection `queue-signatures-v1`, from milestone 4 `questions-v1`,
 `mixed-v1` only while the owner has opted in to mixed sessions, `harness-v1`, `options-v1`, `folders-v1`,
-`providers-v1`, `modes-v1` and `details-v1`) so that an app can ask an older monadd what it has. Since milestone 3b it also lists the backends it starts sessions with (section "Writing"),
+`providers-v1`, `modes-v1`, `details-v1` and `auto-v1`) so that an app can ask an older monadd what it has. Since
+milestone 3b it also lists the backends it starts sessions with (section "Writing"),
 and with `harness-v1` the harness of each, how it stands and what to do where it is not ready (record 0016), and with
 `modes-v1` who can say yes in a session with it, for the phone that asks (record 0018). Nothing
 about accounts, paths or sessions. The answer waits for no vendor, and half a second at most for model servers
@@ -186,9 +187,9 @@ The master listener's new routes, behind its daemon token and its loopback check
 | `DELETE /v1/app/pairing/:id` | Cancels it. A paired one is a device: revoke that instead |
 | `GET /v1/app/devices` | The devices paired now |
 | `DELETE /v1/app/devices/:id` | Revokes one |
-| `GET /v1/app/permissions` | The phones that may choose that nothing asks in a session, the sessions where that is so, and the path of monadd's database (record 0018). That a phone may is no route |
-| `DELETE /v1/app/permissions/skip` | Takes it from every phone, and the sessions in which nothing asks ask again |
-| `POST /v1/sessions/:id/permissions` | `{"permissions":"ask"}`: one session asks again. 403 `phone_only` or `not_available` for any other word |
+| `GET /v1/app/permissions` | The phones that may choose that nothing asks in a session, those that may choose that Claude decides, why nothing can choose the second on this computer, the sessions where either is so, and the path of monadd's database (record 0018). That a phone may is no route |
+| `DELETE /v1/app/permissions/skip`, `/auto` | Takes the one or the other from every phone, and the sessions in which it is so ask again |
+| `POST /v1/sessions/:id/permissions` | `{"permissions":"ask"}`: one session asks again. 403 `phone_only` for the two other words |
 | `GET /v1/projects` | The registered folders, with their paths and whether each is usable now (milestone 3b), and beside them the areas |
 | `POST /v1/projects` | `{"path", "name"?, "area"?}`: registers a folder (milestone 3b), or with `"area":true` names an area; 400 `folder_refused` with the reason |
 | `DELETE /v1/projects/:id` | Takes one off its list, a folder or an area (milestone 3b) |
@@ -281,7 +282,8 @@ percent-encoded as it goes on the wire, with the same signature refused over ano
   again.
 - `signedRequestRefusal` (`apps/daemon/src/app/signature.ts`) is called by the dispatcher for a route declared
   `"device+signature"`, and for `"device+signature-in-fix"` when the session is in fix mode, in a picked folder that is
-  no repository or one in which nothing asks (`SessionManager.signsMessages`), or when the address says something else than
+  no repository or one in which not a person says yes (`SessionManager.signsMessages`, record 0018), or when the address
+  says something else than
   that a person is asked, so a handler cannot forget it. An answer to a question has a kind of its own, `"device+signature-on-question"`, checked there by
   `verifySignedAnswer` (section "Questions"). `pair/token` is the one route that asks by itself (`pairing.ts`), because
   it takes a request with this signature and one without.
@@ -334,8 +336,8 @@ archived sessions and only they; without it they are left out. A summary holds n
 
 | Field | From |
 |---|---|
-| `title`, `mode`, `createdAt` | the record; where nothing asks `mode` has that word, `skip` (record 0018) |
-| `permissions` | who says yes: `ask`, or `skip`, and then with `permissionsBy` and `permissionsUntil` (`modes-v1`) |
+| `title`, `mode`, `createdAt` | the record; where not a person says yes `mode` has that word, `skip` or `auto` (record 0018) |
+| `permissions` | who says yes: `ask`, or `skip` or `auto`, and then with `permissionsBy` and `permissionsUntil` (`modes-v1`, `auto-v1`) |
 | `lastActiveAt` | `updated_at`: every event, and a change of status or mode; never a title, a pin or an archive |
 | `state` | `closed`, `running` or `waiting_for_permission` from the status, the last also while a client is asked; otherwise `error` when the newest turn ended with an error event, else `idle`. An error outside a turn (a failed start, a failed change of mode, a vendor that reports one while idle) ends no turn |
 | `openQuestions` | the policy: questions held, and those a client is being asked (`PermissionPolicy.openCount`, which only reads) |
@@ -365,7 +367,8 @@ summarized its 200,400 events, about 0.8 s.
 **The marks.** `PATCH /app/v1/sessions/:id {"title"?, "pinned"?, "archived"?}` answers the summary. A title is
 taken as one line (`oneLine`) and refused when that shows nothing; `null` goes back to the title derived from
 the first prompt. An archived session wakes nothing: it leaves the list, its stream on the machine stream says
-`session-gone`, and what it does later is not told there. So one in which nothing asks asks again before it is archived (record
+`session-gone`, and what it does later is not told there. So one in which nothing asks, or Claude decides, asks again
+before it is archived (record
 0018, "When it ends").
 
 **A page.** `GET /app/v1/sessions/:id/events?before=<seq|end>&limit=` (300 by default, 1,000 at most) answers
@@ -585,7 +588,8 @@ as before; a chat's folder stays.
 
 **A message.** `POST /app/v1/sessions/:id/prompt {id, text}`, declared `device+signature-in-fix`: the dispatcher asks
 the route whether this request must be signed (the session is in fix mode at that moment, in a picked folder that was
-no repository, or one in which nothing asks), right before the handler, which runs in the same step, so the mode it was judged by is the mode it is taken in. Without the
+no repository, or one in which nothing asks or Claude decides), right before the handler, which runs in the same step,
+so the mode it was judged by is the mode it is taken in. Without the
 signature's headers it is refused with `signature_required` (401), so the phone signs and sends it again; a
 signature over another session, body or nonce is `signature_invalid`. The handler is told whether the dispatcher
 verified a signature, and a message that waits keeps it (`prompt_queue.signed`). A text has at most 256 KB; this route,
@@ -614,7 +618,8 @@ there only a signed message lets a held queue go on.
 Every message of a phone's is judged again, by one function (`SessionManager.keepsBack`): as it leaves the queue, in the
 very step in which it leaves for the vendor or the model, and before one that nobody got goes back to the queue. It asks
 whether the device is still paired, whether the phone may still write there (`Projects.writable`), and whether the message
-has a signature where one is needed, in a session in which nothing asks one for that (record 0018): it may have waited, or been taken, while the session was interactive. A message that
+has a signature where one is needed, in a session in which nothing asks, or Claude decides, one for that (record 0018):
+it may have waited, or been taken, while the session was interactive. A message that
 may not start holds the queue, which the machine stream reports (`held: true`). A client can show the messages waiting for
 the person, who takes them back (and, where messages are signed, then sends a signed one), or has the folder registered
 again and sends something.
@@ -703,7 +708,7 @@ first two words are those of `waits` ("Model and effort"), and mean the same:
 |---|---|---|
 | `message` | after a stop, after an answer that failed or that the agent broke off, after a restart, where a phone may not write any more, and for everything that is none of the others | with a person's message, and where messages are not signed also as one is taken back |
 | `choice` | the vendor refused the model or the effort, or nobody agreed to its provider yet (record 0017) | with another choice alone, too, and an agreement is one |
-| `asking` | nothing asks in the session, and the first message was not signed for that (record 0018), also after that one was taken back | by itself once the session asks again, too |
+| `asking` | nothing asks in the session, or Claude decides there, and the first message was not signed for that (record 0018), also after that one was taken back. Or Claude decided, and broke its answer off after a denial with words, which wait | by itself once the session asks again, too |
 | `switch` | the first message may not go out while a switch to fix mode or, where nothing asked, to a review runs | by itself when the switch fails, too. After one that works it is `message` |
 
 A message lets the queue try whatever the word is, signed where messages are signed. It does not help a first message that may never
@@ -2565,7 +2570,7 @@ solve" there.
   `apps/daemon/test/app-options.test.ts` (both routes: what is offered, every refusal, two phones, the limit, the log and
   the audit), `app-options-monadd.test.ts` (a real monadd with a chat on Claude and one on the loop, each across a restart,
   a model that loses its efforts, and a folder with fewer models than the others).
-- `modes-v1`: record 0018, "Tests".
+- `modes-v1` and `auto-v1`: record 0018, "Tests".
 - `details-v1`: `packages/engine/test/not-sent.test.ts` (what becomes of a message that was not sent, for every way that
   leads there, held against the queue and the log of the same step, also with a second monadd; what the held queue waits for
   then, and after each stop, switch, change of who says yes and restart, with its news), `session-writing.test.ts` (the words

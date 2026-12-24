@@ -80,8 +80,9 @@ mode; no default-mode fallback is needed.
 
 ## Revisit when
 
-The adapter changes its mode set or ExitPlanMode option list on a version bump, or when monad
-wants the auto mode classifier as a middle tier between review and full sessions.
+The adapter changes its mode set or ExitPlanMode option list on a version bump. (The auto mode, which this line
+named as a middle tier to come, is there since 2026-12-23 for a session in which a person chose it: record 0018,
+"Auto is Claude Code's own judgement".)
 
 ## Re-verified 2026-12-13 (claude-agent-acp 0.117.1, SDK 2.15.0)
 
@@ -394,6 +395,13 @@ there as a precaution: DesignSync, which did the same up to 2.1.341 and is not o
 which is offered only where a plugin brings a language server, and six that were never offered to the
 fake model and by their names put something into the vendor's cloud.
 
+One kind of session is opened with less of this since 2026-12-23: a single answer in a session in which a person
+chose, on a phone that the computer allows it, that Claude decides by itself (record 0018). It has no
+`disableAutoMode`, and of VENDOR_ASKS not Bash, PowerShell, Write, Edit, NotebookEdit, Agent and WebSearch
+(VENDOR_DECIDES), with `Agent(isolation:*)` in place of Agent (STILL_ASKS). It has no ScheduleWakeup, CronCreate, Monitor
+and Workflow (COMES_LATER), gets Anthropic's own address (`ANTHROPIC_BASE_URL`) and `useAutoModeDuringPlan: false`, and no MCP
+server of the user's starts there. Everything else here is the same.
+
 monad-checks keeps working in all three modes: `mcp__*` makes its tools ask, and the policy answers
 by itself (isMonadChecksTool), but for what "monad's own checks" below says. MEASURED through
 SessionManager.
@@ -640,8 +648,9 @@ turn and as the session is closed. One that monad gave by itself, where nothing 
 somebody stops the answer. What does not match does not start, and the result names it. A call
 that never asked, by whoever has the mount's token, therefore starts nothing either.
 
-How each reaches the policy, and what it does there. In an interactive session in which nothing asks (record 0018) monad says yes
-where the table has a person:
+How each reaches the policy, and what it does there. In an interactive session in which nothing asks (record
+0018) monad says yes where the table has a person. Where Claude decides by itself the table holds as it is,
+because a run of the checks asks there too:
 
 | Who runs the checks | The way | In an interactive session | In a fix session that is not untrusted | In a review and an untrusted fix session |
 |---|---|---|---|---|

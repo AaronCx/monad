@@ -55,6 +55,7 @@ import {
   type SessionRecord,
   type SessionSummary,
   sha256Hex,
+  type Unasked,
 } from "@aaroncx/protocol";
 import { SharedReadings } from "../shared-readings.ts";
 import { DeviceLimiter } from "./limiter.ts";
@@ -62,10 +63,11 @@ import type { AppSessions } from "./sessions.ts";
 
 /** What an action gives: its answer, or the app API's code for why not and what else its refusal says (AppErrorSchema). */
 export type Outcome<T> = { ok: true; value: T } | Refused;
-export type Refused = { ok: false; code: AppErrorCode; reason?: PermissionsRefusal; sessionId?: SessionId };
+export type Refused = { ok: false; code: AppErrorCode; why?: PermissionsRefusedError; sessionId?: SessionId };
 
 export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
-export const no = <T>(code: AppErrorCode, reason?: PermissionsRefusal): Outcome<T> => ({ ok: false, code, ...(reason === undefined ? {} : { reason }) });
+/** `why`: with permissions_refused. */
+export const no = <T>(code: AppErrorCode, why?: PermissionsRefusedError): Outcome<T> => ({ ok: false, code, ...(why === undefined ? {} : { why }) });
 
 /** Rows of one device within a minute about what it may not: a request whose signature does not hold costs it nothing. */
 const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
@@ -86,6 +88,8 @@ export interface AppWritingOptions {
   lookFor: (backend: string) => Promise<void>;
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
+  /** Whether Claude Code can decide by itself as it is set up on this computer now, or why not. Absent is no. */
+  canDecide?: () => true | PermissionsRefusal | undefined;
 }
 
 /** The model a backend offers, in the phone's shape. */
@@ -111,10 +115,10 @@ function choices(offer: unknown): ModelChoice[] | undefined {
 }
 
 /** What a phone can choose, by the reason why not of the two in which not a person says yes. */
-function offers(whyNot: (to: Exclude<Permissions, "ask">) => PermissionsRefusal | undefined): PermissionsOffer[] {
+function offers(whyNot: (to: Unasked) => PermissionsRefusal | undefined): PermissionsOffer[] {
   return PermissionsSchema.options.map((id) => {
     const reason = id === "ask" ? undefined : whyNot(id);
-    return reason === undefined ? { id, offered: true } : { id, offered: false, reason, message: new PermissionsRefusedError(reason).message };
+    return id === "ask" || reason === undefined ? { id, offered: true } : { id, offered: false, reason, message: new PermissionsRefusedError(reason, id).message };
   });
 }
 
@@ -171,7 +175,7 @@ export class AppWriting {
       }
       return options.projects.writable(record).writable ? "start" : "hold";
     });
-    options.manager.judgePermissions(permissionsJudge(options.projects, options.devices));
+    options.manager.judgePermissions(permissionsJudge(options.projects, options.devices, options.canDecide));
     // Who hears that the lists changed loads them again, and gets none whose reading began before.
     options.projects.observe(() => {
       this.listing.outdate();
@@ -198,11 +202,13 @@ export class AppWriting {
    */
   async backendsFor(device: DeviceRecord): Promise<MachineBackend[]> {
     await this.options.catchUp();
-    const allowed = this.options.devices.maySkip(device.id);
-    return this.backends().map((backend) => {
-      const best = { mode: "interactive", backend: backend.id, trust: "trusted", registered: true, allowed } as const;
-      return { ...backend, permissions: offers((to) => whyItAsks(to, best)) };
-    });
+    const { devices, canDecide } = this.options;
+    const allowed = { skip: devices.may("skip", device.id), auto: devices.may("auto", device.id) };
+    const best = { mode: "interactive", trust: "trusted", registered: true, canDecide: canDecide?.() } as const;
+    return this.backends().map((backend) => ({
+      ...backend,
+      permissions: offers((to) => whyItAsks(to, { ...best, backend: backend.id, allowed: allowed[to] })),
+    }));
   }
 
   private forPhone({ id, name, state, harness, hint, version, provider, models }: HarnessEntry): MachineBackend {
@@ -253,7 +259,7 @@ export class AppWriting {
   private refusalOf(error: unknown, device: DeviceRecord, permissions: Permissions, sessionId: SessionId): Refused {
     if (error instanceof PermissionsRefusedError) {
       this.refused(device, permissions, error.reason, sessionId);
-      return { ok: false, code: "permissions_refused", reason: error.reason };
+      return { ok: false, code: "permissions_refused", why: error };
     }
     if (error instanceof SessionWriteError) {
       if (error.code === "permissions_changed") {
@@ -295,7 +301,7 @@ export class AppWriting {
       }
       if (row.failed !== undefined) {
         const [code, reason] = row.failed.split(" ");
-        return no(code as AppErrorCode, reason as PermissionsRefusal | undefined);
+        return no(code as AppErrorCode, reason && permissions !== "ask" ? new PermissionsRefusedError(reason as PermissionsRefusal, permissions) : undefined);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
       // went in is a new write, however long after: it needs the folder to be writable, and what was shown to be so, now.
@@ -371,11 +377,12 @@ export class AppWriting {
         trust: picked ? "untrusted" : "trusted",
         origin: chat ? "chat" : ownCopy ? "copy" : picked ? place.kind : undefined,
         registered: place !== undefined && !picked,
-        allowed: devices.maySkip(device.id),
+        allowed: devices.may(permissions, device.id),
+        canDecide: this.options.manager.modelCannotDecide(body.model ?? undefined) ? "model_cannot" : this.options.canDecide?.(),
       });
       if (why !== undefined) {
         this.refused(device, permissions, why);
-        return no("permissions_refused", why);
+        return no("permissions_refused", new PermissionsRefusedError(why, permissions));
       }
     }
     const sessionId = Bun.randomUUIDv7();
@@ -449,8 +456,8 @@ export class AppWriting {
   private async failStart(device: DeviceRecord, body: NewSession, sessionId: SessionId, why: AppErrorCode | Refused): Promise<Outcome<SessionSummary>> {
     const { manager, store } = this.options;
     const refusal: Refused = typeof why === "string" ? { ok: false, code: why } : why;
-    const { code, reason } = refusal;
-    store.writing.failStart(device.id, body.prompt.id, reason === undefined ? code : `${code} ${reason}`);
+    const { code, why: kept } = refusal;
+    store.writing.failStart(device.id, body.prompt.id, kept === undefined ? code : `${code} ${kept.reason}`);
     // "session_closed" is for the session as it was started: the computer can have opened it again since.
     if (code !== "session_closed" && manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.

@@ -10,6 +10,21 @@ export interface Harness {
 
 type Env = Record<string, string | undefined>;
 
+/** How a vendor's program says that it decides by itself, and how it says that it does not. */
+export interface VendorDecides {
+  /** The mode, and the id of the session option that names the one that holds. */
+  mode: string;
+  option: string;
+  /** The mode that it takes instead, with a word that it is done, for a model that has no such mode. */
+  whenModelCannot: string;
+  /** The mode in which it plans: what changes something is asked there, and a person approves the plan. */
+  planMode: string;
+  /** The choice in the approval of a plan that leads back to it. */
+  planChoice: string;
+  /** What stands in the message of its own in which it says that its judge is not there. */
+  noJudgement: string;
+}
+
 /** A vendor's program that monad starts and speaks ACP with. */
 export interface AcpHarness extends Harness {
   /** The one version that monad was checked against, and starts. */
@@ -18,6 +33,8 @@ export interface AcpHarness extends Harness {
   command: (env: Env) => string[];
   /** The vendor's own mode under each of monad's. One that lets the vendor decide by itself may not be here. */
   modes: Record<SessionMode, string>;
+  /** The one in which it decides by itself, in place of that of an interactive session (decision record 0018). Absent where it has none. */
+  decides?: VendorDecides;
   /** The ids of the vendor's session options for the model and the effort. */
   options: Record<"model" | "effort", string>;
   /** The effort that gives the choice back to the vendor. */

@@ -65,6 +65,7 @@
  *   --modes=a,b    offer exactly these mode ids instead of the real five
  *   --no-modes     answer session/new and session/load without `modes`
  *   --refuse-mode=<id>  fail every session/set_mode to that mode
+ *   --deaf-to=<id>  acknowledge a session/set_mode to that mode and stay in the one before
  *   --report-mode=<id>  answer every session/set_mode with a
  *                  current_mode_update naming <id> before the empty ack, the
  *                  way the real vendor reports a mode other than the one
@@ -118,6 +119,8 @@
  * answers with every option. --no-config-options leaves them out;
  * --ignore-config-values answers set_config_option and keeps the old value.
  * --exit-at-config=<value> ends the process when it is asked for that value.
+ * --mode-option adds a select "mode" with the mode that holds, as claude-agent-acp has it. For haiku that is "acceptEdits"
+ * where "auto" was set, which the answer to set_mode does not say: so did 0.119.2 for a model without an automatic mode.
  * A prompt containing "fake-agent:switch-model=<model>" switches the
  * session's model on the vendor's own, as the adapter can after a refusal or
  * a model-list refresh, and says so with config_option_update.
@@ -172,6 +175,7 @@ const reviewBehavior = process.argv.includes("--review");
 const noModes = process.argv.includes("--no-modes");
 const noConfigOptions = process.argv.includes("--no-config-options");
 const ignoreConfigValues = process.argv.includes("--ignore-config-values");
+const modeOption = process.argv.includes("--mode-option");
 
 /** The value of a `--name=value` flag, or undefined when it is absent. */
 function flagValue(name: string): string | undefined {
@@ -185,6 +189,7 @@ const offeredModeIds = (
   .split(",")
   .filter(Boolean);
 const refusedModeId = flagValue("refuse-mode");
+const deafToModeId = flagValue("deaf-to");
 const reportedModeId = flagValue("report-mode");
 const refuseModeAfterFlag = flagValue("refuse-mode-after");
 const refuseModeAfter = refuseModeAfterFlag === undefined ? undefined : Number(refuseModeAfterFlag);
@@ -235,8 +240,21 @@ function configOptions(sessionId: string) {
     return {};
   }
   const config = configBySession.get(sessionId) ?? { model: "default", effort: "default" };
+  const mode = currentModeBySession.get(sessionId) ?? "auto";
   return {
     configOptions: [
+      ...(modeOption
+        ? [
+            {
+              id: "mode",
+              name: "Mode",
+              type: "select" as const,
+              category: "mode" as const,
+              currentValue: mode === "auto" && config.model === "haiku" ? "acceptEdits" : mode,
+              options: (modeIdsBySession.get(sessionId) ?? []).map((value) => ({ value, name: value })),
+            },
+          ]
+        : []),
       {
         id: "model",
         name: "Model",
@@ -982,7 +1000,12 @@ const app = agent({ name: "fake-agent" })
     }
     // Client-initiated set_mode acks empty and emits no current_mode_update
     // when it took (decision 0007 fact 4); the real vendor does the same.
-    currentModeBySession.set(sessionId, modeId);
+    if (modeId !== deafToModeId) {
+      currentModeBySession.set(sessionId, modeId);
+    }
+    if (modeOption) {
+      await notifyUpdate(ctx.client, sessionId, { sessionUpdate: "config_option_update", ...(configOptions(sessionId) as { configOptions: [] }) });
+    }
     return {};
   })
   .onRequest(methods.agent.session.prompt, async (ctx) => {

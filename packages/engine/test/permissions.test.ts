@@ -187,7 +187,7 @@ async function setup(options: Options = {}, skip = true) {
   const monad = open(at, options);
   monad.projects.add(at.repo);
   const phone = monad.pair("Pocket");
-  monad.devices.allowSkip([phone.id]);
+  monad.devices.allow("skip", [phone.id]);
   const { id } = await monad.manager.create({ cwd: at.repo });
   const backend = monad.backends.get(id) as Backend;
   if (skip) {
@@ -233,18 +233,20 @@ describe("what can leave asking", () => {
     }
     // What the session is comes before what the phone may: allowing it on the computer would not help there.
     expect(whyItAsks("skip", { ...PLAIN, origin: "copy", allowed: false })).toBe("own_copy");
-    expect(new Set([...cases.map(([reason]) => reason), "not_available"])).toEqual(new Set(PermissionsRefusalSchema.options));
+    // The others are about a judge, which nothing asks here (permissions-auto.test.ts).
+    const judge = ["not_available", "harness_cannot", "model_cannot", "changed_address", "version_too_old"];
+    expect(new Set([...cases.map(([reason]) => reason as string), ...judge])).toEqual(new Set(PermissionsRefusalSchema.options));
   });
 
-  test("the automatic mode is not available, wherever it is asked for", async () => {
+  test("the automatic mode is not available where nobody says that the harness can do it", async () => {
     expect(whyItAsks("auto", PLAIN)).toBe("not_available");
     const s = await setup({}, false);
-    expect(() => s.manager.setPermissions(s.id, "auto", s.by1)).toThrow(new PermissionsRefusedError("not_available"));
+    expect(() => s.manager.setPermissions(s.id, "auto", s.by1)).toThrow(new PermissionsRefusedError("not_available", "auto"));
     expect(s.manager.permissionsOf(s.id)).toEqual({ permissions: "ask" });
   });
 
   test("each reason has a sentence of its own", () => {
-    const said = PermissionsRefusalSchema.options.map((reason) => new PermissionsRefusedError(reason).message);
+    const said = PermissionsRefusalSchema.options.map((reason) => new PermissionsRefusedError(reason, "skip").message);
     expect(new Set(said).size).toBe(said.length);
     // One ends with the command to type, without a stop behind it.
     expect(said.filter((sentence) => !/^[A-Z].*(\.|: monad permissions allow skip)$/.test(sentence))).toEqual([]);
@@ -273,7 +275,7 @@ describe("what can leave asking", () => {
       ["not_registered", await make({ cwd: at.other })],
     ];
     for (const [reason, id] of ids) {
-      expect(() => manager.setPermissions(id, "skip", by1), reason).toThrow(new PermissionsRefusedError(reason));
+      expect(() => manager.setPermissions(id, "skip", by1), reason).toThrow(new PermissionsRefusedError(reason, "skip"));
       expect(store.replayKinds(id, ["permissions_changed"]), reason).toEqual([]);
       expect(manager.get(id)?.permissions, reason).toBeUndefined();
     }
@@ -303,7 +305,7 @@ describe("what can leave asking", () => {
     cleanups.push(() => store.close());
     const manager = new SessionManager({ store, env: { MONAD_HOME: at.home }, createBackend: (_record, hooks) => new Backend(hooks) });
     const { id } = await manager.create({ cwd: at.repo });
-    expect(() => manager.setPermissions(id, "skip", { deviceId: "d", name: "n" })).toThrow(new PermissionsRefusedError("not_registered"));
+    expect(() => manager.setPermissions(id, "skip", { deviceId: "d", name: "n" })).toThrow(new PermissionsRefusedError("not_registered", "skip"));
   });
 });
 
@@ -311,27 +313,27 @@ describe("which phones may choose it", () => {
   test("those that the computer allowed, by their approval key: not one that is paired later", async () => {
     const { devices, manager, id, pair, phone } = await setup({}, false);
     const later = pair("Later");
-    expect([phone.id, later.id, "nobody"].map((each) => devices.maySkip(each))).toEqual([true, false, false]);
-    expect(() => manager.setPermissions(id, "skip", { deviceId: later.id, name: later.name })).toThrow(new PermissionsRefusedError("allow_on_computer"));
-    expect(devices.allowSkip([later.id]).map(({ id }) => id)).toEqual([later.id]);
+    expect([phone.id, later.id, "nobody"].map((each) => devices.may("skip", each))).toEqual([true, false, false]);
+    expect(() => manager.setPermissions(id, "skip", { deviceId: later.id, name: later.name })).toThrow(new PermissionsRefusedError("allow_on_computer", "skip"));
+    expect(devices.allow("skip", [later.id]).map(({ id }) => id)).toEqual([later.id]);
     expect(manager.setPermissions(id, "skip", { deviceId: later.id, name: later.name })).toBe("changed");
   });
 
   test("the right goes with the phone, and the same phone paired again does not have it", async () => {
     const { devices, phone } = await setup({}, false);
     devices.revoke(phone.id, "computer");
-    expect(devices.maySkip(phone.id)).toBe(false);
+    expect(devices.may("skip", phone.id)).toBe(false);
     const again = devices.add({ ...phone, id: crypto.randomUUID(), pairingId: crypto.randomUUID(), requestKey: phone.requestKey as string, machineKeys: "keys" });
-    expect(devices.maySkip(again.id)).toBe(false);
+    expect(devices.may("skip", again.id)).toBe(false);
     // Nobody who is revoked, or who never was, gets it.
-    expect(devices.allowSkip([phone.id, "nobody"])).toEqual([]);
-    expect(devices.maySkip(phone.id)).toBe(false);
+    expect(devices.allow("skip", [phone.id, "nobody"])).toEqual([]);
+    expect(devices.may("skip", phone.id)).toBe(false);
   });
 
   test("nothing is kept of it once the phone is gone, however it went", async () => {
     const { devices, phone, pair } = await setup({}, false);
     const other = pair("Other");
-    devices.allowSkip([other.id]);
+    devices.allow("skip", [other.id]);
     const { db } = devices as unknown as { db: Database };
     const rows = () => db.query<{ id: string }, []>("SELECT device_id AS id FROM app_may_skip ORDER BY allowed_at").all().map(({ id }) => id);
     expect(rows()).toEqual([phone.id, other.id]);
@@ -345,7 +347,7 @@ describe("which phones may choose it", () => {
     const { devices, phone } = await setup({}, false);
     const db = (devices as unknown as { db: Database }).db;
     db.query("UPDATE app_devices SET public_key = ? WHERE id = ?").run(key(), phone.id);
-    expect(devices.maySkip(phone.id)).toBe(false);
+    expect(devices.may("skip", phone.id)).toBe(false);
   });
 });
 
@@ -560,7 +562,7 @@ describe("while nothing asks", () => {
     const s = open(at);
     s.projects.add(at.repo);
     const phone = s.pair("Pocket");
-    s.devices.allowSkip([phone.id]);
+    s.devices.allow("skip", [phone.id]);
     const { id } = await s.manager.create({ cwd: at.repo, backend: "native:openai/some-model" });
     s.manager.setPermissions(id, "skip", { deviceId: phone.id, name: phone.name });
     s.manager.submit(id, { promptId: "a", text: "go", deviceId: phone.id, signed: true, permissions: "skip" });
@@ -602,10 +604,10 @@ describe("a message in a session in which nothing asks", () => {
     expect(refused(() => s.manager.submit(s.id, s.message({ deviceId: other.id })))).toBe("allow_on_computer");
     // Also when it waited since before.
     const running = await s.turn();
-    s.devices.allowSkip([other.id]);
+    s.devices.allow("skip", [other.id]);
     s.manager.submit(s.id, s.message({ deviceId: other.id, promptId: "waits" }));
-    s.devices.forbidSkip();
-    s.devices.allowSkip([s.phone.id]);
+    s.devices.forbid("skip");
+    s.devices.allow("skip", [s.phone.id]);
     running.end();
     await idle(s);
     expect(s.backend.turns).toHaveLength(1);
@@ -794,7 +796,7 @@ describe("a message in a session in which nothing asks", () => {
     for (const [why, end] of [
       ["a person", (s) => void s.manager.askAgain(s.id)],
       ["the computer", (s) => {
-        s.devices.forbidSkip();
+        s.devices.forbid("skip");
         s.manager.recheckPermissions();
       }],
       ["the hour", async (s) => {
@@ -879,12 +881,12 @@ describe("a message in a session in which nothing asks", () => {
   test("one whose phone loses it as the agent starts says what sends it, and goes once the session asks", async () => {
     const s = await setup();
     const other = s.pair("Other");
-    s.devices.allowSkip([other.id]);
+    s.devices.allow("skip", [other.id]);
     const leaving = Promise.withResolvers<void>();
     s.backend.beforeIt = () => leaving.promise;
     s.manager.submit(s.id, s.message({ promptId: "theirs", deviceId: other.id }));
-    s.devices.forbidSkip();
-    s.devices.allowSkip([s.phone.id]);
+    s.devices.forbid("skip");
+    s.devices.allow("skip", [s.phone.id]);
     leaving.resolve();
     await idle(s);
     s.manager.submit(s.id, s.message({ promptId: "ours" })); // It waits behind that one, of which the log has said it all.
@@ -906,7 +908,7 @@ describe("a message in a session in which nothing asks", () => {
       return undefined;
     };
     const other = s.pair("Other");
-    s.devices.allowSkip([other.id]);
+    s.devices.allow("skip", [other.id]);
     s.backend.onKept = () => s.manager.askAgain(s.id);
     s.manager.submit(s.id, s.message({ deviceId: other.id }));
     await until(() => s.backend.turns.length === 1, "the message");
@@ -1058,7 +1060,7 @@ describe("choosing it", () => {
     expect(() => s.manager.setPermissions(s.id, "skip", s.by1)).toThrow(SessionWriteError);
     taking.resolve(undefined);
     await switched;
-    expect(() => s.manager.setPermissions(s.id, "skip", s.by1)).toThrow(new PermissionsRefusedError("review"));
+    expect(() => s.manager.setPermissions(s.id, "skip", s.by1)).toThrow(new PermissionsRefusedError("review", "skip"));
   });
 });
 
@@ -1180,7 +1182,7 @@ describe("it ends", () => {
     const s = await setup();
     const running = await s.turn();
     expect(await s.backend.ask("one")).toEqual(YES as never);
-    expect(s.devices.forbidSkip().map(({ id }) => id)).toEqual([s.phone.id]);
+    expect(s.devices.forbid("skip").map(({ id }) => id)).toEqual([s.phone.id]);
     expect(s.manager.recheckPermissions()).toBe(1);
     expect(s.manager.recheckPermissions()).toBe(0);
     expect(await soon(s.backend.ask("two"))).toBe(NONE);
@@ -1192,7 +1194,7 @@ describe("it ends", () => {
     for (const end of [
       (s: Awaited<ReturnType<typeof setup>>) => void s.devices.revoke(s.phone.id, "computer"),
       (s: Awaited<ReturnType<typeof setup>>) => void s.projects.remove(s.projects.all()[0]?.id as string),
-      (s: Awaited<ReturnType<typeof setup>>) => void s.devices.forbidSkip(),
+      (s: Awaited<ReturnType<typeof setup>>) => void s.devices.forbid("skip"),
     ]) {
       const s = await setup();
       const running = await s.turn();
@@ -1207,7 +1209,7 @@ describe("it ends", () => {
   test("with an answer to another phone's message, the yes ends as that phone loses it", async () => {
     const s = await setup();
     const other = s.pair("Other");
-    s.devices.allowSkip([other.id]);
+    s.devices.allow("skip", [other.id]);
     const running = await s.turn({ deviceId: other.id });
     expect(await s.backend.ask("one")).toEqual(YES as never);
     s.devices.revoke(other.id, "computer");

@@ -57,6 +57,9 @@ export const APP_CAPABILITIES = [
   // message that waits, what for (`heldFor`); of a waiting message, that it is the words of a denial (`withDenial`);
   // and a session that is archived asks again first.
   "details-v1",
+  // The word `auto` (decision record 0018) beside `skip`, wherever modes-v1 has one: the vendor decides by itself, with a right
+  // of its own at the computer, four more reasons why not, three more why it ended, and in the log who decided about a call.
+  "auto-v1",
 ] as const;
 
 /** Every code an app error carries; the phone maps them to its own words. */
@@ -471,15 +474,25 @@ export const NotAskingSchema = z.object({
 export type NotAsking = z.infer<typeof NotAskingSchema>;
 
 /**
- * Answer of GET /v1/app/permissions: the phones that may choose that nothing asks, and the sessions where that is so.
+ * Answer of GET /v1/app/permissions: the phones that may choose that nothing asks (`phones`) and those that may choose that
+ * the vendor decides (`autoPhones`, absent from an older monadd), and the sessions where either is so. `autoRefused` is why the
+ * vendor cannot decide by itself on this computer as it is now, whichever phone wants it: absent where it can. `autoDetail` is a
+ * sentence on what it is for `changed_address`, with a path of this computer: no phone gets it.
  * `database` is the file that monadd has it from: the command line writes there which phones may, because no request does.
  */
-export const AppPermissionsSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.array(NotAskingSchema), database: z.string() });
+export const AppPermissionsSchema = z.object({
+  phones: z.array(DeviceSummarySchema),
+  autoPhones: z.array(DeviceSummarySchema).optional(),
+  autoRefused: PermissionsRefusalSchema.optional(),
+  autoDetail: z.string().optional(),
+  sessions: z.array(NotAskingSchema),
+  database: z.string(),
+});
 export type AppPermissions = z.infer<typeof AppPermissionsSchema>;
 
-/** Answer of DELETE /v1/app/permissions/skip: the phones that could choose it, and how many sessions ask again. */
-export const ForbidSkipResponseSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.int().nonnegative() });
-export type ForbidSkipResponse = z.infer<typeof ForbidSkipResponseSchema>;
+/** Answer of DELETE /v1/app/permissions/skip and /auto: the phones that could choose it, and how many sessions ask again. */
+export const ForbidResponseSchema = z.object({ phones: z.array(DeviceSummarySchema), sessions: z.int().nonnegative() });
+export type ForbidResponse = z.infer<typeof ForbidResponseSchema>;
 
 /**
  * Every refusal on the master listener's /v1/app routes. `pairing` is the pairing it is about, where there is
