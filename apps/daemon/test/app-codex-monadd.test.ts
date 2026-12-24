@@ -170,10 +170,12 @@ describe("what a command prints", () => {
     const stream = await on.phone.openEvents(`/app/v1/sessions/${id}/events?after=0`);
     const events = () => stream.events.filter(({ name }) => name === "event").map(({ data }) => JSON.parse(data));
     await yes(await on.question(id));
-    await waitFor(() => events().some((event) => pieceOf(event) !== undefined), "a piece");
+    const printed = (some = events()) => plain(some.flatMap((event) => pieceOf(event) ?? []).join("")).trim();
+    await waitFor(() => printed().endsWith("one"), "a piece");
     const during = events();
-    // Codex leaves out what comes in the first moment, and a shell that starts slowly prints nothing in it.
-    expect(["one\n", "zero\none\n"]).toContain(plain(during.flatMap((event) => pieceOf(event) ?? []).join("")));
+    // Codex leaves out what comes in the first moment, and a shell that starts slowly prints nothing in it. PowerShell sends the
+    // end of a line as a piece of its own.
+    expect(["one", "zero\none"]).toContain(printed(during));
     expect(during.some(({ payload }) => payload.update?.status === "completed")).toBe(false);
     await ended(id);
     await waitFor(() => events().some(({ kind }) => kind === "turn_ended"), "the end on the stream");
