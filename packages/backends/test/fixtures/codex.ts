@@ -12,6 +12,9 @@ import { removeDir } from "./remove-dir.ts";
  * does what it does in a real session. What the tests look at is the disk and the server, never what Codex says.
  */
 
+/** Tests run on every kind of computer, also where Codex is not available yet: that is how it gets there. */
+export const THIS_KIND = `${process.platform}-${process.arch}`;
+
 type Message = { id?: number | string; method?: string; params?: any; result?: any; error?: { code: number; message: string; data?: unknown } };
 
 /** One JSON-RPC side over the lines of a program. */
@@ -207,7 +210,7 @@ async function startSession(
   { env, repo, model, cutOff }: Pick<CodexBench, "env" | "repo" | "model"> & { cutOff: Record<string, string> },
   { cwd = repo, mode, model: wantedModel, load, change, program, machine, trust }: StartOptions,
 ): Promise<CodexSession> {
-  const start = await prepareCodexStart({ cwd, env, testServer: model.url, program, machine, trust });
+  const start = await prepareCodexStart({ cwd, env, testServer: model.url, program, machine, trust, passedOn: [THIS_KIND] });
   Object.assign(start.env, cutOff);
   if (mode !== undefined) {
     start.env.INITIAL_AGENT_MODE = mode;

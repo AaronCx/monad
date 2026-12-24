@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replaceOwnFile } from "@aaroncx/engine";
-import { CODEX_GATE_ENV, type CodexStart, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
-import { type CodexBench, codexBench, type CodexSession, speak, within } from "../fixtures/codex.ts";
+import { CODEX_GATE_ENV, type CodexStart, type CodexStartOptions, codexUnavailable, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
+import { type CodexBench, codexBench, type CodexSession, speak, THIS_KIND, within } from "../fixtures/codex.ts";
 import { call, command } from "../fixtures/fake-responses.ts";
 
 /**
@@ -30,6 +30,37 @@ const failure = (action: () => unknown): string => {
     return (error as Error).message;
   }
 };
+
+/** Why a start is not even made ready. */
+async function refusal(options: Partial<CodexStartOptions>): Promise<string | undefined> {
+  const { env, repo: cwd } = bench;
+  return prepareCodexStart({ cwd, env, passedOn: [THIS_KIND], ...options }).then(
+    (start) => start.dispose(),
+    (error) => error.message,
+  );
+}
+
+test("nothing starts where the tests have not passed, whoever forgets to ask first", async () => {
+  expect(await refusal({ passedOn: [] })).toBe(codexUnavailable("any", "other") as string);
+  expect(await refusal({ passedOn: undefined })).toBe(codexUnavailable());
+});
+
+/** In its sandbox a command may write in the whole folder of the session. */
+test("nothing starts in a folder whose sandbox would hold monad's own files", async () => {
+  const sentence = "This folder holds monad's own files or lies among them, and a command in it could change what makes Codex ask. So monad does not start Codex here. Pick another folder.";
+  const { root, state, codexHome } = bench;
+  for (const folder of [state, codexHome, join(state, "vendor"), join(codexHome, "sessions")]) {
+    mkdirSync(folder, { recursive: true });
+  }
+  for (const cwd of [root, state, codexHome, join(codexHome, "sessions"), join(state, "vendor"), parse(root).root]) {
+    expect(await refusal({ cwd })).toBe(sentence);
+  }
+  const worktree = join(state, "worktrees", "repo-1", "session");
+  mkdirSync(worktree, { recursive: true });
+  expect(await refusal({ cwd: worktree })).toBeUndefined();
+  rmSync(join(state, "worktrees"), { recursive: true });
+  rmSync(join(state, "vendor"), { recursive: true });
+});
 
 /** Settings for a Codex without the gate, which leave all of its own on. */
 const withoutGate = ({ model: { url } }: CodexBench): string =>
@@ -72,12 +103,7 @@ describe("a gate that is missing", () => {
   }, LIMIT);
 
   test("nothing starts when monad's own program is not there", async () => {
-    const { env, repo: cwd } = bench;
-    const error = await prepareCodexStart({ cwd, env, program: join(bench.root, "gone") }).then(
-      () => undefined,
-      (reason) => reason,
-    );
-    expect(error?.message).toBe("monad's gate for Codex is not there, so monad does not start Codex.");
+    expect(await refusal({ program: join(bench.root, "gone") })).toBe("monad's gate for Codex is not there, so monad does not start Codex.");
   });
 
   /** What a start says whose gate has another program for Codex. */
@@ -357,7 +383,7 @@ describe("a command that still runs", () => {
 
   /** The gate alone, without the adapter: this program speaks to it as the adapter does. */
   async function gateAlone(own: CodexBench) {
-    const start = await prepareCodexStart({ cwd: own.repo, env: own.env, testServer: own.model.url });
+    const start = await prepareCodexStart({ cwd: own.repo, env: own.env, testServer: own.model.url, passedOn: [THIS_KIND] });
     const env = Object.fromEntries(Object.entries(start.env).filter(([, value]) => value !== undefined));
     const main = fileURLToPath(new URL("../../src/codex/gate-main.ts", import.meta.url));
     const child = Bun.spawn([process.execPath, main, "app-server"], {

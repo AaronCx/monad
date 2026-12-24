@@ -1,11 +1,12 @@
 import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
+import { containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
 import { defaultChildEnv, findNode, isCompiled, vendorGitEnv } from "../claude.ts";
 import { GateError } from "./gate.ts";
 import { codexHome, machineFolder } from "./home.ts";
-import { type CodexPair, resolveCodexPair } from "./pair.ts";
+import { type CodexPair, codexUnavailable, resolveCodexPair } from "./pair.ts";
 import { CODEX_GATE_ENV, endedIn, type GateFile, readReport } from "./run.ts";
 
 type Env = Record<string, string | undefined>;
@@ -20,9 +21,10 @@ export interface CodexStartOptions {
   strangersConfig?: boolean;
   signal?: AbortSignal;
   /**
-   * For tests: the programs, monad's own program, the computer's settings, and a server on this computer in place of the
-   * account's and the model's.
+   * For tests: the kinds of computer that count as passed, the programs, monad's own program, the computer's settings,
+   * and a server on this computer in place of the account's and the model's.
    */
+  passedOn?: readonly string[];
   pair?: Pick<CodexPair, "adapter"> & { codex: string | string[] };
   program?: string;
   machine?: string;
@@ -68,11 +70,32 @@ function gateProgram(folder: string): { path: string; env: Env } {
 }
 
 /**
- * Makes ready what starts the pinned Codex behind the gate for one session. Throws where the pair, node or the gate is
- * not there. It starts nothing itself.
+ * Whether Codex's sandbox, in which a command may write anywhere in the session's folder, could hold what monad keeps:
+ * the settings of its Codex and the programs. The worktrees and folders that monad makes for sessions hold none of it.
+ */
+function holdsOwnFiles(folder: string, env: Env): boolean {
+  const [state, worktrees] = [monadStateDir(env), worktreesRoot(env)].map((path) => resolvePhysicalPath(path) ?? path) as [string, string];
+  const isRoot = parse(folder).root === folder;
+  const isIn = containmentOf(state, folder) !== "outside" && containmentOf(worktrees, folder) !== "inside";
+  return isRoot || isIn || containmentOf(folder, state) !== "outside";
+}
+
+/**
+ * Makes ready what starts the pinned Codex behind the gate for one session. Throws where Codex is not available, and
+ * where the pair, node or the gate is not there. It starts nothing itself.
  */
 export async function prepareCodexStart(options: CodexStartOptions): Promise<CodexStart> {
   const { cwd, env = process.env, signal } = options;
+  const unavailable = codexUnavailable(process.platform, process.arch, options.passedOn);
+  if (unavailable !== undefined) {
+    throw new GateError(unavailable);
+  }
+  const sessionFolder = realpathSync.native(cwd);
+  if (holdsOwnFiles(sessionFolder, env)) {
+    throw new GateError(
+      "This folder holds monad's own files or lies among them, and a command in it could change what makes Codex ask. So monad does not start Codex here. Pick another folder.",
+    );
+  }
   const { adapter, codex } = options.pair ?? resolveCodexPair(env);
   const { node, searched } = findNode(env, options.nodeDir);
   if (node === null) {
@@ -92,7 +115,7 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
     const file: GateFile = {
       codex: [codex].flat(),
       home: codexHome(env),
-      folder: realpathSync.native(cwd),
+      folder: sessionFolder,
       machine: options.machine ?? machineFolder(env),
       testServer: options.testServer,
     };
