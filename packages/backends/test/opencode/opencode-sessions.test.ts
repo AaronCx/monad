@@ -106,7 +106,8 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
     const said = async (model: string, monad = bench.monad()) => await OpencodeChat.open(bench, { model }, monad).then(() => "started", (error) => error.message);
     expect(await said("mistral/large")).toBe('monad does not let opencode use the model "mistral/large"');
     expect(await said("monad-trial/trial")).toBe('monad does not let opencode use the model "monad-trial/trial"');
-    expect(await said("anthropic/claude-sonnet-4-6")).toContain("anthropic/claude-sonnet-4-6");
+    // Of what there is monad names none that it would refuse: not the two of its own trial.
+    expect(await said("anthropic/claude-sonnet-4-6")).toBe('opencode does not offer the model "anthropic/claude-sonnet-4-6" (offered: fake/gpt-6, fake/m1)');
     expect(await said("opencode/free")).toBe('monad does not let opencode use the model "opencode/free"');
     // Of real names with a sign-in there are only those of monad's list: here each has the bench's server.
     const monad = bench.monad({ testProviders: { openrouter: providerAt(bench.model.url, ["anthropic/claude-sonnet-4.5", "openai/gpt-6-luna"]) } });

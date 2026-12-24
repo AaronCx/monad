@@ -112,7 +112,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
     try {
       const ready = await prepareOpencodeStart({ ...rest, cwd: record.cwd, trust: record.trust, signal });
       start = ready;
-      let models = 0;
+      let offered: string[] = [];
       const ours: BackendHooks = {
         ...hooks,
         onUpdate: (params) => void (backend === undefined ? heard.updates.push(params.update) : backend.update(params)),
@@ -125,10 +125,10 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
         },
         setAgentSessionId: (id) => void (backend !== undefined && hooks.setAgentSessionId(id)),
         noteOffer: ({ models: all }) => {
-          const offered = all.filter(({ id }) => allowed.includes(providerOf(id)));
-          models = offered.length;
+          const models = all.filter(({ id }) => allowed.includes(providerOf(id)));
+          offered = models.map(({ id }) => id);
           if (backend !== undefined) {
-            hooks.noteOffer?.({ models: offered });
+            hooks.noteOffer?.({ models });
           }
         },
       };
@@ -149,10 +149,10 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
       );
       const server = await serverOf(acp.pid, ready.command);
       await tryOpencode({ acp, model: ready.trial, commands: ready.commands, bait: ready.bait, heard });
-      backend = new OpencodeBackend(acp, server, ready, hooks, allowed);
+      backend = new OpencodeBackend(acp, server, ready, hooks, allowed, () => offered);
       await converse(acp, record.agentSessionId, hooks);
       acp.noteOffer();
-      if (models === 0) {
+      if (offered.length === 0) {
         throw new BackendSetupError(SIGN_IN, SIGN_IN);
       }
       await backend.begin({ model: record.model, effort: record.effort });
@@ -220,6 +220,8 @@ class OpencodeBackend implements SessionBackend {
     private readonly start: OpencodeStart,
     private readonly hooks: BackendHooks,
     private readonly providers: string[],
+    /** The models that it offers now, of those that monad lets it use. */
+    private readonly offered: () => string[],
   ) {
     this.calls = new OpencodeCalls(start.folder);
   }
@@ -245,10 +247,12 @@ class OpencodeBackend implements SessionBackend {
     this.acp.useOptions(options);
   }
 
-  /** opencode offers only what its settings let it. This holds where a name comes from somewhere else. */
+  /** opencode offers only what its settings let it, and monad's own two of the trial, which are for no session. */
   private mayRunOn({ model }: Wanted): void {
-    if (model !== undefined && !this.providers.includes(providerOf(model))) {
-      throw new SessionOptionError("model", `monad does not let opencode use the model "${model}"`);
+    const offered = this.offered();
+    if (model !== undefined && !offered.includes(model)) {
+      const isKnown = this.providers.includes(providerOf(model));
+      throw new SessionOptionError("model", isKnown ? `opencode does not offer the model "${model}" (offered: ${offered.join(", ")})` : `monad does not let opencode use the model "${model}"`);
     }
   }
 
