@@ -29,7 +29,7 @@ const TARGETS: Record<string, string> = {
  * sandbox, the shell and the names of folders differ, and that it asks on one system says nothing about another. CI runs
  * them on more kinds than these; one is added here when somebody has seen them pass on it.
  */
-export const CODEX_PASSED_ON: readonly string[] = ["darwin-arm64", "linux-arm64"];
+export const CODEX_PASSED_ON: readonly string[] = ["darwin-arm64", "linux-arm64", "linux-x64"];
 
 /** Why Codex is not available on this kind of computer, for a person; undefined where it is. */
 export function codexUnavailable(
