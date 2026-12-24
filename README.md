@@ -651,7 +651,8 @@ every message, only in your own project, and it ends in the same ways. What is d
   background from before ends with the next message. Your own MCP servers do not start there, and Claude has none
   of its tools that promise something for later.
 - **A plan stays a plan** until you approve it, also over several messages. While Claude plans, a command that
-  changes something asks you.
+  changes something asks you, but for what your own Claude settings allow. After you have the session ask again,
+  your next message ends the plan, and Claude asks you about each change.
 - **Only with Claude Code**, on macOS and Linux, with a model that has this mode, and where Claude Code
   talks to Anthropic's own address. Where your settings name another server or another provider, the
   judge's word can get lost, so monad refuses and says so. `monad permissions` names the file and the

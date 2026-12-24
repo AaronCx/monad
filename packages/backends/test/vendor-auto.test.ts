@@ -711,6 +711,21 @@ describe("a plan", () => {
     }
   });
 
+  vendorTest("is no wall for what the person's own Claude settings allow: that runs while Claude plans", async () => {
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Bash(touch:*)"] } });
+    const calls: ToolCall[] = [];
+    const session = await deciding(calls);
+    try {
+      session.choose();
+      await plan(session, calls);
+      calls.push(bash("touch allowed.txt"), bash("mkdir asked"));
+      await session.send();
+      expect([place.made(), session.asked.map(({ title }) => title)]).toEqual([["allowed.txt"], ["mkdir asked"]]);
+    } finally {
+      await session.close();
+    }
+  });
+
   vendorTest("that a person refused with words: they wait until the session asks, and the log says so", async () => {
     const calls: ToolCall[] = [];
     const session = await deciding(calls);
