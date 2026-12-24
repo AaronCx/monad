@@ -295,7 +295,7 @@ public final class ConversationModel: Identifiable {
     private var screens = 0
     /// Something lies over it: a sheet, or the app's own lock. The screen says so. The question of the phone for a finger is none, although the app
     /// is not in front then either: the computer can want it a second time right after.
-    public var isCovered = false { didSet { cameOnScreen() } }
+    private var covered: Set<UUID> = [] { didSet { cameOnScreen() } }
     private(set) var queueRevision = UUID()
 
     func queueChanged() {
@@ -517,8 +517,13 @@ public final class ConversationModel: Identifiable {
         await stopping?.value
     }
 
+    /// Each screen says it for itself, also that nothing is over it when it goes: of two the old one can be the last to say something.
+    public func cover(_ isCovered: Bool, on screen: UUID) {
+        if isCovered { covered.insert(screen) } else { covered.remove(screen) }
+    }
+
     /// The question of Face ID and Touch ID has only the last name of the folder, so what it is about has to be there to be seen.
-    private var isOnScreen: Bool { screens > 0 && machine.isOn && !isCovered }
+    private var isOnScreen: Bool { screens > 0 && machine.isOn && covered.isEmpty }
 
     /// What was not signed says so here at each message, so nobody has to be told to open the conversation.
     func cameOnScreen() { if isOnScreen { machine.forgetNotAsked(in: session) } }

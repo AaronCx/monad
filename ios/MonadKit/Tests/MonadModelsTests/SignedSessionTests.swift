@@ -209,6 +209,8 @@ import Testing
 
     // MARK: Only over its own conversation
 
+    /// The screen of the conversation.
+    private nonisolated static let here = UUID()
     private nonisolated static let notYet = "Not sent yet, because it needs your fingerprint."
     private nonisolated static let notice = "Build fix: a message was not sent yet, because it needs your fingerprint. Open it and tap Again."
     private nonisolated static let unsureNotice =
@@ -243,9 +245,9 @@ import Testing
             await talk.close()
             await other.open()
         case .inTheBack: await app.becomeInactive()
-        case .underSomething: talk.isCovered = true
+        case .underSomething: talk.cover(true, on: Self.here)
         case .underTheLock:
-            talk.isCovered = true
+            talk.cover(true, on: Self.here)
             await app.becomeInactive()
             await app.becomeActive()
         }
@@ -260,7 +262,7 @@ import Testing
             await other.close()
             await talk.open()
         case .inTheBack: await app.becomeActive()
-        case .underSomething, .underTheLock: talk.isCovered = false
+        case .underSomething, .underTheLock: talk.cover(false, on: Self.here)
         }
         // Each of them says it there, and nobody has to open what is open.
         #expect(app.notice == nil)
@@ -305,14 +307,33 @@ import Testing
         let screen = try await open(signs: true)
         let talk = screen.talk
         await screen.host.refuse("POST /sessions/*/prompt", 401, "nonce_refused")
-        screen.asked.meanwhile = { if isCovered { talk.isCovered = true } else { await talk.close() } }
+        screen.asked.meanwhile = { if isCovered { talk.cover(true, on: Self.here) } else { await talk.close() } }
         await screen.send("go")
         #expect(screen.asked.reasons.count == 1 && screen.states == [.failed(Self.notYet)])
         #expect(screen.app.notice == Self.notice)
         #expect(await screen.prompts().isEmpty)
         screen.asked.meanwhile = {}
-        if isCovered { talk.isCovered = false } else { await talk.open() }
+        if isCovered { talk.cover(false, on: Self.here) } else { await talk.open() }
         try await eventually("live") { talk.link == .live && talk.canSend }
+        await talk.sendAgain(try #require(talk.outbox.first).id)
+        try await eventually("in the conversation") { talk.outbox.isEmpty }
+        #expect(await screen.prompts() == ["go"])
+        await screen.end()
+    }
+
+    /// While the phone is folded there are two screens of a conversation for a moment. The sheet goes with the old one, which says so last.
+    @Test func theScreenThatGoesDoesNotSpeakForTheOneThatStays() async throws {
+        let screen = try await open(signs: true)
+        let (talk, new) = (screen.talk, UUID())
+        talk.cover(true, on: Self.here)
+        await talk.open()
+        talk.cover(true, on: new)
+        talk.cover(false, on: Self.here)
+        await talk.close()
+        await screen.send("go")
+        #expect(screen.asked.reasons.isEmpty && screen.states == [.failed(Self.notYet)] && screen.app.notice == Self.notice)
+        talk.cover(false, on: new)
+        #expect(screen.app.notice == nil)
         await talk.sendAgain(try #require(talk.outbox.first).id)
         try await eventually("in the conversation") { talk.outbox.isEmpty }
         #expect(await screen.prompts() == ["go"])
@@ -369,13 +390,13 @@ import Testing
         await other.send()
         let left = try #require(app.notice)
         await screen.line.before("POST challenge") { @MainActor in
-            talk.isCovered = true
+            talk.cover(true, on: Self.here)
             await app.becomeInactive()
         }
         await screen.send("go")
         await app.becomeActive()
         #expect(app.notice == "\(left)\n\(Self.notice)")
-        talk.isCovered = false
+        talk.cover(false, on: Self.here)
         #expect(app.notice == left && screen.states == [.failed(Self.notYet)])
         await screen.end()
     }
@@ -387,7 +408,7 @@ import Testing
         await host.withhold("event")
         await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
         await screen.send("go")
-        await screen.line.before("POST challenge") { @MainActor in talk.isCovered = true }
+        await screen.line.before("POST challenge") { @MainActor in talk.cover(true, on: Self.here) }
         await talk.sendAgain(try #require(talk.outbox.first).id)
         #expect(app.notice == Self.unsureNotice)
         await host.withhold(nil)
@@ -433,7 +454,7 @@ import Testing
     /// The text is in the field again, so there is nothing to tap "Again" at.
     @Test func takenBackItIsNoNewsAnyMore() async throws {
         let screen = try await open(signs: true)
-        await screen.line.before("POST challenge") { @MainActor in screen.talk.isCovered = true }
+        await screen.line.before("POST challenge") { @MainActor in screen.talk.cover(true, on: Self.here) }
         await screen.send("go")
         #expect(screen.app.notice == Self.notice)
         await screen.talk.takeBack(try #require(screen.talk.outbox.first).id)

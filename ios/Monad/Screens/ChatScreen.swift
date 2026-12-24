@@ -16,6 +16,8 @@ struct ChatScreen: View {
     @State private var isNearTop = false
     /// All of it has room on the screen.
     @State private var isShort = false
+    /// This one, among all that show the conversation while the phone is folded.
+    @State private var screen = UUID()
     @State private var sheet: Sheet?
     @FocusState private var isWriting: Bool
     /// Between the bar above and the keyboard.
@@ -164,14 +166,18 @@ struct ChatScreen: View {
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
         // No finger is asked for a message while somebody cannot see what it goes to.
-        .onChange(of: isUnder || sheet != nil || noting != nil, initial: true) { _, isCovered in talk.isCovered = isCovered }
+        .onAppear { talk.cover(isCovered, on: screen) }
+        .onChange(of: isCovered) { talk.cover(isCovered, on: screen) }
         .environment(\.deviceId, talk.deviceId)
         .task { await talk.open() }
         .onDisappear {
             talk.machine.forgetNotice()
+            talk.cover(false, on: screen)
             Task { await talk.close() }
         }
     }
+
+    private var isCovered: Bool { isUnder || sheet != nil || noting != nil }
 
     private func sayWhatWaits() { if let notice = talk.heldNotice { announce(notice) } }
 
