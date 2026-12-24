@@ -630,7 +630,7 @@ describe("a request that names a model which the list does not have waits for a 
 describe("who may do what in a session is judged after that wait too", () => {
   type Slow = Awaited<ReturnType<typeof slow>>;
   const SKIP = "?permissions=skip";
-  const allow = ({ door }: Slow, phone: TestPhone) => door.devices.allowSkip([phone.deviceId as string]);
+  const allow = ({ door }: Slow, phone: TestPhone) => door.devices.allow("skip", [phone.deviceId as string]);
   const signed = async (phone: TestPhone, target: string, body: unknown) => await phone.send("POST", target, { body, nonce: await phone.challenge() });
 
   test("the machine's answer says what this phone may choose by then, and there is none for a phone that was removed", async () => {
@@ -642,7 +642,7 @@ describe("who may do what in a session is judged after that wait too", () => {
     allow(s, phone);
     const taken = await s.during(phone.machine(), () => {
       s.has(NEW);
-      s.door.forbidSkip();
+      s.door.forbid("skip");
     });
     const every = (is: string) => ["claude-acp", PC, PC2, PAID, NEW].map((id) => [id, is]);
     expect(skip(taken)).toEqual(every("allow_on_computer"));
@@ -682,7 +682,7 @@ describe("who may do what in a session is judged after that wait too", () => {
       ];
     };
     const cases: Case[] = [
-      ["the phone may not any more", {}, () => door.forbidSkip(), [403, "permissions_refused", "allow_on_computer"]],
+      ["the phone may not any more", {}, () => door.forbid("skip"), [403, "permissions_refused", "allow_on_computer"]],
       ["the folder left the list", {}, () => door.projects.remove(project().id), [404, "project_unavailable"]],
       ["the server is another one", { shown: { provider: pc } }, () => s.configure("http://192.0.2.8:11434/v1", [PC, NEW]), [409, "agreement_needed"]],
       ...(area ? inThe(area) : []),
@@ -701,7 +701,7 @@ describe("who may do what in a session is judged after that wait too", () => {
 
     // What was not so before and is then, counts as well.
     s.goes();
-    door.forbidSkip();
+    door.forbid("skip");
     let where: object = { projectId: project().id };
     if (area) {
       door.projects.remove(project().id);
@@ -756,7 +756,7 @@ describe("a choice that waits for a server, and the messages that wait for a cho
     s.configure("http://192.0.2.7:11434/v1", [PC, PAID], "https://gateway.example/v1");
     expect((await agree(phone, id, PAID, await whoGets(phone, PAID))).status).toBe(200);
     if (permissions === "skip") {
-      s.door.devices.allowSkip([phone.deviceId as string]);
+      s.door.devices.allow("skip", [phone.deviceId as string]);
       expect((await phone.send("POST", `/app/v1/sessions/${id}/asking${word}`, { body: {}, nonce: await phone.challenge() })).json.permissions).toBe("skip");
     }
     /** What the news of the queue say that it waits for, one after the other, or that it goes on. */

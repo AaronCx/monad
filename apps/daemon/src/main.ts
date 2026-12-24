@@ -21,10 +21,12 @@ import {
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import {
   CODEX_GATE_ENV,
+  claudeCanDecide,
   createBackendFactory,
   createClaudeBackend,
   HARNESSES,
   lookAtHarness,
+  otherAddress,
   runCodexGate,
 } from "@aaroncx/backends";
 import {
@@ -288,6 +290,8 @@ const door = new AppDoor({
   unlisted: (ids, machine) => unlisted(ids, process.env, { machine, secret: token }),
   catchUp: () => harnesses.catchUp(),
   lookFor: (backend) => harnesses.lookFor(backend),
+  canDecide: () => claudeCanDecide(),
+  otherAddress: () => otherAddress(process.env.HOME),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,

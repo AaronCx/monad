@@ -1,19 +1,20 @@
 import {
   MIXED_BACKEND,
-  type Permissions,
   type PermissionsReason,
   type PermissionsRefusal,
+  parseBackendId,
   type SessionMode,
   type SessionRecord,
   type TrustLevel,
+  type Unasked,
 } from "@aaroncx/protocol";
 import type { DeviceStore } from "./devices.ts";
 import type { Projects } from "./projects.ts";
 import type { OriginKind } from "./writing-tables.ts";
 
 /**
- * Sessions in which nothing asks (decision record 0018): which can be one, and what is said about it. When monad then
- * says yes, and when that ends, is SessionManager's.
+ * Sessions in which not a person says yes (decision record 0018), because nothing asks or because the vendor decides by itself:
+ * which can be one, and what is said about it. When that is so, and when it ends, is SessionManager's.
  */
 
 /** How long such a session goes on without a message, from the end of its last answer (SessionManagerOptions.permissionsEndMs). */
@@ -29,23 +30,26 @@ export interface WhatAsks extends PermissionsFacts {
   origin?: OriginKind;
 }
 
-/** What only the daemon can say: of the folder, and of the phone that wants it. */
+/** What only the daemon can say: of the folder, of the phone that wants it, and of the harness as it is set up. */
 export interface PermissionsFacts {
   /** The session's folder is a registered one, and still is what it was. */
   registered: boolean;
-  /** The person at the computer allowed it to this very phone. */
+  /** The person at the computer allowed it to this very phone, the one word that it wants. */
   allowed: boolean;
+  /** Of `auto` alone: whether the harness can decide by itself as monadd runs it now, or why not. Absent is no. */
+  canDecide?: true | PermissionsRefusal;
 }
 
-export type PermissionsJudge = (record: SessionRecord, deviceId: string | undefined) => PermissionsFacts;
+export type PermissionsJudge = (record: SessionRecord, deviceId: string | undefined, to: Unasked) => PermissionsFacts;
 
 /**
  * Why a session has to go on asking, or undefined when it need not. What the session is comes first: where that is in the
  * way, nothing that somebody does at the computer helps.
  */
-export function whyItAsks(to: Exclude<Permissions, "ask">, about: WhatAsks): PermissionsRefusal | undefined {
-  if (to !== "skip") {
-    return "not_available";
+export function whyItAsks(to: Unasked, about: WhatAsks): PermissionsRefusal | undefined {
+  const canDecide = about.canDecide ?? "not_available";
+  if (to === "auto" && canDecide === "not_available") {
+    return canDecide; // Nowhere on this computer, so no other folder and no other mode helps.
   }
   if (about.mode !== "interactive") {
     return about.mode;
@@ -69,6 +73,14 @@ export function whyItAsks(to: Exclude<Permissions, "ask">, about: WhatAsks): Per
   if (about.trust !== "trusted") {
     return "not_trusted";
   }
+  if (to === "auto") {
+    if (parseBackendId(about.backend)?.kind !== "claude-acp") {
+      return "harness_cannot";
+    }
+    if (canDecide !== true) {
+      return canDecide;
+    }
+  }
   if (!about.registered) {
     return "not_registered";
   }
@@ -86,42 +98,75 @@ const REFUSALS: Record<PermissionsRefusal, string> = {
   picked_folder: "A session in a folder that was picked on a phone always asks. This is only possible in a folder that is registered on the computer.",
   not_trusted: "This session always asks: monad does not know whose code is in its folder.",
   not_registered: "This is only possible in a folder that is registered on the computer: monad project add <folder>.",
-  allow_on_computer: "The computer does not allow this phone that yet. Type there once: monad permissions allow skip",
+  allow_on_computer: "The computer does not allow this phone that yet. Type there once: monad permissions allow",
+  harness_cannot: "This agent has no judge that could decide by itself. Only Claude Code has one.",
+  model_cannot: "This model has no automatic mode in Claude Code. Choose another one.",
+  changed_address: "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one.",
+  version_too_old: "The Claude Code that runs here is no version of which monad knows that it can decide by itself.",
 };
 
 /** Somebody wanted a session to stop asking, or to write to one that did, and may not. The message is for that person. */
 export class PermissionsRefusedError extends Error {
-  constructor(readonly reason: PermissionsRefusal) {
-    super(REFUSALS[reason]);
+  /** `wanted` is the word that they wanted. The computer allows each of the two by itself. */
+  constructor(
+    readonly reason: PermissionsRefusal,
+    readonly wanted: Unasked,
+  ) {
+    super(reason === "allow_on_computer" ? `${REFUSALS[reason]} ${wanted}` : REFUSALS[reason]);
     this.name = "PermissionsRefusedError";
   }
 }
 
-/** What the log says as a session stops asking. True ones: what it changes and starts outlives it. */
-export const NOTHING_ASKS =
+const NOTHING_ASKS =
   "Nothing asks in this session from now on. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.";
 
-const GOES_ON = "What it has already started goes on.";
+/** What Claude Code does in `auto` without a word of its judge, measured (packages/backends/test/vendor-auto.test.ts). */
+export const JUDGE_DOES_NOT_SEE =
+  "The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own Claude settings allow runs without it too.";
 
-/** What the log says as a session asks again. */
-export const ASKS_AGAIN: Record<PermissionsReason, string> = {
-  person: `From now on this session asks. ${GOES_ON}`,
-  hour: "No message went out for an hour. This session asks again.",
-  restart: "monad was restarted. This session asks again.",
-  computer: `The computer does not allow it any more. This session asks again. ${GOES_ON}`,
-  mode: `The mode of this session is being switched. It asks again. ${GOES_ON}`,
-  closed: "This session was closed. When it is opened again, it asks.",
+/** What the log says as a session stops asking. True ones: what it changes and starts outlives it. */
+export const STOPS_ASKING: Record<Unasked, string> = {
+  skip: NOTHING_ASKS,
+  auto: `Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. ${JUDGE_DOES_NOT_SEE} Some things are refused, and after several refusals in one answer you are asked. What Claude still runs in the background from before ends with the next message. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.`,
 };
 
-/** What somebody at the computer hears who writes to such a session. */
-export function onlyFromThePhone(id: string): string {
-  return `Nothing asks in this session, so it takes messages only from the phone. To go on here: monad permissions ask ${id}`;
+const AGAIN: Record<PermissionsReason, string> = {
+  person: "From now on this session asks.",
+  hour: "No message went out for an hour. This session asks again.",
+  restart: "monad was restarted. This session asks again.",
+  computer: "The computer does not allow it any more. This session asks again.",
+  mode: "The mode of this session is being switched. It asks again.",
+  closed: "This session was closed. When it is opened again, it asks.",
+  model: "This model has no automatic mode in Claude Code. This session asks again.",
+  address: "Claude Code may talk to another address than Anthropic's own now. This session asks again.",
+  harness: "Claude Code did not decide by itself in the way that monad counts on. This session asks again.",
+};
+/** The ends that somebody brings about while something may run. */
+const MEANWHILE: PermissionsReason[] = ["person", "computer", "mode"];
+
+/**
+ * What the log says as a session asks again in which `from` held. Where the vendor decided by itself that stops the answer that
+ * runs (`stopped`), since nothing of it could be asked about any more. Where nothing asked, it goes on and asks.
+ */
+export function asksAgain(from: Unasked, reason: PermissionsReason, stopped = false): string {
+  const goesOn = from === "skip" ? "What it has already started goes on." : "Commands that it has started can go on.";
+  return [AGAIN[reason], ...(stopped ? ["What Claude was doing was stopped."] : []), ...(stopped || MEANWHILE.includes(reason) ? [goesOn] : [])].join(" ");
 }
 
-/** The daemon's word on both facts, from the list of folders and that of phones. */
-export function permissionsJudge(projects: Projects, devices: DeviceStore): PermissionsJudge {
-  return (record, deviceId) => ({
+/** What the log says where the phone that chose it may still have the vendor decide, and the one whose message it answers may not. */
+export const SENDER_MAY_NOT =
+  "The phone that sent this message may not have Claude decide by itself any more. What Claude was doing was stopped. Commands that it has started can go on.";
+
+/** What somebody at the computer hears who writes to such a session. */
+export function onlyFromThePhone(id: string, now: Unasked): string {
+  return `${now === "auto" ? "Claude decides by itself" : "Nothing asks"} in this session, so it takes messages only from the phone. To go on here: monad permissions ask ${id}`;
+}
+
+/** The daemon's word on the facts, from the list of folders, that of phones, and what it knows of its harness. */
+export function permissionsJudge(projects: Projects, devices: DeviceStore, canDecide?: () => true | PermissionsRefusal | undefined): PermissionsJudge {
+  return (record, deviceId, to) => ({
     registered: projects.writable(record).writable,
-    allowed: deviceId !== undefined && devices.maySkip(deviceId),
+    allowed: deviceId !== undefined && devices.may(to, deviceId),
+    canDecide: to === "auto" ? canDecide?.() : undefined,
   });
 }

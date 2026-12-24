@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
-import { ASKS_AGAIN, DeviceStore, NOTHING_ASKS, writeAppConfig } from "@aaroncx/engine";
+import { asksAgain, DeviceStore, STOPS_ASKING, writeAppConfig } from "@aaroncx/engine";
 import {
   AppPermissionsSchema,
   type DaemonInfo,
@@ -81,7 +81,7 @@ async function setup(env: Record<string, string> = {}) {
   const allow = (...phones: TestPhone[]) => {
     const devices = new DeviceStore({ dbPath: join(home, "monad.db") });
     try {
-      devices.allowSkip(phones.map(({ deviceId }) => deviceId as string));
+      devices.allow("skip", phones.map(({ deviceId }) => deviceId as string));
     } finally {
       devices.close();
     }
@@ -93,6 +93,18 @@ async function setup(env: Record<string, string> = {}) {
 const signed = async (phone: TestPhone, target: string, body: unknown) => await phone.send("POST", target, { body, nonce: await phone.challenge() });
 const refusal = ({ status, json }: PhoneResponse) => [status, json?.error?.code, json?.error?.reason];
 const NOT_ALLOWED = [403, "permissions_refused", "allow_on_computer"];
+
+test("the computer hears which file of the person's names another address than Anthropic's own", async () => {
+  const { home, boot, master } = await setup({ MONAD_BACKEND_CMD: "" }); // The pinned Claude Code, which nothing here starts.
+  mkdirSync(join(home, ".claude"));
+  const settings = join(home, ".claude", "settings.json");
+  writeFileSync(settings, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" } }));
+  await boot();
+  const { autoRefused, autoDetail } = AppPermissionsSchema.parse((await master("GET", "/v1/app/permissions")).json);
+  expect([autoRefused, autoDetail]).toEqual(
+    process.platform === "win32" ? ["not_available", undefined] : ["changed_address", `${settings} sets ANTHROPIC_BASE_URL.`],
+  );
+});
 
 test("a program with the daemon token pairs itself and gets nothing by it; one that writes into the database does, until monadd starts anew", async () => {
   const { home, folder, boot, master, pair } = await setup();
@@ -107,13 +119,16 @@ test("a program with the daemon token pairs itself and gets nothing by it; one t
   await initialize(client);
   const { sessionId } = await client.connection.agent.request(methods.agent.session.new, { cwd: folder, mcpServers: [] });
   const permissions = `/v1/sessions/${sessionId}/permissions`;
-  expect([(await master("POST", permissions, { permissions: "skip" })).json.code, (await master("POST", permissions, { permissions: "auto" })).json.code]).toEqual(["phone_only", "not_available"]);
+  expect([(await master("POST", permissions, { permissions: "skip" })).json.code, (await master("POST", permissions, { permissions: "auto" })).json.code]).toEqual(["phone_only", "phone_only"]);
   expect((await master("POST", "/v1/app/permissions/skip")).status).toBe(404);
+  expect((await master("POST", "/v1/app/permissions/auto")).status).toBe(404);
   // Nor does its own signature help it, which nobody at the computer allowed anything.
   const start = { projectId: added.json.project.id, backend: "claude-acp", mode: "interactive", ownCopy: false, prompt: { id: "one", text: "hello" } };
   expect(refusal(await signed(program, "/app/v1/sessions?permissions=skip", start))).toEqual(NOT_ALLOWED);
   expect(refusal(await signed(program, `/app/v1/sessions/${sessionId}/asking?permissions=skip`, {}))).toEqual(NOT_ALLOWED);
-  expect(await list()).toEqual({ phones: [], sessions: [], database: join(home, "monad.db") });
+  // The agent of this monadd is not Claude Code of a version that monad knows, and on Windows none can decide by itself.
+  const autoRefused = process.platform === "win32" ? "not_available" : "version_too_old";
+  expect(await list()).toEqual({ phones: [], autoPhones: [], autoRefused, sessions: [], database: join(home, "monad.db") });
 
   // What no request does, monad's own database does: whoever writes there is monad.
   const write = (pid: number) => {
@@ -204,7 +219,7 @@ test("a phone that the computer allowed begins one; what it does there runs with
     return client.permissions;
   };
   const window = await watching("window");
-  const chosen = { sessionId: id, from: "ask", to: "skip", by: "Pocket", deviceId: phone.deviceId, reason: "person", message: NOTHING_ASKS };
+  const chosen = { sessionId: id, from: "ask", to: "skip", by: "Pocket", deviceId: phone.deviceId, reason: "person", message: STOPS_ASKING.skip };
   await waitFor(() => window.length === 1, "what was chosen before the window opened");
   expect(window).toEqual([chosen]);
   await waitFor(() => existsSync(join(folder, "one.txt")), "the first file");
@@ -220,7 +235,7 @@ test("a phone that the computer allowed begins one; what it does there runs with
   const answer = await later.send("POST", at("ask-again"), { body: {} });
   expect([answer.status, answer.json]).toEqual([200, expect.objectContaining({ id, mode: "interactive", permissions: "ask", state: "running" })]);
   await waitFor(() => window.length === 2, "the news of it in the window");
-  expect(window[1]).toEqual({ sessionId: id, from: "skip", to: "ask", by: "Later", deviceId: later.deviceId, reason: "person", message: ASKS_AGAIN.person });
+  expect(window[1]).toEqual({ sessionId: id, from: "skip", to: "ask", by: "Later", deviceId: later.deviceId, reason: "person", message: asksAgain("skip", "person") });
   const another = await watching("another window");
   await waitFor(() => another.length === 2, "both in the replay");
   expect(another).toEqual(window);

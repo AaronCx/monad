@@ -5,7 +5,6 @@ import {
   MixedSessionError,
   type MixedSessions,
   oneLine,
-  PermissionsRefusedError,
   runReviewPlaybook,
   type SessionManager,
 } from "@aaroncx/engine";
@@ -33,6 +32,7 @@ import {
   type SetModeResponse,
   SetPermissionsRequestSchema,
   type SetPermissionsResponse,
+  type Unasked,
   UpdateSessionRequestSchema,
   type UpdateSessionResponse,
 } from "@aaroncx/protocol";
@@ -203,7 +203,8 @@ async function handleSetMode(
   }
 }
 
-const PHONE_ONLY = "Only a phone can choose that nothing asks in a session, with its approval key. Here a session can only be made to ask again.";
+const phoneOnly = (wanted: Unasked) =>
+  `Only a phone can choose that ${wanted === "auto" ? "Claude decides by itself" : "nothing asks"} in a session, with its approval key. Here a session can only be made to ask again.`;
 
 /**
  * POST /v1/sessions/<id>/permissions: a session asks a person again (decision record 0018). Any other choice is refused:
@@ -222,11 +223,8 @@ async function handleSetPermissions(
       sendJson(res, 400, { error: 'expected {"permissions": "ask"}', code: "invalid_request" });
     } else if (!deps.manager.get(sessionId)) {
       sendJson(res, 404, { error: `no session ${sessionId}`, code: "not_found" });
-    } else if (parsed.data.permissions === "skip") {
-      sendJson(res, 403, { error: PHONE_ONLY, code: "phone_only" });
-    } else if (parsed.data.permissions === "auto") {
-      const { message, reason } = new PermissionsRefusedError("not_available");
-      sendJson(res, 403, { error: message, code: reason });
+    } else if (parsed.data.permissions !== "ask") {
+      sendJson(res, 403, { error: phoneOnly(parsed.data.permissions), code: "phone_only" });
     } else {
       sendJson(res, 200, { changed: askAgain(sessionId) } satisfies SetPermissionsResponse);
     }

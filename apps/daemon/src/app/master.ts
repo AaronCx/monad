@@ -4,8 +4,9 @@ import {
   ConfirmPairingRequestSchema,
   type ConfirmPairingResponse,
   type DeviceSummary,
-  type ForbidSkipResponse,
+  type ForbidResponse,
   type ListDevicesResponse,
+  type Unasked,
 } from "@aaroncx/protocol";
 import type { AppDoor, ControlAnswer } from "./door.ts";
 import { BodyError, readBody } from "./http.ts";
@@ -17,7 +18,7 @@ import { APP_BODY_LIMIT_BYTES, APP_REQUEST_TIMEOUT_MS } from "./server.ts";
  * which has its own table (apps/daemon/src/app/routes.ts), so a phone can neither open a pairing nor confirm
  * one nor see or remove another device.
  *
- * And what `monad permissions` calls: which phones may choose that nothing asks, and that none may (decision record 0018).
+ * And what `monad permissions` calls: which phones may choose that a session does not ask, and that none may (decision record 0018).
  * That a phone may is no route, on purpose. Every program of the person can read the daemon token, and pair itself with it.
  */
 
@@ -122,13 +123,20 @@ async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, p
     return;
   }
   if (pathname === "/v1/app/permissions" && method === "GET") {
-    const body: AppPermissions = { phones: door.devices.maySkipNow().map(summary), sessions: door.notAsking(), database: door.database };
+    const body: AppPermissions = {
+      phones: door.devices.mayNow("skip").map(summary),
+      autoPhones: door.devices.mayNow("auto").map(summary),
+      ...door.whyNoAuto(),
+      sessions: door.notAsking(),
+      database: door.database,
+    };
     send(res, { status: 200, body });
     return;
   }
-  if (pathname === "/v1/app/permissions/skip" && method === "DELETE") {
-    const { phones, sessions } = door.forbidSkip();
-    const body: ForbidSkipResponse = { phones: phones.map(summary), sessions };
+  const word = pathname.match(/^\/v1\/app\/permissions\/(skip|auto)$/);
+  if (word && method === "DELETE") {
+    const { phones, sessions } = door.forbid(word[1] as Unasked);
+    const body: ForbidResponse = { phones: phones.map(summary), sessions };
     send(res, { status: 200, body });
     return;
   }
