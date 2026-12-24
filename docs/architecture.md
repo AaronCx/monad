@@ -164,8 +164,10 @@ Codex is not offered to anybody yet. What will start it is there: `codex-acp` st
 starts the pinned Codex, in a home folder of monad's own. Every message between the two goes through the gate. It lets a fixed list
 of requests through, writes "ask before everything, and ask the person" into every start and turn, and lets no conversation begin
 before Codex has shown in a trial that it asks in this folder and offers its model nothing that monad does not know. It ends Codex
-when Codex did something without having asked. An installed monadd is the gate itself when `MONAD_CODEX_GATE` is in its environment.
-Decision record 0019 has the list, the proofs and what the gate cannot hold.
+when Codex did something without having asked, or when monad's own settings for it changed. Codex's own git finds no repository.
+`prepareCodexStart` refuses where the tests have not passed, and in a folder that holds monad's state directory. An installed monadd
+is the gate itself when `MONAD_CODEX_GATE` is in its environment. Decision record 0019 has the list, the proofs, what a caller has to
+do and what the gate cannot hold.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
 refuse monad's state directory (the token, the keys for phones, `providers.json`, the database) and device files in

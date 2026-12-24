@@ -80,6 +80,8 @@ export function madeUpSignIn(plan = "pro"): string {
 export interface Question {
   title: string;
   reason: string;
+  /** What the adapter says of the action beside its title. */
+  input: Record<string, unknown>;
   options: Array<{ optionId: string; kind: string; name: string }>;
 }
 
@@ -226,7 +228,12 @@ async function startSession(
       return undefined;
     }
     const content = (params.toolCall?.content ?? []) as Array<{ content?: { text?: string } }>;
-    const question = { title: params.toolCall?.title, reason: content.map((each) => each.content?.text ?? "").join("\n"), options: params.options };
+    const question = {
+      title: params.toolCall?.title,
+      reason: content.map((each) => each.content?.text ?? "").join("\n"),
+      input: params.toolCall?.rawInput ?? {},
+      options: params.options,
+    };
     asked.push(question);
     const option = question.options.find(({ kind }: { kind: string }) => kind === CHOICE[answer]);
     return { result: { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } } };

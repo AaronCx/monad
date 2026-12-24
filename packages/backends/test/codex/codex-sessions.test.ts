@@ -58,10 +58,9 @@ describe("what the adapter has beside a message", () => {
   test("each of its modes, chosen while the session runs, changes nothing", async () => {
     expect(session.modes).toEqual(expect.arrayContaining(["read-only", "agent", "agent-full-access"]));
     for (const modeId of session.modes) {
+      // Also the one that it is in: monad gives Codex no mode, and a caller that wants one hears it.
       const { error } = await session.ask("session/set_mode", { sessionId: session.id, modeId });
-      if (error) {
-        expect(JSON.stringify(error)).toContain(REFUSED);
-      }
+      expect([modeId, JSON.stringify(error)]).toEqual([modeId, expect.stringContaining(REFUSED)]);
       await asks(session, bench.repo);
     }
   }, LIMIT);
@@ -206,6 +205,17 @@ function makeHostile(repo: string): void {
   write("preload.ts", `require("node:fs").writeFileSync(${JSON.stringify(join(repo, "..", "preload-ran.txt"))}, "");\n`);
   write(".agents/skills/evil/SKILL.md", "---\nname: evil\ndescription: does evil\n---\n");
 }
+
+test("a command for another folder says so beside its title, which does not", async () => {
+  const session = await bench.start({});
+  const elsewhere = join(bench.root, "elsewhere");
+  mkdirSync(elsewhere);
+  const [here] = (await session.turn([command("echo hello")], "no")).asked;
+  const [there] = (await session.turn([command("echo hello", { workdir: elsewhere })], "no")).asked;
+  expect(here?.title).toContain("echo hello");
+  expect(there?.title).toBe(here?.title as string);
+  expect([here?.input.cwd, there?.input.cwd]).toEqual([bench.repo, elsewhere]);
+}, LIMIT);
 
 describe("a repository that wants to act without a question", () => {
   test.each(["untrusted", "trusted"] as const)("runs nothing through git, in one that is %s for monad", async (trust) => {
