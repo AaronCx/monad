@@ -167,6 +167,29 @@ describe.skipIf(NOT_HERE)("a message", () => {
   }, LIMIT);
 });
 
+describe.skipIf(NOT_HERE)("a message that begins with opencode's own word for a shorter conversation", () => {
+  test("goes to nobody where it says more than that: opencode would drop the rest without a word", async () => {
+    const { bench } = setUp();
+    const chat = await OpencodeChat.open(bench);
+    const { manager } = chat.monad;
+    const send = (...prompt: Array<Record<string, unknown>>) =>
+      manager.prompt(chat.id, { sessionId: chat.id, prompt: prompt as never }).then(({ stopReason }) => stopReason, (error) => error.message as string);
+    const text = (words: string) => ({ type: "text", text: words });
+    const picture = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" };
+    const why = "opencode takes a message that begins with /compact for its command to shorten the conversation, and drops all else in it. So monad did not send it. Send /compact by itself, or begin the message with another word.";
+    for (const prompt of [[text("/compact keep the port")], [text(" \n/compact\nand then write b.txt")], [text("/compact"), text("keep the port")], [text("/compact"), picture], [picture, text("/compact")]]) {
+      expect(await send(...prompt)).toContain(why);
+    }
+    expect(bench.model.requests).toEqual([]);
+    // Another word is a message like any other, and the command alone is the command.
+    for (const words of ["/compact, please", "/compaction.ts is broken", "/Compact it", "say /compact"]) {
+      expect(await send(text(words))).toBe("end_turn");
+      expect(bench.model.requests.at(-1)?.text).toContain(words);
+    }
+    expect(await send(text(" /compact\n"), text(""))).toBe("end_turn");
+  }, LIMIT);
+});
+
 describe.skipIf(NOT_HERE)("a stop", () => {
   test("at a question: nothing runs, and the next message goes on", async () => {
     const { bench } = setUp();

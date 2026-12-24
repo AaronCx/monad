@@ -46,6 +46,8 @@ const unseen = (title: string): string =>
   `opencode did something that you did not say yes to, or went past monad's gate: ${title.slice(0, 200)}\nThe opencode that monad was tested with does not do that, so monad ended it. Look at what it did before you go on.`;
 const LEFT_RUNNING = "A command of opencode's took longer than its limit, and monad ended it and opencode. Your next message starts opencode again.";
 const ONLY_THESE = "monad gives opencode only text and pictures. A file or a link in a message would be read without a question. Name the file in the text, and opencode reads it itself.";
+const SHORTEN_ALONE =
+  "opencode takes a message that begins with /compact for its command to shorten the conversation, and drops all else in it. So monad did not send it. Send /compact by itself, or begin the message with another word.";
 
 /** How long the start of another session waits for one. It takes about a second. */
 const START_LIMIT_MS = 20_000;
@@ -82,6 +84,12 @@ function inTurn<T>(start: () => Promise<T>): Promise<T> {
   const mine = starting.then(start);
   starting = Promise.race([mine, Bun.sleep(START_LIMIT_MS)]).catch(() => {});
   return mine;
+}
+
+/** Whether opencode would take a message for its command `/compact` and drop what else is in it. It reads the texts as one, without the blanks around them. */
+function losesWords(prompt: PromptRequest["prompt"]): boolean {
+  const text = prompt.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n").trim();
+  return /^\/compact(?!\S)/.test(text) && (text !== "/compact" || prompt.some(({ type }) => type !== "text"));
 }
 
 /**
@@ -331,6 +339,9 @@ class OpencodeBackend implements SessionBackend {
   async prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
     if (params.prompt.some((block) => !(block.type === "text" || (block.type === "image" && block.data !== "" && (block.uri ?? "") === "")))) {
       throw saying(ONLY_THESE);
+    }
+    if (losesWords(params.prompt)) {
+      throw saying(SHORTEN_ALONE);
     }
     this.mayRunOn(this.wanted);
     if (this.wanted.model === undefined) {
