@@ -346,7 +346,8 @@ final class DemoTests: XCTestCase {
         XCTAssertEqual(why.label, words)
         let choose = app.buttons["waiting.choose"].firstMatch
         XCTAssert(choose.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        XCTAssertGreaterThanOrEqual(choose.frame.height, 44, "it is hard to tap")
+        // Its place on the screen is calculated, and 44 can come out as 43.99999999999994.
+        XCTAssertGreaterThanOrEqual(choose.frame.height, 44 - 0.001, "it is hard to tap")
         choose.tap()
         XCTAssert(models.waitForExistence(timeout: 10), "another model cannot be chosen")
         XCTAssert(app.buttons["Sonnet 5.5"].firstMatch.waitForExistence(timeout: 10))
