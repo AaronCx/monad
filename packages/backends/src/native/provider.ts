@@ -16,6 +16,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
+import { ChatCount } from "./lm-studio.ts";
 import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOllama, ollamaModel, onlyToTalk, UnfitServerError, wasOther } from "./ollama.ts";
 import type { ServerLook, ServerModel } from "./found.ts";
 import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, type ServerKind, wholeName } from "./servers.ts";
@@ -811,6 +812,7 @@ export function buildNativeModel(
   /** Whether it can be one that monad knows. */
   const isAsked = dialect === OLLAMA || isUnknown;
   const root = ollamaRoot(baseURL);
+  const count = new ChatCount({ ...common, baseURL: root });
   /** One look. `expected` is what the turn began with: another program in its place gets nothing of the chat. */
   const see = async (signal: AbortSignal, { fetch = nativeProviderFetch, isForFiles }: Looking, expected?: Known): Promise<Seen> => {
     if (isElsewhere) {
@@ -821,7 +823,7 @@ export function buildNativeModel(
       await refuseSilence(baseURL, signal);
       signal.throwIfAborted();
     }
-    const asAnyOther: Seen = { is: "other", model: usualModel, settings };
+    const asAnyOther: Seen = { is: "other", model: usualModel, settings, leave: () => {} };
     // A gateway stays one, and each question to it takes a while. So one that was is not asked again.
     const isGateway = !isOpen && expected === undefined && wasOther(server) && !isKnownKind(server);
     if (!isAsked || isGateway) {
@@ -829,8 +831,8 @@ export function buildNativeModel(
     }
     const asOneOfThese = async (only = kind): Promise<Seen | undefined> => {
       const isInFile = Object.hasOwn(config.models ?? {}, `${provider}/${spec.model}`);
-      const ready = await lookForChat({ model: spec.model, only, isInFile, size: entry.contextWindow, isForFiles }, server, signal);
-      return ready && { is: ready.kind, model: asOthers(`${root.replace(/\/$/, "")}/v1`)(spec.model), settings: serverSettings(entry, ready), ready };
+      const found = await lookForChat({ model: spec.model, only, isInFile, size: entry.contextWindow, isForFiles }, server, signal);
+      return found && { is: found.ready.kind, model: asOthers(`${root.replace(/\/$/, "")}/v1`)(spec.model), settings: serverSettings(entry, found.ready), ...found };
     };
     if (kind || (isUnknown && (expected ? expected !== OLLAMA : isKnownKind(server)))) {
       const now = await asOneOfThese(expected === OLLAMA ? undefined : expected);
@@ -857,9 +859,9 @@ export function buildNativeModel(
     if (isForFiles && onlyTalks) {
       throw onlyToTalk();
     }
-    return { is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, shown.context), onlyTalks } };
+    return { is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, shown.context), onlyTalks }, leave: () => {} };
   };
-  const { look, model } = lookedAt(usualModel, see);
+  const { look, model } = lookedAt(usualModel, see, count);
   return {
     ...(asCompany ? keepThinking(usualModel) : { model: isAsked ? model : usualModel, thinking: undefined }),
     settings,
@@ -881,6 +883,8 @@ interface Seen {
   model: Model;
   settings: NativeModel["settings"];
   ready?: Ready;
+  /** The request is over. Until then the server keeps the model that it was loaded for. */
+  leave: () => void;
 }
 
 /**
@@ -890,25 +894,38 @@ interface Seen {
 function lookedAt(
   usual: Model,
   see: (signal: AbortSignal, how: Looking, expected?: Known) => Promise<Seen>,
+  count: ChatCount,
 ): Required<Pick<NativeModel, "model" | "look">> {
   let began: { seen: Seen; how: Looking; /** For the request right behind it. */ isNew: boolean } | undefined;
-  /** For each request. */
-  const before = async (signal = new AbortController().signal): Promise<Partial<Seen>> => {
+  /** For each request. `leave` has to be called when that is over. */
+  const before = async (asked: Parameters<Model["doStream"]>[0]) => {
     if (!began || began.seen.is === "other") {
-      return began?.seen ?? {};
+      return { asked, seen: began?.seen, model: began?.seen.model ?? usual, leave: () => {} };
     }
+    const signal = asked.abortSignal ?? new AbortController().signal;
     const { how, seen: first, isNew } = began;
     began.isNew = false;
     // LM Studio may have unloaded the model since, or loaded another one for another chat.
     const seen = isNew && first.is !== "lm-studio" ? first : await patiently(() => see(signal, how, first.is as Known));
-    if (seen.ready?.id !== first.ready?.id || seen.settings.onlyTalks !== first.settings.onlyTalks) {
-      throw new UnfitServerError("has another model now than when this answer began. Send your message again, or choose another model.");
+    const { leave, ready } = seen;
+    try {
+      if (ready?.id !== first.ready?.id || seen.settings.onlyTalks !== first.settings.onlyTalks) {
+        throw new UnfitServerError("has another model now than when this answer began. Send your message again, or choose another model.");
+      }
+      if (ready?.kind !== "lm-studio" || ready.size === undefined) {
+        return { asked, seen, model: seen.model, leave };
+      }
+      const { longest, read } = await count.roomFor(asked, { id: ready.id, size: ready.size }, signal);
+      return { asked: { ...asked, maxOutputTokens: longest }, seen, model: seen.model, leave, read };
+    } catch (error) {
+      leave();
+      throw error;
     }
-    return seen;
   };
   return {
     look: async (signal, how = {}) => {
       const seen = await see(signal, how);
+      seen.leave();
       began = { seen, how, isNew: true };
       return seen.settings;
     },
@@ -917,19 +934,29 @@ function lookedAt(
       provider: usual.provider,
       modelId: usual.modelId,
       supportedUrls: usual.supportedUrls,
-      async doStream(asked) {
-        const { model = usual, ready } = await before(asked.abortSignal);
-        const { stream, ...rest } = await model.doStream(asked);
-        return { ...rest, stream: stream.pipeThrough(checked(ready)) };
-      },
-      async doGenerate(asked) {
-        const { model = usual, ready } = await before(asked.abortSignal);
-        const answer = await model.doGenerate(asked);
-        const wrong = whatIsWrong(answer.response?.modelId, ready);
-        if (wrong) {
-          throw wrong;
+      async doStream(options) {
+        const { asked, seen, model, leave, read } = await before(options);
+        asked.abortSignal?.addEventListener("abort", leave, { once: true });
+        try {
+          const { stream, ...rest } = await model.doStream(asked);
+          return { ...rest, stream: ended(stream.pipeThrough(checked(seen?.ready, read)), leave) };
+        } catch (error) {
+          leave();
+          throw error;
         }
-        return answer;
+      },
+      async doGenerate(options) {
+        const { asked, seen, model, leave, read } = await before(options);
+        try {
+          const answer = await model.doGenerate(asked);
+          const wrong = whatIsWrong({ modelId: answer.response?.modelId, tokens: answer.usage.inputTokens.total }, seen?.ready, read);
+          if (wrong) {
+            throw wrong;
+          }
+          return answer;
+        } finally {
+          leave();
+        }
       },
     },
   };
@@ -948,21 +975,57 @@ async function patiently<Value>(look: () => Promise<Value>): Promise<Value> {
   }
 }
 
+/** The same stream, which says when it is over in whichever way. */
+function ended<Part>(stream: ReadableStream<Part>, over: () => void): ReadableStream<Part> {
+  const reader = stream.getReader();
+  return new ReadableStream({
+    async pull(out) {
+      try {
+        const { done, value } = await reader.read();
+        if (!done) {
+          out.enqueue(value);
+          return;
+        }
+        out.close();
+      } catch (error) {
+        out.error(error);
+      }
+      over();
+    },
+    async cancel(reason) {
+      over();
+      await reader.cancel(reason);
+    },
+  });
+}
+
 type StreamPart = Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer Part> ? Part : never;
 
-/** LM Studio and llama.cpp answer for a model that they do not have now with one that they have, and only the answer says so. */
-function whatIsWrong(modelId?: string, ready?: Ready): Error | undefined {
-  return modelId !== undefined && ready?.answers.includes(modelId) === false
-    ? new UnfitServerError("answered with another model than the one of this chat. Load that one there again, or choose another model.")
-    : undefined;
+/**
+ * What an answer says of itself that must not be: LM Studio and llama.cpp answer for a model that they do not have now with one that
+ * they have, and LM Studio answers a chat that it has cut.
+ */
+function whatIsWrong({ modelId, tokens }: { modelId?: string; tokens?: number }, ready?: Ready, read?: (tokens: number) => void): Error | undefined {
+  if (modelId !== undefined && ready?.answers.includes(modelId) === false) {
+    return new UnfitServerError("answered with another model than the one of this chat. Load that one there again, or choose another model.");
+  }
+  try {
+    if (tokens) {
+      read?.(tokens); // The SDK can give 0 where nobody counted.
+    }
+  } catch (error) {
+    return error as Error;
+  }
+  return undefined;
 }
 
 /** The parts of an answer up to one that says that it is not to this chat, and that as an error. */
-function checked(ready?: Ready): TransformStream<StreamPart, StreamPart> {
+function checked(ready?: Ready, read?: (tokens: number) => void): TransformStream<StreamPart, StreamPart> {
   const none = { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined };
   return new TransformStream({
     transform(part, out) {
-      const error = part.type === "response-metadata" ? whatIsWrong(part.modelId, ready) : undefined;
+      const says = part.type === "response-metadata" ? { modelId: part.modelId } : part.type === "finish" ? { tokens: part.usage.inputTokens.total } : {};
+      const error = whatIsWrong(says, ready, read);
       if (!error) {
         out.enqueue(part);
         return;
@@ -1031,8 +1094,14 @@ const CROWDED = new RegExp(`${WORDS}(?:${IN_LM_STUDIO})?Context size has been ex
 const NO_PARSER = /requires --enable-auto-tool-choice/i;
 /** Where such words name the room for the answer too: a short chat gets them when that room is as large as the window. */
 const WITH_ANSWER = /(in|for) the (completion|output)|max_(completion_|output_)?tokens/i;
-/** The SDK's words for an answer that just ends, as when a server is killed, and a llama.cpp's own when it is told to stop. */
-const ENDED_EARLY = new RegExp(`${WORDS}(?:Response stream ended without a finish reason|(?:${IN_LM_STUDIO})?server is shutting down)`, "im");
+/**
+ * The SDK's words for an answer that just ends, as when a server is killed, a llama.cpp's own when it is told to stop, and LM Studio's
+ * when somebody takes the model away.
+ */
+const ENDED_EARLY = new RegExp(
+  `${WORDS}(?:Response stream ended without a finish reason|(?:${IN_LM_STUDIO})?server is shutting down|Model unloaded by user|Model (?:is unloaded|does not exist)\\.)`,
+  "im",
+);
 /** How they begin to say that the program that runs a model ended, or was never there: mostly the memory is too small for it. */
 const NOT_RUN = new RegExp(
   `${WORDS}(?:model failed to load|failed to load model|model name=\\S+ failed to load|model requires more system memory|model runner has|(?:timed out waiting for )?llama runner|an error was encountered while running the model)`,

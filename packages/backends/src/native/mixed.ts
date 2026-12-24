@@ -8,6 +8,7 @@ import {
 import { isLoopbackUrl, MixedNameSchema, MixedScopeSchema, type MixedUnavailable, parseBackendId } from "@aaroncx/protocol";
 import { APICallError } from "ai";
 import { z } from "zod";
+import { TooLongError } from "./lm-studio.ts";
 import { UnfitServerError } from "./ollama.ts";
 import {
   baseUrlOf,
@@ -253,6 +254,7 @@ function failure(error: unknown): MixedDestinationFailed {
   const unfit = chain.find((at) => at instanceof UnfitServerError);
   const reason = () => {
     if (unfit) return `the endpoint ${unfit.message}`;
+    if (chain.some((at) => at instanceof TooLongError)) return "the text does not fit the model at the endpoint";
     if (status === 401 || status === 403) return `the endpoint refused the credentials (HTTP ${status})`;
     if (status !== undefined && status >= 300) return `the endpoint answered HTTP ${status}`;
     // Before the status of a success: the SDK gives that to an answer whose connection broke in the middle.

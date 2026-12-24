@@ -319,19 +319,89 @@ const stranger = (kind: ServerKind) =>
   );
 
 /**
- * Looks at a server right before a chat goes there, and loads the model where that has to be. Throws what is wrong with it.
- * Undefined where it is none that monad knows, and `only` says nothing: such a one is asked as any other server.
+ * The chats of this monad at one server, in the order in which they came. LM Studio keeps one model that a chat brought in, and takes
+ * it out in the middle of an answer when another chat needs another model. So whoever has a model loaded there is alone.
  */
-export async function lookForChat(wanted: Wanted, server: OllamaServer, signal: AbortSignal): Promise<Ready | undefined> {
-  const found = await foundFor(wanted, server, signal);
-  if (!found) {
-    return undefined;
+class Room {
+  private readonly inside = new Set<object>();
+  private alone: object | undefined;
+  private waiting: { chat: object; isAlone: boolean; enter: () => void }[] = [];
+
+  /** Waits until `chat` can be there. It gives up the place that it had. */
+  async enter(chat: object, signal: AbortSignal, isAlone = false): Promise<void> {
+    signal.throwIfAborted();
+    this.leave(chat);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const stop = () => {
+      this.leave(chat);
+      resolve();
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    this.waiting.push({ chat, isAlone, enter: resolve });
+    this.next();
+    await promise;
+    signal.removeEventListener("abort", stop);
+    signal.throwIfAborted();
   }
-  const { id, also, fits, context } = await loaded(found, server, signal, wanted);
-  if (wanted.isForFiles && fits === "no-tools") {
-    throw onlyToTalk();
+
+  /** The chat that was alone lets others in, and stays. */
+  share(): void {
+    this.alone = undefined;
+    this.next();
   }
-  return { kind: found.is, id, answers: [id, ...also], size: context, onlyTalks: fits === "no-tools" };
+
+  leave(chat: object): void {
+    this.inside.delete(chat);
+    this.alone = this.alone === chat ? undefined : this.alone;
+    this.waiting = this.waiting.filter((each) => each.chat !== chat);
+    this.next();
+  }
+
+  private next(): void {
+    for (let [first] = this.waiting; first && !this.alone && !(first.isAlone && this.inside.size > 0); [first] = this.waiting) {
+      this.waiting.shift();
+      this.inside.add(first.chat);
+      this.alone = first.isAlone ? first.chat : undefined;
+      first.enter();
+    }
+  }
+}
+const rooms = new Map<string, Room>();
+
+/**
+ * Looks at a server right before a chat goes there, and loads the model where that has to be. Throws what is wrong with it.
+ * Undefined where it is none that monad knows, and `only` says nothing: such a one is asked as any other server. The model stays
+ * until `leave`: no other chat of this monad has another one loaded in its place.
+ */
+export async function lookForChat(wanted: Wanted, server: OllamaServer, signal: AbortSignal): Promise<{ ready: Ready; leave: () => void } | undefined> {
+  const room = rooms.get(server.baseURL) ?? new Room();
+  rooms.set(server.baseURL, room);
+  const chat = {};
+  const leave = () => room.leave(chat);
+  await room.enter(chat, signal);
+  try {
+    let found = await foundFor(wanted, server, signal);
+    if (found?.is === "lm-studio" && !found.held.isLoaded) {
+      await room.enter(chat, signal, true);
+      found = await foundFor(wanted, server, signal); // Somebody may have loaded it while this one waited.
+      found &&= { ...found, held: await loaded(found, server, signal, wanted) };
+      room.share();
+    } else if (found && !found.held.isLoaded) {
+      found = { ...found, held: await loaded(found, server, signal, wanted) }; // A router lets each answer end first.
+    }
+    if (!found) {
+      leave();
+      return undefined;
+    }
+    const { is: kind, held: { id, also, fits, context } } = found;
+    if (wanted.isForFiles && fits === "no-tools") {
+      throw onlyToTalk();
+    }
+    return { ready: { kind, id, answers: [id, ...also], size: context, onlyTalks: fits === "no-tools" }, leave };
+  } catch (error) {
+    leave();
+    throw error;
+  }
 }
 
 interface FoundModel {

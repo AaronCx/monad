@@ -5,16 +5,20 @@
  *
  * - LM Studio says who it is on /lmstudio-greeting, answers a page that it does not have with 200 and an error, and loads a model
  *   when a chat for it comes. A name that it does not know, or a model that it may not load by itself, is answered by another
- *   model that is loaded, with 200 and that one's name.
+ *   model that is loaded, with 200 and that one's name. A model that it loads ends the answers of the one before, and of two that come
+ *   at once one fails.
  * - llama-server looks at no name: whatever is asked for, the model that is loaded answers. As a router it knows the names. While
  *   it loads, every page is a 503. A tool for a model without tools is left out without a word.
  * - vLLM knows its names. An adapter beside its model has that as its parent, and no size. It refuses tools when it was started without a parser for them.
- * - A chat that is too long is refused by all three. An old llama.cpp cuts it (`cuts`).
+ * - llama.cpp and vLLM refuse a chat that is too long. An old llama.cpp cuts it (`cuts`). LM Studio leaves out what is between the first
+ *   message of the person and the last message of all, with 200, and refuses only what is still too long then. For a model of MLX it
+ *   gives no number.
  *
  * What they say to a chat follows from the last message of the person:
  *
  *   "read ..."     a read_file call for README.md, its arguments in pieces, then "result: <its first line>"
  *   "stall ..."    one word, then nothing
+ *   "wait ..."     one word, and the rest when the test says so (`goOn`)
  *   "drop ..."     one word, and the connection ends
  *   "crowd ..."    one word, then llama.cpp's error of a memory that several chats filled together
  *   "quit ..."     one word, then what llama.cpp says when it is told to stop. LM Studio passes on both in its own words
@@ -34,8 +38,10 @@ export interface ServerAsked {
 
 const charsOf = (...sent: unknown[]) => sent.map((each) => JSON.stringify(each ?? "").length).reduce((a, b) => a + b);
 export const tokensOf = (...sent: unknown[]) => Math.ceil(charsOf(...sent) / 4);
+/** About as a real one counts: eight letters of a word are one, and so are three signs, and each digit, with the space before it. */
+const countOf = (text: string) => text.match(/ ?(?:[a-z_]{1,8}|\d|[^a-z_\d ]{1,3})| /gi)?.length ?? 0;
 
-type Delta = Json | "silence" | "gone" | "crowd" | "quit";
+type Delta = Json | "silence" | "wait" | "gone" | "crowd" | "quit";
 
 /** What the model writes, and how it ends. */
 function deltasOf(messages: Json[], hasTools: boolean): { deltas: Delta[]; finish: string } {
@@ -44,6 +50,7 @@ function deltasOf(messages: Json[], hasTools: boolean): { deltas: Delta[]; finis
   const results = messages.slice(at).filter(({ role }) => role === "tool");
   const word = text.split(" ", 1)[0];
   if (word === "stall") return { deltas: [{ content: "one" }, "silence"], finish: "" };
+  if (word === "wait") return { deltas: [{ content: "one" }, "wait", { content: " two" }], finish: "stop" };
   if (word === "drop") return { deltas: [{ content: "one" }, "gone"], finish: "" };
   if (word === "quit") return { deltas: [{ content: "one" }, "quit"], finish: "" };
   if (word === "crowd") return { deltas: [{ content: "one" }, "crowd"], finish: "" };
@@ -63,10 +70,20 @@ function deltasOf(messages: Json[], hasTools: boolean): { deltas: Delta[]; finis
   return { deltas: said.map((content) => ({ content })), finish: "stop" };
 }
 
+interface Answering {
+  /** What it read. */
+  tokens?: number;
+  /** Until the test lets it go on. */
+  goOn?: Promise<unknown>;
+  /** LM Studio's own: the words with which it ends an answer when it takes the model away. */
+  taken?: Promise<string>;
+}
+
 /** An answer in OpenAI's form, by the model that `model` says. */
-function answerOf(body: Json, model: string, hasTools: boolean, asked: ServerAsked, isLmStudio = false): Response {
+function answerOf(body: Json, model: string, hasTools: boolean, asked: ServerAsked, { tokens, goOn, taken }: Answering = {}): Response {
+  const isLmStudio = taken !== undefined;
   const { deltas, finish } = deltasOf(body.messages, hasTools);
-  const usage = { prompt_tokens: tokensOf(body.messages, hasTools ? body.tools : undefined), completion_tokens: 7, total_tokens: 0 };
+  const usage = { prompt_tokens: tokens ?? tokensOf(body.messages, hasTools ? body.tools : undefined), completion_tokens: 7, total_tokens: 0 };
   usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
   const base = { id: "chatcmpl-1", object: "chat.completion.chunk", created: 1_798_099_632, model, system_fingerprint: "fake" };
   if (body.stream !== true) {
@@ -80,6 +97,14 @@ function answerOf(body: Json, model: string, hasTools: boolean, asked: ServerAsk
       async start(controller) {
         for (const delta of deltas) {
           if (delta === "silence") return;
+          if (delta === "wait") {
+            const message = await Promise.race([goOn, taken]);
+            if (typeof message === "string") {
+              controller.enqueue(new TextEncoder().encode(`event: error\ndata: ${JSON.stringify({ error: { message }, message })}\n\n`));
+              return controller.close();
+            }
+            continue;
+          }
           if (delta === "gone") return controller.error(new Error("gone"));
           if (delta === "quit" || delta === "crowd") {
             const error =
@@ -149,6 +174,8 @@ function serve(port: number, answer: (asked: ServerAsked, url: URL) => Response 
     paths: () => requests.map(({ method, path }) => `${method} ${path}`),
     /** The requests that had a chat of monad's loop in them: the ones that load a model have one word. */
     chats: () => requests.filter(({ path, body }) => path === "/v1/chat/completions" && body.stream === true),
+    /** Those that only ask how long a text is. */
+    counts: () => requests.filter(({ path, body }) => path === "/v1/chat/completions" && body.stream !== true && body.messages[0].content !== "Hi"),
     stop: () => server.stop(true),
   };
 }
@@ -182,16 +209,25 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
     key: undefined as string | undefined,
     locked: false,
     loadMs: options.loadMs ?? 0,
+    /** The chats of which it left a part out. */
+    cut: 0,
+    /** Lets the answers go on that wait. */
+    goOn: Promise.withResolvers<void>(),
   };
+  /** Ends the answers that run. */
+  let taken = Promise.withResolvers<string>();
+  let isLoading = false;
   const loadedNow = () => Object.entries(state.models).flatMap(([key, { loaded = {} }]) => Object.entries(loaded).map(([id, size]) => ({ key, id, size })));
   const find = (name: string) => loadedNow().find(({ id }) => id === name) ?? loadedNow().find(({ key }) => key === name);
   const refuse = (message: string, status: number, more: Json = {}) => Response.json({ error: { message, type: "invalid_request", param: "model", ...more } }, { status });
 
   /** Takes every model out of the memory. */
-  function take(): void {
+  function take(words = "Model unloaded by user or API request."): void {
     for (const each of Object.values(state.models)) {
       each.loaded = {};
     }
+    taken.resolve(words);
+    taken = Promise.withResolvers<string>();
   }
 
   /** A model that a chat brings in takes the place of the one before. */
@@ -204,8 +240,13 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
         400,
       );
     }
+    if (isLoading) {
+      return Response.json({ error: { message: "Model does not exist.", type: "internal_error", code: "unknown", param: null } }, { status: 500 });
+    }
+    isLoading = true;
+    take('Engine protocol predict stream returned an error: {"code":503,"message":"server is shutting down","type":"unavailable_error"}');
     await Bun.sleep(state.loadMs);
-    take();
+    isLoading = false;
     model.loaded = { [key]: size };
     return undefined;
   }
@@ -272,15 +313,24 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
       if (!found) {
         return Response.json(NO_MODEL, { status: 400 });
       }
-      const [n_prompt_tokens, n_ctx] = [tokensOf(body.messages, body.tools), found.size];
-      if (n_prompt_tokens > n_ctx) {
+      const n_ctx = found.size;
+      const read = (messages: Json[]) => countOf([JSON.stringify(body.tools ?? ""), ...messages.map(({ role, content, tool_calls }) => `${role} ${content} ${JSON.stringify(tool_calls ?? "")}`)].join("\n"));
+      const all = read(body.messages);
+      const first = body.messages.findIndex(({ role }: Json) => role === "user");
+      const n_prompt_tokens = all < n_ctx ? all : read([...body.messages.slice(0, first + 1), ...body.messages.slice(first + 1).slice(-1)]);
+      if (n_prompt_tokens >= n_ctx && state.models[found.key]?.format === "mlx") {
+        const message = "The number of tokens to keep from the initial prompt is greater than the context length. Try to load the model with a larger context length, or provide a shorter input";
+        return Response.json({ error: message }, { status: 400 });
+      }
+      if (n_prompt_tokens >= n_ctx) {
         const inner = { error: { code: 400, message: `request (${n_prompt_tokens} tokens) exceeds the available context size (${n_ctx} tokens), try increasing it`, type: "exceed_context_size_error", n_prompt_tokens, n_ctx } };
         const message = `Engine protocol predict request returned 400: ${JSON.stringify(inner)}`;
         return body.stream
           ? new Response(`event: error\ndata: ${JSON.stringify({ error: { message }, message })}\n\n`, { headers: { "content-type": "text/event-stream" } })
           : Response.json({ error: message }, { status: 400 });
       }
-      return answerOf(body, found.id, body.tools?.length > 0, asked, true);
+      state.cut += all < n_ctx ? 0 : 1;
+      return answerOf(body, found.id, body.tools?.length > 0, asked, { tokens: n_prompt_tokens, goOn: state.goOn.promise, taken: taken.promise });
     }
     return NO_PAGE(method, path, path.startsWith("/api/v1/") && !state.old ? 404 : 200);
   }, { "x-powered-by": "Express" });

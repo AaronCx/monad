@@ -25,6 +25,7 @@ describe("a turn with a tool", () => {
     expect(said(run)).toBe(RESULT);
     expect(server.paths()).toEqual([
       ...LM_LOOK,
+      ...LM_LOOK, // Once more when no other chat has an answer there.
       "POST /api/v1/chat",
       ...LM_LOOK,
       ...LM_LOOK,
@@ -32,12 +33,12 @@ describe("a turn with a tool", () => {
       ...LM_LOOK,
       "POST /v1/chat/completions",
     ]);
-    expect(server.requests[2]?.body).toEqual({ model: "qwen3-0.6b", input: "Hi", context_length: 32_768, max_output_tokens: 1, store: false });
+    expect(server.requests[4]?.body).toEqual({ model: "qwen3-0.6b", input: "Hi", context_length: 32_768, max_output_tokens: 1, store: false });
     // Nine tenths of the size less the answer is the most of a chat, and a quarter is the longest answer.
     expect(server.chats()[0]?.body).toMatchObject({ model: "qwen3-0.6b", max_tokens: 8192, stream: true });
     expect(server.requests.every(({ authorization }) => authorization === null)).toBe(true);
     await run.prompt("hello");
-    expect(server.paths().slice(11)).toEqual([...LM_LOOK, ...LM_LOOK, "POST /v1/chat/completions"]);
+    expect(server.paths().slice(13)).toEqual([...LM_LOOK, ...LM_LOOK, "POST /v1/chat/completions"]);
   });
 
   test("on llama.cpp: the request has the path of the file, and nobody else sees it", async () => {
@@ -109,7 +110,7 @@ describe("a chat that is too long", () => {
       [VLLM, "vllm", vllm({ models: { "ibm-granite/granite-4.0-350m": 8192 } })],
     ] as const) {
       const run = await on(backend, { [name]: server.port });
-      readme(run, long(12_000));
+      readme(run, long(10_000));
       for (const each of ["read one", "read two", "read three", "read four"]) {
         expect(await run.prompt(each)).toMatchObject({ stopReason: "end_turn" });
       }

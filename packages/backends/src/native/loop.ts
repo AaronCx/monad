@@ -5,6 +5,7 @@ import { NoSuchToolError, streamText, type ToolModelMessage, type ToolResultPart
 import { z } from "zod";
 import { type AcpOutlet, type CallOutcome, TURN_ENDED } from "./acp.ts";
 import { callsApart, cutSaid, type HistoryCall, historyName, messagesFromLog, SAID_LIMIT, stepMessages, wordsAlone } from "./history.ts";
+import { CutChatError } from "./lm-studio.ts";
 import type { Secrets } from "./output.ts";
 import { isTooLong, type NativeModel } from "./provider.ts";
 import { NATIVE_TOOLS, type NativeTool, type ToolContext } from "./tools/index.ts";
@@ -470,6 +471,9 @@ export class Turn {
       // The SDK makes {} of no arguments, and a failure right after a call's name leaves none: it was cut off.
       const isBare = (call: Call) => !argued.has(call.providerId) && Object.keys(call.made?.input ?? {}).length === 0;
       calls.filter(isBare).forEach((call) => Object.assign(call, { made: undefined }));
+    }
+    if (step.failure instanceof CutChatError) {
+      calls.forEach((call) => Object.assign(call, { made: undefined })); // They are of another chat than this one.
     }
     text.end();
     thoughts.end();
