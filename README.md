@@ -52,10 +52,10 @@ mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/clau
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
 sessions work without the Claude adapter.
 
-Run `monad harness` to see what sessions can run on here: Claude Code, and each model for monad's
-[own loop](#the-native-loop), whether a server of yours has it or you chose it. It says whether Claude Code
-is installed and signed in, who gets a chat with each model and whether that is paid by use, which models lack the key or
-address they need and whether a server of yours answers, and prints the command or the reason for what is missing. It starts Claude Code to ask, and costs no model request.
+Run `monad harness` to see what sessions can run on here: Claude Code, [Codex](#codex), and each model for monad's
+[own loop](#the-native-loop), whether a server of yours has it or you chose it. It says whether Claude Code and Codex
+are installed and signed in, who gets a chat with each model and whether that is paid by use, which models lack the key or
+address they need and whether a server of yours answers, and prints the command or the reason for what is missing. It starts the two to ask, and costs no model request.
 A paired phone gets the same list without the names of models that cannot run. A name that looks like an API key is
 offered to no phone and not printed: a key goes under `providers`.
 
@@ -100,6 +100,52 @@ goes there over plain `http`, so do it at home or inside a private network such 
 llama.cpp, vLLM, a gateway) is added in the same way; there you choose the models from its list.
 
 `monad harness` shows all that is set up, `monad run --backend <id>` starts a session on one, and `monad model remove pc` takes it out again.
+
+## Codex
+
+[Codex](https://openai.com/codex) is OpenAI's coding agent, and works with a ChatGPT plan. monad can run it in place of Claude Code: the
+program itself, unmodified, on your computer, while monad keeps the session and asks you. **This is new, and nobody has tried it with a
+real account yet.** It is available on a Mac with Apple's chip and on Linux. Ubuntu since 23.10 does not let programs make the sandbox that
+Codex needs: `monad harness` says so where that is the case, and then no session with Codex starts.
+
+**Sign in, once.** In your terminal:
+
+```sh
+monad harness login codex
+```
+
+Codex shows a link and a code. Open the link on any device, your phone too, sign in to ChatGPT there and type the code. ChatGPT can ask
+you to allow this kind of sign-in in its security settings first. monad's Codex keeps this sign-in in a folder of its own,
+`~/.monad/codex`, and monad never opens it. If you use Codex already, that one stays as it is: neither knows of the other.
+`monad harness logout codex` signs monad's Codex out again.
+
+If you installed monad as a program and not from this source, `monad harness` prints one more command first, which fetches Codex. It takes
+385 to 433 MB, and needs Node.js 22 or later.
+
+**Start a session** in the folder of your project:
+
+```sh
+monad run --backend codex-acp
+```
+
+`monad harness` says at any time how Codex stands and what to do next. Without `--backend` a session runs with Claude Code as before.
+
+**What a yes means.** Codex asks before every command, also one that only reads, and before every change of a file. Nothing happens
+before your yes, and each yes is for that one thing. On the terminal and on the phone you see the command and its folder, or the change line by
+line.
+
+- Codex runs a command in a sandbox at first, where it can write only in the folder of the session and reaches no network. But it can ask
+  to run one without the sandbox, and does not say so in its question. So every question about a command tells you: with a yes it may run outside,
+  where it can do all that you can on this computer. Say yes to a command only if you would run it yourself.
+- When a command failed in the sandbox, Codex can ask again for the same one. The question says so, and that yes is for a run outside.
+- A no to a command goes back to Codex, which goes on. A no to a change ends its answer: write what you want instead.
+- When monad cannot tell all that a change does, for example because it is too large, the question names what is missing, and a phone
+  cannot say yes to it.
+
+A session with Codex is on your paired phone like every other, with its log and its questions. A phone cannot start one yet. Reviews, fix mode
+and mixed sessions stay with what they have, and there is no way to have Codex stop asking. Some of Codex's own commands, such as
+`/review` and `/compact`, work only in Codex's own terminal, and monad says so. Codex does not read the `AGENTS.md` of your project here, and
+has no `run_checks`. [Decision record 0020](docs/decisions/0020-codex-harness.md) has the rest.
 
 ## Start a coding session
 
@@ -229,7 +275,7 @@ process has it, and shows it as busy while one does.
 
 - The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) to
   vendor agents and serves ACP over HTTP to coding clients. It spawns `claude-agent-acp` for
-  Claude sessions. Mixed turns use a separate API.
+  Claude sessions and `codex-acp` for those with Codex. Mixed turns use a separate API.
 - Ordinary coding sessions use an append-only event log. Attaching replays the log and subscribes
   to live events. Mixed sessions have a separate transcript and use `monad mixed show`.
 - Vendor auth stays inside the vendor binaries. monad never stores or forwards an API token for

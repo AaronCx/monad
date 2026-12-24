@@ -157,7 +157,7 @@ message and each call.
   The phone hears the sentence below. The computer also names the file and the setting: `monad permissions` and
   `monad permissions allow auto` say `/home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.` or `monad cannot read <file>.` after it.
 
-monad's own loop has no judge, so it has no `auto` (`harness_cannot`).
+monad's own loop has no judge, so it has no `auto` (`harness_cannot`). Codex has neither `auto` nor `skip` yet (record 0020).
 
 ## Which sessions
 
@@ -177,6 +177,7 @@ is made. What the session is comes first, and the phone last, so that nobody is 
 | `picked_folder` | a folder of an area | A session in a folder that was picked on a phone always asks. This is only possible in a folder that is registered on the computer. |
 | `not_trusted` | any other that is not `trusted` | This session always asks: monad does not know whose code is in its folder. |
 | `harness_cannot` | `auto` with anything but Claude Code | This agent has no judge that could decide by itself. Only Claude Code has one. |
+| `harness_cannot` | `skip` with Codex (record 0020) | With Codex every session asks before each command and each change. That cannot be turned off yet. |
 | `changed_address` | `auto`, see above | This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one. |
 | `version_too_old` | `auto`, see above | The Claude Code that runs here is no version of which monad knows that it can decide by itself. |
 | `model_cannot` | `auto` with a model that turned out to have no such mode | This model has no automatic mode in Claude Code. Choose another one. |

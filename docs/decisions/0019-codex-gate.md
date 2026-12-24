@@ -1,7 +1,7 @@
 # 0019: Codex behind a gate that makes it ask
 
 Date: 2026-12-23
-Status: accepted. The gate is built and tested. Nothing offers Codex to anybody yet: no command, no entry in a list, no phone.
+Status: accepted. The gate is built and tested. Record 0020 has the harness that uses it.
 Context: a person is to pick the harness of a session, and the vendor's own program does the work (record 0016). After Claude
 Code comes Codex. Every session of monad's asks a person before each command, each change of a file and each foreign tool
 (records 0007, 0009 and 0018), so Codex has to do that too, or it is not there.
@@ -38,7 +38,7 @@ goes through the gate. It is `packages/backends/src/codex`:
 | `gate.ts` | what goes through, what is written into it, what Codex has to show, what an answer can be |
 | `trial.ts` | the model server that the gate itself plays for the trial |
 | `run.ts` | the gate as a program: starts Codex, reads both sides, reports |
-| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `ended`, `dispose` |
+| `start.ts` | what a caller uses: `prepareCodexStart`, `confirm`, `opened`, `ended`, `gone`, `dispose` |
 
 ### The pair
 
@@ -190,33 +190,38 @@ is a yes to all that the command does.
 - **A new model of OpenAI's.** It is there only with the next pinned Codex.
 - **The real account.** All of this ran with OpenAI's provider inside Codex, as in a real session, but against a made-up sign-in and one
   made-up server on loopback. That server refuses the lasting connection (websocket) that Codex asks for first, so Codex used plain
-  requests. What the owner's account brings has to be looked at once with a real sign-in before Codex is offered.
+  requests. What a real account brings still has to be looked at once with a real sign-in. Nobody has made one yet (record 0020).
 
 ## What a caller has to do
 
-This is for the next step, which makes a harness out of it.
+`packages/backends/src/codex/backend.ts` does it (record 0020).
 
 - `prepareCodexStart`, start its command with its environment as the whole one, `initialize`, `session/new` or `session/load`, then
   `confirm(session)` before the first message. When a request fails or the program ends, the reason is in `ended()`.
+- **Give a name in `initialize`** (`clientInfo`), without a slash. Codex puts it before its own version, where the gate reads that.
+- **Wait for `gone()`** after the adapter has ended and before the same conversation is opened again: until then it is the old Codex's.
+- **Take a load for done only when `opened(session)` says so.** Where Codex has nothing left of a conversation but its name, the adapter
+  answers a load as if it were there.
 - **Set no mode.** Every `session/set_mode` is refused, also to the mode that the session is in. The way in which Claude Code is started
-  sets a mode each time and ends the start when that fails, so the row of Codex in the table of harnesses needs a way to have none.
+  sets a mode each time and ends the start when that fails. So the row of Codex in the table of harnesses has none.
 - **Say on the card where a command runs.** The title is the command alone. When `rawInput.cwd` is not the session's folder, the card has
   to show it: `rm -rf build` can be meant for any folder.
 - **Say on the card that a command may run outside the sandbox**, from the first question on.
 - **Leave "always" out.** The adapter offers it for a change of a file, and the gate makes it a no.
 - **Give no tool servers, pictures or instructions.** They are dropped or refused.
 - **Without a sign-in** `session/new` fails with `Authentication required`. A sign-in through the adapter is refused. It is the pinned
-  Codex's own `login` with `CODEX_HOME` set to `codexHome()`, which nobody has tried yet.
+  Codex's own `login` with `CODEX_HOME` set to `codexHome()`: `monad harness login codex`.
 - **Keep paths off a phone.** Some sentences of `ended()` hold a folder of the computer.
 
 ## Where Codex is available
 
-`CODEX_PASSED_ON` names the kinds of computer on which every test has passed: a Mac with Apple's chip and Linux on ARM. Anywhere else
+`CODEX_PASSED_ON` names the kinds of computer on which every test has passed: a Mac with Apple's chip, and Linux on ARM and on Intel. Anywhere else
 the sentence, also from `prepareCodexStart`, is `Codex is not available here: on this kind of computer, monad's tests have not shown
 yet that Codex asks before everything it does.` CI runs the tests on Linux, Windows and the Mac, with a made-up server and no
-account. A kind is added when somebody has seen them pass on it. Windows and Linux on Intel passed in CI on
-2026-12-23, and are added when Codex is first offered. On Windows three tests are left out: a folder that cannot be read, a sandbox that
-Linux forbids, and an end by a kill of both programs. Intel's Mac was not run.
+account. A kind is added when somebody has seen them pass on it. Linux on Intel passed in CI on
+2026-12-23. So did Windows, but for three tests that are left out there: a folder that cannot be read, a sandbox that
+Linux forbids, and an end by a kill of both programs. A session rests on the last one, so Windows is not on the list (record 0020).
+Intel's Mac was not run.
 
 ## A new version
 
