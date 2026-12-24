@@ -12,11 +12,19 @@ import { filesOf, type PatchPart } from "./patch.ts";
  * there. A read inside the session's folder goes on without a person. Everything else is asked, or refused by monad.
  */
 export type Decision =
-  | { ask: RequestPermissionRequest; runs?: Command }
+  | Asked
   /** Nobody is asked: it only reads, and inside the session's folder. */
   | { pass: true }
   /** Nobody is asked, and it does not happen. opencode ends its answer there, and this says why. */
   | { refuse: string };
+
+/** What a person is asked, and what the yes is for. */
+export interface Asked {
+  ask: RequestPermissionRequest;
+  /** Where each path of the call leads. The question has it as the model wrote it, and a link in it can lead to another place later. */
+  places: string[];
+  runs?: Command;
+}
 
 /** A command that the gate may let through after a yes. */
 export interface Command {
@@ -169,11 +177,12 @@ export class OpencodeCalls {
 
   /**
    * After a yes: undefined where all is as the person saw it, and otherwise what becomes of the question now. A file that changed
-   * while the question waited would be written over by a text that was made from the old one.
+   * while the question waited would be written over by a text that was made from the old one, and a link that changed leads to a
+   * file that nobody was asked about.
    */
-  answered(params: RequestPermissionRequest, asked: RequestPermissionRequest): Decision | undefined {
+  answered(params: RequestPermissionRequest, asked: Asked): Decision | undefined {
     const now = this.look(params);
-    if ("ask" in now && isDeepStrictEqual(now.ask, asked)) {
+    if (isDeepStrictEqual(now, asked)) {
       this.instructions(params).forEach(({ mark }) => this.given.add(mark));
       return undefined;
     }
@@ -246,6 +255,7 @@ export class OpencodeCalls {
     const { content: _content, ...toolCall } = params.toolCall;
     return {
       ask: { ...params, toolCall: { ...toolCall, name: "exec_command", kind: "execute", title: command, locations: [], rawInput: { command, cwd: folder, description } } },
+      places: [folder],
       runs: { command, folder, timeoutMs },
     };
   }
@@ -275,6 +285,7 @@ export class OpencodeCalls {
             : { content: [{ type: "content", content: { type: "text", text: `With a yes opencode also gives its model ${files}, as instructions that it follows.` } }] }),
         },
       },
+      places: [place],
     };
   }
 
@@ -329,11 +340,11 @@ export class OpencodeCalls {
   }
 
   /** The question of a change, with what this says of its call and no more. */
-  private changing(params: RequestPermissionRequest, call: Partial<RequestPermissionRequest["toolCall"]>, unread: string[]): Decision {
+  private changing(params: RequestPermissionRequest, call: Partial<RequestPermissionRequest["toolCall"]>, unread: string[], places: string[]): Asked {
     const before = params._meta?.[UNREAD_META_KEY];
     const left = [...(typeof before === "string" ? [before] : []), ...unread].join(", ");
     const { rawInput: _input, content: _content, ...toolCall } = params.toolCall;
-    return { ask: { ...params, ...(left === "" ? {} : { _meta: { ...params._meta, [UNREAD_META_KEY]: left } }), toolCall: { ...toolCall, ...call } } };
+    return { ask: { ...params, ...(left === "" ? {} : { _meta: { ...params._meta, [UNREAD_META_KEY]: left } }), toolCall: { ...toolCall, ...call } }, places };
   }
 
   private change(params: RequestPermissionRequest, name: "write_file" | "edit_file", input: Input): Decision {
@@ -347,11 +358,11 @@ export class OpencodeCalls {
           : `opencode asked to write ${shown} and did not show what changes.`,
       );
     }
-    this.placeOf(path);
+    const place = this.placeOf(path);
     const unread: string[] = [];
     // A write is shown as the model wrote it. For opencode leaves out the mark that a text can begin with.
     const content = this.changeAt(path, name === "write_file" ? (input.content as string) : diff.newText, unread);
-    return this.changing(params, { name, kind: "edit", title: `${isThere(path) ? "Change" : "Add"} ${shown}`, locations: [{ path }], content }, unread);
+    return this.changing(params, { name, kind: "edit", title: `${isThere(path) ? "Change" : "Add"} ${shown}`, locations: [{ path }], content }, unread, [place]);
   }
 
   /**
@@ -368,8 +379,9 @@ export class OpencodeCalls {
     if (diffs.length !== parts.length || parts.some((part, index) => diffs[index]?.path !== at(part))) {
       throw new Refused("opencode asked for a patch and did not show all that it changes.");
     }
-    const places = parts.flatMap(({ path, to }) => [path, ...(to === undefined ? [] : [to])]).map((path) => foldLoosely(this.placeOf(this.pathOf(path))));
-    if (new Set(places).size < places.length) {
+    const paths = parts.flatMap(({ path, to }) => [path, ...(to === undefined ? [] : [to])]).map((path) => this.pathOf(path));
+    const places = paths.map((path) => this.placeOf(path));
+    if (new Set(places.map(foldLoosely)).size < places.length) {
       throw new Refused("opencode asked for a patch that names one file twice, and then a text can get lost.");
     }
     const taken = parts.find((part) => (part.kind === "add" || part.to !== undefined) && isThere(at(part)));
@@ -397,11 +409,12 @@ export class OpencodeCalls {
         name: "apply_patch",
         kind: kinds.size === 1 ? first : "edit",
         title: words.slice(0, 3).join(", ") + (more > 0 ? ` and ${more} more` : ""),
-        locations: parts.flatMap(({ path, to }) => [path, ...(to === undefined ? [] : [to])]).map((path) => ({ path: this.pathOf(path) })),
+        locations: paths.map((path) => ({ path })),
         ...(kinds.size === 1 && first === "edit" && content.length > 0 ? {} : { rawInput: words.join("\n") }),
         ...(content.length === 0 ? {} : { content }),
       },
       unread,
+      places,
     );
   }
 }

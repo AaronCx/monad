@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { forever, patch, shell, tool } from "../fixtures/fake-chat.ts";
 import { everyFile, NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN } from "../fixtures/opencode.ts";
@@ -233,6 +233,35 @@ describe.skipIf(NOT_HERE)("what a yes is for", () => {
     });
     expect(asked.map(({ title }) => title)).toEqual(["Add n.txt", "Change n.txt"]);
     expect(bench.read("work/repo/n.txt")).toBe("mine\n");
+  }, LIMIT);
+
+  test("a yes is for the place on the card: one that another link leads to by then is asked about again", async () => {
+    bench.put("user/one/note", "the first note\n");
+    bench.put("user/two/note", "the second note\n");
+    const leadTo = (link: string, place: string) => {
+      rmSync(join(bench.repo, link), { recursive: true, force: true });
+      symlinkSync(join(bench.user, place), join(bench.repo, link));
+    };
+    for (const [link, call, title] of [
+      ["way", tool("read", { path: "way/note" }), "Read way/note"],
+      ["way", tool("grep", { pattern: "note", path: "way" }), "Search way for note"],
+      ["sub", tool("write", { path: "sub/new", content: "x\n" }), "Add sub/new"],
+    ] as const) {
+      leadTo("way", "one");
+      let count = 0;
+      const { asked, ended, requests } = await chat.turn([call], () => {
+        count += 1;
+        if (count === 1) {
+          leadTo(link, "two");
+        }
+        return count === 1 ? "yes" : "no";
+      });
+      expect([asked.length, ended]).toEqual([2, "cancelled"]);
+      expect(asked.map((card) => card.title.startsWith(title))).toEqual([true, true]);
+      expect(asked[1]?.title).toContain(join(bench.user, "two"));
+      expect(JSON.stringify(requests)).not.toContain("the second note");
+    }
+    expect(readdirSync(join(bench.user, "two"))).toEqual(["note"]);
   }, LIMIT);
 
   test("a command that takes longer than its limit ends with all that it started, and opencode does not go on with it alone", async () => {

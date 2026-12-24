@@ -310,7 +310,7 @@ class OpencodeBackend implements SessionBackend {
         this.end();
         return no(params);
       }
-      const now = this.calls.answered(params, decision.ask);
+      const now = this.calls.answered(params, decision);
       if (now === undefined) {
         this.yes.set(params.toolCall.toolCallId, decision.runs && this.letRun(decision.runs));
         return answer;

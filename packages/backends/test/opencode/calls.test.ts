@@ -52,6 +52,15 @@ describe.skipIf(process.platform === "win32")("the questions of opencode", () =>
     }
     return questionCard(decision.ask, folder).card;
   };
+  /** What becomes of a question that a person said yes to after `meanwhile`: undefined where the yes counts. */
+  const afterYes = (params: RequestPermissionRequest, meanwhile: () => void = () => {}): Decision | undefined => {
+    const decision = calls.decide(params);
+    if (!("ask" in decision)) {
+      throw new Error(JSON.stringify(decision));
+    }
+    meanwhile();
+    return calls.answered(params, decision);
+  };
   const refusal = (decision: Decision): string => ("refuse" in decision ? decision.refuse : JSON.stringify(decision));
   const END = " So monad refused it, and that ended opencode's answer. Write a message to go on.";
 
@@ -173,7 +182,7 @@ describe.skipIf(process.platform === "win32")("the questions of opencode", () =>
     const read = question("read", { path: "lib/deep/a.ts" });
     const decision = calls.decide(read);
     expect(cardOf(decision)).toMatchObject({ title: "Read lib/deep/a.ts", reason: "With a yes opencode also gives its model lib/deep/AGENTS.md and lib/AGENTS.md, as instructions that it follows." });
-    expect("ask" in decision && calls.answered(read, decision.ask)).toBeUndefined();
+    expect("ask" in decision && calls.answered(read, decision)).toBeUndefined();
     calls.begin();
     expect(calls.decide(question("read", { path: "lib/deep/a.ts" }))).toEqual({ pass: true });
     // A folder brings its own, and the file itself is what the read is about.
@@ -257,20 +266,44 @@ describe.skipIf(process.platform === "win32")("the questions of opencode", () =>
 
   test("a file that changed while its question waited is asked about again, with what it has now", () => {
     put("repo/a.txt", "one\n");
-    const write = question("write", { path: "a.txt", content: "mine\n" }, diff("a.txt", "mine\n", "one\n"));
-    const decision = calls.decide(write);
-    if (!("ask" in decision)) {
-      throw new Error("no question");
-    }
-    expect(calls.answered(write, decision.ask)).toBeUndefined();
-    put("repo/a.txt", "somebody else's\n");
-    const again = calls.answered(write, decision.ask);
+    const write = () => question("write", { path: "a.txt", content: "mine\n" }, diff("a.txt", "mine\n", "one\n"));
+    expect(afterYes(write())).toBeUndefined();
+    const again = afterYes(write(), () => put("repo/a.txt", "somebody else's\n"));
     expect(again && cardOf(again).changes).toEqual([{ path: join(folder, "a.txt"), old: "somebody else's\n", new: "mine\n" }]);
     // And one that is there now, where there was none.
     const fresh = question("write", { path: "b.txt", content: "mine\n" }, diff("b.txt", "mine\n"));
-    const first = calls.decide(fresh);
-    put("repo/b.txt", "somebody else's\n");
-    expect("ask" in first && calls.answered(fresh, first.ask)).toMatchObject({ ask: { toolCall: { title: "Change b.txt" } } });
+    expect(afterYes(fresh, () => put("repo/b.txt", "somebody else's\n"))).toMatchObject({ ask: { toolCall: { title: "Change b.txt" } } });
+  });
+
+  test("a call whose place is another one than when it was asked about is asked about again, with where it leads now", () => {
+    const leadTo = (place: string) => {
+      rmSync(join(folder, "way"), { recursive: true, force: true });
+      symlinkSync(join(root, place), join(folder, "way"));
+    };
+    for (const place of ["one", "two"]) {
+      put(`${place}/note`);
+      mkdirSync(join(root, place, "part"));
+    }
+    const all: Array<() => RequestPermissionRequest> = [
+      () => question("read", { path: "way/note" }),
+      () => question("grep", { pattern: "x", path: "way" }),
+      () => question("glob", { pattern: "*", path: "way/part" }),
+      () => question("shell", { command: "ls", workdir: "way" }),
+      () => question("write", { path: "way/new", content: "x\n" }, diff("way/new", "x\n")),
+      () => question("write", { path: "way/note", content: "x\n" }, diff("way/note", "x\n")),
+      () => question("edit", { path: "way/note", oldString: "text", newString: "x" }, diff("way/note", "x\n")),
+      () => patch(["*** Add File: way/new", "+x"], diff("way/new", "x\n").content),
+      () => patch(["*** Update File: way/note", "*** Move to: moved", "@@", "-text", "+x"], diff("moved", "x\n").content),
+    ];
+    for (const each of all) {
+      leadTo("one");
+      expect(afterYes(each())).toBeUndefined();
+      const again = afterYes(each(), () => leadTo("two"));
+      expect(again && JSON.stringify(cardOf(again))).toContain(join(root, "two"));
+    }
+    // A folder that was not there when it was asked, and is a link to the outside now.
+    const again = afterYes(question("write", { path: "sub/new", content: "x\n" }, diff("sub/new", "x\n")), () => symlinkSync(join(root, "one"), join(folder, "sub")));
+    expect(again && cardOf(again).title).toBe(`Add sub/new -> ${join(root, "one/new")}`);
   });
 
   test("a patch is read by monad: every part is on the card in words, with its text", () => {
