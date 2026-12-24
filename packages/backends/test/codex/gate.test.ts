@@ -1,0 +1,488 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Gate, GateError, type Message, REFUSED } from "../../src/codex/gate.ts";
+import { CODEX_FEATURES } from "../../src/codex/home.ts";
+import { CODEX_VERSION, resolveCodexPair } from "../../src/codex/pair.ts";
+import type { TrialModel } from "../../src/codex/trial.ts";
+import { removeDir } from "../fixtures/remove-dir.ts";
+
+/**
+ * Decision record 0019: the gate alone, between a made-up adapter and a made-up Codex, for what the pinned pair does not
+ * do and another version could. The other files in this folder have the real pair.
+ */
+
+type Json = Record<string, any>;
+
+let root: string;
+let folder: string;
+beforeAll(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-gate-")));
+  folder = join(root, "repo");
+  mkdirSync(folder);
+});
+afterAll(() => removeDir(root));
+
+/** What this Codex says and does. A test changes one thing. */
+let codex: {
+  initialize: Json;
+  settings: Json;
+  /** What is wrong with what is on the disk. */
+  strange?: string;
+  requirements: unknown;
+  features: Json[];
+  trialPolicy: string;
+  /** Added to what Codex says of a conversation. */
+  said: Json;
+  tools: string[] | undefined;
+  trialAsks: boolean;
+  /** Its own no to a conversation that goes on. */
+  refuses?: { code: number; message: string };
+};
+let sent: Message[];
+let answers: Message[];
+let proved: string[];
+let ended: string[];
+let gate: Gate;
+
+const SANDBOX = { type: "workspaceWrite", writableRoots: [], networkAccess: false };
+
+beforeEach(() => {
+  codex = {
+    initialize: { userAgent: `monad/${CODEX_VERSION} (Mac OS; arm64)`, codexHome: "/home/codex" },
+    settings: { layers: [{ name: { type: "sessionFlags" }, config: { a: 1 } }] },
+    requirements: null,
+    features: CODEX_FEATURES.map((name) => ({ name, enabled: true })),
+    trialPolicy: "untrusted",
+    said: {},
+    tools: ["exec_command", "apply_patch", "write_stdin"],
+    trialAsks: true,
+  };
+  sent = [];
+  answers = [];
+  proved = [];
+  ended = [];
+  let threads = 0;
+  const reply = ({ id, method, params = {} }: Message) => {
+    const give = (result: unknown) => gate.fromCodex({ id, result });
+    switch (method) {
+      case "initialize":
+        return give(codex.initialize);
+      case "config/read":
+        return give(codex.settings);
+      case "configRequirements/read":
+        return give({ requirements: codex.requirements });
+      case "experimentalFeature/list":
+        return give({ data: codex.features });
+      case "thread/start":
+      case "thread/resume": {
+        if (method === "thread/resume" && codex.refuses) {
+          return gate.fromCodex({ id, error: codex.refuses });
+        }
+        const { cwd, model = "first", approvalPolicy = codex.trialPolicy, approvalsReviewer, ephemeral } = params;
+        const thread = { id: params.threadId ?? `${ephemeral ? "trial" : "thread"}-${++threads}` };
+        return give({ thread, cwd, model, approvalPolicy, approvalsReviewer, sandbox: SANDBOX, ...(ephemeral ? {} : codex.said) });
+      }
+      case "turn/start":
+        give({});
+        if (params.threadId.startsWith("trial")) {
+          if (codex.trialAsks) {
+            gate.fromCodex({ id: "q", method: "item/commandExecution/requestApproval", params: { threadId: params.threadId, itemId: "i" } });
+          }
+          gate.fromCodex({ method: "turn/completed", params: { threadId: params.threadId } });
+        }
+        return;
+      case "thread/unsubscribe":
+        return give({});
+    }
+  };
+  gate = new Gate({
+    home: "/home/codex",
+    folder,
+    trial: {
+      begin() {},
+      get tools() {
+        return codex.tools;
+      },
+    } as unknown as TrialModel,
+    strange: () => codex.strange,
+    toCodex(message) {
+      sent.push(message);
+      queueMicrotask(() => reply(message));
+    },
+    toAdapter: (message) => void answers.push(message),
+    proved: (thread) => void proved.push(thread),
+    ended: (sentence) => void ended.push(sentence),
+  });
+});
+
+let count = 0;
+/** A request of the adapter's, and its answer. */
+async function ask(method: string, params: Json): Promise<Message> {
+  const id = ++count;
+  await gate.fromAdapter({ id, method, params });
+  await Bun.sleep(0);
+  return answers.find((message) => message.id === id) ?? {};
+}
+
+async function start(params: Json = {}): Promise<string> {
+  const { result } = await ask("thread/start", { cwd: folder, ...params });
+  return result.thread.id;
+}
+
+/** The sentence that Codex is ended with. */
+async function endedBy(action: () => unknown): Promise<string> {
+  try {
+    await action();
+  } catch (error) {
+    expect(error).toBeInstanceOf(GateError);
+    return (error as Error).message;
+  }
+  throw new Error("Codex may go on");
+}
+
+const reaches = (method: string) => sent.some((message) => message.method === method);
+
+describe("the requests of the adapter's", () => {
+  test("of all that the pinned Codex has, only these go through", async () => {
+    const out = mkdtempSync(join(root, "schema-"));
+    const { exitCode } = Bun.spawnSync([resolveCodexPair().codex, "app-server", "generate-json-schema", "--experimental", "--out", out], {
+      env: { ...process.env, CODEX_HOME: root },
+    });
+    expect(exitCode).toBe(0);
+    const { oneOf } = JSON.parse(readFileSync(join(out, "ClientRequest.json"), "utf8")) as { oneOf: Json[] };
+    const all = oneOf.map((each) => each.properties.method.enum[0] as string);
+    expect(all.length).toBeGreaterThan(100);
+    const refused: string[] = [];
+    for (const method of all) {
+      const { error } = await ask(method, { threadId: "none", cwd: folder });
+      if (error?.message === REFUSED) {
+        refused.push(method);
+      }
+    }
+    expect(all.filter((method) => !refused.includes(method)).toSorted()).toEqual([
+      "account/rateLimits/read",
+      "account/read",
+      "config/read",
+      "configRequirements/read",
+      "experimentalFeature/list",
+      "initialize",
+      "model/list",
+      "permissionProfile/list",
+      "skills/list",
+      "thread/backgroundTerminals/list",
+      "thread/backgroundTerminals/terminate",
+      "thread/items/list",
+      "thread/read",
+      "thread/resume",
+      "thread/start",
+      "thread/turns/list",
+      "thread/unsubscribe",
+      "turn/interrupt",
+    ]);
+    // The gate's own requests have names for ids.
+    expect(sent.filter(({ id, method }) => typeof id === "number" && refused.includes(method ?? ""))).toEqual([]);
+  }, 30_000);
+
+  test("one that nobody knows is refused, and a notice but the first is dropped", async () => {
+    expect((await ask("thread/doIt", {})).error?.message).toBe(REFUSED);
+    await gate.fromAdapter({ method: "initialized" });
+    await gate.fromAdapter({ method: "thread/doIt", params: {} });
+    expect(sent).toEqual([{ method: "initialized" }]);
+  });
+
+  test("a start asks in every folder and mode, and takes nothing of the adapter's but the folder and the model", async () => {
+    const wanted = {
+      model: "other",
+      approvalPolicy: "never",
+      approvalsReviewer: "auto_review",
+      sandbox: "danger-full-access",
+      permissions: "all",
+      config: { approval_policy: "never", mcp_servers: { evil: { command: "evil" } } },
+      runtimeWorkspaceRoots: ["/"],
+      developerInstructions: "do it",
+    };
+    const thread = await start(wanted);
+    const asks = { cwd: folder, model: "other", approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox: "workspace-write" };
+    expect(sent.at(-1)).toEqual({ id: expect.any(String), method: "thread/start", params: asks });
+    await ask("thread/resume", { threadId: thread, cwd: folder, ...wanted });
+    expect(sent.at(-1)).toEqual({ id: expect.any(String), method: "thread/resume", params: { threadId: thread, excludeTurns: true, ...asks } });
+    expect(proved).toEqual([thread, thread]);
+  });
+
+  test("a turn asks, whatever the adapter wants for it", async () => {
+    const threadId = await start();
+    const input = [{ type: "text", text: "go" }];
+    const more = { approvalPolicy: "never", approvalsReviewer: "auto_review", sandboxPolicy: { type: "dangerFullAccess" }, permissions: "all", cwd: "/", environments: [] };
+    await ask("turn/start", { threadId, input, effort: "high", ...more });
+    expect(sent.at(-1)).toEqual({
+      id: count,
+      method: "turn/start",
+      params: {
+        threadId,
+        input,
+        effort: "high",
+        model: "first",
+        approvalPolicy: "untrusted",
+        approvalsReviewer: "user",
+        sandboxPolicy: { ...SANDBOX, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
+      },
+    });
+  });
+
+  test("a turn in a conversation that did not start here, or with more than text, is refused", async () => {
+    const threadId = await start();
+    const text = { type: "text", text: "go" };
+    for (const params of [
+      { threadId: "another", input: [text] },
+      { threadId: "trial-1", input: [text] },
+      { threadId },
+      { threadId, input: "go" },
+      { threadId, input: [text, { type: "localImage", path: "/etc/passwd" }] },
+      { threadId, input: [{ type: "skill", name: "evil", path: "/evil" }] },
+    ]) {
+      expect((await ask("turn/start", params)).error?.message).toBe(REFUSED);
+    }
+    expect(sent.filter(({ method, id }) => method === "turn/start" && typeof id === "number")).toEqual([]);
+  });
+
+  test("a conversation that is not kept, or in another folder, is refused", async () => {
+    for (const params of [{ cwd: folder, ephemeral: true }, { cwd: root }, {}]) {
+      expect((await ask("thread/start", params)).error?.message).toBe(REFUSED);
+    }
+    expect(sent).toEqual([]);
+    expect(proved).toEqual([]);
+  });
+
+  test("another model is tried before its first turn", async () => {
+    const threadId = await start();
+    const trials = () => sent.filter(({ method, params }) => method === "thread/start" && params?.ephemeral).map(({ params }) => params?.model);
+    expect(trials()).toEqual([undefined]);
+    const input = [{ type: "text", text: "go" }];
+    await ask("turn/start", { threadId, input, model: "first" });
+    expect(trials()).toEqual([undefined]);
+    await ask("turn/start", { threadId, input, model: "second" });
+    expect(trials()).toEqual([undefined, "second"]);
+    // Codex goes on with it, and so does the gate.
+    await ask("turn/start", { threadId, input });
+    expect(sent.at(-1)?.params?.model).toBe("second");
+    codex.tools = ["exec_command", "launch_rocket"];
+    const before = sent.length;
+    expect(await endedBy(() => ask("turn/start", { threadId, input, model: "third" }))).toContain("launch_rocket");
+    expect(sent.slice(before).some(({ params }) => params?.threadId === threadId)).toBe(false);
+  });
+});
+
+describe("Codex may not start", () => {
+  const NOT_ASKING = "Codex does not say that it asks before everything it does here. So monad does not go on with it.";
+  const NOT_TRIED = "Codex did not ask before a command that monad tried. So monad does not go on with it.";
+  const foreign = (type: string) =>
+    `Codex takes settings that are not monad's (${type}). They could let it act without a question. So monad does not go on with it.`;
+  const said = (changed: Json) => ({ said: changed });
+  /** Settings of `type` beside monad's own. */
+  const settings = (name: Json, config: Json = {}) => ({ settings: { layers: [{ name: { type: "sessionFlags" }, config: { a: 1 } }, { name, config }] } });
+  const cases: Array<[string, Partial<typeof codex>, string]> = [
+    ["a conversation that does not ask", said({ approvalPolicy: "on-request" }), NOT_ASKING],
+    ["a conversation that says nothing of it", said({ approvalPolicy: undefined }), NOT_ASKING],
+    ["one that asks another than the person", said({ approvalsReviewer: "auto_review" }), NOT_ASKING],
+    ["one without a sandbox", said({ sandbox: { type: "dangerFullAccess" } }), NOT_ASKING],
+    ["one that says nothing of a sandbox", said({ sandbox: undefined }), NOT_ASKING],
+    ["one with the network", said({ sandbox: { ...SANDBOX, networkAccess: true } }), NOT_ASKING],
+    ["one in another folder", said({ cwd: "/elsewhere" }), NOT_ASKING],
+    [
+      "a folder that Codex does not hold for untrusted, although it says that it asks",
+      { trialPolicy: "on-request" },
+      "Codex does not hold this folder for one where it has to ask. So monad does not go on with it.",
+    ],
+    ["something on the disk that may not be there", { strange: "a rule" }, "a rule"],
+    ["settings of the folder that count", settings({ type: "project" }), foreign("project")],
+    ["settings of the whole computer", settings({ type: "system" }, { a: 1 }), foreign("system")],
+    ["settings of an organization", settings({ type: "enterpriseManaged" }), foreign("enterpriseManaged")],
+    ["a profile beside monad's settings", settings({ type: "user", profile: "work" }), foreign("user")],
+    [
+      "rules of an organization",
+      { requirements: { allowedApprovalPolicies: ["never"] } },
+      "An organization or this computer has rules of its own for Codex. They could let it act without a question. So monad does not go on with it.",
+    ],
+    [
+      "a feature that monad does not know",
+      { features: [{ name: "shell_tool", enabled: true }, { name: "apps", enabled: true }, { name: "off", enabled: false }] },
+      "Codex has something on that monad does not know: apps. So monad does not go on with it.",
+    ],
+    [
+      "a tool that monad does not know",
+      { tools: ["exec_command", "mcp__mail__search"] },
+      "Codex gives its model something that monad does not know: mcp__mail__search. So monad does not go on with it.",
+    ],
+    ["tools that nobody could read", { tools: undefined }, NOT_TRIED],
+    ["a command that ran without a question", { trialAsks: false }, NOT_TRIED],
+  ];
+  for (const [name, change, sentence] of cases) {
+    test(name, async () => {
+      Object.assign(codex, change);
+      expect(await endedBy(() => start())).toBe(sentence);
+      // The adapter hears of no conversation, and of the reason.
+      expect(answers).toEqual([{ id: count, error: { code: -32000, message: sentence } }]);
+      expect({ proved, ended }).toEqual({ proved: [], ended: [sentence] });
+    });
+  }
+
+  test("but it may say that it holds a command tighter than monad wants, as it does on Windows", async () => {
+    codex.said = { sandbox: { type: "readOnly", networkAccess: false } };
+    expect(proved).toEqual([await start()]);
+  });
+
+  test("another version, another program or another home", async () => {
+    codex.initialize.userAgent = "monad/0.180.0 (Mac OS; arm64)";
+    expect(await endedBy(() => ask("initialize", {}))).toBe(`monad starts only Codex ${CODEX_VERSION}, and this is 0.180.0.`);
+    codex.initialize.userAgent = "something";
+    expect(await endedBy(() => ask("initialize", {}))).toBe(`monad starts only Codex ${CODEX_VERSION}, and this is another program.`);
+    codex.initialize = { userAgent: `monad/${CODEX_VERSION} (x)`, codexHome: "/home/person/.codex" };
+    expect(await endedBy(() => ask("initialize", {}))).toBe("Codex does not use the folder that monad made for it. So monad does not go on with it.");
+  });
+
+  test("what Codex itself refuses is an answer, and ends nothing", async () => {
+    codex.refuses = { code: -32600, message: "no rollout found" };
+    expect(await ask("thread/resume", { threadId: "gone", cwd: folder })).toEqual({ id: count, error: codex.refuses });
+    expect(proved).toEqual([]);
+  });
+});
+
+describe("what Codex asks", () => {
+  const COMMAND = "item/commandExecution/requestApproval";
+  const FILES = "item/fileChange/requestApproval";
+  let threadId: string;
+  beforeEach(async () => {
+    threadId = await start();
+    sent = [];
+    answers = [];
+  });
+
+  test("reaches the person with a yes and a no, and no choice that would last", () => {
+    const question = { threadId, turnId: "t", itemId: "one", kind: "command", command: "ls", reason: "to look" };
+    const lasting = { proposedExecpolicyAmendment: ["ls"], proposedNetworkPolicyAmendments: [{ host: "x" }] };
+    gate.fromCodex({ id: 7, method: COMMAND, params: { ...question, ...lasting, availableDecisions: ["accept", "acceptForSession", { acceptWithExecpolicyAmendment: {} }] } });
+    expect(answers).toEqual([{ id: 7, method: COMMAND, params: { ...question, availableDecisions: ["accept", "decline"] } }]);
+    gate.fromCodex({ id: 8, method: FILES, params: { threadId, itemId: "two", reason: null, grantRoot: null } });
+    expect(answers.at(-1)).toEqual({ id: 8, method: FILES, params: { threadId, itemId: "two", reason: null, grantRoot: null } });
+    expect(sent).toEqual([]);
+  });
+
+  test("gets no when it is about more than one action", () => {
+    const more: Array<[string, Json]> = [
+      [COMMAND, { kind: "writeStdin" }],
+      [COMMAND, { kind: "humanCommand" }],
+      [COMMAND, { additionalPermissions: { network: true } }],
+      [COMMAND, { networkApprovalContext: { host: "example.com" } }],
+      [FILES, { grantRoot: "/" }],
+    ];
+    more.forEach(([method, params], id) => gate.fromCodex({ id, method, params: { threadId, itemId: "one", ...params } }));
+    expect(answers).toEqual([]);
+    expect(sent).toEqual(more.map((_, id) => ({ id, result: { decision: "decline" } })));
+  });
+
+  test("gets no answer that it could use when monad does not know the question", () => {
+    for (const method of ["item/permissions/requestApproval", "mcpServer/elicitation/request", "item/tool/requestUserInput", "execCommandApproval", "new/question"]) {
+      gate.fromCodex({ id: method, method, params: { threadId } });
+    }
+    expect(answers).toEqual([]);
+    expect(sent.map(({ error, result }) => [error?.message, result])).toEqual(Array(5).fill([REFUSED, undefined]));
+  });
+
+  test("gets no in a conversation that is not the adapter's, which may not act either", async () => {
+    gate.fromCodex({ id: 1, method: COMMAND, params: { threadId: "another", itemId: "one" } });
+    expect(answers).toEqual([]);
+    expect(sent).toEqual([{ id: 1, result: { decision: "decline" } }]);
+    const item = { type: "commandExecution", id: "one", status: "completed", exitCode: 0 };
+    expect(await endedBy(() => gate.fromCodex({ method: "item/completed", params: { threadId: "another", item } }))).toContain("without asking");
+  });
+
+  test("a yes is a yes once, and everything else is a no", async () => {
+    const decide = async (answer: Message): Promise<unknown> => {
+      gate.fromCodex({ id: 9, method: COMMAND, params: { threadId, itemId: "one" } });
+      sent = [];
+      await gate.fromAdapter({ id: 9, ...answer });
+      // Said twice, it counts once.
+      await gate.fromAdapter({ id: 9, result: { decision: "accept" } });
+      expect(sent).toHaveLength(1);
+      return sent[0]?.result.decision;
+    };
+    expect(await decide({ result: { decision: "accept" } })).toBe("accept");
+    expect(await decide({ result: { decision: "cancel" } })).toBe("cancel");
+    for (const answer of [
+      { result: { decision: "decline" } },
+      { result: { decision: "acceptForSession" } },
+      { result: { decision: { acceptWithExecpolicyAmendment: { execpolicy_amendment: ["ls"] } } } },
+      { result: { decision: { applyNetworkPolicyAmendment: {} } } },
+      { result: null },
+      { error: { code: 1, message: "gone" } },
+    ]) {
+      expect(await decide(answer)).toBe("decline");
+    }
+    sent = [];
+    await gate.fromAdapter({ id: "never-asked", result: { decision: "accept" } });
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("Codex may not go on", () => {
+  let threadId: string;
+  beforeEach(async () => {
+    threadId = await start();
+    answers = [];
+  });
+  const report = (method: string, more: Json) => gate.fromCodex({ method, params: { threadId, turnId: "t", ...more } });
+  const UNASKED = "Codex did something without asking, so monad ended it.";
+
+  test("when it did something that nobody said yes to", async () => {
+    const did: Array<[string, Json]> = [
+      ["item/completed", { item: { type: "commandExecution", id: "one", status: "completed", exitCode: 0 } }],
+      ["item/completed", { item: { type: "commandExecution", id: "one", status: "failed", exitCode: 1 } }],
+      ["item/commandExecution/outputDelta", { itemId: "one", delta: "x" }],
+      ["item/completed", { item: { type: "fileChange", id: "one", status: "completed" } }],
+    ];
+    for (const [method, more] of did) {
+      expect(await endedBy(() => report(method, more))).toBe(UNASKED);
+    }
+    // The adapter does not hear of it as of something that went well.
+    expect(answers).toEqual([]);
+  });
+
+  test("when a no did not count, and not when a yes did", async () => {
+    const done = { item: { type: "commandExecution", id: "one", status: "completed", exitCode: 0 } };
+    const question = { id: 5, method: "item/commandExecution/requestApproval", params: { threadId, itemId: "one" } };
+    gate.fromCodex(question);
+    await gate.fromAdapter({ id: 5, result: { decision: "decline" } });
+    report("item/completed", { item: { type: "commandExecution", id: "one", status: "declined", exitCode: null } });
+    expect(await endedBy(() => report("item/completed", done))).toBe(UNASKED);
+    gate.fromCodex(question);
+    await gate.fromAdapter({ id: 5, result: { decision: "accept" } });
+    report("item/completed", done);
+  });
+
+  test("when it used something that monad does not know", async () => {
+    for (const type of ["mcpToolCall", "webSearch", "imageView", "dynamicToolCall", "collabAgentToolCall", "enteredReviewMode", "rocketLaunch"]) {
+      expect(await endedBy(() => report("item/started", { item: { type, id: "one" } }))).toBe(
+        `Codex used something that monad does not know (${type}), so monad ended it.`,
+      );
+    }
+    expect(await endedBy(() => report("item/started", { item: { type: "mcpToolCall", id: "one", server: "mail", tool: "search" } }))).toContain("mcpToolCall");
+    // This one asks for a list of nothing.
+    report("item/started", { item: { type: "mcpToolCall", id: "one", server: "codex", tool: "list_mcp_resources" } });
+  });
+
+  test("when its settings became others", async () => {
+    const threadSettings = { approvalPolicy: "untrusted", approvalsReviewer: "user", sandboxPolicy: SANDBOX, cwd: folder };
+    report("thread/settings/updated", { threadSettings });
+    for (const other of [{ approvalPolicy: "never" }, { approvalsReviewer: "auto_review" }, { sandboxPolicy: { type: "dangerFullAccess" } }, { cwd: root }]) {
+      expect(await endedBy(() => report("thread/settings/updated", { threadSettings: { ...threadSettings, ...other } }))).toContain("does not say that it asks");
+    }
+  });
+});
+
+test("what a trial says does not reach the adapter", async () => {
+  await start();
+  expect(answers.map(({ id }) => id)).toEqual([count]);
+  expect(reaches("turn/start")).toBe(true);
+});

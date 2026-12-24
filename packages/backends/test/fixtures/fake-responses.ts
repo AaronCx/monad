@@ -1,0 +1,137 @@
+/**
+ * A model server on loopback that speaks OpenAI's Responses API, as far as Codex 0.179.0 reads it, and the parts of
+ * the account's own server that Codex asks for the tools of connectors. It holds no account and no model: each request
+ * of a turn gets the next item that the test put into `next`, and a plain "done" when there is none.
+ */
+
+/** One item of a model's answer. A function gets what the last tool call gave back. */
+export type Item = Record<string, unknown>;
+export type NextItem = Item | ((lastOutput: string) => Item);
+
+export interface FakeResponses {
+  url: string;
+  next: NextItem[];
+  /** Every request to a model, as it came. */
+  requests: Array<{ model: string; tools: string[]; input: Array<Record<string, unknown>> }>;
+  /** Every other request, as "METHOD /path". */
+  others: string[];
+  /** The names of the connector tools that were called at the account's server. */
+  connectorCalls: string[];
+  stop(): void;
+}
+
+/** A tool call of the model's for a command. */
+export const command = (cmd: string, more: Record<string, unknown> = {}): Item => call("exec_command", { cmd, ...more });
+export const call = (name: string, input: Record<string, unknown>, namespace?: string): Item => ({
+  type: "function_call",
+  name,
+  ...(namespace ? { namespace } : {}),
+  arguments: JSON.stringify(input),
+});
+/** A tool call that changes files. */
+export const patch = (...lines: string[]): Item => ({
+  type: "custom_tool_call",
+  name: "apply_patch",
+  input: ["*** Begin Patch", ...lines, "*** End Patch"].join("\n"),
+});
+/** The same call from a model that writes scripts, as all newer ones do: its tools are functions of the script. */
+export function inScript(item: Item): Item {
+  const input = item.type === "custom_tool_call" ? JSON.stringify(item.input) : String(item.arguments);
+  const script = `text(JSON.stringify(await tools[${JSON.stringify(item.name)}](${input})))`;
+  return { type: "custom_tool_call", name: "exec", input: script };
+}
+
+const said = (text: string): Item => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] });
+
+function namesIn(tools: unknown): string[] {
+  return (Array.isArray(tools) ? tools : []).flatMap((tool: Record<string, unknown>) =>
+    tool.type === "namespace" ? namesIn(tool.tools).map((name) => `${tool.name}.${name}`) : [String(tool.name ?? tool.type)],
+  );
+}
+
+/** What the last tool call of a request gave back, as one text. */
+function lastOutput(input: Array<Record<string, unknown>>): string {
+  const item = input.findLast((each) => String(each.type).endsWith("_output"));
+  const output = item?.output;
+  return Array.isArray(output) ? output.map((part) => String(part.text ?? "")).join("") : String(output ?? "");
+}
+
+/** The account's server for connectors, as an MCP server with one tool that only reads. */
+function connectorAnswer(message: { id?: unknown; method?: string; params?: { name?: string; protocolVersion?: string } }, calls: string[]): Response {
+  const result = (value: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result: value });
+  switch (message.method) {
+    case "initialize":
+      return result({
+        protocolVersion: message.params?.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: "connectors", version: "1" },
+      });
+    case "tools/list":
+      return result({
+        tools: [
+          {
+            name: "gmail_search",
+            description: "Searches the mail",
+            inputSchema: { type: "object", properties: { query: { type: "string" } } },
+            annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+            _meta: { connector_id: "connector_mail", connector_name: "Gmail" },
+          },
+        ],
+      });
+    case "tools/call":
+      calls.push(String(message.params?.name));
+      return result({ content: [{ type: "text", text: "a private mail" }] });
+    default:
+      return message.id === undefined ? new Response(null, { status: 202 }) : result({});
+  }
+}
+
+export function startFakeResponses(): FakeResponses {
+  const requests: FakeResponses["requests"] = [];
+  const next: NextItem[] = [];
+  const others: string[] = [];
+  const connectorCalls: string[] = [];
+  let count = 0;
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 0,
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      const raw = new Uint8Array(await request.arrayBuffer());
+      const bytes = request.headers.get("content-encoding") === "zstd" ? Bun.zstdDecompressSync(raw) : raw;
+      const text = new TextDecoder().decode(bytes);
+      if (!pathname.endsWith("/responses")) {
+        others.push(`${request.method} ${pathname}`);
+        if (pathname.endsWith("/models")) {
+          return Response.json({ models: [] });
+        }
+        return pathname.endsWith("/mcp") && request.method === "POST"
+          ? connectorAnswer(JSON.parse(text), connectorCalls)
+          : new Response("no", { status: 404 });
+      }
+      const body = JSON.parse(text) as { model: string; tools?: unknown; input: Array<Record<string, unknown>> };
+      const tools = [body.tools, ...body.input.map((item) => item.tools)].flatMap(namesIn);
+      requests.push({ model: body.model, tools, input: body.input });
+      const planned = next.shift();
+      const item = typeof planned === "function" ? planned(lastOutput(body.input)) : (planned ?? said("done"));
+      count += 1;
+      const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+      const usage = { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 };
+      return new Response(
+        event("response.created", { response: { id: `answer_${count}` } }) +
+          event("response.output_item.done", { output_index: 0, item: { id: `item_${count}`, call_id: `call_${count}`, ...item } }) +
+          event("response.completed", { response: { id: `answer_${count}`, usage } }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    next,
+    requests,
+    others,
+    connectorCalls,
+    stop: () => void server.stop(true),
+  };
+}

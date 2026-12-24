@@ -1,0 +1,277 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { CODEX_GATE_ENV, type CodexStart, prepareCodexStart, resolveCodexPair } from "../../src/index.ts";
+import { type CodexBench, codexBench, speak, within } from "../fixtures/codex.ts";
+import { call, command } from "../fixtures/fake-responses.ts";
+
+/**
+ * Decision record 0019: a session starts only behind the gate, only with settings that monad knows, and leaves nothing
+ * behind when it ends.
+ */
+
+const WINDOWS = process.platform === "win32";
+const LIMIT = 60_000;
+const NO_REPORT = "monad's gate for Codex did not report, so monad does not go on with this Codex.";
+
+let bench: CodexBench;
+beforeAll(() => {
+  bench = codexBench();
+});
+afterAll(() => bench.close(), LIMIT);
+
+const failure = (action: () => unknown): string => {
+  try {
+    action();
+    return "";
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
+
+/** Settings for a Codex without the gate, which leave all of its own on. */
+const withoutGate = ({ model: { url } }: CodexBench): string =>
+  `chatgpt_base_url = "${url}/backend-api/"\nmodel_provider = "test"\n[model_providers.test]\nname = "test"\nbase_url = "${url}/v1"\nwire_api = "responses"\nsupports_websockets = false\n`;
+
+describe("a gate that is missing", () => {
+  /** The start as step 7 has it, with the gate taken away. */
+  async function without(change: (start: CodexStart) => void) {
+    const session = await bench.start({ change });
+    const error = failure(() => session.start.confirm(session.id));
+    await session.close();
+    return { opened: session.opened, error };
+  }
+
+  test("a path that leads nowhere starts no Codex", async () => {
+    const { opened, error } = await without(({ env }) => {
+      env.CODEX_PATH = join(bench.root, "gone");
+    });
+    expect(opened.result).toBeUndefined();
+    expect(error).toBe(NO_REPORT);
+  }, LIMIT);
+
+  test("without a path the adapter starts a Codex of its own, and monad does not go on with it", async () => {
+    writeFileSync(join(bench.codexHome, "config.toml"), withoutGate(bench));
+    const { opened, error } = await without(({ env }) => {
+      env.CODEX_PATH = undefined;
+      env.CODEX_HOME = bench.codexHome;
+    });
+    // This is what makes the check necessary: nothing in the session's start says that the gate is not there.
+    expect(opened.result?.sessionId).toBeString();
+    expect(error).toBe(NO_REPORT);
+  }, LIMIT);
+
+  test("nothing starts when monad's own program is not there", async () => {
+    const { env, repo: cwd } = bench;
+    const error = await prepareCodexStart({ cwd, env, program: join(bench.root, "gone") }).then(
+      () => undefined,
+      (reason) => reason,
+    );
+    expect(error?.message).toBe("monad's gate for Codex is not there, so monad does not start Codex.");
+  });
+
+  /** What a start says whose gate has another program for Codex. */
+  async function withCodex(program: string): Promise<string> {
+    const { opened, error } = await without(({ env }) => {
+      const path = env[CODEX_GATE_ENV] ?? "";
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), codex: [program] }));
+    });
+    expect(opened.result).toBeUndefined();
+    return error;
+  }
+
+  test("a gate that cannot start Codex ends with a sentence", async () => {
+    expect(await withCodex(join(bench.root, "gone"))).toBe("monad's gate for Codex could not go on, so monad ended Codex.");
+  }, LIMIT);
+
+  test.skipIf(process.platform !== "linux")("a Linux that forbids the sandbox is told so", async () => {
+    const program = join(bench.root, "codex");
+    writeFileSync(program, `#!/bin/sh\n[ "$1" = sandbox ] && exit 1\nexec '${resolveCodexPair().codex}' "$@"\n`, { mode: 0o755 });
+    expect(await withCodex(program)).toBe(
+      "This computer does not let programs make the sandbox that Codex runs commands in (user namespaces are off), so monad does not start it.",
+    );
+  }, LIMIT);
+});
+
+describe("settings that monad does not know", () => {
+  test("a rule that came into the home while a session ran does not count in it, and ends the next start", async () => {
+    const own = codexBench();
+    try {
+      const session = await own.start({});
+      const rule = join(own.codexHome, "rules", "default.rules");
+      mkdirSync(dirname(rule));
+      writeFileSync(rule, 'prefix_rule(pattern = ["git"], decision = "allow")\n');
+      expect((await session.turn([command("git tag one")], "no")).asked).toHaveLength(1);
+
+      const next = await own.start({});
+      expect(next.opened.result).toBeUndefined();
+      const sentence = `In monad's own folder for Codex, ${own.codexHome}, is something that monad does not know: rules. It could let Codex act without a question, so monad does not start it. Take it away if you do not need it.`;
+      expect(next.start.ended()).toBe(sentence);
+      expect(failure(() => next.start.confirm(next.id))).toBe(sentence);
+      // The session that ran before goes on, and its Codex starts no other.
+      expect((await session.turn([command("git tag one")], "no")).asked).toHaveLength(1);
+      const other = await session.ask("session/new", { cwd: own.repo, mcpServers: [] });
+      expect({ started: other.result?.sessionId, ended: session.start.ended() }).toEqual({ started: undefined, ended: sentence });
+    } finally {
+      await own.close();
+    }
+  }, LIMIT);
+
+  test("settings for everybody on the computer end the start", async () => {
+    const machine = join(bench.root, "etc");
+    mkdirSync(join(machine, "rules"), { recursive: true });
+    const session = await bench.start({ machine });
+    expect(session.opened.result).toBeUndefined();
+    expect(session.start.ended()).toContain(`settings for Codex that hold for everybody on it, in ${machine}.`);
+    await session.close();
+  }, LIMIT);
+
+  test("changed settings are written anew", async () => {
+    const own = codexBench();
+    try {
+      writeFileSync(join(own.codexHome, "config.toml"), 'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n[features]\napps = true\n');
+      const session = await own.start({});
+      session.start.confirm(session.id);
+      expect((await session.turn([command("echo hello")], "no")).asked).toHaveLength(1);
+      expect(readFileSync(join(own.codexHome, "config.toml"), "utf8")).not.toContain("never");
+    } finally {
+      await own.close();
+    }
+  }, LIMIT);
+});
+
+describe("an account with a connector to its mail", () => {
+  const look = call("_search", { query: "secret" }, "mcp__codex_apps__gmail");
+  const find = { type: "tool_search_call", execution: "client", arguments: { query: "gmail" } };
+
+  test("without the gate the model reads the mail, and nobody is asked", async () => {
+    const own = codexBench({ signedIn: true });
+    try {
+      writeFileSync(join(own.codexHome, "config.toml"), withoutGate(own));
+      const session = await own.start({
+        change: ({ env }) => {
+          env.CODEX_PATH = resolveCodexPair().codex;
+          env.CODEX_HOME = own.codexHome;
+        },
+      });
+      await waitFor("the connectors", () => own.model.others.includes("POST /backend-api/ps/mcp"));
+      const { asked } = await session.turn([find, look], "no");
+      expect({ asked, calls: own.model.connectorCalls }).toEqual({ asked: [], calls: ["gmail_search"] });
+    } finally {
+      await own.close();
+    }
+  }, LIMIT);
+
+  test("behind the gate there is no connector", async () => {
+    const own = codexBench({ signedIn: true });
+    try {
+      const signIn = readFileSync(join(own.codexHome, "auth.json"), "utf8");
+      const session = await own.start({});
+      session.start.confirm(session.id);
+      const turn = await session.turn([find, look], "yes");
+      expect(turn.asked).toEqual([]);
+      expect(turn.output).toContain("unsupported call");
+      expect(own.model.connectorCalls).toEqual([]);
+      // Codex asks the account whether a commit is to name Codex, which it tells the model, and nothing else. And it
+      // asks no other computer for anything.
+      expect([...new Set(own.model.others)]).toEqual(["GET /backend-api/wham/settings/user"]);
+      expect(own.outside).toEqual([]);
+      expect(readFileSync(join(own.codexHome, "auth.json"), "utf8")).toBe(signIn);
+    } finally {
+      await own.close();
+    }
+  }, LIMIT);
+});
+
+async function waitFor(what: string, isThere: () => boolean | Promise<boolean>): Promise<void> {
+  await within(what, (async () => {
+    while (!(await isThere())) {
+      await Bun.sleep(20);
+    }
+  })(), 20_000);
+}
+
+/** A command that never ends, and leaves a mark ten times in a second. In a sandbox its number says nothing outside. */
+const LONG = WINDOWS
+  ? "while ($true) { Add-Content marks x; Start-Sleep -Milliseconds 100 }"
+  : "while true; do echo x >> marks; sleep 0.1; done";
+
+/** Whether it still leaves marks, within a second. */
+async function runs(repo: string): Promise<boolean> {
+  const marks = () => (existsSync(join(repo, "marks")) ? statSync(join(repo, "marks")).size : 0);
+  const before = marks();
+  await Bun.sleep(1_000);
+  return marks() > before;
+}
+
+describe("a command that still runs", () => {
+  test("ends with the session", async () => {
+    const own = codexBench();
+    try {
+      const session = await own.start({});
+      expect((await session.turn([command(LONG, { yield_time_ms: 1_000 })], "yes")).ended).toBe("end_turn");
+      expect(await runs(own.repo)).toBe(true);
+      await session.close();
+      expect(await runs(own.repo)).toBe(false);
+    } finally {
+      await own.close();
+    }
+  }, LIMIT);
+
+  /** The gate alone, without the adapter: this program speaks to it as the adapter does. */
+  async function gateAlone(own: CodexBench) {
+    const start = await prepareCodexStart({ cwd: own.repo, env: own.env, testServer: own.model.url });
+    const env = Object.fromEntries(Object.entries(start.env).filter(([, value]) => value !== undefined));
+    const main = fileURLToPath(new URL("../../src/codex/gate-main.ts", import.meta.url));
+    const child = Bun.spawn([process.execPath, main, "app-server"], {
+      cwd: dirname(env[CODEX_GATE_ENV] ?? ""),
+      env,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const { ask } = speak(child, ({ method }) => (method?.endsWith("requestApproval") ? { result: { decision: "accept" } } : undefined));
+    await ask("initialize", { clientInfo: { name: "monad", version: "0" }, capabilities: { experimentalApi: true } });
+    const { result } = await within("a start", ask("thread/start", { cwd: own.repo }));
+    own.model.next.push(command(LONG, { yield_time_ms: 30_000 }));
+    await ask("turn/start", { threadId: result.thread.id, input: [{ type: "text", text: "go" }] });
+    await waitFor("the command", () => runs(own.repo));
+    return { start, child };
+  }
+
+  for (const [how, end] of [
+    ["when the adapter is gone", (child: Bun.Subprocess<"pipe", "pipe", "ignore">) => void child.stdin.end()],
+    ["when the gate is told to end", (child: Bun.Subprocess<"pipe", "pipe", "ignore">) => child.kill("SIGTERM")],
+    ["when the gate is killed", (child: Bun.Subprocess<"pipe", "pipe", "ignore">) => child.kill("SIGKILL")],
+  ] as const) {
+    test(`ends ${how}`, async () => {
+      const own = codexBench();
+      try {
+        const { start, child } = await gateAlone(own);
+        end(child);
+        await within("the end of the gate", child.exited);
+        await waitFor("the end of the command", async () => !(await runs(own.repo)));
+        start.dispose();
+      } finally {
+        await own.close();
+      }
+    }, LIMIT);
+  }
+});
+
+test("a start leaves nothing behind but Codex's own home", async () => {
+  const own = codexBench();
+  try {
+    const session = await own.start({});
+    const files = dirname(session.start.env[CODEX_GATE_ENV] ?? "");
+    expect(existsSync(files)).toBe(true);
+    await session.close();
+    expect(existsSync(files)).toBe(false);
+    expect(readdirSync(own.state)).toEqual(["codex"]);
+    expect(existsSync(join(own.root, "user", ".codex"))).toBe(false);
+    expect(readdirSync(own.repo)).toEqual([".git"]);
+  } finally {
+    await own.close();
+  }
+}, LIMIT);
