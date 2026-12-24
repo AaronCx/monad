@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CodexLookOptions, codexLooks, lookAtCodex, resolveCodexPair } from "../../src/index.ts";
-import { type CodexBench, codexBench, THIS_KIND } from "../fixtures/codex.ts";
+import { type CodexBench, codexBench, THIS_KIND, within } from "../fixtures/codex.ts";
 import { codexMonad } from "../fixtures/codex-monad.ts";
 
 /**
@@ -15,7 +15,6 @@ const LIMIT = 90_000;
 const SIGNED_OUT = "Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)";
 const STOPPED = "monad does not start Codex the way this computer is set up. For the reason run there: monad harness";
 const NO_START = "Codex does not start. For the reason run on the computer: monad harness";
-const ASK_AGAIN = "monad does not know yet how Codex stands. Open the list again in a moment.";
 const CHECK = "GET /backend-api/wham/accounts/check";
 
 const closers: Array<() => unknown> = [];
@@ -74,6 +73,8 @@ test("ready: the gate held and somebody is signed in, with the models that a ses
   const offered = (monad.store.writing.catalog(await monad.open()) as { models: typeof models }).models;
   expect(models.map(({ efforts: _efforts, ...model }) => model)).toEqual(offered.map(({ efforts: _efforts, ...model }) => model));
   expect(models[0]?.efforts).toEqual(offered[0]?.efforts as string[]);
+  // A start that names an effort and no model is judged by all of them (writing.ts in the daemon): the model that Codex takes by itself, the first, has each.
+  expect(models[0]?.efforts).toEqual(expect.arrayContaining(models.flatMap(({ efforts = [] }) => efforts)));
   expect(models.filter(({ efforts = [] }) => efforts.length === 0)).toEqual([]);
 }, LIMIT);
 
@@ -82,6 +83,13 @@ test("nobody is signed in: the command that signs in, and the gate is not starte
   rmSync(join(bench.codexHome, "auth.json"));
   expect(await lookAtCodex(options)).toEqual({ state: "not_signed_in", hint: SIGNED_OUT, version: "0.179.0" });
   expect([bench.model.others, left()]).toEqual([[], []]);
+}, LIMIT);
+
+test("a sign-in that is there and names no account is none, as a session says", async () => {
+  const { bench, options, left } = setUp();
+  writeFileSync(join(bench.codexHome, "auth.json"), "{}");
+  expect(await lookAtCodex(options)).toEqual({ state: "not_signed_in", hint: SIGNED_OUT, version: "0.179.0" });
+  expect(left()).toEqual([]);
 }, LIMIT);
 
 describe("Codex cannot be had", () => {
@@ -122,6 +130,8 @@ describe.skipIf(WINDOWS)("the gate does not hold", () => {
   test("where Codex stands without one: a request that the gate refuses gets through, and it is not ready", async () => {
     const { bench, options, left } = setUp();
     const { codex } = resolveCodexPair(bench.env);
+    // With the settings that a look before it left there: without them it takes the sign-in for none.
+    expect((await lookAtCodex(options)).state).toBe("ready");
     const bare = program(bench, "bare", [`CODEX_HOME="${bench.codexHome}" exec "${codex}" "$@"`]);
     const { detail, ...look } = await lookAtCodex({ ...options, program: bare });
     expect(look).toEqual({ state: "not_available", hint: STOPPED, version: "0.179.0" });
@@ -129,13 +139,21 @@ describe.skipIf(WINDOWS)("the gate does not hold", () => {
     expect(left()).toEqual([]);
   }, LIMIT);
 
-  test("where the program in its place says nothing of a conversation", async () => {
+  test("where it says nothing of a conversation in the place where monad looks", async () => {
     const { bench, options, left } = setUp();
-    // It refuses what is to be refused, and reports nothing.
-    const refuses = `{"id":2,"error":{"code":-32000,"message":"monad does not let Codex do this. Nothing was done, and the conversation goes on."}}`;
-    const quiet = program(bench, "quiet", ['read a; echo \'{"id":1,"result":{}}\'; read b; read c', `echo '${refuses}'`, 'read d; echo \'{"id":3,"result":{"data":[]}}\'', 'read e; echo \'{"id":4,"result":{"thread":{"id":"one"}}}\'; read f']);
-    expect(await lookAtCodex({ ...options, program: quiet })).toMatchObject({ state: "not_available", hint: STOPPED, detail: "monad's gate for Codex did not report, so monad does not go on with this Codex." });
-    expect(left()).toEqual([]);
+    const elsewhere = join(bench.root, "elsewhere");
+    mkdirSync(elsewhere);
+    const gate = join(import.meta.dir, "../../src/codex/gate-main.ts");
+    const quiet = program(bench, "quiet", [`cp "$MONAD_CODEX_GATE" "${elsewhere}/gate.json"; cd "${elsewhere}"`, `MONAD_CODEX_GATE="${elsewhere}/gate.json" exec "${process.execPath}" "${gate}" "$@"`]);
+    const { detail, ...look } = await lookAtCodex({ ...options, program: quiet });
+    expect(look).toEqual({ state: "not_available", hint: STOPPED, version: "0.179.0" });
+    expect(detail).toBe("monad's gate for Codex did not report, so monad does not go on with this Codex.");
+    // Nobody waits for a gate that did not say which process it is. It ends by itself.
+    await within("the end of the gate", (async () => {
+      while (left().length > 0) {
+        await Bun.sleep(10);
+      }
+    })());
   }, LIMIT);
 });
 
@@ -147,7 +165,18 @@ describe.skipIf(WINDOWS)("Codex", () => {
     const ends = program(bench, "ends", [`case "$1" in app-server) echo "nobody@example.com" >&2; exit 3;; esac`, `exec "${codex}" "$@"`]);
     const { detail, ...look } = await lookAtCodex({ ...options, pair: { adapter, codex: ends } });
     expect(look).toEqual({ state: "unreachable", hint: NO_START, version: "0.179.0" });
-    expect(detail).not.toContain("nobody@example.com");
+    expect(detail).toEndWith(`${adapter} did not start Codex, or ended before it had.`);
+    expect(left()).toEqual([]);
+  }, LIMIT);
+
+  test("has an adapter that is not whole: every session fails, and so does the look", async () => {
+    const { bench, options, left } = setUp();
+    const { adapter, codex } = resolveCodexPair(bench.env);
+    const half = join(bench.root, "half.js");
+    writeFileSync(half, readFileSync(adapter, "utf8").slice(0, 1_000_000));
+    const { detail, ...look } = await lookAtCodex({ ...options, pair: { adapter: half, codex } });
+    expect(look).toEqual({ state: "unreachable", hint: NO_START, version: "0.179.0" });
+    expect(detail).toContain(half);
     expect(left()).toEqual([]);
   }, LIMIT);
 
@@ -157,7 +186,8 @@ describe.skipIf(WINDOWS)("Codex", () => {
     const mark = join(bench.root, "began");
     const hangs = program(bench, "hangs", [`case "$1" in app-server) touch "${mark}"; exec sleep 600;; esac`, `exec "${codex}" "$@"`]);
     const pair = { adapter, codex: hangs };
-    expect(await lookAtCodex({ ...options, pair, limitMs: 3000 })).toEqual({ state: "unknown", hint: ASK_AGAIN, version: "0.179.0" });
+    // A session could not start either, so this is no state in which somebody shall try one.
+    expect(await lookAtCodex({ ...options, pair, limitMs: 3000 })).toEqual({ state: "unreachable", hint: NO_START, version: "0.179.0", detail: "it did not answer within 3 seconds." });
     expect([existsSync(mark), left()]).toEqual([true, []]);
     rmSync(mark);
     const stop = new AbortController();
@@ -177,9 +207,9 @@ describe("one look after the other", () => {
     let now = 0;
     const look = codexLooks(options, () => now);
     /** Codex asks the account's server when it starts, and so a try of the gate is seen there. */
-    const tried = async () => {
+    const tried = async (again?: boolean) => {
       bench.model.others.length = 0;
-      const { state } = await look(options.signal);
+      const { state } = await look(options.signal, again);
       return [state, bench.model.others.includes(CHECK)];
     };
     expect(await tried()).toEqual(["ready", true]);
@@ -199,6 +229,9 @@ describe("one look after the other", () => {
     expect(await tried()).toEqual(["not_available", false]);
     rmSync(join(bench.codexHome, "rules"), { recursive: true });
     expect(await tried()).toEqual(["ready", true]);
+    expect(await tried()).toEqual(["ready", false]);
+    // Somebody wants to know it now.
+    expect(await tried(true)).toEqual(["ready", true]);
     expect(await tried()).toEqual(["ready", false]);
     // Another sign-in took the place of the last one, and no look saw anything between the two.
     utimesSync(signIn, 2, 2);

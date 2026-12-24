@@ -1,15 +1,17 @@
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ENGINE_VERSION } from "@aaroncx/checks";
+import type { BackendHooks } from "@aaroncx/engine";
 import type { BackendState, HarnessState, ModelChoice } from "@aaroncx/protocol";
+import { AcpClientBackend } from "../acp-client.ts";
 import { defaultChildEnv } from "../claude.ts";
 import { type HarnessLook, lookAtHarness } from "../harness.ts";
-import { GateError, type Message, REFUSED } from "./gate.ts";
-import { CODEX_HARNESS, SIGN_IN } from "./harness.ts";
+import { aboutOf, CLIENT, isSignedOut } from "./backend.ts";
+import { GateError, REFUSED } from "./gate.ts";
+import { CODEX_HARNESS, effortsHere, SIGN_IN } from "./harness.ts";
 import { codexHome, machineFolder, strangeSettings } from "./home.ts";
 import { type CodexPair, codexUnavailable } from "./pair.ts";
-import { messagesOf, requireSandbox } from "./run.ts";
+import { requireSandbox } from "./run.ts";
 import { type CodexStart, type CodexStartOptions, prepareCodexStart } from "./start.ts";
 
 type Env = Record<string, string | undefined>;
@@ -43,7 +45,7 @@ export interface CodexLookOptions extends Pick<CodexStartOptions, "passedOn" | "
   limitMs?: number;
 }
 
-/** A look takes a second. One that takes this long hangs. */
+/** A look takes a second or two. One that takes this long hangs. */
 const LOOK_LIMIT_MS = 30_000;
 
 export interface WhyNoCodexOptions extends Pick<CodexLookOptions, "env" | "passedOn" | "machine"> {
@@ -77,171 +79,132 @@ export async function whyNoCodex({ env = process.env, passedOn, machine = machin
   }
 }
 
-/** Fails as soon as the signal says so, and never ends otherwise. */
-function untilAborted(signal: AbortSignal): Promise<never> {
-  return new Promise((_, reject) => {
-    signal.throwIfAborted();
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
-}
+/** Nobody asks anything of the conversation of a look, and nothing of it is kept. */
+const NOBODY: BackendHooks = {
+  onUpdate: () => {},
+  requestPermission: async () => ({ outcome: { outcome: "cancelled" } }),
+  setAgentSessionId: () => {},
+  onError: () => {},
+  onVendorModeChange: () => {},
+  replayLog: () => [],
+};
 
-/** What Codex calls a model, as its adapter shows it: the test of the look compares the two. */
-const shown = (name: string): string =>
-  !/^gpt-/i.test(name)
-    ? name
-    : name
-        .slice("gpt-".length)
-        .split(/[-/]+/)
-        .filter(Boolean)
-        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(" ");
-
-interface ListedModel {
-  id: string;
-  displayName: string;
-  description?: string;
-  supportedReasoningEfforts: Array<{ reasoningEffort: string }>;
-}
-
-const choiceOf = ({ id, displayName, description, supportedReasoningEfforts }: ListedModel): ModelChoice => ({
-  id,
-  name: shown(displayName),
-  ...(description ? { description } : {}),
-  efforts: supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort),
-});
+/** The least of the adapter's modes, for each of monad's. */
+const LEAST = { interactive: "read-only", review: "read-only", fix: "read-only" };
 
 /**
- * Tries the gate in an empty folder, spoken to as the adapter speaks to it, and gives the models that Codex has: a request that is
- * not on its list is refused, and a conversation begins, for which Codex has to show that it asks (gate.ts). That has no
- * message, so no model is asked and Codex keeps nothing of it. Throws a GateError where monad does not start Codex.
+ * Starts Codex in an empty folder as a session does, through the adapter and the gate, and gives the models that it has. Throws a
+ * GateError where monad does not start it: a request of the adapter's that is not on the gate's list has to be refused, and in the
+ * conversation that begins Codex has to show that it asks (gate.ts). That gets no message, so no model is asked and Codex keeps
+ * nothing of it.
  */
-async function tryGate({ env = process.env, passedOn, machine, pair, program, testServer }: CodexLookOptions, signal: AbortSignal): Promise<ModelChoice[]> {
+async function tryStart({ env = process.env, passedOn, machine, pair, program, testServer, signal }: CodexLookOptions): Promise<ModelChoice[]> {
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-look-")));
   let start: CodexStart | undefined;
+  let acp: AcpClientBackend | undefined;
   try {
     start = await prepareCodexStart({ cwd: folder, env, passedOn, machine, pair, program, testServer, signal });
-    return await tryStart(start, folder, signal);
+    acp = await AcpClientBackend.start({
+      harness: { ...CODEX_HARNESS, modes: LEAST },
+      command: start.command,
+      cwd: folder,
+      env: start.env,
+      monadSessionId: "look",
+      hooks: NOBODY,
+      clientInfo: CLIENT,
+      stderr: "ignore", // It can name the account.
+      sessionMeta: {},
+      signal,
+    });
+    const session = await acp.newSession();
+    // Codex has no session that monad gives a mode: the gate refuses each, also the one that it is in.
+    await acp.setSessionMode("interactive").then(
+      () => {
+        throw new GateError("monad's gate let a request of the adapter's through that it has to refuse, so monad does not start Codex.");
+      },
+      (error: Error) => {
+        if (aboutOf(error.cause).details !== REFUSED) {
+          throw error;
+        }
+      },
+    );
+    start.confirm(session);
+    const efforts = effortsHere(env);
+    return (acp.offer()?.models ?? []).map((model) => ({ ...model, efforts: efforts.get(model.id)?.all ?? [] }));
   } catch (error) {
     const ended = start?.ended();
-    throw ended === undefined || error instanceof GateError ? error : new GateError(ended);
+    if (ended !== undefined && !(error instanceof GateError)) {
+      throw new GateError(ended);
+    }
+    // What the adapter says can name the account.
+    throw start === undefined || error instanceof GateError || isSignedOut(error) ? error : new Error(`${start.command.join(" ")} did not start Codex, or ended before it had.`);
   } finally {
+    await acp?.close().catch(() => {});
+    await start?.gone();
     await start?.dispose();
     rmSync(folder, { recursive: true, force: true });
   }
 }
 
-/** The gate ends Codex and then itself as soon as nobody speaks to it any more, in half the time. */
-const END_LIMIT_MS = 3_000;
-
-async function tryStart(start: CodexStart, folder: string, signal: AbortSignal): Promise<ModelChoice[]> {
-  const { command, cwd } = start.gate;
-  const child = Bun.spawn([...command, "app-server"], { cwd, env: start.env, stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true });
-  const waiting = new Map<unknown, (message: Message) => void>();
-  const over = (async () => {
-    for await (const message of messagesOf(child.stdout)) {
-      waiting.get(message.id)?.(message);
-    }
-    throw new Error("Codex ended before it had answered");
-  })();
-  const aborted = untilAborted(signal);
-  // Either can fail while nothing waits for it.
-  over.catch(() => {});
-  aborted.catch(() => {});
-  const send = (message: Message) => {
-    child.stdin.write(`${JSON.stringify(message)}\n`);
-    child.stdin.flush();
-  };
-  const ask = async (method: string, params: object): Promise<Message> => {
-    const id = waiting.size + 1;
-    const answer = new Promise<Message>((resolve) => waiting.set(id, resolve));
-    send({ id, method, params });
-    return await Promise.race([answer, over, aborted]);
-  };
-  const get = async (method: string, params: object) => {
-    const { result, error } = await ask(method, params);
-    if (error) {
-      throw new Error(`Codex did not take ${method}`);
-    }
-    return result;
-  };
-  try {
-    await get("initialize", { clientInfo: { name: "monad", version: ENGINE_VERSION }, capabilities: null });
-    send({ method: "initialized" });
-    // Codex has this request, and it runs a command without a question. Without a command it does nothing.
-    const { error } = await ask("thread/shellCommand", {});
-    if (error?.message !== REFUSED) {
-      throw new GateError("monad's gate let a request of the adapter's through that it has to refuse, so monad does not start Codex.");
-    }
-    const { data } = (await get("model/list", { limit: 1000 })) as { data: ListedModel[] };
-    const { thread } = (await get("thread/start", { cwd: folder })) as { thread: { id: string } };
-    start.confirm(thread.id);
-    return data.map(choiceOf);
-  } finally {
-    child.stdin.end();
-    await Promise.race([child.exited, Bun.sleep(END_LIMIT_MS)]);
-    child.kill("SIGKILL");
-    await child.exited;
-    await start.gone();
-  }
-}
-
-/** The look at Codex: one state, and the one next step. Ready only where the gate held just now. Never throws. */
+/** The look at Codex: one state, and the one next step. Ready only where Codex started just now, as for a session. Never throws. */
 export async function lookAtCodex(options: CodexLookOptions): Promise<CodexLook> {
   return await codexLooks(options)(options.signal);
 }
 
-/** How long it counts that the gate held. Every start of a session tries it again before a message goes out. */
-const HELD_COUNTS_MS = 60 * 60_000;
+/** How long it counts that Codex started. Every start of a session tries the gate again before a message goes out. */
+const STARTED_COUNTS_MS = 60 * 60_000;
 
 /**
  * The looks at Codex of one monadd, one after the other. What is on the disk and who is signed in is looked at each time, which
- * takes a twentieth of a second and asks nobody. The gate is tried where that has not been for an hour: it takes one second, and
- * the Codex behind it asks the account's server four or five small things.
+ * takes a twentieth of a second and asks nobody. Codex is started where that has not been for an hour, or with `again`: it takes one
+ * second, and Codex asks the account's server six or seven small things.
  */
-export function codexLooks(options: Omit<CodexLookOptions, "signal">, now: () => number = Date.now): (signal: AbortSignal) => Promise<CodexLook> {
+export function codexLooks(options: Omit<CodexLookOptions, "signal">, now: () => number = Date.now): (signal: AbortSignal, again?: boolean) => Promise<CodexLook> {
   const { env = process.env, limitMs = LOOK_LIMIT_MS } = options;
-  /** What the gate held for, and until when that counts. */
-  let held: { signIn: number; until: number; models: ModelChoice[] } | undefined;
+  const { version } = CODEX_HARNESS;
+  /** What Codex started with, and until when that counts. */
+  let started: { signIn: number; until: number; models: ModelChoice[] } | undefined;
   /** Another sign-in is another file. monad never opens it. */
   const signIn = () => statSync(join(codexHome(env), "auth.json"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
-  const look = async (stop: AbortSignal): Promise<CodexLook> => {
-    const why = await whyNoCodex({ ...options, pair: undefined, signal: stop });
+  const look = async (signal: AbortSignal): Promise<CodexLook> => {
+    const why = await whyNoCodex({ ...options, pair: undefined, signal });
     if (why !== undefined) {
       const isKind = codexUnavailable(process.platform, process.arch, options.passedOn) !== undefined;
       return { state: "not_available", ...(isKind ? {} : { hint: CODEX_HINTS.stopped }), detail: why };
     }
-    const seen = await lookAtHarness(CODEX_HARNESS, { cwd: options.cwd, env, signal: stop, limitMs });
+    const seen = await lookAtHarness(CODEX_HARNESS, { cwd: options.cwd, env, signal, limitMs });
     if (seen.state !== "ready") {
       return { ...seen, hint: CODEX_HINTS[seen.state] };
     }
-    const { version } = seen;
     const mark = signIn();
-    if (held === undefined || held.signIn !== mark || held.until <= now()) {
+    if (started === undefined || started.signIn !== mark || started.until <= now()) {
       try {
-        held = { signIn: mark, until: now() + HELD_COUNTS_MS, models: await tryGate({ ...options, signal: stop }, stop) };
+        started = { signIn: mark, until: now() + STARTED_COUNTS_MS, models: await tryStart({ ...options, signal }) };
       } catch (error) {
-        if (stop.aborted) {
-          return { ...CODEX_UNKNOWN, version };
+        if (error instanceof GateError) {
+          return { state: "not_available", hint: CODEX_HINTS.stopped, detail: error.message, version };
         }
-        return error instanceof GateError
-          ? { state: "not_available", hint: CODEX_HINTS.stopped, detail: error.message, version }
-          : { state: "unreachable", hint: CODEX_HINTS.unreachable, detail: "it did not start, or ended before it had answered.", version };
+        if (isSignedOut(error)) {
+          return { state: "not_signed_in", hint: CODEX_HINTS.not_signed_in, version };
+        }
+        throw error;
       }
     }
-    return { state: "ready", version, models: held.models };
+    return { state: "ready", version, models: started.models };
   };
 
-  return async (signal) => {
-    const stop = AbortSignal.any([signal, AbortSignal.timeout(limitMs)]);
-    const seen = await look(stop).catch((error): CodexLook => {
-      if (!stop.aborted) {
-        console.error(`monadd: the look at Codex failed: ${(error as Error).message}`);
-      }
-      return CODEX_UNKNOWN;
-    });
+  return async (signal, again = false) => {
+    if (again) {
+      started = undefined;
+    }
+    const limit = AbortSignal.timeout(limitMs);
+    const isNot = (detail: string): CodexLook => ({ state: "unreachable", hint: CODEX_HINTS.unreachable, detail, version });
+    let seen = await look(AbortSignal.any([signal, limit])).catch((error: Error) => isNot(error.message));
     if (seen.state !== "ready") {
-      held = undefined;
+      started = undefined;
+      // What a look says that was ended says nothing of Codex. One that took too long says that a session would too.
+      seen = signal.aborted ? CODEX_UNKNOWN : limit.aborted ? isNot(`it did not answer within ${limitMs / 1000} seconds.`) : seen;
     }
     return seen;
   };

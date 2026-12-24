@@ -77,7 +77,7 @@ export async function requireSandbox(codex: string[], empty: string, made?: Env,
 }
 
 /** Every message on a stream of lines. One that is no JSON ends the gate: nothing goes past it unread. */
-export async function* messagesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<Message> {
+async function* messagesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<Message> {
   const decoder = new TextDecoder();
   let rest = "";
   for await (const chunk of stream) {

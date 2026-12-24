@@ -5,7 +5,7 @@ import { type BackendFactory, type BackendHooks, BackendSetupError, type RunOpti
 import { AcpClientBackend } from "../acp-client.ts";
 import { CodexCalls } from "./calls.ts";
 import { GateError, REFUSED } from "./gate.ts";
-import { CODEX_HARNESS, ownEfforts, SIGN_IN } from "./harness.ts";
+import { CODEX_HARNESS, effortsHere, SIGN_IN } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
 import { type CodexStart, type CodexStartOptions, prepareCodexStart } from "./start.ts";
 
@@ -19,7 +19,7 @@ export interface CodexBackendOptions extends Pick<CodexStartOptions, "nodeDir" |
 }
 
 /** Codex tells its servers this name and its own version. The gate reads the version behind it (record 0019). */
-const CLIENT = { name: "monad", version: ENGINE_VERSION };
+export const CLIENT = { name: "monad", version: ENGINE_VERSION };
 
 /** ACP's codes for an error of the agent's, for "nobody is signed in" and for "there is no such conversation". */
 const INTERNAL = -32603;
@@ -51,12 +51,12 @@ const saying = (sentence: string): RequestError => new RequestError(INTERNAL, se
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** What an error of the adapter's says beside its message, where Codex's own words are. */
-function aboutOf(error: unknown): { details?: string; reason?: string; message?: string } {
+export function aboutOf(error: unknown): { details?: string; reason?: string; message?: string } {
   return error instanceof RequestError && typeof error.data === "object" && error.data !== null ? error.data : {};
 }
 
 /** Whether nobody is signed in, as far as Codex can use it. */
-const isSignedOut = (error: unknown): boolean => error instanceof RequestError && (error.code === NOT_SIGNED_IN || aboutOf(error).details === NO_ACCOUNT);
+export const isSignedOut = (error: unknown): boolean => error instanceof RequestError && (error.code === NOT_SIGNED_IN || aboutOf(error).details === NO_ACCOUNT);
 
 /**
  * BackendFactory for sessions with Codex (decision record 0020): the pinned Codex behind the gate (record 0019), one for each
@@ -95,10 +95,10 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
       // The gate takes no other name for the folder.
       const folder = realpathSync.native(record.cwd);
       const calls = new CodexCalls(folder, hooks.onUpdate);
-      const efforts = new Map<string, string>();
+      const efforts: ReturnType<typeof effortsHere> = new Map();
       acp = await AcpClientBackend.start({
         harness: CODEX_HARNESS,
-        effortOf: (model) => efforts.get(model),
+        effortOf: (model) => efforts.get(model)?.own,
         command: start.command,
         cwd: folder,
         env: start.env,
@@ -130,8 +130,8 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
       const session = await converse(acp, record.agentSessionId, start, hooks);
       start.confirm(session);
       acp.noteOffer();
-      for (const [model, effort] of ownEfforts(env)) {
-        efforts.set(model, effort);
+      for (const [model, its] of effortsHere(env)) {
+        efforts.set(model, its);
       }
       await acp.applyOptions({ model: record.model, effort: record.effort });
       return new CodexBackend(acp, start, calls, hooks, forAnyone);

@@ -186,18 +186,20 @@ that is not ready has no models, or, as with Claude Code, those that the last se
 | `not_signed_in` | Codex says so | Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device) |
 | `not_installed` | the pinned pair is not there whole | Codex is not set up for monad. On the computer run: monad harness (it shows what is missing) |
 | `not_installed` | the gate would not hold: a setting, a rule or a feature that monad does not know, or a Linux that forbids the sandbox | monad does not start Codex the way this computer is set up. For the reason run there: monad harness |
-| `unreachable` | Codex or its gate does not start | Codex does not start. For the reason run on the computer: monad harness |
-| `unknown` | before the first look has ended, and where one took too long | monad does not know yet how Codex stands. Open the list again in a moment. |
+| `unreachable` | Codex, its adapter or the gate does not start, or does not within 30 seconds | Codex does not start. For the reason run on the computer: monad harness |
+| `unknown` | before the first look has ended | monad does not know yet how Codex stands. Open the list again in a moment. |
 
 - **`not_available` is a word for the computer.** An app from before would not know it. Where the person can change something the phone gets
   `not_installed` with the sentence, as with the rows of a server in record 0016. On a kind of computer that monad's tests have not passed
   on nobody can change it, and an app of today draws an entry that is not ready in grey without its sentence. So there the entry is left out,
   and a start gets the answer of an agent that does not exist.
 - **The look** is kept like Claude Code's: five minutes, or half a minute where something is wrong. A request never waits for it. One runs at a time,
-  it has 30 seconds, and it ends with monadd. It asks Codex who is signed in, which takes a twentieth of a second and asks nobody. Then it tries
-  the gate in an empty folder of its own: a request that the gate has to refuse, the list of models, and the start of a conversation, which the
-  gate confirms only when its trial held (record 0019). No message goes out, so no model is asked, and Codex keeps no such conversation.
-- **What the try costs**, on a Mac with Apple's chip: 0.9 to 1.3 seconds, 0.7 of them on the processor, and four or five small questions of
+  it has 30 seconds, and it ends with monadd. It asks Codex who is signed in, which takes a twentieth of a second and asks nobody. Then it starts
+  Codex in an empty folder of its own as a session does, through the adapter and the gate: a conversation begins, which the gate confirms only when its
+  trial held (record 0019), and a request of the adapter's that is not on the gate's list has to be refused. No message goes out, so no model is asked,
+  and Codex keeps no such conversation. The look spoke to the gate by itself at first. Then a computer with a broken adapter had a ready Codex, and so
+  had one with a sign-in without an account, which `login status` takes for one and no session does.
+- **What the try costs**, on a Mac with Apple's chip: 1.1 to 1.5 seconds, about one of the processor, and six or seven small questions of
   Codex's to the account's server. So one that held counts for an hour. It is made again when the file of the sign-in is another one (monad looks at its time
   and not into it), and after any look that was not ready. Every start of a session has its own trial all the same.
 - **A start waits for a new look**, at most 20 seconds, and only a `ready` Codex starts. Any other is refused before a folder or a session is
