@@ -159,7 +159,7 @@ async function setup() {
     phone,
     /** What a signed request of the phone will do: the computer has allowed it. */
     raise: () => {
-      door.devices.allowSkip([by.deviceId]);
+      door.devices.allow("skip", [by.deviceId]);
       expect(manager.setPermissions(id, "skip", by)).toBe("changed");
     },
     /** Its message, signed for that. */
@@ -233,7 +233,7 @@ test("the computer sees which phones may and where nothing asks, and can only ha
   ] as const) {
     expect([target, (await master(method, target, body)).status]).toEqual([target, 404]);
   }
-  expect(door.devices.maySkip(later.deviceId as string)).toBe(false);
+  expect(door.devices.may("skip", later.deviceId as string)).toBe(false);
 });
 
 test("forbidding it takes it from every phone and from the sessions that run, in the middle of an answer", async () => {
@@ -303,7 +303,7 @@ test("asking again takes back every number that a phone could still sign with, a
 
 test("asking again takes back the numbers of another monadd on the same database as well", async () => {
   const { door, id, phone, root, store, manager } = await setup();
-  door.devices.allowSkip([phone.deviceId as string]);
+  door.devices.allow("skip", [phone.deviceId as string]);
   const beside = new AppDoor({
     manager,
     store,
@@ -408,7 +408,7 @@ function calls(phone: TestPhone) {
 /** setup(), with a phone that the computer allows it and what it can ask for. */
 async function setupAllowed() {
   const s = await setup();
-  s.door.devices.allowSkip([s.phone.deviceId as string]);
+  s.door.devices.allow("skip", [s.phone.deviceId as string]);
   return { ...s, ...calls(s.phone) };
 }
 
@@ -472,7 +472,7 @@ test("a start that has to ask is refused with its reason, before anything is mad
   const before = manager.list().length;
   const refused: Array<[string, PhoneResponse]> = [];
   refused.push(["allow_on_computer", await start(project.id, "skip", {}, "once")]);
-  door.devices.allowSkip([phone.deviceId as string]);
+  door.devices.allow("skip", [phone.deviceId as string]);
   refused.push(["not_available", await start(project.id, "auto")]);
   refused.push(["chat", await start(null, "skip")]);
   refused.push(["own_copy", await start(project.id, "skip", { ownCopy: true })]);
@@ -665,7 +665,7 @@ test("a phone that the computer did not allow it raises nothing and writes nothi
   expect(audit("permissions_refused")).toEqual(
     Array.from({ length: 3 }, () => ({ kind: "permissions_refused", deviceId: later.deviceId, detail: { sessionId: id, permissions: "skip", why: "allow_on_computer" } })),
   );
-  door.devices.allowSkip([later.deviceId as string]);
+  door.devices.allow("skip", [later.deviceId as string]);
   expect((await theirs.say(id, "skip")).json).toMatchObject({ state: "started" });
   // The computer forbids it: from then on nobody has it, whoever had it.
   await master("DELETE", "/v1/app/permissions/skip");
@@ -982,7 +982,7 @@ test("the shared examples are what this monadd answers", async () => {
   const s = await setup();
   const { door, phone, manager, backends, project } = s;
   const later = await pair(door, "Later");
-  door.devices.allowSkip([phone.deviceId as string]);
+  door.devices.allow("skip", [phone.deviceId as string]);
 
   // The ids of the examples stand for those of here, and every time for every other.
   const [example] = requests as [Example & { answer: SessionSummary }];

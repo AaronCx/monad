@@ -277,7 +277,7 @@ test("against a real monadd: the phones of now and not a later one, what the oth
   expect(again).toMatchObject({ code: 0, out: expect.stringContaining("\nFrom now on this session asks. What it has already started goes on.\n") });
   expect((await monad("permissions", "allow", "skip")).out).toContain("needs a terminal");
   const devices = new DeviceStore({ dbPath: database });
-  expect(devices.maySkipNow().map(({ name }) => name)).toEqual(["Pocket"]);
+  expect(devices.mayNow("skip").map(({ name }) => name)).toEqual(["Pocket"]);
   devices.close();
 });
 

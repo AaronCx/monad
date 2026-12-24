@@ -81,7 +81,7 @@ async function setup(env: Record<string, string> = {}) {
   const allow = (...phones: TestPhone[]) => {
     const devices = new DeviceStore({ dbPath: join(home, "monad.db") });
     try {
-      devices.allowSkip(phones.map(({ deviceId }) => deviceId as string));
+      devices.allow("skip", phones.map(({ deviceId }) => deviceId as string));
     } finally {
       devices.close();
     }
