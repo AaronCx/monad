@@ -356,8 +356,8 @@ import Testing
     }
 
     /// Its turn came under the sheet on which the next session was started. Nobody saw the notice there, so the next conversation says it. Whoever
-    /// leaves that one has read it.
-    @Test func aNoticeThatNobodySawGoesAlong() async throws {
+    /// leaves that one has read it, also through the list that lies over it.
+    @Test(arguments: [false, true]) func aNoticeThatNobodySawGoesAlong(throughTheList: Bool) async throws {
         let screen = try await open(signs: true)
         let (app, talk, there) = (screen.app, screen.talk, UUID())
         await screen.line.before("POST challenge") { @MainActor in talk.cover(true, on: Self.here) }
@@ -368,6 +368,8 @@ import Testing
         #expect(app.notice == Self.notice)
         await other.open()
         await talk.close()
+        #expect(app.notice == Self.notice)
+        if throughTheList { other.cover(true, on: there) }
         #expect(app.notice == Self.notice)
         other.leave(there)
         #expect(app.notice == nil)

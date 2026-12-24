@@ -298,6 +298,8 @@ public final class ConversationModel: Identifiable {
     /// Whether something lies over it, by the word of each screen that is there: a sheet, the list, or the app's own lock. The question of the phone
     /// for a finger is nothing of that, although the app is not in front then either: the computer can want it a second time right after.
     private var covered: [UUID: Bool] = [:] { didSet { cameOnScreen() } }
+    /// What the notice said when something came to lie over the conversation. What it says beyond that nobody has seen there.
+    @ObservationIgnored private var readNotice: String?
     private(set) var queueRevision = UUID()
 
     func queueChanged() {
@@ -520,13 +522,19 @@ public final class ConversationModel: Identifiable {
     }
 
     /// Each screen says it for itself, from when it comes: of two the old one can be the last to say something.
-    public func cover(_ isCovered: Bool, on screen: UUID) { covered[screen] = isCovered }
+    public func cover(_ isCovered: Bool, on screen: UUID) {
+        if isCovered, covered[screen] == false { readNotice = machine.notice }
+        covered[screen] = isCovered
+    }
 
     /// This screen has gone, and `close` follows. It counts at once, or a finger would be asked for until then over what is there instead. Whoever
-    /// left has read the notice, unless something lay over it. While the phone is folded another screen has it.
+    /// left has read the notice, unless it came while something lay over it. While the phone is folded another screen has it.
     public func leave(_ screen: UUID) {
         leaving += 1
-        if covered.removeValue(forKey: screen) == false, covered.isEmpty { machine.forgetNotice() }
+        let wasCovered = covered.removeValue(forKey: screen) == true
+        guard covered.isEmpty else { return }
+        if !wasCovered || machine.notice == readNotice { machine.forgetNotice() }
+        readNotice = nil
     }
 
     /// The question of Face ID and Touch ID has only the last name of the folder, so what it is about has to be there to be seen.
