@@ -378,7 +378,8 @@ and with `-only 2` those pictures whose names begin with "2".
 the phone signs, seals and checks the same bytes as monadd, one of `packages/protocol/src/machine-examples.json`,
 whole answers about what a computer can run sessions on, one of `packages/protocol/src/folder-examples.json`, the
 same for the folders in which one can start, one of `packages/protocol/src/modes-examples.json`, the same for
-sessions in which not everything asks, two conversations as claude-agent-acp 0.117.1 sent them, and the
+sessions in which not everything asks, one of `packages/protocol/src/codex-examples.json`, starts, refusals,
+questions and the log of a command with Codex, two conversations as claude-agent-acp 0.117.1 sent them, and the
 permission cards that monadd makes for each tool, with neutral names and paths.
 
 ## Security and design rules
