@@ -60,6 +60,22 @@ import Testing
         #expect(try ask("SELECT text FROM drafts") == ["Not sent yet"])
     }
 
+    /// A row that cannot be read takes the whole conversation with it.
+    @Test func aRowOfAnOlderVersionIsRead() async throws {
+        let store = try MachineStore(file: file, owner: "one")
+        await store.begin("s", with: EventPage(events: [asks(1, "go"), calls(2, "t", ["title": "make", "status": "in_progress"])], isFirst: true))
+        await store.close()
+        // As the version before wrote it.
+        let kept = #"{"position":2,"lastSeq":2,"ts":"","content":{"tool":{"_0":{"id":"t","title":"make","kind":"execute","status":"in_progress","output":"1\n","changes":[],"paths":[],"permissions":[],"answers":[],"isCut":false,"isContinued":false}}}}"#
+        try change("UPDATE rows SET body = CAST('\(kept)' AS BLOB) WHERE position = 2")
+        let again = try MachineStore(file: file, owner: "one")
+        let call = try #require(try await again.rows(of: "s").last?.call)
+        #expect((call.title, call.output, call.isPieces, call.restIsLater) == ("make", "1\n", nil, nil))
+        #expect(try await again.apply([prints(3, "t", "2\n")], to: "s").first?.call?.output == "1\n2\n")
+        #expect(try await again.rows(of: "s").map(\.position) == [1, 2])
+        await again.close()
+    }
+
     /// What it does to a copy of another computer. It knows five tables, and leaves the star of the old one there.
     @Test func aStarThatTheVersionBeforeLeftIsNotUsed() async throws {
         let store = try MachineStore(file: file, owner: "one")

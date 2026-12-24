@@ -43,6 +43,20 @@ func calls(_ seq: Int64, _ id: String, _ more: [String: JSONValue] = [:], isNew:
     return update(seq, .object(fields.merging(more) { $1 }))
 }
 
+/// What a command printed since the last piece, or the computer's word that it sends no more of it before the end.
+func prints(_ seq: Int64, _ id: String, _ text: String, isNote: Bool = false) -> LogEvent {
+    var meta: [String: JSONValue] = ["terminal_output_delta": ["data": .string(text), "terminal_id": .string(id)]]
+    if isNote { meta["monad.sh/printed"] = "note" }
+    return calls(seq, id, ["_meta": .object(meta)], isNew: false)
+}
+
+/// The end of a command, with all that it printed or with nothing of it.
+func ends(_ seq: Int64, _ id: String, _ text: String? = nil) -> LogEvent {
+    var fields: [String: JSONValue] = ["status": "completed", "_meta": ["terminal_exit": ["exit_code": 0, "signal": .null, "terminal_id": .string(id)]]]
+    fields["content"] = text.map { [["type": "content", "content": ["type": "text", "text": .string($0)]]] }
+    return calls(seq, id, fields, isNew: false)
+}
+
 /// Another model or effort, from the next message on.
 func chooses(_ seq: Int64, _ model: String, _ effort: String? = nil) -> LogEvent {
     var fields: [String: JSONValue] = ["backend": "claude-acp", "model": .string(model), "by": "human"]
@@ -481,8 +495,63 @@ func build(_ events: [LogEvent]) -> [TranscriptRow] {
         let long = "START" + String(repeating: "x", count: 100_000) + "END"
         let rows = build([calls(1, "t", ["content": [["type": "content", "content": ["type": "text", "text": .string(long)]]]])])
         guard case .tool(let call)? = rows.first?.content, let output = call.output else { Issue.record("\(rows.count)"); return }
-        #expect(output.hasPrefix("START") && output.hasSuffix("END") && output.count < 17_000)
+        #expect(output.hasPrefix("START") && output.hasSuffix("END") && output.count < 47_000)
         #expect(call.isCut)
+    }
+
+    // MARK: What a command prints
+
+    private static let note = "\n[The rest comes when the command has ended.]"
+
+    /// The computer writes its note after so many characters, and then nothing more until the end. The command did not print it.
+    @Test func piecesGoBehindEachOther() throws {
+        func state(_ log: [LogEvent]) throws -> ToolCall { try #require(build(log).first { $0.key == "t" }?.call) }
+        var log = [asks(1, "go"), calls(2, "t", ["kind": "execute", "status": "in_progress"]), prints(3, "t", "one\ntw"), says(4, "It runs."), prints(5, "t", "o\n"), prints(6, "t", "three\n")]
+        let running = try state(log)
+        #expect((running.output, running.isPieces, running.restIsLater, running.isOver) == ("one\ntwo\nthree\n", true, nil, false))
+        for event in [prints(7, "t", Self.note, isNote: true), LogEvent(seq: 8, kind: .turnEnded)] {
+            log.append(event)
+            let call = try state(log)
+            #expect((call.output, call.isPieces, call.restIsLater) == ("one\ntwo\nthree\n", true, true), "\(event.seq)")
+        }
+        let whole = try state(log + [ends(9, "t", "zero\none\ntwo\nthree\nfour\n")])
+        #expect((whole.output, whole.isPieces, whole.restIsLater) == ("zero\none\ntwo\nthree\nfour\n", nil, nil))
+    }
+
+    /// Codex can answer while its command still runs.
+    @Test func theEndCanComeAfterTheTurn() throws {
+        var log = [asks(1, "go"), calls(2, "t", ["status": "in_progress"]), prints(3, "t", "1\n"), LogEvent(seq: 4, kind: .turnEnded), prints(5, "t", "2\n")]
+        #expect(build(log).map(\.position) == [1, 2] && build(log)[1].call?.output == "1\n2\n")
+        log += [ends(6, "t", "0\n1\n2\n")]
+        #expect(build(log).map(\.position) == [1, 2])
+        let call = try #require(build(log)[1].call)
+        #expect((call.output, call.isPieces, call.status) == ("0\n1\n2\n", nil, .completed))
+    }
+
+    @Test func anEndWithoutTextLeavesThePieces() throws {
+        let call = try #require(build([calls(1, "t"), prints(2, "t", "1\n"), ends(3, "t")]).first?.call)
+        #expect((call.output, call.isPieces, call.status) == ("1\n", true, .completed))
+    }
+
+    /// The most that monadd sends: 15,000 characters before the pieces, as many in them and as many at the end, and two sentences between them.
+    @Test func theEndIsNotCutASecondTime() throws {
+        let text = ["a", "b", "c"].map { String(repeating: $0, count: 15_000) }.joined(separator: "\n[More than 1018570 characters are left out here]\n")
+        let call = try #require(build([calls(1, "t"), ends(2, "t", text)]).first?.call)
+        #expect(call.output == text && !call.isCut)
+    }
+
+    /// Why somebody is asked is on the card. Under the step it would stay for good.
+    @Test func whatAQuestionSaysIsNoPurpose() throws {
+        let why = "With a yes it may also run outside its sandbox."
+        let question = LogEvent(
+            seq: 3, kind: .permissionRequested,
+            payload: [
+                "toolCall": ["toolCallId": "t", "rawInput": ["command": "ls", "description": .string(why)], "content": [["type": "content", "content": ["type": "text", "text": .string(why)]]]],
+                "options": [["optionId": "y", "kind": "allow_once"]],
+            ])
+        let call = try #require(build([asks(1, "go"), calls(2, "t"), question])[1].call)
+        #expect((call.command, call.purpose, call.output, call.isAsking) == ("ls", nil, nil, true))
+        #expect(try build(recorded("claude-shell")).compactMap { $0.call?.purpose } == ["Create shell-probe.txt and confirm it exists", "Create shell-probe.txt in the current directory"])
     }
 
     @Test func aLongReplyInManyPiecesIsFast() {
