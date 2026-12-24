@@ -318,6 +318,8 @@ public struct TranscriptBuilder: Sendable {
 
     private mutating func ask(_ event: LogEvent, _ find: (String) -> TranscriptRow?) {
         var patch = ToolPatch(event.payload["toolCall"] ?? .null)
+        // The card says why somebody is asked, and the computer can have written it. As the purpose of the call it would stand there for good.
+        patch.purpose = nil
         // A question about nothing that has a name is one all the same.
         let hasNoCall = patch.id.isEmpty
         if hasNoCall { patch.id = "question-\(event.seq)" }
