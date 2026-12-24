@@ -520,6 +520,8 @@ import Testing
     @Test func whatATurnMeansForItStaysToo() async throws {
         let screen = try await screen(), talk = screen.talk
         try await screen.open()
+        // Before the first list nothing is held.
+        try await screen.isMarked("opus, high")
         await screen.host.set(state: .running, of: screen.session)
         try await eventually("a turn runs") { talk.turnNote == "This counts from the next message on." }
         talk.touched()
