@@ -64,6 +64,8 @@ const INVALID = [
   "native:openai-compatible/",
   "native:openai-compatible/a b",
   "native:openai-compatible/a\u0007b",
+  "native:openai-compatible/a\ufeffb",
+  "native:openai-compatible/a\ufb01\ufeffb",
   `native:openai/${"m".repeat(201)}`,
   "native:/x",
   "native:x",

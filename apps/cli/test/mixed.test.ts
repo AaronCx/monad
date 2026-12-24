@@ -229,7 +229,7 @@ test("mixed help documents interactive instructions and prompt-specific cancella
 });
 
 test("mixed show prints valid JSON with terminal controls escaped", async () => {
-  const payload = { session: { id, status: "open" }, events: [{ payload: "line\n\u001b\u202e" }] };
+  const payload = { session: { id, status: "open" }, events: [{ payload: "line\n\u001b\u202e" }, { payload: "\ufb01\ufeff" }] };
   const { connection, requests } = fakeConnection(Response.json(payload));
   const output = spyOn(console, "log").mockImplementation(() => {});
   try {
@@ -238,6 +238,7 @@ test("mixed show prints valid JSON with terminal controls escaped", async () => 
     expect(requests[0]?.url).toBe(`http://127.0.0.1:3210/v1/mixed/${id}`);
     const json = output.mock.calls[0]?.[0];
     expect(json).toContain("\\u001b\\u202e");
+    expect(json).toContain("\ufb01\\ufeff");
     expect(JSON.parse(json)).toEqual(payload);
   } finally {
     output.mockRestore();

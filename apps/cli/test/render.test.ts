@@ -174,6 +174,7 @@ describe("text monad did not write", () => {
       expect(displayText(`rm a${char}b`)).toBe(`rm a\\u{${code.toString(16)}}b`);
       expect(displayProse(`rm a${char}b`)).toBe(`rm a${char}b`);
     }
+    expect(displayText("rm \ufb01\ufeff\ufe0f")).toBe("rm \ufb01\\u{feff}\\u{fe0f}");
     expect(displayProse("a\x1b[2K\r\u202eb")).toBe("a\\u{1b}[2K\\u{d}\\u{202e}b");
   });
 

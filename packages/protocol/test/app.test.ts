@@ -142,6 +142,16 @@ describe("device names", () => {
     expect(DeviceNameSchema.safeParse(raw).success).toBe(false);
   });
 
+  test("refuses a letter that shows nothing, whatever stands before it", () => {
+    for (const before of ["a", "\ufb01", "\u{1f4f1}x"]) {
+      for (const char of ["\u200b", "\ufe0f", "\uffa0"]) {
+        expect([before, char, cleanDisplayName(`${before}${char}x`, 40)]).toEqual([before, char, undefined]);
+      }
+      // This one is white space too, and every run of that is one space.
+      expect(cleanDisplayName(`${before}\ufeffx`, 40)).toBe(`${before} x`);
+    }
+  });
+
   test("counts characters, not bytes or UTF-16 units", () => {
     const emoji = String.fromCodePoint(0x1f4f1);
     expect(cleanDisplayName(emoji.repeat(40), 40)).toBe(emoji.repeat(40));

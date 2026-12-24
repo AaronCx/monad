@@ -16,7 +16,8 @@ export const BackendSpecSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("native"),
     provider: NativeProviderSchema,
-    model: z.string().regex(/^[^\s\p{Cc}]{1,200}$/u),
+    // The second look finds the one blank that the first can overlook (letters.ts).
+    model: z.string().regex(/^[^\s\p{Cc}]{1,200}$/u).regex(/^\S+$/),
     /** openai-compatible only, and already past safeBaseUrl. */
     baseURL: z.string().optional(),
   }),

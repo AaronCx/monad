@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { MachineBackendSchema } from "./app-writing.ts";
+import { readableParts } from "./letters.ts";
 import { PermissionsRefusalSchema, PermissionsSchema, SessionIdSchema } from "./session.ts";
 
 /**
@@ -258,14 +259,14 @@ const EMOJI =
  */
 export function cleanDisplayName(raw: string, max: number): string | undefined {
   // \s holds every Unicode space and both line and paragraph separators.
-  const name = raw.normalize("NFC").replace(/\s+/gu, " ").trim();
+  const name = raw.normalize("NFC").replace(/\s+/g, " ").trim();
   const length = Array.from(name).length;
   if (
     length < 1 ||
     length > max ||
     /\p{Cc}/u.test(name) ||
     TEXT_DIRECTION.test(name) ||
-    INVISIBLE.test(name.replace(EMOJI, "").replace(SPELLED, "$1"))
+    readableParts(name.replace(EMOJI, "").replace(SPELLED, "$1")).some((part) => INVISIBLE.test(part))
   ) {
     return undefined;
   }
