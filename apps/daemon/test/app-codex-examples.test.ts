@@ -131,6 +131,8 @@ test.skipIf(WINDOWS)("the cards, and what a phone gets of a command while it run
   const events = await on.log(json.id);
   const call = events.findIndex(({ payload }) => payload?.update?.sessionUpdate === "tool_call" && payload.update.title === examples.command);
   const last = events.findIndex(({ payload }, at) => at > call && payload?.update?.status === "completed");
-  const log = plain(events.slice(call, last + 1).filter(({ payload }) => payload.update?.sessionUpdate !== "session_info_update"));
+  // On a busy computer Codex says the end of a command only after the model's next words, and those are none of its log.
+  const { toolCallId } = events[call]?.payload.update ?? {};
+  const log = plain(events.slice(call, last + 1).filter(({ payload }) => payload.update === undefined || payload.update.toolCallId === toolCallId));
   expect(alike(log)).toEqual(alike(examples.log));
 });
