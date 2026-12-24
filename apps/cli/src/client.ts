@@ -409,10 +409,10 @@ export class InteractiveSession implements PermissionPrompter {
     if (this.unanswered.length === 0) {
       return 0;
     }
-    // Codex has no fix mode, and no phone starts it (decision record 0020).
+    // Codex has no fix mode (decision record 0020).
     const what =
       parseBackendId(this.backend)?.kind === "codex-acp"
-        ? `Answer in a terminal: monad attach ${this.sessionId}`
+        ? `Answer in a terminal, or start it from the phone (monad attach ${this.sessionId}).`
         : `Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${this.sessionId} --mode fix).`;
     console.error(`monad: nobody could answer, so this did not run: ${this.unanswered.join("; ")}. ${what}`);
     return UNANSWERED_EXIT_CODE;

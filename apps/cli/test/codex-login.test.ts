@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "b
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CodexLoginOptions, cmdHarness } from "../src/harness.ts";
+import { fileURLToPath } from "node:url";
+import { type CodexLoginOptions, cmdHarness, lookAgain } from "../src/harness.ts";
+import { CodexMonadd } from "../../daemon/test/fixtures/codex-monadd.ts";
+import { waitFor } from "../../daemon/test/helpers.ts";
 import { CODEX_HARNESS } from "../../../packages/backends/src/codex/harness.ts";
 import { madeUpSignIn, THIS_KIND } from "../../../packages/backends/test/fixtures/codex.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
@@ -210,6 +213,47 @@ test.skipIf(process.platform === "win32")("a folder of monad's that others can r
   expect((await harness(["login", "codex"])).code).toBe(0);
   expect(statSync(home()).mode & 0o777).toBe(0o700);
   rmSync(signIn());
+});
+
+test("the monadd that runs hears of it, and the next list of a phone has it", async () => {
+  const on = new CodexMonadd();
+  const name = "MONAD_HOME";
+  const own = process.env[name];
+  try {
+    await on.start();
+    const state = async () => (await on.phone.machine()).json.backends.find(({ id }: { id: string }) => id === "codex-acp").state;
+    await waitFor(async () => (await state()) === "ready", "the first look");
+    // As a person types it. Nobody is signed in any more, so Codex has nothing to tell OpenAI.
+    rmSync(join(on.bench.codexHome, "auth.json"));
+    const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
+    const out = Bun.spawn([process.execPath, main, "harness", "logout", "codex"], { env: { ...on.bench.env, MONAD_DAEMON_BIN: `${process.execPath} --version` }, stdout: "pipe", stderr: "pipe" });
+    expect(await out.exited).toBe(0);
+    expect(await new Response(out.stdout).text()).toBe("Codex was not signed in for monad.\n");
+    expect(await state()).toBe("not_signed_in");
+    process.env[name] = on.bench.state;
+    expect((await harness(["login", "codex"], { env: on.bench.env, changed: lookAgain })).code).toBe(0);
+    expect(await state()).toBe("ready");
+  } finally {
+    if (own === undefined) {
+      delete process.env[name];
+    } else {
+      process.env[name] = own;
+    }
+    await on.close();
+  }
+});
+
+test("where no monadd can be told, the person is signed in all the same", async () => {
+  let told = 0;
+  const changed = async () => {
+    told += 1;
+    throw new Error("no monadd");
+  };
+  expect((await harness(["login", "codex"], { changed })).code).toBe(0);
+  expect((await harness(["logout", "codex"], { changed })).code).toBe(0);
+  issuer.state.refuse = true;
+  expect((await harness(["login", "codex"], { changed })).code).toBe(1); // Codex took the one from before away for it.
+  expect(told).toBe(3);
 });
 
 test("anything else is refused with what there is", async () => {

@@ -42,6 +42,8 @@ const CODEX_MAKES = [
   /^(auth\.json|config\.toml|models\.json)$/,
   // The same two files a moment before they are in place, from another session's start.
   /^(config\.toml|models\.json)\.\d+\.tmp$/,
+  // A file of Codex's own before it has its name, for a moment, or for good where Codex was ended just then. Codex looks for none by such a name.
+  /^\.tmp[A-Za-z0-9]{6}$/,
   /\.lock$/,
   // What was said, and what Codex notes of it. It opens each by its own name and takes no settings from them.
   /^\w+\.sqlite(-shm|-wal|-journal)?$/,
@@ -125,7 +127,7 @@ export const quoted = (text: string): string => JSON.stringify(text).replaceAll(
  * Codex's settings in its own home, all of them: nothing that acts for the user's account, no sub-agents, no pictures,
  * no web search, no questions but the ones about an action, and of the features only CODEX_FEATURES.
  *
- * `catalog` is the list of models that this version of Codex carries. With it Codex asks no server for one, which could
+ * `catalog` is the list of models that this version of Codex carries (catalogHere). With it Codex asks no server for one, which could
  * give a model more tools than were compared. `testServer` is for tests: a server on this computer in place of the
  * account's and the model's, for which Codex does all that it does for the real ones.
  */
@@ -168,6 +170,16 @@ export interface OwnHome {
   wrote: Record<string, string>;
 }
 
+/** The efforts that need what is off here: helper agents, and an answer that goes on by itself. Codex 0.179.0 takes them and gives the model another one. */
+const NOT_HERE = ["ultra", "persistent"];
+
+/** The list of models that Codex carries, without NOT_HERE: a session gets the effort that it names, or it is not offered. */
+function catalogHere(carried: string): string {
+  const { models, ...rest } = JSON.parse(carried) as { models: Array<{ supported_reasoning_levels: Array<{ effort: string }> }> };
+  const here = models.map((model) => ({ ...model, supported_reasoning_levels: model.supported_reasoning_levels.filter(({ effort }) => !NOT_HERE.includes(effort)) }));
+  return JSON.stringify({ ...rest, models: here });
+}
+
 /** Makes the home and writes Codex's settings anew. */
 export function writeCodexHome(home: string, facts: CodexFacts, testServer?: string): OwnHome {
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -175,7 +187,7 @@ export function writeCodexHome(home: string, facts: CodexFacts, testServer?: str
   const path = realpathSync.native(home);
   const catalog = join(path, "models.json");
   const wrote = {
-    [catalog]: facts.catalog,
+    [catalog]: catalogHere(facts.catalog),
     [join(path, "config.toml")]: codexSettings({ catalog, featuresOn: facts.featuresOn, testServer }),
   };
   for (const [file, text] of Object.entries(wrote)) {

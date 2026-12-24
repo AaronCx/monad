@@ -83,6 +83,9 @@ const TURN = {
 export const REFUSED = "monad does not let Codex do this. Nothing was done, and the conversation goes on.";
 const NO_SESSION = "So monad does not go on with it.";
 
+/** What stands before all that a command printed, in the piece that comes with its end. A command that prints this too changes nothing: the last one counts. */
+export const PRINTED_ALL = "\0monad: all that it printed\0";
+
 /** A trial takes a tenth of a second. */
 const TRIAL_LIMIT_MS = 60_000;
 
@@ -174,6 +177,8 @@ export class Gate {
   /** What Codex has asked about under each name of a command or change (markOf). */
   private asked = new Map<string, string>();
   private patches = new Map<string, Patch>();
+  /** The commands that run and of which the adapter has a piece of what they print. */
+  private printed = new Set<string>();
   /** The gate's own requests that wait for Codex. */
   private own = new Map<string, (message: Message) => void>();
   private ownCount = 0;
@@ -306,10 +311,25 @@ export class Gate {
       this.checkReport(method, params);
       const thread = params.threadId ?? params.thread?.id;
       if (thread == null || this.threads.has(thread)) {
+        this.completePrinted(method, params);
         this.options.toAdapter(message);
       } else {
         this.watch?.(message);
       }
+    }
+  }
+
+  /**
+   * Codex 0.179.0 leaves out of its pieces what a command prints in its first moment, where the command goes on after that, and what
+   * it prints after ten thousand of them. Only the end has it, where the adapter does not look once it had a piece. So the adapter
+   * gets what the end has as one more piece, before the end.
+   */
+  private completePrinted(method: string, params: Json): void {
+    const { itemId, item, ...rest } = params;
+    if (method === "item/commandExecution/outputDelta") {
+      this.printed.add(itemId);
+    } else if (method === "item/completed" && this.printed.delete(item.id) && typeof item.aggregatedOutput === "string") {
+      this.options.toAdapter({ method: "item/commandExecution/outputDelta", params: { ...rest, itemId: item.id, delta: PRINTED_ALL + item.aggregatedOutput } });
     }
   }
 

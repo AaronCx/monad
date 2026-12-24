@@ -21,7 +21,8 @@ const put = (path: string, text = "") => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 };
-const FACTS = { catalog: '{"models":[]}', featuresOn: ["shell_tool", "apps", "plugins"] };
+const model = (...efforts: string[]) => ({ slug: "gpt-a", supported_reasoning_levels: efforts.map((effort) => ({ effort, description: effort })), tool_mode: "code" });
+const FACTS = { catalog: JSON.stringify({ models: [model("low", "max", "ultra", "persistent")] }), featuresOn: ["shell_tool", "apps", "plugins"] };
 
 test("it is in monad's state folder", () => {
   expect(codexHome({ MONAD_HOME: root })).toBe(join(root, "codex"));
@@ -44,7 +45,8 @@ test("the settings are written anew each time, for the owner alone, and the sign
     // What is on the list of those that stay is not named.
     features: { apps: false, plugins: false },
   });
-  expect(readFileSync(join(home, "models.json"), "utf8")).toBe(FACTS.catalog);
+  // The efforts that would reach a model under another name are not offered.
+  expect(JSON.parse(readFileSync(join(home, "models.json"), "utf8"))).toEqual({ models: [model("low", "max")] });
   expect(readFileSync(join(home, "auth.json"), "utf8")).toBe("made up");
   if (process.platform !== "win32") {
     expect([home, join(home, "config.toml"), join(home, "models.json")].map((path) => statSync(path).mode & 0o777)).toEqual([0o700, 0o600, 0o600]);
@@ -95,6 +97,7 @@ describe("nothing starts", () => {
     "skills/evil/SKILL.md",
     "memories/one.md",
     "something-new",
+    ".tmp-rules",
   ]) {
     test(`with ${name} in the home`, () => {
       expect(strangeSettings(home, machine)).toBeUndefined();
@@ -123,7 +126,7 @@ describe("nothing starts", () => {
 });
 
 test("what Codex makes there by itself is known", () => {
-  for (const name of ["auth.json", "auth.lock", "state_5.sqlite", "state_5.sqlite-wal", "sessions/2026/one.jsonl", "skills/.system/one/SKILL.md", "installation_id", "config.toml.123.tmp", "cloud-config-bundle-cache.json"]) {
+  for (const name of ["auth.json", "auth.lock", "state_5.sqlite", "state_5.sqlite-wal", "sessions/2026/one.jsonl", "skills/.system/one/SKILL.md", "installation_id", "config.toml.123.tmp", "cloud-config-bundle-cache.json", ".tmpj0CPm9"]) {
     put(join(home, name));
   }
   expect(strangeSettings(home, machine)).toBeUndefined();

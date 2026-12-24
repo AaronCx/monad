@@ -71,6 +71,13 @@ async function pairedPhone({ port, token }: TestDaemon): Promise<TestPhone> {
   return phone;
 }
 
+/** Codex is right after Claude on every computer that it is available on, and how it stands is codex-look.test.ts's and app-codex-monadd.test.ts's. */
+const withoutCodex = <Entry extends { id: string }>(list: Entry[] = []): Entry[] => {
+  const at = list.findIndex(({ id }) => id === "codex-acp");
+  expect(at === -1 || at === 1).toBe(true);
+  return list.filter(({ id }) => id !== "codex-acp");
+};
+
 test("a phone learns what is wrong, and only the computer learns where", async () => {
   const running = await boot(FAKE_AGENT, `--log=${vendorLog()}`, "--auth-status=unauthenticated");
   const gone = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
@@ -90,11 +97,11 @@ test("a phone learns what is wrong, and only the computer learns where", async (
     text = JSON.stringify(json);
     return MachineResponseSchema.parse(json);
   };
-  await waitFor(async () => (await machine()).backends?.every(({ state }) => state !== "unknown") ?? false, "both looks");
+  await waitFor(async () => (await machine()).backends?.every(({ state }) => state !== "unknown") ?? false, "every look");
   expect((await machine()).capabilities).toContain("harness-v1");
   // Who can say yes there, which only this phone is told (decision record 0018): that is app-permissions.test.ts's.
   const permissions = expect.any(Array);
-  expect((await machine()).backends).toEqual([
+  expect(withoutCodex((await machine()).backends)).toEqual([
     {
       id: "claude-acp",
       name: "Claude",
@@ -128,10 +135,8 @@ test("a phone learns what is wrong, and only the computer learns where", async (
   const looks = asked().length;
 
   const list = ListHarnessesResponseSchema.parse(await control(running, "/v1/harness")).backends;
-  // Codex is for the person at the computer only, right after Claude, and how it stands is codex-monadd.test.ts's.
-  expect(list.findIndex(({ id }) => id === "codex-acp")).toBe(1);
-  const here = { backends: list.filter(({ id }) => id !== "codex-acp") };
-  const told = (await machine()).backends?.map(({ permissions: _, ...entry }) => entry);
+  const here = { backends: withoutCodex(list) };
+  const told = withoutCodex((await machine()).backends).map(({ permissions: _, ...entry }) => entry);
   expect(here.backends.map(({ detail: _, ...entry }) => entry)).toEqual(told as typeof here.backends);
   expect(here.backends[1]?.detail).toBe(`nothing listens at ${baseURL}, the base URL in providers.json`);
   expect(asked().length).toBeGreaterThan(looks);
@@ -140,7 +145,7 @@ test("a phone learns what is wrong, and only the computer learns where", async (
 
   // Without a restart, and as something that cannot be started.
   writeFileSync(join(home, "providers.json"), "{", { mode: 0o600 });
-  expect((await machine()).backends?.[1]).toMatchObject({ id: "native", state: "not_installed" });
+  expect(withoutCodex((await machine()).backends)[1]).toMatchObject({ id: "native", state: "not_installed" });
   const start = { backend: "native", mode: "interactive", ownCopy: false, prompt: { id: "p1", text: "hi" } };
   const refused = await phone.send("POST", "/app/v1/sessions", { body: start, nonce: await phone.challenge() });
   expect([refused.status, refused.json.error.code]).toEqual([400, "backend_unavailable"]);

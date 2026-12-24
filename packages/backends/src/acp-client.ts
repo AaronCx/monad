@@ -586,7 +586,7 @@ export class AcpClientBackend implements SessionBackend {
     } catch (error) {
       const message = `vendor session/set_mode "${modeId}" for monad's ${mode} mode failed: ${errorMessage(error)}`;
       // Without an answer its process ended, which says nothing of the mode.
-      throw this.decides && error instanceof RequestError ? new CannotDecideError("harness", message) : new Error(message);
+      throw this.decides && error instanceof RequestError ? new CannotDecideError("harness", message) : new Error(message, { cause: error });
     } finally {
       this.settingMode = false;
     }

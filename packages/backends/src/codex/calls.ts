@@ -1,9 +1,9 @@
 import { readFileSync, statSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionNotification, ToolCallContent } from "@agentclientprotocol/sdk";
-import { containmentOf, pathWithin, resolvePhysicalPath } from "@aaroncx/engine";
+import { containmentOf, pathWithin, PIECE_KEY, PRINTED_META_KEY, type PrintedEnd, printedPiece, resolvePhysicalPath } from "@aaroncx/engine";
 import { UNREAD_META_KEY } from "@aaroncx/protocol";
-import { isThere } from "./gate.ts";
+import { isThere, PRINTED_ALL } from "./gate.ts";
 
 /**
  * What Codex says of a call, put together. codex-acp 2.17.0 says it in two messages with the same id: the call, with the diffs
@@ -26,28 +26,74 @@ interface Call {
   diffs: Diff[];
   /** The line that got a yes. */
   allowed?: string;
+  sessionId: string;
   printed: Printed;
 }
 
-/** As much of what a command prints as Claude Code gives its model: the rest helps nobody on a phone. */
+/** As much of what a command prints as Claude Code gives its model: the rest helps nobody on a phone. Half of it is the beginning. */
 const PRINTED_MAX = 30_000;
+const HALF = PRINTED_MAX / 2;
+/** Where Codex itself leaves the middle out: it keeps 1 MiB of what a command prints. */
+const CUT = /\n\.\.\. \d+ bytes omitted \.\.\.\n/;
+const left = (text: string): string => {
+  const { length } = text.replace(CUT, "");
+  return `\n[${length < text.length ? "More than " : ""}${length} characters are left out here]\n`;
+};
+/** So many of the first and of the last characters of a text, and between them how much is left out. */
+const shortened = (text: string, first: number, last: number): string =>
+  text.length <= first + last ? text : text.slice(0, first) + left(text.slice(first, text.length - last)) + text.slice(text.length - last);
+/** What a person sees who watches a command that prints more than the beginning. */
+const LATER = "\n[The rest comes when the command has ended.]";
 
-/** What a command printed: the beginning and the end of a long text. */
+/** A text that every reader takes: with another sign for the half of a letter that a cut left. */
+const whole = (text: string): string => Buffer.from(text).toString();
+
+/** What a command prints: the beginning of it while it runs, how much of that is in the log, and all of it with the end. */
 class Printed {
   private first = "";
-  private last = "";
-  private total = 0;
+  private isLonger = false;
+  private logged = 0;
+  private isNoted = false;
+  /** How many pieces the log has, and what waits to be the next one. */
+  pieces = 0;
+  timer?: Timer;
+  /** What Codex says at the end. */
+  all?: string;
 
   add(data: string): void {
-    const free = PRINTED_MAX / 2 - this.first.length;
-    this.total += data.length;
-    this.first += data.slice(0, Math.max(0, free));
-    this.last = (this.last + data.slice(Math.max(0, free))).slice(-PRINTED_MAX / 2);
+    this.isLonger ||= this.first.length + data.length > HALF;
+    this.first += data.slice(0, HALF - this.first.length);
   }
 
-  get text(): string {
-    const left = this.total - this.first.length - this.last.length;
-    return left === 0 ? this.first + this.last : `${this.first}\n[${left} characters are left out here]\n${this.last}`;
+  /** The next piece: what the log does not have yet of the beginning, or the word that the rest comes later. Undefined where it has both. */
+  get next(): { data: string; isNote: boolean } | undefined {
+    const data = this.first.slice(this.logged);
+    const isNote = data === "" && this.isLonger && !this.isNoted;
+    return data === "" && !isNote ? undefined : { data: isNote ? LATER : whole(data), isNote };
+  }
+
+  /** The log has the next piece. */
+  took({ isNote }: { isNote: boolean }): void {
+    this.isNoted ||= isNote;
+    if (!isNote) {
+      this.logged = this.first.length;
+      this.pieces += 1;
+    }
+  }
+
+  /**
+   * What the end of the command says beside its pieces. They are where they stand in the whole text, or in what Codex left out of it.
+   * Where they are not of this text at all, it comes after them: a command can run twice under one name, first in the sandbox.
+   */
+  get end(): PrintedEnd {
+    const { all = this.first, pieces } = this;
+    const shown = this.first.slice(0, this.logged);
+    const at = all.indexOf(shown);
+    const cut = at === -1 ? CUT.exec(all) : null;
+    const gap = cut === null ? 0 : cut.index + cut[0].length;
+    const before = shortened(all.slice(0, at === -1 ? gap : at), HALF, 0);
+    const after = shortened(all.slice(at === -1 ? gap : at + shown.length), cut === null ? HALF - shown.length : 0, HALF);
+    return { pieces, ...(before === "" ? {} : { before: whole(before) }), after: whole(after) };
   }
 }
 
@@ -135,8 +181,14 @@ export class CodexCalls {
   /** Whether a change got a no since the last message. */
   refusedChange = false;
 
-  /** `folder` is the session's. */
-  constructor(private readonly folder: string) {}
+  private closed = false;
+
+  /** `folder` is the session's. `say` puts a piece of what a command prints into the log, about every `everyMs` while it runs. */
+  constructor(
+    private readonly folder: string,
+    private readonly say: (piece: SessionNotification) => void = () => {},
+    private readonly everyMs = 1_000,
+  ) {}
 
   /** Whether a command still runs, also one that Codex left behind as it ended an answer. */
   get running(): boolean {
@@ -160,9 +212,44 @@ export class CodexCalls {
     }
   }
 
+  /** Codex is gone. What is known of a command that ran goes into the log, and nothing after that. */
+  close(): void {
+    for (const [id, { printed, sessionId }] of this.calls) {
+      if (printed.timer !== undefined) {
+        this.piece(sessionId, id, printed);
+        clearTimeout(printed.timer);
+      }
+    }
+    this.closed = true;
+  }
+
+  /** The next piece of what a command prints goes into the log. One that the log did not take is tried again. */
+  private piece(sessionId: string, id: string, printed: Printed): void {
+    clearTimeout(printed.timer);
+    printed.timer = undefined;
+    const { next } = printed;
+    if (next !== undefined) {
+      try {
+        this.say(printedPiece(sessionId, id, next.data, next.isNote));
+        printed.took(next);
+      } catch (error) {
+        console.error(`monadd: the log did not take what a command of Codex's prints: ${(error as Error).message}`);
+      }
+      this.wait(sessionId, id, printed);
+    }
+  }
+
+  /** The longer a command runs, the longer is the wait for its next piece: an hour of it makes some hundreds. */
+  private wait(sessionId: string, id: string, printed: Printed): void {
+    if (printed.next !== undefined && !this.closed) {
+      printed.timer ??= setTimeout(() => this.piece(sessionId, id, printed), this.everyMs * (1 + printed.pieces / 30));
+    }
+  }
+
   /**
-   * An update as the log gets it. Codex sends what a command prints in a form of its own and piece by piece, which no client of
-   * monad's shows: it goes with the end of the command, where every client looks for it. Undefined for such a piece.
+   * An update as the log gets it. Codex sends what a command prints in very many pieces, so they are put together: the log gets one
+   * from time to time, and with the end what it does not have by then, which is all of a command that is over at once
+   * (printed.ts in the engine). Undefined for a piece of Codex's.
    */
   update(params: SessionNotification): SessionNotification | undefined {
     const { update } = params;
@@ -173,6 +260,7 @@ export class CodexCalls {
         ...(typeof input.command === "string" ? { line: input.command } : {}),
         ...(typeof input.cwd === "string" ? { cwd: input.cwd } : {}),
         diffs: (update.content ?? []).filter((part) => part.type === "diff"),
+        sessionId: params.sessionId,
         printed: new Printed(),
       });
       return params;
@@ -181,19 +269,31 @@ export class CodexCalls {
     if (update.sessionUpdate !== "tool_call_update" || call === undefined) {
       return params;
     }
-    const { terminal_output_delta: delta, ..._meta } = update._meta ?? {};
+    const { [PIECE_KEY]: delta, ..._meta } = update._meta ?? {};
     const { data } = (delta ?? {}) as { data?: unknown };
-    if (typeof data === "string") {
-      call.printed.add(data);
+    const { printed } = call;
+    const isOver = update.status === "completed" || update.status === "failed";
+    if (typeof data === "string" && (isOver || data.startsWith(PRINTED_ALL))) {
+      // With the end itself it is there where no piece came before.
+      printed.all = isOver ? data : data.slice(PRINTED_ALL.length);
+    } else if (typeof data === "string") {
+      printed.add(data);
     }
-    if (update.status !== "completed" && update.status !== "failed") {
-      return typeof data === "string" ? undefined : params;
+    if (!isOver) {
+      if (typeof data !== "string") {
+        return params;
+      }
+      this.wait(params.sessionId, update.toolCallId, printed);
+      return undefined;
     }
+    clearTimeout(printed.timer);
     this.started.delete(update.toolCallId);
     this.calls.delete(update.toolCallId);
-    const { text } = call.printed;
-    const content: ToolCallContent[] = [...(update.content ?? []), ...(text === "" ? [] : [{ type: "content" as const, content: { type: "text" as const, text } }])];
-    return { ...params, update: { title: call.title, ...update, ...(update._meta ? { _meta } : {}), ...(content.length === 0 ? {} : { content }) } };
+    const { end } = printed;
+    const text = (end.before ?? "") + end.after;
+    const content: ToolCallContent[] = [...(update.content ?? []), ...(end.pieces > 0 || text === "" ? [] : [{ type: "content" as const, content: { type: "text" as const, text } }])];
+    const meta = end.pieces > 0 ? { ..._meta, [PRINTED_META_KEY]: end } : _meta;
+    return { ...params, update: { title: call.title, ...update, ...(update._meta || end.pieces > 0 ? { _meta: meta } : {}), ...(content.length === 0 ? {} : { content }) } };
   }
 
   /** The question with what its call said. */

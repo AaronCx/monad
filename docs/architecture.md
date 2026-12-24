@@ -165,7 +165,7 @@ adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
 
-A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer. It is for sessions that a person
+A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer or on a phone. It is for sessions that a person
 talks with, and everything asks there. codex-acp starts monad's gate in Codex's place, and the gate
 starts the pinned Codex, in a home folder of monad's own. Every message between the two goes through the gate. It lets a fixed list
 of requests through, writes "ask before everything, and ask the person" into every start and turn, and lets no conversation begin
@@ -175,7 +175,9 @@ It reports each message that it lets through, so that one that Codex never had s
 `prepareCodexStart` refuses where the tests have not passed, and in a folder that holds monad's state directory. An installed monadd
 is the gate itself when `MONAD_CODEX_GATE` is in its environment. `src/codex/backend.ts` starts it for a session, sends no message before
 the gate has reported, and joins each call with its question, so that a card has the command or the change, the folder, and
-that a yes can count outside Codex's sandbox. `monad harness login codex` runs Codex's own sign-in for that home. Decision record 0019 has the
+that a yes can count outside Codex's sandbox. It also puts what a command prints into the log in pieces while the command runs; the end
+has beside it only what the pieces do not have, and `SessionStore` joins them for whoever reads it (`packages/engine/src/printed.ts`).
+`src/codex/look.ts` says how Codex stands for the list: it starts Codex as a session does, which counts for an hour, or until a session does not start. `monad harness login codex` runs Codex's own sign-in for that home. Decision record 0019 has the
 list, the proofs, what a caller has to do and what the gate cannot hold.
 
 A third program is built and offered to nobody yet: opencode, which speaks ACP itself (`src/opencode`, decision record 0021). Its settings are
@@ -260,7 +262,7 @@ activity.
   every way in which a session starts (decision record 0007). `src/codex/` has what makes Codex ask (decision record 0019)
   and its sessions (decision record 0020), and `src/opencode/` both for opencode (decision record 0021). `@aaroncx/backends/native` is the native loop
   (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
-  under `tools/`, the system prompt in `prompt.md`). It loads the model SDK, so only monadd and
+  under `tools/`, the system prompt in `prompt.md` and that of a model without tools in `talk-prompt.md`). It loads the model SDK, so only monadd and
   `monad exec` import it.
 - `packages/checks` (`@aaroncx/checks`): placeholder in M1. The LastGate check engine port
   lands here in M2.
@@ -286,8 +288,8 @@ every request:
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
 - `GET /v1/harness` (decision record 0016): what sessions can run on here, how each stands (`ready`, `not_signed_in`,
   `not_installed`, `unreachable`, `unknown`, for Codex also `not_available`) and why, after a new look at each. `monad harness` prints it. A paired
-  phone gets the same list but for Codex in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
-  addresses and the names of models that cannot run.
+  phone gets the same list in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
+  addresses and the names of models that cannot run. Where Codex is not available on this kind of computer the phone's list leaves it out.
 - `POST /v1/sessions/<id>/permissions` with `{"permissions":"ask"}`: a session in which nothing asks, or Claude decides, asks
   again (decision record 0018). Any other word is refused: only a phone can choose it, with a signature.
   `GET /v1/app/permissions` lists the phones that may, for each of the two by itself, and the sessions where it is so, and
@@ -374,8 +376,10 @@ every message: `providers.<provider>`,
 any number of them, each under a short name of the user's (`apiKey`, `baseURL`, `paid`; decision record 0017), `models["<provider>/<model>"]` (`contextWindow`, `maxOutputTokens`,
 `providerOptions`) and `loop` (`maxSteps`, `wallClockMs`). The name `ollama` needs no address: it leads to port 11434 on this
 computer (another port with `MONAD_OLLAMA_PORT`, for tests) and speaks Ollama's own interface, with a look at its version and
-at who runs the model, what it can do and what it holds before every turn (decision record 0011, "Ollama"). So does an Ollama under any other name without a
-key, but for `openai-compatible`. Such servers are also asked for their models, so these are in the list without a line in the file
+at who runs the model, what it can do and what it holds before every request (decision record 0011, "Ollama"). So does an Ollama under any other name, but for
+`openai-compatible`. LM Studio, llama.cpp's server and vLLM are recognised there too, and looked for on this computer under names of their
+own (`lm-studio`, `llama-cpp`, `llama-cpp-2`, `vllm`; `packages/backends/src/native/servers.ts`, record 0017, "Other model servers"). LM Studio would cut a chat that is
+too long in silence, so the length of each request to it is known before it goes out (`packages/backends/src/native/lm-studio.ts`). Such servers are also asked for their models, so these are in the list without a line in the file
 (`packages/backends/src/native/found.ts`, `apps/daemon/src/harnesses.ts`; decision record 0017, "Servers that are found"). On POSIX the file is refused when another
 user owns it or can write it, or can read it while it holds a key. A key also comes from
 `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `MONAD_OPENAI_COMPATIBLE_API_KEY`, which win over the
@@ -476,8 +480,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   (`Projects.observe`);
 - what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths, the areas and
   the folders picked last), `POST /app/v1/folders` (capability `folders-v1`: the names on one level of an area),
-  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude
-  or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
+  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude,
+  Codex where it is ready, or a native backend of the list), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
   phone's making, signed when the session is in fix mode at that moment, in a picked folder that is no repository or one in
   which nothing asks), `GET` and
   `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for

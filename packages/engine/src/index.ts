@@ -14,6 +14,7 @@ export * from "./pages.ts";
 export * from "./paths.ts";
 export * from "./permissions.ts";
 export * from "./playbooks/review.ts";
+export * from "./printed.ts";
 export * from "./projects.ts";
 export * from "./policy.ts";
 export * from "./proxy.ts";

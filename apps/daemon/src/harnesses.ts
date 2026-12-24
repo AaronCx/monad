@@ -1,14 +1,17 @@
-import { type CodexLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
+import { CODEX_HINTS, CODEX_UNKNOWN, type CodexLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
   GET_A_MODEL,
   isCloudName,
+  nameOf,
   type NativeSetup,
   nativeSetup,
   OLDEST_OLLAMA,
   type ProviderPlace,
   providerPlace,
+  SERVER_NAMES,
+  type ServerKind,
   type ServerLook,
   wholeName,
 } from "@aaroncx/backends/native";
@@ -66,15 +69,22 @@ export function receiverOf(backend: string, env: Record<string, string | undefin
 /** An entry that a phone can get too. Its `detail` is for the computer alone. */
 export type ListedHarness = MachineBackend & Pick<HarnessEntry, "detail">;
 
+/** The entry of Codex, in the states that a list has: one that monad does not start here is as good as not set up. */
+function codexEntry(look: CodexLook): ListedHarness {
+  const { id, name } = HARNESSES["codex-acp"];
+  return { id: "codex-acp", name, harness: { id, name }, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
+}
+
 /**
- * The list, from what was seen. Claude is always first, and monad's own loop is in it without a model too. `seen` says
- * how a server on this computer stands.
+ * The list, from what was seen. Claude is always first, Codex right after it where it is available, and monad's own loop is
+ * in it without a model too. `seen` says how a server on this computer stands.
  */
 export function harnessList(
   claude: HarnessLook,
   native: NativeSetup,
   computer: Computer,
   seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
+  codex?: CodexLook,
 ): ListedHarness[] {
   const { id, name } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { ...HARNESSES.native };
@@ -84,8 +94,8 @@ export function harnessList(
     return place && { provider: providerOf(place, computer) };
   };
   const asked = new Map((native.servers ?? []).map(({ provider, look }) => [provider, look]));
-  const list: ListedHarness[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
-  for (const { id, model, holdsLittle } of native.models) {
+  const list: ListedHarness[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }, ...(codex ? [codexEntry(codex)] : [])];
+  for (const { id, model, holdsLittle, onlyTalks } of native.models) {
     const place = places.get(providerName(id));
     const look = !place
       ? { state: "ready" as const }
@@ -96,8 +106,10 @@ export function harnessList(
           : place.here
             ? seen(place)
             : { state: "ready" as const };
-    const models = [{ id: model, name: model, ...(holdsLittle ? { description: "Holds little text. Good for short tasks." } : {}) }];
-    list.push({ id, name: model, harness: loop, ...provider(providerName(id)), models, ...look });
+    const marks = [...(onlyTalks ? [ONLY_TALKS] : []), ...(holdsLittle ? ["Holds little text. Good for short tasks."] : [])];
+    const name = nameOf(model); // The file can name a model by its path.
+    const models = [{ id: model, name, ...(marks.length > 0 ? { description: marks.join(" ") } : {}) }];
+    list.push({ id, name, harness: loop, ...provider(providerName(id)), models, ...look });
   }
   // No session can name the ids from here on, so a start on one is refused like one on a backend that does not exist.
   for (const { provider: name, wrong } of native.unready ?? []) {
@@ -117,6 +129,9 @@ export function harnessList(
   }
   return list;
 }
+
+/** Of a model whose server says that it has no tools. */
+const ONLY_TALKS = "Only talks. It cannot read files or run commands.";
 
 /**
  * What the list would have of these ids, where providers.json does not name their models: a session can run on one all the
@@ -146,18 +161,26 @@ const lookCounts = ({ state }: CodexLook) => (state !== "ready" && state !== "un
  */
 const SERVER_COUNTS_MS = 15_000;
 const NOBODY_COUNTS_MS = 3000;
-function modelsCount(look: ServerLook, here: boolean): number {
+/** On a port where monad looks by itself another program is a stranger, who shall not hear from monad all the time. */
+const STRANGER_COUNTS_MS = 60_000;
+function modelsCount(look: ServerLook, { here, kind }: ProviderPlace): number {
+  if ("models" in look) {
+    return look.loading || look.models.some(({ fits }) => fits === undefined) ? 0 : SERVER_COUNTS_MS;
+  }
   switch (look.is) {
     case "off":
       return here ? 0 : NOBODY_COUNTS_MS;
     case "silent":
-      return NOBODY_COUNTS_MS;
-    case "ollama":
-      return look.models.some(({ fits }) => fits === undefined) ? 0 : SERVER_COUNTS_MS;
+      return kind ? SERVER_COUNTS_MS : NOBODY_COUNTS_MS;
+    case "other":
+      return kind ? STRANGER_COUNTS_MS : SERVER_COUNTS_MS;
     default:
       return SERVER_COUNTS_MS;
   }
 }
+/** Whether the last look found no model server on such a port. Whoever is there then keeps nobody waiting. */
+const isStranger = ({ kind }: ProviderPlace, seen: ServerLook | undefined) =>
+  kind !== undefined && (seen === undefined || seen.is === "other" || seen.is === "silent" || seen.is === "off");
 
 /** What was last seen of a program or a server. */
 class Kept<T> {
@@ -208,13 +231,15 @@ const UNKNOWN: HarnessLook = { state: "unknown" };
 export interface HarnessesOptions {
   /** Looks whether Claude Code could run a session now. Never throws, and ends its program when the signal aborts. */
   lookAtClaude: (signal: AbortSignal) => Promise<HarnessLook>;
-  /** The same for Codex (lookAtCodex). */
-  lookAtCodex: (signal: AbortSignal) => Promise<CodexLook>;
+  /** The same for Codex (codexLooks). With `again` it goes by nothing that a look saw before. */
+  lookAtCodex: (signal: AbortSignal, again: boolean) => Promise<CodexLook>;
+  /** Whether Codex is available on this kind of computer. Where it is not, no phone hears of it: nobody can change that. */
+  hasCodex: boolean;
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
   native: (found: Found) => NativeSetup;
   isListening: (baseURL: string) => Promise<boolean>;
-  /** Makes the look at a server that monad may ask for its models (lookAtServer). It never throws. */
-  lookAtServer: (baseURL: string) => (stop: AbortSignal) => Promise<ServerLook>;
+  /** Makes the look at a server that monad may ask for its models (lookAtServer), or at `only` one kind. It never throws. */
+  lookAtServer: (baseURL: string, only?: ServerKind) => (stop: AbortSignal) => Promise<ServerLook>;
   /** What the sessions that are not closed run on and agreed to (SessionStore.providersInUse). */
   used: Found["used"];
 }
@@ -223,16 +248,34 @@ export interface HarnessesOptions {
 export class Harnesses {
   private readonly stopping = new AbortController();
   private readonly claude: Kept<HarnessLook>;
-  /** Only looked at for the computer: no phone hears of Codex yet (decision record 0020). */
   private readonly codex: Kept<CodexLook>;
+  /** The next look at Codex starts it. */
+  private again = false;
   /** The servers on this computer that are only knocked at, by their address: two names can be one server. */
   private readonly servers = new Map<string, Kept<HarnessLook>>();
-  /** Those that are asked for their models. */
+  /** Those that are asked for their models, by what has to be there and the address. */
   private readonly asked = new Map<string, Kept<ServerLook>>();
 
   constructor(private readonly options: HarnessesOptions) {
     this.claude = new Kept(() => options.lookAtClaude(this.stopping.signal), lookCounts);
-    this.codex = new Kept(() => options.lookAtCodex(this.stopping.signal), lookCounts);
+    this.codex = new Kept(() => {
+      const { again } = this;
+      this.again = false;
+      return options.lookAtCodex(this.stopping.signal, again);
+    }, lookCounts);
+  }
+
+  /** After a look that begins from now on and starts Codex, whatever another one saw before. */
+  private tryCodex(): Promise<CodexLook> {
+    this.again = true;
+    return this.codex.anew();
+  }
+
+  /** A session with Codex did not start. Where the next one would not either, the list says so in a moment. */
+  sessionFailed(): void {
+    if (!this.stopping.signal.aborted) {
+      void this.tryCodex();
+    }
   }
 
   /** The list as far as it is known now, in the words for this computer. */
@@ -240,18 +283,19 @@ export class Harnesses {
     return this.listed(this.native((server) => server.now()), computer);
   }
 
-  /** The list for the computer's own person, after a new look at everything: Codex is in it, right after Claude. */
+  /** The list for the computer's own person, after a new look at everything: Codex is always in it, with the reason, and without its models. */
   async look(computer: Computer): Promise<HarnessEntry[]> {
-    const asked: Promise<unknown>[] = [this.claude.fresh()];
-    const codex = this.codex.fresh();
-    const native = this.native((server) => {
-      asked.push(server.fresh());
+    const codex = this.tryCodex(); // Somebody can have signed in just now, or wants to know why no session starts.
+    const asked: Promise<unknown>[] = [this.claude.fresh(), codex];
+    const strangers: Promise<unknown>[] = [];
+    const native = this.native((server, place) => {
+      (isStranger(place, server.seen) ? strangers : asked).push(server.fresh());
       return server.seen;
     });
-    await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh())]);
-    const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer) as [ListedHarness, ...ListedHarness[]];
-    const { id, name } = HARNESSES["codex-acp"];
-    return [claude, { id: "codex-acp", name, harness: { id, name }, ...(await codex) }, ...rest];
+    await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh()), atMost(CATCH_UP_MS, Promise.all(strangers))]);
+    const { models: _models, ...seen } = await codex;
+    const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer).filter(({ id }) => id !== "codex-acp") as [ListedHarness, ...ListedHarness[]];
+    return [claude, { ...codexEntry(seen), state: seen.state }, ...rest];
   }
 
   /**
@@ -260,24 +304,32 @@ export class Harnesses {
    */
   async catchUp(): Promise<void> {
     const looks: Promise<unknown>[] = [];
-    const lookWhereDue = (server: Kept<ServerLook> | Kept<HarnessLook>) => {
+    const strangers: Promise<unknown>[] = [];
+    const lookWhereDue = (server: Kept<ServerLook> | Kept<HarnessLook>, among: Promise<unknown>[]) => {
       if (server.isDue) {
-        looks.push(server.fresh());
+        among.push(server.fresh());
       }
     };
-    const native = this.native((server) => {
-      lookWhereDue(server);
+    const native = this.native((server, place) => {
+      lookWhereDue(server, isStranger(place, server.seen) ? strangers : looks);
       return server.seen;
     });
-    this.serversOf(native).forEach(lookWhereDue);
-    await atMost(CATCH_UP_MS, Promise.all(looks));
+    this.serversOf(native).forEach((server) => lookWhereDue(server, looks));
+    await Promise.all([atMost(CATCH_UP_MS, Promise.all(looks)), atMost(STRANGER_MS, Promise.all(strangers))]);
   }
 
   /**
    * Waits for a look at the server of a model that somebody names and that the list does not have: it can be there since a
-   * moment ago, or monadd has just started. Whoever calls judges everything after that.
+   * moment ago, or monadd has just started. The same for Codex, which starts only where it is ready: somebody can have signed
+   * in, or out, since the last look. Whoever calls judges everything after that.
    */
   async lookFor(backend: string): Promise<void> {
+    if (parseBackendId(backend)?.kind === "codex-acp") {
+      if (this.options.hasCodex && !(await atMost(CODEX_LOOK_FOR_MS, this.codex.anew()))) {
+        this.codex.seen = { state: "unreachable", hint: CODEX_HINTS.unreachable }; // Until the look ends. What was seen before is no answer.
+      }
+      return;
+    }
     let looking: Promise<unknown> = Promise.resolve();
     this.native((server, { id }) => {
       if (id === providerName(backend)) {
@@ -296,7 +348,8 @@ export class Harnesses {
 
   private listed(native: NativeSetup, computer: Computer): ListedHarness[] {
     const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, kept.now() ?? UNKNOWN]));
-    return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen));
+    const codex = this.options.hasCodex ? (this.codex.now() ?? CODEX_UNKNOWN) : undefined;
+    return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), codex);
   }
 
   /** What there is for monad's own loop, with what `seen` gives of each server that is asked. Any other is forgotten. */
@@ -306,20 +359,21 @@ export class Harnesses {
     const native = this.options.native({
       used,
       look: (place) => {
-        const { baseURL, here } = place;
-        now.add(baseURL);
-        let server = this.asked.get(baseURL);
+        const { baseURL, kind } = place;
+        const key = `${kind ?? ""} ${baseURL}`;
+        now.add(key);
+        let server = this.asked.get(key);
         if (!server) {
-          const look = lookAtServer(baseURL);
-          server = new Kept(() => look(this.stopping.signal), (seen) => modelsCount(seen, here));
-          this.asked.set(baseURL, server);
+          const look = lookAtServer(baseURL, kind);
+          server = new Kept(() => look(this.stopping.signal), (seen) => modelsCount(seen, place));
+          this.asked.set(key, server);
         }
         return seen(server, place);
       },
     });
-    for (const baseURL of this.asked.keys()) {
-      if (!now.has(baseURL)) {
-        this.asked.delete(baseURL);
+    for (const key of this.asked.keys()) {
+      if (!now.has(key)) {
+        this.asked.delete(key);
       }
     }
     return native;
@@ -347,18 +401,24 @@ export class Harnesses {
 
 /** How long the list may keep a phone waiting, and a request that names a model. */
 const CATCH_UP_MS = 500;
+/** For a port where nobody was the last time. A server that was started there a moment ago answers in less. */
+const STRANGER_MS = 100;
 const LOOK_FOR_MS = 2000;
-async function atMost(ms: number, done: Promise<unknown>): Promise<void> {
-  const { promise: late, resolve } = Promise.withResolvers<void>();
-  const timer = setTimeout(resolve, ms);
-  await Promise.race([done, late]);
+/** A start of a session takes some seconds too, and a look at Codex one at most, but where Codex hangs. */
+const CODEX_LOOK_FOR_MS = 20_000;
+/** Whether it was done by then. */
+async function atMost(ms: number, done: Promise<unknown>): Promise<boolean> {
+  const { promise: late, resolve } = Promise.withResolvers<false>();
+  const timer = setTimeout(() => resolve(false), ms);
+  const isDone = await Promise.race([done.then(() => true), late]);
   clearTimeout(timer);
+  return isDone;
 }
 
 /** Where the address of a server is written, for the person at the computer. */
-const whereIs = ({ id, builtIn }: ProviderPlace) =>
+const whereIs = ({ id, builtIn, kind }: ProviderPlace) =>
   builtIn
-    ? "where Ollama is unless providers.json has another address for it"
+    ? `where ${SERVER_NAMES[kind ?? "ollama"]} is unless providers.json has another address for it`
     : `the base URL${id === "openai-compatible" ? "" : ` of ${id}`} in providers.json`;
 
 /** How a server on this computer stands, with what to do about it under the name that it has in the settings. */
@@ -381,7 +441,10 @@ const NEEDS = { state: "not_installed" as const };
  * that one does. A program under any other name than Ollama's is as good as any: then the file says what it has.
  */
 function standing(place: ProviderPlace, look: ServerLook | undefined, model?: string): HarnessLook {
-  const { id, baseURL, here } = place;
+  const { id, baseURL, here, kind } = place;
+  if (look && "models" in look) {
+    return served(place, look, model);
+  }
   switch (look?.is) {
     case undefined:
       return { state: "unknown" };
@@ -400,36 +463,59 @@ function standing(place: ProviderPlace, look: ServerLook | undefined, model?: st
     case "old":
       return {
         ...NEEDS,
-        hint: `${id} is too old for monad. Update Ollama there to ${OLDEST_OLLAMA} or later.`,
-        detail: `the Ollama at ${baseURL} is version ${look.version}, and monad needs ${OLDEST_OLLAMA} or later`,
+        hint: `${id} is too old for monad. Update ${look.kind ? `${SERVER_NAMES[look.kind]} there` : `Ollama there to ${OLDEST_OLLAMA} or later`}.`,
+        detail: {
+          ollama: `the Ollama at ${baseURL} is version ${look.version}, and monad needs ${OLDEST_OLLAMA} or later`,
+          "lm-studio": `the LM Studio at ${baseURL} gives no list of its models, as it does since version 0.4.0`,
+          "llama-cpp": `the llama.cpp at ${baseURL}${look.version === "" ? "" : ` is ${look.version}, which`} does not say what its model can do`,
+          vllm: undefined,
+        }[look.kind ?? "ollama"],
+      };
+    case "locked":
+      return {
+        ...NEEDS,
+        hint: `${id} wants a key. On the computer run: monad harness`,
+        detail: `the ${SERVER_NAMES[look.kind]} at ${baseURL} wants a key, and monad sends none to a place that nobody named. Give it a name of its own: monad model add <name> --url ${baseURL}`,
       };
     case "barred":
       return { ...NEEDS, hint: `monad cannot ask ${id} for its models. On the computer run: monad harness`, detail: look.why };
     case "other":
-      return id !== "ollama"
+      return id !== "ollama" && !kind
         ? { state: "ready" }
         : {
             state: "unreachable",
             hint: `Another program answers in the place of ${id}. Check it on the computer.`,
-            detail: `what answers at ${baseURL} is no Ollama; that is ${whereIs(place)}`,
+            detail: `what answers at ${baseURL} is no ${SERVER_NAMES[kind ?? "ollama"]}; that is ${whereIs(place)}`,
           };
-    case "ollama": {
-      if (model === undefined) {
-        return { state: "ready" };
-      }
-      const named = wholeName(model);
-      const found = look.models.find(({ name }) => wholeName(name) === named);
-      if (!found && !look.more) {
-        return {
-          ...NEEDS,
-          hint: `${id} does not have this model. On the computer run: monad harness`,
-          detail: `the Ollama at ${baseURL} has no ${model}; get it there with: ollama pull ${model}`,
-        };
-      }
-      const { fits = "yes" } = found ?? {};
-      return fits === "yes" ? { state: "ready" } : unfit(place, model, REASONS[fits].one);
-    }
   }
+}
+
+/** The same of one that gave its models. */
+function served(place: ProviderPlace, look: Extract<ServerLook, { models: unknown }>, model?: string): HarnessLook {
+  const { id, baseURL } = place;
+  if (look.loading) {
+    return {
+      state: "unknown",
+      hint: `${id} still loads its model. Open the list again in a moment.`,
+      detail: `the ${SERVER_NAMES[look.is]} at ${baseURL} still loads its model`,
+    };
+  }
+  if (model === undefined) {
+    return { state: "ready" };
+  }
+  const named = wholeName(model);
+  // A llama.cpp with one model answers with that one, whatever name the file has for it. A router does not.
+  const isAlone = look.is === "llama-cpp" && !look.router && look.models.length === 1;
+  const found = look.models.find(({ name }) => isAlone || wholeName(name) === named);
+  if (!found && !look.more) {
+    return {
+      ...NEEDS,
+      hint: `${id} does not have this model. On the computer run: monad harness`,
+      detail: `the ${SERVER_NAMES[look.is]} at ${baseURL} has no ${model}${look.is === "ollama" ? `; get it there with: ollama pull ${model}` : ""}`,
+    };
+  }
+  const { fits = "yes" } = found ?? {};
+  return fits === "yes" || fits === "no-tools" ? { state: "ready" } : unfit(place, model, REASONS[fits].one);
 }
 
 const unfit = ({ id, baseURL }: ProviderPlace, model: string, why: string): HarnessLook => ({
@@ -438,9 +524,8 @@ const unfit = ({ id, baseURL }: ProviderPlace, model: string, why: string): Harn
   detail: `${model} at ${baseURL} ${why}`,
 });
 
-/** Why a model of an Ollama is not offered, of one and of more. */
+/** Why a model of a server is not offered, of one and of more. */
 const REASONS = {
-  "no-tools": { one: "cannot use tools", more: "cannot use tools" },
   "no-chat": { one: "is not for a chat", more: "are not for a chat" },
   elsewhere: { one: "runs at another company", more: "run at another company" },
   unshown: { one: "is broken there", more: "are broken there" },
@@ -448,7 +533,7 @@ const REASONS = {
 
 /** A server that has not said yet what all of its models can do. The next list knows more, so nothing is said of the others. */
 function unsaid({ id, baseURL }: ProviderPlace, look: ServerLook | undefined): HarnessLook | undefined {
-  const names = look?.is === "ollama" ? look.models.filter(({ fits }) => fits === undefined).map(({ name }) => name) : [];
+  const names = look && "models" in look ? look.models.filter(({ fits }) => fits === undefined).map(({ name }) => name) : [];
   return names.length === 0
     ? undefined
     : {
@@ -464,13 +549,17 @@ function withoutModel(place: ProviderPlace, look: ServerLook | undefined): Harne
   if (look === undefined) {
     return undefined; // The first look says it in a moment.
   }
-  if (look.is === "other" && id !== "ollama") {
-    return { ...NEEDS, hint: `monad finds no models of ${id} by itself. On the computer run: monad model add ${id}`, detail: `what answers at ${baseURL} is no Ollama; choose its models with: monad model add ${id}` };
+  if (look.is === "other" && id !== "ollama" && !place.kind) {
+    return { ...NEEDS, hint: `monad finds no models of ${id} by itself. On the computer run: monad model add ${id}`, detail: `what answers at ${baseURL} is no server that monad knows; choose its models with: monad model add ${id}` };
   }
-  if (look.is !== "ollama") {
+  if (!("models" in look) || look.loading) {
     return standing(place, look);
   }
-  const { detail = `the Ollama at ${baseURL} has no model ${look.models.length === 0 ? "yet" : "for a chat"}` } = leftOut(place, look, []) ?? {};
+  const { detail = `the ${SERVER_NAMES[look.is]} at ${baseURL} has no model ${look.models.length === 0 ? "yet" : "for a chat"}` } = leftOut(place, look, []) ?? {};
+  if (look.is !== "ollama") {
+    const get = look.is === "lm-studio" ? "Get one for a chat there in LM Studio" : "Start it there with one for a chat";
+    return { ...NEEDS, hint: `${id} has no model that monad can work with. ${get}.`, detail };
+  }
   return {
     ...NEEDS,
     hint: `${id} has no model that monad can work with. On ${here ? "the" : "that"} computer ${GET_A_MODEL}`,
@@ -480,14 +569,14 @@ function withoutModel(place: ProviderPlace, look: ServerLook | undefined): Harne
 
 /** What a server has beside the models in the list, counted: nobody can choose these, and nobody shall look for them. */
 function leftOut(place: ProviderPlace, look: ServerLook | undefined, listed: string[]): HarnessLook | undefined {
-  if (look?.is !== "ollama") {
+  if (!look || !("models" in look)) {
     return undefined;
   }
   const { id, baseURL } = place;
   const inList = new Set(listed.map(wholeName));
   const others = look.models.filter(({ name }) => !inList.has(wholeName(name)));
   const groups = [
-    ...(["no-tools", "elsewhere", "unshown"] as const).map((why) => ({
+    ...(["elsewhere", "unshown"] as const).map((why) => ({
       ...REASONS[why],
       names: others.filter(({ fits }) => fits === why).map(({ name }) => name),
     })),

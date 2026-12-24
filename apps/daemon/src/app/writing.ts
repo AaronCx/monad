@@ -1,7 +1,10 @@
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import {
+  BackendSetupError,
   branchOf,
   chatFolder,
+  CODEX_TALKS,
+  commandRefusal,
   createOwnCopy,
   type DeviceRecord,
   type DeviceStore,
@@ -67,7 +70,12 @@ export type Refused = { ok: false; code: AppErrorCode; why?: Error; sessionId?: 
 
 export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 /** `why`: where the sentence of the code is not the one to say. */
-export const no = <T>(code: AppErrorCode, why?: Error): Outcome<T> => ({ ok: false, code, ...(why === undefined ? {} : { why }) });
+export const no = (code: AppErrorCode, why?: Error): Refused => ({ ok: false, code, ...(why === undefined ? {} : { why }) });
+
+/** Codex and every other agent keep a chat of their own, so none goes from one to the other (decision record 0020). */
+const STAYS = "A chat stays with the agent that it began with. For another agent start a new chat.";
+
+const isCodex = (backend: string): boolean => parseBackendId(backend)?.kind === "codex-acp";
 
 /** Rows of one device within a minute about what it may not: a request whose signature does not hold costs it nothing. */
 const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
@@ -122,15 +130,19 @@ function offers(whyNot: (to: Unasked) => PermissionsRefusal | undefined): Permis
   });
 }
 
-/** The app API's code for why a session's backend did not start. */
-function startRefusal(error: unknown): AppErrorCode {
+/** The app API's code for why a session's backend did not start, and with it what the session's log says, where the start has a sentence for phones. */
+function startRefusal(error: unknown): Refused {
   if (error instanceof SessionWriteError) {
-    return error.code; // Somebody closed it while it started.
+    return no(error.code); // Somebody closed it while it started.
   }
   if (error instanceof SessionOptionError) {
-    return `${error.option}_unavailable`;
+    return no(`${error.option}_unavailable`);
   }
-  return error instanceof ProjectRulesError ? "project_rules_unreadable" : "start_failed";
+  if (error instanceof BackendSetupError) {
+    // No stop comes after a command, which somebody may copy.
+    return no("start_failed", new Error(/(\.|: monad [a-z ]+)$/.test(error.shown) ? error.shown : `${error.shown}.`));
+  }
+  return no(error instanceof ProjectRulesError ? "project_rules_unreadable" : "start_failed");
 }
 
 /** The folder of a new session: how it goes again when the session does not come, and what is written down of it. */
@@ -300,8 +312,9 @@ export class AppWriting {
         return { ok: false, code: "prompt_id_reused", ...(its === undefined ? {} : { sessionId: its }) };
       }
       if (row.failed !== undefined) {
-        const [code, reason] = row.failed.split(" ");
-        return no(code as AppErrorCode, reason && permissions !== "ask" ? new PermissionsRefusedError(reason as PermissionsRefusal, permissions) : undefined);
+        const [, code, more = ""] = /^(\S+) ?(.*)$/s.exec(row.failed) ?? [];
+        const why = more === "" ? undefined : code === "start_failed" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions) : undefined;
+        return no(code as AppErrorCode, why);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
       // went in is a new write, however long after: it needs the folder to be writable, and what was shown to be so, now.
@@ -338,6 +351,9 @@ export class AppWriting {
     const { manager, store, projects, devices } = this.options;
     const ownCopy = body.ownCopy === true;
     const chat = typeof body.projectId !== "string" && !body.folder;
+    if (body.mode !== "interactive" && isCodex(body.backend)) {
+      return no("mode_refused", new Error(CODEX_TALKS));
+    }
     // Fix mode only in a copy of a registered folder: there its edits need no question (D12).
     if ((body.mode !== "interactive" && body.mode !== "fix") || (body.mode === "fix" && (!ownCopy || chat))) {
       return no("mode_refused");
@@ -351,11 +367,11 @@ export class AppWriting {
     }
     const refused = this.offerRefusal(body, chat);
     if (refused) {
-      return no(refused);
+      return refused;
     }
     // As the message itself would be, but before a folder and a session are made for it.
     if (refusesCommand(body.backend, [{ type: "text", text: body.prompt.text }])) {
-      return no("command_refused");
+      return no("command_refused", new Error(commandRefusal(body.backend)));
     }
     const place = this.placeOf(body);
     if (!chat && !place) {
@@ -457,7 +473,8 @@ export class AppWriting {
     const { manager, store } = this.options;
     const refusal: Refused = typeof why === "string" ? { ok: false, code: why } : why;
     const { code, why: kept } = refusal;
-    store.writing.failStart(device.id, body.prompt.id, kept instanceof PermissionsRefusedError ? `${code} ${kept.reason}` : code);
+    const more = kept instanceof PermissionsRefusedError ? kept.reason : code === "start_failed" ? kept?.message : undefined;
+    store.writing.failStart(device.id, body.prompt.id, more === undefined ? code : `${code} ${more}`);
     // "session_closed" is for the session as it was started: the computer can have opened it again since.
     if (code !== "session_closed" && manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.
@@ -493,10 +510,11 @@ export class AppWriting {
 
   /**
    * A model that nobody can choose from the list as it is known: its server can have it since a moment ago, or was not asked
-   * yet because monadd has just started. What holds is judged after this, since anything can have changed meanwhile.
+   * yet because monadd has just started. Codex starts only where it is ready, so what the list says of it is always looked at
+   * again. What holds is judged after this, since anything can have changed meanwhile.
    */
   private async lookFor(backend: string, own: ListedHarness[]): Promise<void> {
-    if (![...this.options.harnesses(), ...own].some((entry) => entry.id === backend && entry.models !== undefined)) {
+    if (isCodex(backend) || ![...this.options.harnesses(), ...own].some((entry) => entry.id === backend && entry.models !== undefined)) {
       await this.options.lookFor(backend);
     }
   }
@@ -504,32 +522,40 @@ export class AppWriting {
   /**
    * Why the backend, model or effort a start names is not one this monadd offers; undefined when it is. How a harness
    * stands is no reason: that can be old, the person may have signed in since, and the start itself says what is wrong.
+   * Only Codex was looked at just now, and one that is not ready is refused with the sentence of the list.
    */
-  private offerRefusal(body: NewSession, chat: boolean): AppErrorCode | undefined {
+  private offerRefusal(body: NewSession, chat: boolean): Refused | undefined {
     const offer = this.backends().find((backend) => backend.id === body.backend);
     const spec = parseBackendId(body.backend);
     if (!offer || !spec) {
-      return "backend_unavailable";
+      return no("backend_unavailable");
+    }
+    const codex = spec.kind === "codex-acp";
+    if (codex && offer.state !== "ready") {
+      return no("backend_unavailable", offer.hint === undefined ? undefined : new Error(offer.hint));
     }
     const model = body.model ?? undefined;
     const effort = body.effort ?? undefined;
     if (spec.kind === "native") {
       if (model !== undefined && model !== spec.model) {
-        return "model_unavailable";
+        return no("model_unavailable");
       }
-      return effort === undefined ? undefined : "effort_unavailable";
+      return effort === undefined ? undefined : no("effort_unavailable");
     }
     // Claude's: the list is for every folder, and a folder's own settings can offer others, so there its start checks
-    // the choice. A chat's folder has none; what Claude never said it offers, its start checks there too.
-    if (!chat) {
+    // the choice. A chat's folder has none; what Claude never said it offers, its start checks there too. Codex reads no
+    // folder's settings, so its own list holds in every one.
+    if (!chat && !codex) {
       return undefined;
     }
     const known = model === undefined ? undefined : offer.models?.find((choice) => choice.id === model);
     if (model !== undefined && offer.models !== undefined && known === undefined) {
-      return "model_unavailable";
+      return no("model_unavailable");
     }
-    if (effort !== undefined && known?.efforts !== undefined && !known.efforts.includes(effort)) {
-      return "effort_unavailable";
+    // Of Codex every model's are known, and one that a session takes when nobody chooses has all that any has.
+    const efforts = known === undefined && codex ? offer.models?.flatMap((choice) => choice.efforts ?? []) : known?.efforts;
+    if (effort !== undefined && efforts !== undefined && !efforts.includes(effort)) {
+      return no("effort_unavailable");
     }
     return undefined;
   }
@@ -697,8 +723,10 @@ export class AppWriting {
     const spec = parseBackendId(backend);
     if (spec?.kind !== "native") {
       const { writing } = this.options.store;
-      const everywhere = choices(writing.catalog(backend)) ?? [];
-      // A vendor names the efforts of the model that runs, so those of the others are what any session learned of them.
+      const listed = this.options.harnesses().find((entry) => entry.id === backend)?.models;
+      const everywhere = listed ?? choices(writing.catalog(backend)) ?? [];
+      // A vendor names the efforts of the model that runs, so those of the others are what the look at it saw or what any
+      // session learned of them.
       const own = choices(writing.catalog(id))?.map((model) => {
         const efforts = model.efforts ?? everywhere.find((each) => each.id === model.id)?.efforts;
         return { ...model, ...(efforts === undefined ? {} : { efforts }) };
@@ -808,6 +836,9 @@ export class AppWriting {
     const before = this.changeable(device, id);
     if (!before.ok) {
       return before;
+    }
+    if (isCodex(before.value.backend) || isCodex(backend)) {
+      return no("model_unavailable", new Error(STAYS));
     }
     await this.lookFor(backend, this.ownModels(before.value));
     const found = this.changeable(device, id);

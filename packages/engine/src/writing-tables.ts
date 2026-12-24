@@ -89,7 +89,7 @@ export interface StartRow {
   /** What was asked for: the hash of the start's body, and where it named who says yes in the session, of that word and this hash. */
   bodySha256: string;
   sessionId: SessionId;
-  /** An app error code when the start failed, and behind a space its reason, where it has one. */
+  /** An app error code when the start failed, and behind a space its reason or its sentence, where it has one. */
   failed?: string;
   at: string;
 }

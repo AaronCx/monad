@@ -14,6 +14,9 @@ type Env = Record<string, string | undefined>;
  */
 export const OWN_SIGN_IN = ["-c", 'cli_auth_credentials_store="file"'];
 
+/** What to do where nobody is signed in, wherever somebody hears of it. */
+export const SIGN_IN = "Codex is not signed in. On the computer run: monad harness login codex";
+
 /** The environment of a Codex that monad runs for its sign-in: `base` is a vendor's (defaultChildEnv), so no key is in it. */
 export const signInEnv = (base: Env, own: Env): Env => ({ ...base, ...NO_REPOSITORY, CODEX_HOME: codexHome(own) });
 
@@ -64,13 +67,13 @@ export function requireNode(env: Env, nodeDir?: string): string {
 }
 
 /**
- * The effort that each model has by itself, by the list of models in Codex's home, which is the pinned Codex's own (the gate
- * writes it there). A session without an effort of its own gets that one: Codex keeps the one from before when the model
- * changes, and has no word for giving it back.
+ * The efforts of each model, by the list of models in Codex's home (the gate writes it there, home.ts), and which it has by itself. A
+ * session without an effort of its own gets that one: Codex keeps the one from before when the model changes, and has no word for
+ * giving it back. The adapter names the efforts of one model at a time.
  */
-export function ownEfforts(env: Env): Map<string, string> {
+export function effortsHere(env: Env): Map<string, { all: string[]; own?: string }> {
   const { models } = JSON.parse(readFileSync(join(codexHome(env), "models.json"), "utf8")) as {
-    models: Array<{ slug: string; default_reasoning_level?: string | null }>;
+    models: Array<{ slug: string; default_reasoning_level?: string | null; supported_reasoning_levels: Array<{ effort: string }> }>;
   };
-  return new Map(models.flatMap(({ slug, default_reasoning_level: own }) => (own ? [[slug, own] as const] : [])));
+  return new Map(models.map(({ slug, default_reasoning_level: own, supported_reasoning_levels: levels }) => [slug, { all: levels.map(({ effort }) => effort), ...(own ? { own } : {}) }]));
 }

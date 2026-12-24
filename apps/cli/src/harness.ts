@@ -1,7 +1,7 @@
-import { type CodexLookOptions, type CodexSignInOptions, hasCodexSignIn, requireCodex, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
+import { type CodexSignInOptions, hasCodexSignIn, requireCodex, signInCodex, signOutCodex, type WhyNoCodexOptions, whyNoCodex } from "@aaroncx/backends";
 import { type HarnessEntry, ListHarnessesResponseSchema } from "@aaroncx/protocol";
 import { claudeLoginCommand } from "./client.ts";
-import { authHeaders, type DaemonHandle, ensureDaemon } from "./daemon.ts";
+import { authHeaders, type DaemonHandle, ensureDaemon, findRunningDaemon } from "./daemon.ts";
 import { displayText } from "./render.ts";
 import { processTerminal, type Terminal } from "./terminal.ts";
 
@@ -10,14 +10,16 @@ import { processTerminal, type Terminal } from "./terminal.ts";
  * a new look, with what no phone is told: the paths and commands to put right what is missing.
  */
 
-/** monadd gives a vendor's program 30 s to answer, and then some to end. */
-const REQUEST_TIMEOUT_MS = 60_000;
+/** monadd gives a vendor's program 30 s to answer, and then some to end. A look at Codex waits for one that is under way. */
+const REQUEST_TIMEOUT_MS = 90_000;
+/** Who signed in or out waits no longer. monadd ends its look all the same. */
+const TELL_TIMEOUT_MS = 10_000;
 
-async function harnessesOf(handle: DaemonHandle): Promise<HarnessEntry[]> {
+async function harnessesOf(handle: DaemonHandle, timeoutMs = REQUEST_TIMEOUT_MS): Promise<HarnessEntry[]> {
   const response = await fetch(`${handle.url}/v1/harness`, {
     headers: authHeaders(handle.token),
     redirect: "manual",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const parsed = ListHarnessesResponseSchema.safeParse(await response.json().catch(() => undefined));
   if (response.status === 404) {
@@ -104,7 +106,17 @@ not know of this one. A new login ends the one from before at once. logout codex
 `;
 
 /** For tests, what they put in the place of the issuer, of the computer and of Codex. */
-export type CodexLoginOptions = CodexSignInOptions & Pick<CodexLookOptions, "passedOn" | "pair">;
+export type CodexLoginOptions = CodexSignInOptions &
+  Pick<WhyNoCodexOptions, "passedOn" | "pair"> & {
+    /** Somebody signed in or out. */
+    changed?: () => Promise<unknown>;
+  };
+
+/** Has the monadd that runs look at Codex now, where one runs. A phone's next list would have what was before. */
+export async function lookAgain(): Promise<void> {
+  const running = await findRunningDaemon();
+  await (running && harnessesOf(running, TELL_TIMEOUT_MS));
+}
 
 /** Has `work` end when somebody ends this program, or its terminal: Codex would go on alone, and sign them in later. */
 async function untilStopped<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -146,7 +158,7 @@ async function logoutCodex(terminal: Terminal, options: CodexLoginOptions): Prom
   return 0;
 }
 
-export async function cmdHarness(argv: string[], terminal: Terminal = processTerminal(), codex: CodexLoginOptions = {}): Promise<number> {
+export async function cmdHarness(argv: string[], terminal: Terminal = processTerminal(), codex: CodexLoginOptions = { changed: lookAgain }): Promise<number> {
   const words = argv.join(" ");
   switch (words) {
     case "--help":
@@ -158,9 +170,12 @@ export async function cmdHarness(argv: string[], terminal: Terminal = processTer
       terminal.write(harnessText(await harnessesOf(await ensureDaemon())));
       return 0;
     case "login codex":
-      return await loginCodex(terminal, codex);
     case "logout codex":
-      return await logoutCodex(terminal, codex);
+      try {
+        return await (words === "login codex" ? loginCodex : logoutCodex)(terminal, codex);
+      } finally {
+        await codex.changed?.().catch(() => {}); // The person has done what they wanted all the same.
+      }
     default:
       throw new Error("monad harness: use monad harness, monad harness login codex or monad harness logout codex");
   }

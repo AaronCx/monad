@@ -5,7 +5,7 @@ import { type BackendFactory, type BackendHooks, BackendSetupError, type RunOpti
 import { AcpClientBackend } from "../acp-client.ts";
 import { CodexCalls } from "./calls.ts";
 import { GateError, REFUSED } from "./gate.ts";
-import { CODEX_HARNESS, ownEfforts } from "./harness.ts";
+import { CODEX_HARNESS, effortsHere, SIGN_IN } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
 import { type CodexStart, type CodexStartOptions, prepareCodexStart } from "./start.ts";
 
@@ -16,10 +16,15 @@ export interface CodexBackendOptions extends Pick<CodexStartOptions, "nodeDir" |
   env?: Env;
   /** Where the words of the adapter and of the gate for monadd's log go. */
   stderr?: "inherit" | "ignore";
+  /** How long a start may take. */
+  startLimitMs?: number;
 }
 
+/** A start takes a second or two. One that takes this long hangs, as with a look (look.ts). */
+const START_LIMIT_MS = 30_000;
+
 /** Codex tells its servers this name and its own version. The gate reads the version behind it (record 0019). */
-const CLIENT = { name: "monad", version: ENGINE_VERSION };
+export const CLIENT = { name: "monad", version: ENGINE_VERSION };
 
 /** ACP's codes for an error of the agent's, for "nobody is signed in" and for "there is no such conversation". */
 const INTERNAL = -32603;
@@ -29,8 +34,9 @@ const NOT_THERE = -32002;
 const NO_ACCOUNT = "plan type is required for chatgpt authentication";
 const IN_USE = "thread_active_writer";
 
-const SIGN_IN = "Codex is not signed in. On the computer run: monad harness login codex";
 const HAS_IT = "The Codex that had this conversation last has not ended yet";
+const NO_START = "Codex did not start. The reason is in monadd's log on the computer";
+const TOO_LATE = "Codex did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
 const ENDED_BEFORE = "Codex ended before it had the message";
 const ENDED = "Codex ended in the middle of its answer. What it did until then is done, and a command that it started can go on. Your next message starts it again.";
 /** All that the adapter says of an answer that failed. It sends Codex's own words before that, as words of the model's. */
@@ -52,12 +58,12 @@ const saying = (sentence: string): RequestError => new RequestError(INTERNAL, se
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** What an error of the adapter's says beside its message, where Codex's own words are. */
-function aboutOf(error: unknown): { details?: string; reason?: string; message?: string } {
+export function aboutOf(error: unknown): { details?: string; reason?: string; message?: string } {
   return error instanceof RequestError && typeof error.data === "object" && error.data !== null ? error.data : {};
 }
 
 /** Whether nobody is signed in, as far as Codex can use it. */
-const isSignedOut = (error: unknown): boolean => error instanceof RequestError && (error.code === NOT_SIGNED_IN || aboutOf(error).details === NO_ACCOUNT);
+export const isSignedOut = (error: unknown): boolean => error instanceof RequestError && (error.code === NOT_SIGNED_IN || aboutOf(error).details === NO_ACCOUNT);
 
 /**
  * BackendFactory for sessions with Codex (decision record 0020): the pinned Codex behind the gate (record 0019), one for each
@@ -65,20 +71,26 @@ const isSignedOut = (error: unknown): boolean => error instanceof RequestError &
  * cannot start says why, and its message waits.
  */
 export function createCodexBackend(options: CodexBackendOptions = {}): BackendFactory {
-  return async (record, hooks, signal) => {
-    const { env = process.env, stderr, ...rest } = options;
+  return async (record, hooks, stop) => {
+    const { env = process.env, stderr, startLimitMs = START_LIMIT_MS, ...rest } = options;
     /** A sentence of the gate's without the folders in it, which are nobody's business but the computer's. */
     const forAnyone = (sentence: string) =>
       [options.machine ?? machineFolder(env), codexHome(env)].reduce((said, folder) => said.replace(`, in ${folder}`, "").replace(`, ${folder},`, ""), sentence);
     if (!existsSync(record.cwd)) {
       throw new BackendSetupError(`the folder of the session is not there: ${record.cwd}`, "The folder of this session is not there any more");
     }
+    const late = new AbortController();
+    const limit = setTimeout(() => late.abort(), startLimitMs);
+    const signal = AbortSignal.any([stop, late.signal]);
     let start: CodexStart | undefined;
     let acp: AcpClientBackend | undefined;
     /** Why this start ends, as the engine keeps the message for it. The log says the sentence without a stop at its end. */
     const failed = (error: unknown): unknown => {
-      if (signal.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
+      if (stop.aborted || error instanceof SessionOptionError || error instanceof BackendSetupError) {
         return error;
+      }
+      if (late.signal.aborted) {
+        return new BackendSetupError(`Codex did not start within ${startLimitMs / 1000} seconds`, TOO_LATE);
       }
       const ended = start?.ended() ?? (error instanceof GateError ? error.message : undefined);
       if (ended !== undefined) {
@@ -89,17 +101,17 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
       }
       const { details, reason } = aboutOf(error);
       const whole = details === undefined ? messageOf(error) : `${messageOf(error)}: ${details}`;
-      return new BackendSetupError(whole, reason === IN_USE ? HAS_IT : "Codex did not start");
+      return new BackendSetupError(whole, reason === IN_USE ? HAS_IT : NO_START);
     };
     try {
       start = await prepareCodexStart({ ...rest, cwd: record.cwd, env, trust: record.trust, signal });
       // The gate takes no other name for the folder.
       const folder = realpathSync.native(record.cwd);
-      const calls = new CodexCalls(folder);
-      const efforts = new Map<string, string>();
+      const calls = new CodexCalls(folder, hooks.onUpdate);
+      const efforts: ReturnType<typeof effortsHere> = new Map();
       acp = await AcpClientBackend.start({
         harness: CODEX_HARNESS,
-        effortOf: (model) => efforts.get(model),
+        effortOf: (model) => efforts.get(model)?.own,
         command: start.command,
         cwd: folder,
         env: start.env,
@@ -131,17 +143,20 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
       const session = await converse(acp, record.agentSessionId, start, hooks);
       start.confirm(session);
       acp.noteOffer();
-      for (const [model, effort] of ownEfforts(env)) {
-        efforts.set(model, effort);
+      for (const [model, its] of effortsHere(env)) {
+        efforts.set(model, its);
       }
       await acp.applyOptions({ model: record.model, effort: record.effort });
       return new CodexBackend(acp, start, calls, hooks, forAnyone);
     } catch (error) {
+      clearTimeout(limit);
       await acp?.close().catch(() => {});
       const why = failed(error);
       await start?.gone();
       await start?.dispose();
       throw why;
+    } finally {
+      clearTimeout(limit);
     }
   };
 }
@@ -257,6 +272,7 @@ class CodexBackend implements SessionBackend {
   close(): Promise<void> {
     this.closing ??= (async () => {
       await this.acp.close();
+      this.calls.close();
       await this.start.gone();
       await this.start.dispose();
     })();

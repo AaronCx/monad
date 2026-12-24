@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, parse } from "node:path";
+import { basename, join, parse } from "node:path";
 import { BackendSetupError, containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
 import { defaultChildEnv, isCompiled, vendorGitEnv } from "../claude.ts";
@@ -8,6 +8,7 @@ import { GateError } from "./gate.ts";
 import { requireNode } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
 import { type CodexPair, codexUnavailable, resolveCodexPair } from "./pair.ts";
+import { killGroup } from "../process-tree.ts";
 import { CODEX_GATE_ENV, endedIn, type GateFile, readReport } from "./run.ts";
 
 type Env = Record<string, string | undefined>;
@@ -23,13 +24,14 @@ export interface CodexStartOptions {
   signal?: AbortSignal;
   /**
    * For tests: the kinds of computer that count as passed, the programs, monad's own program, the computer's settings,
-   * and a server on this computer in place of the account's and the model's.
+   * a server on this computer in place of the account's and the model's, and how long a shell may take.
    */
   passedOn?: readonly string[];
   pair?: Pick<CodexPair, "adapter"> & { codex: string | string[] };
   program?: string;
   machine?: string;
   testServer?: string;
+  shellLimitMs?: number;
 }
 
 /** All that starts the adapter with the gate in Codex's place, and what the gate says of it. */
@@ -156,6 +158,61 @@ export function holdsOwnFiles(folder: string, env: Env): boolean {
   return isRoot || isIn || containmentOf(folder, state) !== "outside";
 }
 
+/** What Codex 0.179.0 gives every command, whatever the person has set: a start file can go by it. */
+export const CODEX_COMMAND_ENV = {
+  CODEX_CI: "1",
+  TERM: "dumb",
+  NO_COLOR: "1",
+  COLORTERM: "",
+  LANG: "C.UTF-8",
+  LC_ALL: "C.UTF-8",
+  LC_CTYPE: "C.UTF-8",
+  PAGER: "cat",
+  GIT_PAGER: "cat",
+  GH_PAGER: "cat",
+};
+const SHELL_LIMIT_MS = 10_000;
+
+/**
+ * Why a command would not run where its question says, or undefined. Codex has the person's shell, or another one that the model
+ * names, read their start files before each command (`zsh -lc`), and a `cd` there leads the command into another folder. Asked in
+ * an empty folder of the start's: start files can run what lies where they are, and nobody said yes to that. `own` is the person's.
+ */
+async function movedCommands(folder: string, own: string, env: Env, signal: AbortSignal | undefined, limitMs = SHELL_LIMIT_MS): Promise<string | undefined> {
+  const all = process.platform === "win32" ? [] : [own, "/bin/zsh", "/bin/bash", "/bin/sh"];
+  const shells = [...new Set(all)].filter((shell) => /\/(ba|z|da)?sh$/.test(shell) && existsSync(shell));
+  const reasons = await Promise.all(
+    shells.map(async (shell, index) => {
+      const [here, said] = [join(folder, `shell-${index}`), join(folder, `shell-${index}.said`)];
+      mkdirSync(here);
+      const limit = AbortSignal.timeout(limitMs);
+      // Into a file: a program that a start file leaves running would keep a pipe open.
+      const child = Bun.spawn([shell, "-lc", 'pwd -P >"$MONAD_SAID"'], {
+        cwd: here,
+        env: { ...env, ...CODEX_COMMAND_ENV, MONAD_SAID: said },
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        detached: true,
+        signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        killSignal: "SIGKILL",
+      });
+      await child.exited;
+      if (limit.aborted || signal?.aborted) {
+        killGroup(child.pid, "SIGKILL"); // What hung with it. What it started in good time is the person's, as at every login.
+      }
+      const name = basename(shell); // No path: a phone reads this too.
+      if (!existsSync(said)) {
+        return limit.aborted ? `The start files of ${name} take longer than ${limitMs / 1000} seconds, so monad cannot tell where a command of Codex's would run` : undefined;
+      }
+      return readFileSync(said, "utf8").trimEnd() === here
+        ? undefined
+        : `A start file of ${name} changes the folder, with a cd for example, so a command of Codex's would run somewhere else than its question says`;
+    }),
+  );
+  return reasons.find((reason) => reason !== undefined);
+}
+
 /** The programs that a person sets up once. */
 function programsOf({ pair, nodeDir }: CodexStartOptions, env: Env): Required<CodexStartOptions>["pair"] & { node: string } {
   try {
@@ -167,7 +224,7 @@ function programsOf({ pair, nodeDir }: CodexStartOptions, env: Env): Required<Co
 
 /**
  * Makes ready what starts the pinned Codex behind the gate for one session. Throws where Codex is not available, and
- * where the pair, node or the gate is not there. It starts nothing itself.
+ * where the pair, node or the gate is not there. Of Codex it starts nothing itself.
  */
 export async function prepareCodexStart(options: CodexStartOptions): Promise<CodexStart> {
   const { cwd, env = process.env, signal } = options;
@@ -187,6 +244,10 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));
   const dispose = () => takeAway(folder);
   try {
+    const moved = await movedCommands(folder, env.SHELL ?? "", { ...base, ...git }, signal, options.shellLimitMs);
+    if (moved !== undefined) {
+      throw new GateError(`${moved}. monad starts Codex when that is mended, for example in .zprofile, .zlogin, .zshenv, .bash_profile, .bash_login or .profile.`);
+    }
     const gate = options.program === undefined ? gateProgram(folder) : { path: options.program, env: {} };
     // The adapter starts a Codex of its own, without the gate, when it is given no path. A path that leads nowhere it
     // cannot start.
