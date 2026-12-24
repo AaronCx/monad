@@ -18,7 +18,7 @@ opencode can ask before everything. Two studies tried that on 2.6.7, the second 
 this still acted or left the computer without a question:
 
 - **Commands that opencode does not hold for commands.** It asks for `shell` by what it finds in the command's text. For one that only
-  changes the folder, sets a variable or tests something it finds nothing. `cd . > file` writes a file, and `x=$(program)` starts one.
+  changes the folder, sets a variable or tests something it finds nothing. `cd . > file` writes a file, and what a shell reads as it starts can be such a file.
 - **Its own choice of a shell.** Where the shell that the settings name is gone, or is called `fish` or `nu`, it takes another one and says
   nothing.
 - **Mercurial.** In a folder with `.hg` it runs `hg` before the first message, and `hg` runs the hooks that the repository names.
@@ -82,7 +82,8 @@ monad's memory. It counts once, and only until the answer ends.
   and nothing else. From source the file starts Bun. It leaves the session's folder first, because Bun reads a `bunfig.toml` and a
   `.env` where it starts.
 - **It goes back into the folder of the question** before the command, in the same shell. A login shell reads the person's start files first, and one
-  of these can go to another folder. It uses the shell's own `cd`, whatever the person made of that word. Where the folder is gone by then, nothing runs.
+  of these can go to another folder. It uses the shell's own `cd`, whatever the person made of that word. Start files take time, in which another approved
+  command can put a link in the folder's place: so the shell looks where it has come to. Where that is not the folder of the question, nothing runs.
 - **It stays until the command has ended**, and is the head of the group of all that the command starts. Then the whole group is ended:
   after the command, when its time is up, at a stop, at the end of the answer, and when monad is gone.
 - **It ends a command two and a half seconds before opencode's own limit** (120 seconds, or what the model says, up to 600), so that opencode never lets
@@ -178,11 +179,11 @@ what nobody thought of.
 - Each session has its own opencode, and its own process of it. A start waits for the one before it: opencode makes its database at the first
   start, and two at once broke it for one of them. The turn is a lock on the file `starting` in monad's home for opencode, so that it holds between
   two programs of monad's too. It goes with the program that has it, however that ends. After 20 seconds a start goes on without it.
-- opencode starts with the first message, ends when a session was idle for long, and opens the conversation again with the next message.
+- opencode starts as the session is made or with its next message, ends when a session was idle for long, and opens the conversation again with the next message.
   Where it does not have it any more, a new one begins, and the log says so.
 - A stop ends the command that runs and the answer. An opencode that does not listen is ended after five seconds.
 - The model and the effort are opencode's own two options, and can change between messages. A model that opencode does not offer is refused with
-  the names of those that it does, without the two of the trial.
+  a few names of those that it does, without the two of the trial.
 - A message that opencode never had waits, as with Codex. One that it had is not sent twice.
 
 ## What a yes means
@@ -199,8 +200,8 @@ says so.
 - **A program that leaves its group** (`setsid`, `launchctl`, `docker`) outlives its command and the session. So it does in every session of monad's.
 - **The moment between monad's look and what opencode does.** It is a few thousandths of a second. A change of the file in it is lost, and a link that
   changes in it leads to where nobody was asked about.
-- **What a start file of the person's shell does.** It runs before each approved command, as in a terminal. It can set what it wants for the command, but for
-  the folder.
+- **What a start file of the person's shell does.** It runs before each approved command, as in a terminal. It can set what it wants for the command. The folder
+  it could change only with a trap that runs before each command.
 - **A change of a very large file.** opencode shows a change with the whole text of before and of after, and monad takes 32 MB in one message. A file
   of about 16 MB is too large for that. Nothing of it happens, opencode ends, and the log says why.
 - **Reads inside the folder.** They pass, as in every session of monad's, also of a file that holds a secret.

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { AllowedCommands } from "../../src/opencode/commands.ts";
 import { GATE_NAME, notAsWritten, writeGate, writeLock } from "../../src/opencode/files.ts";
-import { NOBODY_ASKED } from "../../src/opencode/gate.ts";
+import { FOLDER_MOVED, NOBODY_ASKED } from "../../src/opencode/gate.ts";
 
 /** Each gate is a new program, and a computer that has other work takes its time to start one. */
 const LIMIT = 30_000;
@@ -141,6 +141,29 @@ describe.skipIf(process.platform === "win32")("monad's gate for opencode", () =>
     } finally {
       rmSync(profile);
       renameSync(`${repo}-away`, repo);
+    }
+  }, LIMIT);
+
+  test("a folder that leads elsewhere by the time that the shell is ready gets no command", async () => {
+    const elsewhere = join(root, "their projects");
+    mkdirSync(elsewhere);
+    // In place of another command that turns the folder while the start files run.
+    const turns = `if [ ! -e "${repo}-away" ]; then mv "${repo}" "${repo}-away"; ln -s "${elsewhere}" "${repo}"; fi\n`;
+    const files = [["/bin/zsh", ".zprofile"], ["/bin/bash", ".bash_profile"], ["/bin/sh", ".profile"], ["/bin/dash", ".profile"]] as const;
+    for (const [shell, file] of files.filter(([shell]) => existsSync(shell))) {
+      const theirs = await AllowedCommands.open({ ...own(), SHELL: shell });
+      try {
+        writeFileSync(join(root, file), turns);
+        writeGate(join(root, "gate's folder"), theirs.address);
+        theirs.allow({ command: "touch made", folder: repo, limitMs: HOUR });
+        expect([shell, await run("touch made")]).toEqual([shell, { code: 126, output: `${FOLDER_MOVED}\n` }]);
+        expect([shell, readdirSync(elsewhere)]).toEqual([shell, []]);
+      } finally {
+        theirs.close();
+        rmSync(join(root, file));
+        rmSync(repo);
+        renameSync(`${repo}-away`, repo);
+      }
     }
   }, LIMIT);
 

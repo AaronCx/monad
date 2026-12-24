@@ -177,7 +177,10 @@ All of it was checked first, and nothing was put off. For each there is a test t
 - **A link could turn while a question waited.** The card had the same words then, and the yes let opencode read or write another file. monad compares the
   real place of every path now, and asks again.
 - **A start file of the person's shell could take a command along.** With a `cd` in a `.zprofile` an approved command ran in another folder than the
-  card said. The shell goes back before the command.
+  card said. The shell goes back before the command. A last look found that this opened another gap: start files take time, and a folder that became a link
+  in it got the command. Now the shell also looks where it has come to.
+- **A start that waited for its turn could not be stopped**, and the sentence for a model that is not offered named all that are, hundreds with some
+  providers.
 - **Words beside `/compact` were dropped by opencode without a word.** monad sends that command only where it stands alone.
 - **An `AGENTS.md` stood on the card of a read for which opencode does not send it**, and a link there refused the read for nothing. It counts only for a
   path in opencode's project now. The simple rule, only in the session's folder, would have left a hole: with a Mercurial repository around that

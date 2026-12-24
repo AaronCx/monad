@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { basename, isAbsolute } from "node:path";
 import { killGroup } from "../process-tree.ts";
 import { quoted } from "./files.ts";
-import { fingerprintOf, type GateQuestion, type GateYes, NOT_STARTED } from "./gate.ts";
+import { FOLDER_MOVED, fingerprintOf, type GateQuestion, type GateYes, NOT_STARTED } from "./gate.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -55,13 +55,17 @@ export function shellOf(env: Env, platform: NodeJS.Platform = process.platform):
 }
 
 /** How each shell changes the folder by itself, whatever a file of the person's makes of `cd`, and calls nothing of theirs for it. */
-const CHANGE: Record<string, string> = { zsh: "builtin cd -q", bash: "builtin cd" };
+const CHANGE: Record<string, string> = { zsh: "builtin cd -q -P", bash: "builtin cd -P" };
 
 /**
  * What the shell does before the command: it goes to the folder that the card named. A login shell starts there and reads the
- * person's files first, and one of these can go to another folder.
+ * person's files first, and one of these can go to another folder. That takes time, in which another command can put a link in the
+ * folder's place: so it looks where it has come to.
  */
-const backTo = (shell: string, folder: string): string => `${CHANGE[basename(shell)] ?? "command cd"} -- ${quoted(folder)} || exit ${NOT_STARTED}; `;
+function backTo(shell: string, folder: string): string {
+  const change = `${CHANGE[basename(shell)] ?? "command cd -P"} -- ${quoted(folder)}`;
+  return `${change} && [ "$PWD" = ${quoted(folder)} ] || { echo ${quoted(FOLDER_MOVED)}; exit ${NOT_STARTED}; }; `;
+}
 
 /**
  * The commands that a person said yes to in one session with opencode, and the port on this computer where the gate asks for

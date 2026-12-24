@@ -109,6 +109,9 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
     expect(await said("monad-trial/trial")).toBe('monad does not let opencode use the model "monad-trial/trial"');
     // Of what there is monad names none that it would refuse: not the two of its own trial.
     expect(await said("anthropic/claude-sonnet-4-6")).toBe('opencode does not offer the model "anthropic/claude-sonnet-4-6" (offered: fake/gpt-6, fake/m1)');
+    const models = Array.from({ length: 60 }, (_, index) => `made-up/m${index}`);
+    const many = { anthropic: providerAt(bench.model.url, ["claude"]), openrouter: providerAt(bench.model.url, models), xai: providerAt(bench.model.url, ["grok"]) };
+    expect(await said("openrouter/gone", bench.monad({ testProviders: many }))).toMatch(/^opencode does not offer the model "openrouter\/gone" \(offered: (openrouter\/\S+, ){4}openrouter\/\S+ and \d+ more\)$/);
     expect(await said("opencode/free")).toBe('monad does not let opencode use the model "opencode/free"');
     // Of real names with a sign-in there are only those of monad's list: here each has the bench's server.
     const monad = bench.monad({ testProviders: { openrouter: providerAt(bench.model.url, ["anthropic/claude-sonnet-4.5", "openai/gpt-6-luna"]) } });
@@ -299,6 +302,15 @@ describe.skipIf(NOT_HERE)("a conversation goes on", () => {
     expect(programs(OPENCODE)).toEqual([]);
     other.run("COMMIT");
     expect((await (await opened).turn(["hello"])).ended).toBe("end_turn");
+    // A start that waits for its turn ends with its monad, and not when the turn comes.
+    other.run("BEGIN EXCLUSIVE");
+    const monad = bench.monad();
+    const waiting = OpencodeChat.open(bench, {}, monad).then(() => "started", () => "ended");
+    await Bun.sleep(500);
+    const before = performance.now();
+    await monad.stop();
+    expect(await waiting).toBe("ended");
+    expect(performance.now() - before).toBeLessThan(10_000);
   }, LIMIT);
 
   test("not where the file of the turns is none: that is said at once, and nobody waits for a turn that never comes", async () => {

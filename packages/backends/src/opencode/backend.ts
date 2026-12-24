@@ -55,6 +55,8 @@ const SHORTEN_ALONE =
 
 /** How long the start of another session waits for one. It takes about a second. */
 const START_LIMIT_MS = 20_000;
+/** So many models stand in the sentence for one that is not offered. */
+const NAMED = 5;
 /** How long a stop waits for opencode to end its answer. It takes a moment, and one that hangs is ended. */
 const STOP_LIMIT_MS = 5_000;
 /** opencode lets a command go on alone when its time is up. The gate ends it so much earlier, or at half of a shorter time. */
@@ -84,11 +86,12 @@ const chosen = ({ options }: RequestPermissionRequest, { outcome }: RequestPermi
  * at once break it for one of them. The turn is a lock of SQLite's, which goes with the program that has it. A start that hangs
  * holds the others up only for so long.
  */
-async function inTurn<T>(home: string, start: () => Promise<T>): Promise<T> {
+async function inTurn<T>(home: string, signal: AbortSignal, start: () => Promise<T>): Promise<T> {
   const turn = new Database(join(home, "starting"));
   try {
     for (const end = performance.now() + START_LIMIT_MS; !takes(turn) && performance.now() < end; ) {
       await Bun.sleep(20);
+      signal.throwIfAborted();
     }
     return await start();
   } finally {
@@ -154,7 +157,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
           }
         },
       };
-      acp = await inTurn(opencodeHome(options.env), () =>
+      acp = await inTurn(opencodeHome(options.env), signal, () =>
         AcpClientBackend.start({
           harness: HARNESS,
           command: ready.command,
@@ -272,10 +275,17 @@ class OpencodeBackend implements SessionBackend {
   /** opencode offers only what its settings let it, and monad's own two of the trial, which are for no session. */
   private mayRunOn({ model }: Wanted): void {
     const offered = this.offered();
-    if (model !== undefined && !offered.includes(model)) {
-      const isKnown = this.providers.includes(providerOf(model));
-      throw new SessionOptionError("model", isKnown ? `opencode does not offer the model "${model}" (offered: ${offered.join(", ")})` : `monad does not let opencode use the model "${model}"`);
+    if (model === undefined || offered.includes(model)) {
+      return;
     }
+    if (!this.providers.includes(providerOf(model))) {
+      throw new SessionOptionError("model", `monad does not let opencode use the model "${model}"`);
+    }
+    // One provider can have hundreds, and a phone reads this too.
+    const near = offered.filter((id) => providerOf(id) === providerOf(model));
+    const names = near.length > 0 ? near : offered;
+    const more = names.length > NAMED ? ` and ${names.length - NAMED} more` : "";
+    throw new SessionOptionError("model", `opencode does not offer the model "${model}" (offered: ${names.slice(0, NAMED).join(", ")}${more})`);
   }
 
   update(params: Parameters<BackendHooks["onUpdate"]>[0]): void {

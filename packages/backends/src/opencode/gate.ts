@@ -34,6 +34,9 @@ const TOOK_TOO_LONG =
 
 /** The codes that shells give for a program that may not be started, and that `timeout` gives. */
 export const NOT_STARTED = 126;
+
+/** What the model reads where the folder of the card is not there any more, or leads to another place, once the shell is ready. */
+export const FOLDER_MOVED = "monad did not run this: its folder is not where it was when a person was asked.";
 const TIMED_OUT = 124;
 /** How long a command has to end by itself after its time is up. */
 const LAST_WORDS_MS = 1_000;
