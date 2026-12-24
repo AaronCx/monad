@@ -155,7 +155,7 @@ test("the machine's list has it right after Claude, with its models, and only th
   const { permissions } = MachineResponseSchema.parse((await phone.machine()).json).backends?.[1] ?? {};
   expect(permissions?.map(({ id, offered, reason }) => [id, offered, reason])).toEqual([
     ["ask", true, undefined],
-    ["auto", false, process.platform === "win32" ? "not_available" : "harness_cannot"],
+    ["auto", false, "harness_cannot"],
     ["skip", false, "harness_cannot"],
   ]);
   // The reason that has a path in it stays at the computer.

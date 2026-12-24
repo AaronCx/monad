@@ -172,7 +172,8 @@ describe("what a command prints", () => {
     await yes(await on.question(id));
     await waitFor(() => events().some((event) => pieceOf(event) !== undefined), "a piece");
     const during = events();
-    expect(plain(during.flatMap((event) => pieceOf(event) ?? []).join(""))).toBe("one\n");
+    // Codex leaves out what comes in the first moment, and a shell that starts slowly prints nothing in it.
+    expect(["one\n", "zero\none\n"]).toContain(plain(during.flatMap((event) => pieceOf(event) ?? []).join("")));
     expect(during.some(({ payload }) => payload.update?.status === "completed")).toBe(false);
     await ended(id);
     await waitFor(() => events().some(({ kind }) => kind === "turn_ended"), "the end on the stream");

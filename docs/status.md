@@ -59,13 +59,15 @@ started one. Decision record 0020, "On a phone" and "What a command prints", has
 
 | Command | Result |
 |---|---|
-| `bun run lint` | ok, 539 files |
+| `bun run lint` | ok, 549 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages, also for each commit by itself. Without `--force` its cache once said so of a package whose own files were the same, while one that it uses had changed |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,379 pass, 19 skip, 0 fail (258 files) |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip, with the model servers (#93) in it | 5,512 pass, 19 skip, 0 fail (263 files) |
 | the tests of Codex and those around them on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | 488 pass, 0 fail (19 files) |
 | 26 mutations, each taking one rule out | 22 caught, three more after a test was sharpened. The last one matters only on Linux, and ran on the Mac |
 | 36 more, each taking out a rule that the two readers' findings brought (below) | 33 caught, three more after a test for each was written |
-| a real account, a real model, a real phone, Windows | not tried |
+| 12 more, for the start files of the shells | 8 caught, the other four after the test was sharpened |
+| the repository's CI on Linux and Windows, before the pull request | Linux ok. On Windows two tests expected something else than monad says there, and were corrected |
+| a real account, a real model, a real phone | not tried |
 
 ### What landed
 
