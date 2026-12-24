@@ -1821,12 +1821,11 @@ export class SessionManager {
   /**
    * Looks at every session in which something else than a person says yes, and ends that where the computer does not allow
    * it any more: a phone lost the right or its pairing, or a folder left the list. Whoever changes one of these calls it.
-   * A question or a message finds out by itself, also what another process changed. Returns how many ask again. An answer in
-   * which the vendor decides by itself is stopped as well where only the phone lost it whose message that is.
+   * A question or a message finds out by itself, also what another process changed. Returns how many ask again.
    */
   recheckPermissions(): number {
     const before = this.store.sessionsNotAsking().filter((id) => this.store.permissionsRow(id) !== undefined);
-    const ended = before.filter((id) => {
+    return before.filter((id) => {
       try {
         return this.permissionsNow(id) === "ask";
       } catch (error) {
@@ -1835,10 +1834,6 @@ export class SessionManager {
         return false;
       }
     }).length;
-    for (const session of this.live.values()) {
-      this.checkDeciding(session);
-    }
-    return ended;
   }
 
   /**
@@ -1921,37 +1916,27 @@ export class SessionManager {
 
   /**
    * Whether the vendor may still decide by itself for the answer that runs. It asks nobody, so this is looked at as each call
-   * of its begins, as the computer takes something away, and while it runs every moment (watchDeciding): another monadd on the
-   * same database can have had the session ask. Where it may not, the answer is stopped. Never throws.
+   * of its begins and every moment (LOOK_AT_DECIDING_MS): the phone whose message that is can lose the right, and another
+   * monadd on the same database can have the session ask. Where it may not, the answer is stopped. Never throws.
    */
   private checkDeciding(session: LiveSession): void {
     const { id, deciding, message } = session;
-    if (!deciding || deciding.stopped || !session.sent || !message) {
+    if (!deciding || deciding.stopped || !message) {
       return;
     }
     try {
-      if (this.holdsFor(id, "auto", message) || deciding.stopped) {
-        return; // Or it is over for the session, which said so itself.
+      if (this.holdsFor(id, "auto", message)) {
+        return;
       }
       this.stopDeciding(session);
       const row = this.store.permissionsRow(id);
       if (row && this.store.ownsRun(row, this.pid)) {
-        this.appendAndPublish(id, "error", { message: SENDER_MAY_NOT }); // The session stays as the other phone chose it.
+        // The session stays as another phone chose it. Where it is over for the session, that has its own event.
+        this.appendAndPublish(id, "error", { message: SENDER_MAY_NOT });
       }
     } catch (error) {
       console.error(`monadd: judging the answer that runs in session ${id} failed: ${errorMessage(error)}`);
     }
-  }
-
-  private watchDeciding(session: LiveSession, deciding: Deciding): void {
-    const timer = setInterval(() => {
-      if (session.deciding === deciding && !deciding.stopped) {
-        this.checkDeciding(session);
-      } else {
-        clearInterval(timer);
-      }
-    }, this.lookAtDecidingMs);
-    timer.unref?.();
   }
 
   /**
@@ -2169,6 +2154,7 @@ export class SessionManager {
     let mark: string | undefined; // Where the settings said that the provider is as the backend heard what to run on.
     let moved = false; // It is another provider, address or key since then, so the message goes there, or with that.
     let deciding: Deciding | undefined; // Of the vendor that has the message, when that decides by itself.
+    let looks: ReturnType<typeof setInterval> | undefined; // Whether it still may (checkDeciding).
     let asks = false; // It may not any more, or cannot, so the message goes to one that asks.
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
@@ -2196,7 +2182,8 @@ export class SessionManager {
       }
       session.sent = true;
       if (deciding) {
-        this.watchDeciding(session, deciding);
+        looks = setInterval(() => this.checkDeciding(session), this.lookAtDecidingMs);
+        looks.unref?.();
       }
     };
     try {
@@ -2277,6 +2264,7 @@ export class SessionManager {
       this.turnOver(id);
       throw error;
     } finally {
+      clearInterval(looks);
       this.finishTurn(id, session, ended);
     }
   }

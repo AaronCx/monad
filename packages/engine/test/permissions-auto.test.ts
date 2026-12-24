@@ -548,17 +548,19 @@ describe("the end of it", () => {
   });
 
   test("a phone that may not any more is heard while its message is answered, also where another one chose it, who still may", async () => {
-    const changes: Array<[string, (s: Awaited<ReturnType<typeof setup>>, backend: Backend) => void]> = [
-      ["as the computer takes it away", (s) => void expect(s.manager.recheckPermissions()).toBe(0)],
-      ["at the next thing that Claude does", (_s, backend) => backend.update({ sessionUpdate: "tool_call", toolCallId: "a", title: "t" })],
-    ];
-    for (const [when, look] of changes) {
-      const s = await setup();
+    for (const when of ["within a moment", "at the next thing that Claude does"]) {
+      const s = await setup(true, { lookAtDecidingMs: when === "within a moment" ? 20 : 60_000, stopDecidingMs: 60 });
       const other = s.pair("Other");
       await s.turn({ deviceId: other.id });
       const backend = s.now();
+      backend.obeys = false; // It goes on for a while after the cancel, and that is said once.
       s.devices.revoke(other.id, "computer");
-      look(s, backend);
+      if (when === "within a moment") {
+        await until(() => backend.cancels > 0, "the look");
+      }
+      for (const toolCallId of ["a", "b"]) {
+        backend.update({ sessionUpdate: "tool_call", toolCallId, title: "t" });
+      }
       await s.idle();
       expect([when, backend.closed, s.log("turn_ended"), s.log("error"), s.log("permissions_changed").length]).toEqual([
         when, true, [{ stopReason: "cancelled" }], [{ message: SENDER_MAY_NOT }], 1,
@@ -570,6 +572,30 @@ describe("the end of it", () => {
       s.manager.recheckPermissions();
       expect([s.now().cancels, s.log("error").length]).toEqual([0, 1]);
     }
+  });
+
+  test("nothing looks any more once the answer is over", async () => {
+    const looks = new Set<unknown>();
+    const { setInterval: set, clearInterval: clear } = globalThis;
+    cleanups.push(() => Object.assign(globalThis, { setInterval: set, clearInterval: clear }));
+    Object.assign(globalThis, {
+      setInterval: (look: () => void, ms: number) => {
+        const timer = set(look, ms);
+        looks.add(ms === 12_345 ? timer : undefined);
+        return timer;
+      },
+      clearInterval: (timer: Parameters<typeof clear>[0]) => {
+        looks.delete(timer);
+        clear(timer);
+      },
+    });
+    const s = await setup(true, { lookAtDecidingMs: 12_345 });
+    const turn = await s.turn();
+    looks.delete(undefined);
+    expect(looks.size).toBe(1);
+    turn.end();
+    await s.idle();
+    expect(looks.size).toBe(0);
   });
 
   test("another monadd that had the session ask is heard at the next thing that Claude does, and also where that does nothing new", async () => {
