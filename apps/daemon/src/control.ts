@@ -1,11 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  CODEX_TALKS,
   MixedDestinationFailed,
   MixedRouteUnavailable,
   MixedSessionError,
   type MixedSessions,
   oneLine,
+  onlyTalks,
   runReviewPlaybook,
   type SessionManager,
 } from "@aaroncx/engine";
@@ -129,8 +129,9 @@ async function handleReview(
     sendJson(res, 400, { error: `invalid review request: ${parsed.error.message}` });
     return;
   }
-  if (parsed.data.backend === "codex-acp") {
-    sendJson(res, 400, { error: CODEX_TALKS });
+  const why = onlyTalks(parsed.data.backend ?? "claude-acp");
+  if (why !== undefined) {
+    sendJson(res, 400, { error: why });
     return;
   }
   res.writeHead(200, { "content-type": "application/x-ndjson" });

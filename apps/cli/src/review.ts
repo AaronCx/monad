@@ -1,5 +1,5 @@
 import { diffBetween, execFile } from "@aaroncx/checks";
-import { CODEX_TALKS, SAFE_GIT_ARGS } from "@aaroncx/engine";
+import { onlyTalks, SAFE_GIT_ARGS } from "@aaroncx/engine";
 import { methods } from "@agentclientprotocol/sdk";
 import {
   REPLAY_COUNT_META_KEY,
@@ -83,8 +83,9 @@ export function parseReviewFlags(argv: string[]): ReviewFlags {
       if (value === undefined) {
         throw new Error("--backend needs a value: claude-acp, the only one for a review");
       }
-      if (value === "codex" || value === "codex-acp") {
-        throw new Error(CODEX_TALKS);
+      const why = onlyTalks(value) ?? onlyTalks(`${value}-acp`);
+      if (why !== undefined) {
+        throw new Error(why);
       }
       if (value !== "claude" && value !== "claude-acp") {
         throw new Error(`unknown backend ${value}: a review runs only with claude-acp`);

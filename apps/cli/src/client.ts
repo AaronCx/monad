@@ -12,13 +12,12 @@ import {
 } from "@agentclientprotocol/sdk";
 import { claudeAgentSearchRoots, resolveClaudeAgentBin } from "@aaroncx/backends";
 import { createHttpStream } from "@aaroncx/engine/transport";
-import { PROMPT_IN_FLIGHT_ERROR_CODE, questionCard } from "@aaroncx/engine";
+import { gatedHarness, PROMPT_IN_FLIGHT_ERROR_CODE, questionCard } from "@aaroncx/engine";
 import {
   COMMANDS_META_KEY,
   ERROR_NOTIFICATION_METHOD,
   MonadErrorNotificationSchema,
   NOBODY_TO_ASK_META_KEY,
-  parseBackendId,
   PERMISSIONS_NOTIFICATION_METHOD,
   PermissionsNotificationSchema,
   type QuestionCard,
@@ -409,9 +408,9 @@ export class InteractiveSession implements PermissionPrompter {
     if (this.unanswered.length === 0) {
       return 0;
     }
-    // Codex has no fix mode (decision record 0020).
+    // Codex and opencode have no fix mode (decision records 0020 and 0021).
     const what =
-      parseBackendId(this.backend)?.kind === "codex-acp"
+      gatedHarness(this.backend) !== undefined
         ? `Answer in a terminal, or start it from the phone (monad attach ${this.sessionId}).`
         : `Answer in a terminal, or start it from the phone; fix mode asks less (monad attach ${this.sessionId} --mode fix).`;
     console.error(`monad: nobody could answer, so this did not run: ${this.unanswered.join("; ")}. ${what}`);

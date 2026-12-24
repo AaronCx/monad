@@ -1,6 +1,7 @@
 import type { BackendSpec, BackendState, SessionMode } from "@aaroncx/protocol";
 import { CLAUDE_HARNESS, defaultChildEnv } from "./claude.ts";
 import { CODEX_HARNESS } from "./codex/harness.ts";
+import { OPENCODE_HARNESS } from "./opencode/harness.ts";
 
 /** What does the work in a session: a vendor's own program, or monad's own loop (decision record 0016). */
 export interface Harness {
@@ -60,6 +61,7 @@ export interface AcpHarness extends Harness {
 export const HARNESSES = {
   "claude-acp": CLAUDE_HARNESS,
   "codex-acp": CODEX_HARNESS,
+  "opencode-acp": OPENCODE_HARNESS,
   native: { id: "monad", name: "monad" },
 } satisfies Record<BackendSpec["kind"], Harness>;
 

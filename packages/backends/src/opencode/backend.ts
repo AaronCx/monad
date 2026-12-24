@@ -15,6 +15,7 @@ import { AcpClientBackend } from "../acp-client.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
+import { OPENCODE_HARNESS } from "./harness.ts";
 import { OPENCODE_PROVIDERS, opencodeHome } from "./home.ts";
 import { endServer, serverOf } from "./server.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
@@ -27,9 +28,6 @@ export interface OpencodeBackendOptions
 }
 
 const CLIENT = { name: "monad", version: ENGINE_VERSION };
-
-/** What opencode calls its two options. Without a word of the person's a model has the effort that it has by itself. */
-const HARNESS = { options: { model: "model", effort: "effort" }, ownEffort: "default" } as const;
 
 /** ACP's codes for an error of the agent's, for "nobody is signed in" and for "there is no such conversation". */
 const INTERNAL = -32603;
@@ -159,7 +157,7 @@ export function createOpencodeBackend(options: OpencodeBackendOptions = {}): Bac
       };
       acp = await inTurn(opencodeHome(options.env), signal, () =>
         AcpClientBackend.start({
-          harness: HARNESS,
+          harness: OPENCODE_HARNESS,
           command: ready.command,
           cwd: ready.folder,
           startIn: ready.startIn,

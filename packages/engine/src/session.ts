@@ -48,6 +48,7 @@ import {
   lexicalPath,
   resolvePhysicalPath,
 } from "./containment.ts";
+import { onlyTalks, whyNoSession, whyNotThisModel } from "./gated-harness.ts";
 import { monadStateDir } from "./paths.ts";
 import {
   asksAgain,
@@ -1015,7 +1016,10 @@ export class SessionManager {
     if (parseBackendId(backend) === undefined) {
       throw new Error(`unknown backend ${backend}`);
     }
-    mustBeFor(backend, mode, params.pr !== undefined);
+    const why = whyNoSession(backend, { mode, pullRequest: params.pr !== undefined, model: params.model });
+    if (why !== undefined) {
+      throw new Error(why);
+    }
     const record: SessionRecord = {
       id: params.id ?? Bun.randomUUIDv7(),
       cwd: params.cwd,
@@ -1198,7 +1202,10 @@ export class SessionManager {
    * A session in which nothing asks asks again from the moment a switch to review or fix begins, also when that fails.
    */
   async setMode(id: SessionId, mode: SessionMode): Promise<SessionRecord> {
-    mustBeFor(this.mustGet(id).backend, mode);
+    const why = mode === "interactive" ? undefined : onlyTalks(this.mustGet(id).backend);
+    if (why !== undefined) {
+      throw new Error(why);
+    }
     const session = this.ensureLive(id);
     if (session.switching) {
       throw new Error(`cannot switch session ${id} to ${mode} while another switch of its mode is running: try again when that one has ended`);
@@ -1592,7 +1599,7 @@ export class SessionManager {
       }
       const why = this.whyItAsks(record, now, prompt.deviceId);
       if (why !== undefined) {
-        throw new PermissionsRefusedError(why, now);
+        throw new PermissionsRefusedError(why, now, record.backend);
       }
     }
     const session = this.ensureLive(id);
@@ -1794,7 +1801,7 @@ export class SessionManager {
     }
     const why = this.whyItAsks(record, to, by.deviceId);
     if (why !== undefined) {
-      throw new PermissionsRefusedError(why, to);
+      throw new PermissionsRefusedError(why, to, record.backend);
     }
     const was = this.store.permissionsRow(id);
     if (was?.permissions === to && this.store.ownsRun(was, this.pid)) {
@@ -2427,6 +2434,10 @@ export class SessionManager {
       throw new SessionWriteError("session_closed", `session ${id} is closed`);
     }
     const move = this.moveTo(record, options.backend, agreement);
+    const whyNot = whyNotThisModel(record.backend, record.model, options.model);
+    if (whyNot !== undefined) {
+      throw new SessionOptionError("model", whyNot);
+    }
     const same = isDeepStrictEqual(runOptions(record), { model: undefined, effort: undefined, ...options });
     const is = parseBackendId(options.backend);
     const model = is?.kind === "native" ? is.model : options.model;
@@ -3567,13 +3578,6 @@ function notSentOf({ sent, promptSeq }: LiveSession, becomes: Unsent = "dropped"
   return sent ? {} : { notSent: promptSeq, becomes };
 }
 
-/** Codex is there for a session that a person talks with, and nothing else yet (decision record 0020). */
-function mustBeFor(backend: string, mode: SessionMode, pullRequest = false): void {
-  if (parseBackendId(backend)?.kind === "codex-acp" && (mode !== "interactive" || pullRequest)) {
-    throw new Error(CODEX_TALKS);
-  }
-}
-
 /** Whether this opening of a session was closed: what goes on for it then leaves the log and everything else alone. */
 function isOver({ over }: LiveSession): boolean {
   return over.signal.aborted;
@@ -3583,9 +3587,6 @@ function isOver({ over }: LiveSession): boolean {
 function signedFor({ signed, withDenial, permissions }: SubmittedPrompt): Permissions {
   return signed === true && !withDenial ? (permissions ?? "ask") : "ask";
 }
-
-/** What somebody hears who wants Codex for anything but a session to talk with. */
-export const CODEX_TALKS = "Codex is only for a session that you talk with. For a review or a fix take Claude Code: claude-acp.";
 
 /** Why `auto` ends, by why it cannot be any more; for every other reason it is the computer that does not allow it. */
 const ENDS_FOR: Partial<Record<PermissionsRefusal, PermissionsReason>> = {

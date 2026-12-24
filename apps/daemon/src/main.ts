@@ -26,6 +26,7 @@ import {
   codexUnavailable,
   createBackendFactory,
   createCodexBackend,
+  createOpencodeBackend,
   createClaudeBackend,
   HARNESSES,
   lookAtHarness,
@@ -262,6 +263,7 @@ const manager: SessionManager = new SessionManager({
         throw error;
       }
     },
+    opencode: createOpencodeBackend(),
     native: createNativeBackend({
       scratchRoot,
       shellEnv: "minimal",

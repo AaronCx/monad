@@ -3,14 +3,16 @@ import {
   BackendSetupError,
   branchOf,
   chatFolder,
-  CODEX_TALKS,
   commandRefusal,
   createOwnCopy,
   type DeviceRecord,
   type DeviceStore,
   discardOwnCopy,
+  gatedHarness,
   hasChanges,
+  NEEDS_MODEL,
   oneLine,
+  onlyTalks,
   permissionsJudge,
   PermissionsRefusedError,
   type PickedFolder,
@@ -72,10 +74,10 @@ export const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 /** `why`: where the sentence of the code is not the one to say. */
 export const no = (code: AppErrorCode, why?: Error): Refused => ({ ok: false, code, ...(why === undefined ? {} : { why }) });
 
-/** Codex and every other agent keep a chat of their own, so none goes from one to the other (decision record 0020). */
+/** Codex, opencode and every other agent keep a chat of their own, so none goes from one to the other (decision records 0020 and 0021). */
 const STAYS = "A chat stays with the agent that it began with. For another agent start a new chat.";
 
-const isCodex = (backend: string): boolean => parseBackendId(backend)?.kind === "codex-acp";
+const isGated = (backend: string): boolean => gatedHarness(backend) !== undefined;
 
 /** Rows of one device within a minute about what it may not: a request whose signature does not hold costs it nothing. */
 const REFUSALS_IN_AUDIT_PER_MINUTE = 10;
@@ -123,10 +125,10 @@ function choices(offer: unknown): ModelChoice[] | undefined {
 }
 
 /** What a phone can choose, by the reason why not of the two in which not a person says yes. */
-function offers(whyNot: (to: Unasked) => PermissionsRefusal | undefined): PermissionsOffer[] {
+function offers(backend: string, whyNot: (to: Unasked) => PermissionsRefusal | undefined): PermissionsOffer[] {
   return PermissionsSchema.options.map((id) => {
     const reason = id === "ask" ? undefined : whyNot(id);
-    return id === "ask" || reason === undefined ? { id, offered: true } : { id, offered: false, reason, message: new PermissionsRefusedError(reason, id).message };
+    return id === "ask" || reason === undefined ? { id, offered: true } : { id, offered: false, reason, message: new PermissionsRefusedError(reason, id, backend).message };
   });
 }
 
@@ -219,7 +221,7 @@ export class AppWriting {
     const best = { mode: "interactive", trust: "trusted", registered: true, canDecide: canDecide?.() } as const;
     return this.backends().map((backend) => ({
       ...backend,
-      permissions: offers((to) => whyItAsks(to, { ...best, backend: backend.id, allowed: allowed[to] })),
+      permissions: offers(backend.id, (to) => whyItAsks(to, { ...best, backend: backend.id, allowed: allowed[to] })),
     }));
   }
 
@@ -313,7 +315,7 @@ export class AppWriting {
       }
       if (row.failed !== undefined) {
         const [, code, more = ""] = /^(\S+) ?(.*)$/s.exec(row.failed) ?? [];
-        const why = more === "" ? undefined : code === "start_failed" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions) : undefined;
+        const why = more === "" ? undefined : code === "start_failed" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions, body.backend) : undefined;
         return no(code as AppErrorCode, why);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
@@ -351,8 +353,9 @@ export class AppWriting {
     const { manager, store, projects, devices } = this.options;
     const ownCopy = body.ownCopy === true;
     const chat = typeof body.projectId !== "string" && !body.folder;
-    if (body.mode !== "interactive" && isCodex(body.backend)) {
-      return no("mode_refused", new Error(CODEX_TALKS));
+    const talks = body.mode === "interactive" ? undefined : onlyTalks(body.backend);
+    if (talks !== undefined) {
+      return no("mode_refused", new Error(talks));
     }
     // Fix mode only in a copy of a registered folder: there its edits need no question (D12).
     if ((body.mode !== "interactive" && body.mode !== "fix") || (body.mode === "fix" && (!ownCopy || chat))) {
@@ -398,7 +401,7 @@ export class AppWriting {
       });
       if (why !== undefined) {
         this.refused(device, permissions, why);
-        return no("permissions_refused", new PermissionsRefusedError(why, permissions));
+        return no("permissions_refused", new PermissionsRefusedError(why, permissions, body.backend));
       }
     }
     const sessionId = Bun.randomUUIDv7();
@@ -510,11 +513,11 @@ export class AppWriting {
 
   /**
    * A model that nobody can choose from the list as it is known: its server can have it since a moment ago, or was not asked
-   * yet because monadd has just started. Codex starts only where it is ready, so what the list says of it is always looked at
-   * again. What holds is judged after this, since anything can have changed meanwhile.
+   * yet because monadd has just started. Codex and opencode start only where they are ready, so what the list says of them is
+   * always looked at again. What holds is judged after this, since anything can have changed meanwhile.
    */
   private async lookFor(backend: string, own: ListedHarness[]): Promise<void> {
-    if (isCodex(backend) || ![...this.options.harnesses(), ...own].some((entry) => entry.id === backend && entry.models !== undefined)) {
+    if (isGated(backend) || ![...this.options.harnesses(), ...own].some((entry) => entry.id === backend && entry.models !== undefined)) {
       await this.options.lookFor(backend);
     }
   }
@@ -522,7 +525,7 @@ export class AppWriting {
   /**
    * Why the backend, model or effort a start names is not one this monadd offers; undefined when it is. How a harness
    * stands is no reason: that can be old, the person may have signed in since, and the start itself says what is wrong.
-   * Only Codex was looked at just now, and one that is not ready is refused with the sentence of the list.
+   * Only Codex and opencode were looked at just now, and one that is not ready is refused with the sentence of the list.
    */
   private offerRefusal(body: NewSession, chat: boolean): Refused | undefined {
     const offer = this.backends().find((backend) => backend.id === body.backend);
@@ -530,12 +533,15 @@ export class AppWriting {
     if (!offer || !spec) {
       return no("backend_unavailable");
     }
-    const codex = spec.kind === "codex-acp";
-    if (codex && offer.state !== "ready") {
+    const gated = isGated(body.backend);
+    if (gated && offer.state !== "ready") {
       return no("backend_unavailable", offer.hint === undefined ? undefined : new Error(offer.hint));
     }
     const model = body.model ?? undefined;
     const effort = body.effort ?? undefined;
+    if (spec.kind === "opencode-acp" && model === undefined) {
+      return no("model_unavailable", new Error(NEEDS_MODEL));
+    }
     if (spec.kind === "native") {
       if (model !== undefined && model !== spec.model) {
         return no("model_unavailable");
@@ -543,9 +549,9 @@ export class AppWriting {
       return effort === undefined ? undefined : no("effort_unavailable");
     }
     // Claude's: the list is for every folder, and a folder's own settings can offer others, so there its start checks
-    // the choice. A chat's folder has none; what Claude never said it offers, its start checks there too. Codex reads no
-    // folder's settings, so its own list holds in every one.
-    if (!chat && !codex) {
+    // the choice. A chat's folder has none; what Claude never said it offers, its start checks there too. Codex and opencode
+    // read no folder's settings, so their own lists hold in every one.
+    if (!chat && !gated) {
       return undefined;
     }
     const known = model === undefined ? undefined : offer.models?.find((choice) => choice.id === model);
@@ -553,7 +559,7 @@ export class AppWriting {
       return no("model_unavailable");
     }
     // Of Codex every model's are known, and one that a session takes when nobody chooses has all that any has.
-    const efforts = known === undefined && codex ? offer.models?.flatMap((choice) => choice.efforts ?? []) : known?.efforts;
+    const efforts = known === undefined && gated ? offer.models?.flatMap((choice) => choice.efforts ?? []) : known?.efforts;
     if (effort !== undefined && efforts !== undefined && !efforts.includes(effort)) {
       return no("effort_unavailable");
     }
@@ -684,7 +690,7 @@ export class AppWriting {
     if (!record) {
       return no("not_found");
     }
-    const permissions = record.status === "closed" ? undefined : offers((to) => manager.whyNot(id, to, device.id));
+    const permissions = record.status === "closed" ? undefined : offers(record.backend, (to) => manager.whyNot(id, to, device.id));
     return ok({ ...this.optionsOf(record), ...(permissions === undefined ? {} : { permissions }) });
   }
 
@@ -837,7 +843,7 @@ export class AppWriting {
     if (!before.ok) {
       return before;
     }
-    if (isCodex(before.value.backend) || isCodex(backend)) {
+    if (isGated(before.value.backend) || isGated(backend)) {
       return no("model_unavailable", new Error(STAYS));
     }
     await this.lookFor(backend, this.ownModels(before.value));

@@ -59,6 +59,7 @@ describe("Renderer replay divider", () => {
     for (const [backend, label] of [
       ["claude-acp", "claude"],
       ["codex-acp", "codex"],
+      ["opencode-acp", "opencode"],
       ["native:openai-compatible/m@http://127.0.0.1:8080/v1", "agent"],
     ]) {
       captured = "";

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CodexLook } from "@aaroncx/backends";
-import { BackendSetupError, CODEX_TALKS, Projects, type RunOptions, SessionManager, SessionOptionError, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { BackendSetupError, onlyTalks, Projects, type RunOptions, SessionManager, SessionOptionError, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import { MachineResponseSchema, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionOptionsSchema, SessionSummarySchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -236,7 +236,7 @@ test("what Codex cannot have is refused with a sentence, in every folder, and no
   const before = s.made();
   const project = { projectId: s.project.id };
   for (const more of [{ ...project, mode: "fix", ownCopy: true }, { ...project, mode: "fix" }, { ...project, mode: "review" }, { mode: "review" }]) {
-    expect(refusal(await s.start(more))).toEqual([400, "mode_refused", CODEX_TALKS]);
+    expect(refusal(await s.start(more))).toEqual([400, "mode_refused", onlyTalks("codex-acp") ?? ""]);
   }
   for (const place of [project, ...s.inPicked, { ...project, ownCopy: true }, {}]) {
     expect(refusal(await s.start({ ...place, model: "opus" }))).toEqual([400, "model_unavailable", "That model is not offered here."]);

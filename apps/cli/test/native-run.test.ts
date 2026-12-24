@@ -455,7 +455,7 @@ test("a backend monad does not know is refused before anything starts, and one m
     code: 1,
     stdout: "",
     stderr:
-      'monad: --backend: expected "claude-acp", "codex-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)\n',
+      'monad: --backend: expected "claude-acp", "codex-acp", "opencode-acp" or "native:<provider>/<model>[@<base url>]" (a base URL only for openai-compatible)\n',
   });
   expect((await monad(["run", "--backend"])).stderr).toStartWith("monad: --backend: expected");
   const attach = await monad(["attach", sessionId, "--backend", fake.backend]);
