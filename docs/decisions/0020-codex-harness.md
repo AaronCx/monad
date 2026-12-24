@@ -74,9 +74,12 @@ every client looks for it, and at most 30,000 characters of it.
 - **A no to a command** goes back to the model, and the answer goes on.
 - **A no to a change ends the answer.** That is Codex's own way. The log says `A no to a change ends Codex's answer. Write a message to go
   on: what waits goes out then too.`
-- **A stop** ends the command that Codex waits for. One that Codex left running after its answer has no word in ACP that ends it, so then monad
+- **A stop** ends the command that Codex waits for. One that Codex left running after its answer has no word in ACP that ends it, so a stop then
   ends the adapter, and with it Codex and all its commands. The next message starts Codex again, in the same conversation.
   monad does the same where Codex has not followed a stop after five seconds.
+- **Between two answers nobody has a stop:** the app shows none, and Ctrl-C in a terminal leaves the session. So at the end of an answer that
+  leaves a command running the log says, once for each, `A command that Codex started still runs. Closing this session ends it, and so does a
+  stop of the next answer.` The idle end does it too.
 - **The idle end** (record 0014) counts for Codex as for Claude Code, and also ends what Codex left running.
 - **A crash** of Codex, the gate or the adapter ends the answer with `Codex ended in the middle of its answer. What it did until then is
   done, and a command that it started can go on. Your next message starts it again.` The adapter would start a new Codex by

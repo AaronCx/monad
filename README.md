@@ -141,6 +141,7 @@ line.
 - A no to a command goes back to Codex, which goes on. A no to a change ends its answer: write what you want instead.
 - Codex can write a new file over one that is there. The question then says "Replace" and shows the text that goes away. When a file changes while
   the question waits, monad asks you again after your yes.
+- A command can go on after Codex's answer. The session's log says so: close the session to end it, or stop the next answer.
 - When monad cannot tell all that a change does, for example because it is too large, the question names what is missing, and a phone
   cannot say yes to it.
 

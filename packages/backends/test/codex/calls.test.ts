@@ -110,6 +110,17 @@ describe("a command", () => {
     end("c1", "failed");
     expect(calls.running).toBe(false);
   });
+
+  test("that is left behind is said once", () => {
+    const calls = new CodexCalls(folder);
+    expect(calls.leftBehind()).toBe(false);
+    for (const id of ["c1", "c2"]) {
+      calls.update(commandCall(id, "sleep 9"));
+      calls.answered(commandQuestion(id, "sleep 9"), commandQuestion(id, "sleep 9"), YES);
+      expect([calls.leftBehind(), calls.leftBehind()]).toEqual([true, false]);
+      calls.begin();
+    }
+  });
 });
 
 describe("the shell around a command", () => {

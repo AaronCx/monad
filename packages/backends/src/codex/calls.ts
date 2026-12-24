@@ -130,6 +130,8 @@ export class CodexCalls {
   private readonly calls = new Map<string, Call>();
   /** The commands that got a yes and whose end Codex has not reported. */
   private readonly started = new Set<string>();
+  /** Those of them that the log has as left behind. */
+  private readonly told = new Set<string>();
   /** Whether a change got a no since the last message. */
   refusedChange = false;
 
@@ -139,6 +141,13 @@ export class CodexCalls {
   /** Whether a command still runs, also one that Codex left behind as it ended an answer. */
   get running(): boolean {
     return this.started.size > 0;
+  }
+
+  /** Whether one was left behind that this has not been asked about before. */
+  leftBehind(): boolean {
+    const more = [...this.started].filter((id) => !this.told.has(id));
+    more.forEach((id) => this.told.add(id));
+    return more.length > 0;
   }
 
   /** A new message goes out. Of what was before it only a command that still runs can say more. */

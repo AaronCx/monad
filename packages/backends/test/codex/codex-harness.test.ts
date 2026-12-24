@@ -245,20 +245,39 @@ describe("a stop", () => {
     }
   }, LIMIT);
 
-  test("also one that Codex left running", async () => {
-    const id = await monad.open();
-    bench.model.next.push(command(forever("left"), { yield_time_ms: 1_000 }));
-    monad.send(id, "go");
-    await monad.answer(id, "allow_once");
-    await monad.idle(id);
-    expect(await runs("left")).toBe(true);
-    await monad.manager.cancel(id);
-    await within("the end of the command", (async () => {
-      while (await runs("left")) {}
-    })());
-    monad.send(id, "next");
-    await monad.idle(id);
-    expect(monad.told(id)).toEqual(["prompt: go", "turn_ended: end_turn", "prompt: next", "turn_ended: end_turn"]);
+  test("also ends one that Codex left running, and so does the end of the session: the log says that one runs, once", async () => {
+    const said = "error: A command that Codex started still runs. Closing this session ends it, and so does a stop of the next answer.";
+    const ways: Array<[marks: string, told: string[], end: (id: string) => Promise<unknown>]> = [
+      ["left-1", [], (id) => monad.manager.cancel(id)],
+      ["left-2", [], (id) => monad.manager.close(id)],
+      ["left-3", ["prompt: asks", "turn_ended: cancelled"], async (id) => {
+        bench.model.next.push(command(touch("asked.txt")));
+        monad.send(id, "asks");
+        await monad.question(id);
+        await monad.manager.cancel(id);
+        await monad.idle(id);
+      }],
+    ];
+    for (const [marks, told, end] of ways) {
+      const id = await monad.open();
+      bench.model.next.push(command(forever(marks), { yield_time_ms: 1_000 }));
+      monad.send(id, "go");
+      await monad.answer(id, "allow_once");
+      await monad.idle(id);
+      expect(await runs(marks)).toBe(true);
+      monad.send(id, "talk");
+      await monad.idle(id);
+      expect(await runs(marks)).toBe(true);
+      await end(id);
+      await within("the end of the command", (async () => {
+        while (await runs(marks)) {}
+      })());
+      if (marks !== "left-2") {
+        monad.send(id, "next");
+        await monad.idle(id);
+        expect(monad.told(id)).toEqual(["prompt: go", said, "turn_ended: end_turn", "prompt: talk", "turn_ended: end_turn", ...told, "prompt: next", "turn_ended: end_turn"]);
+      }
+    }
   }, LIMIT);
 
   test("while a question waits takes it back, and nothing runs", async () => {

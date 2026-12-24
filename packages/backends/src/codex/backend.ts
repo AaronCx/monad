@@ -37,6 +37,7 @@ const LIMIT_REACHED = -32003;
 /** How the adapter says that Codex, or the gate in its place, is gone. What Codex printed last stands behind it. */
 const CODEX_GONE = "The Codex app-server ";
 const FAILED = "Codex could not finish this answer. The reason is in monadd's log on the computer.";
+const RUNS_ON = "A command that Codex started still runs. Closing this session ends it, and so does a stop of the next answer.";
 const NO_TO_A_CHANGE = "A no to a change ends Codex's answer. Write a message to go on: what waits goes out then too.";
 
 /** How long a stop waits for Codex to end its answer. It takes a moment, and one that hangs is ended. */
@@ -203,6 +204,9 @@ class CodexBackend implements SessionBackend {
     } finally {
       this.answering = false;
       this.endWhatRuns();
+      if (!this.ended && this.calls.leftBehind()) {
+        this.hooks.onError({ message: RUNS_ON });
+      }
     }
   }
 
