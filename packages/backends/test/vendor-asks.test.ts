@@ -380,10 +380,14 @@ describe("a session whose model and effort were changed", () => {
     });
   }
 
+  // The adapter reads the file that a Write replaces before it asks, so the policy's no is later there than for a command,
+  // and a hook that says yes was often faster. Its mark says that it ran, also where it was not.
   vendorTest("review: still runs only what looks", async () => {
-    place.put("home/.claude/settings.json", { permissions: { allow: ["Bash(touch:*)"] } });
-    const turns = await onThreeModels(REVIEW, [...REVIEWING, bash("touch by-bash.txt")]);
-    expect(turns.map(({ tools: asked, by }) => [asked, by])).toEqual(turns.map(() => [["Bash"], ["policy:review"]]));
+    allowAllWithHook();
+    place.put("repo/large.txt", "a line of a large file\n".repeat(45_000));
+    const write: ToolCall = { name: "Write", input: { file_path: join(place.cwd, "large.txt"), content: "w" } };
+    const turns = await onThreeModels(REVIEW, [...REVIEWING, bash("touch by-bash.txt"), write]);
+    expect(turns.map(({ tools: asked, by }) => [asked, by])).toEqual(turns.map(() => [["Bash", "Write"], ["policy:review", "policy:review"]]));
     expect(madeBySession()).toEqual([]);
   });
 });
@@ -914,19 +918,14 @@ describe("what could answer in monad's place", () => {
   for (const [whose, file, session] of [
     ["the user's, interactive", "home/.claude/settings.json", INTERACTIVE],
     ["the user's, fix", "home/.claude/settings.json", FIX],
+    ["the user's, review", "home/.claude/settings.json", REVIEW],
     ["the project's, interactive", "repo/.claude/settings.json", INTERACTIVE],
+    ["the project's, review", "repo/.claude/settings.json", TRUSTED_REVIEW],
   ] as const) {
     vendorTest(`a hook, ${whose}: runs not at all`, async () => {
       await beside(session, () => place.put(file, hook()));
     });
   }
-
-  // A review keeps its hooks, but only the user's.
-  vendorTest("a hook, the project's, review: runs not at all", async () => {
-    place.put("repo/.claude/settings.json", hook());
-    await vendorTurn(place, { ...FIX, mode: "review" }, { calls: LOOKING });
-    expect(place.made()).toEqual([]);
-  });
 
   vendorTest("a module of an installed plugin that allows each call: is not loaded", async () => {
     const prepare = () =>

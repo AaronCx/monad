@@ -158,9 +158,10 @@ These add to the Decision above; they are RULEs unless marked otherwise.
      the start mode and the list.
    - `settingSources: ["user"]`, and `strictMcpConfig: true` unless vendorMayStartUserServers.
      Decision 0009. Until 2026-12-22 a trusted interactive session without a pull request had neither.
-   - Since 2026-12-22, in every mode but review: `settings.permissions.ask`,
-     `settings.sandbox.autoAllowBashIfSandboxed: false` and `settings.disableAllHooks: true`; in every
-     mode `settings.env` and `managedSettings`. See "Interactive and fix sessions ask first" below.
+   - Since 2026-12-22, in every mode but review: `settings.permissions.ask` and
+     `settings.sandbox.autoAllowBashIfSandboxed: false`; in every mode `settings.env`, `managedSettings`
+     and `settings.disableAllHooks: true`, the last in a review since 2026-12-23 only. See "Interactive
+     and fix sessions ask first" below.
 3. When the vendor leaves the mode monad set. acp-client.ts, handleUpdate: once a set_mode has
    succeeded, a current_mode_update outside monad's own set_mode that names a mode
    vendorModeAllowed refuses (anything but the mode monad sets, or `plan` in an interactive session)
@@ -422,8 +423,8 @@ What it costs:
 - A switch between review and fix opens the vendor session again (point 4 above), so it is refused
   while a turn runs.
 
-A review has of these the settings against plugins, the project's settings and `@` in a message, and the
-ask rules but for Bash: its policy refuses every command that asks, so it would lose `git diff` and
+A review has of these the settings against plugins, hooks, the project's settings and `@` in a message, and
+the ask rules but for Bash: its policy refuses every command that asks, so it would lose `git diff` and
 `git log`. The rest is under "A review" below.
 
 ### What a project brings
@@ -763,8 +764,20 @@ counts from the settings file's folder there and from the session's folder here,
 When the file cannot be read, no review starts, and the message names the file.
 
 MEASURED with both: `ls`, `git log`, `git diff`, `git status`, `grep` and `cat a | head` still ran with no
-question; a deny rule still refused; `touch` and `npm test` did not run, with an allow rule, with the
-user's sandbox setting, and with a hook of the user's that says yes.
+question; a deny rule still refused; `touch` and `npm test` did not run, with an allow rule and with the
+user's sandbox setting.
+
+RULE vendorSessionMeta: no hook runs in a review either, the user's own included (`disableAllHooks`). Until
+2026-12-23 theirs did, and this record said that `touch` and `npm test` did not run with a PermissionRequest
+hook of the user's that says yes. That was luck. The vendor asks the hook and monad at the same time and takes
+the first answer, and the log says that monad refused, whichever came first. MEASURED through SessionManager
+with such a hook, on a pull request that is not trusted: 31 of 200 Writes over a file of 1 MB were on the disk,
+and 18 of 200 `touch` had run, each with `policy:review` and `reject` in the log. With adapter 0.117.1 it was 4
+and 4 of 200, and 7 and 8 of 60 while the computer had other work. The new one loses more often because it
+reads the file before it asks ("Re-verified 2026-12-23" below), and how large that file is, the pull request
+says. With the setting it was none of 200 and none of 200. It holds for a hook in a command or a skill of the
+user's own too. To take Write and Edit out of a review would not have been enough, since a command gets through
+as well, and the vendor has no setting for this kind of hook alone (READ, the SDK's sdk.d.ts).
 
 The tools that act by themselves act in a review too. MEASURED on a trusted pull request: SendMessage told
 another session of the user's to run a command, which that session's own allow rule let it do, and
@@ -777,8 +790,9 @@ What it costs: a review reads no web page, also not one that an allow rule for W
 that the vendor knows; no review has the Agent tool, so only a skill of the user's own with
 `context: fork` starts a helper agent there, whose calls go through the review's policy like all others;
 a file that the vendor's plan mode writes for its plan is refused too; on Windows PowerShell asks there,
-so it can look at nothing (not measured); and a rule of the user's that changes while the review is open
-counts from its next start.
+so it can look at nothing (not measured); a rule of the user's that changes while the review is open
+counts from its next start; and a hook of the user's that forbids something forbids nothing there, nor does
+`/goal` work. Such a guard belongs in the user's deny rules, which count in a review.
 
 ### The question in a terminal
 
@@ -842,7 +856,6 @@ Residuals:
   can say yes, and the vendor drops monad's `managedSettings` beside them, so plugins are back, in a
   review the user's allow rules too, and the project's deny and ask rules are lost. READ in the vendor's documentation and the SDK's sdk.d.ts, not
   measured.
-- The user's own hooks run in a review, as they did.
 - Tools that the vendor offers only after its own servers said so were never offered to the fake model,
   also not with a made-up login, so nothing about them is measured. The test has their names.
 - The user's own settings still count: an `env` or a login helper there does what the user wrote.

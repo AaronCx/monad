@@ -465,14 +465,17 @@ export function refusingRules(
  * - In every mode but review, settings that make the vendor ask before it acts
  *   (decision record 0007). They are flag-tier, above the user's and the
  *   project's files, so nothing there takes them back, and each closes what
- *   the others leave open: `permissions.ask` (VENDOR_ASKS);
+ *   the others leave open: `permissions.ask` (VENDOR_ASKS) and
  *   `sandbox.autoAllowBashIfSandboxed: false`, because the user's sandbox lets
- *   its commands run past an ask rule; `disableAllHooks`, because a
- *   PermissionRequest hook says yes to the vendor while monad's question is
- *   still open, and a plugin's own module before there is one. The cost: none
- *   of the user's own hooks run in these sessions, nor does `/goal`, which is
- *   built on them. The adapter's own callbacks still do. Only the settings an
- *   administrator manages stand above this tier.
+ *   its commands run past an ask rule. Only the settings an administrator
+ *   manages stand above this tier.
+ * - In every mode, `disableAllHooks`, in the same tier: a PermissionRequest hook
+ *   says yes to the vendor while monad's question is still open, and a plugin's
+ *   own module before there is one. A review has it too, although its policy
+ *   answers at once: the hook was often faster, and most of all for a Write,
+ *   before whose question the adapter reads the file. The cost: none of the
+ *   user's own hooks run, also not one that forbids something, nor does `/goal`,
+ *   which is built on them. The adapter's own callbacks still do.
  * - In every mode, VENDOR_DENIES.
  * - In a review, `managedSettings.allowManagedPermissionRulesOnly`: no allow
  *   rule of the user's counts there, nor the allowed-tools of a command or skill
@@ -499,6 +502,7 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
   const settings: Record<string, unknown> = {
     remoteControlAtStartup: false,
     disableAutoMode: "disable",
+    disableAllHooks: true,
     env,
   };
   const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
@@ -521,7 +525,6 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
   } else {
     settings.permissions = { ask: [...VENDOR_ASKS] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
-    settings.disableAllHooks = true;
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
   if (!vendorMayStartUserServers(session)) {

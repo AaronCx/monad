@@ -1028,7 +1028,8 @@ What a user of monad will notice:
   the user's own MCP servers it has those of the scope `user`, not one that was added for this folder. (Fix sessions and
   the phone's have the `CLAUDE.md` and rules too by now: see "The project's instructions in the phone's sessions".)
 - `/loop` is refused in every session. Ctrl-C at a question stops the turn and not only the question.
-- The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. A hook that
+- The user's own Claude Code hooks do not run in interactive and fix sessions, and `/goal` is refused there. (Since
+  2026-12-23 in a review too: see "Claude Code 2.1.355".) A hook that
   guarded something has to become a rule in `permissions.deny`, which still refuses. A slash command or skill with shell
   text in it ends with a message.
 - The user's Claude Code plugins are off in these sessions, because one can start a language server, a program that

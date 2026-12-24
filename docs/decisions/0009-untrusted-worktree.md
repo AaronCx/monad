@@ -473,7 +473,8 @@ The cost, for every session that gets these options:
 - The user tier still applies, by design: the user's own hooks and allow rules keep working
   (REPORTED, Unit 1 verify; facts.md notes the user's Stop hook ran after the probe's turns).
   Since 2026-12-22 much less of it: in an interactive and a fix session no hook runs and no allow rule
-  takes a question away, and in a review the user's hooks run but no allow rule counts (decision 0007).
+  takes a question away, and in a review no allow rule counts, nor, since 2026-12-23, does a hook run
+  (decision 0007).
   No session loads a plugin. Before that, in an untrusted review a rule such as `Bash(npm test:*)` ran
   the pull request's script, and a plugin with a language server could run code that the pull request
   carries, both MEASURED. The user's deny and ask rules hold in every mode.

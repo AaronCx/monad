@@ -147,7 +147,8 @@ no allow rule or hook of theirs answers in monad's place. No plugin is loaded th
 one can bring a language server, a program that starts with no question. A review keeps the vendor's own
 idea of what only reads, because its policy refuses every command that asks. It loads no plugin either,
 and of the user's rules only those that deny or ask count there, which monad reads from the user's
-settings file and sends along; the user's hooks still run. It has no helper agents, and what else of the
+settings file and sends along. No hook runs there either, because one that says yes was often faster than
+monad's no. A review has no helper agents, and what else of the
 vendor's acts by itself asks there too, and is refused. Every session loads the
 user's settings only, never a project's, so neither a pull request nor a folder of the user's own can bring
 hooks, MCP servers, an environment or rules that allow. monad sends the deny and ask rules of the project

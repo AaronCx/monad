@@ -130,7 +130,8 @@ nothing else: your allow rules count for nothing in a review, your `permissions.
 `permissions.ask` still do, and your plugins are off. A review reads no web page, sends no message to
 another session of yours, and starts no helper agent, whether you trust the pull request or not;
 only a skill of your own with `context: fork` still does, under the same rules. When monad cannot
-read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do run in a review.
+read the rules in your `~/.claude/settings.json`, no review starts. Your hooks do not run in a review
+either, because one that says yes can be faster than monad's no: a guard has to be a deny rule there too.
 
 No session loads a project's Claude Code settings, not even one in your own folder on the computer.
 There they could send your conversation and your login to another server, start programs and open
