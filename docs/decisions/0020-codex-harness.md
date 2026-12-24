@@ -207,7 +207,7 @@ that is not ready has no models, or, as with Claude Code, those that the last se
   Codex's to the account's server. So one that held counts for an hour. It is made again when the file of the sign-in is another one (monad looks at its time
   and not into it), after any look that was not ready, after a session of anybody's that did not start, and for `monad harness`. Every start of a session
   has its own trial all the same.
-- **A start waits for a new look**, at most 20 seconds, and only a `ready` Codex starts. Any other is refused before a folder or a session is
+- **A start waits for a new look**, at most 20 seconds, and only a `ready` Codex starts. Since record 0021 that holds for a start at the computer too, which left a closed session behind before. Any other is refused before a folder or a session is
   made, with 400 `backend_unavailable` and the sentence of the table. The refusal is not kept: the same request can come again as it is. Where the
   look is not done by then Codex counts as `unreachable` until it is, whatever the one before said: a session would hang as well.
 - **What the look could not see** comes with the start itself: 502 `start_failed`, with the sentence that the session's log has, and again each time that the same

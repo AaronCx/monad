@@ -52,12 +52,12 @@ mkdir -p "$vendor" && (cd "$vendor" && bun add --exact @agentclientprotocol/clau
 PR reviews also need an authenticated GitHub CLI (`gh`) to read the PR. Native and mixed
 sessions work without the Claude adapter.
 
-Run `monad harness` to see what sessions can run on here: Claude Code, [Codex](#codex), and each model for monad's
-[own loop](#the-native-loop), whether a server of yours has it or you chose it. It says whether Claude Code and Codex
+Run `monad harness` to see what sessions can run on here: Claude Code, [Codex](#codex), [opencode](#opencode), and each model for monad's
+[own loop](#the-native-loop), whether a server of yours has it or you chose it. It says whether these three
 are installed and signed in, who gets a chat with each model and whether that is paid by use, which models lack the key or
-address they need and whether a server of yours answers, and prints the command or the reason for what is missing. It starts the two to ask, and costs no model request.
-A paired phone gets the same list without the names of models that cannot run, and without Codex on a computer of a kind that
-Codex is not available on. A name that looks like an API key is
+address they need and whether a server of yours answers, and prints the command or the reason for what is missing. It starts them to ask, and costs no model request.
+A paired phone gets the same list without the names of models that cannot run, and without Codex or opencode on a computer of a kind that
+they are not available on. A name that looks like an API key is
 offered to no phone and not printed: a key goes under `providers`.
 
 ## Your first model
@@ -136,7 +136,7 @@ Or start one from your [paired phone](#pairing-a-phone), away from the computer:
 you can pick for a new session. The session then works on the computer, in one of your projects, in a copy of it, or in a folder of its own.
 
 `monad harness` says at any time how Codex stands and what to do next. Without `--backend` a session runs with Claude Code as before.
-A session stays with the program that it began with. For the other one, start a new session.
+A session stays with the program that it began with. For another one, start a new session.
 
 **What a yes means.** Codex asks before every command, also one that only reads, and before every change of a file. Nothing happens
 before your yes, and each yes is for that one thing. On the terminal and on the phone you see the command and its folder, or the change line by
@@ -159,6 +159,52 @@ A session with Codex is on your paired phone like every other, with its log and 
 Reviews, fix mode and mixed sessions stay with what they have, and there is no way to have Codex stop asking. Some of Codex's own commands, such as
 `/review` and `/compact`, work only in Codex's own terminal, and monad says so. Codex does not read the `AGENTS.md` of your project here, and
 has no `run_checks`. [Decision record 0020](docs/decisions/0020-codex-harness.md) has the rest.
+
+## opencode
+
+[opencode](https://opencode.ai) is an open coding agent that works with models of many companies: with an API key of OpenRouter, Anthropic, OpenAI,
+Google or xAI, or with your ChatGPT, GitHub Copilot or SuperGrok plan. monad can run it as it runs Codex: the program itself, unmodified, on your
+computer, while monad keeps the session and asks you. **This is new, and nobody has tried it with a real account yet.** It is available on a Mac with
+Apple's chip and on Linux. A Claude plan does not work in opencode: for that take Claude Code.
+
+**Fetch it, once.** Run `monad harness`, and then the command that it prints. It fetches 230 MB on such a Mac. If you run monad from its source,
+`bun install` has fetched it already.
+
+**Sign in, once.** In your terminal, also in a terminal app on your phone:
+
+```sh
+monad harness login opencode
+```
+
+It shows with whom you can sign in and what each costs or needs, and you pick by number. A key you type into opencode itself: monad neither sees nor
+keeps it. For a plan opencode shows a link and a code, and you can finish that on any device. You can sign in with several companies, one after the
+other. monad's opencode keeps this in a folder of its own, `~/.monad/opencode`, and an opencode that you use already stays as it is.
+`monad harness logout opencode` takes all of it back, and with a name behind it, such as `openai`, only that one.
+
+**Start a session** in the folder of your project, with the model that you want. The second line is an example:
+
+```sh
+monad harness models opencode
+monad run --backend opencode-acp --model anthropic/claude-opus-5-6
+```
+
+The first command lists every model that you can use now. The word before the first `/` is the company that gets the whole chat. OpenRouter and GitHub pass it on to
+whoever runs the model. With a key you pay for each request, so set a spending limit in your account there: monad counts no money. Or start a session from your
+[paired phone](#pairing-a-phone): its list shows up to 60 models of each company, with who gets the chat and how it is paid. Any other model you start here.
+You can change the model of a session later, but only to one of the same company, because another one would get all that was said. For that start a new session.
+
+**What a yes means.** opencode asks before every command, also one that only reads, and before every change of a file. Nothing happens before your yes, and
+each yes is for that one thing.
+
+- opencode has no sandbox. With a yes a command can do all that you can on this computer, the network included, and each question says so. Say yes to
+  a command only if you would run it yourself.
+- A no ends opencode's answer. Write what you want instead, and it goes on.
+- A command ends after two minutes at the latest, unless the question says another time, and never goes on after opencode's answer. What it prints you see when it has ended.
+- When a file changes while the question waits, monad asks you again after your yes.
+- Some things monad refuses by itself, for example a change that opencode does not show whole. The log says which, and opencode's answer ends.
+
+Reviews, fix mode and mixed sessions stay with what they have, and there is no way to have opencode stop asking. It does not read the `AGENTS.md` of your
+project by itself, has no `run_checks`, and can search the web only with a command. [Decision record 0021](docs/decisions/0021-opencode.md) has the rest.
 
 ## Start a coding session
 
@@ -288,7 +334,7 @@ process has it, and shows it as busy while one does.
 
 - The daemon (`monadd`) speaks the [Agent Client Protocol](https://agentclientprotocol.com) to
   vendor agents and serves ACP over HTTP to coding clients. It spawns `claude-agent-acp` for
-  Claude sessions and `codex-acp` for those with Codex. Mixed turns use a separate API.
+  Claude sessions, `codex-acp` for those with Codex, and `opencode`, which speaks that protocol itself. Mixed turns use a separate API.
 - Ordinary coding sessions use an append-only event log. Attaching replays the log and subscribes
   to live events. Mixed sessions have a separate transcript and use `monad mixed show`.
 - Vendor auth stays inside the vendor binaries. monad never stores or forwards an API token for
@@ -654,7 +700,7 @@ time, and starts a session in any of them with a fingerprint. monad takes nothin
 session works in the folder itself and asks before every command, change and web page. It has no copy, no
 fix mode, no `CLAUDE.md` and no checks. Claude reads every file in its folder without asking, so in one
 that is not a git repository each message needs the fingerprint too. Codex asks before each command, also
-before one that only reads. Hidden folders, links,
+before one that only reads, and so does opencode. Hidden folders, links,
 `node_modules`, other disks and other users' folders are left out. Windows has no areas yet, and
 the app has no screen for them yet.
 

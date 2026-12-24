@@ -11,7 +11,7 @@ to that session, not a separate feature.
 
 The daemon speaks the Agent Client Protocol (ACP) on both sides.
 
-- Toward vendor agents it is an ACP **client**, spawning `claude-agent-acp`, `codex-acp`, or
+- Toward vendor agents it is an ACP **client**, spawning `claude-agent-acp`, `codex-acp`, `opencode acp`, or
   Gemini CLI per session over stdio. Auth lives inside their binaries; monad never holds a
   vendor token.
 - Toward monad's own clients (CLI now, others later) it is an ACP **agent** served over the
@@ -180,12 +180,14 @@ has beside it only what the pieces do not have, and `SessionStore` joins them fo
 `src/codex/look.ts` says how Codex stands for the list: it starts Codex as a session does, which counts for an hour, or until a session does not start. `monad harness login codex` runs Codex's own sign-in for that home. Decision record 0019 has the
 list, the proofs, what a caller has to do and what the gate cannot hold.
 
-A third program is built and offered to nobody yet: opencode, which speaks ACP itself (`src/opencode`, decision record 0021). Its settings are
+A session can run with opencode too (`opencode-acp`), which speaks ACP itself (`src/opencode`, decision record 0021), under the same rules as with Codex. Its settings are
 all monad's, in its environment, and it asks before each call of its seven tools. monad takes a question only in the form that it knows and
 looks at the disk itself for what a person reads. In place of a shell opencode starts monad's gate, which runs only what a person said yes to, once;
 an installed monadd is that gate when `MONAD_OPENCODE_GATE` is in its environment. Behind it a second lock holds where the gate's file is
-gone. Before each session opencode has to pass a trial in the same process, with monad as its model. `createOpencodeBackend` is its factory, and
-no row in the table of harnesses names it.
+gone. Before each session opencode has to pass a trial in the same process, with monad as its model. `createOpencodeBackend` is its factory.
+opencode takes no model by itself, and the model says which provider gets the chat: so a session names one from its start on, has only that provider's
+part of opencode, and never goes to another provider (`packages/engine/src/gated-harness.ts`). `src/opencode/look.ts` says how opencode stands and which models it has,
+with no way out of the computer: a proxy that refuses is all that it reaches. `src/opencode/sign-in.ts` runs opencode's own sign-in for `monad harness login opencode`.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
 refuse monad's state directory (the token, the keys for phones, `providers.json`, the database) and device files in
@@ -260,7 +262,7 @@ activity.
   monad's, its names for the model and the effort, and how to ask whether it is signed in. An id
   without a row starts nothing. What makes Claude Code ask before it acts is in `claude.ts`, for
   every way in which a session starts (decision record 0007). `src/codex/` has what makes Codex ask (decision record 0019)
-  and its sessions (decision record 0020), and `src/opencode/` both for opencode (decision record 0021). `@aaroncx/backends/native` is the native loop
+  and its sessions (decision record 0020), and `src/opencode/` all of that for opencode (decision record 0021). `@aaroncx/backends/native` is the native loop
   (`src/native/`: the loop, providers, the history rebuild, the ACP shapes, and one file per tool
   under `tools/`, the system prompt in `prompt.md` and that of a model without tools in `talk-prompt.md`). It loads the model SDK, so only monadd and
   `monad exec` import it.
@@ -287,9 +289,9 @@ every request:
   `monadd.pid`, exit 0). The answer goes out before the shutdown starts, because the shutdown
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
 - `GET /v1/harness` (decision record 0016): what sessions can run on here, how each stands (`ready`, `not_signed_in`,
-  `not_installed`, `unreachable`, `unknown`, for Codex also `not_available`) and why, after a new look at each. `monad harness` prints it. A paired
+  `not_installed`, `unreachable`, `unknown`, for Codex and opencode also `not_available`) and why, after a new look at each. `monad harness` prints it. A paired
   phone gets the same list in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
-  addresses and the names of models that cannot run. Where Codex is not available on this kind of computer the phone's list leaves it out.
+  addresses and the names of models that cannot run. Where Codex or opencode is not available on this kind of computer the phone's list leaves it out.
 - `POST /v1/sessions/<id>/permissions` with `{"permissions":"ask"}`: a session in which nothing asks, or Claude decides, asks
   again (decision record 0018). Any other word is refused: only a phone can choose it, with a signature.
   `GET /v1/app/permissions` lists the phones that may, for each of the two by itself, and the sessions where it is so, and
@@ -481,7 +483,7 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
 - what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths, the areas and
   the folders picked last), `POST /app/v1/folders` (capability `folders-v1`: the names on one level of an area),
   `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude,
-  Codex where it is ready, or a native backend of the list), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
+  Codex or opencode where it is ready, or a native backend of the list), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
   phone's making, signed when the session is in fix mode at that moment, in a picked folder that is no repository or one in
   which nothing asks), `GET` and
   `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for

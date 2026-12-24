@@ -149,9 +149,10 @@ commands (record 0011). On Windows what the adapter started is not found any mor
 
 Capability `harness-v1`. An entry of `backends` in `GET /app/v1/machine` has, beside `id`, `name`, `state` and `models`:
 
-- `harness`: `{"id":"claude-code","name":"Claude Code"}` or `{"id":"monad","name":"monad"}`. Entries of the same harness
+- `harness`: `{"id":"claude-code","name":"Claude Code"}` or `{"id":"monad","name":"monad"}`, and since records 0020 and 0021 `codex` and `opencode`. Entries of the same harness
   belong together. The id stays when the name changes.
-- `hint`: plain text of monad's own, at most two sentences, where there is something to do. Never a path, an address, the
+- `hint`: plain text of monad's own, at most two sentences, where there is something to do, and for an entry that is ready where something is to be known
+  about its models (opencode, record 0021). Never a path, an address, the
   name of an account or that of a model. An entry without `models` is there for its hint alone: an app shows that and not the state, since
   an Ollama that runs and has one model too many for monad is `not_installed` too. `monad harness` calls such a row `left out`.
 - `version`: of the vendor's program. Not there when somebody put another in its place (`MONAD_BACKEND_CMD`).
@@ -177,7 +178,7 @@ tests are to read them too, with the app's own pull request for this list; until
   Ollama answers in a few milliseconds, and any server is waited for half a second at most.
 - **A timer that keeps the state fresh.** It would start a vendor's program all day for nobody.
 - **Hiding a harness that is not ready.** Then nobody learns that one command is missing.
-- **Refusing a start by the state.** See above: it is old by nature. Codex is the exception, whose start waits for a new look (record 0020).
+- **Refusing a start by the state.** See above: it is old by nature. Codex and opencode are the exceptions, whose start waits for a new look (records 0020 and 0021).
 - **Plugins, or rows in a settings file.** A row is a promise with a test. One that a file on the computer adds has none.
 
 ## What this does not cover
@@ -192,6 +193,8 @@ tests are to read them too, with the app's own pull request for this list; until
   (`not_available`, where monad does not start it), and in a phone's, which has that state as `not_installed` with a hint, or leaves
   Codex out where nobody can change it. Its look also starts Codex as a session does, and a start with it waits for a new look and is refused by the
   state (record 0020, "On a phone"). Whoever signs in or out of it with `monad harness` has the monadd that runs look again.
+- opencode is the third since record 0021, and goes the same way by the same code. It has a hint also where it is ready: its list of models has a bound,
+  and the hint says of whom there are more.
 - The model and effort of a session that is there can change, and on monad's own loop the provider (record 0017). Its harness
   cannot: record 0014, "Another model or effort in a session". Who can say yes in a session is record 0018, and how the models of a server are found is record 0017.
 - The app in `ios/` does not show any of this yet.

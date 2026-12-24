@@ -1,7 +1,8 @@
 # 0021: opencode behind a gate that makes it ask
 
 Date: 2026-12-24
-Status: accepted. Built and tested, and offered to nobody yet: it is in no list, no command starts it, and no phone sees it.
+Status: accepted. The gate, the cards and the conversation came first and were offered to nobody. Since the second part, of the same day, a person can
+pick opencode at the computer and on a phone, with sign-ins of its own ("Picking it" and what follows).
 Context: a person is to pick the harness of a session, and the vendor's own program does the work (record 0016). After Claude
 Code and Codex (records 0019 and 0020) comes opencode. Every session of monad's asks a person before each command, each change of a
 file, each foreign tool and each read outside the folder (records 0007, 0009 and 0018), and nothing of a chat goes to anybody whom
@@ -54,6 +55,10 @@ All of it is in `packages/backends/src/opencode`:
 | `start.ts` | `prepareOpencodeStart`: all that a start needs, and `strange()`, which says why opencode may not go on |
 | `server.ts` | ends opencode's second process where it hangs |
 | `backend.ts` | the conversation: `createOpencodeBackend`, a `BackendFactory` like the others |
+| `run.ts` | one start after the other, and a start with its trial, for a session and for a look |
+| `look.ts`, `ask.ts` | how opencode stands, and what monad asks it without a session, with no way out of the computer |
+| `models.ts` | the list to choose from: who gets the chat, how it is paid, the bound, the efforts |
+| `sign-in.ts` | the ways to sign in, opencode's own sign-in and sign-out, and the mark that says that either was |
 
 opencode speaks ACP by itself (`opencode acp`), so there is no adapter, and `AcpClientBackend` is its client as it is Claude Code's and
 Codex's.
@@ -115,7 +120,7 @@ One text in opencode's environment, above every file, written anew for each star
 - **Each tool asks, each time.** Policies forbid a rule and a yes that lasts.
 - **The repair of wrong calls is off.** opencode then tells its model what is wrong.
 - **Providers are a list of what may be**: anthropic, openai, google, xai, openrouter, github-copilot. Not opencode's own service with its free models, and
-  not the models on this computer, which monad's own loop has.
+  not the models on this computer, which monad's own loop has. **In a session it is one alone**, that of its model ("One provider for each chat").
 - **No title**, and **the model of the settings is monad's own**, which answers nothing after the trial. So a message without a picked model
   goes nowhere, and monad sees it.
 - No file of a project counts. opencode starts in an empty folder that nobody can write in, and its home and its settings folder are that
@@ -182,7 +187,8 @@ what nobody thought of.
 - opencode starts as the session is made or with its next message, ends when a session was idle for long, and opens the conversation again with the next message.
   Where it does not have it any more, a new one begins, and the log says so.
 - A stop ends the command that runs and the answer. An opencode that does not listen is ended after five seconds.
-- The model and the effort are opencode's own two options, and can change between messages. A model that opencode does not offer is refused with
+- A start has 30 seconds, whatever part of it hangs. Then opencode is ended, and the sentence says so.
+- The model and the effort are opencode's own two options, and can change between messages, the model within its provider. A model that opencode does not offer is refused with
   a few names of those that it does, without the two of the trial.
 - A message that opencode never had waits, as with Codex. One that it had is not sent twice.
 
@@ -205,11 +211,11 @@ says so.
 - **A change of a very large file.** opencode shows a change with the whole text of before and of after, and monad takes 32 MB in one message. A file
   of about 16 MB is too large for that. Nothing of it happens, opencode ends, and the log says why.
 - **Reads inside the folder.** They pass, as in every session of monad's, also of a file that holds a secret.
-- **The person's own provider.** At its start opencode asks a provider that somebody signed in at for its list of models (seen with
-  OpenRouter), also when the session has another one. No word of a chat is in that.
+- **The person's own provider.** As a session on OpenRouter or GitHub Copilot starts, opencode asks that provider for its list of models. No word of a chat is
+  in that. The parts that ask are off in a session with anybody else.
 - **What a command prints** is kept whole in monad's home for opencode where it is long.
-- **The first start at the same time as the sign-in.** All starts of sessions wait for each other, in whatever program of monad's. The sign-in command is not
-  built. It starts opencode too, so it has to take the same turn (`inTurn` in `backend.ts`).
+- **A sign-in in the same moment as the first start of all.** All starts wait for each other, in whatever program of monad's, and the sign-in command has opencode make
+  its database in that turn first. The sign-in itself does not hold the turn: a person takes minutes for it, and no session would start meanwhile.
 - **Folders with a backslash in their name.** Bun cannot tell where they lie, so monad does not start opencode there.
 - **A proxy of the person's.** opencode is not told of it, as Codex and Claude Code are not.
 - **A real account.** Everything ran against made-up servers on loopback. Nobody has signed in.
@@ -228,22 +234,106 @@ ARM. Anywhere else monad says `opencode is not available here: on this kind of c
   processes that ends as a whole, none of those shells has a second lock, and the settings of an administrator can be in the registry, where monad
   does not look. The tests against opencode do not run there; those of the settings and of the program do.
 
-## The sign-in, measured and not built
+## Picking it
 
-Measured with the pinned program, made-up keys and a proxy that refuses everything. It is opencode's own command, with the environment of a start,
-and with `--standalone`. Without that word a service of opencode's stays behind.
+`monad run --backend opencode-acp --model <provider>/<model>` at the computer, and one entry in the list right after Codex (record 0016). It takes Codex's way
+(record 0020) by the same code: only a session that a person talks with, no review, no fix, no mixed session, no pull request, only `ask`. What differs:
 
-- `opencode --standalone auth login <provider> --method key` for all six but GitHub Copilot. It asks for the key at a terminal, and
-  takes none from a pipe. It stores the key without asking the provider whether it is right.
-- `opencode --standalone auth login openai --method chatgpt-headless`: first address `auth.openai.com`.
-- `opencode --standalone auth login github-copilot --method device --answer deploymentType=github.com`: `github.com`.
-- `opencode --standalone auth login xai --method device`: `auth.x.ai`.
-- `opencode --standalone auth list --format json` says who is signed in, without the key: `[]` for nobody. `auth logout <provider> <credential id>`
-  signs out.
+- **A start names its model.** opencode takes none by itself, and monad does not take one for anybody. Without one it is refused, before anything is made, as
+  monad's own loop has no backend without a model.
+- **At the computer monad looks before it makes a session**, as with a start from a phone, and now for Codex too. A program that would not start left a closed
+  session behind before.
+- The model goes in the `_meta` of ACP's `session/new` (`monad.sh/model`), and the answer names it again. A monadd that is older ignores it, and then the
+  command line sends nothing.
 
-monad's settings forbid a sign-in at every provider (`integration.connect`), so that a session never makes one. That forbids `login`, `logout` and
-an honest `list` too: all three need an `allow` for the providers in question, behind the others. A session needs none. It has the models of
-whoever is signed in.
+### One provider for each chat
+
+Whoever picks a model for a new chat has chosen who gets it: the provider is the first word of the model's id. Another model of the same provider needs nothing. One of
+another provider would send the whole chat to somebody else, which on monad's own loop needs an agreement for each chat and provider (record 0017). Here it is refused:
+`A chat with opencode stays with the provider that it began with, because another one would get all of it. For a model of another provider start a new chat.`
+
+The agreement of record 0017 cannot carry it as it is. `POST /app/v1/sessions/<id>/provider` names a backend, the sentence and its mark, and with monad's own loop each model is a
+backend, so the backend says who gets the chat. All of opencode is one backend: the request has no place for the model, and the list none for a sentence and a mark
+for each provider. It would take three things: a `model` in that request and in what is signed, a `provider` with `ask` and `mark` for each group of an entry's models, and a
+capability of its own, because an app from before would ask nobody. Then the engine's code could judge it as it does today.
+
+The rule is held twice. The engine refuses the change (`whyNotThisModel`), and a session's opencode has only the one provider, so whatever asked for another would find none.
+
+### The models
+
+They come from opencode itself, from the server that it starts for each session, which runs for that moment alone and needs no answer of a provider's: the pinned program brings its list along. With
+sign-ins at Anthropic, OpenAI, Google and OpenRouter there are 431 that monad can use.
+
+- **Each says who gets the chat and how it is paid**, before the first message: `Claude Opus 5.6 (Anthropic)`, and as its description `Anthropic gets this whole chat. You pay by use,
+  with the key on the computer.` OpenRouter and GitHub pass it on, and their sentence says so. A ChatGPT plan is called ChatGPT and not OpenAI. For xAI opencode
+  does not say whether it is a key or a plan, and the sentence names both.
+- **At most 60 of each provider are in the list.** The app draws one row for each model and has no search. All of them would be 108 KB in an answer that a phone gets each time the sheet opens; with the
+  bound it is 159 models and 37 KB for the four above. Only OpenRouter (312 models that can use tools) and an OpenAI key (80) have more. The newest of each family come first,
+  and special forms (`-fast`, `:free`, one with a date) last.
+- **The entry's `hint` says of whom there are more** and how to get such a model, also while it is ready: that is an old field in a new case. An app that shows the hint only
+  where something is wrong says nothing of it, and nothing else is untrue then.
+- **At the computer there is no bound**: `monad harness models opencode` lists all, and `monad run` takes any. A chat on a model that the list leaves out has it in its options, so
+  that a phone finds the way back.
+- **The efforts are opencode's own for each model**, without `persistent`, which has one answer go on for up to a day. `default` stands last, opencode's word for the model's own
+  effort: without it nobody could go back to that. A model without efforts has none.
+- A model that cannot use tools or answers with something else than words is left out.
+
+### The look
+
+How opencode stands is kept as with Codex: five minutes, half a minute where something is wrong, one look at a time, 30 seconds at most, and it ends with monadd. No request waits for
+it. `ready` means that the pinned program is there whole, that somebody is signed in, and that opencode passed the trial in an empty folder of monad's own, as a session's does.
+
+- **It reaches nobody.** Measured with a proxy that writes down what is asked for: with somebody signed in there, opencode asks `openrouter.ai` and `api.github.com` for their models by itself,
+  and no one else. In a look both come to a listener of monad's on this computer that lets everybody go. opencode takes that for a network that is down and goes by its own list. So
+  the look costs no request, and says nothing of whether the provider would take the key or the plan has something left.
+- **What it costs**, on a Mac with Apple's chip: 1.8 to 2.2 seconds, more on a busy one, about two of the processor, and up to 500 MB for that moment. So one that held counts for an hour, and
+  the looks in between only see whether the program and the settings of the computer are as they were, which takes a tenth of a second at first and then nothing. opencode is started again after an hour, after a sign-in or
+  sign-out, after a session that did not start, and for `monad harness`.
+- **Nobody signed in, nobody started.** opencode keeps its sign-ins in its database, which monad does not open. So monad's own commands leave a mark, a file with another text after each sign-in and
+  sign-out (`$MONAD_HOME/opencode/sign-in`), and no file where nobody is left. Without it opencode is not started. A sign-in that a person makes by running opencode in monad's folder by hand is
+  not noticed.
+
+| State | When | What a phone reads |
+|---|---|---|
+| `ready` | see above | only where the list leaves models out: OpenRouter has more models than this list. For any other one start the session on the computer: monad harness models opencode |
+| `not_signed_in` | no mark, or opencode has nobody | opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can) |
+| `not_installed` | the pinned program is not there whole | opencode is not set up for monad. On the computer run: monad harness (it shows what is missing) |
+| `not_installed` | a setting of the computer, or a trial that found something else (`not_available` at the computer) | monad does not start opencode the way this computer is set up. For the reason run there: monad harness |
+| `unreachable` | opencode does not start, or not within 30 seconds | opencode does not start. For the reason run on the computer: monad harness |
+| `unknown` | before the first look has ended | monad does not know yet how opencode stands. Open the list again in a moment. |
+
+On Windows and on a Mac with Intel's chip the entry is left out.
+
+### On a phone
+
+No new field, value or capability. A start waits for a new look, at most 20 seconds, and is refused with the sentence of the table where opencode is not ready; nothing is made then and the same request can
+come again. It is judged by the code of the others: a project, its own copy, a folder of an area, a plain chat, the same start twice, the limits. What a look could not see comes as 502 `start_failed` with the
+sentence of the session's log. Requests and answers are in `packages/protocol/src/opencode-examples.json`, and the entry in each state in `machine-examples.json`; monadd's tests play both.
+
+**What a command prints comes with its end.** opencode's ACP says that a call runs, and has no field with what it printed until then. The log shows the command meanwhile.
+
+## The sign-in
+
+`monad harness login opencode` says with whom somebody can sign in, what each costs or needs, and lets them pick by number or name. With the name behind it, it goes there directly.
+
+| Name | How | What opencode asks first |
+|---|---|---|
+| `openrouter`, `anthropic`, `openai`, `google`, `xai` | the person types a key into opencode's own prompt, which shows squares | nobody. OpenRouter hears it right after, when opencode asks for its models |
+| `chatgpt` | a link and a code (`--method chatgpt-headless`) | `auth.openai.com` |
+| `copilot` | a link and a code (`--method device`, GitHub's own site) | `github.com` |
+| `supergrok` | a link and a code (`--method device`) | `auth.x.ai` |
+
+- **No key goes through monad.** opencode runs at the person's terminal and reads it there. It is in no command line, no environment, no log and no app. A test looks for one in every file
+  below monad's folder, and it is only in opencode's own.
+- **The allowance to connect** (`integration.connect`) is there while a person signs in, for that one provider. To say who is signed in and to sign out, opencode needs it too,
+  for all six, and has no way out of the computer then. Sessions and looks have none, and no session can make a sign-in.
+- **Nobody has asked the provider whether a key is right**, and the command says so: opencode stores it as it is. The first message shows it.
+- **One sign-in for each provider.** opencode can keep several, and goes on using the first: with a key of OpenAI's in it, a ChatGPT plan after it was not used. So the new one takes the place of the
+  old, after it is there and not before, and the text says it first. One that was stopped changes nothing.
+- **A Claude plan is not possible.** opencode has no way to use one. The text beside Anthropic says so, and so does the command with `claude` behind it.
+- `monad harness logout opencode [name]` takes back all or that one. It works where opencode is not available any more, and nobody but this computer hears of it: opencode has nothing that it would tell a provider.
+- `monad harness` says with whom somebody is signed in, and never as whom. Every command ends with the monadd that runs looking again.
+- It runs with `--standalone`. Without that word a service of opencode's stays behind.
 
 ## Tests
 
@@ -251,6 +341,11 @@ whoever is signed in.
 disk and at what the servers got, not at what opencode says. Both studies' scripts are in it: each action answered with a no and with a
 yes, each form that opencode does not ask about, a repository that wants to act, and every hole of both lists. The compiled monadd is the gate in
 `apps/cli/test/compiled-binary.test.ts`.
+
+What came with the second part: `opencode-look.test.ts` (each state, that a look reaches nobody and leaves nothing), `models.test.ts` (the list), `apps/daemon/test/app-opencode.test.ts` (each start and refusal, without
+opencode), `app-opencode-monadd.test.ts` (sessions that a phone starts, in a real monadd), `app-opencode-examples.test.ts` (the shared examples against one), `apps/cli/test/opencode-login.test.ts` (the sign-in at a
+real terminal, up to the first address) and `opencode-run.test.ts` (the command line). A test's monadd gets a server on loopback in the place of every provider by `MONAD_OPENCODE_TEST_SERVER`, and a proxy by `MONAD_OPENCODE_TEST_PROXY`,
+which count only with `MONAD_APP_TEST=1`.
 
 28 mutations, each taking one rule out. Three were not caught at first and have a test now: a yes that opencode did not use, two first starts
 at once, and a session without the trial. One is still not caught, the switch for Claude Code's files: other settings keep these out as well.
@@ -264,7 +359,7 @@ Only after all of this:
 
 1. `OPENCODE_VERSION`, the six hashes, `package.json` and the lockfile name the new one. A test compares them.
 2. `OPENCODE_PASSED_ON` is emptied. A kind comes back when every file in `packages/backends/test/opencode` and `apps/cli/test/compiled-binary.test.ts`
-   has passed there.
+   has passed there, and those of the look, the sign-in and the phone.
 3. The source is compared with that of the version before, for each of these: how it picks a shell and what words it gives it
    (`core/src/shell`), when it asks for a command (`core/src/tool/plugin/shell.ts`), the fields of each tool, what a read brings along
    (`core/src/tool/plugin/read.ts`), how it reads a patch (`util/src/patch.ts`), what ACP shows of a question (`cli/src/acp/permission.ts`), the names of its parts
