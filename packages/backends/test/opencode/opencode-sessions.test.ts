@@ -137,8 +137,13 @@ describe.skipIf(NOT_HERE)("the model of a session", () => {
     const { bench } = setUp();
     const shown = "opencode did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
     for (const startLimitMs of [50, 400, 900]) {
-      const error = await bench.monad({ startLimitMs }).open({ backend, model: PLAIN }).then(() => undefined, (error) => error);
-      expect([startLimitMs, error?.message, error?.shown]).toEqual([startLimitMs, `opencode did not start within ${startLimitMs / 1000} seconds`, shown]);
+      const monad = bench.monad({ startLimitMs });
+      const error = await monad.open({ backend, model: PLAIN }).then(() => undefined, (error) => error);
+      if (startLimitMs === 900 && error === undefined) {
+        await monad.stop(); // On a computer with nothing else to do opencode can be there by then.
+      } else {
+        expect([startLimitMs, error?.message, error?.shown]).toEqual([startLimitMs, `opencode did not start within ${startLimitMs / 1000} seconds`, shown]);
+      }
       expect([programs(OPENCODE), readdirSync(join(bench.state, "opencode/gates"))]).toEqual([[], []]);
     }
     const chat = await OpencodeChat.open(bench, {}, bench.monad({ startLimitMs: 8_000 }));
