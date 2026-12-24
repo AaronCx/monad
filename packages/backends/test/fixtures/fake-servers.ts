@@ -178,13 +178,21 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
     jit: options.jit ?? true,
     /** Before 0.4.0 it had no /api/v1. */
     old: false,
-    /** It wants a token for everything but its greeting. */
+    /** It wants a token for everything but its greeting: this one, or one that nobody has. */
+    key: undefined as string | undefined,
     locked: false,
     loadMs: options.loadMs ?? 0,
   };
   const loadedNow = () => Object.entries(state.models).flatMap(([key, { loaded = {} }]) => Object.entries(loaded).map(([id, size]) => ({ key, id, size })));
   const find = (name: string) => loadedNow().find(({ id }) => id === name) ?? loadedNow().find(({ key }) => key === name);
   const refuse = (message: string, status: number, more: Json = {}) => Response.json({ error: { message, type: "invalid_request", param: "model", ...more } }, { status });
+
+  /** Takes every model out of the memory. */
+  function take(): void {
+    for (const each of Object.values(state.models)) {
+      each.loaded = {};
+    }
+  }
 
   /** A model that a chat brings in takes the place of the one before. */
   async function load(key: string, wanted: number): Promise<Response | undefined> {
@@ -197,9 +205,7 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
       );
     }
     await Bun.sleep(state.loadMs);
-    for (const other of Object.values(state.models)) {
-      other.loaded = {};
-    }
+    take();
     model.loaded = { [key]: size };
     return undefined;
   }
@@ -209,7 +215,7 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
     if (path === "/lmstudio-greeting") {
       return Response.json({ lmstudio: true });
     }
-    if (state.locked) {
+    if (state.locked || (state.key !== undefined && asked.authorization !== `Bearer ${state.key}`)) {
       return Response.json({ error: { message: "Unauthorized", type: "invalid_request" } }, { status: 401 });
     }
     if (path === "/v1/models") {
@@ -278,7 +284,7 @@ export function startFakeLmStudio(options: { models?: Record<string, FakeLmModel
     }
     return NO_PAGE(method, path, path.startsWith("/api/v1/") && !state.old ? 404 : 200);
   }, { "x-powered-by": "Express" });
-  return { ...server, state };
+  return { ...server, state, take };
 }
 
 export interface FakeGguf {

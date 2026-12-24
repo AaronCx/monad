@@ -203,7 +203,7 @@ export class NativeBackend implements SessionBackend {
       model: scripted ?? this.watched(model),
       thinking: scripted ? this.options.thinking : thinking,
       settings,
-      look: scripted === undefined && look ? (signal) => this.lookFirst(look(signal), signal) : undefined,
+      look: scripted === undefined && look ? (signal) => this.lookFirst(look(signal, { isForFiles: this.mode !== "interactive" }), signal) : undefined,
       oneCallEach,
       errorText: (error) => {
         console.error(`monad native: ${this.secrets.scrub(providerErrorDetail(error, baseURL)).slice(0, 1000)}`);
@@ -218,13 +218,7 @@ export class NativeBackend implements SessionBackend {
    */
   private async lookFirst(looking: ReturnType<NonNullable<NativeModel["look"]>>, signal: AbortSignal): Promise<NativeModel["settings"]> {
     try {
-      const settings = await looking;
-      if (settings.onlyTalks && this.mode !== "interactive") {
-        throw new UnfitServerError(
-          "has this model only to talk with: it cannot read files or run commands, and this session has to. Choose a model that can use tools.",
-        );
-      }
-      return settings;
+      return await looking;
     } catch (error) {
       if (!signal.aborted) {
         this.message?.ask(this.isOutdated());
@@ -329,6 +323,9 @@ export class NativeBackend implements SessionBackend {
             return { ...rest, stream: stream.pipeThrough(watch) };
           } catch (error) {
             failed();
+            if (error instanceof UnfitServerError && !abortSignal?.aborted && this.turn?.inFirstStep) {
+              message?.ask(this.isOutdated()); // As before a turn (lookFirst): the server got no chat.
+            }
             throw error;
           }
         },

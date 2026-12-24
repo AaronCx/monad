@@ -138,6 +138,9 @@ export const missing = () => new UnfitServerError("does not have this model. Fet
 /** Such a chat would go to another provider than the person agreed to. */
 export const elsewhere = () => new UnfitServerError("runs this model at another company, and nobody agreed that it gets this chat. Choose another model.");
 
+export const onlyToTalk = () =>
+  new UnfitServerError("has this model only to talk with: it cannot read files or run commands, and this session has to. Choose a model that can use tools.");
+
 /** The first one that knows `truncate` for a chat. One before it leaves messages out without a word. */
 const OLDEST = [0, 12, 6];
 export const OLDEST_OLLAMA = OLDEST.join(".");
@@ -270,9 +273,9 @@ export async function shownBy(server: OllamaServer, modelId: string, signal: Abo
  *
  * Another program is refused where the name says that it is an Ollama (`isNamedSo`). Under any other name it is nothing
  * wrong, and the answer is "other", or "busy" for one that was another and says nothing now: such a server says itself what
- * else is wrong.
+ * else is wrong. Behind a key (`isKeyed`) a gateway may answer a chat alone, so whatever it refuses to say is no reason either.
  */
-export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, isNamedSo: boolean) {
+export async function lookAtOllama(modelId: string, server: OllamaServer, signal: AbortSignal, { isNamedSo, isKeyed }: { isNamedSo: boolean; isKeyed: boolean }) {
   let isBusy = false;
   const version = await versionOf(server, signal).catch(async (error) => {
     if (error instanceof BusyServerError && wasOther(server)) {
@@ -280,7 +283,7 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
       return undefined;
     }
     // Only its own first page makes it another program. In the other way the chat of an Ollama could be cut or passed on.
-    if (signal.aborted || isNamedSo || isSilence(error) || (await saysItIsOllama(server, signal))) {
+    if (signal.aborted || isNamedSo || isSilence(error) || (!isKeyed && (await saysItIsOllama(server, signal)))) {
       throw error;
     }
     return undefined;
@@ -312,6 +315,9 @@ export async function lookAtOllama(modelId: string, server: OllamaServer, signal
     throw new UnfitServerError(
       `is too old for monad: it is version ${version}. Update Ollama there to ${OLDEST_OLLAMA} or later, or choose another model.`,
     );
+  }
+  if (!shown && isKeyed) {
+    return "other";
   }
   if (!shown) {
     const { statusCode } = Object(trouble) as Partial<APICallError>;

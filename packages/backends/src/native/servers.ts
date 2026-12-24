@@ -1,7 +1,7 @@
 import type { HereProvider } from "@aaroncx/engine";
 import type { APICallError } from "ai";
 import { z } from "zod";
-import { elsewhere, isSilence, missing, type OllamaServer, parsed, question, UnfitServerError } from "./ollama.ts";
+import { elsewhere, isSilence, missing, type OllamaServer, onlyToTalk, parsed, question, UnfitServerError } from "./ollama.ts";
 
 /**
  * The model servers beside Ollama that monad knows (decision record 0017, "Other model servers"): how each is told from any
@@ -308,13 +308,39 @@ export interface Wanted {
   isInFile: boolean;
   /** The size for a model that nobody loaded yet. */
   size?: number;
+  /** Whether the session works on files, for which a model that only talks is no use. */
+  isForFiles?: boolean;
 }
 
+/** What is said where another program answers in the place of one that has to be there. */
+const stranger = (kind: ServerKind) =>
+  new UnfitServerError(
+    `does not answer like ${SERVER_NAMES[kind]} does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.`,
+  );
+
 /**
- * Looks at a server before a turn, and loads the model where that has to be. Throws what is wrong with it. Undefined where it is
- * none that monad knows, and `only` says nothing: such a one is asked as any other server.
+ * Looks at a server right before a chat goes there, and loads the model where that has to be. Throws what is wrong with it.
+ * Undefined where it is none that monad knows, and `only` says nothing: such a one is asked as any other server.
  */
-export async function lookForChat({ model, only, isInFile, size }: Wanted, server: OllamaServer, signal: AbortSignal): Promise<Ready | undefined> {
+export async function lookForChat(wanted: Wanted, server: OllamaServer, signal: AbortSignal): Promise<Ready | undefined> {
+  const found = await foundFor(wanted, server, signal);
+  if (!found) {
+    return undefined;
+  }
+  const { id, also, fits, context } = await loaded(found, server, signal, wanted);
+  if (wanted.isForFiles && fits === "no-tools") {
+    throw onlyToTalk();
+  }
+  return { kind: found.is, id, answers: [id, ...also], size: context, onlyTalks: fits === "no-tools" };
+}
+
+interface FoundModel {
+  is: ServerKind;
+  held: Held;
+}
+
+/** The model as its server has it now. Throws why it is none for this chat. */
+async function foundFor({ model, only, isInFile, isForFiles }: Wanted, server: OllamaServer, signal: AbortSignal): Promise<FoundModel | undefined> {
   const list = () => (only ? listedBy(only, server, signal) : listedByAny(server, signal));
   let listing = await list();
   for (const start = Date.now(); listing && "loading" in listing && listing.loading; listing = await list()) {
@@ -325,9 +351,7 @@ export async function lookForChat({ model, only, isInFile, size }: Wanted, serve
   }
   if (!listing) {
     if (only) {
-      throw new UnfitServerError(
-        `does not answer like ${SERVER_NAMES[only]} does. Another program may be in its place. Check it on the computer that it runs on, or choose another model.`,
-      );
+      throw stranger(only);
     }
     return undefined;
   }
@@ -344,12 +368,19 @@ export async function lookForChat({ model, only, isInFile, size }: Wanted, serve
     }
     return undefined;
   }
-  const { is: kind, held, router } = listing;
-  const named = nameOf(model);
-  const isAlone = kind === "llama-cpp" && !router;
-  const found = held.find(({ id, also }) => id === model || also.includes(model)) ?? held.find(({ name }) => name === named) ?? (isAlone && isInFile ? held[0] : undefined);
+  const { is, held, router } = listing;
+  const isAlone = is === "llama-cpp" && !router;
+  const found =
+    held.find(({ id, also }) => id === model || also.includes(model)) ??
+    held.find(({ name }) => name === nameOf(model)) ??
+    held.find(({ name }) => wholeName(name) === wholeName(model)) ?? // As the list takes it for the same.
+    (isAlone && isInFile ? held[0] : undefined);
   if (!found) {
-    throw isAlone ? new UnfitServerError("runs another model now. Choose that one, or start it with this one again.") : missing();
+    throw isAlone
+      ? new UnfitServerError("runs another model now. Choose that one, or start it with this one again.")
+      : isInFile
+        ? new UnfitServerError("does not have a model of this name. Fetch it there, correct the name in providers.json on the computer, or choose another model.")
+        : missing();
   }
   if (found.fits === "elsewhere") {
     throw elsewhere();
@@ -357,9 +388,15 @@ export async function lookForChat({ model, only, isInFile, size }: Wanted, serve
   if (found.fits === "no-chat") {
     throw new UnfitServerError("says that this model is not for a chat. Choose another model.");
   }
-  const ready = found.isLoaded ? found : kind === "lm-studio" ? await loadedByLmStudio(found, server, signal, size) : await loadedByRouter(found, server, signal);
-  const { id, also, fits, context } = ready;
-  return { kind, id, answers: [id, ...also], size: context, onlyTalks: fits === "no-tools" };
+  if (isForFiles && found.fits === "no-tools") {
+    throw onlyToTalk(); // Before it is loaded for nothing.
+  }
+  return { is, held: found };
+}
+
+/** The model when it is loaded, which it may be already. */
+async function loaded({ is, held }: FoundModel, server: OllamaServer, signal: AbortSignal, { size }: Wanted): Promise<Held> {
+  return held.isLoaded ? held : is === "lm-studio" ? await loadedByLmStudio(held, server, signal, size) : await loadedByRouter(held, server, signal);
 }
 
 /** A stop ends it. */

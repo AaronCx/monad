@@ -33,7 +33,7 @@ function ollama(options: Parameters<typeof startFakeOllama>[0] = {}) {
   return server;
 }
 /** A program that is no Ollama, or one with a trick. */
-function other(fetch: (path: string) => Response | Promise<Response>) {
+function other(fetch: (path: string, request: Request) => Response | Promise<Response>) {
   const paths: string[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -42,7 +42,7 @@ function other(fetch: (path: string) => Response | Promise<Response>) {
     fetch: (request) => {
       const { pathname } = new URL(request.url);
       paths.push(pathname);
-      return fetch(pathname);
+      return fetch(pathname, request);
     },
   });
   servers.push({ stop: () => server.stop(true) });
@@ -75,16 +75,16 @@ async function until(is: () => boolean) {
   }
 }
 
-test("one line in providers.json is enough for a turn with a tool, and each turn begins with a look that has nothing of the chat", async () => {
+test("one line in providers.json is enough for a turn with a tool, and each request comes after a look that has nothing of the chat", async () => {
   const server = ollama();
   const run = await on(server.port);
   writeFileSync(join(run.cwd, "README.md"), "a number: 4711\n");
   await run.prompt("read it");
   expect(results(run.log())[0]).toContain("4711");
   expect(said(run)).toContain("result: ");
-  expect(server.paths()).toEqual([...LOOK, "POST /api/chat", "POST /api/chat"]);
+  expect(server.paths()).toEqual([...LOOK, "POST /api/chat", ...LOOK, "POST /api/chat"]);
   await run.prompt("and now?");
-  expect(server.paths().slice(4)).toEqual([...LOOK, "POST /api/chat"]);
+  expect(server.paths().slice(6)).toEqual([...LOOK, "POST /api/chat"]);
   expect(server.requests.slice(0, 2).map(({ body }) => body)).toEqual([{}, { model: "qwen3:8b" }]);
   expect(server.chats().map(({ body }) => [body.truncate, body.shift, body.options])).toEqual(
     Array(3).fill([false, false, { num_ctx: 32_768, num_predict: 8192 }]),
@@ -588,12 +588,20 @@ test("an address that is put right while the old one is looked at gets the messa
   expect(errors(run.log())).toEqual([]);
 });
 
-test("one behind a key is not looked at, because a gateway may know the chat alone; a word is no key", async () => {
+test("one behind a key is looked at with it, and a gateway that knows the chat alone gets that; a word is no key", async () => {
   const KEY = "sk-0123456789abcdef";
   const server = ollama({ key: KEY });
   const run = await on("1", { ...ONE_LINE, providers: { ollama: { baseURL: server.url, apiKey: KEY } } });
   await run.prompt("hi");
-  expect(server.paths()).toEqual(["POST /api/chat"]);
+  expect(server.paths()).toEqual([...LOOK, "POST /api/chat"]);
+  const alone = other(async (path, { headers, body }) =>
+    path === "/api/chat" ? await fetch(new URL(path, server.url), { method: "POST", headers, body }) : new Response("no", { status: 403 }),
+  );
+  const gateway = await on("1", { ...ONE_LINE, providers: { ollama: { baseURL: alone.url, apiKey: KEY } } });
+  await gateway.prompt("hi");
+  await gateway.prompt("again");
+  expect(errors(gateway.log())).toEqual([]);
+  expect(alone.paths).toEqual(["/api/version", "/api/chat", "/api/chat"]);
   const open = ollama();
   const next = await on("1", { ...ONE_LINE, providers: { ollama: { baseURL: open.url, apiKey: "ollama" } } });
   await next.prompt("hi");

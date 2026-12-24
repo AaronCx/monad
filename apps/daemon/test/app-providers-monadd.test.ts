@@ -551,7 +551,7 @@ test("Ollama with one line in the file: it reads a file, the chat goes to a paid
     ollama.requests.length = 0;
     const id = await start(phone, projectId, OLLAMA, "interactive", "read it");
     // The list can be due for a look at any time.
-    expect(ollama.paths().filter((path) => path !== "GET /api/tags").slice(-4)).toEqual(["GET /api/version", "POST /api/show", "POST /api/chat", "POST /api/chat"]);
+    expect(ollama.paths().filter((path) => path !== "GET /api/tags").slice(-6)).toEqual(["GET /api/version", "POST /api/show", "POST /api/chat", "GET /api/version", "POST /api/show", "POST /api/chat"]);
     expect(ollama.chats()[1]?.body.messages.at(-1)).toMatchObject({ role: "tool", tool_name: "read_file", content: expect.stringContaining("the readme") });
     expect(ollama.chats()[1]?.body).toMatchObject({ truncate: false, shift: false, options: { num_ctx: 32_768, num_predict: 8192 } });
 

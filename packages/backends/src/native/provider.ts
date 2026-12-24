@@ -16,7 +16,7 @@ import {
   parseBackendId,
   safeBaseUrl,
 } from "@aaroncx/protocol";
-import { elsewhere, isBroken, isCloudName, lookAtOllama, ollamaModel, UnfitServerError } from "./ollama.ts";
+import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOllama, ollamaModel, onlyToTalk, UnfitServerError, wasOther } from "./ollama.ts";
 import type { ServerLook, ServerModel } from "./found.ts";
 import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, type ServerKind, wholeName } from "./servers.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
@@ -688,12 +688,19 @@ export interface NativeModel {
   };
   /**
    * What has to be so before a chat goes to a server of the owner's, asked before each turn. It has nothing of the chat and
-   * goes past the model's `fetch`. Gives the settings that then hold, and throws why the server gets no chat.
+   * goes past the model's `fetch`. Gives the settings that then hold, and throws why the server gets no chat. `model` asks the
+   * same again before every further request of the turn.
    */
-  look?: (signal: AbortSignal, fetch?: typeof globalThis.fetch) => Promise<NativeModel["settings"]>;
+  look?: (signal: AbortSignal, how?: Looking) => Promise<NativeModel["settings"]>;
   /** Whether the server's chat template may take no two calls at once (callsApart in history.ts). */
   oneCallEach: boolean;
   baseURL: string;
+}
+
+export interface Looking {
+  fetch?: typeof globalThis.fetch;
+  /** Whether the session works on files, for which a model that only talks is no use. */
+  isForFiles?: boolean;
 }
 
 /**
@@ -782,10 +789,9 @@ export function buildNativeModel(
   const own = asCompany && isCompany(provider) ? OWN_OPTIONS[provider](spec.model) : undefined;
   const asOllama = (id: string) => ollamaModel(id, { ...common, baseURL: ollamaRoot(baseURL) });
   // includeUsage: without it Ollama reports no usage at all.
-  const asOthers = () => createOpenAICompatible({ ...common, name: "local", includeUsage: true }).chatModel;
-  let answers: string[] | undefined;
+  const asOthers = (baseURL: string) => createOpenAICompatible({ ...common, baseURL, name: "local", includeUsage: true }).chatModel;
   const models = {
-    local: () => (isUnknown ? (id: string) => asItSpeaks(asOllama(id), answering(asOthers()(id), () => answers)) : asOthers()),
+    local: () => asOthers(baseURL),
     anthropic: () => createAnthropic(common).languageModel,
     openai: () => (asCompany ? createOpenAI(common).responses : createOpenAI(common).chat),
     ollama: () => asOllama,
@@ -793,8 +799,7 @@ export function buildNativeModel(
   const usual = isCompany(provider) ? COMPANIES[provider].contextWindow : DEFAULT_CONTEXT_WINDOW;
   const entry = config.models?.[`${provider}/${spec.model}`] ?? {};
   const { contextWindow = usual, ...set } = entry;
-  const model = models[dialect]()(spec.model);
-  // Not behind a key: such a gateway may let the chat through alone.
+  const usualModel = models[dialect]()(spec.model);
   const isOpen = apiKey === undefined || isPlaceholder(apiKey);
   const settings = dialect === OLLAMA ? ollamaSettings(entry) : {
     contextWindow,
@@ -803,103 +808,170 @@ export function buildNativeModel(
   };
   // An Ollama passes such a model on whichever interface asks. Under a name that is not looked at, the tag alone says so.
   const isElsewhere = !isOwnAddress(provider, baseURL) && isCloudName(spec.model);
-  const look = async (signal: AbortSignal, fetch = nativeProviderFetch) => {
+  /** Whether it can be one that monad knows. */
+  const isAsked = dialect === OLLAMA || isUnknown;
+  const root = ollamaRoot(baseURL);
+  /** One look. `expected` is what the turn began with: another program in its place gets nothing of the chat. */
+  const see = async (signal: AbortSignal, { fetch = nativeProviderFetch, isForFiles }: Looking, expected?: Known): Promise<Seen> => {
     if (isElsewhere) {
       throw elsewhere();
     }
-    if (dialect !== OLLAMA && !isHereUrl(baseURL)) {
+    const server = { ...common, baseURL: root, fetch, isDirect: isDirect(baseURL) };
+    if (dialect !== OLLAMA && !isHereUrl(baseURL) && (isOpen || isKnownKind(server))) {
       await refuseSilence(baseURL, signal);
       signal.throwIfAborted();
     }
-    if (dialect !== OLLAMA && !isUnknown) {
-      return settings;
+    const asAnyOther: Seen = { is: "other", model: usualModel, settings };
+    // A gateway stays one, and each question to it takes a while. So one that was is not asked again.
+    const isGateway = !isOpen && expected === undefined && wasOther(server) && !isKnownKind(server);
+    if (!isAsked || isGateway) {
+      return asAnyOther;
     }
-    const server = { ...common, baseURL: ollamaRoot(baseURL), fetch, isDirect: isDirect(baseURL) };
-    const isInFile = Object.hasOwn(config.models ?? {}, `${provider}/${spec.model}`);
-    const asOneOfThese = async () => {
-      const ready = await lookForChat({ model: spec.model, only: kind, isInFile, size: entry.contextWindow }, server, signal);
-      answers = ready?.answers;
-      return ready && serverSettings(entry, ready);
+    const asOneOfThese = async (only = kind): Promise<Seen | undefined> => {
+      const isInFile = Object.hasOwn(config.models ?? {}, `${provider}/${spec.model}`);
+      const ready = await lookForChat({ model: spec.model, only, isInFile, size: entry.contextWindow, isForFiles }, server, signal);
+      return ready && { is: ready.kind, model: asOthers(`${root.replace(/\/$/, "")}/v1`)(spec.model), settings: serverSettings(entry, ready), ready };
     };
-    if (kind || (isUnknown && isKnownKind(server))) {
-      const now = await asOneOfThese();
+    if (kind || (isUnknown && (expected ? expected !== OLLAMA : isKnownKind(server)))) {
+      const now = await asOneOfThese(expected === OLLAMA ? undefined : expected);
       if (now) {
         return now;
       }
     }
-    const seen = await lookAtOllama(spec.model, server, signal, dialect === OLLAMA).catch((error) => {
-      if (dialect === OLLAMA || !isLoadingError(error)) {
+    // A gateway before a server may let the chat through alone. So what it does not say behind a key is no reason to send it none.
+    const isKeyed = !isOpen && expected === undefined;
+    const orAnyOther = (error: unknown) => {
+      if (!isKeyed || signal.aborted || !isSilence(error)) {
         throw error;
       }
-      return "other" as const;
+      return undefined;
+    };
+    const shown = await lookAtOllama(spec.model, server, signal, { isNamedSo: !isKeyed && (dialect === OLLAMA || expected === OLLAMA), isKeyed }).catch((error) => {
+      const isNone = isKeyed ? !(error instanceof UnfitServerError) && !isSilence(error) : dialect !== OLLAMA && isLoadingError(error);
+      return isNone && !signal.aborted ? ("other" as const) : orAnyOther(error);
     });
-    if (typeof seen === "string") {
-      return (seen === "other" ? await asOneOfThese() : undefined) ?? settings;
+    if (shown === undefined || typeof shown === "string") {
+      return (shown === "other" && isUnknown ? await asOneOfThese().catch(orAnyOther) : undefined) ?? asAnyOther;
     }
-    return { ...ollamaSettings(entry, seen.context), onlyTalks: seen.capabilities?.includes("tools") === false };
+    const onlyTalks = shown.capabilities?.includes("tools") === false;
+    if (isForFiles && onlyTalks) {
+      throw onlyToTalk();
+    }
+    return { is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, shown.context), onlyTalks } };
   };
+  const { look, model } = lookedAt(usualModel, see);
   return {
-    ...(asCompany ? keepThinking(model) : { model, thinking: undefined }),
+    ...(asCompany ? keepThinking(usualModel) : { model: isAsked ? model : usualModel, thinking: undefined }),
     settings,
     // A known one on this computer takes a connection or refuses it at once, and has nothing else to be asked. For one call
     // its own limit is short enough.
-    ...(isElsewhere || (isOpen && (dialect === OLLAMA || isUnknown || !(options.oneCall || isHereUrl(baseURL)))) ? { look } : {}),
+    ...(isElsewhere || isAsked || (isOpen && !(options.oneCall || isHereUrl(baseURL))) ? { look } : {}),
     oneCallEach: dialect === "local" || dialect === OLLAMA,
     baseURL,
   };
 }
 
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
+type Known = ServerKind | typeof OLLAMA;
+/** What a look found. */
+interface Seen {
+  /** "other": none that monad knows, or one that it does not ask. */
+  is: Known | "other";
+  /** What speaks to it. */
+  model: Model;
+  settings: NativeModel["settings"];
+  ready?: Ready;
+}
+
 /**
- * LM Studio and llama.cpp answer for a model that they do not have now with one that they have, and only the answer says so.
- * `names` are those that the look before the turn gave; without one any is right.
+ * The look before a turn, and a model that looks again before every other request of it: each further step, and each that the SDK
+ * sends once more. A turn can take an hour, and by then any program can have the port.
  */
-function answering(model: Model, names: () => string[] | undefined): Model {
-  const isOther = (modelId: string | undefined) => modelId !== undefined && names()?.includes(modelId) === false;
-  const other = () => new UnfitServerError("answered with another model than the one of this chat. Load that one there again, or choose another model.");
+function lookedAt(
+  usual: Model,
+  see: (signal: AbortSignal, how: Looking, expected?: Known) => Promise<Seen>,
+): Required<Pick<NativeModel, "model" | "look">> {
+  let began: { seen: Seen; how: Looking; /** For the request right behind it. */ isNew: boolean } | undefined;
+  /** For each request. */
+  const before = async (signal = new AbortController().signal): Promise<Partial<Seen>> => {
+    if (!began || began.seen.is === "other") {
+      return began?.seen ?? {};
+    }
+    const { how, seen: first, isNew } = began;
+    began.isNew = false;
+    // LM Studio may have unloaded the model since, or loaded another one for another chat.
+    const seen = isNew && first.is !== "lm-studio" ? first : await patiently(() => see(signal, how, first.is as Known));
+    if (seen.ready?.id !== first.ready?.id || seen.settings.onlyTalks !== first.settings.onlyTalks) {
+      throw new UnfitServerError("has another model now than when this answer began. Send your message again, or choose another model.");
+    }
+    return seen;
+  };
   return {
-    specificationVersion: "v4",
-    provider: model.provider,
-    modelId: model.modelId,
-    supportedUrls: model.supportedUrls,
-    async doStream(asked) {
-      const { stream, ...rest } = await model.doStream(asked);
-      type Part = typeof stream extends ReadableStream<infer P> ? P : never;
-      const check = new TransformStream<Part, Part>({
-        transform(part, out) {
-          if (part.type !== "response-metadata" || !isOther(part.modelId)) {
-            out.enqueue(part);
-            return;
-          }
-          const none = { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined };
-          out.enqueue({ type: "error", error: other() });
-          out.enqueue({ type: "finish", finishReason: { unified: "error", raw: undefined }, usage: { inputTokens: none, outputTokens: { total: undefined, text: undefined, reasoning: undefined } } });
-          out.terminate();
-        },
-      });
-      return { ...rest, stream: stream.pipeThrough(check) };
+    look: async (signal, how = {}) => {
+      const seen = await see(signal, how);
+      began = { seen, how, isNew: true };
+      return seen.settings;
     },
-    async doGenerate(asked) {
-      const answer = await model.doGenerate(asked);
-      if (isOther(answer.response?.modelId)) {
-        throw other();
-      }
-      return answer;
+    model: {
+      specificationVersion: "v4",
+      provider: usual.provider,
+      modelId: usual.modelId,
+      supportedUrls: usual.supportedUrls,
+      async doStream(asked) {
+        const { model = usual, ready } = await before(asked.abortSignal);
+        const { stream, ...rest } = await model.doStream(asked);
+        return { ...rest, stream: stream.pipeThrough(checked(ready)) };
+      },
+      async doGenerate(asked) {
+        const { model = usual, ready } = await before(asked.abortSignal);
+        const answer = await model.doGenerate(asked);
+        const wrong = whatIsWrong(answer.response?.modelId, ready);
+        if (wrong) {
+          throw wrong;
+        }
+        return answer;
+      },
     },
   };
 }
 
-/** A model of a server that only a look tells the kind of: options for Ollama come from one that found an Ollama. */
-function asItSpeaks(ollama: Model, others: Model): Model {
-  const by = ({ providerOptions }: Parameters<Model["doStream"]>[0]) => (providerOptions?.[OLLAMA] ? ollama : others);
-  return {
-    specificationVersion: "v4",
-    provider: others.provider,
-    modelId: others.modelId,
-    supportedUrls: others.supportedUrls,
-    doStream: async (asked) => await by(asked).doStream(asked),
-    doGenerate: async (asked) => await by(asked).doGenerate(asked),
-  };
+/** A server that is busy for a moment is no reason to lose what the turn has done. */
+async function patiently<Value>(look: () => Promise<Value>): Promise<Value> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await look();
+    } catch (error) {
+      if (!(error instanceof BusyServerError) || tries === 3) {
+        throw error;
+      }
+    }
+  }
+}
+
+type StreamPart = Awaited<ReturnType<Model["doStream"]>>["stream"] extends ReadableStream<infer Part> ? Part : never;
+
+/** LM Studio and llama.cpp answer for a model that they do not have now with one that they have, and only the answer says so. */
+function whatIsWrong(modelId?: string, ready?: Ready): Error | undefined {
+  return modelId !== undefined && ready?.answers.includes(modelId) === false
+    ? new UnfitServerError("answered with another model than the one of this chat. Load that one there again, or choose another model.")
+    : undefined;
+}
+
+/** The parts of an answer up to one that says that it is not to this chat, and that as an error. */
+function checked(ready?: Ready): TransformStream<StreamPart, StreamPart> {
+  const none = { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined };
+  return new TransformStream({
+    transform(part, out) {
+      const error = part.type === "response-metadata" ? whatIsWrong(part.modelId, ready) : undefined;
+      if (!error) {
+        out.enqueue(part);
+        return;
+      }
+      out.enqueue({ type: "error", error });
+      out.enqueue({ type: "finish", finishReason: { unified: "error", raw: undefined }, usage: { inputTokens: none, outputTokens: { total: undefined, text: undefined, reasoning: undefined } } });
+      out.terminate();
+    },
+  });
 }
 
 /**

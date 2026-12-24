@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { type FakeGguf, type FakeLmModel, startFakeLlama, startFakeLmStudio, startFakeVllm } from "../fixtures/fake-servers.ts";
+import type { FakeGguf, FakeLmModel } from "../fixtures/fake-servers.ts";
 import { startFakeOllama } from "../fixtures/fake-ollama.ts";
 import { wordsAlone } from "../../src/native/history.ts";
-import { cleanUpDaemons, errors, results, session, updateOf } from "./scripted.ts";
+import { cleanUpServers, FILE, failed, LLAMA, LM, llama, lmStudio, on, readme, RESULT, said, started, until, VLLM, vllm } from "./model-servers.ts";
+import { errors, results } from "./scripted.ts";
 
 /**
  * A turn on LM Studio, llama.cpp and vLLM (decision record 0017, "Other model servers"): the look before it, the size that each
@@ -13,50 +12,9 @@ import { cleanUpDaemons, errors, results, session, updateOf } from "./scripted.t
 
 setDefaultTimeout(60_000);
 
-const servers: { stop: () => unknown }[] = [];
-afterEach(async () => {
-  await cleanUpDaemons();
-  for (const server of servers.splice(0)) {
-    server.stop();
-  }
-});
-function started<S extends { stop: () => unknown }>(server: S): S {
-  servers.push(server);
-  return server;
-}
-const lmStudio = (models?: Record<string, FakeLmModel>, more: object = {}) => started(startFakeLmStudio({ ...(models && { models }), ...more }));
-const FILE = "/Users/somebody/models/Qwen3-0.6B-Q4_K_M.gguf";
-const llama = (models?: Record<string, FakeGguf>, router = false) => started(startFakeLlama({ ...(models && { models }), router }));
-const vllm = (options: Parameters<typeof startFakeVllm>[0] = {}) => started(startFakeVllm(options));
+afterEach(cleanUpServers);
 
-const LM = "native:lm-studio/qwen3-0.6b";
-const LLAMA = "native:llama-cpp/Qwen3-0.6B-Q4_K_M.gguf";
-const VLLM = "native:vllm/ibm-granite/granite-4.0-350m";
-const VARIABLES = { "lm-studio": "MONAD_LM_STUDIO_PORT", "llama-cpp": "MONAD_LLAMA_CPP_PORT", "llama-cpp-2": "MONAD_LLAMA_CPP_2_PORT", vllm: "MONAD_VLLM_PORT", ollama: "MONAD_OLLAMA_PORT" };
-/** Nothing in the file, and the port of each that is there: every other one would be the one of whoever runs this. */
-const on = (backend: string, ports: Partial<Record<keyof typeof VARIABLES, string>>, setup: Parameters<typeof session>[1] = {}) =>
-  session([], {
-    backend,
-    env: { MONAD_OLLAMA_PORT: "1", ...Object.fromEntries(Object.entries(ports).map(([name, port]) => [VARIABLES[name as keyof typeof VARIABLES], port])) },
-    options: { model: undefined },
-    ...setup,
-  });
-type Run = Awaited<ReturnType<typeof on>>;
-const failed = async (turn: Promise<unknown>) => await turn.then(() => undefined, (error: Error) => error.message);
-const said = (run: Run) =>
-  run.log().flatMap((event) => {
-    const update = event.kind === "update" ? updateOf(event) : undefined;
-    return update?.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? [update.content.text] : [];
-  }).join("");
-async function until(is: () => boolean) {
-  for (const start = Date.now(); !is(); await Bun.sleep(5)) {
-    if (Date.now() - start > 20_000) {
-      throw new Error("it did not come");
-    }
-  }
-}
-const RESULT = "result: 1\t# hello";
-const readme = (run: Run, text = "# hello\nmore\n") => writeFileSync(join(run.cwd, "README.md"), text);
+const LM_LOOK = ["GET /lmstudio-greeting", "GET /api/v1/models"];
 
 describe("a turn with a tool", () => {
   test("on LM Studio: the model is loaded with enough room first, by a chat of one word, and then left as it is", async () => {
@@ -66,12 +24,12 @@ describe("a turn with a tool", () => {
     expect(await run.prompt("read it")).toMatchObject({ stopReason: "end_turn" });
     expect(said(run)).toBe(RESULT);
     expect(server.paths()).toEqual([
-      "GET /lmstudio-greeting",
-      "GET /api/v1/models",
+      ...LM_LOOK,
       "POST /api/v1/chat",
-      "GET /lmstudio-greeting",
-      "GET /api/v1/models",
+      ...LM_LOOK,
+      ...LM_LOOK,
       "POST /v1/chat/completions",
+      ...LM_LOOK,
       "POST /v1/chat/completions",
     ]);
     expect(server.requests[2]?.body).toEqual({ model: "qwen3-0.6b", input: "Hi", context_length: 32_768, max_output_tokens: 1, store: false });
@@ -79,7 +37,7 @@ describe("a turn with a tool", () => {
     expect(server.chats()[0]?.body).toMatchObject({ model: "qwen3-0.6b", max_tokens: 8192, stream: true });
     expect(server.requests.every(({ authorization }) => authorization === null)).toBe(true);
     await run.prompt("hello");
-    expect(server.paths().slice(7)).toEqual(["GET /lmstudio-greeting", "GET /api/v1/models", "POST /v1/chat/completions"]);
+    expect(server.paths().slice(11)).toEqual([...LM_LOOK, ...LM_LOOK, "POST /v1/chat/completions"]);
   });
 
   test("on llama.cpp: the request has the path of the file, and nobody else sees it", async () => {
@@ -88,7 +46,8 @@ describe("a turn with a tool", () => {
     readme(run);
     expect(await run.prompt("read it")).toMatchObject({ stopReason: "end_turn" });
     expect(said(run)).toBe(RESULT);
-    expect(server.paths()).toEqual(["GET /props", "GET /v1/models", "POST /v1/chat/completions", "POST /v1/chat/completions"]);
+    const look = ["GET /props", "GET /v1/models"];
+    expect(server.paths()).toEqual([...look, "POST /v1/chat/completions", ...look, "POST /v1/chat/completions"]);
     // n_keep: one that shifts its text would else drop the beginning of the chat in the middle of an answer.
     expect(server.chats()[0]?.body).toMatchObject({ model: FILE, max_tokens: 2048, n_keep: -1 });
     expect(JSON.stringify(run.log())).not.toContain("somebody");
@@ -116,7 +75,8 @@ describe("a turn with a tool", () => {
     readme(run);
     await run.prompt("read it");
     expect(said(run)).toBe(RESULT);
-    expect(server.paths()).toEqual(["GET /v1/models", "GET /version", "POST /v1/chat/completions", "POST /v1/chat/completions"]);
+    const look = ["GET /v1/models", "GET /version"];
+    expect(server.paths()).toEqual([...look, "POST /v1/chat/completions", ...look, "POST /v1/chat/completions"]);
     expect(server.chats()[0]?.body).toMatchObject({ model: "/models/granite", max_tokens: 2048 });
   });
 
@@ -391,11 +351,22 @@ describe("a model that only talks", () => {
       const server = both();
       const run = await on(TALK, { "lm-studio": server.port }, { mode });
       expect(await failed(run.prompt("hello"))).toBe(REFUSED);
+      expect(server.requests.every(({ method }) => method === "GET")).toBe(true);
       await run.manager.setMode(run.id, "interactive");
       expect(await run.prompt("hello")).toMatchObject({ stopReason: "end_turn" });
       await run.manager.setMode(run.id, mode);
       expect(await failed(run.prompt("hello"))).toBe(REFUSED);
       expect(server.chats()).toHaveLength(1);
+      // The refusals had it load nothing: that throws out another chat's model.
+      expect(server.requests.filter(({ path }) => path === "/api/v1/chat")).toHaveLength(1);
+      // An Ollama says it before, and a router's model only once it is loaded.
+      const ollama = started(startFakeOllama({ models: { "small:1b": { context: 8192, capabilities: ["completion"] } } }));
+      const router = llama({ small: { size: 8192, status: "unloaded" } }, true);
+      for (const [name, model, { port }] of [["ollama", "small:1b", ollama], ["llama-cpp", "small", router]] as const) {
+        const other = await on(`native:${name}/${model}`, { [name]: port }, { mode });
+        expect(await failed(other.prompt("hello"))).toBe(REFUSED.replace("lm-studio", name));
+      }
+      expect([ollama.chats(), router.chats()]).toEqual([[], []]);
     }
   });
 

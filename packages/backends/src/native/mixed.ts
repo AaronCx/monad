@@ -158,7 +158,7 @@ function buildDestination(
         };
         let now = settings;
         try {
-          now = (await look?.(signal, request)) ?? settings;
+          now = (await look?.(signal, { fetch: request })) ?? settings;
         } catch (error) {
           inTime();
           // Whoever did not answer that has nothing of the text.
