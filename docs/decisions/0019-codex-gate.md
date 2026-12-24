@@ -169,6 +169,13 @@ place twice gets a no by itself, and the answer goes on. Places are compared as 
 second name of the same file, and on a Mac and on Windows in capitals and in the other letters that the Mac takes for the same, such as a sharp s
 for ss. Some names that are two files get a no too, above all on Windows, which takes fewer letters for the same. That loses nothing.
 
+### What a command prints
+
+The gate adds one thing to what Codex says. Codex 0.179.0 reports what a command prints in pieces, and leaves out of them what came in about
+the first twentieth of a second, where the command goes on after that. The end of the command names all of it, and the adapter hands on
+only the pieces. So where the pieces are the end of that text and not all of it, the gate gives the adapter one more piece before
+the end, with a mark of monad's own and the part that is missing. Where they do not fit together it adds nothing.
+
 ## What a yes means
 
 A command that asks for nothing special runs in Codex's sandbox after a yes: it writes in the folder and reaches no network. When
@@ -266,6 +273,8 @@ The two change together, and only after all of this:
    rests on it).
 7. The two tests without the gate still show that it is needed: that a connector reads unasked, and that the adapter starts a Codex
    of its own.
+8. Whether Codex still leaves out the first words of a command. When it does not, the piece that the gate adds can go. And the look
+   for the list (record 0020, "On a phone") still gets its models without a message to a model.
 
 ## Alternatives
 

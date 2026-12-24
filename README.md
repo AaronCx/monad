@@ -56,7 +56,8 @@ Run `monad harness` to see what sessions can run on here: Claude Code, [Codex](#
 [own loop](#the-native-loop), whether a server of yours has it or you chose it. It says whether Claude Code and Codex
 are installed and signed in, who gets a chat with each model and whether that is paid by use, which models lack the key or
 address they need and whether a server of yours answers, and prints the command or the reason for what is missing. It starts the two to ask, and costs no model request.
-A paired phone gets the same list without the names of models that cannot run. A name that looks like an API key is
+A paired phone gets the same list without the names of models that cannot run, and without Codex on a computer of a kind that
+Codex is not available on. A name that looks like an API key is
 offered to no phone and not printed: a key goes under `providers`.
 
 ## Your first model
@@ -128,7 +129,11 @@ A new login ends the one from before at once. `monad harness logout codex` signs
 monad run --backend codex-acp
 ```
 
+Or start one from your [paired phone](#pairing-a-phone), away from the computer: when Codex is ready, its models are among those that
+you can pick for a new session. The session then works on the computer, in one of your projects, in a copy of it, or in a folder of its own.
+
 `monad harness` says at any time how Codex stands and what to do next. Without `--backend` a session runs with Claude Code as before.
+A session stays with the program that it began with. For the other one, start a new session.
 
 **What a yes means.** Codex asks before every command, also one that only reads, and before every change of a file. Nothing happens
 before your yes, and each yes is for that one thing. On the terminal and on the phone you see the command and its folder, or the change line by
@@ -147,8 +152,8 @@ line.
 - When monad cannot tell all that a change does, for example because it is too large, the question names what is missing, and a phone
   cannot say yes to it.
 
-A session with Codex is on your paired phone like every other, with its log and its questions. A phone cannot start one yet. Reviews, fix mode
-and mixed sessions stay with what they have, and there is no way to have Codex stop asking. Some of Codex's own commands, such as
+A session with Codex is on your paired phone like every other, with its log and its questions, also one that you started at the computer.
+Reviews, fix mode and mixed sessions stay with what they have, and there is no way to have Codex stop asking. Some of Codex's own commands, such as
 `/review` and `/compact`, work only in Codex's own terminal, and monad says so. Codex does not read the `AGENTS.md` of your project here, and
 has no `run_checks`. [Decision record 0020](docs/decisions/0020-codex-harness.md) has the rest.
 
@@ -787,7 +792,7 @@ is available in source, and the iPhone app shows it under the session ring, **Wa
 
 ### What's next
 
-- Improve the native loop, one measured change at a time. Codex and Gemini support over ACP is planned.
+- Improve the native loop, one measured change at a time. Gemini support over ACP is planned.
 - Pair a real iPhone through Tailscale and answer permission questions from it, before the app is distributed. File
   changes and usage on the phone need support on the host. Wake-on-LAN and notifications
   are planned.

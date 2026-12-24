@@ -1,6 +1,6 @@
 # monad status
 
-Updated 2026-12-23: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
+Updated 2026-12-24: R1 after Unit 5; of the phone app, pairing, reading, writing and the engine of the app have
 landed, and so have mixed sessions. Questions from anywhere is done on the computer's side: a paired phone can read
 every open question and answer it. Phone and computer now prove themselves to each other. No real iPhone has been
 paired yet. monadd says which programs can do the work and how each stands, which the app does not show yet, and lets
@@ -9,9 +9,8 @@ named; the app has no picker for it yet. A chat on monad's own loop can go on at
 one, once a person agreed that this provider gets it; what an Ollama has is in that list by itself, and `monad model` sets up the
 rest. The app has no screen for that yet, and no real paid model was tried. In an interactive and a fix session Claude Code asks monad before every command, change
 of a file and foreign tool, and asking stays the default. A phone that the computer allows it can choose that one session asks
-nothing, or that Claude decides there by itself; the app has no screen for that yet. A person can pick Codex at the computer for a session, with a
-sign-in of its own (`monad harness login codex`); everything asks there, a phone reads and answers it but does not start one yet, and no
-real account was tried. The phone's general screens, the one for
+nothing, or that Claude decides there by itself; the app has no screen for that yet. A person can pick Codex for a session, at the computer or on a phone, with a
+sign-in of its own (`monad harness login codex`); everything asks there, and no real account was tried. The phone's general screens, the one for
 questions among them, are in this source tree, and
 were used on simulators. The R1 brief and the app's brief are the plans; this file is where the work stands: what
 landed, the numbers, open blockers, and every reading of a brief that had to be chosen.
@@ -45,9 +44,55 @@ R3. Decision record 0014 has the design of the door and the keys.
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
 | Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
-| Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8 |
+| Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8, the next row |
+| A phone starts a session with Codex | `app/codex-phone` | built on the computer's side (step 8), its own pull request: see below. The app has no screen for the harness yet |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
 | 7 to 10 | | not started |
+
+## A phone starts a session with Codex
+
+Built 2026-12-24 on `app/codex-phone`, from `1b21d415`. Until now a phone read and answered a session with Codex, and only the computer
+started one. Decision record 0020, "On a phone" and "What a command prints", has the design.
+
+### Gates
+
+| Command | Result |
+|---|---|
+| `bun run lint` | ok, 539 files |
+| `bun run typecheck -- --force` | ok, 6 of 6 packages, also for each commit by itself. Without `--force` its cache once said so of a package whose own files were the same, while one that it uses had changed |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,360 pass, 19 skip, 0 fail (258 files) |
+| the new tests and those around them on Linux on ARM (Ubuntu 24.04 in a container that allows user namespaces and has no network) | 479 pass, 0 fail (22 files). Three of the files got small changes after that |
+| 26 mutations, each taking one rule out | 22 caught, three more after a test was sharpened. The last one matters only on Linux, and ran on the Mac |
+| a real account, a real model, a real phone, Windows | not tried |
+
+### What landed
+
+- **The list for a phone has Codex** right after Claude Code, with its models and their efforts from the first look on. That costs no message to a
+  model. Each state that is not ready has one sentence with the next step. On Windows and on a Mac with Intel's chip the entry is left out.
+- **`ready` means more than signed in**: the gate held in an empty folder. That takes about a second, so it is tried once an hour, after a new sign-in and
+  after a no. A session's start tries it again in its own folder, as before.
+- **A start from a phone** goes through the code for Claude Code: a project, its own copy, a folder of an area, a plain chat, the same start sent twice. It
+  waits for a new look, and one on a Codex that is not ready is refused with the sentence of the list, before anything is made.
+- **A chat stays with its harness**, and the refusal says so.
+- **What a command prints is in the log while it runs**, in pieces. The end has the whole text for whoever reads it, and the database has it once.
+- **`codex-examples.json`** for the app's tests, and six more answers in `machine-examples.json`.
+
+### Found on the way, and closed
+
+- **What a command printed at once was lost** when it then went on. Of `seq 1 20000; sleep 0.3; echo end` the log had only `end`: Codex leaves the first
+  twentieth of a second out of its pieces. The gate now takes it from the end of the command. This was so for sessions from the computer too.
+- After a change of the model in a session with Codex, the effort that a person had chosen was dropped although the other model has it. Nobody had known that.
+
+### What a user of monad will notice
+
+- On a paired phone Codex's models are beside the others when a new session is started, and `monad harness` takes a second longer at most once an hour.
+
+### Limits that remain
+
+- No real account, model or phone. The first start from a real phone needs the owner's sign-in.
+- The app of today draws an entry that is not ready in grey without its sentence, and shows what a command printed when it has ended. Which
+  field it has to read for the rest is in record 0020.
+- What a command prints in its first moment comes with its end and not before.
 
 ## Codex as a harness
 
@@ -132,7 +177,7 @@ again on the pinned pair before it was settled, and each has a test that failed 
   CI, with the pull request.
 - A Codex that crashes leaves a command that got a yes running (record 0019).
 - monad's own checks are not there in such a session, and a folder's `AGENTS.md` is not read.
-- No phone starts one yet, and the app has no picture or word of its own for Codex.
+- The app has no picture or word of its own for Codex.
 
 ## Codex behind a gate
 
