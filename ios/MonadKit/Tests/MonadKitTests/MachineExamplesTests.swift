@@ -97,11 +97,39 @@ import Testing
             "Claude Code (claude-code): Claude, of which no model is known",
             "monad (monad): not ollama, unknown. ollama has not said yet what 2 of its models can do. Open the list again in a moment.",
         ],
+        "Codex is ready, with the models and the efforts that it names itself": [
+            "Claude Code (claude-code): Claude, of which no model is known", "Codex (codex): 6.2 Sol with low, medium, high, xhigh, max",
+            "Codex (codex): 5.5 with low, medium, high, xhigh", "monad (monad): qwen and its efforts are not known",
+        ],
+        "Codex is not signed in": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "Codex (codex): not Codex, not_signed_in. Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device)",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "Codex is not set up for monad": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "Codex (codex): not Codex, not_installed. Codex is not set up for monad. On the computer run: monad harness (it shows what is missing)",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "Codex is there, and monad does not start it the way the computer is set up": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "Codex (codex): not Codex, not_installed. monad does not start Codex the way this computer is set up. For the reason run there: monad harness",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "Codex does not start": [
+            "Claude Code (claude-code): Claude, of which no model is known",
+            "Codex (codex): not Codex, unreachable. Codex does not start. For the reason run on the computer: monad harness",
+            "monad (monad): qwen and its efforts are not known",
+        ],
+        "nothing is known of Codex yet": [
+            "Claude Code (claude-code): Claude, of which no model is known", "Codex (codex): Codex, of which no model is known",
+            "monad (monad): qwen and its efforts are not known",
+        ],
     ]
 
     @Test func whatCanBeChosenOfEachAnswer() throws {
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
-        #expect(examples.count == 13 && Set(examples.map(\.name)) == Set(Self.choices.keys))
+        #expect(examples.count == 19 && Set(examples.map(\.name)) == Set(Self.choices.keys))
         for example in examples {
             let info = try Self.read(example.answer)
             #expect(Self.lines(info) == Self.choices[example.name], "\(example.name)")
@@ -109,7 +137,7 @@ import Testing
             // Nothing of it is lost: what was read says the same again.
             #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(info)) == example.answer, "\(example.name)")
         }
-        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 11))
+        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 17))
     }
 
     /// What nobody can be asked for is never something to choose, whatever its state. Claude Code runs its own model until it names some.
@@ -239,7 +267,8 @@ import Testing
             for one in ["native:openai-compatible/qwen", "native:openai/gone", "native:other/gone@http://localhost:1/v1", "native"] {
                 #expect(info.harness(of: one) == MachineInfo.Harness(id: "monad", name: "monad"), "\(example.name), \(one)")
             }
-            #expect(info.harness(of: "codex-acp") == nil && info.harness(of: "nativ") == nil && info.harness(of: "") == nil, "\(example.name)")
+            #expect(info.harness(of: "codex-acp") == (example.name.contains("Codex") ? MachineInfo.Harness(id: "codex", name: "Codex") : nil), "\(example.name)")
+            #expect(info.harness(of: "nativ") == nil && info.harness(of: "") == nil, "\(example.name)")
         }
         // Its own entry counts before another one of its kind, and one that does not say it before that is no answer.
         let info = try Self.read(backends: [
