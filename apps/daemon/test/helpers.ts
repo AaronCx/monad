@@ -31,6 +31,27 @@ export async function waitFor(
   throw new Error(`timed out waiting for ${label}`);
 }
 
+export function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+/** Ends what a test left running. A process can also end by itself, between a look at it and the signal. */
+export function endLeft(pids: Iterable<number>): void {
+  for (const pid of new Set(pids)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      if (alive(pid)) {
+        throw error;
+      }
+    }
+  }
+}
+
 export interface DaemonAddress {
   port: number;
   token: string;
