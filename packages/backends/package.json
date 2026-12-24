@@ -14,10 +14,12 @@
     "@aaroncx/engine": "workspace:*",
     "@aaroncx/protocol": "workspace:*",
     "@agentclientprotocol/claude-agent-acp": "^0.117.1",
+    "@agentclientprotocol/codex-acp": "2.17.0",
     "@agentclientprotocol/sdk": "^2.15.0",
     "@ai-sdk/anthropic": "^4.0.120",
     "@ai-sdk/openai": "^4.0.134",
     "@ai-sdk/openai-compatible": "^3.0.105",
+    "@openai/codex": "0.179.0",
     "ai": "^7.1.5",
     "zod": "^4"
   },
