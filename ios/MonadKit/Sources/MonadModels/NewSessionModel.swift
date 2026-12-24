@@ -317,10 +317,14 @@ public final class NewSessionModel {
 
     // MARK: Who gets it
 
-    /// The page that says who gets the chat, while it is open. It is over the sheet, on which everything stays.
+    /// The page that says who gets the chat, while it is open. It is over the sheet, on which everything stays. What came meanwhile stands there
+    /// once it is gone.
     public private(set) var page: AgreementPage? {
         get { asking.page }
-        set { asking.page = newValue }
+        set {
+            asking.page = newValue
+            if newValue == nil { takeHeld() }
+        }
     }
 
     /// As the computer has it now. By that the sheet says who gets the chat, and the same goes out with the start.

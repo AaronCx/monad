@@ -335,10 +335,10 @@ extension NewSessionModel {
         }
     }
 
-    /// The first lists wait while the person chooses something below, because that would move down. Any wait while a start is under way: what
-    /// the person confirms stays on the sheet.
+    /// The first lists wait while the person chooses something below, because that would move down. Any wait while a start is under way, and while
+    /// the page of who gets it lies over the sheet: what the person confirms stays as they read it.
     func take(_ list: ProjectList) {
-        if isBusy || known == nil && frozen != nil {
+        if isBusy || page != nil || known == nil && frozen != nil {
             held = list
             return
         }

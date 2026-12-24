@@ -429,6 +429,43 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// The read of the folders was under way when the page came, and says something else of the folder. Nobody can see that under the page, so what
+    /// goes out is what the sheet said, and the computer finds that it is not so.
+    /// `what`: the person starts, or goes back, or the first tap came too late and the list came while that was under way.
+    @Test(arguments: ["starts", "not now", "too late"]) func theFolderStaysAsItWasReadUnderThePage(what: String) async throws {
+        let (stage, new) = try await open("native:pc/llama"), gate = Gate(), loglens = Stage.ref("github", "loglens")
+        new.choose(.folder(PickedFolder(ref: loglens, repository: true)))
+        await stage.host.set(areas: [(Stage.developer, [.init("github", [.init("loglens")])])], used: [(loglens, "2026-12-23T00:00:00Z")])
+        await stage.line.after("GET projects") { await gate.wait() }
+        let reading = Task { await new.load() }
+        try await eventually("asked for") { await gate.isWaitedFor }
+        new.next()
+        try await new.readPage()
+        if what == "too late" {
+            await stage.host.refuse("POST /sessions", 401, "nonce_refused")
+            await stage.line.before("POST sessions") {
+                await gate.open()
+                await reading.value
+            }
+            #expect(await new.start() == nil)
+            #expect(new.page?.note == Self.tooLate)
+            try await new.readPage()
+        }
+        await gate.open()
+        await reading.value
+        #expect(new.page?.canSign == true && new.place?.picked?.repository == true && new.placeFacts == [FolderWords.asksFirst])
+        if what != "not now" {
+            #expect(await new.start() == nil)
+            #expect(Set(try await stage.starts.map(\.shown?.folder)) == [.init(registered: false, repository: true)])
+            #expect(new.page == nil && new.problem == "That folder changed while the session was starting. Nothing was sent. Choose it again.")
+            #expect(try await stage.machine.client.sessions().sessions.isEmpty)
+        } else {
+            new.notNow()
+            #expect(new.place?.picked?.repository == false && new.placeFacts == [FolderWords.asksFirst, FolderWords.readsAll])
+        }
+        await stage.app.end()
+    }
+
     /// One that knows the providers and not `shown` would refuse the field. One that knows neither gets what it always got.
     @Test(arguments: [["harness-v1", "options-v1", "providers-v1"], ["harness-v1", "options-v1"]]) func anOlderComputerGetsNothingNew(capabilities: [String]) async throws {
         let (stage, new) = try await open(capabilities.contains("providers-v1") ? "native:pc/llama" : "claude-acp", capabilities: capabilities)
