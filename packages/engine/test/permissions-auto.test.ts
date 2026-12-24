@@ -222,7 +222,7 @@ describe("what can decide by itself", () => {
     expect(s.log("permissions_changed")).toEqual([
       { from: "ask", to: "auto", by: "Pocket", deviceId: s.phone.id, reason: "person", message: STOPS_ASKING.auto },
     ]);
-    for (const said of ["Anthropic", "can be wrong", "no sandbox", "inside the folder", "your own Claude settings allow", "stays", "can go on"]) {
+    for (const said of ["Anthropic", "can be wrong", "no sandbox", "change files in the folder", "read any file of yours", "your own Claude settings allow", "refusals in one answer", "in the background", "stays", "can go on"]) {
       expect(STOPS_ASKING.auto).toContain(said);
     }
   });
@@ -602,7 +602,9 @@ describe("the end of it", () => {
     const closed = await setup();
     await closed.turn();
     await closed.manager.close(closed.id);
-    expect([closed.now().closed, closed.log("permissions_changed").at(-1)?.reason]).toEqual([true, "closed"]);
+    // The answer has ended by then, so the sentence says nothing of it.
+    expect(closed.now().closed).toBe(true);
+    expect(closed.log("permissions_changed").at(-1)).toMatchObject({ reason: "closed", message: "This session was closed. When it is opened again, it asks." });
   });
 
   test("a store that cannot write it keeps the answer from nothing: it is stopped all the same", async () => {

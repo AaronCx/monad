@@ -1,4 +1,4 @@
-import { DeviceStore, PermissionsRefusedError } from "@aaroncx/engine";
+import { DeviceStore, JUDGE_DOES_NOT_SEE, PermissionsRefusedError } from "@aaroncx/engine";
 import {
   type AppPermissions,
   AppPermissionsSchema,
@@ -50,11 +50,7 @@ const MEANS: Record<Unasked, string> = {
     "A phone that you allow can then start sessions in which nothing asks, each time with the approval key that it showed when it " +
     "was paired. Such a session can do everything your account can do on this computer, and it can also change monad's own files " +
     "and its log.",
-  auto:
-    "A phone that you allow can then start sessions in which Claude decides by itself, each time with the approval key that it showed " +
-    "when it was paired. A judge of Anthropic's looks at what Claude wants to do there. It can be wrong, and it is no sandbox: what it lets " +
-    "through can do everything your account can do on this computer. Changes inside the folder can run without it, and so does what your own " +
-    "Claude settings allow.",
+  auto: `A phone that you allow can then start sessions in which Claude decides by itself, each time with the approval key that it showed when it was paired. A judge of Anthropic's looks at what Claude wants to do there. It can be wrong, and it is no sandbox: what it lets through can do everything your account can do on this computer. ${JUDGE_DOES_NOT_SEE}`,
 };
 /** The answer of such a session cannot go on and ask: it was begun without what makes Claude ask. */
 const STOPPED = "If Claude was doing something there, that is stopped.";

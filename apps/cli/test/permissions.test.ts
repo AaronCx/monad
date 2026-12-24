@@ -38,8 +38,8 @@ const MEANS =
 const MEANS_AUTO =
   "A phone that you allow can then start sessions in which Claude decides by itself, each time with the approval key that it showed " +
   "when it was paired. A judge of Anthropic's looks at what Claude wants to do there. It can be wrong, and it is no sandbox: what it lets " +
-  "through can do everything your account can do on this computer. Changes inside the folder can run without it, and so does what your own " +
-  "Claude settings allow.\nAllow only a phone that you know: a row that you do not can be a program on this computer that paired itself. " +
+  "through can do everything your account can do on this computer. The judge does not see everything: Claude can change files " +
+  "in the folder and read any file of yours without it, and what your own Claude settings allow runs without it too.\nAllow only a phone that you know: a row that you do not can be a program on this computer that paired itself. " +
   "To remove one: monad device revoke <id>\nType ALLOW to go on.";
 
 let cleanups: Array<() => Promise<unknown> | unknown> = [];

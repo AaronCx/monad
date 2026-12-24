@@ -281,7 +281,7 @@
       "by": "Pocket",
       "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db",
       "reason": "person",
-      "message": "Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. Changes inside the folder can run without it, and so does what your own Claude settings allow. Some things are refused, and after several refusals you are asked. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again."
+      "message": "Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own Claude settings allow runs without it too. Some things are refused, and after several refusals in one answer you are asked. What Claude still runs in the background from before ends with the next message. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again."
     },
     {
       "from": "auto",
@@ -304,13 +304,6 @@
       "by": "human",
       "reason": "mode",
       "message": "The mode of this session is being switched. It asks again. What Claude was doing was stopped. Commands that it has started can go on."
-    },
-    {
-      "from": "auto",
-      "to": "ask",
-      "by": "monad",
-      "reason": "closed",
-      "message": "This session was closed. When it is opened again, it asks. What Claude was doing was stopped. Commands that it has started can go on."
     },
     {
       "from": "auto",

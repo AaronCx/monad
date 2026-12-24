@@ -1242,8 +1242,8 @@ test("and those of a session in which Claude decides by itself", async () => {
     { from: "ask", to: "auto", ...by("person"), reason: "person", message: STOPS_ASKING.auto },
     ...[true, false].flatMap((stopped) =>
       PermissionsReasonSchema.options.flatMap((reason) =>
-        // An hour passes only while no answer runs, and a new monadd finds none.
-        stopped && ["hour", "restart"].includes(reason) ? [] : [{ from: "auto", to: "ask", ...by(reason), reason, message: asksAgain("auto", reason, stopped) }],
+        // An hour passes only while no answer runs, a new monadd finds none, and a close ends it first.
+        stopped && ["hour", "restart", "closed"].includes(reason) ? [] : [{ from: "auto", to: "ask", ...by(reason), reason, message: asksAgain("auto", reason, stopped) }],
       ),
     ),
   ]);

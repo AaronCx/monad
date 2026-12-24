@@ -374,6 +374,23 @@ describe("what goes beyond the answer", () => {
     }
   });
 
+  vendorTest("nor what came before it: what Claude ran in the background while the session asked ends with the next message", async () => {
+    const pid = join(place.marks, "pid");
+    const session = await deciding([bash(`echo $$ > '${pid}'; exec sleep 60`, { run_in_background: true })], { answer: "allow_once" });
+    try {
+      await session.send("go", { permissions: "ask" });
+      await session.until(() => existsSync(pid) && readFileSync(pid, "utf8").endsWith("\n"));
+      const runs = () => alive(Number(readFileSync(pid, "utf8")));
+      session.choose();
+      expect([runs(), session.changes()[0]?.message]).toEqual([true, expect.stringContaining("still runs in the background from before ends with the next message")]);
+      await session.send();
+      await session.until(() => !runs());
+      expect([session.errors(), session.now()]).toEqual([[], "auto"]);
+    } finally {
+      await session.close();
+    }
+  });
+
   vendorTest("does not come: a program that ends after the answer makes Claude do nothing, and the next message costs little time", async () => {
     const calls = [
       bash("sleep 60", { run_in_background: true }), // It has no such choice there.

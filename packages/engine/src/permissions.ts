@@ -120,13 +120,14 @@ export class PermissionsRefusedError extends Error {
 const NOTHING_ASKS =
   "Nothing asks in this session from now on. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.";
 
+/** What Claude Code does in `auto` without a word of its judge, measured (packages/backends/test/vendor-auto.test.ts). */
+export const JUDGE_DOES_NOT_SEE =
+  "The judge does not see everything: Claude can change files in the folder and read any file of yours without it, and what your own Claude settings allow runs without it too.";
+
 /** What the log says as a session stops asking. True ones: what it changes and starts outlives it. */
 export const STOPS_ASKING: Record<Unasked, string> = {
   skip: NOTHING_ASKS,
-  auto:
-    "Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, " +
-    "and it is no sandbox. Changes inside the folder can run without it, and so does what your own Claude settings allow. Some things are refused, and " +
-    "after several refusals you are asked. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.",
+  auto: `Claude decides by itself in this session from now on, and most things run without a question. The judge is Anthropic's, not monad's: it can be wrong, and it is no sandbox. ${JUDGE_DOES_NOT_SEE} Some things are refused, and after several refusals in one answer you are asked. What Claude still runs in the background from before ends with the next message. Only this session: what it changes stays, also for later sessions, and commands that it has started can go on after it asks again.`,
 };
 
 const AGAIN: Record<PermissionsReason, string> = {
