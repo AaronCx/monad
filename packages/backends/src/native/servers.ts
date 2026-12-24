@@ -257,7 +257,7 @@ export async function listedBy(kind: ServerKind, server: OllamaServer, signal: A
 }
 
 /** The kind that each address was last, which is asked for first. */
-const kinds = new Map<string, ServerKind>();
+export const kinds = new Map<string, ServerKind>();
 
 /** Whether one of these was the last who answered there. */
 export const isKnownKind = ({ baseURL }: OllamaServer) => kinds.has(baseURL);
@@ -291,14 +291,15 @@ export async function listedByAny(server: OllamaServer, signal: AbortSignal, kno
 
 /**
  * Whether one that did not answer the question about this kind is none that would cut a chat. A gateway can take long for a page that
- * it asks others for. A vLLM never cuts, and a llama.cpp has its name in every answer.
+ * it asks others for. A vLLM never cuts. A llama.cpp has its name in every answer, and behind a proxy with a name of its own still
+ * its own words for a page that it does not have.
  */
 async function isNone(kind: ServerKind, server: OllamaServer, signal: AbortSignal): Promise<boolean> {
   if (kind !== "llama-cpp") {
     return kind === "vllm";
   }
-  const { status, by } = await ask(server, "/lmstudio-greeting", signal);
-  return status !== 200 && by !== "llama.cpp";
+  const { status, by, json } = await ask(server, "/lmstudio-greeting", signal);
+  return status !== 200 && by !== "llama.cpp" && !z.object({ error: z.object({ type: z.literal("not_found_error") }) }).safeParse(json).success;
 }
 
 /** What a chat goes to. */

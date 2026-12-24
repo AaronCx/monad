@@ -110,7 +110,7 @@ describe("a chat that is too long", () => {
       [VLLM, "vllm", vllm({ models: { "ibm-granite/granite-4.0-350m": 8192 } })],
     ] as const) {
       const run = await on(backend, { [name]: server.port });
-      readme(run, long(10_000));
+      readme(run, long(8000)); // One fits with room to spare, however long the folder's name in the prompt is, and two do not.
       for (const each of ["read one", "read two", "read three", "read four"]) {
         expect(await run.prompt(each)).toMatchObject({ stopReason: "end_turn" });
       }
@@ -301,8 +301,20 @@ describe("what a server does with a chat that it cannot answer", () => {
     const [old, lm] = [llama(), lmStudio()];
     old.silent.push("/props");
     lm.silent.push("/lmstudio-greeting");
+    // A proxy with a name of its own before it: its own words are left.
+    const proxy = started(
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        idleTimeout: 0,
+        async fetch(request) {
+          const answer = await fetch(new URL(new URL(request.url).pathname, old.url));
+          return new Response(answer.body, { status: answer.status, headers: { server: "nginx" } });
+        },
+      }),
+    );
     await Promise.all(
-      [old, lm].map(async (server) => {
+      [old, lm, { url: `http://127.0.0.1:${proxy.port}`, chats: old.chats }].map(async (server) => {
         const run = await on("native:pc/any", {}, { config: { providers: { pc: { baseURL: server.url } }, models: { "pc/any": {} } } });
         expect(await failed(run.prompt("hello"))).toStartWith("pc takes the connection but does not answer.");
         expect(server.chats()).toEqual([]);

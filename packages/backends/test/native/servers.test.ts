@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { lookAtServer, type ServerLook } from "../../src/native/found.ts";
 import { wholeName } from "../../src/native/servers.ts";
 import { type FakeGguf, startFakeLlama, startFakeLmStudio, startFakeVllm } from "../fixtures/fake-servers.ts";
+import { forgetServers } from "../fixtures/forget-servers.ts";
 
 /** LM Studio, llama.cpp and vLLM in a look for the list of models (decision record 0017, "Other model servers"). */
 
@@ -12,6 +13,7 @@ afterEach(() => {
   for (const server of servers.splice(0)) {
     server.stop();
   }
+  forgetServers();
 });
 function started<S extends { stop: () => unknown }>(server: S): S {
   servers.push(server);
@@ -319,13 +321,14 @@ test("one that needs longer than a look has all that it said in the next look", 
       expect(await look(running)).toMatchObject({ models: [{ fits: "yes" }] });
       await Bun.sleep(300);
       expect(await look(running)).toMatchObject({ models: [{ fits: "yes" }] });
-      // What it said once does not count for good.
+      // What it said last counts for one more look, and no longer.
+      await Bun.sleep(500);
       server.silent.push("/lmstudio-greeting", "/props", "/v1/models");
       const seen: ServerLook[] = [];
-      for (let at = 0; at < 4; at += 1) {
+      for (let at = 0; at < 3; at += 1) {
         seen.push(await look(running));
       }
-      expect(seen.at(-1)).toEqual({ is: "silent" });
+      expect([seen[0], ...seen.slice(1)]).toEqual([expect.objectContaining({ models: expect.anything() }), { is: "silent" }, { is: "silent" }]);
     }),
   );
 });

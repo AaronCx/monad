@@ -6,6 +6,7 @@ import { type Found, isListening, lookAtServer, nativeSetup } from "@aaroncx/bac
 import { MachineResponseSchema } from "@aaroncx/protocol";
 import { startFakeOllama } from "../../../packages/backends/test/fixtures/fake-ollama.ts";
 import { type FakeGguf, type FakeLmModel, startFakeLlama, startFakeLmStudio, startFakeVllm } from "../../../packages/backends/test/fixtures/fake-servers.ts";
+import { forgetServers } from "../../../packages/backends/test/fixtures/forget-servers.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { Harnesses, receiverOf } from "../src/harnesses.ts";
 
@@ -59,6 +60,7 @@ afterEach(async () => {
   for (const server of servers.splice(0)) {
     server.stop();
   }
+  forgetServers();
   await removeDir(home);
 });
 

@@ -213,7 +213,8 @@ export function lookAtServer(
         void asked.then(keep, () => {});
       }
       if (before) {
-        return saidBy(before);
+        last = saidBy(before); // So this look is the one that it counts for.
+        return last;
       }
       if (last) {
         return last;

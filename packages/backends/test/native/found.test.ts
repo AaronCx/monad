@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { lookAtServer, type ServerLook } from "../../src/native/found.ts";
 import { wholeName } from "../../src/native/servers.ts";
 import { type FakeModel, KOBOLD, startFakeOllama } from "../fixtures/fake-ollama.ts";
+import { forgetServers } from "../fixtures/forget-servers.ts";
 
 /** A look at a server for the list of models (decision record 0017, "Servers that are found"): what it asks, and what it takes. */
 
@@ -12,6 +13,7 @@ afterEach(() => {
   for (const server of servers.splice(0)) {
     server.stop();
   }
+  forgetServers();
 });
 function ollama(options: Parameters<typeof startFakeOllama>[0] = {}) {
   const server = startFakeOllama(options);

@@ -261,9 +261,9 @@ describe("a server of the owner's behind a key", () => {
     expect(server.chats()).toHaveLength(2);
   });
 
-  test("a gateway that answers nothing but chats gets them as before, and is asked only once what it is where it has no such pages", async () => {
+  test("a gateway that answers nothing but chats gets them as before, and is asked only once what it is, unless it says that it cannot say it now", async () => {
     const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "plain" }, finish_reason: "stop" }] };
-    for (const [status, version] of [[401], [403], [404], [405], [500], [501], [502], [502, "0.21.2"]] as const) {
+    for (const [status, version] of [[401], [403], [404], [500], [429], [502], [502, "0.21.2"]] as const) {
       const paths: string[] = [];
       const gateway = started(
         Bun.serve({
@@ -285,9 +285,8 @@ describe("a server of the owner's behind a key", () => {
       await run.prompt("again");
       expect([said(run), errors(run.log())]).toEqual(["plainplain", []]);
       expect(paths.at(-1)).toBe("/v1/chat/completions");
-      // Any other of these can be over at the next turn, and then a server that would cut a chat can be there.
-      const isOver = status === 404 || status === 405 || status === 501;
-      expect(paths.slice(asked).length === 1).toBe(isOver);
+      // These two are about the moment. At the next turn a server that would cut a chat can be there.
+      expect(paths.slice(asked).length > 1).toBe(status === 429 || status === 502);
     }
   });
 
@@ -304,28 +303,118 @@ describe("a server of the owner's behind a key", () => {
       await run.prompt("hello");
       expect(server.chats().at(-1)?.body).toMatchObject(server === lm ? { max_tokens: 1024 } : { truncate: false });
     }
-    // The server behind it still starts.
-    let isUp = false;
-    const { url } = lm;
-    const gateway = started(
-      Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        idleTimeout: 0,
-        async fetch(request) {
-          const { pathname } = new URL(request.url);
-          const body = await request.text();
-          const { method, headers } = request;
-          return isUp ? await fetch(new URL(pathname, url), { method, headers, ...(body === "" ? {} : { body }) }) : new Response("bad gateway", { status: 502 });
-        },
-      }),
-    );
-    const run = await keyed("native:pc/qwen3-0.6b", `http://127.0.0.1:${gateway.port}/v1`);
-    expect(await failed(run.prompt("hello"))).toBeString();
-    isUp = true;
-    const before = lm.chats().length;
+  });
+
+  /** A gateway before a server, which answers by itself what `says` has an answer to. */
+  function gateway(url: string, says: (path: string) => Response | Promise<Response> | undefined) {
+    const paths: string[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      async fetch(request) {
+        const { pathname, search } = new URL(request.url);
+        paths.push(pathname);
+        const body = await request.text();
+        const { method, headers } = request;
+        return (await says(pathname)) ?? (await fetch(new URL(pathname + search, url), { method, headers, ...(body === "" ? {} : { body }) }));
+      },
+    });
+    started(server);
+    return { url: `http://127.0.0.1:${server.port}`, paths };
+  }
+  const isChat = (path: string) => path.endsWith("/chat/completions");
+  /** What the longest answer is where the loop knows that the model holds 4,096. */
+  const KNOWS = 1024;
+  const longest = (server: { chats: () => { body: { max_tokens?: number } }[] }) => server.chats().map(({ body }) => body.max_tokens);
+
+  test("a gateway whose server is off is none: it is asked again as soon as a chat was not answered there", async () => {
+    const page = () => new Response("<html>Welcome</html>", { headers: { "content-type": "text/html" } });
+    const says = [502, 404, 403, 500].map((status) => () => new Response("no", { status }));
+    for (const off of [...says, page]) {
+      const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
+      let isUp = false;
+      const { url } = gateway(lm.url, () => (isUp ? undefined : off()));
+      const run = await keyed("native:pc/qwen3-0.6b", `${url}/v1`);
+      await failed(run.prompt("hello"));
+      isUp = true;
+      await run.prompt("hello");
+      expect(longest(lm)).toEqual([KNOWS]);
+    }
+  });
+
+  test("and one that worked is asked again after a chat that failed", async () => {
+    const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
+    let now: "alone" | "broken" | "whole" = "alone";
+    const { url, paths } = gateway(lm.url, (path) => (now === "whole" || (now === "alone" && isChat(path)) ? undefined : new Response("no", { status: isChat(path) ? 400 : 404 })));
+    const run = await keyed("native:pc/qwen3-0.6b", `${url}/v1`);
     await run.prompt("hello");
-    expect(lm.chats().slice(before).map(({ body }) => body.max_tokens)).toEqual([1024]); // A quarter of what the model holds as it is loaded.
+    const asked = paths.length;
+    await run.prompt("hello");
+    expect(paths.slice(asked)).toEqual(["/v1/chat/completions"]);
+    now = "broken";
+    await failed(run.prompt("hello"));
+    now = "whole";
+    await run.prompt("hello");
+    expect(longest(lm).at(-1)).toBe(KNOWS);
+  });
+
+  test("a server that starts again in the middle of a turn is looked at before the chat goes there once more", async () => {
+    const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
+    let isUp = false;
+    const { url } = gateway(lm.url, (path) => {
+      const was = isUp;
+      isUp ||= isChat(path);
+      return was ? undefined : new Response("bad gateway", { status: 502 });
+    });
+    const run = await keyed("native:pc/qwen3-0.6b", `${url}/v1`);
+    await run.prompt("hello");
+    // The turn began with the usual size. As much as this model has left beside the chat is the most that LM Studio cannot cut for.
+    expect(longest(lm)).toEqual([expect.any(Number)]);
+    expect(longest(lm)[0]).toBeLessThan(4096);
+  });
+
+  test("one that monad knew gets no chat while the gateway before it cannot say that it is there", async () => {
+    const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
+    const ollama = started(startFakeOllama());
+    for (const [server, model] of [[lm, "qwen3-0.6b"], [ollama, "qwen3:8b"]] as const) {
+      for (const status of [502, 429]) {
+        let isWell = true;
+        const { url } = gateway(server.url, (path) => (isWell || isChat(path) ? undefined : new Response("no", { status })));
+        const run = await keyed(`native:pc/${model}`, `${url}/v1`);
+        await run.prompt("hello");
+        const before = server.requests.length;
+        isWell = false;
+        expect(await failed(run.prompt("hello"))).toStartWith("pc takes the connection but does not answer.");
+        expect(server.requests).toHaveLength(before);
+        isWell = true;
+        await run.prompt("hello");
+        expect(server.requests.length).toBeGreaterThan(before);
+      }
+    }
+  });
+
+  test("a model that an Ollama does not have makes no gateway of it", async () => {
+    const server = started(startFakeOllama({ key: KEY }));
+    const chunk = { id: "1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "plain" }, finish_reason: "stop" }] };
+    // It has another model for one that nobody has.
+    const { url } = gateway(server.url, (path) => (isChat(path) ? new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } }) : undefined));
+    const run = await on("native:pc/not-there:8b", {}, { config: { providers: { pc: { baseURL: `${url}/v1`, apiKey: KEY } }, models: { "pc/not-there:8b": {}, "pc/qwen3:8b": {} } } });
+    await run.prompt("hello");
+    expect(said(run)).toBe("plain");
+    run.manager.setOptions(run.id, { backend: "native:pc/qwen3:8b" });
+    await run.prompt("hello");
+    expect(server.chats().map(({ body }) => body.truncate)).toEqual([false]);
+  });
+
+  test("a gateway that takes its time for a page that hides nothing is waited for once", async () => {
+    const lm = lmStudio();
+    const { url, paths } = gateway(lm.url, (path) => (isChat(path) ? undefined : path === "/v1/models" ? new Promise<Response>(() => {}) : new Response("no", { status: 404 })));
+    const run = await keyed("native:pc/qwen3-0.6b", `${url}/v1`);
+    await run.prompt("hello");
+    const asked = paths.length;
+    await run.prompt("hello");
+    expect(paths.slice(asked)).toEqual(["/v1/chat/completions"]);
   });
 
   test("one that says nothing to a question gets the chat as before too, and is asked again the next time", async () => {
@@ -341,6 +430,15 @@ describe("a server of the owner's behind a key", () => {
     at.state.silent = 100;
     expect(await failed(run.prompt("and now?"))).toStartWith("pc takes the connection but does not answer.");
     expect(at.paths.filter((path) => path.startsWith("POST"))).toHaveLength(2);
+    // Nor is one a gateway for good where the page of LM Studio alone gave no answer.
+    const lm = lmStudio({ "qwen3-0.6b": { max: 4096, tools: true } });
+    let isQuiet = true;
+    const { url } = gateway(lm.url, (path) => (!isQuiet || isChat(path) ? undefined : path === "/lmstudio-greeting" ? new Promise<Response>(() => {}) : new Response("no", { status: 404 })));
+    const other = await keyed("native:pc/qwen3-0.6b", `${url}/v1`);
+    await other.prompt("hello");
+    isQuiet = false;
+    await other.prompt("hello");
+    expect(longest(lm).at(-1)).toBe(KNOWS);
   });
 
   test("one that nobody reaches has its sentence, and gets no chat", async () => {

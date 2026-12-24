@@ -197,7 +197,7 @@ export const isSilence = (error: unknown) => (APICallError.isInstance(error) && 
  * The addresses where the last who said what it is was another program than an Ollama. One that does one thing at a time says
  * nothing while it has a chat. It is taken for what it was then, and the next chat waits for its turn there.
  */
-const others = new Set<string>();
+export const others = new Set<string>();
 export const wasOther = ({ baseURL }: OllamaServer) => others.has(baseURL);
 export function isNow({ baseURL }: OllamaServer, what: "ollama" | "other"): void {
   if (what === "other") {

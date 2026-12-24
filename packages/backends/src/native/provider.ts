@@ -18,7 +18,7 @@ import {
   safeBaseUrl,
 } from "@aaroncx/protocol";
 import { ChatCount } from "./lm-studio.ts";
-import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOllama, ollamaModel, onlyToTalk, UnfitServerError } from "./ollama.ts";
+import { BusyServerError, elsewhere, isBroken, isCloudName, isSilence, lookAtOllama, ollamaModel, onlyToTalk, UnfitServerError, wasOther } from "./ollama.ts";
 import type { ServerLook, ServerModel } from "./found.ts";
 import { addressHere, FOUND_HERE, isFoundHere, isKnownKind, isLoadingError, kindHere, lookForChat, portOf, type Ready, SERVER_NAMES, type ServerKind, wholeName } from "./servers.ts";
 import { keepThinking, type Thinking } from "./thinking.ts";
@@ -748,12 +748,12 @@ export function refuseKey(provider: string, apiKey: string, baseURL: string): vo
 }
 
 /**
- * The addresses behind a key that have none of the pages that monad asks for. Such a gateway stays one, and each question to it takes a
- * while, so it is asked no more. A wrong key, or a server that still starts behind it, says nothing of what is there.
+ * What was at an address behind a key the last time: a server that monad knows, or a gateway, which has none of the pages that monad
+ * asks for and answered a chat to its end. Each question to a gateway takes a while, so it is asked no more until a chat fails there.
  */
-const gateways = new Set<string>();
-/** Whether an answer with this status is about something else than the page: the key, the moment, or a server behind the one that gave it. */
-const isPassing = (status: number) => [401, 403, 407, 408, 425, 429].includes(status) || (status >= 500 && status !== 501);
+export const behindKeys = new Map<string, "known" | "gateway">();
+/** Whether an answer with this status is about the moment, and not about the page. */
+const isNotNow = (status: number) => [408, 425, 429].includes(status) || status > 501;
 
 /** Whether what goes there leaves this computer with nothing that hides it. */
 export const isOpenToRead = (baseURL: string) => baseURL.startsWith("http:") && !isLoopbackUrl(baseURL);
@@ -836,17 +836,12 @@ export function buildNativeModel(
     if (isElsewhere) {
       throw elsewhere();
     }
-    /** Whether each question had an answer about the page that it asked for. */
+    /** Whether each question had an answer that counts. */
     let isSure = true;
     const asked = async (...request: Parameters<typeof fetch>) => {
-      try {
-        const answer = await fetch(...request);
-        isSure &&= !isPassing(answer.status);
-        return answer;
-      } catch (error) {
-        isSure = false;
-        throw error;
-      }
+      const answer = await fetch(...request);
+      isSure &&= !isNotNow(answer.status);
+      return answer;
     };
     const server = { ...common, baseURL: root, fetch: asked as typeof fetch, isDirect: isDirect(baseURL) };
     if (dialect !== OLLAMA && !isHereUrl(baseURL) && (isOpen || isKnownKind(server))) {
@@ -854,10 +849,21 @@ export function buildNativeModel(
       signal.throwIfAborted();
     }
     const asAnyOther: Seen = { is: "other", model: usualModel, settings, leave: () => {} };
-    const isGateway = !isOpen && expected === undefined && gateways.has(root) && !isKnownKind(server);
-    if (!isAsked || isGateway) {
+    if (!isAsked) {
       return asAnyOther;
     }
+    // A gateway before a server may let the chat through alone. So what it does not say behind a key is no reason to send it none.
+    const isKeyed = !isOpen && expected === undefined;
+    const asGateway: Seen = { ...asAnyOther, after: (isAnswered) => (isAnswered ? behindKeys.set(root, "gateway") : behindKeys.delete(root)) };
+    if (isKeyed && behindKeys.get(root) === "gateway" && !isKnownKind(server)) {
+      return asGateway;
+    }
+    const known = (seen: Seen): Seen => {
+      if (!isOpen) {
+        behindKeys.set(root, "known");
+      }
+      return seen;
+    };
     const asOneOfThese = async (only = kind): Promise<Seen | undefined> => {
       const isInFile = Object.hasOwn(config.models ?? {}, `${provider}/${spec.model}`);
       const found = await lookForChat({ model: spec.model, only, isInFile, size: entry.contextWindow, isForFiles }, server, signal);
@@ -866,15 +872,14 @@ export function buildNativeModel(
     if (kind || (isUnknown && (expected ? expected !== OLLAMA : isKnownKind(server)))) {
       const now = await asOneOfThese(expected === OLLAMA ? undefined : expected);
       if (now) {
-        return now;
+        return known(now);
       }
     }
-    // A gateway before a server may let the chat through alone. So what it does not say behind a key is no reason to send it none.
-    const isKeyed = !isOpen && expected === undefined;
     const orAnyOther = (error: unknown) => {
       if (!isKeyed || signal.aborted || !isSilence(error)) {
         throw error;
       }
+      isSure = false;
       return undefined;
     };
     const shown = await lookAtOllama(spec.model, server, signal, { isNamedSo: !isKeyed && (dialect === OLLAMA || expected === OLLAMA), isKeyed }).catch((error) => {
@@ -883,16 +888,20 @@ export function buildNativeModel(
     });
     if (shown === undefined || typeof shown === "string") {
       const now = shown === "other" && isUnknown ? await asOneOfThese().catch(orAnyOther) : undefined;
-      if (!now && isKeyed && isSure) {
-        gateways.add(root);
+      if (now) {
+        return known(now);
       }
-      return now ?? asAnyOther;
+      if (isKeyed && !isSure && behindKeys.get(root) === "known") {
+        throw new BusyServerError(); // It can still be there, and a chat that gets through to it alone could be cut.
+      }
+      // An Ollama that does not have this model is none that monad does not know.
+      return isKeyed && isSure && wasOther(server) ? asGateway : { ...asAnyOther, after: () => {} };
     }
     const onlyTalks = shown.capabilities?.includes("tools") === false;
     if (isForFiles && onlyTalks) {
       throw onlyToTalk();
     }
-    return { is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, shown.context), onlyTalks }, leave: () => {} };
+    return known({ is: OLLAMA, model: asOllama(spec.model), settings: { ...ollamaSettings(entry, shown.context), onlyTalks }, leave: () => {} });
   };
   const { look, model } = lookedAt(usualModel, see, count);
   return {
@@ -918,11 +927,14 @@ interface Seen {
   ready?: Ready;
   /** The request is over. Until then the server keeps the model that it was loaded for. */
   leave: () => void;
+  /** For one that was asked and is none that monad knows: whether it answered a chat to its end. */
+  after?: (isAnswered: boolean) => void;
 }
 
 /**
  * The look before a turn, and a model that looks again before every other request of it: each further step, and each that the SDK
- * sends once more. A turn can take an hour, and by then any program can have the port.
+ * sends once more. A turn can take an hour, and by then any program can have the port. One that monad does not know is looked at again
+ * only after a request that failed: a server that starts again can be another one, or say now what it is.
  */
 function lookedAt(
   usual: Model,
@@ -930,12 +942,23 @@ function lookedAt(
   count: ChatCount,
 ): Required<Pick<NativeModel, "model" | "look">> {
   let began: { seen: Seen; how: Looking; /** For the request right behind it. */ isNew: boolean } | undefined;
+  let hasFailed = false;
+  const look = async (signal: AbortSignal, how: Looking = {}) => {
+    const seen = await see(signal, how);
+    seen.leave();
+    began = { seen, how, isNew: true };
+    hasFailed = false;
+    return seen.settings;
+  };
   /** For each request. `leave` has to be called when that is over. */
   const before = async (asked: Parameters<Model["doStream"]>[0]) => {
+    const signal = asked.abortSignal ?? new AbortController().signal;
+    if (began?.seen.after && hasFailed) {
+      await look(signal, began.how);
+    }
     if (!began || began.seen.is === "other") {
       return { asked, seen: began?.seen, model: began?.seen.model ?? usual, leave: () => {} };
     }
-    const signal = asked.abortSignal ?? new AbortController().signal;
     const { how, seen: first, isNew } = began;
     began.isNew = false;
     // LM Studio may have unloaded the model since, or loaded another one for another chat.
@@ -956,12 +979,7 @@ function lookedAt(
     }
   };
   return {
-    look: async (signal, how = {}) => {
-      const seen = await see(signal, how);
-      seen.leave();
-      began = { seen, how, isNew: true };
-      return seen.settings;
-    },
+    look,
     model: {
       specificationVersion: "v4",
       provider: usual.provider,
@@ -970,11 +988,20 @@ function lookedAt(
       async doStream(options) {
         const { asked, seen, model, leave, read } = await before(options);
         asked.abortSignal?.addEventListener("abort", leave, { once: true });
+        let isAnswered = false;
+        const over = () => {
+          leave();
+          hasFailed = !isAnswered;
+          seen?.after?.(isAnswered);
+        };
         try {
           const { stream, ...rest } = await model.doStream(asked);
-          return { ...rest, stream: ended(stream.pipeThrough(checked(seen?.ready, read)), leave) };
+          const whole = () => {
+            isAnswered = true;
+          };
+          return { ...rest, stream: ended(stream.pipeThrough(checked(seen?.ready, read, whole)), over) };
         } catch (error) {
-          leave();
+          over();
           throw error;
         }
       },
@@ -1052,14 +1079,20 @@ function whatIsWrong({ modelId, tokens }: { modelId?: string; tokens?: number },
   return undefined;
 }
 
-/** The parts of an answer up to one that says that it is not to this chat, and that as an error. */
-function checked(ready?: Ready, read?: (tokens: number) => void): TransformStream<StreamPart, StreamPart> {
+/**
+ * The parts of an answer up to one that says that it is not to this chat, and that as an error. `whole` hears of an answer that says
+ * why it ends: a web page for everything gives an empty one that does not.
+ */
+function checked(ready: Ready | undefined, read: ((tokens: number) => void) | undefined, whole: () => void): TransformStream<StreamPart, StreamPart> {
   const none = { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined };
   return new TransformStream({
     transform(part, out) {
       const says = part.type === "response-metadata" ? { modelId: part.modelId } : part.type === "finish" ? { tokens: part.usage.inputTokens.total } : {};
       const error = whatIsWrong(says, ready, read);
       if (!error) {
+        if (part.type === "finish" && part.finishReason.raw !== undefined) {
+          whole();
+        }
         out.enqueue(part);
         return;
       }
