@@ -211,6 +211,7 @@ struct NewSessionScreen: View {
         VStack(spacing: Look.Gap.small) {
             if let problem = new.problem { ProblemLine(text: problem) }
             if let notice = new.modelNotice { ProblemLine(text: notice) }
+            if let notice = new.keyNotice { ProblemLine(text: notice) }
             if let absence = new.machine?.absence { QuietLine(text: absence) }
             if let notice = new.effortNotice { QuietLine(text: notice) }
         }

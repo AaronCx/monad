@@ -1010,6 +1010,28 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// The computer is there, so nothing else on the sheet says it.
+    @Test func withoutItsKeyNothingCanBeStarted() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let secrets = FakeSecrets()
+        let first = try await app(with: studio, secrets: secrets)
+        #expect(NewSessionModel(first).keyNotice == nil)
+        await first.end()
+        var phone = environment([studio], secrets: secrets)
+        phone.key = { _ in throw MachineFailure.notConfirmed("gone") }
+        let app = AppModel(phone)
+        await app.becomeActive()
+        try await eventually("online") { app.machines.first?.reach == .online }
+        let new = NewSessionModel(app)
+        new.text = "Try this"
+        await new.load()
+        #expect(new.model != nil && !new.canStart && new.machine?.absence == nil)
+        #expect(
+            new.keyNotice
+                == "This phone cannot confirm anything on Studio. Its key for that is gone, as it is after a change of Face ID or Touch ID. Pair it again to start a session there.")
+        await app.end()
+    }
+
     /// "default" on the list of a model and no effort at all are the same, so one of them is enough.
     @Test func theVendorsOwnEffortIsNotSent() async throws {
         let studio = FakeMachine(name: "Studio")

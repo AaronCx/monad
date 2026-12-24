@@ -164,6 +164,13 @@ public final class NewSessionModel {
     }
     public var projectUnavailable: Bool { project != nil && named == nil }
 
+    /// Why nothing can be started on a computer that is there: a finger confirms each start, and the key for that is void.
+    public var keyNotice: String? {
+        guard let machine, machine.isKeyGone, machine.absence == nil else { return nil }
+        return "This phone cannot confirm anything on \(machine.name). Its key for that is gone, as it is after a change of Face ID or Touch ID. "
+            + "Pair it again to start a session there."
+    }
+
     // MARK: What it can run on
 
     /// By the newest answer. What can be started is judged by this one, and never by what stands there from before.
