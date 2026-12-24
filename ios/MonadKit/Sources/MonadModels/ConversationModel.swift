@@ -580,6 +580,7 @@ public final class ConversationModel: Identifiable {
                 await askForTaken()
                 await checkSent()
                 await checkQueued()
+                await checkHold()
             }
         case .disconnected(let failure, _):
             queueRevision = UUID()

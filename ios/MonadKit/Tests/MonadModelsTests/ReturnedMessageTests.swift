@@ -1214,17 +1214,30 @@ extension FakeMachine {
         await screen.app.end()
     }
 
-    /// The computer could not be asked just then. When the conversation is opened again, it is.
-    @Test(arguments: [false, true]) func whetherItIsStillOnHoldIsAskedForAgain(isOlder: Bool) async throws {
+    /// The computer could not be asked just then. When the conversation is opened again, or its line is back, it is.
+    @Test(arguments: [false, true], [false, true]) func whetherItIsStillOnHoldIsAskedForAgain(isOlder: Bool, isOpened: Bool) async throws {
         let screen = try await open(refuses: [], isOlder: isOlder)
         await refuse("p", in: screen)
         try await says(screen, Self.afterRestart(isOlder))
-        await screen.line.before("GET queue", times: .max) { throw URLError(.networkConnectionLost) }
+        let asked = Gate()
+        await screen.line.before("GET queue", times: .max) {
+            await asked.open()
+            throw URLError(.networkConnectionLost)
+        }
         await screen.host.chooseAtTheComputer(model: "sonnet", in: screen.session)
         try await says(screen, nil)
+        // This one gets no answer, however late it is.
+        await asked.wait()
         await screen.line.forget()
-        await screen.talk.close()
-        await screen.talk.open()
+        if isOpened {
+            await screen.talk.close()
+            await screen.talk.open()
+        } else {
+            // Only the news of the conversation break off, so the computer does not say anew what waits.
+            await screen.host.withhold("event")
+            await screen.host.add(.turnEnded, ["stopReason": "end_turn"], to: screen.session)
+            await screen.host.withhold(nil)
+        }
         try await says(screen, Self.today)
         await screen.app.end()
     }
