@@ -296,7 +296,8 @@ RULE policy.ts, decisionKind and lessTrusted:
 
 ### Read-only shell commands the vendor runs without asking
 
-(Since 2026-12-22 only in a review; see "Interactive and fix sessions ask first" below.)
+(Since 2026-12-22 only in a review; see "Interactive and fix sessions ask first" below. With 0.119.2 a few
+less: "Re-verified 2026-12-23".)
 
 MEASURED: in `default` mode `echo hi` ran with no permission request (probe S4b,
 s4b-default-mode.jsonl:50), while `touch shell-probe.txt && ls -la shell-probe.txt` and `touch`
@@ -884,13 +885,17 @@ What those tests hold monad to is still true of the pinned vendor, but for the f
 
 | What is different | What it means here |
 |---|---|
-| Before it asks about a Write, the adapter opens the file and puts its text into the question | monad takes it out again (record 0014, "What the agent says about itself"). See the limit below |
+| Before it asks about a Write, the adapter opens the file and puts its text into the question | monad takes it out again (record 0014, "What the agent says about itself"). And the question comes later, so in a review a hook that says yes was faster more often: no hook runs there any more ("A review" above). See the limit below |
+| A command that looks now asks where it has a variable, a bracket or a here-document in it: `cat "$PWD/a.txt"`, `echo $HOME`, `ls src/[a-z]*`, `grep -c x src/[id].ts`, `[ -f a.txt ] && echo y`, `cat <<'X'` | a review refuses it, and lost it with that. MEASURED: 7 of the 49 commands that were tried, and the old version ran each of the 7. `ls src/*`, a pattern in quotes, a pipe, and `git` with `status`, `log`, `diff`, `show`, `blame` and `grep` run as before. The review's prompt asks for no command at all, so it stays as it is. In every other session each command asks anyway |
+| ExitPlanMode with the plan in its input, and in no file, is an error. The old version asked "Approve Plan" | nobody is asked, and a review stays in plan mode. In a review there is never such a file, because its policy refuses it. With no plan in the input both versions ask, with the same choices, and the no ends the turn |
+| The models are Opus 5.6 and Sonnet 5.6, also where nobody chose one, in place of 5.5 | for these two Claude's own instructions lost the sentence that says to confirm first what is hard to reverse or reaches others. MEASURED, with a login and with a key; Haiku and Fable still get it. Sonnet is told in its place to go ahead with a loss that cannot be undone only once the user has acknowledged it. No rule of monad's stood on that sentence. It counts most where nothing asks (record 0018) |
 | The tool DesignSync is offered no more, not even to a user who is logged in | it stays in VENDOR_ASKS as a precaution |
 | `/design`, `/design-consent` and `/design-revoke` are gone | the last two left REFUSED_COMMANDS. A test fails when one comes back |
 | `/insights` wrote no report in a home folder without other sessions, but still has the model look at how the user works, in several requests with no question | still refused |
 | Claude Code keeps a program of its own in `~/.claude/rm-guard`, which stands in for `rm` in the commands it runs and refuses to delete the home folder or one of the system's | asks nothing by itself, and a question shows the command as the model wrote it. On Windows there is a check in its place (READ, the changelog) |
 | An allow rule for WebFetch also covers the helper agent that reads pages | the ask rule holds: MEASURED, each page of the helper asks. Without it none does |
 | `permissions.webFetchAllowRulesSkipAsk` lets an allow rule for a site win over an ask rule | it counts only in an administrator's settings (READ, the changelog). MEASURED: in the user's it changes nothing. One more way in which an administrator's settings stand above monad's |
+| With the user's sandbox on there can be files `project-sandbox-*.json` in `~/.claude/state` | REPORTED by a reader of this change. In 20 sessions with a sandbox here there were none, but only the new program has the name in it (READ). monad looks at none of them |
 
 Still needed, because the same turn without it still acts with no question: every setting of vendorSessionMeta that the
 tests take out one at a time, `sandbox.autoAllowBashIfSandboxed: false` among them.

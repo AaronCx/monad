@@ -465,7 +465,7 @@ export function refusingRules(
  * - In every mode but review, settings that make the vendor ask before it acts
  *   (decision record 0007). They are flag-tier, above the user's and the
  *   project's files, so nothing there takes them back, and each closes what
- *   the others leave open: `permissions.ask` (VENDOR_ASKS) and
+ *   the other leaves open: `permissions.ask` (VENDOR_ASKS) and
  *   `sandbox.autoAllowBashIfSandboxed: false`, because the user's sandbox lets
  *   its commands run past an ask rule. Only the settings an administrator
  *   manages stand above this tier.
