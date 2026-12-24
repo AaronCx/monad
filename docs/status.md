@@ -183,7 +183,7 @@ capability, which no app has seen yet. A reader went over that list too, and wha
 Built 2026-12-23 on `app/auto-mode`, from `08a0ef7e`. The third word beside `ask` and `skip`: Claude Code's own automatic mode,
 in which a judge of Anthropic's looks at what Claude wants to do. It uses what `skip` brought (the field, the one check for
 messages, the ends, the requests), and has a right of its own at the computer. Record 0018 has the rules, what was measured and
-every sentence.
+every sentence. Two readers went over it, and what they found is fixed or stands in that record.
 
 ### Gates
 
@@ -191,10 +191,12 @@ every sentence.
 |---|---|
 | `bun run lint` | ok, 495 files |
 | `bun run typecheck` | ok, 6 of 6 packages |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,834 pass, 17 skip, 0 fail (236 files) |
-| the pinned Claude Code (2.1.355) behind monad's session manager, with a fake model that plays the judge | 17 tests on macOS, and three times in Ubuntu 24.04 (arm64): the judge agrees, objects, is silent, is down, says rubbish, is not there; a model without the mode; the person's own rules; a hostile repository; what goes beyond the answer, and what happens after it; "ask again" in the middle, a new start, the words of a denial, a plan |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14 | 4,850 pass, 17 skip, 0 fail (236 files) |
+| the pinned Claude Code (2.1.355) behind monad's session manager, with a fake model that plays the judge | 25 tests on macOS and in Ubuntu 24.04 (arm64): the judge agrees, objects, is silent, is down, says rubbish, is not there; a model without the mode; the person's own rules, and another address in their files; a hostile repository; what is read; what goes beyond the answer, what happens after it, and to what ran before it; "ask again" in the middle, a new start, the words of a denial, a plan over several messages |
 | what a message costs the person in time, until the model has it | eight messages in a row on one Mac: 0.34 to 0.53 seconds, against at most 0.03 in a session that asks, whose Claude Code runs already |
+| what a start costs until the model has the first message, eight in turn of each | 0.66 seconds, against 0.33 where the session asks or nothing does |
 | 68 mutations, each taking one rule out (which phone, which message, the end with the answer, the stop and its time, what the vendor reports, the address, the version, the sentences, and so on) | 55 caught at first. For 9 a test was added or made sharper, and catches them. 4 showed conditions that nothing needed, and they are gone |
+| 45 more, of what the readers' findings brought | 38 caught at first. For 4 a test was added or made sharper, and catches them. 3 showed conditions that nothing needed, and they are gone |
 
 ### What landed
 
@@ -206,8 +208,12 @@ every sentence.
 - "Ask again" stops the answer that runs (`stopDeciding`), and what waited goes on and asks. Three new reasons for the end: `model`,
   `address` and `harness`.
 - The log says of each call that nobody was asked about that Claude decided (`monad.sh/decidedBy`).
+- What the readers found: a plan that a person refused is not carried out by the next message (`lastVendorMode`); an answer ends within a
+  second when the phone that sent its message may not any more, or another monadd had the session ask (`checkDeciding`); monad gives the process Anthropic's own address, and looks at more
+  files for another one (`otherAddress`); web addresses and a helper agent's worktree ask; tools that promise something for later are
+  not there; and the repeat of a refused start names its own word.
 - `monad permissions allow auto` and `forbid auto`, `app_may_auto`, `DELETE /v1/app/permissions/auto`, and `autoPhones` and
-  `autoRefused` in the list. `monad ls` shows `auto`.
+  `autoRefused` in the list, with the file and the setting behind it (`autoDetail`). `monad ls` shows `auto`.
 - For the phone, capability `auto-v1`: the word `auto` where `skip` was the only one. `auto-examples.json` beside
   `modes-examples.json`, in which nothing changed.
 
@@ -223,8 +229,10 @@ every sentence.
 - Which models have the mode shows only as one is tried: the message then goes to a session that asks, and the log says why.
 - A company's gateway that comes with the sign-in, and settings of a device management, are not seen beforehand. There Claude
   Code itself says that its judge is missing, and that ends it. Until then, changes that stay in the folder run unjudged.
+- Claude reads any file that the person can read with no word of the judge. The sentences say it. `permissions.deny` of their Claude Code
+  settings refuses it a file, but a command can still reach it where the judge lets that.
+- A helper agent whose own file asks for a worktree gets one with no question.
 - The app cannot choose it yet. It says "Decides by itself" at such a session.
-- Nobody but its author has gone over it yet.
 
 ## Sessions in which nothing asks: the computer's side
 
