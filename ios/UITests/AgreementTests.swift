@@ -11,6 +11,7 @@ final class AgreementTests: XCTestCase {
     override func tearDown() async throws { XCUIDevice.shared.orientation = .portrait }
 
     private var title: XCUIElement { app.staticTexts[model].firstMatch }
+    /// Only on this page. The name of the model also stands in the list before it.
     private var sentence: XCUIElement { app.staticTexts.matching(NSPredicate(format: "label == %@", words)).firstMatch }
     private var readOn: XCUIElement { app.buttons["Read on"].firstMatch }
     private var notNow: XCUIElement { app.buttons["Not now"].firstMatch }
@@ -20,8 +21,8 @@ final class AgreementTests: XCTestCase {
     private func open(_ picture: String, isLarge: Bool = false) {
         app.launchArguments = ["-gallery", picture] + (isLarge ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXL"] : [])
         app.launch()
-        XCTAssert(title.waitForExistence(timeout: 60), "the page did not come")
-        XCTAssert(sentence.exists, "it is not whole, or not one text")
+        XCTAssert(sentence.waitForExistence(timeout: 60), "the page did not come, or it is not whole, or not one text")
+        XCTAssert(title.exists)
     }
 
     private func readToTheEnd(_ when: String) {
@@ -53,7 +54,7 @@ final class AgreementTests: XCTestCase {
         XCTAssert(yes().wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertEqual(yes().value as? String, "\(model), Anthropic, paid by use")
         yes().tap()
-        XCTAssert(title.waitForNonExistence(timeout: 15), "the yes did not count")
+        XCTAssert(sentence.waitForNonExistence(timeout: 15), "the yes did not count")
         XCTAssert(app.buttons[model].firstMatch.wait(for: \.isSelected, toEqual: true, timeout: 10), "the chat did not go there")
     }
 
@@ -65,8 +66,10 @@ final class AgreementTests: XCTestCase {
         app.activate()
         XCTAssert(readOn.waitForExistence(timeout: 10), "it counts as read after another app was in front")
         readToTheEnd("back")
+        let before = app.frame.size
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssert(readOn.waitForExistence(timeout: 10), "it counts as read after it was turned")
+        // A folded phone does not turn its page.
+        XCTAssertEqual(readOn.waitForExistence(timeout: 10), app.frame.size != before, "it counts as read after it was turned")
         readToTheEnd("turned")
         XCTAssert(yes().wait(for: \.isEnabled, toEqual: true, timeout: 10))
     }
@@ -77,7 +80,7 @@ final class AgreementTests: XCTestCase {
         pull()
         XCTAssert(title.exists && title.isHittable && notNow.isHittable, "a finger pulled it away")
         notNow.tap()
-        XCTAssert(title.waitForNonExistence(timeout: 10))
+        XCTAssert(sentence.waitForNonExistence(timeout: 10))
         let other = app.buttons[model].firstMatch
         XCTAssert(other.waitForExistence(timeout: 10) && !other.isSelected && app.buttons["qwen3.8-27b"].firstMatch.isSelected, "a no changed something")
     }
@@ -89,7 +92,7 @@ final class AgreementTests: XCTestCase {
         pull()
         XCTAssert(title.exists && notNow.isHittable, "a finger pulled it away")
         notNow.tap()
-        XCTAssert(title.waitForNonExistence(timeout: 10))
+        XCTAssert(sentence.waitForNonExistence(timeout: 10))
         let text = app.descendants(matching: .any).matching(NSPredicate(format: "value BEGINSWITH 'The map flickers'")).firstMatch
         XCTAssert(text.waitForExistence(timeout: 10), "what was written is gone")
     }

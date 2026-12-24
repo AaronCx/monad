@@ -418,11 +418,11 @@ final class DemoTests: XCTestCase {
     func testANewSessionOnAnotherModel() {
         start()
         write("Look around")
-        /// The bar with "Start" covers what is below it, and the page fades above it.
+        /// The bar with the place and "Start" covers what is below it, and the page fades above it.
         func choose(_ name: String) -> XCUIElement {
             let wanted = app.buttons[name].firstMatch
             XCTAssert(wanted.waitForExistence(timeout: 10), name)
-            reach(wanted, name, above: "Start")
+            reach(wanted, name, above: "start.place")
             XCTAssertGreaterThanOrEqual(wanted.frame.height, 44, "\(name) is hard to tap")
             // Near its edge, where a chip is not drawn any more.
             wanted.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
@@ -725,10 +725,10 @@ final class DemoTests: XCTestCase {
     private func reach(_ wanted: XCUIElement, _ id: String, above button: String = "Continue") {
         let bar = app.buttons[button].firstMatch
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar.exists ? bar.frame.minY : app.frame.maxY - 40) }
-        // From above the middle: below it can be the keyboard.
+        // From above the middle: below it can be the keyboard, and what stands on it.
         for _ in 0..<12 where !isThere {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.42))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.15)))
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.31))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.1)))
         }
         XCTAssert(isThere, id)
     }

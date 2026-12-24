@@ -17,13 +17,16 @@ final class FolderTests: XCTestCase {
     }
 
     /// What is under the bar below, or fades before it, is out of reach.
-    private func press(_ name: String, above bar: XCUIElement? = nil) {
-        let wanted = app.buttons[name].firstMatch
+    private func press(_ name: String, above bar: XCUIElement? = nil) { press(app.buttons[name].firstMatch, name, above: bar) }
+
+    private func press(_ wanted: XCUIElement, _ name: String, above bar: XCUIElement? = nil) {
         XCTAssert(wanted.waitForExistence(timeout: 15), name)
         var isThere: Bool { wanted.isHittable && wanted.frame.maxY <= (bar?.exists == true ? bar!.frame.minY - 22 : app.frame.maxY - 40) }
         for _ in 0..<12 where !isThere {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.45))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)))
+            // On the keyboard stand the place and "Start". Where there is none, the field of the search can be that high.
+            let start = app.keyboards.firstMatch.exists ? 0.31 : 0.45
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: start - 0.21)))
         }
         XCTAssert(isThere, "\(name) is out of reach")
         XCTAssertGreaterThanOrEqual(wanted.frame.height, 44, "\(name) is hard to tap")
@@ -123,7 +126,8 @@ final class FolderTests: XCTestCase {
         let long = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'minutes-of-every-meeting-'")).firstMatch
         XCTAssert(long.waitForExistence(timeout: 10))
         let name = long.label
-        press(name, above: use)
+        // Longer than a name in a query can be.
+        press(long, name, above: use)
         XCTAssert(use.wait(for: \.label, toEqual: "Read on", timeout: 15), "its end was not on screen")
         var count = 0
         while use.label == "Read on", count < 12 {
