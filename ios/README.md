@@ -78,64 +78,9 @@ that `monadd` does not answer there.
 
 Open **Sessions** to follow or search work across computers. Tap **New session** and enter a
 first message in **What should it do?** Choose the computer and [the folder](#the-folder-of-a-session),
-then check the harness, model, effort and permissions before tapping **Start**.
-Ordinary providers can receive conversation context and use workspace tools. A `native:`
-backend can be hosted. Its name alone says nothing about where it runs. The computer
+then check [what it runs on](#the-model-of-a-session) and the permissions before tapping **Start**.
+Ordinary providers can receive conversation context and use workspace tools. The computer
 advertises its ordinary models separately from mixed destinations.
-
-The models of an Ollama that runs on the computer, and of each server without a key that its owner
-named, are among them by themselves, and they come and go with that server. A server that has no model
-for monad is nothing to choose, however it stands: the computer says what to do there. No event says that
-the list changed, so `MonadKit` reads it for a screen that opens it or pulls it down, and once more 2 s
-later, because the computer looks meanwhile.
-
-**Harness** is the program that runs the session, such as Claude Code or monad's own loop. The
-sheet names them where the computer has more than one, or one on which nothing can be started.
-That one is grey, and a tap on it says why in the computer's words. The first that is not grey
-is chosen, with its first model that is not paid by use, else its first, and the effort **Default**,
-which is the vendor's own. What you chose stays. When the computer does not offer it any more, the
-sheet says so, and you choose another one before you can start. An effort that another model does not
-have is **Default** again, and that is said above **Start**. The phone looks again when you tap a grey
-harness, when you pull the sheet down and when you come back to the app, so what you put right at the
-computer shows here. An older `monadd` names no harness, and all of its models are in one list.
-
-Where the computer says who gets a chat on a model, that stands above the models as a title, such as
-"pc, on another computer" or "Anthropic, paid by use", and it stays there while they scroll under it. With very
-large letters each model has it below its name. What does not work of it is below them, with the computer's
-words for why. A tap on that chooses nothing and looks again.
-
-When a harness has more than eight models, the sheet of a new session shows the chosen one and, as an example,
-**All 30 models**. That opens the whole list on a page of its own, and a tap on a model there goes back to the sheet
-with it.
-
-**Who gets the chat** is said before a start, in the computer's words. For a server on the computer itself they stand
-under the chosen model. When the provider is paid by use or runs elsewhere, and on a `monadd` without `details-v1`,
-the button of the sheet is **Next** and starts nothing: it opens a page with those words. **Start** is there, once all
-of them were on screen. **Not now** goes back to the sheet, where nothing has changed. Before it asks for your finger,
-the phone reads the words once more. When they are others by then, nothing is signed, and the page shows the new ones.
-What went wrong stands on the sheet once the page is gone, or on the page when you can try again there. Claude Code
-and a `monadd` without `providers-v1` name nobody, and there is no page.
-
-Below the message field of a conversation stands what the next message runs on: the model, and the effort
-if it is not **Default**. Tap it to choose another one. The harness is the title of that sheet and stays as
-it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
-open and shows what came of it. What the computer did not take is said there, or above the message field when
-you closed the sheet before the answer came. The phone sends no choice a second time by itself. While you
-choose, the list stays as it is, and a tap right after something in it moved does not count. When another model
-does not have the effort of now, that is **Default** again. The first row can be one that you cannot choose: the
-harness uses its own model, or the model of now is not offered any more. A tap on it looks again, and so does
-the phone when you pull the list down.
-
-A chat on monad's own loop can go to a model of any provider that the computer has. Where the computer wants an
-agreement first, a page says who gets the whole chat, in the computer's words. **Agree for this chat** comes
-when all of it was on screen, and asks for a face or a finger. **Not now** leaves everything as it was. The page
-cannot be pulled away, and it is there again after you folded the phone. The conversation keeps the sentence that
-was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat on
-Claude Code has only the models of that.
-
-On an older computer and while the computer is away, the model is only text. Each change is a row in the
-conversation with who made it, also when that was on another device. The harness and the provider are also in the
-sheet that the session ring at the top right opens.
 
 Select a computer before typing in **Search** to keep the query on that computer. **All**
 sends it to each online paired computer. Changing the filter clears the query and results.
@@ -151,6 +96,62 @@ Check the conversation before retrying an uncertain send.
 The demo includes permission cards, changes, usage, plan limits and in-session model controls.
 The host has the routes for permission questions. In a test the app's code answered some of a real
 `monadd`, with a stand-in for the agent; no iPhone has yet. The routes for the others are still pending.
+
+## The model of a session
+
+**Harness** is the program that runs the session, such as Claude Code or monad's own loop. The sheet of a new
+session names them where the computer has more than one, or one on which nothing can be started. That one is
+grey, and a tap on it says why in the computer's words. The first that is not grey is chosen, with its first
+model that is not paid by use, else its first, and the effort **Default**, which is the vendor's own. What you
+chose stays. When the computer does not offer it any more, the sheet says so, and you choose another one before
+you can start. An effort that another model does not have is **Default** again, and the app says so. An older
+`monadd` names no harness, and all of its models are in one list.
+
+The models of an Ollama that runs on the computer, and of each server without a key that its owner named, are
+among them by themselves, and they come and go with that server. A server that has no model for monad is
+nothing to choose, however it stands: the computer says what to do there. No event says that the list changed,
+so the phone reads it when a screen with it opens and when you pull that down, and once more 2 s later, because
+the computer looks meanwhile. A new session looks again also when you tap a grey harness and when you come back
+to the app, so what you put right at the computer shows there.
+
+Where the computer says who gets a chat on a model, that stands above the models as a title, such as
+"pc, on another computer" or "Anthropic, paid by use", and it stays there while they scroll under it. With very
+large letters each model has it below its name. What does not work of it is below them, with the computer's
+words for why. A tap on that chooses nothing and looks again.
+
+When a harness has more than eight models, the sheet of a new session shows the chosen one and, as an example,
+**All 30 models**. That opens the whole list on a page of its own, and a tap on a model there goes back to the
+sheet with it.
+
+**Who gets the chat** is said before a start, in the computer's words. For a server on the computer itself they
+stand under the chosen model. When the provider is paid by use or runs elsewhere, and on a `monadd` without
+`details-v1`, the button of the sheet is **Next** and starts nothing: it opens a page with those words. **Start**
+is there, once all of them were on screen. **Not now** goes back to the sheet, where nothing has changed. Before
+it asks for your finger, the phone reads the words once more. When they are others by then, nothing is signed,
+and the page shows the new ones. What went wrong stands on the sheet once the page is gone, or on the page when
+you can try again there. Claude Code and a `monadd` without `providers-v1` name nobody. There is no page then,
+and the sheet says only that the computer chooses the endpoint and that a remote provider can get the messages.
+The name of a model alone, also one with `native:`, says nothing about where it runs.
+
+**In a conversation** the model stands below the message field, with the effort if it is not **Default**. It is
+what the next message runs on. Tap it to choose another one. The harness is the title of that sheet and stays as
+it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
+open and shows what came of it. What the computer did not take is said there, or above the message field when
+you closed the sheet before the answer came. The phone sends no choice a second time by itself. While you
+choose, the list stays as it is, and a tap right after something in it moved does not count. The first row can
+be one that you cannot choose: the harness uses its own model, or the model of now is not offered any more. A
+tap on it looks again.
+
+A chat on monad's own loop can go to a model of any provider that the computer has. Where the computer wants an
+agreement first, the same page as before a start says who gets the whole chat. **Agree for this chat** comes
+when all of it was on screen, and asks for a face or a finger. **Not now** leaves everything as it was. The page
+cannot be pulled away, and it is there again after you folded the phone. The conversation keeps the sentence that
+was agreed to. Where the model is paid by use, **, paid** stands behind its name below the message field. A chat
+on Claude Code has only the models of that.
+
+On an older computer and while the computer is away, the model is only text. Each change is a row in the
+conversation with who made it, also when that was on another device. The harness and the provider are also in the
+sheet that the session ring at the top right opens.
 
 ## The folder of a session
 
