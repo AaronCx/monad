@@ -614,8 +614,9 @@ A registered folder counts as your own code: a session there can have its own co
 follows the folder's `CLAUDE.md`. In an area the phone sees the names of the folders, one level at a
 time, and starts a session in any of them with a fingerprint. monad takes nothing there for yours. Such a
 session works in the folder itself and asks before every command, change and web page. It has no copy, no
-fix mode, no `CLAUDE.md` and no checks. It reads every file in its folder without asking, so in one
-that is not a git repository each message needs the fingerprint too. Hidden folders, links,
+fix mode, no `CLAUDE.md` and no checks. Claude reads every file in its folder without asking, so in one
+that is not a git repository each message needs the fingerprint too. Codex asks before each command, also
+before one that only reads. Hidden folders, links,
 `node_modules`, other disks and other users' folders are left out. Windows has no areas yet, and
 the app has no screen for them yet.
 

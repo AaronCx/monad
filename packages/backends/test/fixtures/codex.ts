@@ -196,10 +196,9 @@ export function codexBench({ plan }: { plan?: string } = {}): CodexBench {
   Bun.spawnSync(["git", "init", "-q", repo]);
   writeFileSync(join(codexHome, "auth.json"), madeUpSignIn(plan), { mode: 0o600 });
   const model = startFakeResponses();
-  const env = { ...process.env, HOME: user, ...(process.platform === "win32" ? { USERPROFILE: user } : {}), MONAD_HOME: state };
   const sessions: CodexSession[] = [];
   const outside: string[] = [];
-  // A proxy that lets nothing through: no program of a test reaches another computer.
+  // A proxy that lets nothing through: no program of a test reaches another computer. A logout sends the sign-in away, for one.
   const proxy = Bun.listen({
     hostname: "127.0.0.1",
     port: 0,
@@ -211,6 +210,7 @@ export function codexBench({ plan }: { plan?: string } = {}): CodexBench {
     },
   });
   const cutOff = { HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`, ALL_PROXY: `http://127.0.0.1:${proxy.port}`, NO_PROXY: "127.0.0.1" };
+  const env = { ...process.env, HOME: user, ...(process.platform === "win32" ? { USERPROFILE: user } : {}), MONAD_HOME: state, ...cutOff };
   return {
     root,
     state,

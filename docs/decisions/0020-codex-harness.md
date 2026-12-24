@@ -212,7 +212,7 @@ that is not ready has no models, or, as with Claude Code, those that the last se
   look is not done by then Codex counts as `unreachable` until it is, whatever the one before said: a session would hang as well.
 - **What the look could not see** comes with the start itself: 502 `start_failed`, with the sentence that the session's log has, and again each time that the same
   start is sent. Its session is there and closed. The rules of an organization are such a thing: Codex asks for them once an hour, and the look counts as long.
-  From then on the list says it too, after a second or two.
+  From then on the list says it too, after a second or two. Where Codex hangs it takes half a minute, because the new look hangs as long.
 - **The same rules as with Claude Code**, by the same code: a project, its own copy, a folder of an area, a plain chat, the same start sent twice, the limits.
   Codex reads no settings of a folder, so its list of models and efforts holds in every one, and what is not in it is refused before a start. An
   effort without a model has to be one that some model has. The model that Codex takes by itself has all of them, which a test holds.
