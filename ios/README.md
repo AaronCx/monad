@@ -108,9 +108,9 @@ escaped. Long previews may be clipped on screen. Tap **Refresh** to check again.
 On a computer advertising `queue-signatures-v1`, **No signature recorded** means the computer
 has none on file for this send. This includes older entries without a record. Where messages are
 signed, such a message cannot start when it reaches the front. Later messages wait behind it.
-Messages are signed in fix mode, and where a session was started from a phone in a folder that is
-neither registered nor a repository, because the agent reads all that is in it without asking. The
-computer says of each session whether it is one.
+Messages are signed in fix mode, in a session in which nothing asks a person, and where a session was
+started from a phone in a folder that is neither registered nor a repository, because the agent reads
+all that is in it without asking. The computer says of each session whether it is one.
 **Signature recorded** applies only to that send and grants no other permission. With only
 `prompt-v1`, the phone reads the older queue and shows **Signature status unavailable**.
 An unavailable queue or a failed read does not mean the queue is empty.
@@ -118,8 +118,8 @@ An unavailable queue or a failed read does not mean the queue is empty.
 **On hold** describes the whole queue. A stop, an error or a restart can also leave it on
 hold, and this view does not say why. It only reads the queue while open and active.
 It never sends a message or releases a hold. Sending a new message can restart earlier work.
-Where messages are not signed, taking a message back can do that too. Where they are, the phone
-needs a signed send to resume a held queue. Withdrawal alone does not resume it.
+Where messages are not signed, taking a message back can do that too. Where they are, as in fix mode
+or where nothing asks, that starts nothing: the phone needs a signed send to resume a held queue.
 
 When the model or the effort of a message was not accepted, the agent did not get that message. It
 waits on the computer again as the first one, and the queue is on hold. The conversation has a row
