@@ -121,6 +121,35 @@ private actor Known: Transport {
         await stage.app.end()
     }
 
+    /// The computer has not seen the model for a moment and looks for it, up to 2 s. All that time the start is under way, and nothing else begins.
+    @Test(arguments: ["native:studio/qwen", "native:pc/llama"]) func theSheetIsBusyForAsLongAsTheComputerLooks(backend: String) async throws {
+        let (stage, new) = try await open(backend) { host in
+            await host.set(providers: [Self.anthropic])
+            await host.look(finds: [Self.anthropic, Self.pc, Self.studio])
+            await host.holdLook()
+        }
+        let hasPage = new.needsPage
+        if hasPage {
+            new.next()
+            try await new.readPage()
+        }
+        let start = Task { await new.start() }
+        try await eventually("it looks") { await stage.host.isLooking }
+        let looks = await stage.asked("GET /machine")
+        #expect(new.isBusy && !new.canStart && new.page?.isBusy == (hasPage ? true : nil))
+        #expect(await new.start() == nil)
+        new.next()
+        new.notNow()
+        await new.lookAgain()
+        #expect(new.isBusy && (new.page != nil) == hasPage && new.problem == nil)
+        #expect(await stage.asked("GET /machine") == looks)
+        await stage.host.letLookEnd()
+        #expect(await start.value?.summary.backend == backend)
+        #expect(!new.isBusy && new.page == nil && new.problem == nil && stage.read.reasons.count == 1)
+        #expect(await stage.asked("POST /sessions") == 1)
+        await stage.app.end()
+    }
+
     /// Everything on the sheet stays, and nobody is told anything.
     @Test func notNow() async throws {
         let (stage, new) = try await open("native:pc/llama")

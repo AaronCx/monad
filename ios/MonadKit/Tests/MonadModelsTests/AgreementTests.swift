@@ -199,6 +199,28 @@ import Testing
         await screen.end()
     }
 
+    /// The computer looks for the model of the page, up to 2 s. All that time the yes is under way, and nothing else is asked for.
+    @Test func thePageIsBusyForAsLongAsTheComputerLooks() async throws {
+        let screen = try await S(), llama = try screen.item(S.llama)
+        try await screen.opens(S.claude)
+        await screen.host.set(providers: [S.Provider("pc", ["qwen", "llama"], address: "one")])
+        await screen.host.look(finds: S.settings())
+        await screen.host.holdLook()
+        let yes = Task { await screen.talk.agree() }
+        try await eventually("it looks") { await screen.host.isLooking }
+        #expect(screen.talk.isChoosing && screen.talk.agreement?.isBusy == true)
+        screen.talk.notNow()
+        #expect(await !screen.talk.agree())
+        #expect(await screen.talk.choose(llama) == .failed)
+        #expect(await !screen.talk.choose(model: "llama"))
+        #expect(screen.talk.isChoosing && screen.talk.agreement?.isBusy == true && screen.marked == S.qwen && screen.talk.optionsProblem == nil)
+        await screen.host.letLookEnd()
+        #expect(await yes.value)
+        #expect(screen.talk.agreement == nil && !screen.talk.isChoosing && screen.marked == S.claude && screen.read.reasons.count == 1)
+        #expect(try await screen.changes == [["backend": .string(S.claude)]])
+        await screen.end()
+    }
+
     @Test func aPhoneWithoutAKeyIsNotAsked() async throws {
         let screen = try await S()
         #expect(screen.talk.whyNoYes == nil)
