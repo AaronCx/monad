@@ -990,13 +990,14 @@ extension MachineStore {
         try await tap("wait", in: screen).value
         try await eventually("its turn runs") { screen.talk.outbox.isEmpty }
         _ = try await tablet(screen).send(NewPrompt(text: "a"), to: screen.session, reason: nil)
-        await screen.host.openDoor()
-        await screen.host.hold("/prompt")
+        await screen.line.hang()
         let one = try await tap("one", in: screen)
-        try await eventually("its answer is on the way") { await screen.host.isHolding }
+        try await eventually("it is on its way") { await screen.line.isHanging }
+        // It is signed for the old door by now. The streams could tell the phone of the new one first.
+        await screen.host.openDoor()
         await screen.talk.stop()
         #expect(screen.states == [.sending])
-        await screen.host.letGo()
+        await screen.line.letGo()
         await one.value
         #expect(screen.states == [Self.notSent])
         try await staysAt(2, screen)
