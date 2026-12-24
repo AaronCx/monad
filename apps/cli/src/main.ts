@@ -76,11 +76,11 @@ function usage(): string {
     "  project list                     the registered folders and the areas",
     "  project remove <name or id>      phones can no longer write there",
     "  permissions                      the phones that may choose that nothing asks",
-    "                                   in a session, and the sessions where that",
-    "                                   is so",
-    "  permissions allow skip           let paired phones choose it (asks which ones,",
-    "                                   and for a typed word)",
-    "  permissions forbid skip          take that back, in every session at once",
+    "                                   in a session, or that Claude decides by",
+    "                                   itself, and the sessions where that is so",
+    "  permissions allow skip|auto      let paired phones choose the one or the other",
+    "                                   (asks which ones, and for a typed word)",
+    "  permissions forbid skip|auto     take that back, in every session at once",
     "  permissions ask <id>             one session asks again",
     "  mixed                           route explicit text and view mixed transcripts",
     "                                   see monad mixed --help",
@@ -276,7 +276,7 @@ async function cmdLs(): Promise<void> {
   }
   for (const s of sessions) {
     const pr = s.pr ? `#${s.pr.number}` : "-";
-    // An interactive session in which nothing asks is not listed as one that asks.
+    // An interactive session in which not a person says yes is not listed as one that asks.
     const mode = s.permissions && s.permissions !== "ask" ? s.permissions : s.mode;
     console.log(
       `${s.id}  ${s.status.padEnd(22)}  ${mode.padEnd(11)}  ${pr.padEnd(6)}  ${s.cwd}  ${s.updatedAt}`,
