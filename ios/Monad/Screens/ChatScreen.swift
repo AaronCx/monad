@@ -112,7 +112,7 @@ struct ChatScreen: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(talk.summary?.title ?? "New session").font(.subheadline.weight(.semibold)).foregroundStyle(Look.ink).lineLimit(1)
-                    Text(verbatim: [talk.summary?.project?.name, talk.machine.name].compactMap(\.self).joined(separator: " · ")).font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
+                    Text(verbatim: [talk.summary?.project.map { Exact.name($0.name, onMac: talk.machine.isMac) }, talk.machine.name].compactMap(\.self).joined(separator: " · ")).font(.caption2.monospaced()).foregroundStyle(Look.quiet).lineLimit(1)
                 }
             }
             if talk.machine.info?.capabilities.contains("changes") == true {
@@ -233,6 +233,7 @@ struct ChatScreen: View {
                 // While the sheet is open, that says it.
                 if sheet != .model, let problem = talk.choiceProblem { ProblemLine(text: problem).scrolls(above: max(60, room * 0.3)) }
                 if let notice = talk.takenNotice { ProblemLine(text: notice) }
+                if let notice = talk.folderNotice { ProblemLine(text: notice) }
                 if let notice = talk.machine.notice { ProblemLine(text: notice) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
@@ -499,8 +500,10 @@ struct SessionScreen: View {
                     line
                     fact("Computer", talk.machine.name)
                     line
-                    fact("Project", talk.summary?.project?.name ?? "none")
-                    line
+                    if let folder = talk.summary?.project {
+                        fact(FolderWords.folder, Exact.name(folder.name, onMac: talk.machine.isMac))
+                        line
+                    }
                     if let harness = talk.harness {
                         fact(ModelWords.harness, Exact.shown(harness))
                         line
