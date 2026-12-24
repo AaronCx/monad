@@ -128,21 +128,26 @@ import Testing
         let host: FakeMachine
         let session: String
         let phone: Phone
-        let read = Read()
+        let read = Read(), finger = Finger()
 
         /// `kept`: where the phone has its files, for one that starts again.
         init(mode: SessionSummary.Mode = .interactive, isOlder: Bool = false, kept: URL? = nil) async throws {
             host = FakeMachine(name: "Studio") { [.say("ok \($0)")] }
             if isOlder { await host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1"]) }
             session = await host.tell("a", mode: mode)
-            phone = try await Self.phone("Duo", host, session, read, folder: kept)
+            phone = try await Self.phone("Duo", host, session, read, finger, folder: kept)
         }
 
-        static func phone(_ name: String, _ host: FakeMachine, _ session: String, _ read: Read = Read(), folder: URL? = nil) async throws -> Phone {
+        static func phone(
+            _ name: String, _ host: FakeMachine, _ session: String, _ read: Read = Read(), _ finger: Finger = Finger(), folder: URL? = nil
+        ) async throws -> Phone {
             let line = Line(host), key = SoftwareKey()
             var services = environment([host], folder: folder)
             services.transport = { line }
-            services.key = { ReadingKey(key: try SoftwareKey(rawRepresentation: $0), read: read) }
+            services.key = {
+                let key = try SoftwareKey(rawRepresentation: $0)
+                return SwitchScreen.Key(asking: AskingKey(key: key, finger: finger), reading: ReadingKey(key: key, read: read))
+            }
             let app = AppModel(services)
             await app.load()
             try await app.add(host.device(named: name, key: key), name: host.name, key: key)
@@ -174,6 +179,7 @@ import Testing
     private static let startedAndLost = "This message was sent again already, and the agent did not get it then either."
     private static let waits = "This message waits on Studio already."
     private static let another = "Another message came after this one, so it was not sent."
+    private static let notSent = "go: failed(\"This message is not on Studio. It was not sent.\")"
     private static let noAnswer = "Studio did not say whether it still waits, so it was not sent."
 
     // MARK: What is shown
@@ -517,10 +523,86 @@ import Testing
             try await eventually("on hold") { await machine.heldMessages(in: session) == 1 }
         }
         await stage.phone.talk.sendAnew(stage.phone.last)
-        #expect(await stage.prompts() == ["go"] && stage.phone.isUnsure)
+        // The look has just said that it is not there, so it is known that nothing went out.
+        #expect(await stage.prompts() == ["go"] && stage.phone.waiting == [Self.notSent])
         // Now they can, and say so.
         await stage.phone.talk.sendAgain(try #require(stage.phone.talk.outbox.first).id)
         try await stage.phone.isShown(["other", "go"])
+        await stage.end()
+    }
+
+    /// The look has just said that neither is there, so nobody says that an earlier try may have arrived.
+    @Test(arguments: ["no finger", "no challenge", "refused"]) func whatDidNotGoOutIsNotCalledUnsure(what: String) async throws {
+        let stage = try await Stage(mode: .fix)
+        try await stage.lose()
+        try await stage.offersIt()
+        let row = stage.phone.last
+        switch what {
+        case "no finger": stage.finger.isAway = true
+        case "no challenge": await stage.phone.line.before("POST challenge", times: .max) { throw URLError(.cannotConnectToHost) }
+        default: await stage.host.refuse("POST /sessions/\(stage.session)/prompt", 429, "too_many_requests")
+        }
+        await stage.phone.talk.sendAnew(row)
+        #expect(stage.phone.waiting.count == 1 && stage.phone.waiting[0].hasPrefix("go: failed("), "\(stage.phone.waiting)")
+        if what == "no finger" { #expect(stage.phone.waiting[0].contains("Not confirmed, so nothing was sent.")) }
+        #expect(await stage.prompts() == ["go"])
+        // "Again" is the same message.
+        stage.finger.isAway = false
+        await stage.phone.line.forget()
+        await stage.phone.talk.sendAgain("again-\(row)")
+        try await stage.phone.isShown(["go"])
+        #expect(await stage.ids().last == "again-\(row)" && stage.phone.talk.problem == nil)
+        await stage.end()
+    }
+
+    /// Another phone sends the same one while it stands here as not sent. There is one of it, and "Again" says what became of it.
+    @Test(arguments: [true, false]) func whatAnotherPhoneSentMeanwhileStandsThereOnce(hearsIt: Bool) async throws {
+        let stage = try await Stage(mode: .fix), air = try await Stage.phone("Air", stage.host, stage.session)
+        try await stage.lose()
+        for phone in [stage.phone, air] { try await eventually("on both") { phone.lost == .again } }
+        let row = air.last
+        stage.finger.isAway = true
+        await stage.phone.talk.sendAnew(row)
+        #expect(stage.phone.waiting.count == 1 && stage.phone.waiting[0].hasPrefix("go: failed("))
+        if !hearsIt { await stage.host.withhold("event") }
+        await stage.host.endNext(.failed("The agent ended."))
+        await air.talk.sendAnew(row)
+        try await eventually("lost again") { await stage.host.log(of: stage.session).filter { $0.notSent != nil }.count == 2 }
+        if !hearsIt {
+            stage.finger.isAway = false
+            await stage.phone.talk.sendAgain("again-\(row)")
+            #expect(stage.phone.waiting == ["go: sent"])
+            await stage.host.withhold(nil)
+            await stage.host.hangUp()
+        }
+        try await stage.phone.isShown(["(go)"])
+        #expect(await stage.prompts() == ["go", "go"])
+        await air.app.end()
+        await stage.end()
+    }
+
+    /// By then much more was said, so its row does not come here by itself. The computer says only that it started, and the log says when.
+    @Test func whatAnotherPhoneSentFurtherUpHasStarted() async throws {
+        let stage = try await Stage(mode: .fix), air = try await Stage.phone("Air", stage.host, stage.session)
+        try await stage.lose()
+        for phone in [stage.phone, air] { try await eventually("on both") { phone.lost == .again } }
+        let row = air.last
+        stage.finger.isAway = true
+        await stage.phone.talk.sendAnew(row)
+        await stage.host.withhold("event")
+        await air.talk.sendAnew(row)
+        try await eventually("over") { await stage.host.log(of: stage.session).last?.kind == .turnEnded }
+        for number in 0..<700 { await stage.host.add(.prompt, ["prompt": [["type": "text", "text": .string("\(number)")]]], to: stage.session) }
+        await stage.phone.talk.close()
+        try await stage.phone.app.machines[0].store.forget(session: stage.session)
+        await stage.host.withhold(nil)
+        await stage.phone.talk.open()
+        try await eventually("the newest") { stage.phone.shown.last == "699" && stage.phone.talk.canSend }
+        #expect(stage.phone.waiting.count == 1 && stage.phone.waiting[0].hasPrefix("go: failed("))
+        stage.finger.isAway = false
+        await stage.phone.talk.sendAgain("again-\(row)")
+        #expect(stage.phone.waiting.isEmpty && stage.phone.talk.problem == Self.started)
+        await air.app.end()
         await stage.end()
     }
 

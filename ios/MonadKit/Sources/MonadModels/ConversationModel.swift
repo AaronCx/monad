@@ -28,10 +28,11 @@ public final class ConversationModel: Identifiable {
         /// The newest event that was known when it was first sent: it can only come after that one. Nil from an earlier version.
         var after: Int64?
         public var id: String { prompt.id }
-        /// It is surely not on the computer, and what still comes of it is from before.
+        /// It is surely not on the computer, and what still comes of it is from before. One in the place of a lost one can go out from another phone.
         var isOnlyHere: Bool {
             switch state {
-            case .withdrawn, .failed: true
+            case .withdrawn: true
+            case .failed: !LostMessage.isInsteadOfOne(id)
             case .waiting, .sending, .sent, .queued, .unsure: false
             }
         }
@@ -736,11 +737,10 @@ public final class ConversationModel: Identifiable {
         // Meanwhile the person can have sent something else.
         problem = why ?? (lost(row) == .again ? nil : Self.anotherCame)
         guard problem == nil else { return }
-        // Another phone can have done the same since, and then the computer says only that it started.
-        let place = queueUp(id, isUnsure: true, wasTakenBack: false)
+        let place = queueUp(id, isUnsure: false, wasTakenBack: false)
         place.knowsHold = knewHold
         defer { leave(place) }
-        outbox.append(Outgoing(prompt: NewPrompt(id: id, text: text), state: line.first === place ? .sending : .waiting(isUnsure: true), after: row))
+        outbox.append(Outgoing(prompt: NewPrompt(id: id, text: text), state: line.first === place ? .sending : .waiting(isUnsure: false), after: row))
         taken.removeAll { $0.prompt.id == id }
         await goOut(from: place)
     }
@@ -1251,8 +1251,9 @@ public final class ConversationModel: Identifiable {
                 problem = "This message was taken back. Send it again only if you want a new turn."
             default: if isOpen { set(.unsure(Self.unsure), of: one.id) }
             }
-            // The same message once more can have started long ago, and can have come back since.
-            guard receipt.state == .started, place.isUnsure else { return }
+            // The same message once more can have started long ago, and can have come back since. So can one that another phone sent too: the
+            // computer says of that one only that it started.
+            guard receipt.state == .started, place.isUnsure || LostMessage.isInsteadOfOne(one.id) else { return }
             switch await lookUp(one.id, after: one.after) {
             case .started(let seq): startedBefore(one.id, at: seq)
             case .returned(let seq, let waits, _): if goesBack(one.id, at: seq, waits: waits) { await checkQueued() }

@@ -35,5 +35,10 @@ public enum LostMessage: Equatable, Sendable {
 
     /// Of the message that goes out in the place of the one with this number. It is the same at each tap and on every phone, and the computer takes
     /// an id once, so it runs once.
-    static func id(insteadOf prompt: Int64) -> String { "again-\(prompt)" }
+    static func id(insteadOf prompt: Int64) -> String { "\(prefix)\(prompt)" }
+
+    /// Whether another phone can have sent the very same one.
+    static func isInsteadOfOne(_ id: String) -> Bool { id.hasPrefix(prefix) }
+
+    private static let prefix = "again-"
 }

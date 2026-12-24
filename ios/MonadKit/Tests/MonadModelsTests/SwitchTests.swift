@@ -25,7 +25,7 @@ import Testing
     let read = Read()
     var machine: MachineModel { app.machines[0] }
 
-    private struct Key: DeviceKey {
+    struct Key: DeviceKey {
         let asking: AskingKey, reading: ReadingKey
         var publicKey: Data { asking.publicKey }
         var kind: String { asking.kind }
