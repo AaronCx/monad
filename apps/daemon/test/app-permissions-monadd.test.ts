@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { methods } from "@agentclientprotocol/sdk";
-import { ASKS_AGAIN, DeviceStore, NOTHING_ASKS, writeAppConfig } from "@aaroncx/engine";
+import { asksAgain, DeviceStore, STOPS_ASKING, writeAppConfig } from "@aaroncx/engine";
 import {
   AppPermissionsSchema,
   type DaemonInfo,
@@ -107,13 +107,14 @@ test("a program with the daemon token pairs itself and gets nothing by it; one t
   await initialize(client);
   const { sessionId } = await client.connection.agent.request(methods.agent.session.new, { cwd: folder, mcpServers: [] });
   const permissions = `/v1/sessions/${sessionId}/permissions`;
-  expect([(await master("POST", permissions, { permissions: "skip" })).json.code, (await master("POST", permissions, { permissions: "auto" })).json.code]).toEqual(["phone_only", "not_available"]);
+  expect([(await master("POST", permissions, { permissions: "skip" })).json.code, (await master("POST", permissions, { permissions: "auto" })).json.code]).toEqual(["phone_only", "phone_only"]);
   expect((await master("POST", "/v1/app/permissions/skip")).status).toBe(404);
+  expect((await master("POST", "/v1/app/permissions/auto")).status).toBe(404);
   // Nor does its own signature help it, which nobody at the computer allowed anything.
   const start = { projectId: added.json.project.id, backend: "claude-acp", mode: "interactive", ownCopy: false, prompt: { id: "one", text: "hello" } };
   expect(refusal(await signed(program, "/app/v1/sessions?permissions=skip", start))).toEqual(NOT_ALLOWED);
   expect(refusal(await signed(program, `/app/v1/sessions/${sessionId}/asking?permissions=skip`, {}))).toEqual(NOT_ALLOWED);
-  expect(await list()).toEqual({ phones: [], sessions: [], database: join(home, "monad.db") });
+  expect(await list()).toEqual({ phones: [], autoPhones: [], autoRefused: "version_too_old", sessions: [], database: join(home, "monad.db") });
 
   // What no request does, monad's own database does: whoever writes there is monad.
   const write = (pid: number) => {
@@ -204,7 +205,7 @@ test("a phone that the computer allowed begins one; what it does there runs with
     return client.permissions;
   };
   const window = await watching("window");
-  const chosen = { sessionId: id, from: "ask", to: "skip", by: "Pocket", deviceId: phone.deviceId, reason: "person", message: NOTHING_ASKS };
+  const chosen = { sessionId: id, from: "ask", to: "skip", by: "Pocket", deviceId: phone.deviceId, reason: "person", message: STOPS_ASKING.skip };
   await waitFor(() => window.length === 1, "what was chosen before the window opened");
   expect(window).toEqual([chosen]);
   await waitFor(() => existsSync(join(folder, "one.txt")), "the first file");
@@ -220,7 +221,7 @@ test("a phone that the computer allowed begins one; what it does there runs with
   const answer = await later.send("POST", at("ask-again"), { body: {} });
   expect([answer.status, answer.json]).toEqual([200, expect.objectContaining({ id, mode: "interactive", permissions: "ask", state: "running" })]);
   await waitFor(() => window.length === 2, "the news of it in the window");
-  expect(window[1]).toEqual({ sessionId: id, from: "skip", to: "ask", by: "Later", deviceId: later.deviceId, reason: "person", message: ASKS_AGAIN.person });
+  expect(window[1]).toEqual({ sessionId: id, from: "skip", to: "ask", by: "Later", deviceId: later.deviceId, reason: "person", message: asksAgain("skip", "person") });
   const another = await watching("another window");
   await waitFor(() => another.length === 2, "both in the replay");
   expect(another).toEqual(window);

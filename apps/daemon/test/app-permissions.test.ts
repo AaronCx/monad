@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PromptRequest, PromptResponse, RequestPermissionRequest, RequestPermissionResponse } from "@agentclientprotocol/sdk";
-import { ASKS_AGAIN, type BackendHooks, NOTHING_ASKS, PermissionsRefusedError, type SessionBackend, SessionManager, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { asksAgain, type BackendHooks, PermissionsRefusedError, type SessionBackend, SessionManager, SessionStore, STOPS_ASKING, writeAppConfig } from "@aaroncx/engine";
 import {
   APP_CAPABILITIES,
   AppPermissionsSchema,
@@ -16,6 +16,7 @@ import {
   type Permissions,
   type PermissionsOffer,
   PermissionsReasonSchema,
+  type PermissionsRefusal,
   PermissionsRefusalSchema,
   parseProofPairingLink,
   type ProofPairingLink,
@@ -54,13 +55,25 @@ class Backend implements SessionBackend {
   prompts: string[] = [];
   turns: Array<() => void> = [];
   asked = 0;
-  constructor(readonly hooks: BackendHooks) {}
+  /** `decides`: it was started for an answer in which the vendor decides by itself, which a cancel ends. */
+  constructor(
+    readonly hooks: BackendHooks,
+    readonly decides = false,
+  ) {}
   prompt({ prompt }: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
     beforeSend();
     this.prompts.push(prompt[0]?.type === "text" ? prompt[0].text : "");
-    return new Promise((resolve) => this.turns.push(() => resolve({ stopReason: "end_turn" })));
+    return new Promise((resolve) => {
+      this.turns.push(() => resolve({ stopReason: "end_turn" }));
+      this.stop = () => resolve({ stopReason: "cancelled" });
+    });
   }
-  async cancel(): Promise<void> {}
+  private stop = () => {};
+  async cancel(): Promise<void> {
+    if (this.decides) {
+      this.stop();
+    }
+  }
   async close(): Promise<void> {}
   ask(command: string): Promise<RequestPermissionResponse> {
     this.asked += 1;
@@ -83,8 +96,11 @@ afterEach(async () => {
   cleanups = [];
 });
 
+/** What the daemon says of its Claude Code: whether that can decide by itself, or why not. */
+type CanDecide = true | PermissionsRefusal | undefined;
+
 /** A monadd in this process with both listeners, a registered folder with a session in it, and a phone. */
-async function setup() {
+async function setup(harness: { canDecide?: CanDecide } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-permissions-")));
   cleanups.push(() => removeDir(root));
   const [home, cwd] = [join(root, "home"), join(root, "app")];
@@ -102,7 +118,8 @@ async function setup() {
     idleEndMs: 0,
     createBackend: async (record, hooks) => {
       await gate.wait;
-      const backend = new Backend(hooks);
+      const backend = new Backend(hooks, record.permissions === "auto");
+      hooks.setAgentSessionId(`vendor-${record.id}`);
       backends.set(record.id, backend);
       return backend;
     },
@@ -118,6 +135,7 @@ async function setup() {
     version: "0.0.0-test",
     keepaliveMs: 60_000,
     log: () => {},
+    canDecide: () => harness.canDecide,
   });
   cleanups.push(async () => {
     await door.close();
@@ -194,13 +212,15 @@ test("the computer sees which phones may and where nothing asks, and can only ha
   const { root, master, id, phone, raise, door, reasons, audit } = await setup();
   const database = join(root, "home", "monad.db");
   const list = async () => AppPermissionsSchema.parse((await master("GET", "/v1/app/permissions")).json);
-  expect(await list()).toEqual({ phones: [], sessions: [], database });
+  // This one says nothing of its Claude Code, so nothing can choose that it decides.
+  const rest = { autoPhones: [], autoRefused: "not_available" as const, database };
+  expect(await list()).toEqual({ phones: [], sessions: [], ...rest });
   raise();
   const later = await pair(door, "Later");
   expect(await list()).toEqual({
     phones: [{ id: phone.deviceId as string, name: "Pocket", keyKind: "secure-enclave", pairedAt: expect.any(String) }],
     sessions: [{ id, title: null, permissions: "skip", by: "Pocket", until: expect.any(String) }],
-    database,
+    ...rest,
   });
 
   const path = `/v1/sessions/${id}/permissions`;
@@ -210,7 +230,10 @@ test("the computer sees which phones may and where nothing asks, and can only ha
   });
   expect(await master("POST", path, { permissions: "auto" })).toEqual({
     status: 403,
-    json: { code: "not_available", error: "The mode in which the agent decides by itself is not available yet." },
+    json: {
+      code: "phone_only",
+      error: "Only a phone can choose that Claude decides by itself in a session, with its approval key. Here a session can only be made to ask again.",
+    },
   });
   expect((await master("POST", path, { permissions: "all" })).status).toBe(400);
   expect((await master("POST", `/v1/sessions/${crypto.randomUUID()}/permissions`, { permissions: "ask" })).status).toBe(404);
@@ -228,6 +251,7 @@ test("the computer sees which phones may and where nothing asks, and can only ha
   for (const [method, target, body] of [
     ["POST", "/v1/app/permissions/skip", undefined],
     ["PUT", "/v1/app/permissions/skip", undefined],
+    ["POST", "/v1/app/permissions/auto", undefined],
     ["POST", "/v1/app/permissions", { allow: "skip", phones: [later.deviceId] }],
     ["PATCH", `/v1/app/devices/${later.deviceId}`, { skip: true }],
   ] as const) {
@@ -406,8 +430,8 @@ function calls(phone: TestPhone) {
 }
 
 /** setup(), with a phone that the computer allows it and what it can ask for. */
-async function setupAllowed() {
-  const s = await setup();
+async function setupAllowed(harness?: { canDecide?: CanDecide }) {
+  const s = await setup(harness);
   s.door.devices.allow("skip", [s.phone.deviceId as string]);
   return { ...s, ...calls(s.phone) };
 }
@@ -416,8 +440,8 @@ const kindsOf = (events: EventRecord[]) => events.map(({ kind }) => kind);
 const HOUR = 60 * 60 * 1000;
 
 /** The refusal of a reason, as every route says it. */
-const because = (reason: string) => {
-  const { message } = new PermissionsRefusedError(PermissionsRefusalSchema.parse(reason));
+const because = (reason: string, wanted: "skip" | "auto" = "skip") => {
+  const { message } = new PermissionsRefusedError(PermissionsRefusalSchema.parse(reason), wanted);
   return { status: 403, json: { error: { code: "permissions_refused", message, reason } } };
 };
 const whole = ({ status, json }: PhoneResponse) => ({ status, json });
@@ -842,7 +866,7 @@ test("archiving a session in which nothing asks has it ask again, and bringing i
     by: "Later",
     deviceId: later.deviceId,
     reason: "person",
-    message: ASKS_AGAIN.person,
+    message: asksAgain("skip", "person"),
   });
   expect(audit("permissions_changed").at(-1)).toMatchObject({ deviceId: later.deviceId, detail: { sessionId: id, to: "ask", by: "Later" } });
   expect(await soon(backend.ask("touch y"))).toBe("still open");
@@ -963,6 +987,110 @@ test("where the hour passed while the computer slept, nothing says any more that
   }
 });
 
+// ---------------------------------------------------------------- Claude decides by itself (auto-v1)
+
+/** What monad says of a session that asked the vendor nothing: the tool's end, with whom the log names. */
+const ended = (toolCallId: string) => ({ sessionId: "vendor", update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" } }) as const;
+
+test("Claude decides by itself where the computer allowed the phone that, in words and with a right of its own", async () => {
+  const s = await setup({ canDecide: true });
+  const { door, project, phone, manager, backends, store, master, audit } = s;
+  const { start, raise, say, summary, askAgain, queue } = calls(phone);
+  const target = (id: string) => `/app/v1/sessions/${id}/asking?permissions=auto`;
+  door.devices.allow("skip", [phone.deviceId as string]);
+  expect(whole(await start(project.id, "auto", {}, "first"))).toEqual(because("allow_on_computer", "auto"));
+  expect(whole(await raise(s.id, "auto"))).toEqual(because("allow_on_computer", "auto"));
+  door.devices.forbid("skip");
+  door.devices.allow("auto", [phone.deviceId as string]);
+  expect(whole(await raise(s.id, "skip"))).toEqual(because("allow_on_computer", "skip"));
+
+  const session = SessionSummarySchema.parse((await start(project.id, "auto", {}, "first")).json);
+  const { id } = session;
+  expect(session).toMatchObject({ mode: "auto", permissions: "auto", permissionsBy: { deviceId: phone.deviceId, name: "Pocket" }, signsMessages: true, state: "running" });
+  const backend = () => backends.get(id) as Backend;
+  await waitFor(() => backend().turns.length === 1, "the first message");
+  expect(backend().decides).toBe(true);
+  backend().hooks.onUpdate(ended("by-itself"));
+  const question = backend().ask("rm x");
+  expect(await soon(question)).toBe("still open"); // What it asks goes to a person.
+  backend().hooks.onUpdate(ended("call-1"));
+  const events = (await phone.send("GET", `/app/v1/sessions/${id}/events?after=0`)).json?.events as Array<{ kind: string; payload: any }> | undefined;
+  const log = events ?? store.replay(id);
+  expect(log.filter(({ kind }) => kind === "update").map(({ payload }) => (payload as any).update._meta)).toEqual([{ "monad.sh/decidedBy": "claude" }, undefined]);
+
+  // Only its own word goes there, and only one that is signed.
+  expect(refusal(await say(id, "skip"))).toEqual([409, "permissions_changed"]);
+  expect(refusal(await say(id))).toEqual([409, "permissions_changed"]);
+  expect(refusal(await say(id, "auto", false))).toEqual([401, "signature_required"]);
+  expect(refusal(await phone.send("POST", target(s.id), { body: {}, nonce: await phone.challenge(), signOverrides: { target: target(s.id).replace("auto", "skip") } }))).toEqual([401, "signature_invalid"]);
+  expect((await say(id, "auto", true, "next")).json).toMatchObject({ state: "queued" });
+  expect(await queue(id)).toEqual([{ text: "next", signatureRecorded: true, permissions: "auto" }]);
+
+  // Every paired phone has it ask again, unsigned. That stops the answer, and what waited goes on and asks.
+  const later = await pair(door, "Later");
+  const first = backend();
+  expect((await calls(later).askAgain(id)).json).toMatchObject({ id, permissions: "ask", mode: "interactive" });
+  await waitFor(() => backend() !== first && backend().prompts.length === 1, "the next message");
+  expect([backend().decides, backend().prompts, await question]).toEqual([false, ["next"], { outcome: { outcome: "cancelled" } }]);
+  expect(store.replayKinds(id, ["permissions_changed"]).at(-1)?.payload).toEqual({
+    from: "auto", to: "ask", by: "Later", deviceId: later.deviceId, reason: "person",
+    message: "From now on this session asks. What Claude was doing was stopped. Commands that it has started can go on.",
+  });
+  expect(store.replayKinds(id, ["turn_ended"]).map(({ payload }) => payload)).toEqual([{ stopReason: "cancelled" }]);
+  backend().turns[0]?.();
+  await waitFor(() => !manager.inTurn(id), "the end of the answer");
+  expect((await askAgain(id)).json).toMatchObject({ permissions: "ask" });
+
+  // The computer forbids it, in the middle of an answer, and leaves the other right alone.
+  expect((await raise(id, "auto")).json).toMatchObject({ mode: "auto", permissions: "auto", permissionsUntil: expect.any(String) });
+  await say(id, "auto", true, "again");
+  await waitFor(() => backend().decides && backend().prompts.length === 1, "the message");
+  door.devices.allow("skip", [later.deviceId as string]);
+  const list = AppPermissionsSchema.parse((await master("GET", "/v1/app/permissions")).json);
+  expect([list.phones, list.autoPhones].map((phones) => phones?.map(({ name }) => name))).toEqual([["Later"], ["Pocket"]]);
+  expect([list.autoRefused, list.sessions]).toEqual([undefined, [expect.objectContaining({ id, permissions: "auto", by: "Pocket" })]]);
+  expect((await master("DELETE", "/v1/app/permissions/auto")).json).toEqual({ phones: [expect.objectContaining({ name: "Pocket" })], sessions: 1 });
+  await waitFor(() => !manager.inTurn(id), "the end of the answer");
+  expect(await summary(id)).toMatchObject({ permissions: "ask" });
+  expect(store.replayKinds(id, ["turn_ended"]).at(-1)?.payload).toEqual({ stopReason: "cancelled" });
+  expect(door.devices.mayNow("skip").map(({ name }) => name)).toEqual(["Later"]);
+  expect(audit("auto_allowed", "auto_forbidden").map(({ kind, deviceId }) => [kind, deviceId])).toEqual([["auto_allowed", phone.deviceId], ["auto_forbidden", phone.deviceId]]);
+});
+
+test("a phone hears of each word by itself what it can choose, and why Claude cannot decide where that is so", async () => {
+  const harness: { canDecide?: CanDecide } = { canDecide: true };
+  const s = await setup(harness);
+  const { door, phone, project, id, manager } = s;
+  const { start, raise } = calls(phone);
+  door.devices.allow("auto", [phone.deviceId as string]);
+  const offered = async (target: string) => {
+    const { json } = await phone.send("GET", target);
+    const offers: PermissionsOffer[] = json.permissions ?? json.backends[0].permissions;
+    return offers.map(({ id: word, reason, message }) => [word, reason, message]);
+  };
+  const says = (auto?: PermissionsRefusal) => [
+    ["ask", undefined, undefined],
+    ["auto", auto, auto && because(auto, "auto").json.error.message],
+    ["skip", "allow_on_computer", because("allow_on_computer").json.error.message],
+  ];
+  for (const canDecide of [true, "changed_address", "version_too_old", "not_available", undefined] as const) {
+    harness.canDecide = canDecide;
+    const reason = canDecide === true ? undefined : (canDecide ?? "not_available");
+    for (const target of ["/app/v1/machine", `/app/v1/sessions/${id}/options`]) {
+      expect([canDecide, target, await offered(target)]).toEqual([canDecide, target, says(reason)]);
+    }
+    if (reason) {
+      expect(whole(await start(project.id, "auto"))).toEqual(because(reason, "auto"));
+      expect(whole(await raise(id, "auto"))).toEqual(because(reason, "auto"));
+    }
+  }
+  harness.canDecide = true;
+  // One in the list that monad's own loop answers has no judge.
+  const own = manager.createRecord({ cwd: project.path, backend: "native:pc/m", trust: "trusted" }).id;
+  expect(await offered(`/app/v1/sessions/${own}/options`)).toEqual(says("harness_cannot"));
+  expect(APP_CAPABILITIES).toContain("auto-v1");
+});
+
 /** What a phone sends and gets in the examples that both sides share, in this order. */
 interface Example {
   name: string;
@@ -976,62 +1104,103 @@ interface Example {
   answer: unknown;
 }
 
-test("the shared examples are what this monadd answers", async () => {
-  const examples = JSON.parse(readFileSync(new URL("../../../packages/protocol/src/modes-examples.json", import.meta.url), "utf8"));
+/** The ids of a file of examples stand for those of a monadd here, and every time for every other. */
+async function play(file: string, word: "skip" | "auto", before: Record<string, (id: string) => Promise<unknown>>, s: Awaited<ReturnType<typeof setup>>) {
+  const examples = JSON.parse(readFileSync(new URL(`../../../packages/protocol/src/${file}`, import.meta.url), "utf8"));
   const requests = examples.requests as Example[];
-  const s = await setup();
-  const { door, phone, manager, backends, project } = s;
+  const { door, phone, project } = s;
   const later = await pair(door, "Later");
-  door.devices.allow("skip", [phone.deviceId as string]);
-
-  // The ids of the examples stand for those of here, and every time for every other.
+  door.devices.allow(word, [phone.deviceId as string]);
   const [example] = requests as [Example & { answer: SessionSummary }];
   const ids: Array<[string, string]> = [
     [examples.deviceId, phone.deviceId as string],
     [examples.projectId, project.id],
   ];
-  const known = new Set(manager.list().map(({ id }) => id));
   const here = (text: string) => ids.reduce((so, [theirs, ours]) => so.replaceAll(theirs, ours), text);
   const there = (value: unknown) => {
     const text = ids.reduce((so, [theirs, ours]) => so.replaceAll(ours, theirs), JSON.stringify(value));
     return JSON.parse(text.replace(/"\d{4}-\d\d-\d\dT[\d:.]+Z"/g, '"a time"').replace(/"lastSeq":\d+/g, '"lastSeq":0'));
   };
-  const before: Record<string, () => Promise<unknown>> = {
-    "a session stops asking, between two answers": async () => {
-      const { id } = manager.list().find((record) => !known.has(record.id)) as { id: string };
+  const made: Example[] = [];
+  let made1 = "";
+  for (const [at, { name, phone: whose, method, target, signed, body }] of requests.entries()) {
+    await before[name]?.(made1);
+    const from = whose === "another" ? later : phone;
+    const nonce = signed ? await from.challenge() : undefined;
+    const { status, json } = await from.send(method, here(target), { nonce, ...(body === undefined ? {} : { body: here(JSON.stringify(body)) }) });
+    if (at === 0) {
+      made1 = json.id;
+      ids.push([example.answer.id, json.id]);
+    }
+    made.push({ name, ...(whose === undefined ? {} : { phone: whose }), method, target, signed, ...(body === undefined ? {} : { body }), status, answer: there(json) });
+  }
+  expect(made).toEqual(requests.map(({ signedText: _text, ...request }: Example & { signedText?: string }) => ({ ...request, answer: there(request.answer) })));
+  const offers = async (one: TestPhone, target: string) => {
+    const { json } = await one.send("GET", target);
+    return json.permissions ?? json.backends[0].permissions;
+  };
+  return { examples, offers, later, there, id: made1 };
+}
+
+test("the shared examples are what this monadd answers", async () => {
+  const s = await setup();
+  const { phone, manager, backends } = s;
+  const { examples, offers, later } = await play("modes-examples.json", "skip", {
+    "a session stops asking, between two answers": async (id) => {
       const { turns } = backends.get(id) as Backend;
       turns[0]?.();
       await waitFor(() => turns.length === 2, "the message that waited");
       turns[1]?.();
       await waitFor(() => !manager.inTurn(id), "the end of the answers");
     },
-  };
-  const made: Example[] = [];
-  for (const [at, { name, phone: whose, method, target, signed, body }] of requests.entries()) {
-    await before[name]?.();
-    const from = whose === "another" ? later : phone;
-    const nonce = signed ? await from.challenge() : undefined;
-    const { status, json } = await from.send(method, here(target), { nonce, ...(body === undefined ? {} : { body: here(JSON.stringify(body)) }) });
-    if (at === 0) {
-      ids.push([example.answer.id, json.id]);
-    }
-    made.push({ name, ...(whose === undefined ? {} : { phone: whose }), method, target, signed, ...(body === undefined ? {} : { body }), status, answer: there(json) });
-  }
-  expect(made).toEqual(requests.map(({ signedText: _text, ...request }: Example & { signedText?: string }) => ({ ...request, answer: there(request.answer) })));
-
+  }, s);
   const chat = (await calls(phone).start(null)).json.id as string;
-  const offers = async (one: TestPhone, target: string) => (await one.send("GET", target)).json;
-  expect({
-    allowed: (await offers(phone, "/app/v1/machine")).backends[0].permissions,
-    notAllowed: (await offers(later, "/app/v1/machine")).backends[0].permissions,
-    inAChat: (await offers(phone, `/app/v1/sessions/${chat}/options`)).permissions,
+  expect<unknown>({
+    allowed: await offers(phone, "/app/v1/machine"),
+    notAllowed: await offers(later, "/app/v1/machine"),
+    inAChat: await offers(phone, `/app/v1/sessions/${chat}/options`),
   }).toEqual(examples.offers);
   expect(examples.reasons).toEqual(
-    PermissionsRefusalSchema.options.map((reason) => ({ reason, message: new PermissionsRefusedError(reason).message })),
+    PermissionsRefusalSchema.options.slice(0, 11).map((reason) => ({ reason, message: new PermissionsRefusedError(reason).message })),
   );
   expect(examples.events).toEqual([
-    { from: "ask", to: "skip", by: "Pocket", deviceId: examples.deviceId, reason: "person", message: NOTHING_ASKS },
-    { from: "skip", to: "ask", by: "Pocket", deviceId: examples.deviceId, reason: "person", message: ASKS_AGAIN.person },
-    ...PermissionsReasonSchema.options.map((reason) => ({ from: "skip", to: "ask", by: reason === "person" || reason === "mode" ? "human" : "monad", reason, message: ASKS_AGAIN[reason] })),
+    { from: "ask", to: "skip", by: "Pocket", deviceId: examples.deviceId, reason: "person", message: STOPS_ASKING.skip },
+    { from: "skip", to: "ask", by: "Pocket", deviceId: examples.deviceId, reason: "person", message: asksAgain("skip", "person") },
+    ...(["person", "hour", "restart", "computer", "mode", "closed"] as const).map((reason) => ({ from: "skip", to: "ask", by: reason === "person" || reason === "mode" ? "human" : "monad", reason, message: asksAgain("skip", reason) })),
+  ]);
+});
+
+test("and those of a session in which Claude decides by itself", async () => {
+  const harness: { canDecide?: CanDecide } = { canDecide: true };
+  const s = await setup(harness);
+  const { phone, manager, backends, store } = s;
+  const { examples, offers, later, there, id } = await play("auto-examples.json", "auto", {
+    "a person is asked again, in the middle of the answer: that is stopped": async (id) => {
+      backends.get(id)?.hooks.onUpdate(ended("toolu_01"));
+    },
+    "the same between two answers": async (id) => {
+      await waitFor(() => backends.get(id)?.decides === false && backends.get(id)?.turns.length === 1, "the message that waited");
+      backends.get(id)?.turns[0]?.();
+      await waitFor(() => !manager.inTurn(id), "the end of the answer");
+    },
+  }, s);
+  expect<unknown>({
+    allowed: await offers(phone, "/app/v1/machine"),
+    notAllowed: await offers(later, "/app/v1/machine"),
+    changedAddress: ((harness.canDecide = "changed_address"), await offers(phone, "/app/v1/machine")),
+  }).toEqual(examples.offers);
+  expect(there(store.replayKinds(id, ["update"]).slice(0, 1).map(({ kind, payload }) => ({ kind, payload })))).toEqual(there(examples.log));
+  expect(examples.reasons).toEqual(
+    [...PermissionsRefusalSchema.options.slice(11), "allow_on_computer" as const].map((reason) => ({ reason, message: new PermissionsRefusedError(reason, "auto").message })),
+  );
+  const by = (reason: string) => (reason === "person" ? { by: "Pocket", deviceId: examples.deviceId } : { by: reason === "mode" ? "human" : "monad" });
+  expect(examples.events).toEqual([
+    { from: "ask", to: "auto", ...by("person"), reason: "person", message: STOPS_ASKING.auto },
+    ...[true, false].flatMap((stopped) =>
+      PermissionsReasonSchema.options.flatMap((reason) =>
+        // An hour passes only while no answer runs, and a new monadd finds none.
+        stopped && ["hour", "restart"].includes(reason) ? [] : [{ from: "auto", to: "ask", ...by(reason), reason, message: asksAgain("auto", reason, stopped) }],
+      ),
+    ),
   ]);
 });

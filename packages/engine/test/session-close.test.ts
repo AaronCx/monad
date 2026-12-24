@@ -573,6 +573,7 @@ describe("a session that is opened again after its close gave up on a start", ()
     setAgentSessionId: (hooks) => hooks.setAgentSessionId("late"),
     onError: (hooks) => hooks.onError({ message: "late" }),
     onVendorModeChange: (hooks) => hooks.onVendorModeChange("auto"),
+    onNoJudgement: (hooks) => hooks.onNoJudgement?.(),
     replayLog: "only reads",
     noteOffer: (hooks) => hooks.noteOffer?.({ models: [{ id: "late", name: "Late" }] }),
   };

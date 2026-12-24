@@ -351,6 +351,47 @@ describe("ask again", () => {
     }
   });
 
+  vendorTest("the words that come with a denial never reach a Claude that decides, nor does a message of the computer", async () => {
+    const calls = [write(join(place.cwd, "a.txt")), write(join(place.marks, "b.txt")), write(join(place.marks, "c.txt"))];
+    const session = await deciding(calls, { judge: "objects" });
+    try {
+      session.choose();
+      await session.send();
+      expect(session.asked).toHaveLength(1); // After two refusals of the judge a person is asked, and says no with these words.
+      session.submit("take another one", { withDenial: true });
+      const here = await session
+        .manager()
+        .prompt(session.id, { sessionId: session.id, prompt: [{ type: "text", text: "go" }] })
+        .then(() => "sent", (error: Error) => error.message);
+      expect(here).toBe(`Claude decides by itself in this session, so it takes messages only from the phone. To go on here: monad permissions ask ${session.id}`);
+      const requests = session.api.sent.length;
+      session.api.judge = "agrees";
+      calls.push(bash("touch d.txt"));
+      await Bun.sleep(500);
+      expect([session.api.sent.length, session.ends().length]).toEqual([requests, 1]);
+      session.manager().askAgain(session.id);
+      await session.until(() => session.ends().length === 2);
+      expect([session.asked.at(-1)?.title, session.asked.length, place.made()]).toEqual(["touch d.txt", 2, []]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("what Claude changed stays, as the sentence of the start says", async () => {
+    const hook = join(place.cwd, ".git", "hooks", "post-commit");
+    const session = await deciding([write(hook), write(join(place.marks, "outside.txt"))]);
+    try {
+      session.choose();
+      expect(session.changes()[0]?.message).toContain("what it changes stays, also for later sessions, and commands that it has started can go on");
+      await session.send();
+      session.manager().askAgain(session.id);
+      expect([existsSync(hook), place.made()]).toEqual([true, ["outside.txt"]]);
+      expect(session.changes().at(-1)?.message).toBe("From now on this session asks. Commands that it has started can go on.");
+    } finally {
+      await session.close();
+    }
+  });
+
   vendorTest("after a new start of monadd the session asks, whatever its vendor's own file says", async () => {
     const calls = [bash("touch a.txt")];
     const session = await deciding(calls);

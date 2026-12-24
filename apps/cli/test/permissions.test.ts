@@ -35,6 +35,12 @@ const MEANS =
   "was paired. Such a session can do everything your account can do on this computer, and it can also change monad's own files " +
   "and its log.\nAllow only a phone that you know: a row that you do not can be a program on this computer that paired itself. " +
   "To remove one: monad device revoke <id>\nType ALLOW to go on.";
+const MEANS_AUTO =
+  "A phone that you allow can then start sessions in which Claude decides by itself, each time with the approval key that it showed " +
+  "when it was paired. A judge of Anthropic's looks at what Claude wants to do there. It can be wrong, and it is no sandbox: what it lets " +
+  "through can do everything your account can do on this computer. Changes inside the folder can run without it, and so does what your own " +
+  "Claude settings allow.\nAllow only a phone that you know: a row that you do not can be a program on this computer that paired itself. " +
+  "To remove one: monad device revoke <id>\nType ALLOW to go on.";
 
 let cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
@@ -54,26 +60,31 @@ function standIn(
   sessions: NotAsking[] = [],
   keeps = true,
   records: SessionRecord[] = [],
-): PermissionsControl & { calls: string[]; may: Set<string> } {
+  more: Partial<AppPermissions> = { autoPhones: [] },
+): PermissionsControl & { calls: string[]; may: Set<string>; mayAuto: Set<string> } {
   const calls: string[] = [];
-  const may = new Set<string>();
-  const state = (): AppPermissions => ({ phones: paired.filter(({ id }) => may.has(id)), sessions, database: "/monad.db" });
+  const of = { skip: new Set<string>(), auto: new Set<string>() };
+  const who = (to: "skip" | "auto") => paired.filter(({ id }) => of[to].has(id));
+  const state = (): AppPermissions => ({ phones: who("skip"), ...(more.autoPhones ? { autoPhones: who("auto") } : {}), ...more.autoRefused && { autoRefused: more.autoRefused }, sessions, database: "/monad.db" });
   return {
     calls,
-    may,
+    may: of.skip,
+    mayAuto: of.auto,
     paired: async () => paired,
     list: async () => state(),
     sessions: async () => records,
-    allow: async (ids) => {
-      calls.push(`allow ${ids.map((id) => paired.find((one) => one.id === id)?.name).join(", ")}`);
+    allow: async (to, ids) => {
+      calls.push(`allow ${to} ${ids.map((id) => paired.find((one) => one.id === id)?.name).join(", ")}`);
       for (const id of keeps ? ids : []) {
-        may.add(id);
+        of[to].add(id);
       }
     },
-    forbid: async () => {
-      const { phones } = state();
-      may.clear();
-      return { phones, sessions: sessions.splice(0).length };
+    forbid: async (to) => {
+      const phones = who(to);
+      of[to].clear();
+      const ended = sessions.filter(({ permissions }) => permissions === to);
+      sessions.splice(0, sessions.length, ...sessions.filter((one) => !ended.includes(one)));
+      return { phones, sessions: ended.length };
     },
     ask: async (id) => {
       calls.push(`ask ${id}`);
@@ -81,6 +92,8 @@ function standIn(
     },
   };
 }
+
+const NO_AUTO = "No phone may choose that Claude decides by itself in a session.\nThere is no session in which Claude decides by itself.\n";
 
 async function run(argv: string[], control: PermissionsControl, options: { interactive?: boolean; answers?: Answer[] } = {}) {
   const terminal = new FakeTerminal(options);
@@ -92,7 +105,7 @@ describe("allow skip", () => {
   test("shows the phone, says what it means, and takes one exact word", async () => {
     const monadd = standIn([phone("Pocket")]);
     const { code, out, terminal } = await run(["allow", "skip"], monadd, { answers: ["ALLOW"] });
-    expect([code, monadd.calls, terminal.questions]).toEqual([0, ["allow Pocket"], ["> "]]);
+    expect([code, monadd.calls, terminal.questions]).toEqual([0, ["allow skip Pocket"], ["> "]]);
     expect(out).toContain(`${MEANS}\n`);
     expect(out.indexOf("Pocket")).toBeLessThan(out.indexOf(MEANS));
     expect(out).toEndWith(
@@ -139,7 +152,7 @@ describe("allow skip", () => {
     const { code, out } = await run(["allow", "skip"], monadd, { interactive: false });
     expect([code, out]).toEqual([1, "monad permissions allow skip needs a terminal: a person reads what it means and types a word.\n"]);
     for (const more of ["--yes", "Pocket"]) {
-      await expect(run(["allow", "skip", more], monadd)).rejects.toThrow("monad permissions allow takes one word: skip");
+      await expect(run(["allow", "skip", more], monadd)).rejects.toThrow("monad permissions allow takes one word: skip or auto");
     }
     expect(monadd.calls).toEqual([]);
   });
@@ -155,22 +168,75 @@ describe("allow skip", () => {
     expect(out).toEndWith("Nothing was changed: monadd does not say that it may. It can have been removed meanwhile, which this shows: monad device list\n");
   });
 
-  test("the mode in which the agent decides by itself is not available yet", async () => {
-    const monadd = standIn([phone("Pocket")]);
-    for (const argv of [["allow", "auto"], ["forbid", "auto"]]) {
-      expect(await run(argv, monadd)).toMatchObject({ code: 1, out: "The mode in which the agent decides by itself is not available yet.\n" });
+  test("takes one of two words", async () => {
+    for (const sub of ["allow", "forbid"]) {
+      for (const words of [[], ["all"], ["ask"], ["skip", "auto"]]) {
+        await expect(run([sub, ...words], standIn([phone("Pocket")]))).rejects.toThrow(`monad permissions ${sub} takes one word: skip or auto`);
+      }
     }
-    await expect(run(["allow"], monadd)).rejects.toThrow("takes one word: skip");
-    await expect(run(["allow", "all"], monadd)).rejects.toThrow("takes one word: skip");
   });
+});
+
+describe("allow auto", () => {
+  test("is another right than that of skip, with what it means in words of its own", async () => {
+    const [mine, tablet] = [phone("Pocket"), phone("Tablet")];
+    const monadd = standIn([mine, tablet]);
+    const { code, out } = await run(["allow", "auto"], monadd, { answers: ["1", "ALLOW"] });
+    expect([code, monadd.calls, [...monadd.mayAuto], [...monadd.may]]).toEqual([0, ["allow auto Pocket"], [mine.id], []]);
+    expect(out).toContain(`${MEANS_AUTO}\n`);
+    expect(out).toEndWith(
+      "These phones may choose it now: Pocket. A phone that you pair later may not, until you do this again. To take it back: monad permissions forbid auto\n",
+    );
+    expect((await run(["allow", "skip"], monadd, { answers: ["2", "ALLOW"] })).out).toContain("These phones may choose it now: Tablet. ");
+    expect((await run(["allow", "auto"], monadd, { interactive: false })).out).toBe(
+      "monad permissions allow auto needs a terminal: a person reads what it means and types a word.\n",
+    );
+    expect((await run(["forbid", "auto"], monadd)).out).toBe("No phone may choose it any more. It was: Pocket.\n");
+    expect([[...monadd.mayAuto], [...monadd.may]]).toEqual([[], [tablet.id]]);
+  });
+
+  test("where it is not possible on this computer, says why, and asks for nothing", async () => {
+    for (const [autoRefused, says] of [
+      ["not_available", "The mode in which the agent decides by itself is not available yet."],
+      ["changed_address", "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one."],
+    ] as const) {
+      const monadd = standIn([phone("Pocket")], [], true, [], { autoPhones: [], autoRefused });
+      const { code, out, terminal } = await run(["allow", "auto"], monadd, { answers: ["ALLOW"] });
+      expect([code, out, monadd.calls, terminal.questions]).toEqual([1, `${says}\n`, [], []]);
+      expect((await run([], monadd)).out).toEndWith(`No phone may choose that Claude decides by itself in a session.\nThere is no session in which Claude decides by itself.\nIt is not possible on this computer now. ${says}\n`);
+      expect((await run(["forbid", "auto"], monadd)).code).toBe(0);
+    }
+  });
+
+  test("a monadd that knows only skip is named, and is asked before a person is", async () => {
+    const monadd = standIn([phone("Pocket")], [], true, [], {});
+    await expect(run(["allow", "auto"], monadd, { answers: ["ALLOW"] })).rejects.toThrow("the running monadd does not know this: it is older than this monad. Run monad daemon stop, then try again.");
+    expect(monadd.calls).toEqual([]);
+    expect((await run([], monadd)).out).toBe("No phone may choose that nothing asks in a session.\nThere is no session in which nothing asks.\n");
+  });
+});
+
+test("a session in which Claude decides is in a list of its own, and that it asks again stops what Claude does", async () => {
+  const session: NotAsking = { id: "0193f0c0-0000-7000-8000-00000000a72e", title: "Build", permissions: "auto", by: "Pocket" };
+  const monadd = standIn([phone("Pocket")], [session], true, [{ ...record(session.id, "interactive", "running"), permissions: "auto" }]);
+  await monadd.allow("auto", (await monadd.paired()).map(({ id }) => id));
+  const { out } = await run([], monadd);
+  expect(out).toStartWith("No phone may choose that nothing asks in a session.\nThere is no session in which nothing asks.\nPhones that may choose that Claude decides by itself in a session:\n  NAME    KEY");
+  expect(out).toMatch(/Sessions in which Claude decides by itself:\n {2}ID .*\n {2}0193f0c0-0000-7000-8000-00000000a72e {2}Pocket {2}an hour after its answer {2}Build\n$/);
+  expect((await run(["ask", session.id], monadd)).out).toBe(
+    `Session ${session.id} asks again. If Claude was doing something there, that is stopped. What it changed stays, and commands that it started can go on.\n`,
+  );
+  expect((await run(["forbid", "auto"], monadd)).out).toBe(
+    "No phone may choose it any more. It was: Pocket. 1 session asks again. If Claude was doing something there, that is stopped. What it changed stays, and commands that it started can go on.\n",
+  );
 });
 
 test("the list, forbidding it, and one session that asks again", async () => {
   const session: NotAsking = { id: "0193f0c0-0000-7000-8000-00000000a71e", title: "Fix the \u001b[31mbuild", permissions: "skip", by: "Pocket", until: "2026-12-23T12:00:00.000Z" };
   const monadd = standIn([phone("Pocket")], [session, { ...session, id: "0193f0c0-0000-7000-8000-00000000a71f", title: null, until: undefined }]);
   const nobody = "No phone may choose that nothing asks in a session.\n";
-  expect((await run([], standIn([]))).out).toBe(`${nobody}There is no session in which nothing asks.\n`);
-  await monadd.allow((await monadd.paired()).map(({ id }) => id));
+  expect((await run([], standIn([]))).out).toBe(`${nobody}There is no session in which nothing asks.\n${NO_AUTO}`);
+  await monadd.allow("skip", (await monadd.paired()).map(({ id }) => id));
   const { code, out } = await run([], monadd);
   expect(code).toBe(0);
   expect(out).toContain("Phones that may choose that nothing asks in a session:\n  NAME    KEY");
@@ -194,7 +260,7 @@ test("the list, forbidding it, and one session that asks again", async () => {
 
 test("fix mode changes files with no question, so nothing here says that every session asks", async () => {
   const [fix, review] = [record("0193f0c0-0000-7000-8000-00000000a7f1", "fix"), record("0193f0c0-0000-7000-8000-00000000a7e1", "review")];
-  const none = "There is no session in which nothing asks.\n";
+  const none = `There is no session in which nothing asks.\n${NO_AUTO}`;
   const list = async (...records: SessionRecord[]) => (await run([], standIn([phone("Pocket")], [], true, records))).out;
   expect(await list(record("a", "interactive"), review, record("b", "fix", "closed"))).toEndWith(none);
   expect(await list(fix)).toEndWith(`${none}1 session is in fix mode, which has rules of its own for what it does without a question: monad ls\n`);
@@ -238,7 +304,13 @@ test("against a real monadd: the phones of now and not a later one, what the oth
   expect((await run(["allow", "skip"], control, { answers: ["ALLOW"] })).code).toBe(0);
   await pair("Later");
   expect((await control.list()).phones.map(({ name }) => name)).toEqual(["Pocket"]);
-  await control.forbid();
+  await control.forbid("skip");
+  // The other one, by itself. The agent of this monadd is not Claude Code of a version that monad knows.
+  await control.allow("auto", [pocket]);
+  const auto = await control.list();
+  expect([auto.phones, auto.autoPhones?.map(({ name }) => name), auto.autoRefused]).toEqual([[], ["Pocket"], "version_too_old"]);
+  expect((await run(["allow", "auto"], control, { answers: ["1", "ALLOW"] })).out).toBe("The Claude Code that runs here is no version of which monad knows that it can decide by itself.\n");
+  expect((await run(["forbid", "auto"], control)).out).toBe("No phone may choose it any more. It was: Pocket.\n");
   expect(existsSync(join(home, "monad.db"))).toBe(false);
 
   const client = connectClient(daemon, "computer");
@@ -287,7 +359,7 @@ test("an older monadd is named, and is asked before a person is", async () => {
   const info = { pid: process.pid, port: server.port as number, startedAt: new Date().toISOString() };
   const control = daemonPermissionsControl({ url: `http://127.0.0.1:${server.port}`, token: "t", info });
   const older = "the running monadd does not know this: it is older than this monad. Run monad daemon stop, then try again.";
-  for (const argv of [[], ["allow", "skip"], ["forbid", "skip"], ["ask", "0193f0c0-0000-7000-8000-00000000a71e"]]) {
+  for (const argv of [[], ["allow", "skip"], ["allow", "auto"], ["forbid", "skip"], ["forbid", "auto"], ["ask", "0193f0c0-0000-7000-8000-00000000a71e"]]) {
     const failed = await run(argv, control).then(
       () => undefined,
       (error: Error) => error.message,
