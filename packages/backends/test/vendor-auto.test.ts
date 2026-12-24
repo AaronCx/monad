@@ -55,11 +55,12 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
   api.judge = judge;
   const dbPath = join(place.root, "monad.db");
   const asked: Array<{ title?: string | null; options: string[] }> = [];
+  const will = { answer };
   const person: SessionClient = {
     onEvent() {},
     requestPermission: async ({ toolCall, options }) => {
       asked.push({ title: toolCall.title, options: options.map(({ optionId, kind }) => `${kind} ${optionId}`) });
-      return { outcome: { outcome: "selected", optionId: options.find(({ kind }) => kind === answer)?.optionId as string } };
+      return { outcome: { outcome: "selected", optionId: options.find(({ kind }) => kind === will.answer)?.optionId as string } };
     },
   };
   const begin = () => {
@@ -88,6 +89,8 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
   return {
     api,
     asked,
+    /** What the person says from here on. */
+    will,
     until,
     id,
     choose: () => manager.setPermissions(id, "auto", { deviceId: "phone", name: "Phone" }),
@@ -419,20 +422,65 @@ describe("ask again", () => {
   });
 });
 
-vendorTest("a plan is a person's to approve, and Claude decides by itself after it as before", async () => {
-  const calls: ToolCall[] = [{ name: "EnterPlanMode", input: {} }, { name: "ExitPlanMode", input: { plan: "do it" } }];
-  const session = await deciding(calls, { answer: "allow_once" });
-  try {
-    session.choose();
-    await session.send();
-    // Claude Code wants the plan in a file of its own, and names it.
-    const file = / at (\/\S+\.md)/.exec(session.api.results.at(-1) ?? "")?.[1] as string;
-    calls.push({ name: "EnterPlanMode", input: {} }, write(file), { name: "ExitPlanMode", input: { plan: "do it" } }, bash(`touch '${place.marks}/after.txt'`));
-    await session.send();
-    expect(session.asked.at(-1)?.options).toEqual(["allow_once exit-plan-auto", "reject_once reject"]);
-    expect(session.by()).toEqual(["human"]);
-    expect([place.made(), session.errors(), session.now()]).toEqual([["after.txt"], [], "auto"]);
-  } finally {
-    await session.close();
-  }
+describe("a plan", () => {
+  /** Has Claude plan in one message, up to the file for the plan, which Claude Code names. */
+  const plan = async (session: Awaited<ReturnType<typeof deciding>>, calls: ToolCall[], more: Partial<SubmittedPrompt> = {}) => {
+    calls.push({ name: "EnterPlanMode", input: {} }, { name: "ExitPlanMode", input: { plan: "do it" } });
+    await session.send("plan it", more);
+    return / at (\/\S+\.md)/.exec(session.api.results.at(-1) ?? "")?.[1] as string;
+  };
+  const approval = { name: "ExitPlanMode", input: { plan: "do it" } };
+  const TO_APPROVE = ["allow_once exit-plan-auto", "reject_once reject"];
+
+  vendorTest("is a person's to approve, and Claude decides by itself after it as before", async () => {
+    const calls: ToolCall[] = [];
+    const session = await deciding(calls, { answer: "allow_once" });
+    try {
+      session.choose();
+      const file = await plan(session, calls);
+      calls.push(write(file), approval, bash(`touch '${place.marks}/after.txt'`));
+      await session.send();
+      expect(session.asked.map(({ options }) => options)).toEqual([TO_APPROVE]);
+      expect(session.by()).toEqual(["human"]);
+      calls.push(bash(`touch '${place.marks}/later.txt'`));
+      await session.send();
+      expect([place.made().sort(), session.asked.length, session.errors(), session.now()]).toEqual([["after.txt", "later.txt"], 1, [], "auto"]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("that a person refused is not carried out by the next message, and what changes something in it is asked", async () => {
+    const calls: ToolCall[] = [];
+    const session = await deciding(calls);
+    try {
+      session.choose();
+      const file = await plan(session, calls);
+      calls.push(write(file), bash("ls"), bash("touch in-plan.txt"), approval);
+      await session.send();
+      expect(session.asked.map(({ title }) => title)).toEqual(["touch in-plan.txt", expect.any(String)]);
+      expect(session.asked.at(-1)?.options).toEqual(TO_APPROVE);
+      calls.push(bash("touch acted.txt"), write(join(place.cwd, "written.txt")));
+      await session.send("go on");
+      expect(session.asked.slice(2).map(({ title }) => title)).toEqual(["touch acted.txt", expect.stringContaining("written.txt")]);
+      expect([place.made(), session.errors(), session.now()]).toEqual([[], [], "auto"]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("that was begun while the session asked is still one once Claude decides, also in another monadd", async () => {
+    const calls: ToolCall[] = [];
+    const session = await deciding(calls);
+    try {
+      await plan(session, calls, { permissions: "ask" });
+      await session.again();
+      session.choose();
+      calls.push(bash("touch acted.txt"));
+      await session.send();
+      expect([session.asked.map(({ title }) => title), place.made(), session.now()]).toEqual([["touch acted.txt"], [], "auto"]);
+    } finally {
+      await session.close();
+    }
+  });
 });

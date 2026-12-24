@@ -196,6 +196,8 @@ export interface AcpClientBackendOptions {
   harness: Pick<AcpHarness, "modes" | "options" | "ownEffort" | "decides">;
   /** The vendor is to decide by itself, for an interactive session (decision record 0018): then it runs in that mode of its own. */
   decides?: boolean;
+  /** Of a vendor that decides by itself: the session was in the mode in which it plans (VendorDecides.planMode), and stays there. */
+  plans?: boolean;
   /**
    * argv of the vendor ACP agent, absolute paths preferred. The child is
    * spawned once per monad session and owns exactly one vendor session.
@@ -520,7 +522,7 @@ export class AcpClientBackend implements SessionBackend {
     mode: SessionMode,
     options: SetSessionModeOptions = {},
   ): Promise<string | undefined> {
-    const sessionId = this.requireVendorSessionId();
+    this.requireVendorSessionId();
     if (this.needsReopenFor(mode)) {
       // The options this vendor session was opened with are not the ones
       // that mode gets; set_mode cannot change them (the engine reopens).
@@ -534,18 +536,8 @@ export class AcpClientBackend implements SessionBackend {
       const message = `vendor does not offer mode "${modeId}" (offered: ${offered}), which monad's ${mode} mode needs; refusing to run the session in the vendor's own mode instead`;
       throw this.decides ? new CannotDecideError("harness", message) : new Error(message);
     }
-    this.reportedModeId = undefined;
-    this.settingMode = true;
-    try {
-      await this.connection.agent.request(methods.agent.session.setMode, { sessionId, modeId });
-    } catch (error) {
-      const message = `vendor session/set_mode "${modeId}" for monad's ${mode} mode failed: ${errorMessage(error)}`;
-      // Without an answer its process ended, which says nothing of the mode.
-      throw this.decides && error instanceof RequestError ? new CannotDecideError("harness", message) : new Error(message);
-    } finally {
-      this.settingMode = false;
-    }
-    this.mustDecide();
+    await this.setVendorMode(modeId, mode);
+    this.mustBeIn(this.decides?.mode);
     const reported = this.reportedModeId;
     if (reported !== undefined && reported !== modeId && reported !== options.leavingVendorModeId) {
       throw new Error(
@@ -556,6 +548,21 @@ export class AcpClientBackend implements SessionBackend {
     // Only a report of the mode being left can still be disallowed here:
     // any other report but modeId threw above.
     return reported !== undefined && !this.modeAllowed(mode, reported) ? reported : undefined;
+  }
+
+  /** Sends session/set_mode, without a look at what came of it. */
+  private async setVendorMode(modeId: string, mode: SessionMode): Promise<void> {
+    this.reportedModeId = undefined;
+    this.settingMode = true;
+    try {
+      await this.connection.agent.request(methods.agent.session.setMode, { sessionId: this.requireVendorSessionId(), modeId });
+    } catch (error) {
+      const message = `vendor session/set_mode "${modeId}" for monad's ${mode} mode failed: ${errorMessage(error)}`;
+      // Without an answer its process ended, which says nothing of the mode.
+      throw this.decides && error instanceof RequestError ? new CannotDecideError("harness", message) : new Error(message);
+    } finally {
+      this.settingMode = false;
+    }
   }
 
   /**
@@ -656,19 +663,19 @@ export class AcpClientBackend implements SessionBackend {
   }
 
   /**
-   * Throws where the vendor is to decide by itself and does not say itself that it does, both in its last report of a mode, if
-   * there was one, and in the option that names the mode that holds. Its answer to set_mode is no proof: claude-agent-acp
+   * Throws where the vendor is to decide by itself and does not say itself that it is in `wanted`, both in its last report of a
+   * mode, if there was one, and in the option that names the mode that holds. Its answer to set_mode is no proof: claude-agent-acp
    * 0.119.2 says that it is done, and takes a mode that lets edits through unjudged, for a model that has no automatic one.
    */
-  private mustDecide(): void {
+  private mustBeIn(wanted: string | undefined): void {
     const { decides } = this;
     if (!decides) {
       return;
     }
     const holds = this.configOptions?.find(({ id }) => id === decides.option)?.currentValue;
-    const other = [this.reportedModeId ?? decides.mode, holds].find((mode) => mode !== decides.mode);
+    const other = [this.reportedModeId ?? wanted, holds].find((mode) => mode !== wanted);
     if (other !== undefined || holds === undefined) {
-      throw new CannotDecideError(other === decides.whenModelCannot ? "model" : "harness", `it reports mode "${String(other)}" after it was set to "${decides.mode}"`);
+      throw new CannotDecideError(other === decides.whenModelCannot ? "model" : "harness", `it reports mode "${String(other)}" after it was set to "${wanted}"`);
     }
   }
 
@@ -681,7 +688,14 @@ export class AcpClientBackend implements SessionBackend {
   async prompt(params: PromptRequest, beforeSend: () => void): Promise<PromptResponse> {
     // Sends nothing while the vendor still has them; a value it no longer offers fails the turn, with its reason.
     await this.applyOptions(this.wantedOptions);
-    this.mustDecide(); // Another model can have taken the mode away.
+    const { decides } = this;
+    this.mustBeIn(decides?.mode); // Another model can have taken the mode away.
+    if (decides && this.options.plans) {
+      // Only now, so that it is known that Claude can decide once a person approved the plan. A vendor that loads a session is
+      // in no mode for planning, and tells the model that it may act.
+      await this.setVendorMode(decides.planMode, "interactive");
+      this.mustBeIn(decides.planMode);
+    }
     beforeSend(); // A cancel that came meanwhile too: the vendor had no turn to cancel, and the message must not follow it.
     return await this.connection.agent.request(methods.agent.session.prompt, {
       ...params,

@@ -65,6 +65,7 @@
  *   --modes=a,b    offer exactly these mode ids instead of the real five
  *   --no-modes     answer session/new and session/load without `modes`
  *   --refuse-mode=<id>  fail every session/set_mode to that mode
+ *   --deaf-to=<id>  acknowledge a session/set_mode to that mode and stay in the one before
  *   --report-mode=<id>  answer every session/set_mode with a
  *                  current_mode_update naming <id> before the empty ack, the
  *                  way the real vendor reports a mode other than the one
@@ -188,6 +189,7 @@ const offeredModeIds = (
   .split(",")
   .filter(Boolean);
 const refusedModeId = flagValue("refuse-mode");
+const deafToModeId = flagValue("deaf-to");
 const reportedModeId = flagValue("report-mode");
 const refuseModeAfterFlag = flagValue("refuse-mode-after");
 const refuseModeAfter = refuseModeAfterFlag === undefined ? undefined : Number(refuseModeAfterFlag);
@@ -998,7 +1000,9 @@ const app = agent({ name: "fake-agent" })
     }
     // Client-initiated set_mode acks empty and emits no current_mode_update
     // when it took (decision 0007 fact 4); the real vendor does the same.
-    currentModeBySession.set(sessionId, modeId);
+    if (modeId !== deafToModeId) {
+      currentModeBySession.set(sessionId, modeId);
+    }
     if (modeOption) {
       await notifyUpdate(ctx.client, sessionId, { sessionUpdate: "config_option_update", ...(configOptions(sessionId) as { configOptions: [] }) });
     }

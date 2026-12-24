@@ -520,6 +520,9 @@ export function refusingRules(
  *   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS takes from the shell tool the choice to
  *   go on in the background: such a command would end with the vendor's process,
  *   which goes at the end of each answer, while the model takes it for running.
+ *   `useAutoModeDuringPlan: false` keeps the judge out of plan mode, where a
+ *   command that changes something would otherwise run before a person approved
+ *   the plan.
  */
 export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingRules = NO_RULES): Record<string, unknown> {
   const decides = decidesItself(session);
@@ -528,6 +531,7 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
     remoteControlAtStartup: false,
     ...(decides ? {} : { disableAutoMode: "disable" }),
     disableAllHooks: true,
+    ...(decides ? { useAutoModeDuringPlan: false } : {}),
     env,
   };
   const permissions: RefusingRules = { ...rules, deny: [...rules.deny, ...VENDOR_DENIES] };
@@ -988,6 +992,7 @@ export const CLAUDE_HARNESS: AcpHarness = {
     mode: "auto",
     option: "mode",
     whenModelCannot: "acceptEdits",
+    planMode: "plan",
     planChoice: "exit-plan-auto",
     noJudgement: "Auto mode can't check actions in this session",
   },
@@ -1032,6 +1037,7 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const backend = await AcpClientBackend.start({
       harness: CLAUDE_HARNESS,
       decides,
+      plans: hooks.lastVendorMode?.() === CLAUDE_HARNESS.decides?.planMode,
       command,
       cwd: record.cwd,
       env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)) },

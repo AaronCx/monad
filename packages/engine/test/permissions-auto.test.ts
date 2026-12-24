@@ -317,6 +317,23 @@ describe("the vendor decides", () => {
   });
 });
 
+test("each vendor can ask which mode the one before said that it is in, and not one of another session", async () => {
+  const s = await setup();
+  const mode = (currentModeId: string) => s.now().update({ sessionUpdate: "current_mode_update", currentModeId });
+  const first = await s.turn();
+  const vendor = s.now();
+  expect(vendor.hooks.lastVendorMode?.()).toBeUndefined();
+  mode("auto");
+  mode("plan");
+  s.now().update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "current_mode_update" } });
+  first.end();
+  await s.idle();
+  (await s.turn()).end();
+  expect([s.now() === vendor, s.now().hooks.lastVendorMode?.()]).toEqual([false, "plan"]);
+  const { id } = await s.manager.create({ cwd: s.repo });
+  expect([id === s.id, s.store.lastVendorMode(id)]).toEqual([false, undefined]);
+});
+
 describe("a vendor that cannot", () => {
   test("is found out as it starts: the session asks, the log says why, and the message goes to one that asks", async () => {
     const s = await setup();

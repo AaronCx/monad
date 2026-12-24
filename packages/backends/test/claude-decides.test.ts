@@ -82,7 +82,7 @@ test("its options: no list of what to ask but for what goes beyond the answer, n
   // Everything else is as in a session that asks.
   const { disableAutoMode: _mode, permissions: _asks, env: askEnv, ...settings } = ask.settings;
   const { permissions: _rules, env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: _off, ...autoEnv }, ...same } = auto.settings;
-  expect([same, autoEnv, auto.managedSettings, auto.settingSources]).toEqual([settings, askEnv, ask.managedSettings, ["user"]]);
+  expect([same, autoEnv, auto.managedSettings, auto.settingSources]).toEqual([{ ...settings, useAutoModeDuringPlan: false }, askEnv, ask.managedSettings, ["user"]]);
   // The word changes nothing where a session cannot have it.
   for (const other of [{ mode: "review" }, { mode: "fix" }, { trust: "untrusted" }, { pr: {} }, { permissions: "skip" }]) {
     const { permissions = "auto", ...rest } = other as { permissions?: string };
@@ -90,35 +90,39 @@ test("its options: no list of what to ask but for what goes beyond the answer, n
   }
 });
 
-test("the vendor's word that it took the mode counts for nothing: monad compares what it reports, also as a message leaves", async () => {
-  const started = async (...flags: string[]) => {
-    const log = join(root, `${crypto.randomUUID()}.jsonl`);
-    const backend = await AcpClientBackend.start({
-      harness: CLAUDE_HARNESS,
-      decides: true,
-      command: [process.execPath, FAKE_AGENT, `--log=${log}`, ...flags],
-      cwd: root,
-      monadSessionId: "monad-session",
-      hooks: {
-        onUpdate() {},
-        requestPermission: () => Promise.reject(new Error("not asked")),
-        setAgentSessionId() {},
-        onError() {},
-        onVendorModeChange() {},
-        replayLog: () => [],
-      },
-      env: process.env,
-      sessionMeta: {},
-      stderr: "ignore",
-    });
-    cleanups.push(() => backend.close());
-    await backend.newSession();
-    const sent = () => readFileSync(log, "utf8").includes('"session/prompt"');
-    return { backend, sent };
-  };
-  const why = (step: Promise<unknown>) => step.then(() => "decides", (error: unknown) => (error instanceof CannotDecideError ? error.why : String(error)));
-  const say = (backend: AcpClientBackend, text: string) => backend.prompt({ sessionId: "monad-session", prompt: [{ type: "text", text }] }, () => {});
+/** A vendor that is to decide by itself, and that does what the flags say (fixtures/fake-agent.ts). */
+const started = async (...flags: string[]) => await startedWith({}, ...flags);
+const startedWith = async (more: { plans?: boolean }, ...flags: string[]) => {
+  const cwd = mkdtempSync(join(root, "folder-"));
+  const backend = await AcpClientBackend.start({
+    harness: CLAUDE_HARNESS,
+    decides: true,
+    ...more,
+    command: [process.execPath, FAKE_AGENT, ...flags],
+    cwd,
+    monadSessionId: "monad-session",
+    hooks: {
+      onUpdate() {},
+      requestPermission: () => Promise.reject(new Error("not asked")),
+      setAgentSessionId() {},
+      onError() {},
+      onVendorModeChange() {},
+      replayLog: () => [],
+    },
+    env: process.env,
+    sessionMeta: {},
+    stderr: "ignore",
+  });
+  cleanups.push(() => backend.close());
+  await backend.newSession();
+  /** The modes that it was set to, and "message" where one came. */
+  const heard = () => readFileSync(join(cwd, "fake-agent-modes.jsonl"), "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { modeId?: string }).modeId ?? "message");
+  return { backend, heard, sent: () => heard().includes("message") };
+};
+const why = (step: Promise<unknown>) => step.then(() => "decides", (error: unknown) => (error instanceof CannotDecideError ? error.why : String(error)));
+const say = (backend: AcpClientBackend, text: string) => backend.prompt({ sessionId: "monad-session", prompt: [{ type: "text", text }] }, () => {});
 
+test("the vendor's word that it took the mode counts for nothing: monad compares what it reports, also as a message leaves", async () => {
   const honest = await started("--mode-option");
   expect(await why(honest.backend.setSessionMode("interactive"))).toBe("decides");
   // Another model takes the mode away, with no word about it: nothing is sent.
@@ -136,4 +140,21 @@ test("the vendor's word that it took the mode counts for nothing: monad compares
   // It offers none, or refuses it.
   expect(await why((await started("--mode-option", "--modes=default,plan")).backend.setSessionMode("interactive"))).toBe("harness");
   expect(await why((await started("--mode-option", "--refuse-mode=auto")).backend.setSessionMode("interactive"))).toBe("harness");
+});
+
+test("a vendor that was planning is told so again, once it is known that it decides, and no message goes to one that does not take it", async () => {
+  const planning = await startedWith({ plans: true }, "--mode-option");
+  await planning.backend.setSessionMode("interactive");
+  expect([await why(say(planning.backend, "go")), planning.heard()]).toEqual(["decides", ["auto", "plan", "message"]]);
+  const plain = await started("--mode-option");
+  await plain.backend.setSessionMode("interactive");
+  expect([await why(say(plain.backend, "go")), plain.heard()]).toEqual(["decides", ["auto", "message"]]);
+
+  const refuses = await startedWith({ plans: true }, "--mode-option", "--refuse-mode=plan");
+  await refuses.backend.setSessionMode("interactive");
+  expect([await why(say(refuses.backend, "go")), refuses.sent()]).toEqual(["harness", false]);
+  // It takes the word, and stays where it was.
+  const deaf = await startedWith({ plans: true }, "--mode-option", "--deaf-to=plan");
+  await deaf.backend.setSessionMode("interactive");
+  expect([await why(say(deaf.backend, "go")), deaf.sent()]).toEqual(["harness", false]);
 });

@@ -472,6 +472,12 @@ export interface BackendHooks {
    */
   replayLog(): EventRecord[];
   /**
+   * The mode that the session's vendor last said by itself that it is in, as the log has it, whichever process said it. One that
+   * decides by itself lives for one answer, and what the next one is told of the mode is monad's to say (decision record 0018).
+   * Optional: absent where nothing decides by itself.
+   */
+  lastVendorMode?(): string | undefined;
+  /**
    * What the backend offers, as it said when it started (Claude's models and efforts): kept for what this session can
    * change to, and for the phone's list of what a session can be started with. Optional, and never a reason for a
    * start to fail.
@@ -3396,6 +3402,7 @@ export class SessionManager {
           const letOut = new Set(this.promptsLetOut(id, events).map(({ seq }) => seq));
           return events.filter(({ kind, seq }) => kind === "update" || letOut.has(seq));
         },
+        lastVendorMode: () => this.store.lastVendorMode(id),
         noteOffer: whileOpen((offer) => {
           try {
             const { writing } = this.store;

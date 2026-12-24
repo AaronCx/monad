@@ -17,6 +17,8 @@ export interface VendorDecides {
   option: string;
   /** The mode that it takes instead, with a word that it is done, for a model that has no such mode. */
   whenModelCannot: string;
+  /** The mode in which it plans: what changes something is asked there, and a person approves the plan. */
+  planMode: string;
   /** The choice in the approval of a plan that leads back to it. */
   planChoice: string;
   /** What stands in the message of its own in which it says that its judge is not there. */
