@@ -83,6 +83,8 @@ public actor FakeMachine: Transport {
         let session: String?
         let out: AsyncThrowingStream<Data, any Error>.Continuation
         var sealer: StreamSealer
+        /// It was not told of a part of its log.
+        var hasHole = false
     }
 
     /// An event as a stream has it.
@@ -298,8 +300,12 @@ public actor FakeMachine: Transport {
     /// The next request of this kind arrives and is done, and the line breaks before the phone has a word of the answer.
     public func loseAnswer(to route: String) { plans.append(Plan(route: route, fate: .lost)) }
 
-    /// The computer says no event of this name any more, until it is another one or nil.
-    public func withhold(_ event: String?) { withheld = event }
+    /// The computer says no event of this name any more, until it is another one or nil. monadd leaves nothing out of a log, so the streams
+    /// that have a hole then end in the same step: whatever came next on one of them would hide it from the phone for good.
+    public func withhold(_ event: String?) {
+        withheld = event
+        hangUp(\.hasHole)
+    }
 
     private static func isOne(_ request: String, of route: String) -> Bool {
         let (parts, kind) = (request.split(separator: "/"), route.split(separator: "/"))
@@ -741,7 +747,11 @@ public actor FakeMachine: Transport {
 
     /// The only way into a stream. The seal counts, so an event is sealed and sent in one step: its count is its place.
     private func emit(_ frame: Frame, to key: UUID) {
-        guard frame.name != withheld, let bytes = bytes(frame, for: key) else { return }
+        guard frame.name != withheld else {
+            if listeners[key]?.session != nil { listeners[key]?.hasHole = true }
+            return
+        }
+        guard let bytes = bytes(frame, for: key) else { return }
         listeners[key]?.out.yield(bytes)
     }
 

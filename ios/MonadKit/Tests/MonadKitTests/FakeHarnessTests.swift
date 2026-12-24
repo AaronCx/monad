@@ -443,6 +443,27 @@ import Testing
         #expect(try await client.choose(model: nil, effort: "high", in: session).effort == "high")
     }
 
+    /// monadd leaves nothing out of a log. So whoever was not told of a part of it hears nothing after that part on the same line.
+    @Test func aStreamThatLeftOutAPartOfTheLogEnds() async throws {
+        let studio = FakeMachine(name: "Studio")
+        let client = try await phone(studio)
+        let session = await studio.tell("a")
+        var log = News(try await client.openEvents(of: session, after: 0))
+        _ = try await client.send(NewPrompt(text: "one"), to: session, reason: nil)
+        var event = try await log.nextInTheLog()
+        while event.kind != .turnEnded { event = try await log.nextInTheLog() }
+        let last = event.seq
+        await studio.withhold("event")
+        _ = try await client.send(NewPrompt(text: "two"), to: session, reason: nil)
+        while await studio.log(of: session).last?.seq == last { await Task.yield() }
+        await studio.withhold(nil)
+        _ = try await client.send(NewPrompt(text: "three"), to: session, reason: nil)
+        let heard = try? await log.nextInTheLog().seq
+        #expect(heard == nil)
+        log = News(try await client.openEvents(of: session, after: last))
+        #expect(try await log.nextInTheLog().seq == last + 1)
+    }
+
     // MARK: A model or an effort that the vendor refuses
 
     /// A session on Opus with a high effort, and a phone that listens to it and to the computer.
