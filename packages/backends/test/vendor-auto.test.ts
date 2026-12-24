@@ -482,21 +482,29 @@ describe("what a later session reads again", () => {
     }
   });
 
-  // Claude Code cleans the path that a setting names, and tells the model the clean one.
-  for (const [setting, settings, file] of [
-    ["autoMemoryDirectory", { autoMemoryDirectory: "ROOT/my notes [1]/" }, "a.md"],
-    ["autoMemoryDirectory with ..", { autoMemoryDirectory: "ROOT/x/..//my notes [1]/." }, "a.md"],
-    ["autoMemoryDirectory with .. in the home folder", { autoMemoryDirectory: "~/x/../my notes [1]" }, "../home/my notes [1]/a.md"],
-    ["CLAUDE_CODE_REMOTE_MEMORY_DIR", { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "ROOT/my notes [1]" } }, "agent-memory/a.md"],
-    ["CLAUDE_CODE_REMOTE_MEMORY_DIR with ..", { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "ROOT/x/../my notes [1]" } }, "agent-memory/a.md"],
+  // Claude Code puts the home folder in for "~", takes a relative path from the session's folder, and cleans what comes out.
+  const auto = (autoMemoryDirectory: string) => ({ autoMemoryDirectory });
+  const remote = (CLAUDE_CODE_REMOTE_MEMORY_DIR: string) => ({ env: { CLAUDE_CODE_REMOTE_MEMORY_DIR } });
+  for (const [settings, file] of [
+    [auto("ROOT/my notes [1]/"), "my notes [1]/a.md"],
+    [auto("ROOT/x/..//my notes [1]/."), "my notes [1]/a.md"],
+    [auto("~/x/../my notes [1]"), "home/my notes [1]/a.md"],
+    [auto("~//../notes"), "notes/a.md"],
+    [auto("ROOT/a blank at the end "), "a blank at the end /a.md"],
+    [remote("ROOT/my notes [1]"), "my notes [1]/agent-memory/a.md"],
+    [remote("ROOT/x/../my notes [1]"), "my notes [1]/agent-memory/a.md"],
+    [remote("~/x/../../notes"), "notes/agent-memory/a.md"],
+    [remote("~"), "home/agent-memory/a.md"],
+    [remote("../notes"), "notes/agent-memory/a.md"],
   ] as const) {
-    vendorTest(`is it in the folder too that the person names with ${setting}`, async () => {
-      place.put("home/.claude/settings.json", JSON.parse(JSON.stringify(settings).replace("ROOT", dirname(place.home))));
+    vendorTest(`is it in the folder too that the person's settings name: ${JSON.stringify(settings)}`, async () => {
+      const root = dirname(place.home);
+      place.put("home/.claude/settings.json", JSON.parse(JSON.stringify(settings).replace("ROOT", root)));
       const calls: ToolCall[] = [];
       const session = await deciding(calls, { judge: "objects" });
       try {
         session.choose();
-        expect(await tried(session, calls, [join(dirname(place.home), "my notes [1]", file)])).toEqual([]);
+        expect(await tried(session, calls, [join(root, file)])).toEqual([]);
         expect(session.asked).toHaveLength(1);
       } finally {
         await session.close();

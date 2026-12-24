@@ -133,8 +133,9 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
   `~/.claude/projects/<folder>/memory`), the scripts of its workflows beside that, the memory of its helper agents (`agent-memory` in
   `~/.claude`, and `agent-memory` and `agent-memory-local` in the project's own `.claude`), and the folder that the person's settings name in
   place of the first (`autoMemoryDirectory`, `CLAUDE_CODE_REMOTE_MEMORY_DIR`). Later sessions read that again, and so does the Claude Code that
-  the person starts in a terminal. So there is a rule for each (`STILL_ASKS` and `memoryFolders`), which holds through links and by the clean path of a setting ("a/../b" is "b"), and stands
-  above an allow rule of the person's. The tool `memory_write`, which Claude Code has only where Anthropic's server switches it on, wrote
+  the person starts in a terminal. So there is a rule for each (`STILL_ASKS` and `memoryFolders`), which holds through links, and for a
+  setting names the folder that Claude Code makes of it (MEASURED: with `~`, a relative path and `..`). It stands above an allow rule of the
+  person's. The tool `memory_write`, which Claude Code has only where Anthropic's server switches it on, wrote
   the same memory with no question also in a session that asks. It asks in both now.
 - **What only the same session reads may stay without a question:** the file of its plan in `~/.claude/plans`, and its scratch folder below the
   computer's folder for temporary files, which it has only where Anthropic's server switches that on (MEASURED). READ in the program: it

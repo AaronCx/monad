@@ -128,11 +128,31 @@ test("each settings file that counts can give Claude's memory another folder, in
     const session = { mode: "interactive", trust: "trusted", fromPhone: true, permissions } as const;
     return refusingRules(session, root, { HOME: root, USERPROFILE: root }).ask;
   };
-  expect([asks("auto"), asks("ask")]).toEqual([["Edit(//my notes ?1?/**)", "Edit(~/notes/**)"], []]);
-  // Claude Code cleans the path of a setting, so the rule names the clean one.
-  put(files[0] as string, { autoMemoryDirectory: "~/x/../notes/." });
-  put(files[1] as string, { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "//a/./x/..//notes" } });
-  expect(asks("auto")).toEqual(["Edit(//a/notes/**)", "Edit(~/notes/**)"]);
+  // As a rule has it: the whole path, on Windows with /c for C:.
+  const inRoot = (path: string) => `/${join(root, path).replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`)}`;
+  expect([asks("auto"), asks("ask")]).toEqual([["Edit(//my notes ?1?/**)", `Edit(${inRoot("notes")}/**)`], []]);
+  // The rule names the folder that Claude Code makes of a setting: from the home folder, or from the session's, and clean.
+  const rules = (folder: string) => {
+    put(files[0] as string, { autoMemoryDirectory: folder });
+    put(files[1] as string, {});
+    return asks("auto");
+  };
+  const [parent, itself] = [inRoot(".."), inRoot(".")].map((path) => path.replace(/\/$/, ""));
+  for (const [folder, rule] of [
+    ["~/x/../notes/.", inRoot("notes")],
+    ["~", itself],
+    ["~//", itself],
+    ["~/../notes", `${parent}/notes`],
+    ["../notes", `${parent}/notes`],
+    ["notes", inRoot("notes")],
+    ["~notes", inRoot("~notes")],
+    ["//a/./x/..//notes", "//a/notes"],
+    // The vendor drops a blank at the end of a rule.
+    ["/notes ", "//notes?"],
+    ["/", "/"],
+  ] as const) {
+    expect([folder, ...rules(folder)]).toEqual([folder, `Edit(${rule}/**)`]);
+  }
   put(files[1] as string, "{ not json");
   expect(() => asks("auto")).toThrow(`monad cannot read ${join(root, ".claude.json")}.`);
 });

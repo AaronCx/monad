@@ -448,13 +448,21 @@ export function refusingRules(
   }
   const count = session.pr === undefined && (session.trust === "trusted" || session.fromPhone);
   const rules = count ? projectRules(cwd, session.copiedFrom) : NO_RULES;
-  return decidesItself(session) ? { ...rules, ask: [...rules.ask, ...memoryFolders(homeOf(env)).map(changesIn)] } : rules;
+  if (!decidesItself(session)) {
+    return rules;
+  }
+  const home = homeOf(env);
+  return { ...rules, ask: [...rules.ask, ...memoryFolders(home).map((folder) => changesIn(folder, home, cwd))] };
 }
 
-/** The rule for each change of a file in a folder that a setting of the vendor's names. The vendor cleans that path, "a/../b" is "b". */
-function changesIn(folder: string): string {
-  const path = posix.normalize(inRule(folder)).replace(/\/+$/, "");
-  return `Edit(${path.startsWith("~/") ? path : `/${path}`}/**)`;
+/**
+ * The rule for each change of a file in a folder that a setting of the vendor's names. Measured: the vendor puts the home folder in
+ * for "~", takes a relative path from the session's folder, and cleans what comes out ("a/../b" is "b"). It drops a blank at the
+ * end of a rule, but not at the end of the folder.
+ */
+function changesIn(folder: string, home: string, cwd: string): string {
+  const path = posix.resolve(inRule(cwd), inRule(folder.replace(/^~(?=\/|$)/, () => home)));
+  return `Edit(/${path.replace(/\/$/, "").replace(/\s$/, "?")}/**)`;
 }
 
 /**
