@@ -116,7 +116,10 @@ async function setup(before: CodexLook | undefined = READY) {
   const app = repository(join(root, "work", "app"));
   const picked = repository(join(root, "work", "picked"));
   const project = projects.add(app);
-  const area = await projects.addArea(join(root, "work"));
+  // monad has no areas on Windows yet.
+  const area = process.platform === "win32" ? undefined : await projects.addArea(join(root, "work"));
+  /** A start in a folder that a person picked, where there are areas. */
+  const inPicked = area === undefined ? [] : [{ folder: { areaId: area.id, path: ["picked"] } }];
   const opened = (await door.openPairing()).body as OpenPairingResponse;
   const phone = new TestPhone({ baseUrl: `http://127.0.0.1:${opened.appPort}`, keyKind: "secure-enclave", login: "phone-owner@example.com", host: "machine.example.ts.net:7443" });
   await phone.pair(parseProofPairingLink(opened.link) as ProofPairingLink);
@@ -134,7 +137,7 @@ async function setup(before: CodexLook | undefined = READY) {
   };
   /** All that a refused start may not make. */
   const made = () => ({ sessions: store.list().length, folders: existsSync(join(home, "worktrees")) ? readdirSync(join(home, "worktrees"), { recursive: true }) : [], got });
-  return { root, app, picked, project, area, store, manager, door, phone, codex, got, started, signed, start, started200, made };
+  return { root, app, picked, project, inPicked, store, manager, door, phone, codex, got, started, signed, start, started200, made };
 }
 
 const refusal = ({ status, json }: { status: number; json: any }) => [status, json?.error?.code, json?.error?.message];
@@ -166,10 +169,10 @@ test.each([
 ] as const)("a start on a Codex that is %s is refused with its sentence, before anything is made, and works once it is ready", async (state, hint) => {
   const s = await setup({ state, hint, detail: "in /a/folder" });
   const before = s.made();
-  for (const more of [{ projectId: s.project.id }, { projectId: s.project.id, ownCopy: true }, { folder: { areaId: s.area.id, path: ["picked"] } }, {}]) {
+  for (const more of [{ projectId: s.project.id }, { projectId: s.project.id, ownCopy: true }, ...s.inPicked, {}]) {
     expect(refusal(await s.start(more, "the-same"))).toEqual([400, "backend_unavailable", hint]);
   }
-  expect([s.made(), s.codex.looks]).toEqual([before, 4]);
+  expect([s.made(), s.codex.looks]).toEqual([before, 3 + s.inPicked.length]);
   // What the list still says from before is no reason: the start had a look of its own.
   s.codex.now = READY;
   const { status, json } = await s.start({ projectId: s.project.id }, "the-same");
@@ -193,7 +196,7 @@ test("where Codex is not available a start is one on an agent that does not exis
 
 test("a start goes where one with Claude goes, and is trusted as far: a project, its own copy, a picked folder, a chat", async () => {
   const s = await setup();
-  const places = [{ projectId: s.project.id }, { projectId: s.project.id, ownCopy: true }, { folder: { areaId: s.area.id, path: ["picked"] } }, {}];
+  const places = [{ projectId: s.project.id }, { projectId: s.project.id, ownCopy: true }, ...s.inPicked, {}];
   /** What was made for each place, without what no two sessions share. */
   const made = async (backend: string) => {
     const of = [];
@@ -207,7 +210,8 @@ test("a start goes where one with Claude goes, and is trusted as far: a project,
   };
   const codex = await made("codex-acp");
   expect(codex).toEqual(await made("claude-acp"));
-  expect(codex.map(({ place, trust }) => [place, trust])).toEqual([[s.app, "trusted"], ["copy", "untrusted"], [s.picked, "untrusted"], ["chat", "untrusted"]]);
+  const untrusted = ["copy", ...s.inPicked.map(() => s.picked), "chat"].map((place) => [place, "untrusted"]);
+  expect(codex.map(({ place, trust }) => [place, trust])).toEqual([[s.app, "trusted"], ...untrusted]);
   const { id, model, effort } = await s.started200({ projectId: s.project.id, model: "gpt-b", effort: "low" });
   expect([model, effort]).toEqual(["gpt-b", "low"]);
   await waitFor(() => s.got.some((turn) => turn.model === "gpt-b"), "the first message");
@@ -226,16 +230,18 @@ test("the same start sent twice makes one session, and another one under its id 
 test("what Codex cannot have is refused with a sentence, in every folder, and nothing is made", async () => {
   const s = await setup();
   const before = s.made();
-  const [project, picked] = [{ projectId: s.project.id }, { folder: { areaId: s.area.id, path: ["picked"] } }];
+  const project = { projectId: s.project.id };
   for (const more of [{ ...project, mode: "fix", ownCopy: true }, { ...project, mode: "fix" }, { ...project, mode: "review" }, { mode: "review" }]) {
     expect(refusal(await s.start(more))).toEqual([400, "mode_refused", CODEX_TALKS]);
   }
-  for (const place of [project, picked, { ...project, ownCopy: true }, {}]) {
+  for (const place of [project, ...s.inPicked, { ...project, ownCopy: true }, {}]) {
     expect(refusal(await s.start({ ...place, model: "opus" }))).toEqual([400, "model_unavailable", "That model is not offered here."]);
     expect(refusal(await s.start({ ...place, model: "gpt-b", effort: "high" }))).toEqual([400, "effort_unavailable", "That effort is not offered for this model."]);
     expect(refusal(await s.start(place, undefined, "/review"))).toEqual([400, "command_refused", "This command works only in Codex's own terminal."]);
   }
-  expect(refusal(await s.start({ ...picked, ownCopy: true }))[1]).toBe("not_registered");
+  for (const picked of s.inPicked) {
+    expect(refusal(await s.start({ ...picked, ownCopy: true }))[1]).toBe("not_registered");
+  }
   s.door.devices.allow("skip", [s.phone.deviceId as string]);
   s.door.devices.allow("auto", [s.phone.deviceId as string]);
   const asks = "With Codex every session asks before each command and each change. That cannot be turned off yet.";

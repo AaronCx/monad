@@ -198,7 +198,11 @@ describe("one look after the other", () => {
     mkdirSync(join(bench.codexHome, "rules"));
     expect(await tried()).toEqual(["not_available", false]);
     rmSync(join(bench.codexHome, "rules"), { recursive: true });
-    expect((await tried())[0]).toBe("ready");
+    expect(await tried()).toEqual(["ready", true]);
+    expect(await tried()).toEqual(["ready", false]);
+    // Another sign-in took the place of the last one, and no look saw anything between the two.
+    utimesSync(signIn, 2, 2);
+    expect(await tried()).toEqual(["ready", true]);
     expect(left()).toEqual([]);
   }, LIMIT);
 });

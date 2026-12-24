@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { methods } from "@agentclientprotocol/sdk";
 import { MACHINE_STREAM_QUESTION, MachineResponseSchema, type Question, QuestionSchema, SessionSummarySchema } from "@aaroncx/protocol";
@@ -40,7 +40,8 @@ beforeAll(async () => {
   await on.start();
   const work = join(bench.root, "work");
   mkdirSync(work);
-  areaId = (await on.master("POST", "/v1/projects", { path: work, area: true })).json.project.id;
+  // On Windows there are no areas yet.
+  areaId = WINDOWS ? "" : (await on.master("POST", "/v1/projects", { path: work, area: true })).json.project.id;
 });
 afterAll(() => on?.close());
 
@@ -105,7 +106,7 @@ test("a start in a project: the question is on every phone and at the computer, 
   news.close();
 });
 
-test("a folder that a phone picked starts nothing of its own, through Codex, its adapter or git, and every command there asks", async () => {
+test.skipIf(WINDOWS)("a folder that a phone picked starts nothing of its own, through Codex, its adapter or git, and every command there asks", async () => {
   const picked = join(bench.root, "work", "picked");
   mkdirSync(picked);
   git(picked, "init", "-q");
@@ -286,7 +287,7 @@ describe("a Codex that is not ready", () => {
     const { backends } = await control<{ backends: Array<{ id: string; state: string; detail?: string }> }>(on.daemon, "/v1/harness");
     expect(backends[1]).toMatchObject({ id: "codex-acp", state: "not_available" });
     expect(backends[1]?.detail).toContain(`${bench.codexHome}, is something that monad does not know: rules.`);
-    await Bun.$`rm -r ${rules}`.quiet();
+    rmSync(rules, { recursive: true });
     expect((await startWith({ projectId: on.projectId })).status).toBe(200);
   });
 });

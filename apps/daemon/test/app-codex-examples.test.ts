@@ -23,10 +23,14 @@ interface Example {
   method: string;
   target: string;
   signed: boolean;
-  body?: { mode?: string };
+  body?: { folder?: object };
   status: number;
   answer: { id?: string };
 }
+
+const WINDOWS = process.platform === "win32";
+/** On Windows there are no areas yet, so nobody picks a folder of one. */
+const requests = (examples.requests as Example[]).filter(({ body }) => !(WINDOWS && body?.folder));
 
 let on: CodexMonadd;
 let areaId: string;
@@ -40,7 +44,7 @@ beforeAll(async () => {
   git(repo, "commit", "-qm", "first");
   await on.start();
   mkdirSync(join(root, "work", "notes"), { recursive: true });
-  areaId = (await on.master("POST", "/v1/projects", { path: join(root, "work"), area: true })).json.project.id;
+  areaId = WINDOWS ? examples.areaId : (await on.master("POST", "/v1/projects", { path: join(root, "work"), area: true })).json.project.id;
 });
 afterAll(() => on?.close());
 
@@ -66,7 +70,7 @@ test("each request gets the answer that the example has", async () => {
     [examples.projectId, on.projectId],
     [examples.areaId, areaId],
   ];
-  const [first] = examples.requests as [Example];
+  const [first] = requests as [Example];
   const here = (text: string) => ids.reduce((so, [theirs, ours]) => so.replaceAll(theirs, ours), text);
   const there = (value: unknown) => JSON.parse(ids.reduce((so, [theirs, ours]) => so.replaceAll(ours, theirs), JSON.stringify(value)));
   const before: Record<string, () => unknown> = {
@@ -79,7 +83,7 @@ test("each request gets the answer that the example has", async () => {
     },
   };
   const made: Example[] = [];
-  for (const { name, method, target, signed, body, answer } of examples.requests as Example[]) {
+  for (const { name, method, target, signed, body, answer } of requests) {
     await before[name]?.();
     const nonce = signed ? await on.phone.challenge() : undefined;
     const { status, json } = await on.phone.send(method, here(target), { nonce, body: here(JSON.stringify(body)) });
@@ -88,14 +92,14 @@ test("each request gets the answer that the example has", async () => {
     }
     made.push({ name, method, target, signed, ...(body === undefined ? {} : { body }), status, answer: there(json) });
   }
-  expect(alike(made)).toEqual(alike(examples.requests.map(({ signedText: _, ...request }: Example & { signedText?: string }) => request)));
+  expect(alike(made)).toEqual(alike(requests.map(({ signedText: _, ...request }: Example & { signedText?: string }) => request)));
   // The refusal of a start says what the list does.
   expect((await entry())?.hint).toBe(examples.requests.at(-1).answer.error.message);
   rmdirSync(join(on.bench.codexHome, "rules"));
 });
 
 /** On Windows another shell stands around each command. */
-test.skipIf(process.platform === "win32")("the cards, and what a phone gets of a command while it runs, are those of the example", async () => {
+test.skipIf(WINDOWS)("the cards, and what a phone gets of a command while it runs, are those of the example", async () => {
   expect((await entry())?.permissions?.filter(({ id }) => id !== "auto")).toEqual(examples.offers.filter(({ id }: { id: string }) => id !== "auto"));
   const items = examples.cards.map(({ item: [name, ...input] }: { item: string[] }): NextItem => (name === "command" ? command(input[0] as string) : patch(...input)));
   on.bench.model.next.splice(0, Number.POSITIVE_INFINITY, ...items, command(examples.command));

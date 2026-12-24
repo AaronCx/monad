@@ -535,6 +535,18 @@ describe("what was seen is kept", () => {
       expect(await looking).toBe("ready");
       expect(begun()).toBe(2);
     });
+
+    test("a look that began before the start is not enough for it: somebody can have signed in since", async () => {
+      const { look, begun, end } = looks();
+      const harnesses = set(look);
+      harnesses.list(BOX);
+      const looking = harnesses.lookFor("codex-acp").then(() => harnesses.list(BOX)[1]?.state);
+      await end({ state: "not_signed_in" });
+      await Bun.sleep(0);
+      expect(begun()).toBe(2);
+      await end({ state: "ready" });
+      expect(await looking).toBe("ready");
+    });
   });
 
   test("the end of monadd ends the look, and waits until its program is gone", async () => {
