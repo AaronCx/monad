@@ -8,7 +8,7 @@ import type { PromptRequest, PromptResponse, RequestPermissionResponse, SessionU
 import { DECIDED_BY_META_KEY, type Permissions, type PermissionsRefusal, PermissionsRefusalSchema, publicKeyOf, type SessionRecord } from "@aaroncx/protocol";
 import { removeDir } from "../../backends/test/fixtures/remove-dir.ts";
 import { DeviceStore } from "../src/devices.ts";
-import { asksAgain, PermissionsRefusedError, permissionsJudge, STOPS_ASKING, type WhatAsks, whyItAsks } from "../src/permissions.ts";
+import { asksAgain, PermissionsRefusedError, permissionsJudge, SENDER_MAY_NOT, STOPS_ASKING, type WhatAsks, whyItAsks } from "../src/permissions.ts";
 import { Projects } from "../src/projects.ts";
 import { type BackendHooks, CannotDecideError, type SessionBackend, SessionManager, SessionWriteError, type SubmittedPrompt } from "../src/session.ts";
 import { SessionStore } from "../src/store.ts";
@@ -134,8 +134,12 @@ async function setup(chosen = true, options: Partial<ConstructorParameters<typeo
     store.close();
   });
   projects.add(repo);
-  const phone = devices.add({ id: crypto.randomUUID(), name: "Pocket", keyKind: "secure-enclave", publicKey: key(), requestKey: key(), machineKeys: "keys", pairingId: crypto.randomUUID() });
-  devices.allow("auto", [phone.id]);
+  const pair = (name: string) => {
+    const added = devices.add({ id: crypto.randomUUID(), name, keyKind: "secure-enclave", publicKey: key(), requestKey: key(), machineKeys: "keys", pairingId: crypto.randomUUID() });
+    devices.allow("auto", [added.id]);
+    return added;
+  };
+  const phone = pair("Pocket");
   const { id } = await manager.create({ cwd: repo });
   const by1 = { deviceId: phone.id, name: phone.name };
   if (chosen) {
@@ -155,7 +159,7 @@ async function setup(chosen = true, options: Partial<ConstructorParameters<typeo
     return now().turns.at(-1) as Backend["turns"][number];
   };
   const log = (kind: "permissions_changed" | "error" | "turn_ended" | "update" | "permission_resolved") => store.replayKinds(id, [kind]).map(({ payload }) => payload as Record<string, unknown>);
-  return { root, repo, world, store, devices, projects, manager, backends, phone, by1, id, message, now, turn, log, idle: () => until(() => !manager.inTurn(id), "the end of the turn") };
+  return { root, repo, world, store, devices, projects, manager, backends, pair, phone, by1, id, message, now, turn, log, idle: () => until(() => !manager.inTurn(id), "the end of the turn") };
 }
 
 describe("what can decide by itself", () => {
@@ -543,14 +547,45 @@ describe("the end of it", () => {
     }
   });
 
-  test("another monadd that had the session ask is heard at the next thing that Claude does", async () => {
-    const s = await setup();
-    await s.turn();
-    const backend = s.now();
-    s.store.setPermissions(s.id, s.store.permissionsRow(s.id), null); // As that one writes it.
-    backend.update({ sessionUpdate: "tool_call", toolCallId: "a", title: "t" });
-    await s.idle();
-    expect([backend.closed, s.log("turn_ended")]).toEqual([true, [{ stopReason: "cancelled" }]]);
+  test("a phone that may not any more is heard while its message is answered, also where another one chose it, who still may", async () => {
+    const changes: Array<[string, (s: Awaited<ReturnType<typeof setup>>, backend: Backend) => void]> = [
+      ["as the computer takes it away", (s) => void expect(s.manager.recheckPermissions()).toBe(0)],
+      ["at the next thing that Claude does", (_s, backend) => backend.update({ sessionUpdate: "tool_call", toolCallId: "a", title: "t" })],
+    ];
+    for (const [when, look] of changes) {
+      const s = await setup();
+      const other = s.pair("Other");
+      await s.turn({ deviceId: other.id });
+      const backend = s.now();
+      s.devices.revoke(other.id, "computer");
+      look(s, backend);
+      await s.idle();
+      expect([when, backend.closed, s.log("turn_ended"), s.log("error"), s.log("permissions_changed").length]).toEqual([
+        when, true, [{ stopReason: "cancelled" }], [{ message: SENDER_MAY_NOT }], 1,
+      ]);
+      // What the other one chose holds for its own messages.
+      s.manager.recheckPermissions();
+      await s.turn();
+      expect([s.now().permissions, s.manager.permissionsOf(s.id).permissions]).toEqual(["auto", "auto"]);
+      s.manager.recheckPermissions();
+      expect([s.now().cancels, s.log("error").length]).toEqual([0, 1]);
+    }
+  });
+
+  test("another monadd that had the session ask is heard at the next thing that Claude does, and also where that does nothing new", async () => {
+    for (const what of ["a call", "nothing"]) {
+      const s = await setup(true, { lookAtDecidingMs: what === "a call" ? 60_000 : 20 });
+      await s.turn();
+      const backend = s.now();
+      await Bun.sleep(60);
+      expect([what, backend.cancels]).toEqual([what, 0]);
+      s.store.setPermissions(s.id, s.store.permissionsRow(s.id), null); // As that one writes it.
+      if (what === "a call") {
+        backend.update({ sessionUpdate: "tool_call", toolCallId: "a", title: "t" });
+      }
+      await s.idle();
+      expect([what, backend.closed, s.log("turn_ended"), s.log("error")]).toEqual([what, true, [{ stopReason: "cancelled" }], []]);
+    }
   });
 
   test("an hour without a message, a switch of the mode and a close end it as they end nothing asks", async () => {

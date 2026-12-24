@@ -56,6 +56,7 @@ import {
   type PermissionsFacts,
   type PermissionsJudge,
   PermissionsRefusedError,
+  SENDER_MAY_NOT,
   STOPS_ASKING,
   whyItAsks,
 } from "./permissions.ts";
@@ -545,6 +546,8 @@ const SHUTDOWN_START_WAIT_MS = 10_000;
 
 /** How long a vendor that decided by itself has to end its answer once it may not any more (stopDeciding). */
 const STOP_DECIDING_MS = 3_000;
+/** How often it is looked at whether it still may, for what another monadd changed meanwhile (checkDeciding). */
+const LOOK_AT_DECIDING_MS = 1_000;
 
 /** Why a start is aborted, or refused, once shutdown has begun. */
 const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
@@ -694,6 +697,8 @@ export interface SessionManagerOptions {
   permissionsEndMs?: number;
   /** How long a vendor that may not decide by itself any more has to end its answer (STOP_DECIDING_MS when absent). Injectable for tests. */
   stopDecidingMs?: number;
+  /** How often it is looked at whether it still may (LOOK_AT_DECIDING_MS when absent). Injectable for tests. */
+  lookAtDecidingMs?: number;
   /**
    * This monadd's process id, written on a session while it runs a turn there (`sessions.runner_pid`), so that a
    * monadd beside it on the same state directory never takes that session for stopped. process.pid when absent.
@@ -802,6 +807,7 @@ export class SessionManager {
   private readonly idleEndMs: number;
   private readonly permissionsEndMs: number;
   private readonly stopDecidingMs: number;
+  private readonly lookAtDecidingMs: number;
   private readonly pid: number;
   private readonly processAlive: (pid: number) => boolean;
   private readonly receiverOf: SessionManagerOptions["receiverOf"];
@@ -841,6 +847,7 @@ export class SessionManager {
     this.idleEndMs = options.idleEndMs ?? IDLE_END_MS;
     this.permissionsEndMs = options.permissionsEndMs ?? PERMISSIONS_END_MS;
     this.stopDecidingMs = options.stopDecidingMs ?? STOP_DECIDING_MS;
+    this.lookAtDecidingMs = options.lookAtDecidingMs ?? LOOK_AT_DECIDING_MS;
     this.pid = options.pid ?? process.pid;
     this.processAlive = options.processAlive ?? processRuns;
     this.receiverOf = options.receiverOf;
@@ -1814,11 +1821,12 @@ export class SessionManager {
   /**
    * Looks at every session in which something else than a person says yes, and ends that where the computer does not allow
    * it any more: a phone lost the right or its pairing, or a folder left the list. Whoever changes one of these calls it.
-   * A question or a message finds out by itself, also what another process changed. Returns how many ask again.
+   * A question or a message finds out by itself, also what another process changed. Returns how many ask again. An answer in
+   * which the vendor decides by itself is stopped as well where only the phone lost it whose message that is.
    */
   recheckPermissions(): number {
     const before = this.store.sessionsNotAsking().filter((id) => this.store.permissionsRow(id) !== undefined);
-    return before.filter((id) => {
+    const ended = before.filter((id) => {
       try {
         return this.permissionsNow(id) === "ask";
       } catch (error) {
@@ -1827,6 +1835,10 @@ export class SessionManager {
         return false;
       }
     }).length;
+    for (const session of this.live.values()) {
+      this.checkDeciding(session);
+    }
+    return ended;
   }
 
   /**
@@ -1905,6 +1917,41 @@ export class SessionManager {
     }
     const row = this.store.permissionsRow(id);
     return row !== undefined && this.store.ownsRun(row, this.pid) && this.whyItAsks(this.mustGet(id), to, message.deviceId) === undefined;
+  }
+
+  /**
+   * Whether the vendor may still decide by itself for the answer that runs. It asks nobody, so this is looked at as each call
+   * of its begins, as the computer takes something away, and while it runs every moment (watchDeciding): another monadd on the
+   * same database can have had the session ask. Where it may not, the answer is stopped. Never throws.
+   */
+  private checkDeciding(session: LiveSession): void {
+    const { id, deciding, message } = session;
+    if (!deciding || deciding.stopped || !session.sent || !message) {
+      return;
+    }
+    try {
+      if (this.holdsFor(id, "auto", message) || deciding.stopped) {
+        return; // Or it is over for the session, which said so itself.
+      }
+      this.stopDeciding(session);
+      const row = this.store.permissionsRow(id);
+      if (row && this.store.ownsRun(row, this.pid)) {
+        this.appendAndPublish(id, "error", { message: SENDER_MAY_NOT }); // The session stays as the other phone chose it.
+      }
+    } catch (error) {
+      console.error(`monadd: judging the answer that runs in session ${id} failed: ${errorMessage(error)}`);
+    }
+  }
+
+  private watchDeciding(session: LiveSession, deciding: Deciding): void {
+    const timer = setInterval(() => {
+      if (session.deciding === deciding && !deciding.stopped) {
+        this.checkDeciding(session);
+      } else {
+        clearInterval(timer);
+      }
+    }, this.lookAtDecidingMs);
+    timer.unref?.();
   }
 
   /**
@@ -2148,6 +2195,9 @@ export class SessionManager {
         this.store.agree(id, [[provider, mark]]); // It has the chat from here on.
       }
       session.sent = true;
+      if (deciding) {
+        this.watchDeciding(session, deciding);
+      }
     };
     try {
       let backend: SessionBackend;
@@ -3353,8 +3403,8 @@ export class SessionManager {
       const hooks: BackendHooks = {
         onUpdate: whileOpen((params) => {
           this.appendAndPublish(id, "update", withDecider(withoutRefusedCommands(record.backend, params), deciding?.asked));
-          if (deciding && params.update.sessionUpdate === "tool_call" && this.permissionsNow(id) !== "auto") {
-            this.stopDeciding(session); // Another monadd had the session ask. What ends it here does this itself.
+          if (params.update.sessionUpdate === "tool_call") {
+            this.checkDeciding(session);
           }
         }),
         requestPermission: (params, signal) => {

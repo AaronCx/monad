@@ -152,6 +152,10 @@ export function asksAgain(from: Unasked, reason: PermissionsReason, stopped = fa
   return [AGAIN[reason], ...(stopped ? ["What Claude was doing was stopped."] : []), ...(stopped || MEANWHILE.includes(reason) ? [goesOn] : [])].join(" ");
 }
 
+/** What the log says where the phone that chose it may still have the vendor decide, and the one whose message it answers may not. */
+export const SENDER_MAY_NOT =
+  "The phone that sent this message may not have Claude decide by itself any more. What Claude was doing was stopped. Commands that it has started can go on.";
+
 /** What somebody at the computer hears who writes to such a session. */
 export function onlyFromThePhone(id: string, now: Unasked): string {
   return `${now === "auto" ? "Claude decides by itself" : "Nothing asks"} in this session, so it takes messages only from the phone. To go on here: monad permissions ask ${id}`;
