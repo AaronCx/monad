@@ -307,6 +307,23 @@
       "answer": { "error": { "code": "effort_unavailable", "message": "That effort is not offered for this model." } }
     },
     {
+      "name": "an effort that no model has, and no model",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "effort": "turbo",
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-00000000000d", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n31aac26ecd2b936b1413b4274b4921fc079fecccae4b46a1dd5a46e75917317c",
+      "status": 400,
+      "answer": { "error": { "code": "effort_unavailable", "message": "That effort is not offered for this model." } }
+    },
+    {
       "name": "a command of Codex's own terminal",
       "method": "POST",
       "target": "/app/v1/sessions",

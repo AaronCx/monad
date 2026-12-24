@@ -236,7 +236,9 @@ test("what Codex cannot have is refused with a sentence, in every folder, and no
   }
   for (const place of [project, ...s.inPicked, { ...project, ownCopy: true }, {}]) {
     expect(refusal(await s.start({ ...place, model: "opus" }))).toEqual([400, "model_unavailable", "That model is not offered here."]);
-    expect(refusal(await s.start({ ...place, model: "gpt-b", effort: "high" }))).toEqual([400, "effort_unavailable", "That effort is not offered for this model."]);
+    for (const more of [{ model: "gpt-b", effort: "high" }, { effort: "none" }, { model: null, effort: "none" }]) {
+      expect(refusal(await s.start({ ...place, ...more }))).toEqual([400, "effort_unavailable", "That effort is not offered for this model."]);
+    }
     expect(refusal(await s.start(place, undefined, "/review"))).toEqual([400, "command_refused", "This command works only in Codex's own terminal."]);
   }
   for (const picked of s.inPicked) {

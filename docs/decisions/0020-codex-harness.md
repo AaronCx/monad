@@ -207,7 +207,8 @@ that is not ready has no models, or, as with Claude Code, those that the last se
 - **A start waits for a new look**, at most 20 seconds, and only a `ready` Codex starts. Any other is refused before a folder or a session is
   made, with 400 `backend_unavailable` and the sentence of the table. The refusal is not kept: the same request can come again as it is.
 - **The same rules as with Claude Code**, by the same code: a project, its own copy, a folder of an area, a plain chat, the same start sent twice, the limits.
-  Codex reads no settings of a folder, so its list of models and efforts holds in every one, and what is not in it is refused before a start.
+  Codex reads no settings of a folder, so its list of models and efforts holds in every one, and what is not in it is refused before a start. An
+  effort without a model has to be one that some model has. The model that Codex takes by itself has all of them, which a test holds.
 - **In a folder that a phone picked nothing of the folder's runs.** Codex holds every folder for untrusted and its own git finds no repository (record 0019), and
   the adapter reads nothing there. A test picks a folder with settings, hooks, rules, tool servers and git programs for both, and looks at the disk.
 - **What Codex cannot have** is refused with the sentence that the computer uses: a review and a fix (`mode_refused`), its own terminal's commands

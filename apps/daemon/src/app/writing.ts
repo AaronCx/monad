@@ -545,7 +545,9 @@ export class AppWriting {
     if (model !== undefined && offer.models !== undefined && known === undefined) {
       return no("model_unavailable");
     }
-    if (effort !== undefined && known?.efforts !== undefined && !known.efforts.includes(effort)) {
+    // Of Codex every model's are known, and one that a session takes when nobody chooses has all that any has.
+    const efforts = known === undefined && codex ? offer.models?.flatMap((choice) => choice.efforts ?? []) : known?.efforts;
+    if (effort !== undefined && efforts !== undefined && !efforts.includes(effort)) {
       return no("effort_unavailable");
     }
     return undefined;
