@@ -466,12 +466,17 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     public var cut: Bool?
     /// What is left out of it, in words.
     public var missing: String?
+    /// True where a no also ends the answer of the agent. Any other value is read all the same, so that such a card can be denied.
+    public var noEndsAnswer: JSONValue?
     /// The card says something that this version of the app has no place for.
     public private(set) var hasMore = false
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case title, tool, kind, command, folder, reason, changes, paths, choices, cut, missing
+        case title, tool, kind, command, folder, reason, changes, paths, choices, cut, missing, noEndsAnswer
     }
+
+    /// The computer says that a no ends the answer. Where it says nothing, nobody knows.
+    public var endsWithNo: Bool { noEndsAnswer == .bool(true) }
 
     /// What the app asks, in its own words: by what is on the card, because the kind is only what the agent calls it. A search
     /// of the web is a fetch too, and has no address. A delete or a move can come with a diff, and is more than a change.
@@ -587,9 +592,11 @@ public struct QuestionCard: Codable, Hashable, Sendable {
     private func isKnown(_ card: JSONValue) -> Bool {
         func has(_ value: JSONValue, only known: Set<String>) -> Bool { known.isSuperset(of: (value.object ?? [:]).keys) }
         let choiceKinds: Set<Choice.Kind> = [.allowOnce, .allowAlways, .rejectOnce, .rejectAlways]
-        return has(card, only: Set(CodingKeys.allCases.map(\.rawValue)))
+        // What is said with true is said so, or not at all.
+        func isTrue(_ value: JSONValue?) -> Bool { [nil, .bool(true)].contains(value) }
+        return has(card, only: Set(CodingKeys.allCases.map(\.rawValue))) && isTrue(card["noEndsAnswer"])
             && ["kind", "command", "changes", "paths"].allSatisfy { card[$0] != .null }
-            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new", "whole"]) && [nil, .bool(true)].contains($0["whole"]) }
+            && (card["changes"]?.array ?? []).allSatisfy { has($0, only: ["path", "old", "new", "whole", "part"]) && isTrue($0["whole"]) && isTrue($0["part"]) }
             && (card["choices"]?.array ?? []).allSatisfy { has($0, only: ["id", "name", "kind"]) }
             && choices.allSatisfy { choiceKinds.contains($0.kind) }
     }

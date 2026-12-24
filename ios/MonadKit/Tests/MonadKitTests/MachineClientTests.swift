@@ -675,6 +675,10 @@ final class Counter: Transport, @unchecked Sendable {
         #""changes":[{"path":"a","old":"b","new":"c","whole":false}],"#, #""changes":[{"path":"a","old":"b","new":"c","whole":null}],"#,
         #""changes":[{"path":"a","old":"b","new":"c","whole":"true"}],"#, #""changes":[{"path":"a","old":"b","new":"c","whole":1}],"#,
         #""changes":[{"path":"a","new":"c"},{"path":"b","new":"c","whole":{"yes":true}}],"#, #""whole":true,"#,
+        // The same for a part, and for a no that ends the answer.
+        #""changes":[{"path":"a","old":"b","new":"c","part":false}],"#, #""changes":[{"path":"a","old":"b","new":"c","part":null}],"#,
+        #""changes":[{"path":"a","new":"c"},{"path":"a","old":"b","new":"c","part":"yes"}],"#, #""part":true,"#,
+        #""noEndsAnswer":false,"#, #""noEndsAnswer":null,"#, #""noEndsAnswer":1,"#, #""noEndsAnswer":{"yes":true},"#,
     ]) func aCardThatIsNotWholeCannotBeAllowed(more: String) async throws {
         let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#
         let whole = try QuestionCard(reading: #"{"title":"x","folder":"/w","# + choices)
@@ -697,11 +701,23 @@ final class Counter: Transport, @unchecked Sendable {
         #""kind":"edit","changes":[{"path":"a","old":null,"new":""},{"path":"b","old":"before","new":"after"}],"#,
         #""command":"echo example","changes":[{"path":"a","new":"b"}],"#,
         #""changes":[{"path":"a","old":"b","new":"c","whole":true},{"path":"b","new":"c","whole":true}],"#,
+        #""changes":[{"path":"a","old":"b","new":"c","part":true},{"path":"a","old":"d","new":"e","part":true}],"noEndsAnswer":true,"#,
     ]) func aCompleteActionCanBeAllowed(more: String) throws {
         let card = try QuestionCard(
             reading: #"{"title":"Example","folder":"/w",\#(more)"choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"n","name":"No","kind":"reject_once"}]}"#)
         #expect(card.allowOnce?.id == "y")
         #expect(card.reject?.id == "n")
+    }
+
+    /// Several places of one file come as several changes. They are one file.
+    @Test func aCardSaysThatANoEndsTheAnswer() throws {
+        let change = #""changes":[{"path":"a","old":"b","new":"c","part":true},{"path":"a","old":"d","new":"e","part":true}],"#
+        let choices = #""choices":[{"id":"y","name":"Yes","kind":"allow_once"},{"id":"cancel","name":"No, and tell it what to do","kind":"reject_once"}]}"#
+        for (field, isSaid) in [(#""noEndsAnswer":true,"#, true), (#""noEndsAnswer":1,"#, false), ("", false)] {
+            let card = try QuestionCard(reading: #"{"title":"Change a","kind":"edit","folder":"/w",\#(change)\#(field)\#(choices)"#)
+            #expect(card.endsWithNo == isSaid)
+            #expect(card.heading == "Change this file?" && card.changes?.count == 2)
+        }
     }
 
     @Test func aCardWithAnUnfamiliarChoiceCanOnlyBeDenied() async throws {

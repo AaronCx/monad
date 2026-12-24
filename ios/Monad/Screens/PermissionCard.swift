@@ -97,6 +97,10 @@ struct PermissionCard: View {
                 subject(card)
                 if let why = card.whyNotWhole { notWhole(why, card.missing) }
                 let (yes, no) = isReadOnly ? (nil, nil) : (card.allowOnce, card.reject)
+                // Not in the box that scrolls: a no needs nothing read.
+                if no != nil, card.endsWithNo {
+                    Text("Deny also ends the agent's answer.").font(.footnote).foregroundStyle(Look.ink).fixedSize(horizontal: false, vertical: true)
+                }
                 ButtonPair {
                     if no != nil { deny }
                     if yes != nil { allow }

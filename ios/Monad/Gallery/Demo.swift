@@ -224,6 +224,16 @@ final class Demo {
         await tower.ask(["title": "Search \"tile cache sizes\"", "kind": "fetch", "folder": "~/code/atlas", "choices": choices], in: sessions["notes"]!)
     }
 
+    /// Two places of one file, as an agent sends them that shows no more of it, and whose answer ends with a no.
+    func askInParts() async {
+        await studio.ask(
+            ["title": "Change src/tiles.ts", "kind": "edit", "folder": "~/code/atlas", "noEndsAnswer": true,
+             "choices": [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "cancel", "name": "No, and tell it what to do", "kind": "reject_once"]],
+             "changes": [["path": "src/tiles.ts", "old": "const size = 256\n", "new": "const size = 512\n", "part": true],
+                         ["path": "src/tiles.ts", "old": "", "new": "export const retries = 3\n", "part": true]]],
+            in: sessions["warm"]!)
+    }
+
     /// A question to change a file, and a little later the same question with a second change to the same file.
     func askAndChange(after wait: Duration) async {
         let choices: JSONValue = [["id": "y", "name": "Yes", "kind": "allow_once"], ["id": "n", "name": "No", "kind": "reject_once"]]
@@ -333,6 +343,7 @@ struct DemoScreen: View {
                 case "folder": await demo.askInLongFolder()
                 case "more": await demo.askMore()
                 case "odd": await demo.askOddly()
+                case "parts": await demo.askInParts()
                 case "row": await demo.askInARow()
                 case "changes": await demo.askAndChange(after: .seconds(8))
                 default: break

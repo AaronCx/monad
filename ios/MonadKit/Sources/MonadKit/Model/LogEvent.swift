@@ -323,6 +323,8 @@ public struct FileChange: Codable, Hashable, Sendable {
     /// True where monadd read the file: it has the old text, and both texts are whole lines of it, the next one included where
     /// that would move up. On a card nothing else than true is known. It is read all the same, so that such a card can be denied.
     public var whole: JSONValue?
+    /// True where the computer says that this is one place of the file and not all of it. Another one can come with the same path.
+    public var part: JSONValue?
 
     public init(path: String, old: String?, new: String, skipped: Int? = nil) {
         self.path = path

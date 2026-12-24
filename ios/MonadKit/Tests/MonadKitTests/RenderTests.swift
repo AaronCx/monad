@@ -476,6 +476,12 @@ private func plain(_ blocks: [MarkdownBlock]) -> [String] {
             #expect(try diff(change).aboutOldText?.hasPrefix(Self.part) == true)
             #expect(try diff(change + #","whole":true"#).aboutOldText?.contains(Self.part) != true)
         }
+        // Lines that only come in have a place in the file too, which is not shown, and their first one is not its line 1.
+        #expect(try diff(#""old":"","new":"a\n""#).aboutOldText == nil)
+        #expect(try diff(#""old":"","new":"a\n","part":true"#).aboutOldText == "\(Self.part) \(Self.numbers)")
+        #expect(try diff(#""old":"a\n","new":"b\n","part":true"#).aboutOldText?.hasPrefix(Self.part) == true)
+        // One that is said to be both is taken for a part.
+        #expect(try diff(#""old":"a\n","new":"b\n","whole":true,"part":true"#).aboutOldText?.hasPrefix(Self.part) == true)
         // Of a last line that gets its end or loses it only the text stays.
         for (old, new, end) in [("a\nb", "a\nb\n", "The last line now ends with a line break."), ("a\nb\n", "a\nb", "The last line no longer ends with a line break.")] {
             let diff = LineDiff(from: old, to: new, isWhole: true)

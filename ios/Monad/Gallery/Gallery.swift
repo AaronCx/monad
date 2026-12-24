@@ -85,6 +85,9 @@ enum Gallery {
             Shot("17-settings") { busy in NavigationStack { SettingsScreen(app: busy.app) {} } },
             Shot("18-session") { busy in NavigationStack { SessionScreen(talk: busy.upload) {} } },
             Shot("19-changes") { busy in NavigationStack { ChangesScreen(changes: ChangesModel(busy.upload)) } },
+            parts("83-card-of-parts"),
+            // The whole card, however large the letters are.
+            parts("83-card-of-parts-large", size: tall(2000), type: .accessibility3),
         ]
         let notices = [
             notice("10-unreachable", isAway: true) { await $0.studio.set(isReachable: false) },
@@ -293,6 +296,18 @@ enum Gallery {
 
     private static func reach(_ name: String, _ isSo: () async -> Bool) async throws {
         guard await Demo.comes(isSo) else { throw NotReached(name: name) }
+    }
+
+    /// A question about two places of one file, alone in the list of what waits.
+    private static func parts(_ name: String, size: CGSize = folded, type: DynamicTypeSize = .large) -> Shot {
+        Shot(name, size: size, type: type, stage: {
+            let demo = Demo(pace: .milliseconds(1))
+            await demo.start()
+            await demo.askInParts()
+            @MainActor func items() -> [QuestionItem] { demo.app.questions.filter { $0.card?.endsWithNo == true } }
+            guard await Demo.comes({ !items().isEmpty }) else { throw NotReached(name: name) }
+            return Stage(view: AnyView(QuestionList(items: items(), now: demo.app.environment.now()) { _, _, _ in }))
+        })
     }
 
     /// With a way back, as it is when one comes from the list.
