@@ -126,6 +126,8 @@ private struct LevelScreen: View {
         // Without the bar below, which covers what scrolls under it.
         .measuresVisibleArea()
         .bottomBar(isShown: !isGone && (folder.hasButton || folder.problem != nil || count != nil)) { foot }
+        // Once more inside the search, or it goes to the middle while something is looked for.
+        .titleAtTheLeft()
         // At the top and always there, so nobody wonders where other rows are. Below, a folded phone lays the field over the button.
         .searchable(text: $folder.search, placement: .navigationBarDrawer(displayMode: .always))
         .navigationTitle(folder.title).navigationBarTitleDisplayMode(.inline)
