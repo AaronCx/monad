@@ -106,6 +106,8 @@ public actor FakeMachine: Transport {
 
     /// A request as the routes see it: its sender is known, and its body out of the seal.
     private struct Asking {
+        /// Its place among all that arrived.
+        let number: Int
         let method: String
         let target: String
         /// Behind "/app/v1".
@@ -151,6 +153,9 @@ public actor FakeMachine: Transport {
     /// What each start made, by the phone and the id of its first message, and why that failed.
     private var starts: [String: (body: Data, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
     private var harnesses: FakeHarnesses
+    private var arrived = 0
+    /// Of the last choice that a phone made in each session, its place among all that arrived.
+    private var chosen: [String: Int] = [:]
     /// Nil is a computer without folders-v1.
     private var folders: FakeFolders?
     private var platform = "darwin"
@@ -597,7 +602,20 @@ public actor FakeMachine: Transport {
     public func set(providers: [Provider]?) { harnesses.set(providers) }
 
     /// The next answer still has what was seen last, and with it a look begins that finds these.
-    public func look(finds backends: [JSONValue]) { harnesses.found = backends }
+    public func look(finds backends: [JSONValue]) { harnesses.found = { $0.set(backends) } }
+    /// The same with the settings of monad's own loop and the servers that are there by then.
+    public func look(finds providers: [Provider]) { harnesses.found = { $0.set(providers) } }
+
+    /// A server takes its time. Whoever names a model that the list does not have waits from now on until the look is over, in monadd for 2 s at
+    /// most. Everybody else gets an answer meanwhile.
+    public func holdLook() { heldLook = heldLook ?? [] }
+    public var isLooking: Bool { heldLook?.isEmpty == false }
+    public func letLookEnd() {
+        let go = heldLook ?? []
+        heldLook = nil
+        go.forEach { $0.resume() }
+    }
+    private var heldLook: [CheckedContinuation<Void, Never>]?
 
     /// An older computer has fewer of "harness-v1", "options-v1", "providers-v1" and "details-v1", or none.
     public func set(harnessCapabilities: [String]) { harnesses.capabilities = harnessCapabilities }
@@ -641,8 +659,7 @@ public actor FakeMachine: Transport {
         if !isReachable { throw URLError(.cannotConnectToHost) }
         if let page = page(request) { return page }
         let name = note(request)
-        let answer = come(request, name)
-        try arrive()
+        let answer = try await come(request, name)
         if let held, request.url?.path().hasSuffix(held.path) == true { await withCheckedContinuation { self.held?.go.append($0) } }
         return answer
     }
@@ -652,37 +669,28 @@ public actor FakeMachine: Transport {
         if let (data, head) = page(request) { return (head, AsyncThrowingStream { $0.yield(data); $0.finish() }) }
         let name = note(request)
         var opened: AsyncThrowingStream<Data, any Error>?
-        let (data, head) = come(request, name, &opened)
-        try arrive()
+        let (data, head) = try await come(request, name, &opened)
         return (head, opened ?? AsyncThrowingStream { $0.yield(data); $0.finish() })
     }
 
-    private func come(_ request: URLRequest, _ name: String) -> (Data, HTTPURLResponse) {
+    private func come(_ request: URLRequest, _ name: String) async throws -> (Data, HTTPURLResponse) {
         var none: AsyncThrowingStream<Data, any Error>?
-        return come(request, name, &none)
+        return try await come(request, name, &none)
     }
 
     /// The whole answer to a request, or the headers of the stream that it asks for.
-    private func come(_ request: URLRequest, _ name: String, _ stream: inout AsyncThrowingStream<Data, any Error>?) -> (Data, HTTPURLResponse) {
-        guard let index = plans.firstIndex(where: { Self.isOne(name, of: $0.route) }) else { return admit(request, &stream) }
-        switch plans[index].fate {
-        case .refused: return admit(request, plan: index, &stream)
-        case .twice:
-            _ = admit(request, &stream)
-            stream = nil
-        case .lost: isLost = true
-        }
+    private func come(_ request: URLRequest, _ name: String, _ stream: inout AsyncThrowingStream<Data, any Error>?) async throws -> (Data, HTTPURLResponse) {
+        guard let index = plans.firstIndex(where: { Self.isOne(name, of: $0.route) }) else { return await admit(request, &stream) }
+        let fate = plans[index].fate
+        if case .refused = fate { return await admit(request, plan: index, &stream) }
         plans.remove(at: index)
-        return admit(request, &stream)
-    }
-    /// The answer that was made last does not arrive.
-    private var isLost = false
-    private func arrive() throws {
-        defer { isLost = false }
-        if isLost { throw URLError(.networkConnectionLost) }
+        _ = await admit(request, &stream)
+        if case .lost = fate { throw URLError(.networkConnectionLost) }
+        stream = nil
+        return await admit(request, &stream)
     }
 
-    private func admit(_ request: URLRequest, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?) -> (Data, HTTPURLResponse) {
+    private func admit(_ request: URLRequest, plan: Int? = nil, _ stream: inout AsyncThrowingStream<Data, any Error>?) async -> (Data, HTTPURLResponse) {
         switch door.admit(request, now: now, sender) {
         case .refused(let data, let head): return (data, head)
         case .admitted(let asked, let body):
@@ -692,6 +700,7 @@ public actor FakeMachine: Transport {
                 if ran { _ = answer(asking) }
                 return door.refuse(asked, status, code)
             }
+            await lookFor(asking)
             if isStream(asking) {
                 let (head, first, sealer) = door.stream(asked)
                 stream = listen(asking, first: first, sealer: sealer)
@@ -700,6 +709,15 @@ public actor FakeMachine: Transport {
             let (status, said) = answer(asking)
             return door.answer(asked, status: status, body: said)
         }
+    }
+
+    /// monadd looks for a model of its own loop that a start or a choice names and that is not in its list. All else is judged after that.
+    private func lookFor(_ asking: Asking) async {
+        guard ["POST sessions", "PUT options", "POST provider"].contains("\(asking.method) \(asking.path.last ?? "")"),
+            let backend = asking.body["backend"]?.string, FakeHarnesses.loop(backend) != nil, !harnesses.isOffered(backend, to: asking.path.dropFirst().first ?? "")
+        else { return }
+        if heldLook != nil { await withCheckedContinuation { heldLook?.append($0) } }
+        harnesses.look()
     }
 
     /// By its name in `requests`.
@@ -816,8 +834,9 @@ public actor FakeMachine: Transport {
             let sides = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { $0.removingPercentEncoding ?? "" }
             return (sides[0], sides.count == 2 ? sides[1] : "")
         }
+        arrived += 1
         return Asking(
-            method: request.method, target: request.target, path: Self.path(String(parts[0])), query: Dictionary(pairs) { $1 }, data: body, sender: asked.id,
+            number: arrived, method: request.method, target: request.target, path: Self.path(String(parts[0])), query: Dictionary(pairs) { $1 }, data: body, sender: asked.id,
             approval: asked.approval)
     }
 
@@ -1051,7 +1070,7 @@ public actor FakeMachine: Transport {
             case ("GET", "options", 3): return harnesses.capabilities.contains("options-v1") ? (200, options(of: id)) : nothing
             case ("PUT", "options", 3):
                 guard harnesses.capabilities.contains("options-v1") else { return nothing }
-                do { return try change(id, to: FakeHarnesses.change(in: body, knowsProviders: harnesses.capabilities.contains("providers-v1")), by: device) }
+                do { return try change(id, to: FakeHarnesses.change(in: body, knowsProviders: harnesses.capabilities.contains("providers-v1")), by: device, at: asking.number) }
                 catch { return (error.status, error.body) }
             case ("POST", "provider", 3):
                 guard harnesses.capabilities.contains("providers-v1") else { return nothing }
@@ -1059,7 +1078,7 @@ public actor FakeMachine: Transport {
                     guard let fields = body.object, fields.count == 3, let backend = fields["backend"]?.string, (1...300).contains(backend.utf16.count),
                         Self.isRead(.object(fields.filter { $0.key != "backend" }))
                     else { return Self.invalid }
-                    return change(id, to: .backend(backend), with: body, by: device)
+                    return change(id, to: .backend(backend), with: body, by: device, at: asking.number)
                 }
             case ("POST", "permissions", 4):
                 guard settled[path[3]] != nil || questions.contains(where: { $0.key == path[3] && $0.sessionId == id }) else { return Self.gone }
@@ -1169,11 +1188,13 @@ public actor FakeMachine: Transport {
         return .object(fields)
     }
 
-    /// What a phone asks for. One that is closed is called closed, although nobody can write to it either.
-    private func change(_ session: String, to change: ChangeOptions, with agreement: JSONValue? = nil, by device: String) -> (Int, JSONValue) {
+    /// What a phone asks for. One that is closed is called closed, although nobody can write to it either. `number`: the place of the request. While
+    /// it waited for a look, a later one can have been taken, and then this one changes nothing and the answer says what holds.
+    private func change(_ session: String, to change: ChangeOptions, with agreement: JSONValue? = nil, by device: String, at number: Int) -> (Int, JSONValue) {
         guard let summary = talks[session]?.summary, let now = choice(of: session) else { return Self.nothing }
         if summary.state == .closed { return (409, Self.refusal("session_closed", "This session is closed.")) }
         guard summary.writable else { return (403, Self.refusal("not_writable", "A phone can read this session but not write to it.")) }
+        if chosen[session] ?? 0 > number { return (200, options(of: session)) }
         var who: [String: JSONValue] = ["by": .string(devices[device]?.name ?? ""), "deviceId": .string(device)]
         do {
             if let backend = change.backend {
@@ -1188,6 +1209,7 @@ public actor FakeMachine: Transport {
                 choose(next, in: session, by: who)
             }
         } catch { return (error.status, error.body) }
+        chosen[session] = number
         return (200, options(of: session))
     }
 

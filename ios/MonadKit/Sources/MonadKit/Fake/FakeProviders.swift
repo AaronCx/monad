@@ -3,39 +3,52 @@ import CryptoKit
 import Foundation
 
 extension FakeMachine {
-    /// A provider as the settings of monad's own loop have it. "anthropic", "openai" and "openrouter" are the companies at their own address unless
-    /// there is another one, and any other provider needs one.
+    /// A provider as the settings of monad's own loop have it, or a server that monadd found. "anthropic", "openai" and "openrouter" are the
+    /// companies at their own address unless there is another one, and "ollama" is the one on this computer. Any other provider needs an address.
     public struct Provider: Sendable {
         public var id: String
-        /// Those that the settings name.
+        /// Those that the settings name, and those that the server has.
         public var models: [String]
         /// Any words for a place: other words are another server.
         public var address: String?
         public var isHere: Bool
         /// With a key it is paid by use, and a company cannot be used without one.
         public var hasKey: Bool
-        /// Whether the server is on, which only one on this computer is asked for.
+        /// Whether the server is on.
         public var isRunning: Bool
+        /// How many models the server has of which it has not said yet what they can do.
+        public var unsaid: Int
+        /// The models of the server that monadd does not offer: "2 models of ollama: 1 cannot use tools, 1 runs at another company".
+        public var leavesOut: String?
 
-        public init(_ id: String, _ models: [String], address: String? = nil, isHere: Bool = false, hasKey: Bool = false, isRunning: Bool = true) {
+        public init(
+            _ id: String, _ models: [String], address: String? = nil, isHere: Bool = false, hasKey: Bool = false, isRunning: Bool = true, unsaid: Int = 0,
+            leavesOut: String? = nil
+        ) {
             (self.id, self.models, self.address, self.isHere) = (id, models, address, isHere)
-            (self.hasKey, self.isRunning) = (hasKey, isRunning)
+            (self.hasKey, self.isRunning, self.unsaid, self.leavesOut) = (hasKey, isRunning, unsaid, leavesOut)
+            if isFoundOllama { self.isHere = true }
         }
     }
 }
 
-/// In the words of monadd: `providerOf`, `harnessList` and `lookAt` in apps/daemon/src/harnesses.ts, `nativeSetup` and `addressMark` in
-/// packages/backends/src/native/provider.ts.
+/// In the words of monadd: `providerOf`, `harnessList`, `standing`, `unsaid`, `withoutModel`, `leftOut` and `lookAt` in
+/// apps/daemon/src/harnesses.ts, `nativeSetup` and `addressMark` in packages/backends/src/native/provider.ts.
 extension FakeMachine.Provider {
     private static let companies = ["anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter"]
     static let harness: JSONValue = ["id": "monad", "name": "monad"]
+    /// Of the addresses that no settings name: a company's own, and that of the Ollama on the computer.
+    static let fixedMarks = ["company", "6f6c6c616d610000"]
 
     private var company: String? { address == nil ? Self.companies[id] : nil }
-    var isSetUp: Bool { address != nil || company != nil && hasKey }
+    private var isFoundOllama: Bool { id == "ollama" && address == nil }
+    var isSetUp: Bool { address != nil || isFoundOllama || company != nil && hasKey }
+    /// Whether monadd asks it for its models. It asks nobody who wants a key.
+    private var isAsked: Bool { isSetUp && !hasKey && id != "openai-compatible" }
 
     /// Who gets a chat there. Nil without an address.
     func who(on machine: String) -> JSONValue? {
-        guard address != nil || company != nil else { return nil }
+        guard address != nil || isFoundOllama || company != nil else { return nil }
         let who = company
             ?? (id == "openai-compatible" ? "The model server that is set up in monad's settings on \(machine)"
                 : Self.companies[id] != nil ? "The server that is set up on \(machine) under the name \(id)"
@@ -48,47 +61,66 @@ extension FakeMachine.Provider {
         return [
             "id": .string(id), "name": .string(company ?? id), "here": .bool(isHere), "paid": .bool(isPaid),
             "ask": .string("\(who) \(gets): your messages, the answers, and what the tools read and wrote, files included. \(price)"),
-            "mark": .string(address.map { String(SHA256.hex(Data("\(machine) \($0)".utf8)).prefix(16)) } ?? "company"),
+            "mark": .string(address.map { String(SHA256.hex(Data("\(machine) \($0)".utf8)).prefix(16)) } ?? Self.fixedMarks[isFoundOllama ? 1 : 0]),
         ]
     }
 
-    /// One of its models as the list has it. How a server on this computer stands is not known of one that the settings do not name.
+    /// What is said of a server that is off.
+    private var isOff: JSONValue {
+        .string(isHere ? "The \(id == "openai-compatible" ? "model server" : "server \(id)") on the computer does not answer. Start it there." : "\(id) does not answer. It may be off or asleep.")
+    }
+
+    /// One of its models as the list has it. How a server on this computer stands is not known of one that the list does not have.
     func entry(_ model: String, on machine: String, isListed: Bool = true) -> JSONValue {
         var fields: [String: JSONValue] = [
             "id": .string("native:\(id)/\(model)"), "name": .string(model), "harness": Self.harness, "models": [["id": .string(model), "name": .string(model)]],
-            "state": !isHere ? "ready" : !isListed ? "unknown" : isRunning ? "ready" : "unreachable",
+            "state": !isListed && isHere ? "unknown" : "ready",
         ]
         fields["provider"] = who(on: machine)
-        if isListed, isHere, !isRunning {
-            fields["hint"] = .string("The \(id == "openai-compatible" ? "model server" : "server \(id)") on the computer does not answer. Start it there.")
-        }
+        if isListed, !isRunning, isHere || isAsked { (fields["state"], fields["hint"]) = ("unreachable", isOff) }
         return .object(fields)
     }
 
-    /// Its models, or that they cannot be used.
-    func entries(on machine: String) -> [JSONValue] {
-        if isSetUp || models.isEmpty { return models.map { entry($0, on: machine) } }
-        let which = models.count == 1 ? "A model of \(id) is" : "\(models.count) models of \(id) are"
-        var fields: [String: JSONValue] = [
-            "id": .string("native:\(id)"), "name": .string(id), "harness": Self.harness, "state": "not_installed",
-            "hint": .string("\(which) not set up for monad. On the computer run: monad harness"),
-        ]
+    /// One that no session can name.
+    private func entry(_ state: JSONValue, _ hint: JSONValue, on machine: String) -> JSONValue {
+        var fields: [String: JSONValue] = ["id": .string("native:\(id)"), "name": .string(id), "harness": Self.harness, "state": state, "hint": hint]
         fields["provider"] = who(on: machine)
-        return [.object(fields)]
+        return .object(fields)
+    }
+
+    /// That its models cannot be used.
+    private func unready(on machine: String) -> JSONValue? {
+        if isSetUp || models.isEmpty { return nil }
+        let which = models.count == 1 ? "A model of \(id) is" : "\(models.count) models of \(id) are"
+        return entry("not_installed", .string("\(which) not set up for monad. On the computer run: monad harness"), on: machine)
+    }
+
+    /// The server beside its models, where there is something to say of it.
+    private func server(on machine: String) -> JSONValue? {
+        if !isAsked { return nil }
+        if !isRunning { return models.isEmpty ? entry("unreachable", isOff, on: machine) : nil }
+        if unsaid > 0 {
+            return entry("unknown", .string("\(id) has not said yet what \(unsaid) of its models can do. Open the list again in a moment."), on: machine)
+        }
+        if models.isEmpty {
+            let hint = "\(id) has no model that monad can work with. On \(isHere ? "the" : "that") computer run: ollama pull qwen3:8b"
+            return entry("not_installed", .string(hint), on: machine)
+        }
+        return leavesOut.map { entry("not_installed", .string("monad leaves out \($0)."), on: machine) }
     }
 
     /// The whole list of the loop. Nil for settings that cannot be read.
     static func list(_ providers: [Self]?, on machine: String) -> [JSONValue] {
         func none(_ hint: JSONValue) -> [JSONValue] { [["id": "native", "name": "monad", "harness": harness, "state": "not_installed", "hint": hint]] }
         guard let providers else { return none("monad cannot read its providers.json. On the computer run: monad harness") }
-        let entries = providers.flatMap { $0.entries(on: machine) }
-        // Those that cannot be used stand behind the others.
-        let (good, bad) = (entries.filter { $0["models"] != nil }, entries.filter { $0["models"] == nil })
-        return entries.isEmpty ? none("No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic") : good + bad
+        // What cannot be chosen stands behind the models.
+        let entries = providers.filter(\.isSetUp).flatMap { one in one.models.map { one.entry($0, on: machine) } }
+            + providers.compactMap { $0.unready(on: machine) } + providers.compactMap { $0.server(on: machine) }
+        return entries.isEmpty ? none("No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic") : entries
     }
 }
 
-/// Who gets a chat, and who may. The rules are monadd's: `setBackend` and `ownModels` in apps/daemon/src/app/writing.ts, `moveTo`, `comesToCompany`
+/// Who gets a chat, and who may. The rules are monadd's: `setBackend` and `ownModels` in apps/daemon/src/app/writing.ts, `moveTo`, `comesUnasked`
 /// and `mustBeAgreed` in packages/engine/src/session.ts.
 extension FakeHarnesses {
     /// Where a session goes, and what the person agreed to with it where that provider was new to the chat.
@@ -137,23 +169,25 @@ extension FakeHarnesses {
         agreed[session, default: [:]][loop.provider] = mark
     }
 
-    /// Whether the name leads to the company itself now, though the chat was at a server of the settings.
-    private func comesToCompany(_ session: String, _ provider: String) -> Bool {
-        guard let last = agreed[session]?[provider] else { return false }
-        return last != "company" && who(provider)?["mark"] == "company"
+    /// Whether the name leads to the company itself now, or to the Ollama on the computer, though the chat was at a server of the settings.
+    private func comesUnasked(_ session: String, _ provider: String) -> Bool {
+        guard let last = agreed[session]?[provider], let mark = who(provider)?["mark"]?.string else { return false }
+        return last != mark && FakeMachine.Provider.fixedMarks.contains(mark)
     }
+
+    /// Whether the list has this model, or the session its own.
+    func isOffered(_ backend: String, to session: String) -> Bool { (backends + own(of: session)).contains { $0["id"]?.string == backend && $0["models"] != nil } }
 
     /// A model of the loop by its whole id. Nil where nothing changes. `agreement`: the sentence and the mark that a person signed.
     mutating func move(
         _ session: String, on now: Choice, to backend: String, with agreement: JSONValue? = nil, by device: String, at time: Int64
     ) throws(Refusal) -> Move? {
-        let offered = (backends + own(of: session)).contains { $0["id"]?.string == backend && $0["models"] != nil }
-        guard offered, let from = Self.loop(now.backend), !from.hasAddress, let to = Self.loop(backend) else { throw .model }
+        guard isOffered(backend, to: session), let from = Self.loop(now.backend), !from.hasAddress, let to = Self.loop(backend) else { throw .model }
         let recent = recentChanges(by: device, at: time)
         guard recent.count < 10 else { throw .tooOften }
         let who = who(to.provider), mark = who?["mark"]?.string, moves = from.provider != to.provider
         if moves, who == nil { throw .model }
-        let isNew = moves || agreement != nil ? agreed[session]?[to.provider] != mark : comesToCompany(session, to.provider)
+        let isNew = moves || agreement != nil ? agreed[session]?[to.provider] != mark : comesUnasked(session, to.provider)
         if let agreement { guard Self.isSame(agreement, who) else { throw .agreement } } else if isNew { throw .agreement }
         let next = Choice(backend: backend, model: to.model)
         if next == now, !isNew { return nil }
@@ -184,7 +218,7 @@ extension FakeHarnesses {
         if settings != nil, !isSetUp(loop.provider) {
             return Complaint(option: .model, message: "monad cannot use \(loop.provider) as it is set up now. On the computer run: monad harness")
         }
-        if !comesToCompany(session, loop.provider) { return nil }
+        if !comesUnasked(session, loop.provider) { return nil }
         return Complaint(option: .model, message: "Nobody has agreed yet that \(loop.provider) gets this chat as it is set up now. To agree, choose its model again")
     }
 }

@@ -84,28 +84,82 @@ struct FakeChat {
 
     // MARK: The list
 
-    /// Word for word what monadd says of the same settings, in the example that the phone's reader is tested with.
-    @Test func theListSaysWhoGetsAChat() async throws {
+    /// Settings, and the example of monadd that has the same ones, by how its name begins.
+    private static let examples: [(String, [Provider])] = [
+        (
+            "models of a company",
+            [
+                Provider("anthropic", ["claude-x"], hasKey: true), Provider("openrouter", ["anthropic/claude-x"], hasKey: true),
+                Provider("openai", ["gpt-x"], address: "a gateway", hasKey: true), Provider("pc", ["qwen3:8b"], address: "one"),
+                Provider("studio", ["llama"], address: "here", isHere: true, isRunning: false), Provider("opanai", ["gpt-x"]),
+            ]
+        ),
+        ("models of an Ollama that the file gives no address", [Provider("ollama", ["qwen3:8b", "llama3.2:3b"])]),
+        (
+            "models that Ollama on the computer and on another one have",
+            [
+                Provider("ollama", ["qwen3:8b", "llama3.2:1b"], leavesOut: "2 models of ollama: 1 cannot use tools, 1 runs at another company"),
+                Provider("pc", ["qwen3:8b"], address: "one"),
+            ]
+        ),
+        (
+            "servers that are off",
+            [
+                Provider("mini", ["qwen3:8b"], address: "two"), Provider("ollama", ["qwen3:8b"], isRunning: false),
+                Provider("pc", [], address: "one", isRunning: false),
+            ]
+        ),
+        ("an Ollama that has no model yet", [Provider("ollama", [])]),
+        ("an Ollama that was asked a moment ago", [Provider("ollama", [], unsaid: 2)]),
+    ]
+
+    /// Word for word what monadd says of the same settings, in the examples that the phone's reader is tested with.
+    @Test(arguments: examples.map(\.0)) func theListSaysWhoGetsAChat(name: String) async throws {
         let studio = FakeMachine(name: "Build box", address: "build-box")
-        await studio.set(providers: [
-            Provider("anthropic", ["claude-x"], hasKey: true), Provider("openrouter", ["anthropic/claude-x"], hasKey: true),
-            Provider("openai", ["gpt-x"], address: "a gateway", hasKey: true), Provider("pc", ["qwen3:8b"], address: "one"),
-            Provider("studio", ["llama"], address: "here", isHere: true, isRunning: false), Provider("opanai", ["gpt-x"]),
-        ])
+        await studio.set(providers: try #require(Self.examples.first { $0.0 == name }).1)
         let list = try await Self.phone(studio).machine().backends?.dropFirst().map { $0 } ?? []
         struct Examples: Decodable { struct One: Decodable { var name: String; var answer: MachineInfo }; var examples: [One] }
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
-        let monadd = try #require(examples.first { $0.name.hasPrefix("models of a company") }?.answer.backends?.dropFirst())
-        // The mark of an address is of a secret that each computer has for itself.
+        let monadd = try #require(examples.first { $0.name.hasPrefix(name) }?.answer.backends?.dropFirst())
+        let fixed: Set = ["company", "6f6c6c616d610000"]
+        // The mark of an address is of a secret that each computer has for itself. How much a model holds is not played, nor a model that its server
+        // does not have and that the settings name.
         func plain(_ list: some Sequence<MachineInfo.Backend>) -> [MachineInfo.Backend] {
-            list.map { one in
+            list.filter { $0.name != "gone" }.map { one in
                 var one = one
-                if one.provider?.mark != "company" { one.provider?.mark = "of an address" }
+                if let mark = one.provider?.mark, !fixed.contains(mark) { one.provider?.mark = "of an address" }
+                for index in one.models?.indices ?? 0..<0 { one.models?[index].description = nil }
                 return one
             }
         }
         #expect(plain(list) == plain(monadd))
-        #expect(Set(list.compactMap(\.provider?.mark)).count == 4 && list.compactMap(\.provider?.mark).allSatisfy { $0 == "company" || $0.count == 16 })
+        let marks = Dictionary(list.compactMap(\.provider).map { ($0.id, $0.mark) }) { $1 }
+        #expect(Set(marks.values.filter { $0 != "company" }).count == marks.values.count { $0 != "company" } && marks.values.allSatisfy { $0 == "company" || $0.count == 16 })
+    }
+
+    /// monadd answers with what it saw last, and looks meanwhile.
+    @Test func aServerThatBecomesReadyBetweenTwoReads() async throws {
+        let studio = FakeMachine(name: "Mac mini", address: "mac-mini"), phone = try await Self.phone(studio)
+        await studio.set(providers: [Provider("ollama", [], unsaid: 1)])
+        await studio.look(finds: [Provider("ollama", ["qwen3:8b"])])
+        var states: [String] = []
+        for _ in 0..<3 { states += try await phone.machine().backends?.dropFirst().map { "\($0.id) \($0.state.rawValue)" } ?? [] }
+        #expect(states == ["native:ollama unknown", "native:ollama/qwen3:8b ready", "native:ollama/qwen3:8b ready"])
+    }
+
+    /// Nobody named it in the settings, so it went off the list with its server. Its chat keeps the way to it, and no other chat has one.
+    @Test func aModelThatIsGoneAtItsServerStaysWithItsChat() async throws {
+        let gone = "native:ollama/qwen3:8b", llama = "native:ollama/llama3.2:3b"
+        let chat = try await Self.chat(on: gone, [Provider("ollama", ["qwen3:8b", "llama3.2:3b"])]), phone = chat.phone
+        #expect(try await phone.options(of: chat.session).own == nil)
+        await chat.studio.set(providers: [Provider("ollama", ["llama3.2:3b"])])
+        #expect(try await phone.machine().backends?.map(\.id) == ["claude-acp", llama])
+        let own = try #require(try await phone.options(of: chat.session).own)
+        #expect(own.map(\.id) == [gone] && own[0].state == .unknown && own[0].hint == nil && own[0].provider?.mark == "6f6c6c616d610000" && own[0].canBeChosen)
+        #expect(try await phone.choose(backend: llama, in: chat.session).backend == llama)
+        #expect(try await phone.choose(backend: gone, in: chat.session).backend == gone)
+        let other = await chat.studio.tell("Another", backend: llama, model: nil)
+        await #expect(throws: Self.noModel) { try await phone.choose(backend: gone, in: other) }
     }
 
     @Test func theModelThatIsThereFromTheBeginningSaysItToo() async throws {
@@ -211,6 +265,18 @@ struct FakeChat {
         #expect(try await phone.choose(backend: "native:anthropic/claude-y", in: session).model == "claude-y")
     }
 
+    /// So is the Ollama that is found on the computer, where the name led to a server of the settings.
+    @Test func theOllamaOfTheComputerInThePlaceOfAnotherIsAgreedTo() async throws {
+        let backend = "native:ollama/qwen3:8b", chat = try await Self.chat(on: backend, [Provider("ollama", ["qwen3:8b"], address: "one")])
+        let old = try await chat.entry(backend).provider
+        #expect(old?.here == false && old?.mark != "6f6c6c616d610000")
+        await chat.studio.set(providers: [Provider("ollama", ["qwen3:8b"])])
+        #expect(try await chat.entry(backend).provider?.here == true)
+        await #expect(throws: Self.needed) { try await chat.phone.choose(backend: backend, in: chat.session) }
+        #expect(try await agree(chat, backend).backend == backend)
+        #expect(try await chat.phone.choose(backend: backend, in: chat.session).backend == backend)
+    }
+
     /// The other way round it is a server of the settings like any other address there, and a message that goes there agrees to nothing new.
     @Test func anotherAddressOfTheSameProviderIsForTheSettingsToSay() async throws {
         var chat = try await Self.chat()
@@ -220,6 +286,78 @@ struct FakeChat {
         // It had the chat, so a way back to it needs nothing.
         _ = try await agree(chat, Self.claude)
         #expect(try await chat.phone.choose(backend: Self.qwen, in: chat.session).backend == Self.qwen)
+    }
+
+    // MARK: Two choices at a time
+
+    /// monadd has just started, and its list has no model of the server yet. Whoever names one waits until it has looked.
+    private static func looking(on backend: String = llama) async throws -> (chat: FakeChat, qwen: MachineInfo.Backend, air: MachineClient) {
+        let chat = try await chat(on: backend), old = try await chat.entry(qwen)
+        await chat.studio.set(providers: settings(pc: nil) + [Provider("pc", ["llama"], address: "one")])
+        await chat.studio.look(finds: settings())
+        await chat.studio.holdLook()
+        return (chat, old, try await phone(chat.studio, named: "Air"))
+    }
+
+    /// The later one is the one that holds, although the earlier one is judged after it. Nothing of that one is written, and nobody has agreed to
+    /// anything by it. It is no refusal: the answer says what the chat is on.
+    @Test(arguments: [false, true]) func aChoiceThatALaterOneOvertookChangesNothing(isYes: Bool) async throws {
+        var chat: FakeChat
+        let (qwen, air): (MachineInfo.Backend, MachineClient)
+        (chat, qwen, air) = try await Self.looking(on: isYes ? Self.claude : Self.llama)
+        let (phone, studio, session) = (chat.phone, chat.studio, chat.session)
+        let first = Task { isYes ? try await phone.agree(qwen, in: session, machine: "Mac mini") : try await phone.choose(backend: Self.qwen, in: session) }
+        while await !studio.isLooking { await Task.yield() }
+        let second = "native:anthropic/claude-y"
+        if isYes { _ = try await air.choose(backend: second, in: session) } else { _ = try await air.agree(try await chat.entry(second), in: session, machine: "Mac mini") }
+        let log = await studio.log(of: session)
+        await studio.letLookEnd()
+        #expect(try await first.value.backend == second)
+        #expect(await studio.log(of: session) == log)
+        #expect(OptionsChanged(payload: try await chat.next(.optionsChanged).payload)?.backend == second)
+        // The list has it now, and a chat that was never there asks as before.
+        #expect(try await chat.entry(Self.qwen).canBeChosen)
+        if isYes { await #expect(throws: Self.needed) { try await phone.choose(backend: Self.qwen, in: session) } }
+        #expect(try await agree(chat, Self.qwen).backend == Self.qwen)
+    }
+
+    /// Only a choice that was taken overtakes another one. The one that has waited then holds.
+    @Test(arguments: ["refused", "at the computer", "none"]) func whatOvertakesNothing(other: String) async throws {
+        let (chat, _, air) = try await Self.looking(), (phone, studio, session) = (chat.phone, chat.studio, chat.session)
+        let first = Task { try await phone.choose(backend: Self.qwen, in: session) }
+        while await !studio.isLooking { await Task.yield() }
+        switch other {
+        case "refused": await #expect(throws: Self.needed) { try await air.choose(backend: Self.claude, in: session) }
+        case "at the computer": await studio.chooseAtTheComputer(model: "other", in: session)
+        default: break
+        }
+        await studio.letLookEnd()
+        #expect(try await first.value.backend == Self.qwen)
+    }
+
+    /// Also one that changes nothing: somebody has said that the chat stays where it is.
+    @Test func theSameModelNamedAgainOvertakesToo() async throws {
+        let (chat, _, air) = try await Self.looking(), (phone, studio, session) = (chat.phone, chat.studio, chat.session)
+        let first = Task { try await phone.choose(backend: Self.qwen, in: session) }
+        while await !studio.isLooking { await Task.yield() }
+        #expect(try await air.choose(backend: Self.llama, in: session).backend == Self.llama)
+        await studio.letLookEnd()
+        #expect(try await first.value.backend == Self.llama)
+        #expect(await studio.log(of: session).allSatisfy { $0.kind != .optionsChanged })
+    }
+
+    /// What the look does not find is not offered. A start waits for it as well.
+    @Test(arguments: [false, true]) func aModelIsLookedForBeforeItIsRefused(isFound: Bool) async throws {
+        let (chat, _, _) = try await Self.looking(), (phone, studio) = (chat.phone, chat.studio)
+        if !isFound { await studio.look(finds: Self.settings(pc: nil)) }
+        let start = NewSession(projectId: nil, folder: nil, backend: Self.qwen, model: "qwen", effort: nil, mode: .interactive, ownCopy: false, prompt: NewPrompt(text: "go"), shown: nil)
+        let starting = Task { try await phone.start(start, reason: "Start") }
+        while await !studio.isLooking { await Task.yield() }
+        await studio.letLookEnd()
+        switch await starting.result {
+        case .success(let session): #expect(isFound && session.backend == Self.qwen)
+        case .failure(let failure): #expect(!isFound && failure as? MachineFailure == .refused(status: 400, code: "backend_unavailable", message: "This computer does not offer that agent."))
+        }
     }
 
     /// In the order of monadd: what is not offered, then how often, then the agreement. No refusal counts for the ten.

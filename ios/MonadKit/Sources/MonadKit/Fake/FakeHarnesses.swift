@@ -167,11 +167,12 @@ struct FakeHarnesses: Sendable {
         settings = Settings(providers: providers)
     }
 
-    /// What the look finds that begins with the next answer to a phone.
-    var found: [JSONValue]?
+    /// What the next look finds: one begins with an answer to a phone, or with a model that somebody names and that the list does not have.
+    var found: (@Sendable (inout FakeHarnesses) -> Void)?
     mutating func look() {
-        if let found { set(found) }
+        let find = found
         found = nil
+        find?(&self)
     }
 
     mutating func set(models: [JSONValue]?, of session: String) { (own[session], catalog[session]) = (models, nil) }
