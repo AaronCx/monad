@@ -280,7 +280,7 @@ async function logoutOpencode(name: string | undefined, terminal: Terminal, opti
   terminal.write(
     out.length === 0
       ? `opencode was not signed in${whom} for monad.\n`
-      : `opencode is signed out of ${out.join(", ")} for monad. A session that runs now can go on until its opencode ends. monad daemon stop ends it at once.\n`,
+      : `opencode is signed out of ${out.join(", ")} for monad. A session that runs on it gets no further answer until you sign in again.\n`,
   );
   return 0;
 }

@@ -14,7 +14,7 @@ import type { AcpClientBackend } from "../acp-client.ts";
 import { GateError } from "../codex/gate.ts";
 import { type Command, type Decision, OpencodeCalls } from "./calls.ts";
 import type { Allowed } from "./commands.ts";
-import { OPENCODE_PROVIDERS, PROVIDER_NAMES } from "./home.ts";
+import { nameOf, OPENCODE_PROVIDERS, signInAt } from "./home.ts";
 import { startTried } from "./run.ts";
 import { endServer } from "./server.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "./start.ts";
@@ -37,8 +37,12 @@ const NOT_SIGNED_IN = -32000;
 const NOT_THERE = -32602;
 /** opencode's code for a provider that wants money first. Its message is the provider's, for a person. */
 const LIMIT_REACHED = -32003;
+/** opencode's name for the error that nobody is there for the model of the chat. */
+const NO_ROUTE = "provider.no-route";
 
-const signInAt = (provider: string): string => `opencode is not signed in with ${PROVIDER_NAMES[provider] ?? provider}. On the computer run: monad harness login opencode`;
+const notTaken = (provider: string): string => `${nameOf(provider)} did not take the key or the sign-in that is on the computer. Run there: monad harness login opencode`;
+const signedOut = (provider: string): string =>
+  `The sign-in with ${nameOf(provider)} was taken back or changed, and this chat's model went with it. On the computer run: monad harness login opencode (it shows with whom you are signed in)`;
 const NO_START = "opencode did not start. The reason is in monadd's log on the computer";
 const TOO_LATE = "opencode did not answer in time, so monad ended it. For the reason run on the computer: monad harness";
 const ENDED = "opencode ended in the middle of its answer. What it did until then is done. Your next message starts it again.";
@@ -424,15 +428,16 @@ class OpencodeBackend implements SessionBackend {
       console.error(`monadd: opencode ended in the middle of an answer: ${this.last ?? messageOf(error)}`);
       return saying(error instanceof MessageTooLargeError ? TOO_LARGE : ENDED);
     }
-    if (code === NOT_SIGNED_IN) {
-      // A provider that takes the key no more. The next message gets an opencode with the sign-in of then.
+    const data = ((error as RequestError).data ?? {}) as { errorName?: unknown };
+    if (code === NOT_SIGNED_IN || data.errorName === NO_ROUTE) {
+      // The next message gets an opencode with the sign-in of then.
       this.end();
-      return saying(signInAt(this.provider));
+      return saying((code === NOT_SIGNED_IN ? notTaken : signedOut)(this.provider));
     }
     if (code === LIMIT_REACHED) {
       return saying(messageOf(error));
     }
-    console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify((error as RequestError).data ?? {})}`);
+    console.error(`monadd: opencode did not finish an answer: ${messageOf(error)} ${JSON.stringify(data)}`);
     return saying(FAILED);
   }
 }

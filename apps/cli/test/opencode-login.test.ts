@@ -347,7 +347,7 @@ describe.skipIf(NOT_HERE)("signed in", () => {
     const lines = stdout.trimEnd().split("\n");
     expect([code, lines.filter((line) => /^openrouter\/\S+ +\S.* \(OpenRouter\)$/.test(line)).length > 200]).toEqual([0, true]);
     expect(lines.every((line) => /^\S+ +\S.* \((OpenRouter|ChatGPT|GitHub Copilot|xAI)\)$/.test(line))).toBe(true);
-    const goesOn = "A session that runs now can go on until its opencode ends. monad daemon stop ends it at once.\n";
+    const goesOn = "A session that runs on it gets no further answer until you sign in again.\n";
     // The key of OpenAI and the plan of ChatGPT are one provider to opencode, and two ways to a person.
     expect(await without("logout", "opencode", "openai")).toEqual({ code: 0, stdout: "opencode was not signed in with OpenAI for monad.\n", stderr: "" });
     expect(await without("logout", "opencode", "chatgpt")).toEqual({ code: 0, stdout: `opencode is signed out of ChatGPT for monad. ${goesOn}`, stderr: "" });

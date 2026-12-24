@@ -3,7 +3,8 @@ import { Database } from "bun:sqlite";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { within } from "../fixtures/codex.ts";
+import { signOutOpencode } from "../../src/index.ts";
+import { THIS_KIND, within } from "../fixtures/codex.ts";
 import { forever, shell, tool } from "../fixtures/fake-chat.ts";
 import { NOT_HERE, opencodeBench, type OpencodeBench, OpencodeChat, PATCHES, PLAIN, providerAt, signedIn } from "../fixtures/opencode.ts";
 
@@ -433,14 +434,35 @@ describe.skipIf(NOT_HERE)("a provider that does not answer", () => {
   const refuse = (status: number, message: string) => () => Response.json({ error: { message, type: "x", code: "x" } }, { status });
   const NOT_FINISHED = "opencode could not finish this answer. The reason is in monadd's log on the computer.";
 
-  test("because the key is wrong: it says to sign in, and the next message tries again", async () => {
+  test("because the key is wrong: it says that the key was not taken, and the next message tries again", async () => {
     const { bench, logged } = setUp();
     const chat = await OpencodeChat.open(bench);
     bench.model.instead = refuse(401, "bad key made-up-1234");
-    expect((await chat.turn([])).ended).toBe("opencode is not signed in with fake. On the computer run: monad harness login opencode");
+    expect((await chat.turn([])).ended).toBe("fake did not take the key or the sign-in that is on the computer. Run there: monad harness login opencode");
     bench.model.instead = undefined;
     expect((await chat.turn(["hello"])).ended).toBe("end_turn");
     expect(logged()).not.toContain("made-up-1234");
+  }, LIMIT);
+
+  test("because somebody signed out: it says so, and a message after another sign-in goes on with the chat", async () => {
+    const { bench } = setUp();
+    await signedIn(bench, "anthropic");
+    const chat = await OpencodeChat.open(bench, { model: "anthropic/claude-opus-5-6" }, bench.monad({ testProviders: undefined }));
+    expect(await signOutOpencode(undefined, { env: bench.env, passedOn: [THIS_KIND], machine: [] })).toEqual(["anthropic"]);
+    expect((await chat.turn([])).ended).toBe(
+      "The sign-in with Anthropic was taken back or changed, and this chat's model went with it. On the computer run: monad harness login opencode (it shows with whom you are signed in)",
+    );
+    expect((await chat.turn([])).ended).toBe(
+      "opencode is not signed in with Anthropic. On the computer run: monad harness login opencode. The message was not sent. It waits: send a message, and both are sent.",
+    );
+    expect(bench.outside).toEqual([]);
+    // What a message gets then is an opencode with the sign-in of now, which wants to reach Anthropic.
+    await signedIn(bench, "anthropic");
+    const answer = chat.turn([]);
+    await until("the way to Anthropic", () => bench.outside.length > 0);
+    await chat.monad.manager.cancel(chat.id);
+    expect((await answer).ended).toBe("cancelled");
+    expect(new Set(bench.outside)).toEqual(new Set(["CONNECT api.anthropic.com:443 HTTP/1.1"]));
   }, LIMIT);
 
   test.each([[402, "Pay first"], [400, "No such thing"]])("with %d: a sentence of monad's, and the next message tries again", async (status, message) => {

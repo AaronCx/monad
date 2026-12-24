@@ -31,6 +31,9 @@ export const PROVIDER_NAMES: Readonly<Record<string, string>> = {
 };
 export const OPENCODE_PROVIDERS: readonly string[] = Object.keys(PROVIDER_NAMES);
 
+export const nameOf = (provider: string): string => PROVIDER_NAMES[provider] ?? provider;
+export const signInAt = (provider: string): string => `opencode is not signed in with ${nameOf(provider)}. On the computer run: monad harness login opencode`;
+
 /** The name of monad's own model server in opencode's settings, and its two models: opencode gives other tools to one of the name gpt. */
 export const TRIAL_PROVIDER = "monad-trial";
 export const TRIAL_MODELS: readonly string[] = ["trial", "gpt-6-trial"];
