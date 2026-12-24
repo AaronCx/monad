@@ -299,6 +299,41 @@ import Testing
         await screen.app.end()
     }
 
+    /// What became of the second try to take it back: no answer, one that is late, or a request that is.
+    enum SecondTry: CaseIterable { case lost, lateAnswer, lateRequest }
+
+    /// Taken back below the conversation, and once more at the row. Nobody knows what became of it: its text is in the field, and it is below too. Sent
+    /// unchanged it is the same message, and stands there once.
+    @Test(.timeLimit(.minutes(1)), arguments: SecondTry.allCases) func whatWasTakenBackTwiceIsThereOnce(second: SecondTry) async throws {
+        let screen = try await open(), gate = Gate()
+        await screen.send("first")
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.send("go")
+        let old = try #require(screen.talk.outbox.last).id
+        await screen.host.hold(queueOf: screen.session, for: .asking)
+        try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
+        let row = try #require(screen.talk.items.last).id
+        await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
+        await screen.talk.takeBack(old)
+        #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && screen.talk.takenNotice != nil)
+        switch second {
+        case .lost: await screen.line.before("DELETE queue") { throw URLError(.networkConnectionLost) }
+        case .lateAnswer: await screen.line.after("DELETE queue") { await gate.wait() }
+        case .lateRequest: await screen.line.before("DELETE queue") { await gate.wait() }
+        }
+        let back = Task { await screen.talk.takeBack(row: row) }
+        if second == .lost { await back.value } else { try await eventually("it is on its way") { await gate.isWaitedFor } }
+        #expect(screen.talk.draft == "go" && screen.waiting == ["go: queued"])
+        let sent = Task { await screen.talk.send() }
+        // It waits for what became of the second try.
+        if second != .lost { try await eventually("it is to be sent") { screen.talk.draft.isEmpty && screen.waiting == ["go: sending"] } }
+        await gate.open()
+        await back.value
+        await sent.value
+        #expect(screen.waiting == ["go: queued"] && screen.talk.draft.isEmpty && screen.talk.takenNotice == nil)
+        await screen.app.end()
+    }
+
     /// No answer, so nobody knows. Its text is on this phone by then, where it can be tried again.
     @Test func whatNobodyAnsweredStaysThere() async throws {
         let screen = try await open()

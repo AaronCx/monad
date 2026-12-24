@@ -750,7 +750,8 @@ public final class ConversationModel: Identifiable {
         let place = queueUp(one.id, isUnsure: same?.mayRun == true, wasTakenBack: same != nil)
         defer { leave(place) }
         if line.first !== place { one.state = .waiting(isUnsure: place.isUnsure) }
-        outbox.append(one)
+        // Taken back once more at its row it is among them already.
+        outbox = outbox.filter { $0.id != one.id } + [one]
         taken.removeAll { !$0.mayRun || $0.prompt.id == one.id }
         draft = ""
         await goOut(from: place)
