@@ -147,6 +147,7 @@ public actor FakeMachine: Transport {
     private var promptReceipts: [String: [String: (text: String, state: PromptReceipt.State)]] = [:]
     /// How the next messages end without the agent.
     private var ends: [Unreached] = []
+    private var longestPage: Int?
     /// What each start made, by the phone and the id of its first message, and why that failed.
     private var starts: [String: (body: Data, session: String, refusal: FakeHarnesses.Refusal?)] = [:]
     private var harnesses: FakeHarnesses
@@ -517,6 +518,9 @@ public actor FakeMachine: Transport {
         /// A switch of the mode took the agent from the message, and failed.
         case switched
     }
+
+    /// A page of a log has at most so many events from now on, and then it can begin within a turn. monadd cuts one that is very long.
+    public func cutPages(to events: Int) { longestPage = events }
 
     /// The next message that starts ends so. After several calls the next ones do, one after the other.
     public func endNext(_ how: Unreached) { ends.append(how) }
@@ -1002,7 +1006,8 @@ public actor FakeMachine: Transport {
                 let known = talk.log.filter { $0.seq < before }
                 var from = max(0, known.count - limit)
                 while from > 0, known[from].kind != .prompt { from -= 1 }
-                return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": false])
+                if let longestPage { from = max(from, known.count - longestPage) }
+                return (200, ["events": value(Array(known[from...])), "isFirst": .bool(from == 0), "startsInTurn": .bool(from > 0 && known[from].kind != .prompt)])
             case ("GET", "queue", 3):
                 guard queueCapabilities.contains("prompt-v1") else { return nothing }
                 let includeSignatures = queueCapabilities.contains("queue-signatures-v1") && query == ["signatures": "true"]

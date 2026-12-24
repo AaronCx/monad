@@ -730,7 +730,7 @@ public final class ConversationModel: Identifiable {
         guard !isSendingAnew, lost(row) == .again, case .prompt(let text, let old?)? = items.first(where: { $0.id == row })?.row.content else { return }
         (isSendingAnew, problem) = (true, nil)
         let (id, knewHold) = (LostMessage.id(insteadOf: row), machine.heldMessages(in: session) > 0)
-        let why = await whyNotAnew([old, id], after: row)
+        let why = await whyNotAnew(old, after: row)
         isSendingAnew = false
         guard canSend else { return }
         // Meanwhile the person can have sent something else.
@@ -747,14 +747,24 @@ public final class ConversationModel: Identifiable {
 
     /// First the queue and then the log: a message goes back into the queue in the same step in which the log says that nobody got it. So one that
     /// is not in the queue and has not started after that is nowhere.
-    private func whyNotAnew(_ ids: [String], after row: Int64) async -> String? {
+    private func whyNotAnew(_ id: String, after row: Int64) async -> String? {
         let noAnswer = "\(machine.name) did not say whether it still waits, so it was not sent."
         guard let queue = try? await machine.client.queue(in: session, signatures: false) else { return noAnswer }
-        if queue.prompts.contains(where: { ids.contains($0.id) }) { return "This message waits on \(machine.name) already." }
-        guard let page = try? await machine.client.events(of: session) else { return noAnswer }
-        let later = page.events.filter { $0.kind == .prompt && $0.seq > row }
-        if later.contains(where: { Self.id(of: $0).map(ids.contains) == true }) { return Self.startedAlready }
-        return later.isEmpty ? nil : Self.anotherCame
+        if queue.prompts.contains(where: { [id, LostMessage.id(insteadOf: row)].contains($0.id) }) { return "This message waits on \(machine.name) already." }
+        var log = MessageLog(), before: Int64?
+        // A page can begin within a long turn, and then the message of that turn is on the one before.
+        while before ?? .max > row {
+            guard let page = try? await machine.client.events(of: session, before: before) else { return noAnswer }
+            log.take(page)
+            if page.isFirst { break }
+            guard let first = page.start, first < before ?? .max else { return noAnswer }
+            before = first
+        }
+        guard log.newest > row else { return nil }
+        let last = log.last(insteadOf: max(row, log.number(of: id) ?? row))
+        if last == row { return Self.anotherCame }
+        guard let end = log.end(of: last), end.becomes != .goesOn else { return Self.startedAlready }
+        return "This message was sent again already, and the agent did not get it then either."
     }
 
     private func queueUp(_ id: String, isUnsure: Bool, wasTakenBack: Bool) -> Place {
@@ -1125,9 +1135,6 @@ public final class ConversationModel: Identifiable {
         return .unknown(nil)
     }
 
-    /// Of a message in the log. One that was written at the computer can have none.
-    private static func id(of prompt: LogEvent) -> String? { prompt.payload["_meta"]?["monad.sh/promptId"]?.string }
-
     /// The message that was refused, as the computer names it.
     private static func refusal(in event: LogEvent) -> String? { event.kind == .error ? OptionRefused(payload: event.payload)?.promptId : nil }
 
@@ -1137,31 +1144,27 @@ public final class ConversationModel: Identifiable {
     /// What the log of the computer says of a message, the newest of it. Not every row of it was on this phone, so it is read back to where
     /// the message was sent. A close of before says nothing: a message at the computer opens a closed session again, and its log keeps the close.
     private func lookUp(_ id: String, after: Int64?) async -> Answer {
-        var closed: Int64 = 0, prompt: Int64 = 0
-        // Where the log says of a message that it was not sent, by the number of the message.
-        var notSent: [Int64: LogEvent] = [:]
-        var prompts: [String: Int64] = [:]
-        var before: Int64?
+        var closed: Int64 = 0, log = MessageLog(), before: Int64?
         while true {
             let page: EventPage
             do { page = try await machine.client.events(of: session, before: before) }
             catch .refused(_, "not_found", _) { return .absent(isClosed: true) }
             catch { return .unknown(nil) }
             closed = max(closed, page.events.last { $0.kind == .closed }?.seq ?? 0)
-            prompt = max(prompt, page.events.last { $0.kind == .prompt }?.seq ?? 0)
-            for event in page.events { if let message = event.notSent { notSent[message] = event } }
-            for event in page.events where event.kind == .prompt { if let id = Self.id(of: event) { prompts[id] = max(prompts[id] ?? 0, event.seq) } }
-            if let event = page.events.last(where: { $0.kind == .prompt && Self.id(of: $0) == id || Self.refusal(in: $0) == id }) {
+            log.take(page)
+            if let event = page.events.last(where: { $0.kind == .prompt && MessageLog.id(of: $0) == id || Self.refusal(in: $0) == id }) {
                 let isRefusal = event.kind != .prompt
-                guard let end = isRefusal ? event : notSent[event.seq] else { return .started(event.seq) }
+                guard let end = isRefusal ? event : log.end(of: event.seq) else { return .started(event.seq) }
                 if end.becomes == .dropped, let prompt = end.notSent {
-                    // It went out once more, from this phone or another one.
-                    return prompts[LostMessage.id(insteadOf: prompt)].map(Answer.started) ?? .lost(end.seq, prompt: prompt)
+                    // It can have gone out once more, from this phone or another one, and that one can be lost as well.
+                    let last = log.last(insteadOf: prompt), end = last == prompt ? end : log.end(of: last)
+                    guard let end, end.becomes == .dropped else { return .started(last) }
+                    return .lost(end.seq, prompt: last)
                 }
                 return .returned(end.seq, waits: Self.waits(end.becomes, isRefusal ? OptionRefused(payload: end.payload) : nil), isClosed: closed > end.seq)
             }
-            guard !page.isFirst, let first = page.events.first?.seq, first > after ?? 0, first < before ?? .max else {
-                return .absent(isClosed: closed > prompt)
+            guard !page.isFirst, let first = page.start, first > after ?? 0, first < before ?? .max else {
+                return .absent(isClosed: closed > log.newest)
             }
             before = first
         }
@@ -1394,7 +1397,7 @@ public final class ConversationModel: Identifiable {
             // Its row can take a while. Whoever is told of that turn and stops once more means it.
             self.turn = max(self.turn ?? 0, other.seq)
             // What this phone sent is on the screen too, and only its number was not here yet.
-            if let id = Self.id(of: other), sent.contains(id) { return await stopTurn() }
+            if let id = MessageLog.id(of: other), sent.contains(id) { return await stopTurn() }
             problem = "\(machine.name) works on another message by now. If you want to stop that too, look at it and stop it again."
         } catch {
             problem = machine.words(for: error)

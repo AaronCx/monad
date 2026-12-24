@@ -72,6 +72,21 @@ import Testing
         #expect(try Self.lost(known + [Self.chooses(4, "native:pc/b")]) == .again)
         #expect(try Self.lost(known + [Self.chooses(4, "native:pc/b"), Self.chooses(5, "native:pc/a")]) == .chooseFirst)
     }
+
+    /// The pages come from the end back, so the last one of all is known first.
+    @Test func whichOneWentOutLast() {
+        var log = MessageLog()
+        let ends = [Self.event(5, .error, ["message": "x", "notSent": 4, "becomes": "dropped"])]
+        log.take(EventPage(events: [Self.asks(6, id: "again-4"), Self.asks(9, id: "q")], isFirst: false))
+        #expect(log.last(insteadOf: 2) == 2 && log.newest == 9)
+        log.take(EventPage(events: [Self.asks(4, id: "again-2")] + ends, isFirst: false))
+        log.take(EventPage(events: [Self.asks(1, id: "p"), Self.asks(2), Self.fails(3, ["becomes": "dropped"])], isFirst: true))
+        #expect(log.last(insteadOf: 2) == 6 && log.last(insteadOf: 9) == 9 && log.number(of: "p") == 2 && log.newest == 9)
+        #expect(log.end(of: 2)?.seq == 3 && log.end(of: 4)?.seq == 5 && log.end(of: 6) == nil)
+        // An id can be anything.
+        log.take(EventPage(events: [Self.asks(12, id: "again-12")], isFirst: true))
+        #expect(log.last(insteadOf: 12) == 12)
+    }
 }
 
 /// A message that nobody got: it is not shown as if it had arrived, it goes out once more only when a person says so, and then once.
@@ -156,6 +171,7 @@ import Testing
     }
 
     private static let started = "This message has started already, so it was not sent again."
+    private static let startedAndLost = "This message was sent again already, and the agent did not get it then either."
     private static let waits = "This message waits on Studio already."
     private static let another = "Another message came after this one, so it was not sent."
     private static let noAnswer = "Studio did not say whether it still waits, so it was not sent."
@@ -425,7 +441,11 @@ import Testing
     // MARK: What came between
 
     /// The button is there because of what this phone knows, and the computer knows more.
-    @Test(arguments: ["waits", "waits anew", "started", "another", "no queue", "no log"]) func itIsLookedAtBeforeItGoesOut(what: String) async throws {
+    /// `isCut`: the newest page of the log begins within the turn that came after it.
+    @Test(arguments: [
+        ("waits", false), ("waits anew", false), ("started", false), ("started", true), ("started and lost", false), ("started and lost", true), ("another", false),
+        ("another", true), ("no queue", false), ("no log", false),
+    ]) func itIsLookedAtBeforeItGoesOut(what: String, isCut: Bool) async throws {
         let stage = try await Stage()
         try await stage.lose()
         try await stage.offersIt()
@@ -443,11 +463,20 @@ import Testing
         case "started":
             await air.talk.sendAnew(row)
             (words, sent) = (Self.started, ["go", "go"])
+        case "started and lost":
+            await stage.host.endNext(.failed("The agent ended."))
+            await air.talk.sendAnew(row)
+            (words, sent) = (Self.startedAndLost, ["go", "go"])
         case "another":
             await air.send("other")
             (words, sent) = (Self.another, ["go", "other"])
         case "no queue": await stage.phone.line.before("GET queue") { throw URLError(.networkConnectionLost) }
         default: await stage.phone.line.before("GET events") { throw URLError(.networkConnectionLost) }
+        }
+        if isCut {
+            // The page has nothing but the end of that turn.
+            try await eventually("over") { await stage.host.log(of: stage.session).last.map { $0.seq > row + 1 && [.turnEnded, .error].contains($0.kind) } == true }
+            await stage.host.cutPages(to: 1)
         }
         let before = await stage.count("POST /sessions/SESSION/prompt")
         await stage.phone.talk.sendAnew(row)
@@ -550,6 +579,26 @@ import Testing
         try await stage.phone.isShown(["(go)", "go"])
         #expect(await stage.prompts() == ["go", "go"])
         #expect(Set(await stage.ids()).count == 2)
+        await stage.end()
+    }
+
+    /// Its answer was lost, and by now another phone has sent it once more, which reached nobody either. So nothing of it runs, and the text comes back.
+    @Test func whatWasLostTwiceCanBeTakenBack() async throws {
+        let stage = try await Stage(), air = try await Stage.phone("Air", stage.host, stage.session)
+        await stage.host.withhold("event")
+        await stage.phone.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        try await stage.lose()
+        #expect(stage.phone.isUnsure)
+        let row = try #require(await stage.host.log(of: stage.session).last { $0.kind == .prompt }).seq
+        await stage.host.endNext(.failed("The agent ended."))
+        _ = try await air.app.machines[0].client.send(NewPrompt(id: "again-\(row)", text: "go"), to: stage.session, reason: nil)
+        try await eventually("lost again") { await stage.host.log(of: stage.session).filter { $0.notSent != nil }.count == 2 }
+        await stage.phone.talk.takeBack(try #require(stage.phone.talk.outbox.first).id)
+        #expect(stage.phone.talk.draft == "go" && stage.phone.talk.outbox.isEmpty && stage.phone.talk.problem == nil)
+        await stage.host.withhold(nil)
+        await stage.host.hangUp()
+        try await stage.phone.isShown(["(go)"])
+        await air.app.end()
         await stage.end()
     }
 

@@ -289,7 +289,7 @@ public struct EventPage: Decodable, Hashable, Sendable {
     public var startsInTurn: Bool?
 
     /// The number that it begins with. The page before it ends there.
-    var start: Int64? { events.first.map { $0.firstSeq ?? $0.seq } }
+    public var start: Int64? { events.first.map { $0.firstSeq ?? $0.seq } }
 
     public init(events: [LogEvent], isFirst: Bool, startsInTurn: Bool? = nil) {
         self.events = events
