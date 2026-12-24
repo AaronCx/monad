@@ -331,7 +331,7 @@ export class AppDoor {
   /** Takes the right to choose that nothing asks from every phone, and ends it in every session, at once. */
   forbidSkip(): { phones: DeviceRecord[]; sessions: number } {
     this.nonces.dropOpen();
-    const phones = this.devices.forbidSkip();
+    const phones = this.devices.forbid("skip");
     return { phones, sessions: this.recheckPermissions() };
   }
 

@@ -28,10 +28,12 @@ import type {
   SessionPr,
   SessionRecord,
   TrustLevel,
+  Unasked,
   Unsent,
 } from "@aaroncx/protocol";
 import { changedSince, plannedCommands, type ProjectState, projectState, type RefusalOf } from "@aaroncx/checks";
 import {
+  DECIDED_BY_META_KEY,
   deviceLabel,
   PROMPT_DEVICE_META_KEY,
   PROMPT_ID_META_KEY,
@@ -48,12 +50,13 @@ import {
 } from "./containment.ts";
 import { monadStateDir } from "./paths.ts";
 import {
-  ASKS_AGAIN,
-  NOTHING_ASKS,
+  asksAgain,
   onlyFromThePhone,
   PERMISSIONS_END_MS,
+  type PermissionsFacts,
   type PermissionsJudge,
   PermissionsRefusedError,
+  STOPS_ASKING,
   whyItAsks,
 } from "./permissions.ts";
 import {
@@ -138,6 +141,21 @@ export class SessionOptionError extends Error {
 }
 
 /**
+ * A vendor that does not decide by itself as it was asked to (decision record 0018): thrown by the backend as it starts, or
+ * before a prompt goes to the vendor. Its word that it took the mode is never enough. `why` is the reason for the log:
+ * `model`, the model has no such mode, or `harness`, anything else.
+ */
+export class CannotDecideError extends Error {
+  constructor(
+    readonly why: "model" | "harness",
+    message: string,
+  ) {
+    super(message);
+    this.name = "CannotDecideError";
+  }
+}
+
+/**
  * The project's settings hold rules of what the agent may not do, and the file cannot be read: thrown by the backend
  * while it starts, because without them it would do what they forbid. The message names the file.
  */
@@ -168,15 +186,17 @@ export class BackendSetupError extends Error {
 interface KeptBack {
   /**
    * `over`: its turn was cancelled or its session closed, or its device was revoked. `ending`: monadd stops. `notWritable`:
-   * the daemon's gate holds it. `notSigned`: it needs a signature and has none. `notSignedForThis`: nothing asks in the
-   * session, and its signature did not cover that, or its phone may not choose it (decision record 0018). `switchFailed`: a
-   * switch of the mode failed, which stopped the vendor before that had it.
+   * the daemon's gate holds it. `notSigned`: it needs a signature and has none. `notSignedForThis`: not a person says yes in
+   * the session, and its signature did not cover that, or its phone may not choose it (decision record 0018). `switchFailed`:
+   * a switch of the mode failed, which stopped the vendor before that had it.
    */
   why: "over" | "ending" | "notWritable" | "notSigned" | "notSignedForThis" | "switchFailed";
+  /** With `notSignedForThis`: who says yes there. */
+  now?: Unasked;
   switching?: boolean;
 }
 
-function whyNotSent({ why, switching }: KeptBack): string {
+function whyNotSent({ why, switching, now }: KeptBack): string {
   switch (why) {
     case "over":
       return "The message was not sent: its turn was cancelled first.";
@@ -190,15 +210,15 @@ function whyNotSent({ why, switching }: KeptBack): string {
     case "notSigned":
       return `Somebody at the computer ${switching ? "is switching this session to fix mode" : "switched this session to fix mode before the message was sent"}. There a message needs a signature, and this one has none. So it was not sent.`;
     case "notSignedForThis":
-      return "As the message was about to be sent, nothing asked in this session, and it was not signed for that by a phone that the computer allows it. So it was not sent.";
+      return `As the message was about to be sent, ${now === "auto" ? "Claude decided by itself" : "nothing asked"} in this session, and it was not signed for that by a phone that the computer allows it. So it was not sent.`;
     case "switchFailed":
       return "The message was not sent while the mode of this session was being switched.";
   }
 }
 
-/** What the log says once of a message that waits in front of the others because nothing asks in the session (LiveSession.told). */
-const WAITS_UNTIL_ASKED =
-  "A message waits: nothing asks in this session, and it was not signed for that by a phone that the computer allows it. It goes out once this session asks again. Or take it back and send it again. What was sent after it waits behind it.";
+/** What the log says once of a message that waits in front of the others because not a person says yes in the session (LiveSession.told). */
+const waitsUntilAsked = (now: Unasked): string =>
+  `A message waits: ${now === "auto" ? "Claude decides by itself" : "nothing asks"} in this session, and it was not signed for that by a phone that the computer allows it. It goes out once this session asks again. Or take it back and send it again. What was sent after it waits behind it.`;
 
 /** The same of the first message of a session that somebody stopped while its agent still started (SessionManager.submit). */
 const STOPPED_FIRST = "This session was stopped before its first message was sent. So that waits: send a message, and both are sent. Or take it back.";
@@ -434,9 +454,15 @@ export interface BackendHooks {
    * (SetSessionModeOptions). Called even when onUpdate threw for the report
    * that carried the switch. The manager sets the session's mode again on the
    * live backend and says so in the log, or stops the backend when that
-   * fails or the vendor keeps leaving the mode.
+   * fails or the vendor keeps leaving the mode. Of a vendor that decides by
+   * itself it is the end of that: its answer is stopped (decision record 0018).
    */
   onVendorModeChange(reportedModeId: string): void;
+  /**
+   * A vendor that decides by itself says that its judge is not there in this session (decision record 0018). The answer is
+   * stopped, and the session asks. Optional: absent where nothing decides by itself.
+   */
+  onNoJudgement?(): void;
   /**
    * The session's prompt and update events in seq order, but no prompt that
    * was never let out (`notSent` of the event that ended its turn). A backend that keeps
@@ -459,6 +485,9 @@ export interface BackendHooks {
  * the factory then stops whatever vendor process it started and settles.
  * SessionManager's shutdown and close wait for it, and close a backend it
  * still hands back, but only for SessionManagerOptions.shutdownStartWaitMs.
+ *
+ * With `permissions` "auto" in the record, and only then, the vendor is to decide by itself (decision record 0018): the engine
+ * starts one for a single answer, and ends it with that. The factory throws CannotDecideError where the vendor does not.
  */
 export type BackendFactory = (
   record: SessionRecord,
@@ -508,6 +537,9 @@ const MAX_VENDOR_MODE_RESTORES_PER_TURN = 2;
  */
 const SHUTDOWN_START_WAIT_MS = 10_000;
 
+/** How long a vendor that decided by itself has to end its answer once it may not any more (stopDeciding). */
+const STOP_DECIDING_MS = 3_000;
+
 /** Why a start is aborted, or refused, once shutdown has begun. */
 const SHUTTING_DOWN = "monad is shutting down, so no vendor process is started";
 /** The same once the session was closed: what waited for that vendor is not sent. */
@@ -531,6 +563,10 @@ interface LiveSession {
   /** Aborted by the close, in the step that takes it out of the live map. A shutdown closes no session. */
   over: AbortController;
   backend?: SessionBackend;
+  /** Of a `backend` whose vendor decides by itself, for the answer that runs and no longer (decision record 0018). */
+  deciding?: Deciding;
+  /** One was started for that, so vendors end and start here without a word from anybody. */
+  hasDecided?: boolean;
   backendStarting?: Promise<SessionBackend>;
   subscribers: Set<SessionClient>;
   lastActive?: SessionClient;
@@ -598,6 +634,16 @@ interface LiveSession {
   asksAgain?: { reason: PermissionsReason; by?: Answerer };
 }
 
+/** A vendor that decides by itself, for one answer. */
+interface Deciding {
+  /** The model that it runs on, which the record can have changed since. Absent is the vendor's own. */
+  model?: string;
+  /** The calls that it asked monad about: of each other one the log says that the vendor decided. */
+  asked: Set<string>;
+  /** It may not any more, so the answer is being stopped. */
+  stopped: boolean;
+}
+
 export interface SessionManagerOptions {
   store: SessionStore;
   createBackend: BackendFactory;
@@ -640,6 +686,8 @@ export interface SessionManagerOptions {
    * when absent). Injectable for tests.
    */
   permissionsEndMs?: number;
+  /** How long a vendor that may not decide by itself any more has to end its answer (STOP_DECIDING_MS when absent). Injectable for tests. */
+  stopDecidingMs?: number;
   /**
    * This monadd's process id, written on a session while it runs a turn there (`sessions.runner_pid`), so that a
    * monadd beside it on the same state directory never takes that session for stopped. process.pid when absent.
@@ -747,6 +795,7 @@ export class SessionManager {
   private readonly shutdownStartWaitMs: number;
   private readonly idleEndMs: number;
   private readonly permissionsEndMs: number;
+  private readonly stopDecidingMs: number;
   private readonly pid: number;
   private readonly processAlive: (pid: number) => boolean;
   private readonly receiverOf: SessionManagerOptions["receiverOf"];
@@ -769,8 +818,13 @@ export class SessionManager {
   private publishing = false;
   /** The daemon's judgment of a waiting message as it starts (gateQueue). */
   private queueGate?: (record: SessionRecord, message: SubmittedPrompt) => QueueVerdict;
-  /** The daemon's word on who may choose that nothing asks, and where (judgePermissions). */
+  /** The daemon's word on who may choose that not a person says yes, and where (judgePermissions). */
   private permissionsJudge?: PermissionsJudge;
+  /**
+   * The models, by the names that sessions have them by, that turned out to have no automatic mode. Only trying says it, and
+   * only until monadd ends it is kept: what a name stands for can change.
+   */
+  private readonly cannotDecide = new Set<string>();
 
   constructor(options: SessionManagerOptions) {
     this.store = options.store;
@@ -780,6 +834,7 @@ export class SessionManager {
     this.shutdownStartWaitMs = options.shutdownStartWaitMs ?? SHUTDOWN_START_WAIT_MS;
     this.idleEndMs = options.idleEndMs ?? IDLE_END_MS;
     this.permissionsEndMs = options.permissionsEndMs ?? PERMISSIONS_END_MS;
+    this.stopDecidingMs = options.stopDecidingMs ?? STOP_DECIDING_MS;
     this.pid = options.pid ?? process.pid;
     this.processAlive = options.processAlive ?? processRuns;
     this.receiverOf = options.receiverOf;
@@ -1455,8 +1510,9 @@ export class SessionManager {
     if (refusesCommand(record.backend, params.prompt)) {
       throw new RequestError(INVALID_PARAMS_ERROR_CODE, COMMAND_REFUSED, { sessionId: id });
     }
-    if (this.permissionsNow(id) !== "ask") {
-      throw new RequestError(INVALID_PARAMS_ERROR_CODE, onlyFromThePhone(id), { sessionId: id }); // It has no signature.
+    const now = this.permissionsNow(id);
+    if (now !== "ask") {
+      throw new RequestError(INVALID_PARAMS_ERROR_CODE, onlyFromThePhone(id, now), { sessionId: id }); // It has no signature.
     }
     if (!session.promptLock.tryAcquire("turn")) {
       throw new RequestError(
@@ -1507,7 +1563,7 @@ export class SessionManager {
       }
       const why = this.whyItAsks(record, now, prompt.deviceId);
       if (why !== undefined) {
-        throw new PermissionsRefusedError(why);
+        throw new PermissionsRefusedError(why, now);
       }
     }
     const session = this.ensureLive(id);
@@ -1654,7 +1710,8 @@ export class SessionManager {
   // ------------------------------------------------------------ who says yes (decision record 0018)
 
   /**
-   * How the daemon says which folders are registered, and which phones may choose that nothing asks (permissionsJudge).
+   * How the daemon says which folders are registered, which phones may choose what, and whether the harness can decide by itself
+   * (permissionsJudge).
    * Asked at that choice, at each message and each question there, and by recheckPermissions. Without it, and when it
    * throws, every session asks.
    */
@@ -1663,8 +1720,13 @@ export class SessionManager {
   }
 
   /** Why this phone cannot choose that a session stops asking; undefined where it can (whyItAsks). Changes nothing. */
-  whyNot(id: SessionId, to: Exclude<Permissions, "ask">, deviceId: string): PermissionsRefusal | undefined {
+  whyNot(id: SessionId, to: Unasked, deviceId: string): PermissionsRefusal | undefined {
     return this.whyItAsks(this.mustGet(id), to, deviceId);
+  }
+
+  /** Whether a model that a session is to name is known to have no automatic mode. */
+  modelCannotDecide(model: string | undefined): boolean {
+    return model !== undefined && this.cannotDecide.has(model);
   }
 
   /** Who says yes in a session, as it is written down. Changes nothing. */
@@ -1688,7 +1750,7 @@ export class SessionManager {
    * (whyItAsks), and SessionWriteError "turn_running" while an answer or a switch of the mode runs: nobody chose it for
    * what that does. A question that is open stays a person's. "same" when it is so already, which changes nothing.
    */
-  setPermissions(id: SessionId, to: Exclude<Permissions, "ask">, by: { deviceId: string; name: string }): "same" | "changed" {
+  setPermissions(id: SessionId, to: Unasked, by: { deviceId: string; name: string }): "same" | "changed" {
     const from = this.permissionsNow(id);
     const record = this.mustGet(id);
     if (record.status === "closed" || this.closing.has(id)) {
@@ -1701,7 +1763,7 @@ export class SessionManager {
     }
     const why = this.whyItAsks(record, to, by.deviceId);
     if (why !== undefined) {
-      throw new PermissionsRefusedError(why);
+      throw new PermissionsRefusedError(why, to);
     }
     const was = this.store.permissionsRow(id);
     if (was?.permissions === to && this.store.ownsRun(was, this.pid)) {
@@ -1716,7 +1778,7 @@ export class SessionManager {
       by: deviceLabel(by.name),
       deviceId: by.deviceId,
       reason: "person",
-      message: NOTHING_ASKS,
+      message: STOPS_ASKING[to],
     };
     try {
       this.appendAndPublish(id, "permissions_changed", payload, () => {
@@ -1735,7 +1797,8 @@ export class SessionManager {
 
   /**
    * A person is asked again, from the next question on: at any moment, whoever wants it, also in the middle of an answer,
-   * and for a session of another monadd. False when the session asked already.
+   * and for a session of another monadd. Where the vendor decided by itself, the answer that runs is stopped, because it was
+   * opened without what makes it ask. False when the session asked already.
    */
   askAgain(id: SessionId, by: Answerer = { kind: "computer" }): boolean {
     this.mustGet(id);
@@ -1782,8 +1845,9 @@ export class SessionManager {
     if (!ours && this.runnerStopped(row)) {
       return end("restart");
     }
-    if (this.whyItAsks(this.mustGet(id), row.permissions, row.deviceId ?? undefined) !== undefined) {
-      return end("computer");
+    const why = this.whyItAsks(this.mustGet(id), row.permissions, row.deviceId ?? undefined);
+    if (why !== undefined) {
+      return end(ENDS_FOR[why] ?? "computer");
     }
     const until = ours ? this.freeUntil(id) : undefined;
     return until !== undefined && until <= Date.now() ? end("hour") : row.permissions;
@@ -1796,10 +1860,14 @@ export class SessionManager {
   }
 
   /** whyItAsks for a session that is there, and a phone. */
-  private whyItAsks(record: SessionRecord, to: Exclude<Permissions, "ask">, deviceId: string | undefined) {
-    let facts = { registered: false, allowed: false };
+  private whyItAsks(record: SessionRecord, to: Unasked, deviceId: string | undefined) {
+    let facts: PermissionsFacts = { registered: false, allowed: false };
     try {
-      facts = this.permissionsJudge?.(record, deviceId) ?? facts;
+      facts = this.permissionsJudge?.(record, deviceId, to) ?? facts;
+      const deciding = this.live.get(record.id)?.deciding;
+      if (facts.canDecide === true && this.modelCannotDecide(deciding ? deciding.model : record.model)) {
+        facts = { ...facts, canDecide: "model_cannot" }; // An answer that runs has the model that it began with.
+      }
     } catch (error) {
       console.error(`monadd: judging who says yes in session ${record.id} failed: ${errorMessage(error)}`);
     }
@@ -1821,13 +1889,40 @@ export class SessionManager {
     if (!message || !session.sent || session.cancelled || this.shuttingDown) {
       return undefined; // A close says that its turn is cancelled too, as it begins.
     }
-    const now = this.permissionsNow(id);
-    if (now !== "skip" || signedFor(message) !== now) {
-      return undefined;
+    return this.holdsFor(id, "skip", message) ? session.promptSeq : undefined;
+  }
+
+  /** Whether `to` is so in a session now for the answer to this message: chosen in this monadd, and signed by a phone that may still choose it. */
+  private holdsFor(id: SessionId, to: Unasked, message: SubmittedPrompt): boolean {
+    if (this.permissionsNow(id) !== to || signedFor(message) !== to) {
+      return false;
     }
     const row = this.store.permissionsRow(id);
-    const holds = row !== undefined && this.store.ownsRun(row, this.pid) && this.whyItAsks(this.mustGet(id), now, message.deviceId) === undefined;
-    return holds ? session.promptSeq : undefined;
+    return row !== undefined && this.store.ownsRun(row, this.pid) && this.whyItAsks(this.mustGet(id), to, message.deviceId) === undefined;
+  }
+
+  /**
+   * The vendor may not decide by itself any more. Its rules cannot be changed while it runs, and in its asking mode the
+   * person's own allow rules would count. So the answer is stopped, by a cancel, and with its end the vendor goes
+   * (finishTurn), or after a while without that. It is no Stop of a person's: what waits goes on, and asks.
+   */
+  private stopDeciding(session: LiveSession, by?: Answerer): boolean {
+    const { id, backend, deciding } = session;
+    if (!backend || !deciding || !session.sent || !session.promptLock.inTurn) {
+      return false; // A message that has not left yet goes to another vendor (runTurn).
+    }
+    if (deciding.stopped) {
+      return true;
+    }
+    deciding.stopped = true;
+    setTimeout(() => {
+      if (session.backend === backend) {
+        this.dropBackend(session).catch((error) => console.error(`monadd: ending the vendor of session ${id} failed: ${errorMessage(error)}`));
+      }
+    }, this.stopDecidingMs).unref?.();
+    backend.cancel().catch(() => {});
+    this.policy.cancel(id, by ?? null);
+    return true;
   }
 
   /**
@@ -1836,8 +1931,10 @@ export class SessionManager {
    */
   private endPermissions(id: SessionId, reason: PermissionsReason, by?: Answerer): boolean {
     const session = this.live.get(id);
+    let stopped = false;
     if (session) {
       session.asksAgain = { reason, by };
+      stopped = this.stopDeciding(session, by);
     }
     const row = this.store.permissionsRow(id);
     if (row === undefined) {
@@ -1851,7 +1948,7 @@ export class SessionManager {
       to: "ask",
       ...(by === undefined ? { by: "monad" } : by.kind === "computer" ? { by: "human" } : { by: deviceLabel(by.name), deviceId: by.deviceId }),
       reason,
-      message: ASKS_AGAIN[reason],
+      message: asksAgain(row.permissions, reason, stopped),
     };
     try {
       this.appendAndPublish(id, "permissions_changed", payload, () => this.store.setPermissions(id, row, null));
@@ -1934,18 +2031,23 @@ export class SessionManager {
       }
       return this.decides(record, message.signed) ? undefined : "notSigned";
     };
+    const kept = (why: KeptBack["why"], more?: Pick<KeptBack, "switching">): KeptBack => ({
+      why,
+      ...(why === "notSignedForThis" && now !== "ask" ? { now } : {}),
+      ...more,
+    });
     const why = inMode(this.forMessage(session));
     // Only while a switch to fix mode runs is there another mode to go back to, in which the message can be right.
     const record = this.mustGet(session.id);
     const from = session.switching?.to === "fix" ? (session.switching.from ?? record.mode) : undefined;
     const whyBefore = why && from ? inMode({ ...record, mode: from }) : why;
     if (whyBefore) {
-      return { why: whyBefore };
+      return kept(whyBefore);
     }
     if (this.shuttingDown) {
-      return { why: "ending" };
+      return kept("ending");
     }
-    return why && { why, switching: true };
+    return why && kept(why, { switching: true });
   }
 
   /** Whether a phone's act is a person's decision about a held queue: where messages are signed, only a signed one is. */
@@ -2013,6 +2115,8 @@ export class SessionManager {
     let kept: KeptBack | undefined;
     let mark: string | undefined; // Where the settings said that the provider is as the backend heard what to run on.
     let moved = false; // It is another provider, address or key since then, so the message goes there, or with that.
+    let deciding: Deciding | undefined; // Of the vendor that has the message, when that decides by itself.
+    let asks = false; // It may not any more, or cannot, so the message goes to one that asks.
     // The backend asks this as it sends the message (SessionBackend.prompt), so what is so then counts: a vendor that starts
     // or takes a model can need any time.
     const beforeSend = (outdated = false) => {
@@ -2022,6 +2126,11 @@ export class SessionManager {
       if (kept) {
         session.sent = false;
         throw new NotSentError(kept);
+      }
+      asks = deciding !== undefined && !(message && this.holdsFor(id, "auto", message));
+      if (asks) {
+        session.sent = false;
+        throw new Error("the session asks again since the vendor started");
       }
       const provider = providerName(runsOn.backend);
       moved = outdated || providerName(this.mustGet(id).backend) !== provider || this.receiverOf?.(runsOn.backend)?.mark !== mark;
@@ -2035,11 +2144,8 @@ export class SessionManager {
       session.sent = true;
     };
     try {
-      let backend = await this.ensureBackend(session, runsOn);
-      if (backend.needsReopenFor?.(this.mustGet(id).mode)) {
-        await this.dropBackend(session);
-        backend = await this.ensureBackend(session, runsOn);
-      }
+      let backend: SessionBackend;
+      ({ backend, deciding } = await this.backendFor(session, runsOn, message));
       given = backend;
       let response: PromptResponse | undefined;
       // Once, and again each time that the provider or its settings change before one begins to answer.
@@ -2053,6 +2159,20 @@ export class SessionManager {
         } catch (error) {
           if (moved) {
             runsOn = runOptions(this.mustGet(id));
+            continue;
+          }
+          if (error instanceof CannotDecideError && !kept && !session.sent) {
+            this.doesNotDecide(session, runsOn, error);
+            asks = true;
+          }
+          if (asks) {
+            asks = false;
+            ({ backend, deciding } = await this.backendFor(session, runsOn, message));
+            given = backend;
+            continue;
+          }
+          if (deciding?.stopped && !isOver(session)) {
+            response = { stopReason: "cancelled" }; // It did not end the answer by itself, so it was ended.
             continue;
           }
           if (!kept) {
@@ -2075,7 +2195,7 @@ export class SessionManager {
       this.turnOver(id);
       // A message that the gate took back is no end that a person waits for: what other devices sent goes on. A cancel
       // and a close hold it all the same (finishTurn).
-      ended = kept || response.stopReason === "end_turn" ? "ok" : "stopped";
+      ended = kept || deciding?.stopped || response.stopReason === "end_turn" ? "ok" : "stopped";
       return response;
     } catch (error) {
       if (isOver(session)) {
@@ -2103,6 +2223,39 @@ export class SessionManager {
     } finally {
       this.finishTurn(id, session, ended);
     }
+  }
+
+  /**
+   * The backend for a message: one whose vendor decides by itself only where the session has that now and the message was signed
+   * for it (decision record 0018), and in place of the one that runs where its options are not those any more. A vendor that
+   * turns out not to decide by itself has the session ask, and the message goes to one that asks.
+   */
+  private async backendFor(session: LiveSession, runsOn: RunOptions, message: SubmittedPrompt | undefined): Promise<{ backend: SessionBackend; deciding?: Deciding }> {
+    for (let reopened = false; ; reopened = true) {
+      const decides = message !== undefined && !session.cancelled && !this.shuttingDown && this.holdsFor(session.id, "auto", message);
+      try {
+        const backend = await this.ensureBackend(session, runsOn, decides);
+        const { deciding } = session;
+        if (decides === (deciding !== undefined) && (reopened || !backend.needsReopenFor?.(this.mustGet(session.id).mode))) {
+          return { backend, deciding };
+        }
+        await this.dropBackend(session);
+      } catch (error) {
+        if (!(error instanceof CannotDecideError)) {
+          throw error;
+        }
+        this.doesNotDecide(session, runsOn, error);
+      }
+    }
+  }
+
+  /** A vendor does not decide by itself though it was asked to: the session asks, and that model is not offered it again. */
+  private doesNotDecide({ id }: LiveSession, { model }: RunOptions, { why, message }: CannotDecideError): void {
+    console.error(`monadd: the vendor of session ${id} does not decide by itself: ${message}`);
+    if (why === "model" && model !== undefined) {
+      this.cannotDecide.add(model);
+    }
+    this.endPermissions(id, why);
   }
 
   /**
@@ -2236,6 +2389,7 @@ export class SessionManager {
     } else if (session) {
       this.sendRefused(session);
     }
+    this.permissionsNow(id); // The new model can have no automatic mode.
     return move?.isNew ? "agreed" : same ? "same" : "changed";
   }
 
@@ -2326,6 +2480,10 @@ export class SessionManager {
     session.lastTurnAt = Date.now();
     session.checksAllowed = [];
     session.message = undefined;
+    if (session.deciding && !(session.backend && this.stopping.has(session.backend))) {
+      // What it would do by itself from here on, once a command ends say, nobody signed for. So it goes with its answer.
+      this.dropBackend(session).catch((error) => console.error(`monadd: ending the vendor of session ${id} failed: ${errorMessage(error)}`));
+    }
     try {
       if (this.live.get(id) !== session || this.store.get(id)?.status === "closed") {
         return;
@@ -2383,7 +2541,7 @@ export class SessionManager {
         this.holdQueue(id);
         if (session.heldFor === "asking" && session.told !== head.promptId) {
           session.told = head.promptId;
-          const payload: ErrorPayload = { message: WAITS_UNTIL_ASKED, heldFor: "asking", promptId: head.promptId };
+          const payload: ErrorPayload = { message: waitsUntilAsked(kept.now ?? "skip"), heldFor: "asking", promptId: head.promptId };
           this.appendAndPublish(id, "error", payload);
         }
         return false;
@@ -2754,6 +2912,7 @@ export class SessionManager {
     const { id, backend } = session;
     session.backend = undefined;
     session.backendStarting = undefined;
+    session.deciding = undefined;
     try {
       this.policy.cancel(id, null);
       // A turn that runs says how it ended. Between turns nobody else ends the wait for a question that is gone.
@@ -3148,8 +3307,9 @@ export class SessionManager {
   /**
    * `runsOn` is what the turn that needs the backend runs on, which can have changed on the record since. Throws when
    * the session is closed meanwhile. A prompt of the computer opens a closed session again, but with another LiveSession.
+   * `decides` is for a start alone: the vendor is to decide by itself, for the answer to one message (backendFor).
    */
-  private async ensureBackend(session: LiveSession, runsOn?: RunOptions): Promise<SessionBackend> {
+  private async ensureBackend(session: LiveSession, runsOn?: RunOptions, decides = false): Promise<SessionBackend> {
     const { id } = session;
     if (session.backend?.ended) {
       await this.dropBackend(session); // It died between two prompts. A new one restores the vendor's session.
@@ -3157,7 +3317,7 @@ export class SessionManager {
     if (session.backend) {
       return session.backend;
     }
-    // A vendor process the idle end is stopping goes first: two must not run one vendor session at once.
+    // A vendor process that is still ending goes first: two must not run one vendor session at once.
     while (session.ending && !session.backendStarting && !session.backend) {
       await session.ending;
     }
@@ -3169,7 +3329,15 @@ export class SessionManager {
         throw new Error(SHUTTING_DOWN);
       }
       this.mustBeOpen(session);
-      const record = { ...this.mustGet(id), ...runsOn };
+      const { permissions: _whatever, ...stored } = this.mustGet(id);
+      const record: SessionRecord = { ...stored, ...runsOn, permissions: decides ? "auto" : "ask" };
+      session.hasDecided ||= decides;
+      const waits = session.promptLock.inTurn && !session.sent ? session.promptSeq : undefined;
+      if (session.hasDecided && !this.promptsLetOut(id).some(({ seq }) => seq !== waits)) {
+        record.agentSessionId = undefined; // No message went out in it yet, so the vendor that ended for this kept nothing to load.
+      }
+      const deciding: Deciding | undefined = decides ? { model: record.model, asked: new Set(), stopped: false } : undefined;
+      session.deciding = deciding;
       /** What a vendor of a session that was closed says is about nothing any more. */
       const whileOpen = <Said extends unknown[]>(hear: (...said: Said) => void) => (...said: Said): void => {
         if (!isOver(session)) {
@@ -3178,7 +3346,10 @@ export class SessionManager {
       };
       const hooks: BackendHooks = {
         onUpdate: whileOpen((params) => {
-          this.appendAndPublish(id, "update", withoutRefusedCommands(record.backend, params));
+          this.appendAndPublish(id, "update", withDecider(withoutRefusedCommands(record.backend, params), deciding?.asked));
+          if (deciding && params.update.sessionUpdate === "tool_call" && this.permissionsNow(id) !== "auto") {
+            this.stopDeciding(session); // Another monadd had the session ask. What ends it here does this itself.
+          }
         }),
         requestPermission: (params, signal) => {
           if (isOver(session)) {
@@ -3186,6 +3357,7 @@ export class SessionManager {
           }
           // Its key goes in here, over whatever the agent put there, so the log and every client have the same one.
           const keyed = { ...params, _meta: { ...params._meta, [QUESTION_KEY_META_KEY]: randomUUID() } };
+          deciding?.asked.add(params.toolCall.toolCallId);
           const answer = this.policy.request(id, keyed, session.lastActive, signal, session.over.signal);
           // The count of open questions moved, and moves again when this one is settled.
           this.changed({ sessionId: id, kind: "questions" });
@@ -3199,7 +3371,17 @@ export class SessionManager {
         onError: whileOpen((payload) => {
           this.appendAndPublish(id, "error", payload);
         }),
+        onNoJudgement: whileOpen(() => {
+          if (deciding) {
+            this.endPermissions(id, "harness");
+          }
+        }),
         onVendorModeChange: whileOpen((reportedModeId) => {
+          if (deciding) {
+            console.error(`monadd: the vendor of session ${id} left the mode in which it decides by itself for "${reportedModeId}"`);
+            this.endPermissions(id, "harness");
+            return;
+          }
           // Not awaited by the backend's update handler. Every vendor
           // failure is handled inside; what can still throw is the store
           // itself (closed at shutdown), which goes to the daemon log.
@@ -3211,8 +3393,8 @@ export class SessionManager {
         }),
         replayLog: () => {
           const events = this.store.replayKinds(id, ["prompt", "update", "turn_ended", "error"]);
-          const notSent = new Set(events.map(({ kind, payload }) => (kind === "update" ? undefined : (payload as { notSent?: number }).notSent)));
-          return events.filter(({ kind, seq }) => kind === "update" || (kind === "prompt" && !notSent.has(seq)));
+          const letOut = new Set(this.promptsLetOut(id, events).map(({ seq }) => seq));
+          return events.filter(({ kind, seq }) => kind === "update" || letOut.has(seq));
         },
         noteOffer: whileOpen((offer) => {
           try {
@@ -3264,6 +3446,7 @@ export class SessionManager {
       session.backend = await start;
     } catch (error) {
       session.backendStarting = undefined;
+      session.deciding = undefined;
       throw this.closedSince(session) ? new SessionWriteError("session_closed", CLOSED_MEANWHILE) : error;
     } finally {
       // In the same step that put the backend in the session, so shutdown
@@ -3278,6 +3461,12 @@ export class SessionManager {
       this.scheduleIdleEnd(id, session);
     }
     return session.backend;
+  }
+
+  /** The prompts of a session's log but those that monad never let out (ErrorPayload.notSent). */
+  private promptsLetOut(id: SessionId, events = this.store.replayKinds(id, ["prompt", "turn_ended", "error"])): EventRecord[] {
+    const notSent = new Set(events.map(({ kind, payload }) => (kind === "update" ? undefined : (payload as { notSent?: number }).notSent)));
+    return events.filter(({ kind, seq }) => kind === "prompt" && !notSent.has(seq));
   }
 
   private mustGet(id: SessionId): SessionRecord {
@@ -3305,6 +3494,30 @@ function isOver({ over }: LiveSession): boolean {
 /** Who was to say yes by the signature of a message (SubmittedPrompt.permissions). */
 function signedFor({ signed, withDenial, permissions }: SubmittedPrompt): Permissions {
   return signed === true && !withDenial ? (permissions ?? "ask") : "ask";
+}
+
+/** Why `auto` ends, by why it cannot be any more; for every other reason it is the computer that does not allow it. */
+const ENDS_FOR: Partial<Record<PermissionsRefusal, PermissionsReason>> = {
+  model_cannot: "model",
+  changed_address: "address",
+  version_too_old: "harness",
+  harness_cannot: "harness",
+  not_available: "harness",
+};
+
+/**
+ * An update as the log has it: the end of a call that the vendor decided about by itself says so (DECIDED_BY_META_KEY). `asked`
+ * are the calls that it asked monad about, absent where a vendor does not decide. Nobody but monad says it.
+ */
+function withDecider(params: SessionNotification, asked: Set<string> | undefined): SessionNotification {
+  const { update } = params;
+  const { [DECIDED_BY_META_KEY]: theirs, ...meta } = update._meta ?? {};
+  const isCall = update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update";
+  const decided = asked !== undefined && isCall && (update.status === "completed" || update.status === "failed") && !asked.has(update.toolCallId);
+  if (!decided && theirs === undefined) {
+    return params;
+  }
+  return { ...params, update: { ...update, _meta: decided ? { ...meta, [DECIDED_BY_META_KEY]: "claude" } : meta } };
 }
 
 /** The provider of an id of monad's own loop whose address is the settings' to say. */

@@ -8,8 +8,9 @@ import { PermissionsSchema, SessionIdSchema, TimestampSchema } from "./session.t
  * Payload contract per kind:
  * - session_created: the SessionRecord at creation time
  * - prompt: the ACP session/prompt request params, verbatim
- * - update: the ACP session/update notification params, verbatim. This
- *   includes non-message kinds such as available_commands_update and
+ * - update: the ACP session/update notification params, verbatim, but for
+ *   _meta["monad.sh/decidedBy"] on the end of a call that the vendor decided
+ *   about by itself (decision record 0018). This includes non-message kinds such as available_commands_update and
  *   usage_update; the log must never assume message or tool updates only.
  * - permission_requested: the ACP session/request_permission params, verbatim,
  *   with the question's key added as _meta["monad.sh/questionKey"], and
@@ -175,9 +176,11 @@ export type OptionsChangedPayload = z.infer<typeof OptionsChangedPayloadSchema>;
 /**
  * Why a session changed who says yes (decision record 0018). `person`: somebody chose it, on a phone or at the computer.
  * The others only ever go back to ask: `hour`, an hour without a message; `restart`, its monadd is gone; `computer`, the
- * computer does not allow it any more; `mode`, a switch to review or fix; `closed`, its session was closed.
+ * computer does not allow it any more; `mode`, a switch to review or fix; `closed`, its session was closed. And of `auto`
+ * alone (auto-v1): `model`, the model has no automatic mode; `address`, the harness may talk to another address than its
+ * vendor's; `harness`, it did not decide by itself in the way that monad counts on.
  */
-export const PermissionsReasonSchema = z.enum(["person", "hour", "restart", "computer", "mode", "closed"]);
+export const PermissionsReasonSchema = z.enum(["person", "hour", "restart", "computer", "mode", "closed", "model", "address", "harness"]);
 export type PermissionsReason = z.infer<typeof PermissionsReasonSchema>;
 
 /** Payload of a permissions_changed event. */

@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { type KeyKind, KeyKindSchema } from "@aaroncx/protocol";
+import { type KeyKind, KeyKindSchema, type Unasked } from "@aaroncx/protocol";
 import { addColumn } from "./columns.ts";
 
 /**
@@ -53,14 +53,20 @@ export const AUDIT_KINDS = [
   // and one that did nothing, with why.
   "question_answered",
   "answer_refused",
-  // Sessions in which nothing asks (decision record 0018): the computer allowed a phone to choose that, or took it back;
-  // a session changed who says yes, with who chose it and why it ended; and a phone wanted what it may not.
+  // Sessions in which not a person says yes (decision record 0018): the computer allowed a phone to choose that nothing asks,
+  // or that the vendor decides, or took it back; a session changed who says yes, with who chose it and why it ended; and a phone wanted what it may not.
   "skip_allowed",
   "skip_forbidden",
+  "auto_allowed",
+  "auto_forbidden",
   "permissions_changed",
   "permissions_refused",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
+
+/** Which phones may choose each word: a table for each, so that who has one does not have the other. */
+const MAY: Record<Unasked, string> = { auto: "app_may_auto", skip: "app_may_skip" };
+
 /** What an audit row may say. Never a secret: no pairing secret, nonce or digits. */
 export type AuditDetail = Record<string, string | number | boolean>;
 
@@ -156,6 +162,11 @@ export class DeviceStore {
         detail TEXT
       );
       CREATE TABLE IF NOT EXISTS app_may_skip (
+        device_id TEXT PRIMARY KEY,
+        public_key TEXT NOT NULL,
+        allowed_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS app_may_auto (
         device_id TEXT PRIMARY KEY,
         public_key TEXT NOT NULL,
         allowed_at TEXT NOT NULL
@@ -281,7 +292,9 @@ export class DeviceStore {
   revoke(id: string, by: "computer" | "self", now = new Date()): DeviceRecord | undefined {
     const result = this.db
       .transaction(() => {
-        this.db.query("DELETE FROM app_may_skip WHERE device_id = $id").run({ id });
+        for (const table of Object.values(MAY)) {
+          this.db.query(`DELETE FROM ${table} WHERE device_id = $id`).run({ id });
+        }
         return this.db
           .query(
             `UPDATE app_devices SET revoked_at = $revokedAt, revoked_by = $by, token_hash = $none
@@ -294,22 +307,23 @@ export class DeviceStore {
     return result.changes === 1 ? this.get(id) : undefined;
   }
 
-  // ------------------------------------------------------------ which phones may choose that nothing asks
+  // ------------------------------------------------------------ which phones may choose that not a person says yes
 
   /**
-   * Allows these phones to choose that nothing asks in a session (decision record 0018). Each by the approval key that it
-   * has now: a phone that is paired later is another one. Returns those that may from now on; one that is not paired never
-   * does. Only the command line calls this, on the word of a person who sits there: no request to monadd leads here.
+   * Allows these phones to choose that nothing asks in a session, or that the vendor decides (decision record 0018): each of
+   * the two by itself. Each phone by the approval key that it has now: one that is paired later is another one. Returns those
+   * that may from now on; one that is not paired never does. Only the command line calls this, on the word of a person who
+   * sits there: no request to monadd leads here.
    */
-  allowSkip(ids: readonly string[], now = new Date()): DeviceRecord[] {
+  allow(to: Unasked, ids: readonly string[], now = new Date()): DeviceRecord[] {
     return this.db
       .transaction(() => {
         const allowed = this.active().filter(({ id }) => ids.includes(id));
         for (const { id, name, publicKey } of allowed) {
           this.db
-            .query("INSERT OR REPLACE INTO app_may_skip (device_id, public_key, allowed_at) VALUES ($id, $publicKey, $now)")
+            .query(`INSERT OR REPLACE INTO ${MAY[to]} (device_id, public_key, allowed_at) VALUES ($id, $publicKey, $now)`)
             .run({ id, publicKey, now: now.toISOString() });
-          this.audit("skip_allowed", { deviceId: id, detail: { name } }, now);
+          this.audit(`${to}_allowed`, { deviceId: id, detail: { name } }, now);
         }
         return allowed;
       })
@@ -317,13 +331,13 @@ export class DeviceStore {
   }
 
   /** Takes it back from every phone. Returns those that had it. */
-  forbidSkip(now = new Date()): DeviceRecord[] {
+  forbid(to: Unasked, now = new Date()): DeviceRecord[] {
     return this.db
       .transaction(() => {
-        const had = this.maySkipNow();
-        this.db.query("DELETE FROM app_may_skip").run();
+        const had = this.mayNow(to);
+        this.db.query(`DELETE FROM ${MAY[to]}`).run();
         for (const { id, name } of had) {
-          this.audit("skip_forbidden", { deviceId: id, detail: { name } }, now);
+          this.audit(`${to}_forbidden`, { deviceId: id, detail: { name } }, now);
         }
         return had;
       })
@@ -334,18 +348,18 @@ export class DeviceStore {
    * The phones that may, oldest first: paired now, with the key that they had as the computer allowed it. So the right goes
    * with the phone, and pairing it again makes another one that does not have it.
    */
-  maySkipNow(): DeviceRecord[] {
+  mayNow(to: Unasked): DeviceRecord[] {
     return this.db
       .query<DeviceRow, []>(
-        `SELECT d.* FROM app_devices d JOIN app_may_skip s ON s.device_id = d.id AND s.public_key = d.public_key
+        `SELECT d.* FROM app_devices d JOIN ${MAY[to]} m ON m.device_id = d.id AND m.public_key = d.public_key
          WHERE d.revoked_at IS NULL ORDER BY d.paired_at ASC, d.id ASC`,
       )
       .all()
       .map(rowToDevice);
   }
 
-  maySkip(id: string): boolean {
-    return this.maySkipNow().some((device) => device.id === id);
+  may(to: Unasked, id: string): boolean {
+    return this.mayNow(to).some((device) => device.id === id);
   }
 
   /** No one-time number that is open now counts any more, in every monadd on this database (AppDoor.askAgain). */

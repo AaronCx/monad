@@ -89,6 +89,14 @@ export const WORKTREE_META_KEY = "monad.sh/worktree";
 export const COMMANDS_META_KEY = "monad.sh/commands";
 
 /**
+ * _meta key of a tool call's update in the log, where that ends the call (`completed`, `failed`): who decided whether it runs,
+ * when nobody asked monad about it in an answer in which the vendor decides by itself (decision record 0018). "claude" is Claude
+ * Code: its judge, its own rules, or what the person's settings of it allow or deny, which it does not say apart. Absent on every
+ * other call: of one that monad was asked about, permission_resolved says who answered.
+ */
+export const DECIDED_BY_META_KEY = "monad.sh/decidedBy";
+
+/**
  * _meta key of a permission request's answer: true when the client cancelled because it has nobody to ask, as a
  * `monad run -p` in a script. The log, the other windows and a native session's model then hear that, and not that
  * a person cancelled.

@@ -3,8 +3,8 @@ import {
   type AppPermissions,
   AppPermissionsSchema,
   type DeviceSummary,
-  type ForbidSkipResponse,
-  ForbidSkipResponseSchema,
+  type ForbidResponse,
+  ForbidResponseSchema,
   type NotAsking,
   type SessionRecord,
   SetPermissionsResponseSchema,
@@ -51,7 +51,7 @@ export interface PermissionsControl {
   sessions(): Promise<SessionRecord[]>;
   /** Writes into monadd's database itself: monadd has no request for it, because every program can read its token. */
   allow(ids: string[]): Promise<void>;
-  forbid(): Promise<ForbidSkipResponse>;
+  forbid(): Promise<ForbidResponse>;
   /** False when the session asked already. */
   ask(id: string): Promise<boolean>;
 }
@@ -82,12 +82,12 @@ export function daemonPermissionsControl(handle: DaemonHandle): PermissionsContr
     async allow(ids) {
       const devices = new DeviceStore({ dbPath: (await list()).database });
       try {
-        devices.allowSkip(ids);
+        devices.allow("skip", ids);
       } finally {
         devices.close();
       }
     },
-    forbid: () => request(ForbidSkipResponseSchema, "DELETE", "/v1/app/permissions/skip"),
+    forbid: () => request(ForbidResponseSchema, "DELETE", "/v1/app/permissions/skip"),
     ask: async (id) =>
       (await request(SetPermissionsResponseSchema, "POST", `/v1/sessions/${encodeURIComponent(id)}/permissions`, { permissions: "ask" })).changed,
   };

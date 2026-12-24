@@ -198,7 +198,7 @@ export class AppWriting {
    */
   async backendsFor(device: DeviceRecord): Promise<MachineBackend[]> {
     await this.options.catchUp();
-    const allowed = this.options.devices.maySkip(device.id);
+    const allowed = this.options.devices.may("skip", device.id);
     return this.backends().map((backend) => {
       const best = { mode: "interactive", backend: backend.id, trust: "trusted", registered: true, allowed } as const;
       return { ...backend, permissions: offers((to) => whyItAsks(to, best)) };
@@ -371,7 +371,7 @@ export class AppWriting {
         trust: picked ? "untrusted" : "trusted",
         origin: chat ? "chat" : ownCopy ? "copy" : picked ? place.kind : undefined,
         registered: place !== undefined && !picked,
-        allowed: devices.maySkip(device.id),
+        allowed: devices.may("skip", device.id),
       });
       if (why !== undefined) {
         this.refused(device, permissions, why);

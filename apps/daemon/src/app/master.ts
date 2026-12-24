@@ -4,7 +4,7 @@ import {
   ConfirmPairingRequestSchema,
   type ConfirmPairingResponse,
   type DeviceSummary,
-  type ForbidSkipResponse,
+  type ForbidResponse,
   type ListDevicesResponse,
 } from "@aaroncx/protocol";
 import type { AppDoor, ControlAnswer } from "./door.ts";
@@ -122,13 +122,13 @@ async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, p
     return;
   }
   if (pathname === "/v1/app/permissions" && method === "GET") {
-    const body: AppPermissions = { phones: door.devices.maySkipNow().map(summary), sessions: door.notAsking(), database: door.database };
+    const body: AppPermissions = { phones: door.devices.mayNow("skip").map(summary), sessions: door.notAsking(), database: door.database };
     send(res, { status: 200, body });
     return;
   }
   if (pathname === "/v1/app/permissions/skip" && method === "DELETE") {
     const { phones, sessions } = door.forbidSkip();
-    const body: ForbidSkipResponse = { phones: phones.map(summary), sessions };
+    const body: ForbidResponse = { phones: phones.map(summary), sessions };
     send(res, { status: 200, body });
     return;
   }
