@@ -23,7 +23,8 @@ this still acted or left the computer without a question:
   nothing.
 - **Mercurial.** In a folder with `.hg` it runs `hg` before the first message, and `hg` runs the hooks that the repository names.
 - **AGENTS.md.** With each file that it reads it gives its model the `AGENTS.md` of every folder on the way. It follows a link, so a
-  repository can send any file of the computer. The question does not say so, and no setting stops it.
+  repository can send any file of the computer. The question does not say so, and no setting stops it. It does this for a path in its project,
+  which is the session's folder, or all of the Mercurial repository around it.
 - **The title.** It has a second, smaller model write a title from the first message. Behind OpenRouter or GitHub Copilot that is another
   company's model than the one that the person picked. Without a picked model it takes one by itself.
 - **A call in a wrong form.** It repairs one that the model wrote wrongly. The question then shows other words than what runs.
@@ -80,10 +81,13 @@ monad's memory. It counts once, and only until the answer ends.
 - **It works in an installed monad**, which is one compiled program: the file starts that program with `MONAD_OPENCODE_GATE`, and it is the gate then
   and nothing else. From source the file starts Bun. It leaves the session's folder first, because Bun reads a `bunfig.toml` and a
   `.env` where it starts.
+- **It goes back into the folder of the question** before the command, in the same shell. A login shell reads the person's start files first, and one
+  of these can go to another folder. It uses the shell's own `cd`, whatever the person made of that word. Where the folder is gone by then, nothing runs.
 - **It stays until the command has ended**, and is the head of the group of all that the command starts. Then the whole group is ended:
   after the command, when its time is up, at a stop, at the end of the answer, and when monad is gone.
 - **It ends a command two and a half seconds before opencode's own limit** (120 seconds, or what the model says, up to 600), so that opencode never lets
   one go on alone.
+- **It ends with the command's own code**, and for one that a signal ended with 128 and the number of that signal, as a shell does.
 - **An approved command gets the person's environment** as a vendor's program gets it, with the git of the session's trust (record 0009). It
   gets nothing of what monad gives opencode: not the secret, the second lock, `GIT_DIR` or `HGRCSKIPREPO`.
 
@@ -144,19 +148,24 @@ disk itself.
 | `shell` | asks: the command as the title, the real folder, and that opencode has no sandbox. Refused: in the background, with a limit under a second, or with a folder that is not clear |
 | `write`, `edit` | asks: "Add" or "Change" and the difference to what the disk has **now**. Refused without a difference from opencode |
 | `patch` | monad reads the patch itself. Asks: every part in words, and every text. Refused where a part is not shown, a file is named twice, or a new or moved file would take the place of one that is there |
-| `read` | passes inside the session's folder. Outside it asks, with the place where a link leads. With an `AGENTS.md` on the way it asks also inside, and names it. Refused where that one is a link that leads out of the folder |
+| `read` | passes inside the session's folder. Outside it asks, with the place where a link leads. With an `AGENTS.md` on the way that opencode would give its model it asks also inside, and names it. Refused where that one is a link that leads out of the folder, or where monad cannot read it |
 | `glob`, `grep` | passes inside the session's folder, and asks outside |
 
 Any other tool, a path with `~`, a path that names another computer, and a second question within one call are refused.
 
 **After a yes monad looks once more.** If the file changed while the question waited, or anything else on the card did, it asks again
-with what is there now. Otherwise opencode would write over the change with a text that it made from the old one.
+with what is there now. Otherwise opencode would write over the change with a text that it made from the old one. The same holds for the real place of
+every path: a link that leads to another place by then is another file, although the path on the card is the same.
 
 **A no ends opencode's answer.** That is opencode's own way, and it holds for a refusal of monad's too. The log says it, and says why.
 
 ### A message
 
 Text and pictures. opencode would open a link or a file in a message by itself, without a question, so monad refuses those.
+
+A message that begins with the word `/compact` is opencode's command to shorten the conversation. opencode drops all else that is in such a message and
+says nothing. So monad sends it only where it stands alone, and otherwise says why it does not. No other word is a command: opencode's own list has
+only this one, and the settings turn off those of a project.
 
 ### After the fact
 
@@ -167,11 +176,13 @@ what nobody thought of.
 ### The conversation
 
 - Each session has its own opencode, and its own process of it. A start waits for the one before it: opencode makes its database at the first
-  start, and two at once broke it for one of them.
+  start, and two at once broke it for one of them. The turn is a lock on the file `starting` in monad's home for opencode, so that it holds between
+  two programs of monad's too. It goes with the program that has it, however that ends. After 20 seconds a start goes on without it.
 - opencode starts with the first message, ends when a session was idle for long, and opens the conversation again with the next message.
   Where it does not have it any more, a new one begins, and the log says so.
 - A stop ends the command that runs and the answer. An opencode that does not listen is ended after five seconds.
-- The model and the effort are opencode's own two options, and can change between messages.
+- The model and the effort are opencode's own two options, and can change between messages. A model that opencode does not offer is refused with
+  the names of those that it does, without the two of the trial.
 - A message that opencode never had waits, as with Codex. One that it had is not sent twice.
 
 ## What a yes means
@@ -182,16 +193,22 @@ says so.
 ## What this cannot hold
 
 - **What a command does after a yes.** It can do what the person can. It can also change opencode's files, monad's settings for it, or the gate.
-  monad sees that at the next yes or message and ends opencode. If a command takes away the gate **and** the lock, commands that opencode does
-  not ask about can run until the answer ends. monad sees the first one only after it is done, and ends opencode then.
+  monad sees that at the next yes or message and ends opencode. If a command takes away the gate **and** the lock, or writes another
+  program into the gate's file, commands that opencode does not ask about can run until the answer ends. monad sees the first one only after it is done,
+  and ends opencode then.
 - **A program that leaves its group** (`setsid`, `launchctl`, `docker`) outlives its command and the session. So it does in every session of monad's.
-- **The moment between monad's look and opencode's write.** It is a few thousandths of a second. A change of the file in it is lost.
+- **The moment between monad's look and what opencode does.** It is a few thousandths of a second. A change of the file in it is lost, and a link that
+  changes in it leads to where nobody was asked about.
+- **What a start file of the person's shell does.** It runs before each approved command, as in a terminal. It can set what it wants for the command, but for
+  the folder.
+- **A change of a very large file.** opencode shows a change with the whole text of before and of after, and monad takes 32 MB in one message. A file
+  of about 16 MB is too large for that. Nothing of it happens, opencode ends, and the log says why.
 - **Reads inside the folder.** They pass, as in every session of monad's, also of a file that holds a secret.
 - **The person's own provider.** At its start opencode asks a provider that somebody signed in at for its list of models (seen with
   OpenRouter), also when the session has another one. No word of a chat is in that.
 - **What a command prints** is kept whole in monad's home for opencode where it is long.
-- **The first start at the same time as another process.** Within one monadd the starts wait for each other. The sign-in command is another process, and
-  could break the making of the database for one of the two, once. The next part has to settle that.
+- **The first start at the same time as the sign-in.** All starts of sessions wait for each other, in whatever program of monad's. The sign-in command is not
+  built. It starts opencode too, so it has to take the same turn (`inTurn` in `backend.ts`).
 - **Folders with a backslash in their name.** Bun cannot tell where they lie, so monad does not start opencode there.
 - **A proxy of the person's.** opencode is not told of it, as Codex and Claude Code are not.
 - **A real account.** Everything ran against made-up servers on loopback. Nobody has signed in.
@@ -203,8 +220,9 @@ says so.
 `OPENCODE_PASSED_ON` names the kinds of computer on which every test has passed: a Mac with Apple's chip. Anywhere else monad says `opencode is not
 available here: on this kind of computer, monad's tests have not shown yet that opencode asks before everything it does.`
 
-- **Linux.** The code is written for it from the source, and CI runs the tests there against the pinned program. Nobody has seen them pass yet. A kind
-  is added when somebody has.
+- **Linux.** On 2026-12-24 every test of `packages/backends/test/opencode` passed on arm64, in a container with Ubuntu 24.04, as an ordinary user and with no
+  network. Those of the start passed there without `ps` too, which a small Linux does not have. CI runs all of them on Intel's Linux with the pinned program, and
+  nobody has seen that yet. A kind is added when CI has shown it. No other Linux was tried, and none with musl.
 - **Intel's Mac.** Not run.
 - **Windows stays out.** opencode takes PowerShell, Git Bash or `cmd` there. The gate is a script that Windows does not start, there is no group of
   processes that ends as a whole, none of those shells has a second lock, and the settings of an administrator can be in the registry, where monad
@@ -236,6 +254,9 @@ yes, each form that opencode does not ask about, a repository that wants to act,
 
 28 mutations, each taking one rule out. Three were not caught at first and have a test now: a yes that opencode did not use, two first starts
 at once, and a session without the trial. One is still not caught, the switch for Claude Code's files: other settings keep these out as well.
+
+Two readers then attacked all of this. For each of their findings in the code there is a test that was red with the old code, and 34 more mutations take
+the new rules out: all are caught.
 
 ## A new version
 

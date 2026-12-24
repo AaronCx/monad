@@ -44,7 +44,7 @@ R3. Decision record 0014 has the design of the door and the keys.
 | Sessions in which Claude decides by itself | #90 | merged 2026-12-24 on the computer's side (`auto-v1`), attacked and settled: see below. Never tried with Anthropic's real judge. The app's side is not there |
 | What the app could not close by itself | `app/phone-gaps` | merged on the computer's side (PR #86, `details-v1`), two lists of the app's: see below. The app uses none of it yet |
 | Claude Code 2.1.355, by the adapter 0.119.2 | `deps/claude-adapter` | merged (PR #88): see below |
-| opencode, not offered yet | `app/opencode` | the program, its gate, its cards and its conversation are built; its own pull request: see below. No list, command or phone has it. That is the next part |
+| opencode, not offered yet | `app/opencode` | the program, its gate, its cards and its conversation are built, attacked by two readers and settled; its own pull request: see below. No list, command or phone has it. That is the next part |
 | Codex behind a gate | #89 | merged 2026-12-23. The gate alone (step 6 of the plan for the harness), attacked and settled: see below |
 | Codex as a harness | `app/codex-harness` | built at the computer (step 7), attacked by two readers, settled, and looked at once more; its own pull request: see below. A phone reads and answers such a session. That it starts one is step 8 |
 | 5 | | not started, but for the change of the model, above: usage and file changes need host support |
@@ -147,11 +147,13 @@ cards, and the conversation as a backend. Decision record 0021 has the design, w
 |---|---|
 | `bun run lint` | ok, 555 files |
 | `bun run typecheck -- --force` | ok, 6 of 6 packages, and the types and lint of each commit by itself |
-| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,577 pass, 19 skip, 0 fail (261 files) |
-| of these, the tests of opencode with the pinned program and made-up servers on loopback | 225 pass, and 65 of the compiled programs |
+| every test file of `packages`, `apps` and `bench` but `e2e`, in three parts at a time, Bun 1.3.14, on a Mac with Apple's chip | 5,591 pass, 19 skip, 0 fail (261 files) |
+| of these, the tests of opencode with the pinned program and made-up servers on loopback | 239 pass, and 65 of the compiled programs |
 | 28 mutations, each taking one rule out | 24 caught, three more after a test for each was written. One is not: other settings hold the same (the record, "Tests") |
 | the sign-in, with made-up keys and a proxy that refuses | measured as far as the first address, and written down in the record |
-| Linux, Windows, a real account, a real model | not tried. CI runs the tests on Linux, and those without the program on Windows |
+| after the two readers, 34 more mutations, each taking one of the new rules out | all caught |
+| Linux on arm64, in a container with Ubuntu 24.04, no network, as an ordinary user | the 239 tests of opencode pass, and those of the start also without `ps` |
+| Intel's Linux, Windows, a real account, a real model | not tried. CI runs the tests on Intel's Linux, and those without the program on Windows |
 
 ### What landed
 
@@ -168,13 +170,33 @@ cards, and the conversation as a backend. Decision record 0021 has the design, w
 - opencode's second process went on by itself when the first one was ended while it hung. monad ends it.
 - What opencode says of a provider that does not answer is in a field of its own, and the log said nothing.
 
+### What two readers found, and what came of it
+
+All of it was checked first, and nothing was put off. For each there is a test that was red before.
+
+- **A link could turn while a question waited.** The card had the same words then, and the yes let opencode read or write another file. monad compares the
+  real place of every path now, and asks again.
+- **A start file of the person's shell could take a command along.** With a `cd` in a `.zprofile` an approved command ran in another folder than the
+  card said. The shell goes back before the command.
+- **Words beside `/compact` were dropped by opencode without a word.** monad sends that command only where it stands alone.
+- **An `AGENTS.md` stood on the card of a read for which opencode does not send it**, and a link there refused the read for nothing. It counts only for a
+  path in opencode's project now. The simple rule, only in the session's folder, would have left a hole: with a Mercurial repository around that
+  folder, opencode's project is the whole repository.
+- **Two programs of monad's with one new home** still broke opencode's database for one of them: 3 of 12 pairs before, none of 12 now.
+- **Sentences that were wrong or missing**: a link to nowhere was "a link to a file outside", the error for a model named the two of the trial, a change
+  over 32 MB said only that opencode ended, and half a package gave an error of the file system.
+- **Small ones**: the code of a command that a signal ended, a Linux without `ps`, and one function that was there twice.
+
 ### Limits that remain
 
 - Nobody can pick it yet. The row in the list, `monad harness login opencode` and the phone are the next part. How the sign-in goes is measured and
   in the record.
-- It is available on a Mac with Apple's chip only, until somebody has seen the tests pass elsewhere. Windows stays out, and the record says why.
+- It is available on a Mac with Apple's chip only, until CI has shown the tests elsewhere. Windows stays out, and the record says why.
 - opencode has no sandbox, so a yes to a command is a yes to all that it does. Each card says so.
 - A no ends opencode's answer, and so does everything that monad refuses by itself, such as an edit whose old text is not in the file.
+- A file of about 16 MB or more cannot be changed by opencode's tools under monad.
+- **Codex has the same with a start file.** Its own program starts the person's shell, and with a `cd` in a `.zprofile` an approved command ran in another folder
+  than the card said (tried 2026-12-24 with the pinned Codex and a made-up model). It is not changed here.
 
 ## Codex behind a gate
 
