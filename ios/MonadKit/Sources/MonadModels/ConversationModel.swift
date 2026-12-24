@@ -918,7 +918,10 @@ public final class ConversationModel: Identifiable {
             guard one.state == .queued || draft.isEmpty else { return }
             let knewHold = isOnHold
             switch await askBack(id, after: one.after, onceMoreIf: { knewHold || !self.isOnHold }) {
-            case .back: restore(one)
+            case .back:
+                // It can have been taken back before, without an answer. It does not run now, and the computer would not take it again.
+                taken.removeAll { $0.prompt.id == id }
+                restore(one)
             case .started(let seq):
                 // In the conversation it can be seen, and one that went back meanwhile here.
                 guard outbox.contains(where: { $0.id == id }), !isBack(id, since: seq) else { return }

@@ -277,6 +277,28 @@ import Testing
         await screen.app.end()
     }
 
+    /// It was taken back without an answer, and its text is in the field. Once the computer gives it back, it does not run any more, and the text
+    /// goes out as a new message.
+    @Test func whatTheComputerGivesBackLaterMayRunNoMore() async throws {
+        let screen = try await open()
+        await screen.send("first")
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.send("go")
+        let old = try #require(screen.talk.outbox.last).id
+        await screen.host.hold(queueOf: screen.session, for: .asking)
+        try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
+        let row = try #require(screen.talk.items.last).id
+        await screen.host.refuse("DELETE /sessions/\(screen.session)/queue/\(old)", 500, "internal")
+        await screen.talk.takeBack(old)
+        #expect(screen.talk.draft == "go" && screen.waiting.isEmpty && screen.talk.takenNotice != nil && screen.talk.offersTakeBack(row))
+        await screen.talk.takeBack(row: row)
+        #expect(screen.talk.draft == "go" && screen.waiting == ["go: withdrawn"] && screen.talk.takenNotice == nil)
+        await screen.talk.send()
+        #expect(screen.talk.draft.isEmpty && screen.talk.problem == nil && screen.waiting.first == "go: withdrawn")
+        #expect(screen.talk.outbox.count == 2 && screen.talk.outbox.last?.id != old)
+        await screen.app.end()
+    }
+
     /// No answer, so nobody knows. Its text is on this phone by then, where it can be tried again.
     @Test func whatNobodyAnsweredStaysThere() async throws {
         let screen = try await open()
