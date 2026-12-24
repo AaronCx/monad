@@ -125,6 +125,22 @@ public final class ConversationModel: Identifiable {
         case effortLost
         /// It is as it was.
         case same
+        /// No answer came to the change to this model of monad's own loop, by its whole id.
+        case unsureMove(String)
+        /// Nor to the one that the chat is on, which was to send this message.
+        case unsureAgain(String)
+        /// Nor to the yes on this page.
+        case unsureYes(AgreementPage)
+    }
+
+    /// What came of a tap on a model.
+    public enum Choice: Sendable {
+        /// The chat runs on it from its next message on.
+        case done
+        /// Nothing changed. Nobody agreed yet that its provider gets this chat, and `agreement` has the page for that.
+        case asks
+        /// `optionsProblem` says why, unless there was nothing to ask for.
+        case failed
     }
 
     /// What the phone keeps of messages that are not in the log yet.
@@ -181,7 +197,7 @@ public final class ConversationModel: Identifiable {
     }
     public private(set) var options: SessionOptions?
     /// What the news had said when the computer was asked for these.
-    @ObservationIgnored private var newsBeforeOptions: RunsOn?
+    @ObservationIgnored private var newsBeforeOptions: SessionSummary?
     public private(set) var problem: String?
     /// What is written and not sent. It survives the end of the app.
     public var draft = "" {
@@ -224,6 +240,12 @@ public final class ConversationModel: Identifiable {
     /// Another model or effort was tapped, and it is not known yet what came of it.
     public private(set) var isChoosing = false
     private var outcome: Outcome?
+    @ObservationIgnored private let choosing: Shown<[ModelGroup]>
+    /// The page that says who gets this chat, until the person has decided. It is kept here because the screen is another one after folding: one
+    /// that finds a page shows it. Only `notNow`, an answer of the computer, or the end of the last screen ends it.
+    public private(set) var agreement: AgreementPage?
+    /// The moment that a sentence stays on screen before the yes under it counts.
+    @ObservationIgnored private var settling: Task<Void, Never>?
     /// Goes up with every connection of the feed.
     private var connections = 0
     /// Of each message the newest refusal that came. They are kept apart, because the window can be elsewhere.
@@ -261,6 +283,7 @@ public final class ConversationModel: Identifiable {
         self.session = session
         self.machine = machine
         self.backoff = backoff
+        choosing = Shown { await machine.pause($0) }
     }
 
     public var summary: SessionSummary? { machine.summary(of: session) }
@@ -336,6 +359,8 @@ public final class ConversationModel: Identifiable {
     /// Each `open` goes with a `close`.
     public func open() async {
         screens += 1
+        // On this one nobody has read it yet.
+        agreement?.readAnew()
         cameOnScreen()
         guard loop == nil else { return }
         if !isDraftLoaded {
@@ -426,6 +451,7 @@ public final class ConversationModel: Identifiable {
     public func close() async {
         screens = max(0, screens - 1)
         guard screens == 0 else { return }
+        agreement = nil
         queueRevision = UUID()
         stopFeed()
         link = .connecting
@@ -1238,11 +1264,15 @@ public final class ConversationModel: Identifiable {
     public var canChoose: Bool { machine.info?.supportsSessionOptions == true && machine.reach.isHopeful && summary?.writable == true }
 
     private var offer: SessionOffer? {
-        guard let options, let summary else { return nil }
-        return SessionOffer(options, on: summary.backend, info: machine.info)
+        guard let options, let present else { return nil }
+        return SessionOffer(options, on: present, info: machine.info, machine: machine.name)
     }
-    /// Empty until the computer has said it.
-    public var modelGroups: [ModelGroup] { offer?.groups ?? [] }
+    /// What the chat is on by the last answer. An older computer says it only of the session.
+    private var present: String? { options?.backend ?? summary?.backend }
+    /// Whether it can go to a model of any provider. Else it has only those of its own.
+    private var canChangeProvider: Bool { summary.map { machine.info?.canChangeProvider(on: $0.backend) == true } ?? false }
+    /// Empty until the computer has said it. While the person chooses they stay as they are.
+    public var modelGroups: [ModelGroup] { choosing.frozen ?? offer?.groups ?? [] }
     /// The row of what the next message runs on, by its id. It can be the first one, which only says it and cannot be chosen.
     public var markedModel: String? { offer?.markedModel }
     /// Those beside "Default".
@@ -1254,6 +1284,10 @@ public final class ConversationModel: Identifiable {
     /// Stands in the place of the efforts.
     public var effortsNote: String? { offer?.effortsNote }
     public var showsEfforts: Bool { offer?.showsEfforts == true }
+    /// Below the models: why there are no others.
+    public var modelsNote: String? { offer?.modelsNote }
+    /// Below them while a turn runs: what a choice counts for.
+    public var turnNote: String? { !isWorking ? nil : canChangeProvider ? ModelWords.nextUsesTheNewOne : ModelWords.fromTheNextOn }
     /// There is no answer yet, and one is on its way.
     public var isAskingOptions: Bool { canChoose && options == nil && !hasMissedOptions }
     /// What went wrong, for where the model is chosen.
@@ -1262,6 +1296,9 @@ public final class ConversationModel: Identifiable {
         case .refused(let why): return why
         // A later answer can show that it did.
         case .unsure(let change, let before) where options.map({ !$0.has(change) || $0.runsOn == before }) ?? true: return ModelWords.unsure(machine.name)
+        case .unsureMove(let backend) where present != backend: return ModelWords.unsure(machine.name)
+        case .unsureAgain(let message) where heldRefusal?.what.promptId == message: return ModelWords.unsureAgain
+        case .unsureYes(let page) where !page.isDone(on: present) && !items.contains(where: { isYes($0.row, on: page) }): return ModelWords.unsureYes(machine.name)
         default: return options == nil && hasMissedOptions ? ModelWords.noOptions(machine.name) : nil
         }
     }
@@ -1305,12 +1342,29 @@ public final class ConversationModel: Identifiable {
         }
     }
 
-    /// For the sheet, when it opens: now and 1 s later, because the computer answers with what it knows and looks again meanwhile.
+    /// For the sheet, when it opens: now and a moment later, because the computer answers with what it knows and looks again meanwhile.
     public func optionsOpened() async {
-        await loadOptions()
-        await machine.pause(.seconds(1))
-        if !Task.isCancelled { await loadOptions() }
+        await readLists()
+        await machine.pause(.seconds(canChangeProvider ? 2 : 1))
+        if !Task.isCancelled { await readLists() }
     }
+
+    /// Where the chat can go to any provider, the rows are those of the computer's list.
+    private func readLists() async {
+        guard canChoose, canChangeProvider else { return await loadOptions() }
+        async let list = machine.readOffer()
+        await loadOptions()
+        _ = await list
+    }
+
+    /// For a tap on something that cannot be chosen: the person may have put it right just now, and waits for the rows to change.
+    public func lookAgain() async {
+        choosing.end()
+        await readLists()
+    }
+
+    /// The person is choosing, as `NewSessionModel.touched` has it. While there are no rows yet, none can move away.
+    public func touched(stays: Bool = false) { if options != nil { choosing.touched(offer?.groups ?? [], stays: stays) } }
 
     /// The person can ask for it too, where nothing came.
     public func loadOptions() async {
@@ -1319,12 +1373,18 @@ public final class ConversationModel: Identifiable {
         if isChoosing { isReadDue = true } else { await readOptions() }
     }
 
-    private func readOptions() async {
+    /// Whether an answer came.
+    @discardableResult
+    private func readOptions() async -> Bool {
         isReadDue = false
-        let (asked, news) = (optionsOrder.ask(), summary?.runsOn)
+        let (asked, news) = (optionsOrder.ask(), summary)
         hasMissedOptions = false
-        guard let found = try? await machine.client.options(of: session) else { return hasMissedOptions = true }
+        guard let found = try? await machine.client.options(of: session) else {
+            hasMissedOptions = true
+            return false
+        }
         if optionsOrder.takes(asked) { (options, newsBeforeOptions) = (found, news) }
+        return true
     }
 
     /// From the next message on. Only what was tapped is asked for, once, and what the computer says of it is shown. While one is under way no
@@ -1332,9 +1392,10 @@ public final class ConversationModel: Identifiable {
     @discardableResult
     public func choose(model: String? = nil, effort: String? = nil) async -> Bool {
         guard canChoose, !isChoosing else { return false }
-        let (change, news, refusal, last) = (ChangeOptions(model: model, effort: effort), summary?.runsOn, heldRefusal, outcome)
+        let (change, now, refusal, last) = (ChangeOptions(model: model, effort: effort), summary, heldRefusal, outcome)
+        let news = now?.runsOn
         // The list and the news come one after the other, and either can be old. What held is what the newer one says.
-        let before = news == newsBeforeOptions ? options?.runsOn ?? news : news
+        let before = news == newsBeforeOptions?.runsOn ? options?.runsOn ?? news : news
         // What holds already would change nothing there, where both say so. An effort that was not accepted can be lost, and only the list is old.
         if options?.has(change) == true, options?.runsOn == news, model == nil || waitsFor?.refusal.refused != .effort {
             nothingChanged(after: last)
@@ -1343,7 +1404,7 @@ public final class ConversationModel: Identifiable {
         (isChoosing, outcome) = (true, nil)
         optionsOrder.drop()
         do {
-            (options, newsBeforeOptions) = (try await machine.client.choose(model: model, effort: effort, in: session), news)
+            (options, newsBeforeOptions) = (try await machine.client.choose(model: model, effort: effort, in: session), now)
         } catch {
             if !error.mayHaveRun { outcome = .refused(machine.words(for: error)) }
             await readAnew(after: error)
@@ -1374,5 +1435,186 @@ public final class ConversationModel: Identifiable {
     }
 
     /// For the sheet, when it goes: the problem and the notice were read by then. What comes of a tap after that stays for the next time.
-    public func forgetOptionsProblem() { outcome = nil }
+    public func forgetOptionsProblem() {
+        outcome = nil
+        choosing.end()
+    }
+
+    // MARK: Who gets the chat
+
+    /// A tap on a row. Where the chat can go to any provider, the model is asked for by its whole id and with nothing else, and nothing changes
+    /// before somebody agreed that its provider gets the chat. While one is under way no other begins.
+    public func choose(_ item: ModelItem) async -> Choice {
+        guard canChangeProvider else {
+            guard item.isReady, let model = item.choice?.id else { return .failed }
+            return await choose(model: model) ? .done : .failed
+        }
+        guard canChoose, !isChoosing, let now = summary else { return .failed }
+        guard item.isReady else {
+            await lookAgain()
+            return .failed
+        }
+        touched()
+        // The marked one sends a message that was refused, and without one it would change nothing. The list and the news come one after the other,
+        // and either can be old.
+        let refusal = heldRefusal
+        if item.backend == present, refusal == nil, now.backend == present || now.backend == newsBeforeOptions?.backend {
+            outcome = nil
+            return .done
+        }
+        (isChoosing, outcome, agreement) = (true, nil, nil)
+        optionsOrder.drop()
+        let choice: Choice
+        do {
+            await take(try await machine.client.choose(backend: item.backend, in: session), of: item.backend, after: now)
+            choice = .done
+        } catch {
+            if error.needsAgreement {
+                choice = await ask(about: item.backend) ? .asks : .failed
+            } else if error.mayHaveRun {
+                choice = await didCount(item.backend, after: refusal) ? .done : .failed
+            } else {
+                await refused(error)
+                choice = .failed
+            }
+        }
+        await chosen(isDone: choice == .done, after: refusal)
+        return choice
+    }
+
+    /// What of the sentence on the page is on screen, each time that this changes: also when something covers it, and then it is nothing. `page` is
+    /// the id for which it was measured.
+    public func saw(_ reading: Reading, of page: AgreementPage.ID) {
+        guard let agreement, agreement.id == page, agreement.reading != reading else { return }
+        settling?.cancel()
+        self.agreement?.saw(reading)
+        guard reading.isComplete else { return }
+        settling = Task { [weak self, machine] in
+            await machine.pause(.seconds(1))
+            if !Task.isCancelled, self?.agreement?.id == page { self?.agreement?.canSign = true }
+        }
+    }
+
+    /// In the place of the yes, where this phone cannot give one.
+    public var whyNoYes: String? { machine.isKeyGone ? ModelWords.noKey : nil }
+
+    /// The yes under the sentence, for one question of Face ID or Touch ID. Whatever comes of it, there is no other one without another tap. True
+    /// when the chat goes on at this model.
+    @discardableResult
+    public func agree() async -> Bool {
+        guard let page = agreement, page.canSign, whyNoYes == nil, !isChoosing else { return false }
+        let (now, refusal) = (summary, heldRefusal)
+        (isChoosing, outcome) = (true, nil)
+        agreement?.isBusy = true
+        optionsOrder.drop()
+        var isOut = false, isDone = false
+        do {
+            let answer = try await machine.client.agree(
+                page.entry, in: session, machine: machine.name, mayAsk: { self.agreement?.isRead == true && self.screens > 0 && self.machine.isOn },
+                onSending: { isOut = $0 })
+            await take(answer, of: page.entry.id, after: now)
+            isDone = true
+        } catch {
+            isDone = await counted(page, despite: error, isOut: isOut)
+        }
+        if isDone { agreement = nil }
+        await chosen(isDone: isDone, after: refusal)
+        return isDone
+    }
+
+    /// Nothing is sent, and nothing is remembered: the next tap on that model asks again.
+    public func notNow() { if agreement?.isBusy == false { agreement = nil } }
+
+    /// The answer to a change. A computer without details-v1 does not say in it what the chat is on, so that is what was asked for, and from then on
+    /// what the session says.
+    private func take(_ answer: SessionOptions, of backend: String, after now: SessionSummary?) async {
+        (options, newsBeforeOptions) = (answer, now)
+        guard answer.backend == nil else { return }
+        options?.backend = backend
+        await machine.find(session, again: true)
+    }
+
+    /// After a tap: what waits for this choice waits no more, or the computer says what else it waits for.
+    private func chosen(isDone: Bool, after refusal: Refusal?) async {
+        isChoosing = false
+        if isReadDue { Task { await loadOptions() } }
+        guard isDone, let refusal else { return }
+        // No event says it where the model is the one of before.
+        lastChoice = max(lastChoice, refusal.seq + 1)
+        await checkHold()
+    }
+
+    /// The computer said no, and nothing changed. The list that it was chosen from can be old.
+    private func refused(_ failure: MachineFailure) async {
+        let isGone = if case .refused(_, "model_unavailable", _) = failure { true } else { false }
+        outcome = .refused(isGone ? ModelWords.notOfferedNow(machine.name) : machine.words(for: failure))
+        await readAnew(after: failure)
+        async let list = machine.readOffer()
+        await readOptions()
+        _ = await list
+    }
+
+    /// Whether a change counted to which no answer came. That the chat is on this model says nothing when it was before: then it was to send a
+    /// message, and only the queue knows.
+    private func didCount(_ backend: String, after refusal: Refusal?) async -> Bool {
+        if let refusal, backend == present {
+            let message = refusal.what.promptId
+            if let queue = try? await machine.client.queue(in: session, signatures: false), !queue.held || !queue.prompts.contains(where: { $0.id == message }) { return true }
+            outcome = .unsureAgain(message)
+            return false
+        }
+        if await readPresent() == backend { return true }
+        outcome = .unsureMove(backend)
+        return false
+    }
+
+    /// What the chat is on now. Nil when no answer came.
+    private func readPresent() async -> String? {
+        guard await readOptions() else { return nil }
+        if options?.backend == nil { await machine.find(session, again: true) }
+        return present
+    }
+
+    /// Opens the page for this model, with who gets the chat and what stands for that as one entry has them now. Nothing was changed yet, so without
+    /// that there is only the list again.
+    private func ask(about backend: String, note: String? = nil) async -> Bool {
+        async let list = machine.readOffer()
+        let isRead = await readOptions(), isListed = await list
+        agreement = nil
+        guard screens > 0 else { return false }
+        let entry = isRead && isListed ? ((machine.info?.backends ?? []) + (options?.own ?? [])).first { $0.id == backend } : nil
+        guard let entry, entry.provider?.ask.isEmpty == false else {
+            outcome = .refused(ModelWords.nobodyNamed(machine.name))
+            return false
+        }
+        agreement = AgreementPage(entry, note: note, before: present, since: max(newest, summary?.lastSeq ?? 0))
+        return true
+    }
+
+    /// What becomes of the page when the yes got no 200, and whether that counted all the same. `isOut`: it went out. Before that it needs a number and
+    /// a finger, and what fails there is not said of the yes.
+    private func counted(_ page: AgreementPage, despite failure: MachineFailure, isOut: Bool) async -> Bool {
+        switch failure {
+        case _ where !isOut, .refused(_, "signature_invalid", _): agreement?.stays(machine.words(for: failure))
+        case .refused(_, "nonce_refused", _): agreement?.stays(ModelWords.tooLate)
+        // The settings are others since the page opened. What they say now is read before anything is signed, also when it reads the same.
+        case _ where failure.needsAgreement: _ = await ask(about: page.entry.id, note: ModelWords.settingsChanged(machine.name))
+        case _ where failure.mayHaveRun:
+            async let log = try? machine.client.events(of: session)
+            let now = await readPresent(), events = await log?.events ?? []
+            if page.isDone(on: now) || events.contains(where: { $0.kind == .optionsChanged && page.isDone(by: OptionsChanged(payload: $0.payload), at: $0.seq, mine: deviceId) }) {
+                return true
+            }
+            (agreement, outcome) = (nil, .unsureYes(page))
+        default:
+            agreement = nil
+            await refused(failure)
+        }
+        return false
+    }
+
+    /// Whether this row is the agreement of this phone on that page.
+    private func isYes(_ row: TranscriptRow, on page: AgreementPage) -> Bool {
+        if case .options(let change) = row.content { page.isDone(by: change, at: row.position, mine: deviceId) } else { false }
+    }
 }

@@ -49,8 +49,28 @@ public enum ModelWords {
     static let effortLost = "Effort is \(defaultEffort) again."
     /// While a message waits for another choice: the tap would seem to do nothing.
     static let nothingChanged = "That holds already, so nothing changed. Choose another one."
+    /// The same for a chat that can go to another provider: a message whose answer has not begun goes along.
+    static let nextUsesTheNewOne = "The answer under way can still come from the model of before. The next message uses the new one."
+    static func notOfferedNow(_ machine: String) -> String { "Not offered on \(machine) now. Nothing changed." }
     /// No answer came.
     static func unsure(_ machine: String) -> String { "Not sure whether that counted. The mark shows what \(machine) said last." }
+    /// Nor where the mark would not move.
+    static let unsureAgain = "Not sure whether that counted. Choose it again."
+
+    // MARK: The page before a chat goes to another provider
+
+    public static let agree = "Agree for this chat"
+    public static let readOn = "Read on"
+    public static let notNow = "Not now"
+    static let noKey = "This phone has no key any more. Pair it again to agree."
+    /// The computer named nobody, or gave no answer.
+    static func nobodyNamed(_ machine: String) -> String { "\(machine) did not say who would get this chat. Nothing changed." }
+    /// The sentence can read as before.
+    static func settingsChanged(_ machine: String) -> String { "The settings on \(machine) changed, perhaps only the address. Nothing changed for this chat." }
+    static let tooLate = "That did not count: it came too late. Agree once more."
+    static func unsureYes(_ machine: String) -> String {
+        "Not sure whether \(machine) got your yes. Choose the model again. If it asks once more, the yes did not count."
+    }
 
     // MARK: A change, in the conversation
 

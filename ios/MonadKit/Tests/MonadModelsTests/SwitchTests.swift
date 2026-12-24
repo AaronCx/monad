@@ -1,0 +1,502 @@
+import Foundation
+import Testing
+
+@testable import MonadKit
+@testable import MonadModels
+
+/// A chat on a model of monad's own loop, and a phone on which it is open. Another phone is there too.
+@MainActor struct SwitchScreen {
+    typealias Provider = FakeMachine.Provider
+    static let (qwen, llama, claude, other) = ("native:pc/qwen", "native:pc/llama", "native:anthropic/claude-x", "native:anthropic/claude-y")
+    /// "pc" is a server on another computer. Anthropic is the company itself, unless there is a gateway of this name.
+    static func settings(pc: String? = "one", hasKey: Bool = true, gateway: String? = nil) -> [Provider] {
+        (pc.map { [Provider("pc", ["qwen", "llama"], address: $0)] } ?? []) + [Provider("anthropic", ["claude-x", "claude-y"], address: gateway, hasKey: hasKey)]
+    }
+
+    let host: FakeMachine
+    let line: Line
+    let app: AppModel
+    let session: String
+    /// Held here as a screen does it, or it is another one after the last `close`.
+    let talk: ConversationModel
+    let air: MachineClient
+    let pauses = Pauses()
+    let finger = Finger()
+    let read = Read()
+    var machine: MachineModel { app.machines[0] }
+
+    private struct Key: DeviceKey {
+        let asking: AskingKey, reading: ReadingKey
+        var publicKey: Data { asking.publicKey }
+        var kind: String { asking.kind }
+        func signature(for data: Data, reason: String) async throws -> Data {
+            _ = try await reading.signature(for: data, reason: reason)
+            return try await asking.signature(for: data, reason: reason)
+        }
+    }
+
+    init(on backend: String = qwen, _ settings: [Provider]? = settings(), mode: SessionSummary.Mode = .interactive, lacks: Set<String> = []) async throws {
+        host = FakeMachine(name: "Studio") { _ in [.say("ok")] }
+        await host.set(providers: settings)
+        await host.set(harnessCapabilities: ["harness-v1", "options-v1", "providers-v1", "details-v1"].filter { !lacks.contains($0) })
+        session = await host.tell("a", backend: backend, model: ModelItem.isNative(backend) ? nil : "opus", mode: mode)
+        line = Line(host)
+        let key = SoftwareKey(), own = SoftwareKey()
+        air = try #require(MachineClient(await host.device(named: "Air", key: key), key: key, transport: host))
+        var phone = environment([host])
+        phone.transport = { [line] in line }
+        phone.pause = { [pauses] in await pauses.wait($0) }
+        phone.key = { [finger, read] _ in Key(asking: AskingKey(key: own, finger: finger), reading: ReadingKey(key: own, read: read)) }
+        app = AppModel(phone)
+        try await app.add(host.device(named: "Duo", key: own), name: host.name, key: own)
+        talk = app.machines[0].conversation(session)
+        await app.becomeActive()
+        try await eventually("online") { app.machines.first?.reach == .online }
+        await talk.open()
+        try await eventually("live") { talk.link == .live && talk.options != nil && machine.info != nil }
+        try await rests()
+    }
+
+    func end() async {
+        talk.forgetOptionsProblem()
+        await app.end()
+    }
+
+    /// Nothing is on its way any more.
+    func rests() async throws {
+        var (last, since) = (-1, 0)
+        try await eventually("quiet") {
+            let now = await host.requests.count
+            (last, since) = now == last ? (last, since + 1) : (now, 0)
+            return since == 60
+        }
+    }
+
+    // MARK: What stands there
+
+    var rows: [String] { talk.modelGroups.map { group in "\(group.title ?? "-"): \((group.items.map(\.name) + group.off.map { "(\($0.name))" }).joined(separator: ", "))" } }
+    /// The backend of the marked row.
+    var marked: String? { talk.modelGroups.flatMap(\.items).first { $0.id == talk.markedModel }?.backend }
+    func item(_ backend: String) throws -> ModelItem { try #require(talk.modelGroups.flatMap(\.items).first { $0.backend == backend }) }
+    func tap(_ backend: String) async throws -> ConversationModel.Choice { await talk.choose(try item(backend)) }
+
+    // MARK: What the computer has
+
+    func count(_ request: String) async -> Int { await host.requests.count { $0 == request.replacing("*", with: session) } }
+    /// What the phones asked for.
+    var changes: [JSONValue] { get async throws { try await sent("PUT /sessions/\(session)/options") } }
+    /// What they agreed to.
+    var agreements: [JSONValue] { get async throws { try await sent("POST /sessions/\(session)/provider") } }
+    private func sent(_ request: String) async throws -> [JSONValue] {
+        try await host.bodies.filter { $0.request == request }.map { try JSONDecoder().decode(JSONValue.self, from: $0.body) }
+    }
+    var backend: String? { get async { await host.summary(of: session)?.backend } }
+    func log(_ kind: LogEvent.Kind) async -> [LogEvent] { await host.log(of: session).filter { $0.kind == kind } }
+    /// The other phone agrees to a model, or chooses one of a provider that has the chat.
+    func airAgrees(to backend: String) async throws {
+        let entry = try #require(try await air.machine().backends?.first { $0.id == backend })
+        _ = try await air.agree(entry, in: session, machine: "Studio")
+    }
+
+    // MARK: The page
+
+    /// All of the sentence is on screen.
+    static let whole: Reading = {
+        var reading = Reading()
+        reading.saw(from: 0, to: 300, of: 300)
+        return reading
+    }()
+    /// The person reads the page, and a second goes by.
+    func reads() async throws {
+        talk.saw(Self.whole, of: try #require(talk.agreement).id)
+        try await eventually("a second") { pauses.waiting.contains(1) }
+        pauses.end(1)
+        try await eventually("it can be signed") { talk.agreement?.canSign == true }
+    }
+    /// The page for this model, read.
+    func opens(_ backend: String) async throws {
+        #expect(try await tap(backend) == .asks)
+        try await reads()
+    }
+
+    // MARK: A message that waits
+
+    /// "go" is refused, because the settings lead nowhere, or to the company that nobody agreed to.
+    func isRefused(with settings: [Provider]) async throws {
+        await host.set(providers: settings)
+        talk.draft = "go"
+        await talk.send()
+        try await eventually("it waits for a choice") { talk.waitsFor != nil }
+        try await rests()
+    }
+    func wentOut() async throws {
+        try await eventually("it went out") { await log(.prompt).count == 2 }
+        try await eventually("nothing waits") { talk.outbox.isEmpty && talk.heldNotice == nil && talk.waitsFor == nil }
+    }
+}
+
+/// A chat on monad's own loop goes to another model, of any provider.
+@MainActor @Suite struct SwitchTests {
+    private typealias S = SwitchScreen
+    private static let unsure = "Not sure whether that counted. The mark shows what Studio said last."
+    private static let gone = "Not offered on Studio now. Nothing changed."
+    private static let nobody = "Studio did not say who would get this chat. Nothing changed."
+
+    // MARK: A yes of the computer
+
+    /// The provider has the chat already. The body has the whole id and no other key, and the row that is marked by then asks for nothing.
+    @Test func anotherModelOfTheSameProvider() async throws {
+        let screen = try await S()
+        #expect(screen.rows == ["pc, on another computer: qwen, llama", "Anthropic, paid by use: claude-x, claude-y"] && screen.marked == S.qwen)
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(screen.marked == S.llama && screen.talk.agreement == nil && screen.talk.optionsProblem == nil && !screen.talk.isChoosing)
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(try await screen.changes == [["backend": .string(S.llama)]])
+        try await eventually("the chip") { screen.talk.model == "llama" }
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(await screen.count("PUT /sessions/*/options") == 1)
+        await screen.end()
+    }
+
+    /// Nothing changed, and nothing is said of a failure.
+    @Test func anotherProviderAsksFirst() async throws {
+        let screen = try await S()
+        #expect(try await screen.tap(S.claude) == .asks)
+        let page = try #require(screen.talk.agreement)
+        #expect(page.entry.id == S.claude && page.entry.provider?.ask.hasPrefix("Anthropic gets this whole chat") == true && page.note == nil)
+        #expect(!page.canSign && !page.isRead && !page.isBusy)
+        #expect(screen.marked == S.qwen && screen.talk.optionsProblem == nil && !screen.talk.isChoosing)
+        #expect(await screen.backend == S.qwen && screen.read.reasons.isEmpty)
+        await screen.end()
+    }
+
+    /// A second tap while the first is under way does nothing.
+    @Test func theOthersWait() async throws {
+        let screen = try await S(), gate = Gate()
+        await screen.line.after("PUT options") { await gate.wait() }
+        let llama = try screen.item(S.llama), claude = try screen.item(S.claude)
+        let first = Task { await screen.talk.choose(llama) }
+        try await eventually("asked") { await gate.isWaitedFor }
+        #expect(screen.talk.isChoosing && screen.marked == S.qwen)
+        for item in [llama, claude] { #expect(await screen.talk.choose(item) == .failed) }
+        await gate.open()
+        #expect(await first.value == .done)
+        #expect(await screen.count("PUT /sessions/*/options") == 1 && screen.talk.agreement == nil)
+        await screen.end()
+    }
+
+    /// The answer says it, and news of before the change that come late take nothing back.
+    @Test func theMarkGoesByTheAnswerAndNotByOlderNews() async throws {
+        let screen = try await S(), old = try #require(await screen.host.summary(of: screen.session))
+        await screen.host.withhold("session")
+        let before = await screen.count("GET /sessions/*")
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(screen.marked == S.llama)
+        #expect(await screen.count("GET /sessions/*") == before)
+        await screen.host.withhold(nil)
+        var late = old
+        late.title = "late"
+        await screen.host.say("session", try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(late)))
+        try await eventually("the news of before") { screen.talk.summary?.title == "late" }
+        try await screen.rests()
+        #expect(screen.talk.summary?.backend == S.qwen && screen.marked == S.llama)
+        // The person taps what they see marked, and the news are old. That does no harm.
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(screen.marked == S.llama)
+        await screen.end()
+    }
+
+    /// Without details-v1 the answer does not name it, and the session does.
+    @Test func whereTheAnswerDoesNotNameItTheSessionDoes() async throws {
+        let screen = try await S(lacks: ["details-v1"])
+        await screen.host.withhold("session")
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(screen.marked == S.llama && screen.talk.summary?.backend == S.llama && screen.talk.options?.backend == S.llama)
+        await screen.talk.loadOptions()
+        #expect(screen.talk.options?.backend == nil && screen.marked == S.llama)
+        await screen.end()
+    }
+
+    // MARK: No
+
+    /// Its entry is gone since the list was read. The list that comes now has it no more.
+    @Test func whatIsNotOfferedAnyMore() async throws {
+        let screen = try await S(), claude = try screen.item(S.claude)
+        await screen.host.set(providers: [S.Provider("pc", ["qwen"], address: "one")])
+        #expect(await screen.talk.choose(claude) == .failed)
+        #expect(screen.talk.optionsProblem == Self.gone && screen.marked == S.qwen && screen.talk.agreement == nil)
+        screen.talk.forgetOptionsProblem()
+        #expect(screen.rows == ["pc, on another computer: qwen"] && screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
+    @Test(arguments: [
+        (429, "too_many_changes", "This phone changed the model or effort on Studio too often"), (401, "login_refused", "Tailscale on this phone has another account"),
+        (403, "not_writable", ""), (404, "not_found", ""), (409, "session_closed", ""),
+    ]) func aRefusalIsSaidInTheSheet(status: Int, code: String, words: String) async throws {
+        let screen = try await S()
+        await screen.host.refuse("PUT /sessions/*/options", status, code)
+        #expect(try await screen.tap(S.llama) == .failed)
+        let said = try #require(screen.talk.optionsProblem)
+        #expect(!said.isEmpty && said.hasPrefix(words) && screen.talk.problem == nil && screen.marked == S.qwen && screen.talk.agreement == nil, "\(said)")
+        #expect(await screen.count("PUT /sessions/*/options") == 1)
+        await screen.end()
+    }
+
+    /// Where nobody says who gets the chat, there is no page and nothing to agree to.
+    @Test(arguments: ["its entry is gone", "no sentence", "GET machine", "GET options"]) func nobodySaysWhoGetsIt(why: String) async throws {
+        let screen = try await S()
+        await screen.line.after("PUT options") { [host = screen.host, line = screen.line] in
+            switch why {
+            case "its entry is gone": await host.set(providers: [S.Provider("pc", ["qwen"], address: "one")])
+            case "no sentence": await host.set(backends: [Entry.loop("claude-x", provider: "anthropic")])
+            default: await line.before(why) { throw URLError(.networkConnectionLost) }
+            }
+        }
+        #expect(try await screen.tap(S.claude) == .failed)
+        #expect(screen.talk.optionsProblem == Self.nobody && screen.talk.agreement == nil && screen.marked == S.qwen)
+        await screen.end()
+    }
+
+    // MARK: No answer
+
+    /// It counted, or it did not come there.
+    @Test(arguments: [true, false], [true, false]) func aLostAnswer(didCount: Bool, hasDetails: Bool) async throws {
+        let screen = try await S(lacks: hasDetails ? [] : ["details-v1"])
+        await screen.host.withhold("session")
+        if didCount { await screen.line.after("PUT options") { throw URLError(.networkConnectionLost) } }
+        else { await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) } }
+        #expect(try await screen.tap(S.llama) == (didCount ? .done : .failed))
+        #expect(screen.marked == (didCount ? S.llama : S.qwen) && screen.talk.optionsProblem == (didCount ? nil : Self.unsure))
+        if !didCount {
+            // By now it is so, whoever did it.
+            _ = try await screen.air.choose(backend: S.llama, in: screen.session)
+            await screen.talk.loadOptions()
+            if !hasDetails { await screen.machine.find(screen.session, again: true) }
+            #expect(screen.marked == S.llama && screen.talk.optionsProblem == nil)
+        }
+        await screen.end()
+    }
+
+    /// It has the status of `agreement_needed`, and says nothing of who gets the chat.
+    @Test func aRepeatedRequestIsNoQuestionForAnAgreement() async throws {
+        let screen = try await S()
+        await screen.host.refuse("PUT /sessions/*/options", 409, "request_repeated", times: 2)
+        #expect(try await screen.tap(S.claude) == .failed)
+        #expect(screen.talk.agreement == nil && screen.talk.optionsProblem == Self.unsure)
+        await screen.end()
+    }
+
+    // MARK: While a message waits for a choice
+
+    private static let noKey = SwitchScreen.settings(hasKey: false)
+
+    /// The settings were put right since, so the same model is a choice too. No row in the log says that it was made.
+    @Test func theMarkedRowSendsWhatWaits() async throws {
+        let screen = try await S(on: S.claude)
+        try await screen.isRefused(with: Self.noKey)
+        await screen.host.set(providers: S.settings())
+        await screen.talk.lookAgain()
+        #expect(try await screen.tap(S.claude) == .done)
+        #expect(try await screen.changes == [["backend": .string(S.claude)]])
+        #expect(await screen.log(.optionsChanged).isEmpty && screen.talk.agreement == nil)
+        try await screen.wentOut()
+        await screen.end()
+    }
+
+    /// Where a choice is not signed it sends nothing, and neither does it after a restart of the computer. That is what the phone says then.
+    @Test func whatIsStillHeldNeedsAMessage() async throws {
+        let screen = try await S(on: S.claude)
+        try await screen.isRefused(with: Self.noKey)
+        await screen.host.openDoor()
+        await screen.host.set(providers: S.settings())
+        try await eventually("back") { screen.machine.reach == .online && screen.talk.link == .live }
+        await screen.talk.lookAgain()
+        try await screen.rests()
+        #expect(try await screen.tap(S.claude) == .done)
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == "1 message waits here. Sending can start it first.")
+        #expect(await screen.log(.prompt).count == 1)
+        await screen.end()
+    }
+
+    /// That the chat is on it says nothing, because it was before. The queue does.
+    @Test(arguments: [true, false]) func theMarkedRowWithoutAnAnswer(didCount: Bool) async throws {
+        let screen = try await S(on: S.claude)
+        try await screen.isRefused(with: Self.noKey)
+        await screen.host.set(providers: S.settings())
+        await screen.talk.lookAgain()
+        if didCount { await screen.line.after("PUT options") { throw URLError(.networkConnectionLost) } }
+        else { await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) } }
+        #expect(try await screen.tap(S.claude) == (didCount ? .done : .failed))
+        #expect(screen.talk.optionsProblem == (didCount ? nil : "Not sure whether that counted. Choose it again."))
+        if !didCount { #expect(try await screen.tap(S.claude) == .done) }
+        try await screen.wentOut()
+        #expect(screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
+    // MARK: Two phones
+
+    /// Somebody read it and signed it, for this chat and not for a phone.
+    @Test func whatTheOtherPhoneAgreedToNeedsNoPage() async throws {
+        let screen = try await S()
+        try await screen.airAgrees(to: S.claude)
+        try await eventually("the news") { screen.marked == S.claude }
+        #expect(try await screen.tap(S.qwen) == .done)
+        #expect(try await screen.tap(S.other) == .done)
+        #expect(screen.marked == S.other && screen.talk.agreement == nil && screen.read.reasons.isEmpty)
+        await screen.end()
+    }
+
+    /// The later choice holds, also when the answer to this one is the last that comes.
+    @Test func theLaterChoiceHolds() async throws {
+        let screen = try await S(), gate = Gate()
+        await screen.line.after("PUT options") { await gate.wait() }
+        let llama = try screen.item(S.llama)
+        let choice = Task { await screen.talk.choose(llama) }
+        try await eventually("changed") { await gate.isWaitedFor }
+        _ = try await screen.air.choose(backend: S.qwen, in: screen.session)
+        try await screen.rests()
+        await gate.open()
+        _ = await choice.value
+        try await eventually("the later one") { screen.marked == S.qwen }
+        await screen.end()
+    }
+
+    // MARK: The list
+
+    /// What it ran on and what the settings do not name any more. It says so, and the chat can go back.
+    @Test func itGoesBackToWhatOnlyItHas() async throws {
+        let screen = try await S()
+        await screen.host.set(providers: [S.Provider("pc", ["llama"], address: "one")])
+        await screen.talk.lookAgain()
+        #expect(screen.rows == ["pc, on another computer: llama, qwen"] && screen.marked == S.qwen)
+        #expect(try screen.item(S.qwen).isOwn && screen.item(S.qwen).note == "Only in this chat")
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(try await screen.tap(S.qwen) == .done)
+        #expect(screen.marked == S.qwen)
+        await screen.end()
+    }
+
+    /// Whoever taps it may have put it right just now.
+    @Test func aRowThatCannotBeChosenIsLookedAt() async throws {
+        func studio(isRunning: Bool) -> S.Provider { S.Provider("studio", ["gemma"], address: "here", isHere: true, isRunning: isRunning) }
+        let gemma = "native:studio/gemma", screen = try await S(on: gemma, [studio(isRunning: false)])
+        #expect(screen.marked == gemma)
+        let row = try screen.item(gemma)
+        #expect(!row.isReady && row.note == "The server studio on the computer does not answer. Start it there.")
+        await screen.host.set(providers: [studio(isRunning: true)])
+        screen.talk.touched()
+        #expect(await screen.talk.choose(row) == .failed)
+        #expect(try screen.item(gemma).isReady && screen.item(gemma).note == nil && screen.talk.optionsProblem == nil)
+        #expect(await screen.count("PUT /sessions/*/options") == 0)
+        await screen.end()
+    }
+
+    /// The computer answers with what it saw last, and looks only then.
+    @Test func theSheetReadsBothListsTwice() async throws {
+        let screen = try await S()
+        func reads() async -> [Int] { [await screen.count("GET /machine"), await screen.count("GET /sessions/*/options")] }
+        let before = await reads()
+        let opened = Task { await screen.talk.optionsOpened() }
+        try await eventually("two seconds") { screen.pauses.waiting == [2] }
+        #expect(await reads() == before.map { $0 + 1 })
+        screen.pauses.end(2)
+        await opened.value
+        #expect(await reads() == before.map { $0 + 2 })
+        await screen.end()
+    }
+
+    /// A row that moves would be another company.
+    @Test func nothingMovesWhileThePersonChooses() async throws {
+        let screen = try await S(), before = screen.rows
+        screen.talk.touched()
+        await screen.host.set(providers: [S.Provider("openrouter", ["gpt"], hasKey: true)] + S.settings())
+        await screen.talk.optionsOpened(ending: screen.pauses)
+        #expect(screen.rows == before)
+        // Only the mark does.
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(screen.rows == before && screen.marked == S.llama)
+        // It is over 5 s after the last touch, and a tap is one.
+        try await eventually("5 s") { screen.pauses.waiting == [5] }
+        screen.pauses.end(5)
+        try await eventually("the rows of now") { screen.rows.first == "OpenRouter, paid by use: gpt" && screen.rows.count == 3 }
+        // VoiceOver stays longer, until the sheet goes.
+        screen.talk.touched(stays: true)
+        await screen.host.set(providers: S.settings())
+        await screen.machine.refresh()
+        #expect(screen.pauses.waiting.isEmpty && screen.rows.count == 3)
+        screen.talk.forgetOptionsProblem()
+        #expect(screen.rows.count == 2)
+        await screen.end()
+    }
+
+    /// The list comes anew while the choice is under way, and the next tap is where the finger was.
+    @Test func aTapKeepsTheRowsToo() async throws {
+        let screen = try await S(), before = screen.rows
+        await screen.line.before("PUT options") { [host = screen.host] in
+            await host.set(providers: [S.Provider("openrouter", ["gpt"], hasKey: true)] + S.settings())
+            await screen.machine.refresh()
+        }
+        #expect(try await screen.tap(S.llama) == .done)
+        #expect(screen.machine.info?.backends?.count == 6 && screen.rows == before && screen.marked == S.llama)
+        await screen.end()
+    }
+
+    /// A finger on the sheet before the first answer is there keeps no empty list.
+    @Test func rowsThatAreNotThereYetCome() async throws {
+        let screen = try await S(), talk = screen.machine.conversation("another")
+        talk.touched()
+        #expect(talk.modelGroups.isEmpty && screen.pauses.waiting.isEmpty)
+        await screen.end()
+    }
+
+    /// One whose answer has not begun goes along, so only the next message is sure to use the new one.
+    @Test(arguments: [true, false]) func whatAChoiceCountsForWhileATurnRuns(isOlder: Bool) async throws {
+        let screen = try await S(lacks: isOlder ? ["providers-v1", "details-v1"] : [])
+        #expect(screen.talk.turnNote == nil)
+        await screen.host.set(state: .running, of: screen.session)
+        try await eventually("it runs") { screen.talk.isWorking }
+        #expect(
+            screen.talk.turnNote == (isOlder ? "This counts from the next message on." : "The answer under way can still come from the model of before. The next message uses the new one."))
+        await screen.end()
+    }
+
+    // MARK: Chats that cannot go anywhere
+
+    /// The body is the one of before, and the line says what to do for another model.
+    @Test func aChatOnClaudeCodeKeepsToItsOwn() async throws {
+        let screen = try await S(on: "claude-acp")
+        #expect(screen.rows == ["-: Opus 5.5, Sonnet 5.5"] && screen.talk.modelsNote == "Claude Code runs only these. For another model start a session on monad.")
+        #expect(await screen.talk.choose(try #require(screen.talk.modelGroups.first?.items.last)) == .done)
+        #expect(try await screen.changes == [["model": "sonnet"]])
+        await screen.host.set(providers: [])
+        await screen.machine.refresh()
+        #expect(screen.talk.modelsNote == nil)
+        await screen.end()
+    }
+
+    @Test func aChatOnAnAddressOfItsOwnKeepsItsModel() async throws {
+        let screen = try await S(on: "native:openai-compatible/qwen@http://127.0.0.1:1234/v1")
+        #expect(screen.rows == ["-: qwen"] && screen.talk.modelsNote == "This session keeps its model." && screen.talk.markedModel == screen.talk.modelGroups.first?.items.first?.id)
+        await screen.end()
+    }
+
+    @Test func anOlderComputerGetsTheBodyOfBefore() async throws {
+        let screen = try await S(lacks: ["providers-v1", "details-v1"])
+        #expect(screen.rows == ["-: qwen, llama"] && screen.talk.modelsNote == nil)
+        #expect(await screen.talk.choose(try #require(screen.talk.modelGroups.first?.items.last)) == .done)
+        #expect(try await screen.changes == [["model": "llama"]])
+        await screen.end()
+    }
+}
+
+extension ConversationModel {
+    /// As the sheet reads them, without the pause between the two.
+    fileprivate func optionsOpened(ending pauses: Pauses) async {
+        let opened = Task { await optionsOpened() }
+        for _ in 0..<3000 where !pauses.waiting.contains(2) { try? await Task.sleep(for: .milliseconds(1)) }
+        pauses.end(2)
+        await opened.value
+    }
+}
