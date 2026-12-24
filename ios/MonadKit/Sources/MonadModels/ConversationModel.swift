@@ -1634,8 +1634,8 @@ public final class ConversationModel: Identifiable {
         touched()
         // The marked one sends what waits for a choice, and without that it would change nothing. The list and the news come one after the other, and
         // either can be old.
-        let due = due
-        if item.backend == present, due == nil, now.backend == present || now.backend == newsBeforeOptions?.backend {
+        let due = due, isMarked = item.backend == present
+        if isMarked, due == nil, now.backend == present || now.backend == newsBeforeOptions?.backend {
             outcome = nil
             return .done
         }
@@ -1649,7 +1649,7 @@ public final class ConversationModel: Identifiable {
             if error.needsAgreement {
                 choice = await ask(about: item.backend) ? .asks : .failed
             } else if error.mayHaveRun {
-                choice = await didCount(item.backend, for: due) ? .done : .failed
+                choice = await didCount(item.backend, for: isMarked ? due : nil) ? .done : .failed
             } else {
                 await refused(error)
                 choice = .failed
@@ -1721,8 +1721,8 @@ public final class ConversationModel: Identifiable {
         _ = await list
     }
 
-    /// Whether a change counted to which no answer came. That the chat is on this model says nothing when it was before: then it was to send a
-    /// message, and only the queue knows.
+    /// Whether a change counted to which no answer came. That the chat is on this model says nothing when it was at the tap. Then it was to send a
+    /// message, that of `due`, and only the queue knows.
     private func didCount(_ backend: String, for due: Due?) async -> Bool {
         if let message = due?.message, backend == present {
             if let queue = try? await machine.client.queue(in: session, signatures: false), !queue.held || !queue.prompts.contains(where: { $0.id == message }) { return true }

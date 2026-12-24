@@ -321,6 +321,26 @@ import Testing
         await screen.end()
     }
 
+    /// The message waits still, for a person. The news of the choice can come before the phone gives up on its answer, and then the tapped row is the
+    /// marked one already. It was not at the tap, so the choice counted.
+    @Test(arguments: [[], ["details-v1"]] as [Set<String>]) func anotherRowWithoutAnAnswerWhileAMessageWaits(lacks: Set<String>) async throws {
+        let screen = try await S(on: S.claude, lacks: lacks)
+        try await screen.isRefused(with: Self.noKey)
+        await screen.host.openDoor()
+        await screen.host.set(providers: S.settings())
+        try await eventually("back") { screen.machine.reach == .online && screen.talk.link == .live }
+        await screen.talk.lookAgain()
+        try await screen.rests()
+        await screen.line.after("PUT options") { @MainActor in
+            try await eventually("the news") { screen.talk.summary?.backend == S.other }
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(try await screen.tap(S.other) == .done)
+        #expect(screen.marked == S.other && screen.talk.optionsProblem == nil)
+        #expect(await screen.log(.prompt).count == 1 && screen.talk.outbox.count == 1)
+        await screen.end()
+    }
+
     /// That the chat is on it says nothing, because it was before. The queue does.
     @Test(arguments: [true, false]) func theMarkedRowWithoutAnAnswer(didCount: Bool) async throws {
         let screen = try await S(on: S.claude)
