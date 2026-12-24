@@ -109,7 +109,8 @@ public final class NewSessionModel {
     private var tapped: String?
     /// The reads, for as long as `watch` runs. The next round of them begins when this one is cancelled.
     @ObservationIgnored private var round: Task<Void, Never>?
-    @ObservationIgnored private var secondLook: Task<Void, Never>?
+    /// Of the last pull.
+    @ObservationIgnored private(set) var secondLook: Task<Void, Never>?
     /// There is a read to do once the person is not choosing and no start is under way.
     @ObservationIgnored private var isDue = false
 
@@ -286,12 +287,15 @@ public final class NewSessionModel {
     private func newRound() { round?.cancel() }
     private func lookIfDue() { if isDue { newRound() } }
 
-    /// For a pull, as `ConversationModel.lookAgain` has it. Nothing is read while a start is under way or the page is open.
+    /// For a pull, as `ConversationModel.lookAgain` has it. Nothing is read while a start is under way or the page is open. Nobody has chosen by it, so
+    /// the app's own first choice stays open.
     public func lookAgain() async {
         guard !isBusy, page == nil, let machine else { return }
-        (isDue, isOpen) = (false, false)
+        isDue = false
         choosingEnded()
         _ = await machine.readOffer()
+        // Of a slow computer that was left meanwhile. The next one can have been asked by now.
+        guard machine === self.machine else { return }
         secondLook?.cancel()
         secondLook = Task { [weak self, pause = app.environment.pause] in
             await pause(.seconds(2))

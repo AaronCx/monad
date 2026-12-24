@@ -33,6 +33,16 @@ import Testing
     /// Nothing is read until this long is over.
     func rests(_ seconds: Int64...) async throws { try await eventually("a pause of \(seconds) and not of \(pauses.waiting)") { pauses.waiting == seconds } }
 
+    /// The second look of a pull is over. A test that waits for one that never ends would have no end either.
+    func isOver(_ look: Task<Void, Never>?) async throws {
+        var isOver = false
+        Task {
+            await look?.value
+            isOver = true
+        }
+        try await eventually("the second look is over") { isOver }
+    }
+
     func close() async {
         watching.cancel()
         await watching.value
@@ -536,6 +546,126 @@ extension FakeMachine {
         await sheet.close()
     }
 
+    /// Whoever pulls has chosen nothing. The app's own first choice can still be of long ago, and is made again as without the pull.
+    @Test(arguments: [false, true]) func aPullLeavesTheFirstChoiceOpen(isInItsOwnAnswer: Bool) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.silent)
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        #expect(new.model?.name == "qwen" && new.harness == "monad")
+        if isInItsOwnAnswer { await studio.set(backends: Self.ready) }
+        await new.lookAgain()
+        if !isInItsOwnAnswer {
+            #expect(new.model?.name == "qwen")
+            await studio.set(backends: Self.ready)
+            sheet.pauses.end(2)
+        }
+        try await eventually("Claude") { new.model?.name == "Opus" }
+        #expect(new.harness == "claude-code" && new.canStart)
+        await sheet.close()
+    }
+
+    /// Whoever pulls is done with the rows. Another pull begins the moment anew.
+    @Test func aPullEndsTheChoosing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        new.touched()
+        try await sheet.rests(5, 5)
+        await studio.set(backends: Self.silent)
+        await new.lookAgain()
+        #expect(new.shown.harnesses.map(\.state) == [.off, .ready])
+        try await sheet.rests(5, 2)
+        let first = try #require(new.secondLook)
+        await new.lookAgain()
+        #expect(first.isCancelled)
+        try await sheet.rests(5, 2)
+        await sheet.close()
+    }
+
+    /// The second one of a pull asks for nothing at a moment that is not for it, and is made up for after that.
+    @Test(arguments: ["a row", "a start", "the page"]) func theSecondLookOfAPullWaitsForItsMoment(what: String) async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(providers: [.init("pc", ["llama"], address: "one")])
+        let sheet = try await Sheet(studio), new = sheet.new
+        try await sheet.rests(2)
+        sheet.pauses.end(2)
+        try await sheet.rests(5)
+        await new.lookAgain()
+        try await sheet.rests(5, 2)
+        let (looks, second) = (await studio.looks, try #require(new.secondLook))
+        var starting: Task<SessionItem?, Never>?
+        switch what {
+        case "a row": new.touched(stays: true)
+        case "a start":
+            await studio.refuse("POST /sessions", 500, "internal")
+            await studio.hold("/sessions")
+            starting = Task { await new.start() }
+            try await eventually("the start is out") { await studio.isHolding }
+        default:
+            new.model = new.models.first { $0.backend == "native:pc/llama" }
+            new.next()
+            #expect(new.page != nil)
+        }
+        sheet.pauses.end(2)
+        try await sheet.isOver(second)
+        #expect(await studio.looks == looks)
+        switch what {
+        case "a row": new.choosingEnded()
+        case "a start":
+            await studio.letGo()
+            #expect(await starting?.value == nil)
+        default: new.notNow()
+        }
+        try await sheet.rests(2)
+        #expect(await studio.looks == looks + 1)
+        await sheet.close()
+    }
+
+    /// What was asked of one computer is nothing for the next: neither the second look, nor an answer that comes only then.
+    @Test func aPullIsOfItsComputer() async throws {
+        let (studio, tower) = (FakeMachine(name: "Studio"), FakeMachine(name: "Tower"))
+        await studio.set(backends: Self.ready)
+        await tower.set(backends: Self.ready)
+        let sheet = try await Sheet(studio, tower), new = sheet.new
+        func goes(to machine: FakeMachine) async throws {
+            new.machine = sheet.app.machine(machine.id)
+            try await sheet.rests(2)
+            sheet.pauses.end(2)
+            try await sheet.rests(5)
+        }
+        try await goes(to: studio)
+        await new.lookAgain()
+        try await sheet.rests(5, 2)
+        let (looks, ofStudio) = (await studio.looks, new.secondLook)
+        new.machine = sheet.app.machine(tower.id)
+        try await sheet.rests(2, 2)
+        sheet.pauses.end(2)
+        try await sheet.isOver(ofStudio)
+        #expect(await studio.looks == looks)
+
+        try await sheet.rests(5)
+        try await goes(to: studio)
+        await studio.hold("/machine")
+        let slow = Task { await new.lookAgain() }
+        try await eventually("asked") { await studio.isHolding }
+        try await goes(to: tower)
+        await tower.look(finds: Self.silent)
+        await new.lookAgain()
+        try await sheet.rests(5, 2)
+        let (before, ofTower) = (await tower.looks, new.secondLook)
+        await studio.letGo()
+        await slow.value
+        sheet.pauses.end(2)
+        try await sheet.isOver(ofTower)
+        #expect(await tower.looks == before + 1)
+        #expect(new.shown.harnesses.map(\.state) == [.off, .ready])
+        await sheet.close()
+    }
+
     /// The rows are those of the answer, unless somebody touches one before it comes. What was to be read then is read after that.
     @Test func aPullMovesNoRowUnderAFinger() async throws {
         let studio = FakeMachine(name: "Studio")
@@ -557,11 +687,12 @@ extension FakeMachine {
         #expect(new.shown == before && new.modelNotice == "Claude Code does not start.")
         try await sheet.rests(5, 5, 2)
         sheet.pauses.end(2)
-        try await sheet.rests(5, 5)
+        try await sheet.isOver(new.secondLook)
         #expect(await studio.looks == looks)
         new.choosingEnded()
         #expect(new.shown.harnesses.map(\.state) == [.off, .ready])
-        try await eventually("a read") { await studio.looks == looks + 1 }
+        try await sheet.rests(2)
+        #expect(await studio.looks == looks + 1)
         await sheet.close()
     }
 
