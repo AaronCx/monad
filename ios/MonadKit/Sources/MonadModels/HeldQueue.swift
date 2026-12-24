@@ -32,9 +32,6 @@ struct HeldQueue: Equatable {
         }
     }
 
-    /// Not where it waits for the session to ask again, or for the end of a switch.
-    var takingOneBackStartsOthers: Bool { !saysWhy || heldFor == .message || heldFor == .choice }
-
     /// Where one writes.
     var notice: String {
         if let waitsFor { return ModelWords.notice(waitsFor, count, isMonad: isMonad, isSigned: !saysWhy || needsSignature != false) }

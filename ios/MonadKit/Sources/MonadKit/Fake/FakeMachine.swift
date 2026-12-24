@@ -172,7 +172,7 @@ public actor FakeMachine: Transport {
     private var login = FakeMachine.login
     public static let login = "owner@example.com"
     private var plans: [Plan] = []
-    private var withheld: String?
+    private var withheld: Set<String> = []
 
     private var listeners: [UUID: Listener] = [:]
     /// The streams were told that these are archived. What one of them does later is not told there.
@@ -300,11 +300,13 @@ public actor FakeMachine: Transport {
     /// The next request of this kind arrives and is done, and the line breaks before the phone has a word of the answer.
     public func loseAnswer(to route: String) { plans.append(Plan(route: route, fate: .lost)) }
 
-    /// The computer says no event of this name any more, until it is another one or nil. monadd leaves nothing out of a log, so the streams
-    /// that have a hole then end in the same step: whatever came next on one of them would hide it from the phone for good.
-    public func withhold(_ event: String?) {
-        withheld = event
-        hangUp(\.hasHole)
+    /// The computer says no event of this name any more, nor of the other one, until the next call. monadd leaves nothing out of a log, so the
+    /// streams that have a hole then end in the same step, unless theirs stays withheld: whatever came next on one of them would hide it from the
+    /// phone for good.
+    public func withhold(_ event: String?, _ other: String? = nil) {
+        let before = withheld
+        withheld = Set([event, other].compactMap(\.self))
+        if !before.isSubset(of: withheld) { hangUp(\.hasHole) }
     }
 
     private static func isOne(_ request: String, of route: String) -> Bool {
@@ -747,7 +749,7 @@ public actor FakeMachine: Transport {
 
     /// The only way into a stream. The seal counts, so an event is sealed and sent in one step: its count is its place.
     private func emit(_ frame: Frame, to key: UUID) {
-        guard frame.name != withheld else {
+        guard !withheld.contains(frame.name) else {
             if listeners[key]?.session != nil { listeners[key]?.hasHole = true }
             return
         }

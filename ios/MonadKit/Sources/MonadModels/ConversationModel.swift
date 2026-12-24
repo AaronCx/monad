@@ -253,10 +253,11 @@ public final class ConversationModel: Identifiable {
     private var connections = 0
     /// Of each message the newest refusal that came. They are kept apart, because the window can be elsewhere.
     private var refusals: [String: Refusal] = [:]
-    /// Where the log has the newest change of the model or effort. Two in one declaration would not be observed.
+    /// Where the log has the newest change of the model or effort, or what it had when this phone made the last one that something waited for. What was
+    /// refused up to there is answered. Two in one declaration would not be observed.
     private var lastChoice: Int64 = 0
-    /// The newest of these after which the computer said how its queue is.
-    private var heardAfter: Int64 = 0
+    /// Of a choice that can have sent what waited, until the computer has said how its queue is since then.
+    private var openChoice: UUID?
     /// The number of the last message in the log, as far as this phone knows. Nil when nobody can say which one it is.
     @ObservationIgnored private var turn: Int64?
     /// The taps on Stop that have not failed, each with the last message in the log then, or the newest row when nobody could say which one it is.
@@ -276,7 +277,7 @@ public final class ConversationModel: Identifiable {
 
     func queueChanged() {
         queueRevision = UUID()
-        heardAfter = lastChoice
+        openChoice = nil
         Task { await checkQueued() }
     }
 
@@ -340,8 +341,21 @@ public final class ConversationModel: Identifiable {
             refused: openRefusal, needsSignature: summary?.needsSignature, isWritable: summary?.writable == true, isMonad: isOnMonad)
     }
 
-    /// Nil when none waits for another choice, as far as this phone knows. The choice can have sent it by now.
-    public var waitsFor: WaitsFor? { isChoiceOpen ? nil : held?.waitsFor }
+    /// Nil when none waits for another choice, as far as this phone knows. After a choice nobody knows until the computer has said it.
+    public var waitsFor: WaitsFor? { openChoice == nil ? held?.waitsFor : nil }
+
+    /// What the next choice answers: the message that waits for one, and the newest event of the log that this phone knows by then. Nil when none does, by
+    /// the word of the computer and by what was refused here.
+    private struct Due {
+        let message: String
+        let known: Int64
+    }
+    private var due: Due? {
+        guard let message = heldRefusal?.what.promptId ?? (machine.heldFor(in: session) == .choice ? held?.first : nil) else { return nil }
+        return Due(message: message, known: known)
+    }
+    /// The number of the newest event in the log that this phone has heard of.
+    private var known: Int64 { max(newest, summary?.lastSeq ?? 0) }
 
     /// Above the composer: the sheet of the start said that the folder is a repository, and it was none any more. The first message was in by
     /// then. Until the person writes the next one, because whoever does that knows. What stays true of it is `whySigned`.
@@ -349,16 +363,13 @@ public final class ConversationModel: Identifiable {
 
     /// What to say at a message that is `queued`, instead of only that. Nil when there is no more to say.
     public func note(for one: Outgoing) -> String? {
-        guard one.state == .queued, let held, let refused = held.refused, refused.waits != nil, refused.promptId == one.id else { return nil }
-        return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false && held.takingOneBackStartsOthers, isMonad: isOnMonad)
+        guard one.state == .queued, let held, let refused = waitsFor?.refusal, refused.promptId == one.id else { return nil }
+        return ModelWords.queued(refused.refused, canStartOthers: held.count > 1 && held.needsSignature == false, isMonad: isOnMonad)
     }
 
     /// Messages wait for a person there, from this phone or another one, and the next one that is sent goes behind them. Where
     /// messages are signed only one that was starts, and taking one back starts none.
-    public var heldNotice: String? {
-        // The choice can have sent what waited.
-        canSend && !isChoiceOpen ? held?.notice : nil
-    }
+    public var heldNotice: String? { canSend && openChoice == nil ? held?.notice : nil }
 
     /// What the app says of a row that is no message and no step. Nil for any other.
     public func note(on row: TranscriptRow) -> RowNote? {
@@ -957,14 +968,21 @@ public final class ConversationModel: Identifiable {
         return isOld
     }
 
-    /// Somebody chose another model or effort since a message was refused, and the computer has not said yet whether that sent it.
-    private var isChoiceOpen: Bool { heldRefusal.map { $0.seq < lastChoice && heardAfter < lastChoice } ?? false }
+    /// Somebody chose another model or effort. What waited for that can have gone out by now. What was refused after it still waits.
+    private func chose() { if due != nil, openRefusal == nil { openChoice = UUID() } }
 
-    /// A queue that stays as it is makes no news, so the computer is asked. One that goes on makes some.
+    /// This phone did, and `due` is what that answers. No event says it where the model is the one of before, and any other can take a while.
+    private func chose(_ due: Due?) {
+        guard let due else { return }
+        lastChoice = max(lastChoice, due.known)
+        chose()
+    }
+
+    /// A queue that stays as it is after a choice makes no news, so the computer is asked. All of its answer counts, unless it has said more since.
     private func checkHold() async {
-        let choice = lastChoice
-        guard isChoiceOpen, let queue = try? await machine.client.queue(in: session, signatures: false), queue.held else { return }
-        heardAfter = max(heardAfter, choice)
+        guard let choice = openChoice, let queue = try? await machine.client.queue(in: session, signatures: false), openChoice == choice else { return }
+        machine.heard(queue, of: session)
+        openChoice = nil
     }
 
     /// The agent did not get this message. `waits`: it is in the queue again. Any other is only in the log until the queue says more.
@@ -1277,6 +1295,7 @@ public final class ConversationModel: Identifiable {
     }
 
     private func arrived(_ rows: [TranscriptRow]) {
+        let isNewChoice = lastChoice > newest && rows.contains { $0.position == lastChoice }
         // Another turn began, so the queue went on. A hold after that is a new one, and whoever sent something before did not know of it.
         if rows.contains(where: { $0.isPrompt && $0.position > newest }) { for place in line { place.knowsHold = false } }
         newest = max(newest, rows.last?.position ?? 0)
@@ -1291,7 +1310,10 @@ public final class ConversationModel: Identifiable {
         taken.removeAll { said.contains($0.prompt.id) }
         for id in said { returned[id] = nil }
         takeIn(rows)
-        if isChoiceOpen, rows.contains(where: { $0.position == lastChoice }) { Task { await checkHold() } }
+        if isNewChoice {
+            chose()
+            Task { await checkHold() }
+        }
     }
 
     private func isNewest(_ row: TranscriptRow) -> Bool { row.promptId.map { messages[$0] == row.position } ?? false }
@@ -1442,7 +1464,7 @@ public final class ConversationModel: Identifiable {
         // A later answer can show that it did.
         case .unsure(let change, let before) where options.map({ !$0.has(change) || $0.runsOn == before }) ?? true: return ModelWords.unsure(machine.name)
         case .unsureMove(let backend) where present != backend: return ModelWords.unsure(machine.name)
-        case .unsureAgain(let message) where heldRefusal?.what.promptId == message: return ModelWords.unsureAgain
+        case .unsureAgain(let message) where machine.heldIds(in: session)?.contains(message) == true: return ModelWords.unsureAgain
         case .unsureYes(let page) where !page.isDone(on: present) && !items.contains(where: { isYes($0.row, on: page) }): return ModelWords.unsureYes(machine.name)
         default: return options == nil && hasMissedOptions ? ModelWords.noOptions(machine.name) : nil
         }
@@ -1537,7 +1559,7 @@ public final class ConversationModel: Identifiable {
     @discardableResult
     public func choose(model: String? = nil, effort: String? = nil) async -> Bool {
         guard canChoose, !isChoosing else { return false }
-        let (change, now, refusal, last) = (ChangeOptions(model: model, effort: effort), summary, heldRefusal, outcome)
+        let (change, now, due, last) = (ChangeOptions(model: model, effort: effort), summary, due, outcome)
         let news = now?.runsOn
         // The list and the news come one after the other, and either can be old. What held is what the newer one says.
         let before = news == newsBeforeOptions?.runsOn ? options?.runsOn ?? news : news
@@ -1562,8 +1584,7 @@ public final class ConversationModel: Identifiable {
             if now.runsOn == before {
                 nothingChanged(after: last)
             } else {
-                // The log has it behind that refusal, wherever. Its row can take a while, and until then nobody has to choose once more.
-                if let refusal { lastChoice = max(lastChoice, refusal.seq + 1) }
+                chose(due)
                 let isLost = model != nil && ModelItem.unlessOwn(before?.effort) != nil && ModelItem.unlessOwn(now.effort) == nil
                 outcome = isLost ? .effortLost : nil
             }
@@ -1600,10 +1621,10 @@ public final class ConversationModel: Identifiable {
             return .failed
         }
         touched()
-        // The marked one sends a message that was refused, and without one it would change nothing. The list and the news come one after the other,
-        // and either can be old.
-        let refusal = heldRefusal
-        if item.backend == present, refusal == nil, now.backend == present || now.backend == newsBeforeOptions?.backend {
+        // The marked one sends what waits for a choice, and without that it would change nothing. The list and the news come one after the other, and
+        // either can be old.
+        let due = due
+        if item.backend == present, due == nil, now.backend == present || now.backend == newsBeforeOptions?.backend {
             outcome = nil
             return .done
         }
@@ -1617,13 +1638,13 @@ public final class ConversationModel: Identifiable {
             if error.needsAgreement {
                 choice = await ask(about: item.backend) ? .asks : .failed
             } else if error.mayHaveRun {
-                choice = await didCount(item.backend, after: refusal) ? .done : .failed
+                choice = await didCount(item.backend, for: due) ? .done : .failed
             } else {
                 await refused(error)
                 choice = .failed
             }
         }
-        await chosen(isDone: choice == .done, after: refusal)
+        await chosen(isDone: choice == .done, for: due)
         return choice
     }
 
@@ -1648,7 +1669,7 @@ public final class ConversationModel: Identifiable {
     @discardableResult
     public func agree() async -> Bool {
         guard let page = agreement, page.canSign, whyNoYes == nil, !isChoosing else { return false }
-        let (now, refusal) = (summary, heldRefusal)
+        let (now, due) = (summary, due)
         (isChoosing, outcome) = (true, nil)
         agreement?.isBusy = true
         optionsOrder.drop()
@@ -1663,7 +1684,7 @@ public final class ConversationModel: Identifiable {
             isDone = await counted(page, despite: error, isOut: isOut)
         }
         if isDone { agreement = nil }
-        await chosen(isDone: isDone, after: refusal)
+        await chosen(isDone: isDone, for: due)
         return isDone
     }
 
@@ -1680,12 +1701,11 @@ public final class ConversationModel: Identifiable {
     }
 
     /// After a tap: what waits for this choice waits no more, or the computer says what else it waits for.
-    private func chosen(isDone: Bool, after refusal: Refusal?) async {
+    private func chosen(isDone: Bool, for due: Due?) async {
         isChoosing = false
         if isReadDue { Task { await loadOptions() } }
-        guard isDone, let refusal else { return }
-        // No event says it where the model is the one of before.
-        lastChoice = max(lastChoice, refusal.seq + 1)
+        guard isDone else { return }
+        chose(due)
         await checkHold()
     }
 
@@ -1701,9 +1721,8 @@ public final class ConversationModel: Identifiable {
 
     /// Whether a change counted to which no answer came. That the chat is on this model says nothing when it was before: then it was to send a
     /// message, and only the queue knows.
-    private func didCount(_ backend: String, after refusal: Refusal?) async -> Bool {
-        if let refusal, backend == present {
-            let message = refusal.what.promptId
+    private func didCount(_ backend: String, for due: Due?) async -> Bool {
+        if let message = due?.message, backend == present {
             if let queue = try? await machine.client.queue(in: session, signatures: false), !queue.held || !queue.prompts.contains(where: { $0.id == message }) { return true }
             outcome = .unsureAgain(message)
             return false
@@ -1732,7 +1751,7 @@ public final class ConversationModel: Identifiable {
             outcome = .refused(ModelWords.nobodyNamed(machine.name))
             return false
         }
-        agreement = AgreementPage(entry, note: note, before: present, since: max(newest, summary?.lastSeq ?? 0))
+        agreement = AgreementPage(entry, note: note, before: present, since: known)
         return true
     }
 

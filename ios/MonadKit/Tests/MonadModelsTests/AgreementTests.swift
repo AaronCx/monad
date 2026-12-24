@@ -286,11 +286,11 @@ import Testing
     }
 
     /// The chat is at Anthropic by a gateway, for which this phone agreed. Then the name leads to the company itself, and "go" waits for a yes.
-    private func atTheCompany() async throws -> SwitchScreen {
+    private func atTheCompany(isKnown: Bool = true) async throws -> SwitchScreen {
         let screen = try await S(S.settings(gateway: "one"))
         try await screen.opens(S.claude)
         #expect(await screen.talk.agree())
-        try await screen.isRefused(with: S.settings())
+        try await screen.isRefused(with: S.settings(), isKnown: isKnown)
         await screen.talk.lookAgain()
         try await screen.opens(S.claude)
         #expect(screen.talk.agreement?.entry.provider?.mark == "company")
@@ -311,9 +311,12 @@ import Testing
         await screen.end()
     }
 
-    @Test func aYesSendsWhatWaitedForIt() async throws {
-        let screen = try await atTheCompany()
+    /// Also before the row came that says why it waits.
+    @Test(arguments: [true, false]) func aYesSendsWhatWaitedForIt(isKnown: Bool) async throws {
+        let screen = try await atTheCompany(isKnown: isKnown)
         #expect(await screen.talk.agree())
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == nil)
+        await screen.host.withhold(nil)
         try await screen.wentOut()
         #expect(screen.read.reasons == ["Give this whole chat to anthropic, on another computer, paid by use", Self.reason])
         await screen.end()

@@ -1108,6 +1108,17 @@ extension FakeMachine {
         await screen.app.end()
     }
 
+    /// The row that says what was not accepted is not there yet. The computer says that a choice helps, and that is said at the message too.
+    @Test func theWordOfTheComputerIsEnoughAtTheMessage() async throws {
+        let screen = try await openWithOneThatStarts()
+        try await letItStart(screen)
+        try await screen.host.refuseNow(in: screen.session)
+        try await says(screen, "1 message waits here. Something chosen for it was not accepted. Choose another model or effort, then it can go out.")
+        try await screen.isShown(["first"], ["go: queued"])
+        #expect(screen.talk.note(for: screen.talk.outbox[0]) == "Queued. Something chosen for it was not accepted.")
+        await screen.app.end()
+    }
+
     /// The computer goes by how it is now, and so does the phone.
     @Test(arguments: [false, true]) func theModeOfNowCounts(isOlder: Bool) async throws {
         let screen = try await open(refuses: [], isOlder: isOlder)

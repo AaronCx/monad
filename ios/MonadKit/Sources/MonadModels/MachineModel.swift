@@ -78,6 +78,10 @@ public final class MachineModel: Identifiable {
     func heldIds(in session: String) -> [String]? { machineFeedOpen ? heldQueues[session]?.ids : nil }
     /// Nil also where the computer does not say it.
     func heldFor(in session: String) -> HeldFor? { machineFeedOpen ? heldQueues[session]?.heldFor : nil }
+    /// What the computer answered of a queue, for somebody who knows that no news of it came since the question.
+    func heard(_ queue: WaitingQueue, of session: String) {
+        heldQueues[session] = queue.held ? (queue.prompts.count, queue.prompts.map(\.id), queue.heldFor) : nil
+    }
     /// Goes up when the folders of the computer changed, and when that can have been missed. Whoever shows some of them reads them anew.
     private(set) var folderNews = 0
     @ObservationIgnored private var readingOpen: Task<Void, Never>?

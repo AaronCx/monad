@@ -121,9 +121,11 @@ import Testing
 
     // MARK: A message that waits
 
-    /// "go" is refused, because the settings lead nowhere, or to the company that nobody agreed to.
-    func isRefused(with settings: [Provider]) async throws {
+    /// "go" is refused, because the settings lead nowhere, or to the company that nobody agreed to. `isKnown`: the row that says so came too, and not
+    /// only the news of the queue.
+    func isRefused(with settings: [Provider], isKnown: Bool = true) async throws {
         await host.set(providers: settings)
+        if !isKnown { await host.withhold("event") }
         talk.draft = "go"
         await talk.send()
         try await eventually("it waits for a choice") { talk.waitsFor != nil }
@@ -332,6 +334,89 @@ import Testing
         if !didCount { #expect(try await screen.tap(S.claude) == .done) }
         try await screen.wentOut()
         #expect(screen.talk.optionsProblem == nil)
+        await screen.end()
+    }
+
+    /// The news of the queue can come before the row that says why. The word of the computer is enough to send what waits.
+    @Test(arguments: ["answered", "counted", "lost"]) func theMarkedRowBeforeItIsKnownWhy(answer: String) async throws {
+        let screen = try await S(on: S.claude)
+        try await screen.isRefused(with: Self.noKey, isKnown: false)
+        #expect(!screen.talk.items.contains { if case .refused = $0.row.content { true } else { false } })
+        #expect(screen.talk.heldNotice == "1 message waits here. Its model did not get it. Choose a model, the same one or another, then it can go out.")
+        await screen.host.set(providers: S.settings())
+        await screen.talk.lookAgain()
+        if answer == "counted" { await screen.line.after("PUT options") { throw URLError(.networkConnectionLost) } }
+        if answer == "lost" { await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) } }
+        #expect(try await screen.tap(S.claude) == (answer == "lost" ? .failed : .done))
+        #expect(screen.talk.optionsProblem == (answer == "lost" ? "Not sure whether that counted. Choose it again." : nil))
+        if answer == "lost" { #expect(try await screen.tap(S.claude) == .done) }
+        #expect(try await screen.changes == [["backend": .string(S.claude)]])
+        try await eventually("nothing waits") { screen.talk.heldNotice == nil && screen.talk.waitsFor == nil && screen.talk.optionsProblem == nil }
+        await screen.host.withhold(nil)
+        try await screen.wentOut()
+        await screen.end()
+    }
+
+    /// The choice can have sent what waited, and the news of that are late. Nothing is said of it before the computer was asked, and then what it says.
+    @Test(arguments: [true, false], [true, false]) func afterAChoiceTheQueueSaysWhatWaits(isKnown: Bool, isStopped: Bool) async throws {
+        let screen = try await S(on: S.claude), gate = Gate()
+        try await screen.isRefused(with: Self.noKey, isKnown: isKnown)
+        await screen.host.set(providers: S.settings())
+        await screen.talk.lookAgain()
+        await screen.host.withhold("queue", isKnown ? nil : "event")
+        // After a stop a choice sends nothing.
+        if isStopped { _ = try await screen.air.cancel(screen.session) }
+        try await screen.rests()
+        await screen.line.before("GET queue") { await gate.wait() }
+        let item = try screen.item(S.claude)
+        let choice = Task { await screen.talk.choose(item) }
+        try await eventually("asked") { await gate.isWaitedFor }
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == nil)
+        await gate.open()
+        #expect(await choice.value == .done)
+        let after = isStopped ? "1 message waits here. Sending can start it first." : nil
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == after)
+        #expect(await screen.log(.prompt).count == (isStopped ? 1 : 2))
+        // The row of the refusal comes only now, and this choice answered it.
+        await screen.host.withhold(nil)
+        if !isKnown { try await eventually("the row") { screen.talk.items.contains { if case .refused = $0.row.content { true } else { false } } } }
+        try await screen.rests()
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == after)
+        await screen.end()
+    }
+
+    /// Between the choice and its answer "go" went out, and the next message was refused. This answer is not one to that. An older computer does not say
+    /// what waits, so there the row has to be known.
+    @Test(arguments: zip([true, false, true], [[], [], ["details-v1"]] as [Set<String>])) func whatIsRefusedBeforeTheAnswerStillWaits(isKnown: Bool, lacks: Set<String>) async throws {
+        let screen = try await S(on: S.claude, lacks: lacks)
+        try await screen.isRefused(with: Self.noKey, isKnown: isKnown)
+        await screen.host.set(providers: S.settings())
+        await screen.talk.lookAgain()
+        await screen.line.after("PUT options") {
+            try await eventually("it went out") { await screen.host.summary(of: screen.session)?.state == .idle }
+            await screen.host.set(providers: Self.noKey)
+            _ = try await screen.air.send(NewPrompt(text: "more"), to: screen.session, reason: nil)
+            try await eventually("refused") { await screen.log(.error).count { $0.payload["refused"] != nil } == 2 }
+            try await screen.rests()
+        }
+        #expect(try await screen.tap(S.claude) == .done)
+        #expect(screen.talk.heldNotice == "1 message waits here. Its model did not get it. Choose a model, the same one or another, then it can go out.")
+        #expect(screen.talk.waitsFor != nil)
+        await screen.end()
+    }
+
+    /// Claude Code has no provider to change, and its models are chosen by the call of before.
+    @Test(arguments: [true, false]) func aChoiceOnClaudeCodeAnswersWhatWaitsToo(isKnown: Bool) async throws {
+        let screen = try await S(on: "claude-acp")
+        await screen.host.set(refusedModels: ["opus"])
+        try await screen.isRefused(with: [], isKnown: isKnown)
+        await screen.host.withhold("queue", isKnown ? nil : "event")
+        #expect(await screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.waitsFor == nil && screen.talk.heldNotice == nil)
+        await screen.host.withhold(nil)
+        await screen.host.hangUp()
+        await screen.app.networkChanged()
+        try await screen.wentOut()
         await screen.end()
     }
 
