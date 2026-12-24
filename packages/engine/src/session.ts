@@ -2171,7 +2171,7 @@ export class SessionManager {
             given = backend;
             continue;
           }
-          if (deciding?.stopped && !isOver(session)) {
+          if (deciding?.stopped) {
             response = { stopReason: "cancelled" }; // It did not end the answer by itself, so it was ended.
             continue;
           }
@@ -2232,7 +2232,7 @@ export class SessionManager {
    */
   private async backendFor(session: LiveSession, runsOn: RunOptions, message: SubmittedPrompt | undefined): Promise<{ backend: SessionBackend; deciding?: Deciding }> {
     for (let reopened = false; ; reopened = true) {
-      const decides = message !== undefined && !session.cancelled && !this.shuttingDown && this.holdsFor(session.id, "auto", message);
+      const decides = message !== undefined && this.holdsFor(session.id, "auto", message);
       try {
         const backend = await this.ensureBackend(session, runsOn, decides);
         const { deciding } = session;
@@ -2480,7 +2480,7 @@ export class SessionManager {
     session.lastTurnAt = Date.now();
     session.checksAllowed = [];
     session.message = undefined;
-    if (session.deciding && !(session.backend && this.stopping.has(session.backend))) {
+    if (session.deciding) {
       // What it would do by itself from here on, once a command ends say, nobody signed for. So it goes with its answer.
       this.dropBackend(session).catch((error) => console.error(`monadd: ending the vendor of session ${id} failed: ${errorMessage(error)}`));
     }
