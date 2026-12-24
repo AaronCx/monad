@@ -29,6 +29,7 @@ struct ChatScreen: View {
     @State private var isJustSent = false
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.isUnderSomething) private var isUnder
 
     enum Sheet: String, Identifiable {
         case changes, session, commands, questions, waiting, model
@@ -162,6 +163,8 @@ struct ChatScreen: View {
         .onChange(of: talk.choiceProblem) { if sheet != .model, let problem = talk.choiceProblem { announce(problem) } }
         // As soon as it begins to go, or what was read there would come here for a moment.
         .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
+        // No finger is asked for a message while somebody cannot see what it goes to.
+        .onChange(of: isUnder || sheet != nil || noting != nil, initial: true) { _, isCovered in talk.isCovered = isCovered }
         .environment(\.deviceId, talk.deviceId)
         .task { await talk.open() }
         .onDisappear {
@@ -256,12 +259,10 @@ struct ChatScreen: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { linesHeight = $0 }
             if let item = talk.questions.first, room > 0 { question(item) }
-            if isReadOnly {
+            if !talk.showsComposer {
                 HStack {
                     Text(Self.isOnlyRead).font(.footnote).foregroundStyle(Look.quiet)
-                    // Another program can close a session while a turn runs in it, and that can be stopped from here. Its state is
-                    // closed then, so only a question tells of the turn.
-                    if talk.summary?.state == .closed, !talk.questions.isEmpty { stop }
+                    if canStop { stop }
                 }
                 .padding(.vertical, Look.Gap.small)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
@@ -271,7 +272,7 @@ struct ChatScreen: View {
                     composer.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { fieldHeight = $0 }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
-            } else if talk.isWorking {
+            } else if canStop {
                 stop.onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             }
         }
@@ -279,9 +280,13 @@ struct ChatScreen: View {
 
     /// With very large letters, or on a phone that lies, the question needs the place. A no can have a note.
     private var hasRoom: Bool { talk.questions.isEmpty || !type.isAccessibilitySize && height != .compact }
-    private var hasComposer: Bool { isReadOnly || isWriting || hasRoom }
+    private var hasComposer: Bool { !talk.showsComposer || isWriting || hasRoom }
 
     private var isReadOnly: Bool { talk.summary?.writable == false }
+
+    /// Another program can close a session while a turn runs in it, and that can be stopped from here. Its state is closed then, so only a
+    /// question tells of the turn.
+    private var canStop: Bool { isReadOnly ? talk.summary?.state == .closed && !talk.questions.isEmpty : talk.isWorking }
 
     private var stop: some View {
         round("stop.fill", "Stop", on: Look.ink, Look.page) { await talk.stop() }.disabled(isJustSent)
@@ -290,7 +295,7 @@ struct ChatScreen: View {
     /// The card, when all of it has room: between the bar above and what is below it. Otherwise it is opened on its own screen,
     /// because a part of it that nobody sees could be the one that matters.
     private func question(_ item: QuestionItem) -> some View {
-        Capped(height: max(60, room - linesHeight - (hasComposer || talk.isWorking ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
+        Capped(height: max(60, room - linesHeight - (hasComposer || canStop ? composerHeight + Look.Gap.small : 0) - 2 * Look.Gap.large)) {
             ViewThatFits(in: .vertical) {
                 VStack(spacing: Look.Gap.small) {
                     PermissionCard(item: item, isReadOnly: isReadOnly, among: talk.questions.map(\.id), note: { noting = item }) { yes in
@@ -368,8 +373,8 @@ struct ChatScreen: View {
                 model
                 Spacer(minLength: 0)
                 // Stopping the current turn should never require deleting a draft.
-                if talk.isWorking { stop }
-                if !talk.isWorking || hasText {
+                if canStop { stop }
+                if !canStop || hasText {
                     round("arrow.up", "Send", on: Look.act, Look.onAct) {
                         isJustSent = true
                         Task {
