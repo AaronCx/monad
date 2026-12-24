@@ -1014,9 +1014,11 @@ test("Claude decides by itself where the computer allowed the phone that, in wor
   const question = backend().ask("rm x");
   expect(await soon(question)).toBe("still open"); // What it asks goes to a person.
   backend().hooks.onUpdate(ended("call-1"));
-  const events = (await phone.send("GET", `/app/v1/sessions/${id}/events?after=0`)).json?.events as Array<{ kind: string; payload: any }> | undefined;
-  const log = events ?? store.replay(id);
-  expect(log.filter(({ kind }) => kind === "update").map(({ payload }) => (payload as any).update._meta)).toEqual([{ "monad.sh/decidedBy": "claude" }, undefined]);
+  const { events } = (await phone.send("GET", `/app/v1/sessions/${id}/events?before=end`)).json as { events: Array<{ kind: string; payload: any }> };
+  expect(events.flatMap(({ kind, payload }) => (kind === "update" ? [[payload.update.toolCallId, payload.update._meta]] : []))).toEqual([
+    ["by-itself", { "monad.sh/decidedBy": "claude" }],
+    ["call-1", undefined],
+  ]);
 
   // Only its own word goes there, and only one that is signed.
   expect(refusal(await say(id, "skip"))).toEqual([409, "permissions_changed"]);
@@ -1184,11 +1186,9 @@ test("and those of a session in which Claude decides by itself", async () => {
       await waitFor(() => !manager.inTurn(id), "the end of the answer");
     },
   }, s);
-  expect<unknown>({
-    allowed: await offers(phone, "/app/v1/machine"),
-    notAllowed: await offers(later, "/app/v1/machine"),
-    changedAddress: ((harness.canDecide = "changed_address"), await offers(phone, "/app/v1/machine")),
-  }).toEqual(examples.offers);
+  const [allowed, notAllowed] = [await offers(phone, "/app/v1/machine"), await offers(later, "/app/v1/machine")];
+  harness.canDecide = "changed_address";
+  expect<unknown>({ allowed, notAllowed, changedAddress: await offers(phone, "/app/v1/machine") }).toEqual(examples.offers);
   expect(there(store.replayKinds(id, ["update"]).slice(0, 1).map(({ kind, payload }) => ({ kind, payload })))).toEqual(there(examples.log));
   expect(examples.reasons).toEqual(
     [...PermissionsRefusalSchema.options.slice(11), "allow_on_computer" as const].map((reason) => ({ reason, message: new PermissionsRefusedError(reason, "auto").message })),
