@@ -187,7 +187,7 @@ an installed monadd is that gate when `MONAD_OPENCODE_GATE` is in its environmen
 gone. Before each session opencode has to pass a trial in the same process, with monad as its model. `createOpencodeBackend` is its factory.
 opencode takes no model by itself, and the model says which provider gets the chat: so a session names one from its start on, has only that provider's
 part of opencode, and never goes to another provider (`packages/engine/src/gated-harness.ts`). `src/opencode/look.ts` says how opencode stands and which models it has,
-with no way out of the computer: a proxy that refuses is all that it reaches. `src/opencode/sign-in.ts` runs opencode's own sign-in for `monad harness login opencode`.
+with no way out of the computer: a proxy that refuses is all that it reaches. What a plan of GitHub Copilot's lacks of these a session hears, and `src/opencode/told.ts` keeps it for the lists. `src/opencode/sign-in.ts` runs opencode's own sign-in for `monad harness login opencode`.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
 refuse monad's state directory (the token, the keys for phones, `providers.json`, the database) and device files in

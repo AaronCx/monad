@@ -213,7 +213,7 @@ says so.
 - **Reads inside the folder.** They pass, as in every session of monad's, also of a file that holds a secret.
 - **The person's own provider.** As a session on OpenRouter or GitHub Copilot starts, opencode asks that provider for its list of models. No word of a chat is
   in that. The parts that ask are off in a session with anybody else.
-- **What a command prints** is kept whole in monad's home for opencode where it is long.
+- **What a command prints** is kept whole in monad's home for opencode, in a file for each command, and monad does not take it away. What the trial's commands print goes with their session or look.
 - **A sign-in in the same moment as the first start of all.** All starts wait for each other, in whatever program of monad's, and the sign-in command has opencode make
   its database in that turn first. The sign-in itself does not hold the turn: a person takes minutes for it, and no session would start meanwhile.
 - **Folders with a backslash in their name.** Bun cannot tell where they lie, so monad does not start opencode there.
@@ -241,8 +241,10 @@ ARM. Anywhere else monad says `opencode is not available here: on this kind of c
 
 - **A start names its model.** opencode takes none by itself, and monad does not take one for anybody. Without one it is refused, before anything is made, as
   monad's own loop has no backend without a model.
-- **At the computer monad looks before it makes a session**, as with a start from a phone, and now for Codex too. A program that would not start left a closed
-  session behind before.
+- **At the computer monad looks before it makes a session**, as with a start from a phone, and now for Codex too. A program that would not start left a
+  session behind before, which every phone showed. Where the look saw nothing wrong and the start fails all the same, the session that was made for it is closed.
+- **A model that somebody names at the computer is judged there too**, by all that the look saw. For one without its provider, or that opencode does not have, the refusal says how it is
+  named and what lists them, and for one of a provider without a sign-in how to sign in. Only of OpenRouter and GitHub Copilot can there be more than opencode brings along: with these the start says it.
 - The model goes in the `_meta` of ACP's `session/new` (`monad.sh/model`), and the answer names it again. A monadd that is older ignores it, and then the
   command line sends nothing.
 
@@ -272,6 +274,11 @@ sign-ins at Anthropic, OpenAI, Google and OpenRouter there are 431 that monad ca
   and special forms (`-fast`, `:free`, one with a date) last.
 - **The entry's `hint` says of whom there are more** and how to get such a model, also while it is ready: that is an old field in a new case. An app that shows the hint only
   where something is wrong says nothing of it, and nothing else is untrue then.
+- **A Copilot plan can lack some of them.** What opencode brings along is one list for every plan. What this account gets GitHub says only when it is asked, and opencode asks
+  it, as OpenRouter, when a session starts. The other four are not asked (measured with a proxy that refuses and writes down what is asked for). So the hint says that some can be missing, until a session
+  heard it. monad keeps that answer beside the mark of the sign-in (`$MONAD_HOME/opencode/told`), and from then on the list, a chat's options and `monad harness models opencode` have only what is in both, until
+  somebody signs in or out. A start on another model is refused with 400 `model_unavailable` and a sentence that names GitHub, and the list has it at once. Where GitHub takes longer
+  than the start, the chat begins, and its next message waits with that sentence. A model that is newer than the pinned opencode is in no list; `monad run` takes it.
 - **At the computer there is no bound**: `monad harness models opencode` lists all, and `monad run` takes any. A chat on a model that the list leaves out has it in its options, so
   that a phone finds the way back.
 - **The efforts are opencode's own for each model**, without `persistent`, which has one answer go on for up to a day. `default` stands last, opencode's word for the model's own
@@ -295,7 +302,8 @@ it. `ready` means that the pinned program is there whole, that somebody is signe
 
 | State | When | What a phone reads |
 |---|---|---|
-| `ready` | see above | only where the list leaves models out: OpenRouter has more models than this list. For any other one start the session on the computer: monad harness models opencode |
+| `ready` | see above | where the list leaves models out: OpenRouter has more models than this list, and you start a session with any of those on the computer: monad harness models opencode |
+| | with Copilot, before the first session with it | before that sentence, or alone: Your Copilot plan can lack some of these models: GitHub says that only as a chat begins. |
 | `not_signed_in` | no mark, or opencode has nobody | opencode is not signed in. On the computer run: monad harness login opencode (it shows with whom you can) |
 | `not_installed` | the pinned program is not there whole | opencode is not set up for monad. On the computer run: monad harness (it shows what is missing) |
 | `not_installed` | a setting of the computer, or a trial that found something else (`not_available` at the computer) | monad does not start opencode the way this computer is set up. For the reason run there: monad harness |
@@ -308,7 +316,7 @@ On Windows and on a Mac with Intel's chip the entry is left out.
 
 No new field, value or capability. A start waits for a new look, at most 20 seconds, and is refused with the sentence of the table where opencode is not ready; nothing is made then and the same request can
 come again. It is judged by the code of the others: a project, its own copy, a folder of an area, a plain chat, the same start twice, the limits. What a look could not see comes as 502 `start_failed` with the
-sentence of the session's log. Requests and answers are in `packages/protocol/src/opencode-examples.json`, and the entry in each state in `machine-examples.json`; monadd's tests play both.
+sentence of the session's log, or as 400 `model_unavailable` where it is the model. The same request gets the same answer again. Requests and answers are in `packages/protocol/src/opencode-examples.json`, and the entry in each state in `machine-examples.json`; monadd's tests play both.
 
 **What a command prints comes with its end.** opencode's ACP says that a call runs, and has no field with what it printed until then. The log shows the command meanwhile.
 
@@ -324,14 +332,20 @@ sentence of the session's log. Requests and answers are in `packages/protocol/sr
 | `supergrok` | a link and a code (`--method device`) | `auth.x.ai` |
 
 - **No key goes through monad.** opencode runs at the person's terminal and reads it there. It is in no command line, no environment, no log and no app. A test looks for one in every file
-  below monad's folder, and it is only in opencode's own.
+  below monad's folder, and it is only in opencode's own. opencode's prompt comes most of a second after monad's sentence for it. So the terminal shows nothing of what is typed
+  from the start of the command until opencode hides it itself, and a key that is pasted too early does not stand on the screen.
 - **The allowance to connect** (`integration.connect`) is there while a person signs in, for that one provider. To say who is signed in and to sign out, opencode needs it too,
   for all six, and has no way out of the computer then. Sessions and looks have none, and no session can make a sign-in.
 - **Nobody has asked the provider whether a key is right**, and the command says so: opencode stores it as it is. The first message shows it.
 - **One sign-in for each provider.** opencode can keep several, and goes on using the first: with a key of OpenAI's in it, a ChatGPT plan after it was not used. So the new one takes the place of the
   old, after it is there and not before, and the text says it first. One that was stopped changes nothing.
+- **Whether it is done, opencode's list says**, and not its exit code: opencode ends with 0 also where somebody stops it while it still asks for a link. monad lists the sign-ins again, and only a new
+  one with this provider counts. Ctrl-C at the terminal does not reach that list and what follows from it. Where monad cannot see it, it says that and takes nothing away.
+- **A stop** leaves opencode three seconds to end by itself, and then monad tells it once. Told twice it prints words for its programmers.
 - **A Claude plan is not possible.** opencode has no way to use one. The text beside Anthropic says so, and so does the command with `claude` behind it.
 - `monad harness logout opencode [name]` takes back all or that one. It works where opencode is not available any more, and nobody but this computer hears of it: opencode has nothing that it would tell a provider.
+  A session that runs on it finds its model gone. Its log says that the sign-in was taken back, its opencode ends, and the next message waits until somebody signs in again.
+- A key that the provider does not take is another thing, and has a sentence of its own: `Anthropic did not take the key or the sign-in that is on the computer.`
 - `monad harness` says with whom somebody is signed in, and never as whom. Every command ends with the monadd that runs looking again.
 - It runs with `--standalone`. Without that word a service of opencode's stays behind.
 
@@ -352,6 +366,9 @@ at once, and a session without the trial. One is still not caught, the switch fo
 
 Two readers then attacked all of this. For each of their findings in the code there is a test that was red with the old code, and 34 more mutations take
 the new rules out: all are caught.
+
+Two more attacked the second part. They found that a sign-in by link that was stopped early counted as done and took the older one away, that a key could stand on the screen, that the list for a
+Copilot plan had models which the plan does not have, and that the sentences after a sign-out were wrong. Those and the smaller ones have a test each that was red, and 48 more mutations are caught.
 
 ## A new version
 

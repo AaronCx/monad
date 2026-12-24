@@ -188,7 +188,8 @@ monad harness models opencode
 monad run --backend opencode-acp --model anthropic/claude-opus-5-6
 ```
 
-The first command lists every model that you can use now. The word before the first `/` is the company that gets the whole chat. OpenRouter and GitHub pass it on to
+The first command lists the models that you can use now. If you signed in with GitHub Copilot, your plan can lack some of them: GitHub says that only as a session
+begins, and after your first one the lists have only what your plan has. The word before the first `/` is the company that gets the whole chat. OpenRouter and GitHub pass it on to
 whoever runs the model. With a key you pay for each request, so set a spending limit in your account there: monad counts no money. Or start a session from your
 [paired phone](#pairing-a-phone): its list shows up to 60 models of each company, with who gets the chat and how it is paid. Any other model you start here.
 You can change the model of a session later, but only to one of the same company, because another one would get all that was said. For that start a new session.
