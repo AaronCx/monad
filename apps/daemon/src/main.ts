@@ -19,7 +19,14 @@ import {
   SessionStoreModeError,
 } from "@aaroncx/engine";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
-import { createBackendFactory, createClaudeBackend, HARNESSES, lookAtHarness } from "@aaroncx/backends";
+import {
+  CODEX_GATE_ENV,
+  createBackendFactory,
+  createClaudeBackend,
+  HARNESSES,
+  lookAtHarness,
+  runCodexGate,
+} from "@aaroncx/backends";
 import {
   createMixedResolver,
   createNativeBackend,
@@ -113,6 +120,12 @@ function parseFlags(argv: string[]): Flags {
     }
   }
   return flags;
+}
+
+// codex-acp started this program in Codex's place: it is monad's gate then, and no daemon (decision record 0019).
+const gateFile = process.env[CODEX_GATE_ENV];
+if (gateFile !== undefined) {
+  await runCodexGate(gateFile, process.argv.slice(2));
 }
 
 if (process.argv.includes("--version")) {

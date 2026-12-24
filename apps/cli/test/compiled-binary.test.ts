@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { everyActionAsks, FIRST_MODEL } from "../../../packages/backends/test/fixtures/codex-actions.ts";
 
 /**
  * The binaries `bun run build` makes take nothing from the directory they are
@@ -52,14 +53,14 @@ afterAll(async () => {
   }
 });
 
-/** Compiles an app with its own build script, into `root` instead of dist. */
-function build(app: string, name: string): string {
+/** Compiles an app with its own build script, into `root` instead of dist, as `as`. */
+function build(app: string, name: string, as = name): string {
   const cwd = join(APPS, app);
   const { scripts } = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
   // The check of the Bun that builds stands in front, and has its own test.
   const [bun, ...args] = (scripts.build as string).replace(/^.* && /, "").split(" ");
   expect([bun, args.includes(`dist/${name}`)]).toEqual(["bun", true]);
-  const outfile = join(root, name);
+  const outfile = join(root, as);
   const argv = args.map((arg) => (arg === `dist/${name}` ? outfile : arg));
   const { exitCode, stderr } = Bun.spawnSync([process.execPath, ...argv], { cwd });
   expect([exitCode, exitCode === 0 ? "" : stderr.toString()]).toEqual([0, ""]);
@@ -112,7 +113,16 @@ describe("started in a directory with a bunfig.toml and a .env", () => {
   }, 120_000);
 });
 
-// The two tests above compile with "build" alone; a program built for another
+describe("a compiled monadd that codex-acp starts in Codex's place is monad's gate (decision record 0019)", () => {
+  let monadd: string;
+  beforeAll(() => {
+    monadd = build("daemon", "monadd", "monadd-gate");
+  }, 120_000);
+
+  everyActionAsks("agent-full-access", FIRST_MODEL, () => monadd);
+});
+
+// The first two tests compile with "build" alone; a program built for another
 // system has the same hole. It also carries the Bun that built it, and no
 // older one than monadd may run on (apps/daemon/test/bun-version.test.ts).
 test.each([
