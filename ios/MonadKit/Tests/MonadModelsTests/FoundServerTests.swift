@@ -10,6 +10,7 @@ import Testing
     enum Answer: String, CaseIterable {
         case withModels = "models of an Ollama that the file gives no address"
         case onTwoComputers = "models that Ollama on the computer and on another one have"
+        case ofOthers = "models of LM Studio, of llama.cpp"
         case off = "servers that are off"
         case empty = "an Ollama that has no model yet"
         case asked = "an Ollama that was asked a moment ago"
@@ -32,13 +33,20 @@ import Testing
         }
 
         var rows: [String] {
-            let little = "Holds little text. Good for short tasks."
+            let little = "Holds little text. Good for short tasks.", talks = "Only talks. It cannot read files or run commands."
             return switch self {
             case .withModels: ["On Build box | qwen3:8b, llama3.2:3b: \(little)"]
             case .onTwoComputers:
                 [
-                    "On Build box | qwen3:8b, llama3.2:1b: \(little), (ollama: monad leaves out 2 models of ollama: 1 cannot use tools, 1 runs at another company.)",
+                    "On Build box | qwen3:8b, llama3.2:1b: \(little), gemma3:4b: \(talks), (ollama: monad leaves out 1 model of ollama: 1 runs at another company.)",
                     "pc, on another computer | qwen3:8b",
+                ]
+            case .ofOthers:
+                [
+                    "lm-studio, on Build box | qwen3-0.6b, smollm2-135m-instruct: \(talks) \(little)",
+                    "llama-cpp, on Build box | Qwen3-0.6B-Q4_K_M.gguf: \(little)",
+                    "vllm, on Build box | ibm-granite/granite-4.0-350m",
+                    "llama-cpp-2, on Build box | (llama-cpp-2: llama-cpp-2 still loads its model. Open the list again in a moment.)",
                 ]
             case .off:
                 [
@@ -85,14 +93,14 @@ import Testing
         // The list of all says of a server only that it is there.
         let servers = ModelItem.all(in: info).filter { $0.choice == nil && $0.isNative }
         #expect(servers.allSatisfy { !$0.isReady && !$0.isUnchecked && $0.note == nil })
-        #expect(servers.map(\.backend) == [.withModels: [], .off: ["native:pc"]][answer] ?? ["native:ollama"])
+        #expect(servers.map(\.backend) == [.withModels: [], .ofOthers: ["native:llama-cpp-2"], .off: ["native:pc"]][answer] ?? ["native:ollama"])
     }
 
     /// On a computer that does not say who gets a chat, or does not name a harness at all, as little.
     @Test(arguments: Answer.allCases, [["harness-v1", "options-v1"], []]) func theSheetOfAStartOnAnOlderComputer(answer: Answer, capabilities: [String]) throws {
         let offer = try ModelOffer(answer.info(capabilities)), items = offer.harnesses.flatMap(\.items)
         #expect(items.allSatisfy { $0.choice != nil || $0.backend == "claude-acp" } && items.first?.backend == "claude-acp")
-        #expect(offer.off("native:ollama") != nil || [.withModels, .off].contains(answer))
+        #expect(offer.off("native:ollama") != nil || [.withModels, .ofOthers, .off].contains(answer))
         #expect(offer.showsHarnesses == !capabilities.isEmpty && !offer.noneWorks)
     }
 
@@ -116,7 +124,7 @@ import Testing
             next.choose(harness: "monad")
             #expect(next.model == nil && next.explained == "monad" && next.shown.off("native:ollama")?.hint == answer.hint)
         } else {
-            #expect(next.model?.name == "qwen3:8b" && next.harness == "monad" && next.canStart && !next.isUnchecked)
+            #expect(next.model?.name == (answer == .ofOthers ? "qwen3-0.6b" : "qwen3:8b") && next.harness == "monad" && next.canStart && !next.isUnchecked)
         }
         await app.end()
     }

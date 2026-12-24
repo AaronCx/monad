@@ -4,7 +4,7 @@ import Foundation
 
 extension FakeMachine {
     /// A provider as the settings of monad's own loop have it, or a server that monadd found. "anthropic", "openai" and "openrouter" are the
-    /// companies at their own address unless there is another one, and "ollama" is the one on this computer. Any other provider needs an address.
+    /// companies at their own address unless there is another one, and those in `found` are on this computer. Any other provider needs an address.
     public struct Provider: Sendable {
         public var id: String
         /// Those that the settings name, and those that the server has.
@@ -18,16 +18,18 @@ extension FakeMachine {
         public var isRunning: Bool
         /// How many models the server has of which it has not said yet what they can do.
         public var unsaid: Int
-        /// The models of the server that monadd does not offer: "2 models of ollama: 1 cannot use tools, 1 runs at another company".
+        /// Whether the server still loads the only model that it has.
+        public var isLoading: Bool
+        /// The models of the server that monadd does not offer: "1 model of ollama: 1 runs at another company".
         public var leavesOut: String?
 
         public init(
             _ id: String, _ models: [String], address: String? = nil, isHere: Bool = false, hasKey: Bool = false, isRunning: Bool = true, unsaid: Int = 0,
-            leavesOut: String? = nil
+            isLoading: Bool = false, leavesOut: String? = nil
         ) {
             (self.id, self.models, self.address, self.isHere) = (id, models, address, isHere)
-            (self.hasKey, self.isRunning, self.unsaid, self.leavesOut) = (hasKey, isRunning, unsaid, leavesOut)
-            if isFoundOllama { self.isHere = true }
+            (self.hasKey, self.isRunning, self.unsaid, self.isLoading, self.leavesOut) = (hasKey, isRunning, unsaid, isLoading, leavesOut)
+            if isFound { self.isHere = true }
         }
     }
 }
@@ -37,18 +39,23 @@ extension FakeMachine {
 extension FakeMachine.Provider {
     private static let companies = ["anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter"]
     static let harness: JSONValue = ["id": "monad", "name": "monad"]
-    /// Of the addresses that no settings name: a company's own, and that of the Ollama on the computer.
-    static let fixedMarks = ["company", "6f6c6c616d610000"]
+    /// The servers that monadd finds on the computer by itself, and the marks of their addresses.
+    static let found = [
+        "ollama": "6f6c6c616d610000", "lm-studio": "6c6d73747564696f", "llama-cpp": "6c6c616d61637070", "llama-cpp-2": "6c6c616d63707032",
+        "vllm": "766c6c6d00000000",
+    ]
+    /// Of the addresses that no settings name: a company's own, and those.
+    static let fixedMarks = Set(found.values).union(["company"])
 
     private var company: String? { address == nil ? Self.companies[id] : nil }
-    private var isFoundOllama: Bool { id == "ollama" && address == nil }
-    var isSetUp: Bool { address != nil || isFoundOllama || company != nil && hasKey }
+    private var isFound: Bool { address == nil && Self.found[id] != nil }
+    var isSetUp: Bool { address != nil || isFound || company != nil && hasKey }
     /// Whether monadd asks it for its models. It asks nobody who wants a key.
     private var isAsked: Bool { isSetUp && !hasKey && id != "openai-compatible" }
 
     /// Who gets a chat there. Nil without an address.
     func who(on machine: String) -> JSONValue? {
-        guard address != nil || isFoundOllama || company != nil else { return nil }
+        guard address != nil || isFound || company != nil else { return nil }
         let who = company
             ?? (id == "openai-compatible" ? "The model server that is set up in monad's settings on \(machine)"
                 : Self.companies[id] != nil ? "The server that is set up on \(machine) under the name \(id)"
@@ -61,7 +68,7 @@ extension FakeMachine.Provider {
         return [
             "id": .string(id), "name": .string(company ?? id), "here": .bool(isHere), "paid": .bool(isPaid),
             "ask": .string("\(who) \(gets): your messages, the answers, and what the tools read and wrote, files included. \(price)"),
-            "mark": .string(address.map { String(SHA256.hex(Data("\(machine) \($0)".utf8)).prefix(16)) } ?? Self.fixedMarks[isFoundOllama ? 1 : 0]),
+            "mark": .string(address.map { String(SHA256.hex(Data("\(machine) \($0)".utf8)).prefix(16)) } ?? Self.found[id] ?? "company"),
         ]
     }
 
@@ -102,6 +109,7 @@ extension FakeMachine.Provider {
         if unsaid > 0 {
             return entry("unknown", .string("\(id) has not said yet what \(unsaid) of its models can do. Open the list again in a moment."), on: machine)
         }
+        if isLoading { return entry("unknown", .string("\(id) still loads its model. Open the list again in a moment."), on: machine) }
         if models.isEmpty {
             let hint = "\(id) has no model that monad can work with. On \(isHere ? "the" : "that") computer run: ollama pull qwen3:8b"
             return entry("not_installed", .string(hint), on: machine)
@@ -116,7 +124,7 @@ extension FakeMachine.Provider {
         // What cannot be chosen stands behind the models.
         let entries = providers.filter(\.isSetUp).flatMap { one in one.models.map { one.entry($0, on: machine) } }
             + providers.compactMap { $0.unready(on: machine) } + providers.compactMap { $0.server(on: machine) }
-        return entries.isEmpty ? none("No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic") : entries
+        return entries.isEmpty ? none("No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic") : entries
     }
 }
 
@@ -169,7 +177,7 @@ extension FakeHarnesses {
         agreed[session, default: [:]][loop.provider] = mark
     }
 
-    /// Whether the name leads to the company itself now, or to the Ollama on the computer, though the chat was at a server of the settings.
+    /// Whether the name leads to the company itself now, or to one that is found on the computer, though the chat was at a server of the settings.
     private func comesUnasked(_ session: String, _ provider: String) -> Bool {
         guard let last = agreed[session]?[provider], let mark = who(provider)?["mark"]?.string else { return false }
         return last != mark && FakeMachine.Provider.fixedMarks.contains(mark)

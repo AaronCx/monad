@@ -98,8 +98,15 @@ struct FakeChat {
         (
             "models that Ollama on the computer and on another one have",
             [
-                Provider("ollama", ["qwen3:8b", "llama3.2:1b"], leavesOut: "2 models of ollama: 1 cannot use tools, 1 runs at another company"),
+                Provider("ollama", ["qwen3:8b", "llama3.2:1b", "gemma3:4b"], leavesOut: "1 model of ollama: 1 runs at another company"),
                 Provider("pc", ["qwen3:8b"], address: "one"),
+            ]
+        ),
+        (
+            "models of LM Studio, of llama.cpp",
+            [
+                Provider("lm-studio", ["qwen3-0.6b", "smollm2-135m-instruct"]), Provider("llama-cpp", ["Qwen3-0.6B-Q4_K_M.gguf"]),
+                Provider("vllm", ["ibm-granite/granite-4.0-350m"]), Provider("llama-cpp-2", [], isLoading: true),
             ]
         ),
         (
@@ -121,7 +128,7 @@ struct FakeChat {
         struct Examples: Decodable { struct One: Decodable { var name: String; var answer: MachineInfo }; var examples: [One] }
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
         let monadd = try #require(examples.first { $0.name.hasPrefix(name) }?.answer.backends?.dropFirst())
-        let fixed: Set = ["company", "6f6c6c616d610000"]
+        let fixed: Set = ["company", "6f6c6c616d610000", "6c6d73747564696f", "6c6c616d61637070", "6c6c616d63707032", "766c6c6d00000000"]
         // The mark of an address is of a secret that each computer has for itself. How much a model holds is not played, nor a model that its server
         // does not have and that the settings name.
         func plain(_ list: some Sequence<MachineInfo.Backend>) -> [MachineInfo.Backend] {
@@ -174,7 +181,7 @@ struct FakeChat {
         let studio = FakeMachine(name: "Mac mini", address: "mac-mini"), phone = try await Self.phone(studio)
         for (settings, id, hint) in [
             (nil, "native", "monad cannot read its providers.json. On the computer run: monad harness"),
-            ([], "native", "No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic"),
+            ([], "native", "No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic"),
             ([Provider("anthropic", ["a", "b"])], "native:anthropic", "2 models of anthropic are not set up for monad. On the computer run: monad harness"),
         ] as [([Provider]?, String, String)] {
             await studio.set(providers: settings)

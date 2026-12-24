@@ -36,7 +36,7 @@ import Testing
     private static let choices: [String: [String]] = [
         "Claude is ready, and monad's own loop has no model": [
             "Claude Code (claude-code): Opus with low, high", "Claude Code (claude-code): Sonnet and its efforts are not known",
-            "monad (monad): not monad, not_installed. No model was found for monad's own loop. On the computer start Ollama, or run: monad model add anthropic",
+            "monad (monad): not monad, not_installed. No model was found for monad's own loop. On the computer start Ollama or LM Studio, or run: monad model add anthropic",
         ],
         "Claude is not signed in, and one of two models has a server that does not answer": [
             "Claude Code (claude-code): not Claude, not_signed_in. Claude Code is not signed in. On the computer run: monad harness",
@@ -72,8 +72,15 @@ import Testing
         ],
         "models that Ollama on the computer and on another one have, found without a file that names them": [
             "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen3:8b and its efforts are not known",
-            "monad (monad): llama3.2:1b and its efforts are not known", "monad (monad): qwen3:8b and its efforts are not known",
-            "monad (monad): not ollama, not_installed. monad leaves out 2 models of ollama: 1 cannot use tools, 1 runs at another company.",
+            "monad (monad): llama3.2:1b and its efforts are not known", "monad (monad): gemma3:4b and its efforts are not known",
+            "monad (monad): qwen3:8b and its efforts are not known",
+            "monad (monad): not ollama, not_installed. monad leaves out 1 model of ollama: 1 runs at another company.",
+        ],
+        "models of LM Studio, of llama.cpp on both of its ports and of vLLM on the computer, found without a file": [
+            "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen3-0.6b and its efforts are not known",
+            "monad (monad): smollm2-135m-instruct and its efforts are not known", "monad (monad): Qwen3-0.6B-Q4_K_M.gguf and its efforts are not known",
+            "monad (monad): ibm-granite/granite-4.0-350m and its efforts are not known",
+            "monad (monad): not llama-cpp-2, unknown. llama-cpp-2 still loads its model. Open the list again in a moment.",
         ],
         "servers that are off: one with a model of a chat that is not closed, one that chats agreed to, and one of two models that the server does not have": [
             "Claude Code (claude-code): Claude, of which no model is known", "monad (monad): qwen3:8b and its efforts are not known",
@@ -94,7 +101,7 @@ import Testing
 
     @Test func whatCanBeChosenOfEachAnswer() throws {
         let examples = try JSONDecoder().decode(Examples.self, from: fixture("machine-examples")).examples
-        #expect(examples.count == 12 && Set(examples.map(\.name)) == Set(Self.choices.keys))
+        #expect(examples.count == 13 && Set(examples.map(\.name)) == Set(Self.choices.keys))
         for example in examples {
             let info = try Self.read(example.answer)
             #expect(Self.lines(info) == Self.choices[example.name], "\(example.name)")
@@ -102,7 +109,7 @@ import Testing
             // Nothing of it is lost: what was read says the same again.
             #expect(try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(info)) == example.answer, "\(example.name)")
         }
-        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 10))
+        #expect(try examples.compactMap { try Self.read($0.answer).backends?.first?.version } == Array(repeating: "2.1.341", count: 11))
     }
 
     /// What nobody can be asked for is never something to choose, whatever its state. Claude Code runs its own model until it names some.
