@@ -137,8 +137,9 @@ final class Demo {
         await shed.tell("Label the seed boxes", lastLine: "Forty labels, in the order of the shelves", at: Self.ago(30))
         sessions["photos"] = await attic.tell("Import old photos", project: "shoebox", model: "sonnet", context: 0.33, lastLine: "1,204 files sorted by year", at: Self.ago(90))
         await studio.set(
-            projects: [Project(id: "atlas", name: "atlas", branch: "main", lastSessionAt: "2"), Project(id: "harbor-api", name: "harbor-api", branch: "retry-uploads", lastSessionAt: "1")],
+            projects: [DemoFolders.atlas, DemoFolders.harbor],
             usage: Self.usage, limits: Self.limits)
+        await DemoFolders.fill(studio)
         if UserDefaults.standard.bool(forKey: "waitingDemo") {
             let waiting = await studio.tell("Waiting in fix mode", mode: .fix, pinned: true)
             sessions["waiting"] = waiting

@@ -126,7 +126,7 @@ enum Gallery {
                 return talk.outbox.isEmpty
             },
         ]
-        return (screens + notices + models + messages + PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
+        return (screens + notices + models + messages + PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }).sorted { $0.name < $1.name }
     }
 
     private static func pictures(of step: StartStep) -> [Shot] {
@@ -136,6 +136,19 @@ enum Gallery {
         // As much as the phone shows at once, and the whole page.
         case .large: [shot("", folded, .accessibility3), shot("-whole", tall(2600), .accessibility3)]
         default: [shot("", tall(1180))]
+        }
+    }
+
+    private static func pictures(of picture: FolderPicture) -> [Shot] {
+        func shot(_ end: String, _ size: CGSize, _ type: DynamicTypeSize = .large) -> Shot { Shot(picture.rawValue + end, size: size, type: type) { try await picture.stage() } }
+        return switch picture {
+        // As much as the phone shows at once, and the whole page.
+        case .star, .picked, .marked: [shot("", tall(1300)), shot("-folded", folded)]
+        case .more, .looking, .noLists, .nothing: [shot("", tall(1300))]
+        case .unfolded: [shot("", unfolded)]
+        case .large: [shot("", folded, .accessibility3)]
+        case .first, .strange, .deepest: [shot("", folded), shot("-large", folded, .accessibility3)]
+        case .wasNone, .level, .noAnswer, .notAgain, .noHit, .gone, .noArea: [shot("", folded)]
         }
     }
 
