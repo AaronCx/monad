@@ -92,7 +92,7 @@ export function opencodeLooks(options: OpencodeLookOptions = {}, now: () => numb
     }
     const settings = machineSettings(machine);
     if (settings !== undefined) {
-      return { state: "not_available", hint: OPENCODE_HINTS.stopped, detail: settings };
+      return { state: "not_available", hint: OPENCODE_HINTS.stopped, detail: settings.message };
     }
     try {
       await requireOpencodeAsPinned(resolveOpencode(env, roots));

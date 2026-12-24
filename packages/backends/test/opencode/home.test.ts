@@ -105,7 +105,13 @@ test("settings for everybody on the computer, or of an administrator, are seen w
   const sentence = (place: string) =>
     `This computer has settings for opencode that hold for everybody on it, in ${place}. They can let opencode act without a question, so monad does not start it.`;
   writeFileSync(file, "");
-  expect(machineSettings([folder, file])).toBe(sentence(file));
+  expect(machineSettings([folder, file])?.message).toBe(sentence(file));
   writeFileSync(join(folder, "opencode.json"), "{}");
-  expect(machineSettings([folder, file])).toBe(sentence(folder));
+  expect(machineSettings([folder, file])?.message).toBe(sentence(folder));
+  // A log that a phone reads has the sentence without the place, whatever its name looks like.
+  const odd = join(root, "Ada, in ", "x. They, Inc");
+  mkdirSync(odd, { recursive: true });
+  writeFileSync(join(odd, "opencode.json"), "{}");
+  const shown = "This computer has settings for opencode that hold for everybody on it. They can let opencode act without a question, so monad does not start it";
+  expect([machineSettings([odd])?.message, machineSettings([odd])?.shown]).toEqual([sentence(odd), shown]);
 });

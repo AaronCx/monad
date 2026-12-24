@@ -140,7 +140,7 @@ describe.skipIf(NOT_HERE)("opencode does not start", () => {
     const start = await prepare(bench, { machine: [place] });
     expect(start.strange()).toBeUndefined();
     writeFileSync(join(place, "opencode.json"), "{}");
-    expect(start.strange()).toBe(why);
+    expect(start.strange()?.message).toBe(why);
     expect(await refusal(bench, { machine: [place] })).toEqual([why, shown]);
   }, LIMIT);
 

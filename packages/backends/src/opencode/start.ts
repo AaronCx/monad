@@ -9,7 +9,7 @@ import { GateError } from "../codex/gate.ts";
 import { holdsOwnFiles, isRunning } from "../codex/start.ts";
 import { AllowedCommands } from "./commands.ts";
 import { GATE_NAME, notAsWritten, writeFolder, writeGate, writeLock, type Wrote } from "./files.ts";
-import { machinePlaces, machineSettings, opencodeHome, opencodeSettings, type SettingsOptions } from "./home.ts";
+import { machinePlaces, machineSettings, opencodeHome, opencodeSettings, reason, type SettingsOptions } from "./home.ts";
 import { opencodeUnavailable, requireOpencodeAsPinned, resolveOpencode } from "./program.ts";
 import { TrialModel, writeBait } from "./trial.ts";
 
@@ -50,10 +50,10 @@ export interface OpencodeStart {
   trial: TrialModel;
   bait: string;
   /**
-   * Why opencode may not go on, in a sentence for a person, or undefined: the gate or what stands behind it is not as monad wrote
+   * Why opencode may not go on, or undefined: the gate or what stands behind it is not as monad wrote
    * it, the computer has settings for opencode now, or a message went to a model that nobody chose.
    */
-  strange(): string | undefined;
+  strange(): BackendSetupError | undefined;
   /** Ends every command and takes the files of the start away. After opencode has ended. */
   dispose(): void;
 }
@@ -104,7 +104,7 @@ export async function prepareOpencodeStart(options: OpencodeStartOptions): Promi
   }
   const settingsOfAll = machineSettings(machine);
   if (settingsOfAll !== undefined) {
-    throw new GateError(settingsOfAll);
+    throw settingsOfAll;
   }
   const program = await programOf(env);
   const base = defaultChildEnv({ nodeDir: options.nodeDir }, process.platform, env);
@@ -181,10 +181,10 @@ export async function prepareOpencodeStart(options: OpencodeStartOptions): Promi
       strange() {
         const changed = notAsWritten(wrote);
         if (changed !== undefined) {
-          return `What monad wrote for this start of opencode, in ${changed}, changed after that. It is what makes opencode ask, so monad ended opencode. Your next message starts it anew.`;
+          return reason("What monad wrote for this start of opencode", `, in ${changed},`, " changed after that. It is what makes opencode ask, so monad ended opencode. Your next message starts it anew.");
         }
         if (trial.heard.length > 0) {
-          return "opencode sent something to a model that nobody chose. It went no further than to monad itself, and monad ended opencode.";
+          return reason("opencode sent something to a model that nobody chose. It went no further than to monad itself, and monad ended opencode.");
         }
         return machineSettings(machine);
       },
