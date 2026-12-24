@@ -132,7 +132,7 @@ enum Gallery {
             },
         ]
         let steps = PairingStep.allCases.flatMap { pictures(of: $0) } + StartStep.allCases.flatMap { pictures(of: $0) } + FolderPicture.allCases.flatMap { pictures(of: $0) }
-        return (screens + notices + models + messages + steps + AgreementStep.allCases.map(\.shot)).sorted { $0.name < $1.name }
+        return (screens + notices + models + messages + steps + AgreementStep.allCases.map(\.shot) + TalkStep.allCases.flatMap(\.shots)).sorted { $0.name < $1.name }
     }
 
     private static func pictures(of step: StartStep) -> [Shot] {
