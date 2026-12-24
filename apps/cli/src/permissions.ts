@@ -148,11 +148,18 @@ function phonesOf(to: Unasked, { phones, autoPhones }: AppPermissions): DeviceSu
   return autoPhones;
 }
 
+/** Why Claude cannot decide on this computer now, and what it is there. Undefined where it can. */
+function whyNoAuto({ autoRefused, autoDetail }: AppPermissions): string | undefined {
+  const why = autoRefused && new PermissionsRefusedError(autoRefused, "auto").message;
+  return why && autoDetail ? `${why} ${displayText(autoDetail)}` : why;
+}
+
 async function allow(to: Unasked, control: PermissionsControl, terminal: Terminal): Promise<number> {
   const before = await control.list();
   phonesOf(to, before); // Before anybody reads on.
-  if (to === "auto" && before.autoRefused !== undefined) {
-    terminal.write(`${new PermissionsRefusedError(before.autoRefused, to).message}\n`);
+  const notHere = to === "auto" ? whyNoAuto(before) : undefined;
+  if (notHere !== undefined) {
+    terminal.write(`${notHere}\n`);
     return 1;
   }
   if (!terminal.interactive) {
@@ -202,8 +209,9 @@ function writeList(to: Unasked, list: AppPermissions, terminal: Terminal): void 
   terminal.write(
     sessions.length === 0 ? `There is no session in which ${IS[to]}.\n` : `Sessions in which ${IS[to]}:\n${indented(sessionTable(sessions))}`,
   );
-  if (to === "auto" && list.autoRefused !== undefined) {
-    terminal.write(`It is not possible on this computer now. ${new PermissionsRefusedError(list.autoRefused, to).message}\n`);
+  const notHere = to === "auto" ? whyNoAuto(list) : undefined;
+  if (notHere !== undefined) {
+    terminal.write(`It is not possible on this computer now. ${notHere}\n`);
   }
 }
 

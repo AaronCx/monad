@@ -16,6 +16,7 @@ import {
 } from "@aaroncx/engine";
 import {
   type AppConfig,
+  type AppPermissions,
   type HarnessEntry,
   type NotAsking,
   type OpenPairingResponse,
@@ -73,6 +74,8 @@ export interface AppDoorOptions {
   lookFor?: (backend: string) => Promise<void>;
   /** Whether Claude Code can decide by itself as it is set up on this computer now, or why not (claudeCanDecide). Absent is no. */
   canDecide?: () => true | PermissionsRefusal | undefined;
+  /** Of `changed_address`: what it is that names another one, for the person at the computer (otherAddress). */
+  otherAddress?: () => string | undefined;
   /** Whose MONAD_HOME holds the copies and the chats' folders: process.env by default. */
   env?: Record<string, string | undefined>;
   /** For tests: how long the machine stream waits between two news of one session (500 ms). */
@@ -340,10 +343,11 @@ export class AppDoor {
     return { phones, sessions: this.recheckPermissions() };
   }
 
-  /** Why Claude Code cannot decide by itself on this computer now, whichever phone wants it. Undefined where it can. */
-  whyNoAuto(): PermissionsRefusal | undefined {
-    const can = this.options.canDecide?.() ?? "not_available";
-    return can === true ? undefined : can;
+  /** Why Claude Code cannot decide by itself on this computer now, whichever phone wants it. Empty where it can. */
+  whyNoAuto(): Pick<AppPermissions, "autoRefused" | "autoDetail"> {
+    const { canDecide, otherAddress } = this.options;
+    const can = canDecide?.() ?? "not_available";
+    return can === true ? {} : { autoRefused: can, ...(can === "changed_address" ? { autoDetail: otherAddress?.() } : {}) };
   }
 
   /** Ends it where the computer does not allow it any more (SessionManager.recheckPermissions). */

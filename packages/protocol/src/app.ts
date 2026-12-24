@@ -476,13 +476,15 @@ export type NotAsking = z.infer<typeof NotAskingSchema>;
 /**
  * Answer of GET /v1/app/permissions: the phones that may choose that nothing asks (`phones`) and those that may choose that
  * the vendor decides (`autoPhones`, absent from an older monadd), and the sessions where either is so. `autoRefused` is why the
- * vendor cannot decide by itself on this computer as it is now, whichever phone wants it: absent where it can.
+ * vendor cannot decide by itself on this computer as it is now, whichever phone wants it: absent where it can. `autoDetail` is a
+ * sentence on what it is for `changed_address`, with a path of this computer: no phone gets it.
  * `database` is the file that monadd has it from: the command line writes there which phones may, because no request does.
  */
 export const AppPermissionsSchema = z.object({
   phones: z.array(DeviceSummarySchema),
   autoPhones: z.array(DeviceSummarySchema).optional(),
   autoRefused: PermissionsRefusalSchema.optional(),
+  autoDetail: z.string().optional(),
   sessions: z.array(NotAskingSchema),
   database: z.string(),
 });

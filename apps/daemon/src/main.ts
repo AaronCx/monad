@@ -19,7 +19,7 @@ import {
   SessionStoreModeError,
 } from "@aaroncx/engine";
 import { createAcpHttpServer } from "@aaroncx/engine/transport";
-import { claudeCanDecide, createBackendFactory, createClaudeBackend, HARNESSES, lookAtHarness } from "@aaroncx/backends";
+import { claudeCanDecide, createBackendFactory, createClaudeBackend, HARNESSES, lookAtHarness, otherAddress } from "@aaroncx/backends";
 import {
   createMixedResolver,
   createNativeBackend,
@@ -276,6 +276,7 @@ const door = new AppDoor({
   catchUp: () => harnesses.catchUp(),
   lookFor: (backend) => harnesses.lookFor(backend),
   canDecide: () => claudeCanDecide(),
+  otherAddress: () => otherAddress(process.env.HOME),
   configPath: appConfigPath(),
   port: flags.appPort,
   testMode,

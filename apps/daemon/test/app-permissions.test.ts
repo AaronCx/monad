@@ -100,7 +100,7 @@ afterEach(async () => {
 type CanDecide = true | PermissionsRefusal | undefined;
 
 /** A monadd in this process with both listeners, a registered folder with a session in it, and a phone. */
-async function setup(harness: { canDecide?: CanDecide; notWith?: string } = {}) {
+async function setup(harness: { canDecide?: CanDecide; otherAddress?: string; notWith?: string } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-app-permissions-")));
   cleanups.push(() => removeDir(root));
   const [home, cwd] = [join(root, "home"), join(root, "app")];
@@ -139,6 +139,7 @@ async function setup(harness: { canDecide?: CanDecide; notWith?: string } = {}) 
     keepaliveMs: 60_000,
     log: () => {},
     canDecide: () => harness.canDecide,
+    otherAddress: () => harness.otherAddress,
   });
   cleanups.push(async () => {
     await door.close();
@@ -1063,7 +1064,7 @@ test("Claude decides by itself where the computer allowed the phone that, in wor
 });
 
 test("a phone hears of each word by itself what it can choose, and why Claude cannot decide where that is so", async () => {
-  const harness: { canDecide?: CanDecide } = { canDecide: true };
+  const harness: { canDecide?: CanDecide; otherAddress?: string } = { canDecide: true };
   const s = await setup(harness);
   const { door, phone, project, id, manager } = s;
   const { start, raise } = calls(phone);
@@ -1089,6 +1090,16 @@ test("a phone hears of each word by itself what it can choose, and why Claude ca
       expect(whole(await raise(id, "auto"))).toEqual(because(reason, "auto"));
     }
   }
+  // What it is that names another address is only for the person at the computer.
+  harness.otherAddress = "/home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.";
+  const heard = async () => {
+    const { autoRefused, autoDetail } = AppPermissionsSchema.parse((await s.master("GET", "/v1/app/permissions")).json);
+    return [autoRefused, autoDetail, JSON.stringify([(await phone.send("GET", "/app/v1/machine")).json, (await raise(id, "auto")).json]).includes("/home/me")];
+  };
+  harness.canDecide = "changed_address";
+  expect(await heard()).toEqual(["changed_address", harness.otherAddress, false]);
+  harness.canDecide = "version_too_old";
+  expect(await heard()).toEqual(["version_too_old", undefined, false]);
   harness.canDecide = true;
   // One in the list that monad's own loop answers has no judge.
   const own = manager.createRecord({ cwd: project.path, backend: "native:pc/m", trust: "trusted" }).id;

@@ -65,7 +65,7 @@ function standIn(
   const calls: string[] = [];
   const of = { skip: new Set<string>(), auto: new Set<string>() };
   const who = (to: "skip" | "auto") => paired.filter(({ id }) => of[to].has(id));
-  const state = (): AppPermissions => ({ phones: who("skip"), ...(more.autoPhones ? { autoPhones: who("auto") } : {}), ...more.autoRefused && { autoRefused: more.autoRefused }, sessions, database: "/monad.db" });
+  const state = (): AppPermissions => ({ phones: who("skip"), ...(more.autoPhones ? { autoPhones: who("auto") } : {}), ...(more.autoRefused ? { autoRefused: more.autoRefused, autoDetail: more.autoDetail } : {}), sessions, database: "/monad.db" });
   return {
     calls,
     may: of.skip,
@@ -196,11 +196,13 @@ describe("allow auto", () => {
   });
 
   test("where it is not possible on this computer, says why, and asks for nothing", async () => {
-    for (const [autoRefused, says] of [
-      ["not_available", "The mode in which the agent decides by itself is not available yet."],
-      ["changed_address", "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one."],
+    const elsewhere = "This is only possible where Claude Code talks to Anthropic's own address. Here it may talk to another one.";
+    for (const [autoRefused, autoDetail, says] of [
+      ["not_available", undefined, "The mode in which the agent decides by itself is not available yet."],
+      ["changed_address", undefined, elsewhere],
+      ["changed_address", "/home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.", `${elsewhere} /home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.`],
     ] as const) {
-      const monadd = standIn([phone("Pocket")], [], true, [], { autoPhones: [], autoRefused });
+      const monadd = standIn([phone("Pocket")], [], true, [], { autoPhones: [], autoRefused, autoDetail });
       const { code, out, terminal } = await run(["allow", "auto"], monadd, { answers: ["ALLOW"] });
       expect([code, out, monadd.calls, terminal.questions]).toEqual([1, `${says}\n`, [], []]);
       expect((await run([], monadd)).out).toEndWith(`No phone may choose that Claude decides by itself in a session.\nThere is no session in which Claude decides by itself.\nIt is not possible on this computer now. ${says}\n`);

@@ -126,7 +126,7 @@ async function route(door: AppDoor, req: IncomingMessage, res: ServerResponse, p
     const body: AppPermissions = {
       phones: door.devices.mayNow("skip").map(summary),
       autoPhones: door.devices.mayNow("auto").map(summary),
-      autoRefused: door.whyNoAuto(),
+      ...door.whyNoAuto(),
       sessions: door.notAsking(),
       database: door.database,
     };
