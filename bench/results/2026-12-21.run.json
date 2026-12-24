@@ -1,0 +1,81 @@
+{
+  "plan": {
+    "split": "dev",
+    "tasks": 24,
+    "left_out": [
+      "mteb-leaderboard"
+    ],
+    "trials": 3,
+    "agent_timeout_cap_s": 900,
+    "max_attempts": 3,
+    "dataset": "terminal-bench/terminal-bench-2-1",
+    "dataset_version": "sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a",
+    "dataset_release": "2.0.2, revision 6",
+    "model": "qwen3.8-27b-ud-iq3-s",
+    "context_window": 49152,
+    "max_output_tokens": 10000,
+    "settings": {
+      "temperature": 1,
+      "top_p": 0.95,
+      "top_k": 20,
+      "min_p": 0,
+      "presence_penalty": 0,
+      "repeat_penalty": 1,
+      "reasoning_effort": "medium",
+      "chat_template_kwargs": {
+        "reasoning_effort": "medium"
+      }
+    },
+    "serial_requests": true,
+    "load": {
+      "start": 1.5,
+      "void": 2,
+      "cpus": 10
+    },
+    "server": {
+      "kind": "llama-server",
+      "build": "b13171-88405c1af",
+      "context_window": 49152,
+      "slots": 1,
+      "where": "a machine the server command chose"
+    },
+    "harnesses": [
+      {
+        "id": "monad-native",
+        "version": "9a30a8b96248123834e2b9d82c8e260f99f348e2",
+        "code": "352d0d90705f9b1ebe234d93b7b7657318d09863ae7f82f5401fb0ac2fe91cf1"
+      },
+      {
+        "id": "monad-native",
+        "version": "15b8dbfdc16856df3417cbfdaf4110a04fa4832c",
+        "code": "b9007003297a7f9d2455ed46a809edec2577d532fa66bcd196b8b787a9c1c0aa"
+      }
+    ],
+    "excluded": {}
+  },
+  "machine": {
+    "processor": "Apple M4",
+    "memory_gb": 16,
+    "system": "darwin 27 arm64",
+    "docker": "Docker 29.10.1, aarch64, 10 CPUs, 7.7 GiB"
+  },
+  "tooling_commit": "9a30a8b96248123834e2b9d82c8e260f99f348e2",
+  "started_at": "2026-12-22T03:36:29.670Z",
+  "finished_at": "2026-12-24T20:33:08.871Z",
+  "repeats": {
+    "monad-native 15b8dbfdc16856df3417cbfdaf4110a04fa4832c": 1
+  },
+  "voids": {
+    "monad-native 15b8dbfdc16856df3417cbfdaf4110a04fa4832c": {
+      "server": 4,
+      "load": 0
+    },
+    "monad-native 9a30a8b96248123834e2b9d82c8e260f99f348e2": {
+      "server": 2,
+      "load": 0
+    }
+  },
+  "dropped": {},
+  "server_errors": {},
+  "repairs": []
+}
