@@ -45,6 +45,20 @@ test("nothing starts where the tests have not passed, whoever forgets to ask fir
   expect(await refusal({ passedOn: undefined })).toBe(codexUnavailable());
 });
 
+test.skipIf(WINDOWS)("the end of a start that waited in vain ends no other program that got the number of its gate or its Codex since", async () => {
+  const start = await prepareCodexStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND] });
+  const other = Bun.spawn(["sleep", "60"], { stdin: "ignore", stdout: "ignore" });
+  try {
+    writeFileSync(join(dirname(start.env[CODEX_GATE_ENV] as string), "report"), `{"gate":${other.pid}}\n{"codex":${other.pid}}\n`);
+    await start.gone();
+    expect(start.isRunning()).toBe(true);
+  } finally {
+    other.kill("SIGKILL");
+    await other.exited;
+    start.dispose();
+  }
+}, LIMIT);
+
 /** In its sandbox a command may write in the whole folder of the session. */
 test("nothing starts in a folder whose sandbox would hold monad's own files", async () => {
   const sentence = "This folder holds monad's own files or lies among them, and a command in it could change what makes Codex ask. So monad does not start Codex here. Pick another folder.";

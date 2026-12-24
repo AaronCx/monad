@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { BackendSetupError, containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
@@ -52,7 +52,7 @@ export interface CodexStart {
   given(): number;
   /**
    * After the adapter has ended: waits for the gate, which ends Codex and its commands, because until then the conversation is
-   * that Codex's and another one cannot go on with it. As long as the gate may take, and a little.
+   * that Codex's and another one cannot go on with it. One that takes longer than it may hangs, and is ended.
    */
   gone(): Promise<void>;
   /** Takes the files of the start away. After the adapter has ended. */
@@ -78,6 +78,36 @@ function isRunning(pid: number): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Ends a process that does not end by itself. */
+async function end(pid: number): Promise<void> {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // It ended just now.
+  }
+  await lateOnes([pid]);
+}
+
+/** Waits until these processes are gone, and gives those that are not by then. */
+async function lateOnes(pids: number[]): Promise<number[]> {
+  for (let waited = 0; waited < GONE_LIMIT_MS && pids.some(isRunning); waited += 10) {
+    await Bun.sleep(10);
+  }
+  return pids.filter(isRunning);
+}
+
+/** The command line of a process, or nothing where it is gone or the system does not say (Windows). */
+function lineOf(pid: number): string {
+  if (process.platform === "darwin") {
+    return Bun.spawnSync(["/bin/ps", "-ww", "-o", "command=", "-p", String(pid)]).stdout.toString();
+  }
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+  } catch {
+    return "";
   }
 }
 
@@ -170,9 +200,15 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
       isRunning: () => pidOf("gate").some(isRunning),
       given: () => readReport(path).filter((line) => "given" in line).length,
       async gone() {
-        const gates = readReport(path).flatMap((line) => ("gate" in line ? [line.gate] : []));
-        for (let waited = 0; waited < GONE_LIMIT_MS && gates.some(isRunning); waited += 10) {
-          await Bun.sleep(10);
+        // The gate first: without it Codex ends by itself, and ends its commands, which nobody else knows.
+        for (const [what, program] of [["gate", gate.env.MONAD_GATE_SOURCE ?? gate.path], ["codex", file.codex.at(-1) as string]] as const) {
+          for (const pid of await lateOnes(pidOf(what))) {
+            // Still that program, and no other that got its number since: the adapter's word stands behind the path.
+            if (lineOf(pid).includes(`${program} app-server`)) {
+              console.error(`monadd: a ${what === "gate" ? "gate" : "Codex"} (${pid}) did not end, so monad ends it`);
+              await end(pid);
+            }
+          }
         }
       },
       dispose,

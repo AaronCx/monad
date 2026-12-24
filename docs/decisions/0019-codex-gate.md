@@ -217,7 +217,10 @@ is a yes to all that the command does.
 - `prepareCodexStart`, start its command with its environment as the whole one, `initialize`, `session/new` or `session/load`, then
   `confirm(session)` before the first message. When a request fails or the program ends, the reason is in `ended()`.
 - **Give a name in `initialize`** (`clientInfo`), without a slash. Codex puts it before its own version, where the gate reads that.
-- **Wait for `gone()`** after the adapter has ended and before the same conversation is opened again: until then it is the old Codex's.
+- **Wait for `gone()`** after the adapter has ended and before the same conversation is opened again: until then it is the old Codex's. A gate
+  or a Codex that has not ended after three seconds hangs, and `gone()` ends it, after a look that the number is still that program's.
+- **Start another one when `isRunning()` says no.** This start gets no second Codex.
+- **Keep a message that `given()` does not count.** Codex never had it.
 - **Take a load for done only when `opened(session)` says so.** Where Codex has nothing left of a conversation but its name, the adapter
   answers a load as if it were there.
 - **Set no mode.** Every `session/set_mode` is refused, also to the mode that the session is in. The way in which Claude Code is started

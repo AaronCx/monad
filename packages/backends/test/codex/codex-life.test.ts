@@ -197,6 +197,32 @@ describe.skipIf(WINDOWS)("a crash", () => {
       bench.model.requests.length = 0;
     }
   }, LIMIT);
+
+  test.each([[["gate"]], [["codex"]], [["gate", "codex"]]] as Array<[Array<"gate" | "codex">]>)("%p that hang are ended with their session, and the conversation goes on", async (victims) => {
+    const { bench, monad, logged } = setUp();
+    const id = await monad.open();
+    monad.send(id, "one");
+    await monad.idle(id);
+    const hung = programs();
+    const pids = victims.flatMap((victim) => hung[victim]);
+    expect(pids).toHaveLength(victims.length);
+    pids.forEach((pid) => process.kill(pid, "SIGSTOP"));
+    // Nobody else would end them where monad does not.
+    const left = () =>
+      Bun.spawnSync(["ps", "-o", "pid=", "-p", [...hung.gate, ...hung.codex].join(",")]).stdout.toString().split("\n").filter((row) => row.trim() !== "").map(Number);
+    closers.push(() => left().forEach((pid) => process.kill(pid, "SIGKILL")));
+    await monad.manager.shutdown();
+    expect(programs()).toEqual({ adapter: [], gate: [], codex: [] });
+    expect(left()).toEqual([]);
+    // One that hangs behind a gate that does not is ended by that.
+    expect(pids.map((pid) => logged().includes(`(${pid}) did not end, so monad ends it`))).toEqual(pids.map(() => victims.includes("gate")));
+    const again = codexMonad(bench);
+    closers.push(() => again.stop());
+    again.send(id, "two");
+    await again.idle(id);
+    expect(again.told(id)).toEqual(["prompt: one", "turn_ended: end_turn", "prompt: two", "turn_ended: end_turn"]);
+    expect(["one", "two"].map((text) => times(bench, text))).toEqual([1, 1]);
+  }, LIMIT);
 });
 
 test("a gate that ends Codex while a session runs: the reason is in the log without a folder, and the next message says it too", async () => {
