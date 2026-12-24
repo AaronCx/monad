@@ -296,11 +296,21 @@ const VENDOR_DENIES = ["Skill(loop)", "Skill(proactive)"];
 
 /**
  * What Claude decides about by itself where a person chose that (decision record 0018): commands, changes of files, helper agents
- * and the web. The rest of VENDOR_ASKS goes beyond the answer that the person signed for, and stays a question: a turn that is to
- * start later, another session, another worktree, a foreign server, the vendor's cloud. A run of monad's own checks is among it,
- * so monad's policy hears of each.
+ * and searches. The rest of VENDOR_ASKS goes beyond the answer that the person signed for, and stays a question: another session,
+ * another worktree, a foreign server, the vendor's cloud. A run of monad's own checks is among it, so monad's policy hears of each.
+ * WebFetch as well: Claude Code sends an address to the hosts that it knows without a word of its judge, and it can carry out
+ * what was read.
  */
-const VENDOR_DECIDES = ["Bash", "PowerShell", "Monitor", "Write", "Edit", "NotebookEdit", "Agent", "WebFetch", "WebSearch"];
+const VENDOR_DECIDES = ["Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "Agent", "WebSearch"];
+
+/** Of what Claude decides, what makes a worktree by the call's own word. One that the file of an agent asks for no rule sees. */
+const STILL_ASKS = ["Agent(isolation:*)"];
+
+/**
+ * What Claude Code does not have where it decides by itself: each says that something comes later, a turn or a report, and its
+ * process ends with the answer. Nobody could keep that promise, whoever allowed it.
+ */
+const COMES_LATER = ["ScheduleWakeup", "CronCreate", "Monitor", "Workflow"];
 
 /**
  * Whether the vendor is to decide by itself in a session: only where the engine opens it for that, and never where a
@@ -514,7 +524,8 @@ export function refusingRules(
  *   `cd` would otherwise stay for the commands after it.
  * - Where the vendor decides by itself (decidesItself, decision record 0018), no
  *   `disableAutoMode`, and of the ask rules only those that VENDOR_DECIDES
- *   leaves, because an ask rule stands above the vendor's judge. The person's own
+ *   leaves, with STILL_ASKS, because an ask rule stands above the vendor's judge.
+ *   And no tool of COMES_LATER. The person's own
  *   allow rules count then: what they allow runs without that judge. No server
  *   of theirs starts, whatever may be started in a session that asks, and
  *   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS takes from the shell tool the choice to
@@ -556,13 +567,14 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
     managedSettings.allowManagedPermissionRulesOnly = true;
     permissions.ask = [...rules.ask, ...VENDOR_ASKS.filter((rule) => rule !== "Bash")];
   } else {
-    settings.permissions = { ask: VENDOR_ASKS.filter((rule) => !decides || !VENDOR_DECIDES.includes(rule)) };
+    settings.permissions = { ask: decides ? [...VENDOR_ASKS.filter((rule) => !VENDOR_DECIDES.includes(rule)), ...STILL_ASKS] : [...VENDOR_ASKS] };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
   if (decides) {
     env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
     env.ANTHROPIC_BASE_URL = address;
+    options.disallowedTools = COMES_LATER;
   }
   if (decides || !vendorMayStartUserServers(session)) {
     options.strictMcpConfig = true;

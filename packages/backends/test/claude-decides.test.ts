@@ -117,8 +117,9 @@ test("its options: no list of what to ask but for what goes beyond the answer, n
   const [ask, auto] = [optionsOf({}), optionsOf({ permissions: "auto" })];
   expect(auto.settings.disableAutoMode).toBeUndefined();
   const left = ask.settings.permissions.ask.filter((rule) => !auto.settings.permissions.ask.includes(rule));
-  expect(left.sort()).toEqual(["Agent", "Bash", "Edit", "Monitor", "NotebookEdit", "PowerShell", "WebFetch", "WebSearch", "Write"]);
-  expect(auto.settings.permissions.ask).toContain("mcp__*");
+  expect(left.sort()).toEqual(["Agent", "Bash", "Edit", "NotebookEdit", "PowerShell", "WebSearch", "Write"]);
+  expect(auto.settings.permissions.ask).toEqual(expect.arrayContaining(["mcp__*", "WebFetch", "Agent(isolation:*)"]));
+  expect([ask.disallowedTools, auto.disallowedTools]).toEqual([undefined, ["ScheduleWakeup", "CronCreate", "Monitor", "Workflow"]]);
   expect([ask.strictMcpConfig, auto.strictMcpConfig]).toEqual([undefined, true]);
   expect([auto.settings.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, auto.settings.env.ANTHROPIC_BASE_URL]).toEqual(["1", "https://api.anthropic.com"]);
   // Everything else is as in a session that asks.

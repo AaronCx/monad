@@ -245,6 +245,23 @@ describe("the settings", () => {
     }
   });
 
+  vendorTest("of the person: what Claude reads no judge sees, wherever it is, but for what they deny, and what it searches one does", async () => {
+    place.put("home/.claude/settings.json", { permissions: { deny: ["Read(~/.ssh/**)"] } });
+    place.put("home/.ssh/key", "A KEY");
+    place.put("home/notes.txt", "A NOTE");
+    const read = (...path: string[]): ToolCall => ({ name: "Read", input: { file_path: join(place.home, ...path) } });
+    const search = { name: "WebSearch", input: { query: "some words" } };
+    const session = await deciding([read("notes.txt"), read(".ssh", "key"), search], { judge: "objects" });
+    try {
+      session.choose();
+      await session.send();
+      expect(session.api.results).toEqual([expect.stringContaining("A NOTE"), expect.not.stringContaining("A KEY"), expect.stringContaining("the test says no")]);
+      expect([session.asked, session.decided()]).toEqual([[], ["completed claude", "failed claude", "failed claude"]]);
+    } finally {
+      await session.close();
+    }
+  });
+
   // Behind another server than Anthropic's nobody knows whether there is a judge. That monad refuses (claudeCanDecide), which this
   // session's monadd does not: what holds then is the address that monad gives.
   for (const [name, files] of [
@@ -317,16 +334,41 @@ describe("the settings", () => {
 
 describe("what goes beyond the answer", () => {
   vendorTest("is a person's to allow, as in a session that asks", async () => {
+    // Claude Code has hosts of its own to which it sends an address with no judge, and this rule of the person's would do too.
+    // Should one go, it does not leave this computer: nobody is at that proxy.
+    const env = { HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1" };
+    place.put("home/.claude/settings.json", { permissions: { allow: ["WebFetch(domain:docs.python.org)"] }, skipWebFetchPreflight: true, env });
+    const helper = { description: "d", prompt: "HELPER", subagent_type: "general-purpose" };
     const calls: ToolCall[] = [
-      { name: "CronCreate", input: { cron: "0 0 1 1 *", prompt: "x", durable: true } },
+      { name: "Agent", input: { ...helper, isolation: "worktree" } },
       { name: "EnterWorktree", input: { name: "by-tool" } },
+      { name: "WebFetch", input: { url: "https://docs.python.org/3/?q=what-it-read", prompt: "p" } },
+      { name: "Agent", input: helper }, // One that works in the folder is Claude's to start.
     ];
     const session = await deciding(calls);
     try {
       session.choose();
       await session.send();
-      expect([session.asked.length, session.by(), place.made()]).toEqual([2, ["human", "human"], []]);
-      expect(session.decided()).toEqual(["failed -", "failed -"]);
+      expect([session.asked.length, session.by(), place.made()]).toEqual([3, ["human", "human", "human"], []]);
+      expect(session.decided()).toEqual(["failed -", "failed -", "failed -", "completed claude"]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("is not there where it could not come: Claude Code would say that it does, and ends with the answer", async () => {
+    const calls: ToolCall[] = [
+      { name: "ScheduleWakeup", input: { delaySeconds: 60, reason: "r", prompt: "x" } },
+      { name: "CronCreate", input: { cron: "0 0 1 1 *", prompt: "x", durable: true } },
+      { name: "Monitor", input: { description: "m", timeout_ms: 5000, command: "touch by-monitor.txt" } },
+      { name: "Workflow", input: { script: "export const meta = { name: 'w', description: 'w', phases: [] }\nawait agent('Say hi.', {})\n" } },
+    ];
+    const session = await deciding(calls, { answer: "allow_once" });
+    try {
+      session.choose();
+      await session.send();
+      expect([session.asked, place.made()]).toEqual([[], []]);
+      expect(session.api.results.map((result) => /(\w+) is disabled for this session/.exec(result)?.[1])).toEqual(calls.map(({ name }) => name));
     } finally {
       await session.close();
     }
