@@ -66,6 +66,7 @@ struct PermissionCard: View {
     /// Nothing that appears or moves can be tapped at once: the finger may have been on its way to something else.
     @State private var settledAmong: [QuestionItem.ID]?
     @State private var ready: Sight?
+    @State private var rest: Task<Void, Never>?
     @State private var isBusy = false
     @State private var position = ScrollPosition()
     @Environment(\.visibleArea) private var area
@@ -116,12 +117,11 @@ struct PermissionCard: View {
             if !Task.isCancelled { settledAmong = among }
         }
         // Where the strip took its place it comes back with what it knew, and has to wait again.
-        .onDisappear { settledAmong = nil }
-        .task(id: isRead ? seen.sight : nil) {
+        .onAppear(perform: waitForRest)
+        .onDisappear {
+            settledAmong = nil
+            rest?.cancel()
             ready = nil
-            guard isRead, let sight = seen.sight else { return }
-            try? await Task.sleep(for: Self.pause)
-            if !Task.isCancelled { ready = sight }
         }
     }
 
@@ -164,7 +164,18 @@ struct PermissionCard: View {
     private func look(_ frame: Sight) {
         guard seen.sight != frame else { return }
         seen.look(frame, inline: tallest != nil, fade: Self.fade)
+        waitForRest()
+    }
+
+    /// Each movement begins the pause anew. A `task(id:)` does not always: where the page moves there and back within milliseconds, as when the bar
+    /// above goes away, iOS leaves out the last change, and nothing would say any more that the card rests.
+    private func waitForRest() {
         ready = nil
+        rest?.cancel()
+        rest = Task {
+            try? await Task.sleep(for: Self.pause)
+            if !Task.isCancelled { ready = seen.sight }
+        }
     }
 
     private func readOn() {
