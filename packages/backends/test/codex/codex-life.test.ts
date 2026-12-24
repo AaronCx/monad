@@ -509,6 +509,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   expect(["one", "two"].map((text) => times(bench, text))).toEqual([1, 1]);
 }, LIMIT);
 
+test("a session that has started is not ended by the limit of its start", async () => {
+  const { bench } = setUp();
+  const monad = codexMonad(bench, { startLimitMs: 54_321, db: "limit.db" });
+  closers.push(() => monad.stop());
+  const [set, clear] = [spyOn(globalThis, "setTimeout"), spyOn(globalThis, "clearTimeout")];
+  closers.push(() => set.mockRestore(), () => clear.mockRestore());
+  await monad.open();
+  const limits = set.mock.calls.flatMap(([, ms], at) => (ms === 54_321 ? [set.mock.results[at]?.value] : []));
+  expect(limits).toHaveLength(1);
+  expect(clear).toHaveBeenCalledWith(limits[0]);
+}, LIMIT);
+
 test("an answer that the model's server refuses: the log has what Codex says and that it ended, and the next message works", async () => {
   const { bench, monad } = setUp();
   const id = await monad.open();

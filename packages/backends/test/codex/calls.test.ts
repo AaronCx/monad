@@ -400,6 +400,11 @@ describe("what a command prints", () => {
       calls.update(delta("c2", "two\n"));
       calls.update(all("c2", "one\ntwo\n"));
       expect(calls.update(update(exit("c2")))?.update).toMatchObject({ content: [{ content: { text: "one\ntwo\n" } }] });
+      // A command can print the gate's own words. What the gate has at the end counts.
+      calls.update(commandCall("c3", "make"));
+      calls.update(all("c3", "not all\n"));
+      calls.update(all("c3", "all\n"));
+      expect(calls.update(update(exit("c3")))?.update).toMatchObject({ content: [{ content: { text: "all\n" } }] });
     });
 
     test("of a long text the beginning comes in pieces, with a word that the rest comes later, and the end has the last of it", async () => {

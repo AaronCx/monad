@@ -139,11 +139,24 @@ describe.skipIf(WINDOWS)("the gate does not hold", () => {
     expect(left()).toEqual([]);
   }, LIMIT);
 
+  const gate = join(import.meta.dir, "../../src/codex/gate-main.ts");
+
+  test("where the request is refused, and not by the gate", async () => {
+    const { bench, options, left } = setUp();
+    const script = join(bench.root, "other.ts");
+    const body = `const gate = Bun.spawn([process.execPath, ${JSON.stringify(gate)}, ...process.argv.slice(2)], { stdin: "inherit", stdout: "pipe", stderr: "ignore" });
+for await (const part of gate.stdout) process.stdout.write(Buffer.from(part).toString("latin1").replace("monad does not let Codex do this.", "No."), "latin1");`;
+    writeFileSync(script, body);
+    const { detail, ...look } = await lookAtCodex({ ...options, program: program(bench, "other", [`exec "${process.execPath}" "${script}" "$@"`]) });
+    expect(look).toEqual({ state: "unreachable", hint: NO_START, version: "0.179.0" });
+    expect(detail).toEndWith(" did not start Codex, or ended before it had.");
+    expect(left()).toEqual([]);
+  }, LIMIT);
+
   test("where it says nothing of a conversation in the place where monad looks", async () => {
     const { bench, options, left } = setUp();
     const elsewhere = join(bench.root, "elsewhere");
     mkdirSync(elsewhere);
-    const gate = join(import.meta.dir, "../../src/codex/gate-main.ts");
     const quiet = program(bench, "quiet", [`cp "$MONAD_CODEX_GATE" "${elsewhere}/gate.json"; cd "${elsewhere}"`, `MONAD_CODEX_GATE="${elsewhere}/gate.json" exec "${process.execPath}" "${gate}" "$@"`]);
     const { detail, ...look } = await lookAtCodex({ ...options, program: quiet });
     expect(look).toEqual({ state: "not_available", hint: STOPPED, version: "0.179.0" });
