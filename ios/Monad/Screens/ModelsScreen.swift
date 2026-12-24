@@ -28,6 +28,7 @@ struct ModelsScreen: View {
         .onChange(of: isScrolling) { new.scrolled(stays: stays) }
         // Nobody says any more that VoiceOver has left the rows.
         .onDisappear { new.touched() }
+        .refreshable { await new.lookAgain() }
         .background { Look.page.ignoresSafeArea() }
         .bottomBar(isShown: new.machine?.absence != nil) { if let absence = new.machine?.absence { QuietLine(text: absence) } }
         .navigationTitle(harness).navigationBarTitleDisplayMode(.inline)

@@ -71,8 +71,10 @@ struct NewSessionScreen: View {
             .padding(Look.Gap.large).frame(maxWidth: .infinity)
         }
         .scrollPosition($position)
-        .scrollDismissesKeyboard(.interactively)
+        // On a folded phone it leaves room for little more than the text.
+        .scrollDismissesKeyboard(.immediately)
         .choosesOnlyByTaps()
+        .refreshable { await new.lookAgain() }
         // Only by a finger. The page also moves by itself, for the keyboard.
         .onScrollPhaseChange { _, phase in isScrolling = phase == .interacting || phase == .decelerating }
         .onChange(of: isScrolling) { new.scrolled(stays: stays) }
