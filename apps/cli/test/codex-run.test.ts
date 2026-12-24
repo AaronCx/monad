@@ -101,7 +101,7 @@ test("nobody at the terminal: the no is Codex's, and the exit code says so", asy
   const run = await monad(["run", "--backend", "codex-acp", "-p", "make it"]);
   expect(run.code).toBe(4);
   const id = /session: (\S+)/.exec(run.stdout)?.[1];
-  expect(withoutPowerShell(run.stderr)).toBe(`monad: nobody could answer, so this did not run: ${touch("never.txt")}. Answer in a terminal: monad attach ${id}\n`);
+  expect(withoutPowerShell(run.stderr)).toBe(`monad: nobody could answer, so this did not run: ${touch("never.txt")}. Answer in a terminal, or start it from the phone (monad attach ${id}).\n`);
   expect(existsSync(join(bench.repo, "never.txt"))).toBe(false);
 });
 
