@@ -94,16 +94,19 @@ sheet names them where the computer has more than one, or one on which nothing c
 That one is grey, and a tap on it says why in the computer's words. The first that is not grey
 is chosen, with its first model and the effort **Default**, which is the vendor's own. What you
 chose stays. When the computer does not offer it any more, the sheet says so, and you choose
-another one before you can start. The phone looks again when you tap a grey harness and when you
+another one before you can start. An effort that another model does not have is **Default** again, and
+that is said above **Start**. The phone looks again when you tap a grey harness and when you
 come back to the app, so what you put right at the computer shows here. An older `monadd` names
 no harness, and all of its models are in one list.
 
 Below the message field of a conversation stands what the next message runs on: the model, and the effort
 if it is not **Default**. Tap it to choose another one. The harness is the title of that sheet and stays as
 it is for the whole session. A choice counts from the next message on, also while a turn runs. The sheet stays
-open and shows what came of it. What the computer did not take is said there, and the phone sends no choice a
-second time by itself. When another model does not have the effort of now, that is **Default** again. The first
-row can be one that you cannot tap: the harness uses its own model, or the model of now is not offered any more.
+open and shows what came of it. What the computer did not take is said there, or above the message field when
+you closed the sheet before the answer came. The phone sends no choice a second time by itself. While you
+choose, the list stays as it is, and a tap right after something in it moved does not count. When another model
+does not have the effort of now, that is **Default** again. The first row can be one that you cannot tap: the
+harness uses its own model, or the model of now is not offered any more.
 
 On an older computer and while the computer is away, the model is only text. Each change is a row in the
 conversation with who made it, also when that was on another device. The harness is also in the sheet that the
@@ -150,11 +153,11 @@ or where nothing asks, that starts nothing: the phone needs a signed send to res
 When the model or the effort of a message was not accepted, the agent did not get that message. It
 waits on the computer again as the first one, and the queue is on hold. The conversation has a row
 that says so, and where you write it says what is needed: another choice, and where messages are
-signed a message after it. **Choose** beside these words, and at the message itself, opens the models and
-efforts. When the queue is still on hold after the choice, for example because the
-computer started again, a message is needed there too. A computer with `details-v1` says itself what a
-queue on hold waits for. From an older one the phone goes by the refusal, and where it does not know what
-helps it says only that messages wait. A message from this phone is **Queued** again.
+signed a message after it. **Waiting messages** says the same. **Choose** beside these words, and at the
+message itself, opens the models and efforts. When the queue is still on hold after the choice, for
+example because the computer started again, a message is needed there too. A computer with `details-v1`
+says itself what a queue on hold waits for. From an older one the phone goes by the refusal, and where it
+does not know what helps it says only that messages wait. A message from this phone is **Queued** again.
 It can be taken back, and the phone does not send it a second time by itself. If its text was in the
 field already, the phone asks the computer for it, with the limits below.
 
