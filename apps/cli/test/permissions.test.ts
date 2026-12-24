@@ -201,6 +201,8 @@ describe("allow auto", () => {
       ["not_available", undefined, "The mode in which the agent decides by itself is not available yet."],
       ["changed_address", undefined, elsewhere],
       ["changed_address", "/home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.", `${elsewhere} /home/me/.claude/settings.json sets ANTHROPIC_BASE_URL.`],
+      // The name of a profile comes from a file, and nothing in it does anything to the window.
+      ["changed_address", "monad cannot read /home/me/.config/anthropic/configs/a\u001b[2Jb.json.", `${elsewhere} monad cannot read /home/me/.config/anthropic/configs/a\\u{1b}[2Jb.json.`],
     ] as const) {
       const monadd = standIn([phone("Pocket")], [], true, [], { autoPhones: [], autoRefused, autoDetail });
       const { code, out, terminal } = await run(["allow", "auto"], monadd, { answers: ["ALLOW"] });

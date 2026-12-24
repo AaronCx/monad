@@ -94,6 +94,18 @@ const signed = async (phone: TestPhone, target: string, body: unknown) => await 
 const refusal = ({ status, json }: PhoneResponse) => [status, json?.error?.code, json?.error?.reason];
 const NOT_ALLOWED = [403, "permissions_refused", "allow_on_computer"];
 
+test("the computer hears which file of the person's names another address than Anthropic's own", async () => {
+  const { home, boot, master } = await setup({ MONAD_BACKEND_CMD: "" }); // The pinned Claude Code, which nothing here starts.
+  mkdirSync(join(home, ".claude"));
+  const settings = join(home, ".claude", "settings.json");
+  writeFileSync(settings, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:9" } }));
+  await boot();
+  const { autoRefused, autoDetail } = AppPermissionsSchema.parse((await master("GET", "/v1/app/permissions")).json);
+  expect([autoRefused, autoDetail]).toEqual(
+    process.platform === "win32" ? ["not_available", undefined] : ["changed_address", `${settings} sets ANTHROPIC_BASE_URL.`],
+  );
+});
+
 test("a program with the daemon token pairs itself and gets nothing by it; one that writes into the database does, until monadd starts anew", async () => {
   const { home, folder, boot, master, pair } = await setup();
   const first = await boot();
