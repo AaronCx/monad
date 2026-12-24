@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { Gate, GateError, type Message, REFUSED } from "../../src/codex/gate.ts";
+import { Gate, GateError, type Message, PRINTED_FIRST, REFUSED } from "../../src/codex/gate.ts";
 import { CODEX_FEATURES } from "../../src/codex/home.ts";
 import { CODEX_VERSION, resolveCodexPair } from "../../src/codex/pair.ts";
 import type { TrialModel } from "../../src/codex/trial.ts";
@@ -665,6 +665,37 @@ describe("Codex may not go on", () => {
     for (const other of [{ approvalPolicy: "never" }, { approvalsReviewer: "auto_review" }, { sandboxPolicy: { type: "dangerFullAccess" } }, { cwd: root }]) {
       expect(await endedBy(() => report("thread/settings/updated", { threadSettings: { ...threadSettings, ...other } }))).toContain("does not say that it asks");
     }
+  });
+});
+
+describe("what a command printed before the first piece that Codex reports", () => {
+  let threadId: string;
+  beforeEach(async () => {
+    threadId = await start();
+    answers = [];
+  });
+  /** What the adapter gets of a command that got a yes: the pieces, and the end. */
+  async function run(pieces: string[], aggregatedOutput: string | null, id = "one"): Promise<unknown[]> {
+    const report = (method: string, more: Json) => gate.fromCodex({ method, params: { threadId, turnId: "t", ...more } });
+    gate.fromCodex({ id: 5, method: "item/commandExecution/requestApproval", params: { threadId, itemId: id, command: id } });
+    await gate.fromAdapter({ id: 5, result: { decision: "accept" } });
+    answers = [];
+    pieces.forEach((delta) => report("item/commandExecution/outputDelta", { itemId: id, delta }));
+    report("item/completed", { item: { type: "commandExecution", id, status: "completed", exitCode: 0, aggregatedOutput } });
+    return answers.map(({ method, params }) => (method === "item/completed" ? "end" : params));
+  }
+  const piece = (delta: string, itemId = "one") => ({ threadId, turnId: "t", itemId, delta });
+
+  test("goes to the adapter before the end, as one more piece that says what it is", async () => {
+    expect(await run(["two\n", "three\n"], "one\ntwo\nthree\n")).toEqual([piece("two\n"), piece("three\n"), piece(`${PRINTED_FIRST}one\n`), "end"]);
+    expect(await run(["b"], "ab", "two")).toEqual([piece("b", "two"), piece(`${PRINTED_FIRST}a`, "two"), "end"]);
+  });
+
+  test("is nothing where the pieces have it all, where there are none, and where the end says something else", async () => {
+    expect(await run(["one\n", "two\n"], "one\ntwo\n")).toEqual([piece("one\n"), piece("two\n"), "end"]);
+    expect(await run([], "one\n", "two")).toEqual(["end"]); // The adapter takes it from the end then.
+    expect(await run(["one\n"], "something else", "three")).toEqual([piece("one\n", "three"), "end"]);
+    expect(await run(["one\n"], null, "four")).toEqual([piece("one\n", "four"), "end"]);
   });
 });
 

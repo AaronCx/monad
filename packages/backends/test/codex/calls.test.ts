@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionNotification } from "@agentclientprotocol/sdk";
+import { PRINTED_META_KEY } from "@aaroncx/engine";
 import { UNREAD_META_KEY } from "@aaroncx/protocol";
 import { CodexCalls, scriptOf } from "../../src/codex/calls.ts";
+import { PRINTED_FIRST } from "../../src/codex/gate.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
 
 /**
@@ -327,7 +329,7 @@ describe("what a command prints", () => {
   /** Of a command that is over at once: its end has all that it printed. */
   const both = (id: string, data: string) => update({ ...exit(id), _meta: { ...exit(id)._meta, terminal_output_delta: { data, terminal_id: id } } });
 
-  test("comes with its end, as every client shows it, and not piece by piece", () => {
+  test("comes with its end, as every client shows it, where that comes soon", () => {
     const calls = new CodexCalls(folder);
     const begun = commandCall("c1", "make");
     expect(calls.update(begun)).toBe(begun);
@@ -354,6 +356,89 @@ describe("what a command prints", () => {
     expect(text.startsWith("line 0\nline 1\n")).toBe(true);
     expect(text.endsWith("line 19998\nline 19999\n")).toBe(true);
     expect(text).toMatch(/\n\[\d+ characters are left out here\]\n/);
+  });
+
+  describe("for longer", () => {
+    /** A piece every so often, and what the log got of them. */
+    const long = () => {
+      const pieces: SessionNotification[] = [];
+      const calls = new CodexCalls(folder, (piece) => pieces.push(piece), 5);
+      calls.update(commandCall("c1", "make"));
+      return { calls, pieces, said: () => pieces.map(({ update }) => (update._meta?.terminal_output_delta as { data: string }).data) };
+    };
+    /** Longer than any wait for the next piece here. */
+    const later = () => Bun.sleep(40);
+    const ended = (id: string, end: object) => update({ ...exit(id), title: "make", _meta: { ...exit(id)._meta, [PRINTED_META_KEY]: end } });
+
+    test("comes in pieces, each in the adapter's own form, and its end has only what they do not", async () => {
+      const { calls, pieces, said } = long();
+      expect(calls.update(delta("c1", "one\n"))).toBeUndefined();
+      expect(calls.update(delta("c1", "two\n"))).toBeUndefined();
+      expect(pieces).toEqual([]);
+      await later();
+      expect(pieces).toEqual([delta("c1", "one\ntwo\n")]);
+      await later(); // Nothing new, so no piece.
+      calls.update(delta("c1", "three\n"));
+      await later();
+      calls.update(delta("c1", "four\n"));
+      expect(calls.update(update(exit("c1")))).toEqual(ended("c1", { pieces: 2, after: "four\n" }));
+      await later();
+      expect(said()).toEqual(["one\ntwo\n", "three\n"]);
+    });
+
+    test("what Codex left out at the beginning comes with the end, before the rest", async () => {
+      const { calls } = long();
+      calls.update(delta("c1", "two\n"));
+      await later();
+      calls.update(delta("c1", `${PRINTED_FIRST}one\n`));
+      expect(calls.update(update(exit("c1")))).toEqual(ended("c1", { pieces: 1, before: "one\n", after: "" }));
+      // And of one that no piece came of.
+      calls.update(commandCall("c2", "make"));
+      calls.update(delta("c2", "two\n"));
+      calls.update(delta("c2", `${PRINTED_FIRST}one\n`));
+      expect(calls.update(update(exit("c2")))?.update).toMatchObject({ content: [{ content: { text: "one\ntwo\n" } }] });
+    });
+
+    test("of a long text the beginning comes in pieces, with a word that the rest comes later, and the end has the last of it", async () => {
+      const { calls, pieces, said } = long();
+      calls.update(delta("c1", "a".repeat(14_999)));
+      await later();
+      // The next one is cut in the middle of a letter of two halves, which no reader takes alone.
+      calls.update(delta("c1", `\u{1F600}${"b".repeat(50_000)}`));
+      await later();
+      calls.update(delta("c1", "c"));
+      await later();
+      expect(said()).toEqual(["a".repeat(14_999), "\uFFFD", "\n[The rest comes when the command has ended.]"]);
+      expect(pieces.map(({ update }) => update._meta?.[PRINTED_META_KEY])).toEqual([undefined, undefined, "note"]);
+      calls.update(delta("c1", `${PRINTED_FIRST}${"d".repeat(20_000)}`));
+      const { before, after } = calls.update(update(exit("c1")))?.update._meta?.[PRINTED_META_KEY] as { before: string; after: string };
+      expect(before).toBe(`${"d".repeat(15_000)}\n[5000 characters are left out here]\n`);
+      expect(after).toBe(`\n[35002 characters are left out here]\n${"b".repeat(14_999)}c`);
+    });
+
+    test("the end of Codex takes the last piece along, and none comes after it", async () => {
+      const { calls, said } = long();
+      calls.update(delta("c1", "one\n"));
+      calls.close();
+      calls.update(delta("c1", "two\n"));
+      await later();
+      expect(said()).toEqual(["one\n"]);
+    });
+
+    test("the longer it runs, the rarer they come", async () => {
+      const pieces: SessionNotification[] = [];
+      const calls = new CodexCalls(folder, (piece) => pieces.push(piece), 2);
+      calls.update(commandCall("c1", "make"));
+      const from = Date.now();
+      while (Date.now() - from < 1_000) {
+        calls.update(delta("c1", "."));
+        await Bun.sleep(1);
+      }
+      calls.close();
+      // One after 2 ms each time would be 500 at most, and with 30 pieces each wait is one more: about 230.
+      expect(pieces.length).toBeGreaterThan(20);
+      expect(pieces.length).toBeLessThan(260);
+    });
   });
 
   test("any other update goes as it came", () => {

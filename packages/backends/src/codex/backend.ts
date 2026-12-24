@@ -5,7 +5,7 @@ import { type BackendFactory, type BackendHooks, BackendSetupError, type RunOpti
 import { AcpClientBackend } from "../acp-client.ts";
 import { CodexCalls } from "./calls.ts";
 import { GateError, REFUSED } from "./gate.ts";
-import { CODEX_HARNESS, ownEfforts } from "./harness.ts";
+import { CODEX_HARNESS, ownEfforts, SIGN_IN } from "./harness.ts";
 import { codexHome, machineFolder } from "./home.ts";
 import { type CodexStart, type CodexStartOptions, prepareCodexStart } from "./start.ts";
 
@@ -29,7 +29,6 @@ const NOT_THERE = -32002;
 const NO_ACCOUNT = "plan type is required for chatgpt authentication";
 const IN_USE = "thread_active_writer";
 
-const SIGN_IN = "Codex is not signed in. On the computer run: monad harness login codex";
 const HAS_IT = "The Codex that had this conversation last has not ended yet";
 const ENDED_BEFORE = "Codex ended before it had the message";
 const ENDED = "Codex ended in the middle of its answer. What it did until then is done, and a command that it started can go on. Your next message starts it again.";
@@ -95,7 +94,7 @@ export function createCodexBackend(options: CodexBackendOptions = {}): BackendFa
       start = await prepareCodexStart({ ...rest, cwd: record.cwd, env, trust: record.trust, signal });
       // The gate takes no other name for the folder.
       const folder = realpathSync.native(record.cwd);
-      const calls = new CodexCalls(folder);
+      const calls = new CodexCalls(folder, hooks.onUpdate);
       const efforts = new Map<string, string>();
       acp = await AcpClientBackend.start({
         harness: CODEX_HARNESS,
@@ -257,6 +256,7 @@ class CodexBackend implements SessionBackend {
   close(): Promise<void> {
     this.closing ??= (async () => {
       await this.acp.close();
+      this.calls.close();
       await this.start.gone();
       await this.start.dispose();
     })();

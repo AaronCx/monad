@@ -11,7 +11,7 @@ import {
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { idBaseUrlRefusal } from "@aaroncx/backends/native";
-import { type AskedQuestion, type SessionClient, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
+import { type AskedQuestion, pieceOf, type SessionClient, type SessionManager, type SettledQuestion, settledBy } from "@aaroncx/engine";
 import type { AcpAgentFactory } from "@aaroncx/engine/transport";
 import {
   BACKEND_META_KEY,
@@ -80,6 +80,18 @@ class ConnectionSessionClient implements SessionClient {
   }
 
   /**
+   * The same for one of the log, and whether it was one for this client: a piece of what a command prints is not. The end of the
+   * command has all of it, and monad's own CLI would write a line for each.
+   */
+  sendLogged(event: EventRecord): boolean {
+    const isPiece = pieceOf(event) !== undefined;
+    if (!isPiece) {
+      this.sendUpdate(event.payload as SessionNotification);
+    }
+    return !isPiece;
+  }
+
+  /**
    * Renders a logged prompt as user_message_chunk updates, one per content
    * block, exactly like the replay path counts them.
    */
@@ -116,7 +128,7 @@ class ConnectionSessionClient implements SessionClient {
   onEvent(event: EventRecord): void {
     switch (event.kind) {
       case "update":
-        this.sendUpdate(event.payload as SessionNotification);
+        this.sendLogged(event);
         return;
       case "prompt": {
         if (event.payload === this.ownPrompt) {
@@ -283,7 +295,7 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
         // log; deliver them so the creating client sees vendor behavior.
         for (const event of events) {
           if (event.kind === "update") {
-            client.sendUpdate(event.payload as SessionNotification);
+            client.sendLogged(event);
           }
         }
         return { sessionId: record.id, _meta: { [BACKEND_META_KEY]: record.backend } };
@@ -297,8 +309,7 @@ export function createDaemonAgentFactory(deps: DaemonAgentDeps): AcpAgentFactory
         let replayCount = 0;
         for (const event of events) {
           if (event.kind === "update") {
-            client.sendUpdate(event.payload as SessionNotification);
-            replayCount += 1;
+            replayCount += client.sendLogged(event) ? 1 : 0;
           } else if (event.kind === "prompt") {
             const prompt = event.payload as PromptRequest;
             client.sendPromptAsUserChunks(prompt);
