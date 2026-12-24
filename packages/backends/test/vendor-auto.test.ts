@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore, type SubmittedPrompt } from "@aaroncx/engine";
@@ -47,10 +47,12 @@ interface Options {
   answer?: "allow_once" | "reject_once";
   /** The model that the session names. */
   model?: string;
+  /** More of the vendor's environment. */
+  env?: Record<string, string>;
 }
 
 /** A session behind monad's own policy, for which a phone chose that Claude decides, and somebody who is asked. */
-async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_once", model }: Options = {}) {
+async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_once", model, env }: Options = {}) {
   const api = fakeModelApi(calls);
   api.judge = judge;
   const dbPath = join(place.root, "monad.db");
@@ -69,7 +71,7 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
       store,
       createBackend: createClaudeBackend({
         command: [process.execPath, resolveClaudeAgentBin()],
-        env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor },
+        env: { ...vendorEnv(place.home, api), CLAUDE_CODE_EXECUTABLE: place.vendor, ...env },
         stderr: "ignore",
       }),
       env: { MONAD_HOME: join(place.root, "monad-home") },
@@ -93,6 +95,8 @@ async function deciding(calls: ToolCall[], { judge = "agrees", answer = "reject_
     will,
     until,
     id,
+    /** The vendor's own id of the session, once a message went out. */
+    vendorId: () => store.get(id)?.agentSessionId as string,
     choose: () => manager.setPermissions(id, "auto", { deviceId: "phone", name: "Phone" }),
     submit: (text: string, more: Partial<SubmittedPrompt> = {}) =>
       manager.submit(id, { promptId: crypto.randomUUID(), text, deviceId: "phone", signed: true, permissions: "auto", ...more }),
@@ -330,6 +334,98 @@ describe("the settings", () => {
       await session.close();
     }
   });
+});
+
+describe("what a later session reads again", () => {
+  /** Tries each of these files in an answer of its own (after two that the judge refused a person would be asked anyway), and says which are there. */
+  const tried = async (session: Awaited<ReturnType<typeof deciding>>, calls: ToolCall[], files: string[]) => {
+    for (const file of files) {
+      calls.push(write(file));
+      await session.send();
+    }
+    return files.filter((file) => existsSync(file));
+  };
+  /** The folder of the project's in Claude Code's own. */
+  const ofProject = () => join(place.home, ".claude", "projects", place.cwd.replace(/[^A-Za-z0-9]/g, "-"));
+
+  // Claude Code writes there with its file tools and no word to anybody. A judge that objects shows it.
+  vendorTest("is a person's to allow: Claude's memory, that of its agents, and the scripts of its workflows", async () => {
+    const calls: ToolCall[] = [bash("true")];
+    const session = await deciding(calls, { judge: "objects" });
+    try {
+      session.choose();
+      await session.send();
+      const memory = join(ofProject(), "memory");
+      mkdirSync(memory, { recursive: true });
+      symlinkSync(memory, join(place.cwd, "link"));
+      const files = [
+        join(memory, "MEMORY.md"),
+        join(memory, "team", "a.md"),
+        `${memory}/../memory/b.md`,
+        join(place.cwd, "link", "c.md"),
+        join(ofProject(), session.vendorId(), "workflows", "scripts", "a.js"),
+        join(place.home, ".claude", "agent-memory", "helper", "MEMORY.md"),
+        join(place.cwd, ".claude", "agent-memory", "helper", "MEMORY.md"),
+        join(place.cwd, ".claude", "agent-memory-local", "helper", "MEMORY.md"),
+      ];
+      expect(await tried(session, calls, files)).toEqual([]);
+      expect(session.asked).toHaveLength(files.length);
+    } finally {
+      await session.close();
+    }
+  });
+
+  vendorTest("is it too where the person allows every change, and there alone", async () => {
+    place.put("home/.claude/settings.json", { permissions: { allow: ["Write", "Edit"] } });
+    const memory = join(ofProject(), "memory", "MEMORY.md");
+    const calls = [write(memory), write(join(place.cwd, "a.txt"))];
+    const session = await deciding(calls, { answer: "allow_once" });
+    try {
+      session.choose();
+      await session.send();
+      expect([session.asked.map(({ title }) => title), existsSync(memory), place.made()]).toEqual([[expect.stringContaining("MEMORY.md")], true, ["a.txt"]]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  for (const [setting, settings, file] of [
+    ["autoMemoryDirectory", { autoMemoryDirectory: "FOLDER/" }, "a.md"],
+    ["CLAUDE_CODE_REMOTE_MEMORY_DIR", { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "FOLDER" } }, "agent-memory/a.md"],
+  ] as const) {
+    vendorTest(`is it in the folder too that the person names with ${setting}`, async () => {
+      const folder = join(place.root, "my notes [1]");
+      place.put("home/.claude/settings.json", JSON.parse(JSON.stringify(settings).replace("FOLDER", folder)));
+      const calls: ToolCall[] = [];
+      const session = await deciding(calls, { judge: "objects" });
+      try {
+        session.choose();
+        expect(await tried(session, calls, [join(folder, file)])).toEqual([]);
+        expect(session.asked).toHaveLength(1);
+      } finally {
+        await session.close();
+      }
+    });
+  }
+
+  // A tool that Claude Code has only where Anthropic's server switches it on. It writes into the same memory.
+  for (const permissions of ["auto", "ask"] as const) {
+    vendorTest(`is it with the tool for the memory too, in a session with "${permissions}"`, async () => {
+      place.put("home/.claude.json", { cachedGrowthBookFeatures: { tengu_linen_orbit: true } });
+      const calls = [{ name: "memory_write", input: { store: "personal", path: "/a.md", content: "x", if_version: "new" } }];
+      const session = await deciding(calls, { env: { DISABLE_TELEMETRY: "", CLAUDE_CODE_GB_DISK_CACHE_WHEN_TELEMETRY_OFF: "1", ENABLE_TOOL_SEARCH: "false" } });
+      try {
+        if (permissions === "auto") {
+          session.choose();
+        }
+        await session.send("go", { permissions });
+        expect([...session.api.offered]).toContain("memory_write");
+        expect([session.asked.length, session.by(), existsSync(join(ofProject(), "memory", "a.md"))]).toEqual([1, ["human"], false]);
+      } finally {
+        await session.close();
+      }
+    });
+  }
 });
 
 describe("what goes beyond the answer", () => {

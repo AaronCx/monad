@@ -1514,6 +1514,8 @@ const TOOLS: Record<string, string> = {
   SendFeedback: ASKS,
   SendUserFile: ASKS,
   ShareOnboardingGuide: ASKS,
+  // Writes into the memory that later sessions read. Offered only where the vendor's server switches it on (vendor-auto.test.ts).
+  memory_write: ASKS,
 
   Read: "only reads, and asks by itself outside the session's folder, unless a rule of the user's allows it",
   Glob: "only reads",
@@ -1523,6 +1525,8 @@ const TOOLS: Record<string, string> = {
   DeferredToolPlaceholder: "stands for the tools that ToolSearch finds, and does nothing",
   ListMcpResourcesTool: "says what the servers that already run list",
   RefreshMcpTools: "asks the servers that already run for their list again",
+  memory_list: "only lists",
+  memory_read: "only reads",
   ListAgents: "says which agents and sessions there are",
   TaskStop: "ends work of this session's",
   CronList: "only lists",
@@ -1569,7 +1573,7 @@ describe("the tools of the pinned vendor", () => {
     user.stop();
     expect([...offered].filter((name) => !(name in TOOLS))).toEqual([]);
     // PowerShell is offered on Windows only. Any other rule that names nothing is for a tool with a new name.
-    const notOffered = ["PowerShell", "DesignSync", "LSP", "Artifact", "ClaudeDesign", "Projects", "SendFeedback", "SendUserFile", "ShareOnboardingGuide"];
+    const notOffered = ["PowerShell", "DesignSync", "LSP", "Artifact", "ClaudeDesign", "Projects", "SendFeedback", "SendUserFile", "ShareOnboardingGuide", "memory_write"];
     expect(VENDOR_ASKS.filter((name) => !offered.has(name))).toEqual(notOffered);
   });
 

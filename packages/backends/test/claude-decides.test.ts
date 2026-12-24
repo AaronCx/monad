@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CannotDecideError } from "@aaroncx/engine";
-import { AcpClientBackend, CLAUDE_CODE_VERSION, CLAUDE_HARNESS, claudeCanDecide, otherAddress, vendorSessionMeta } from "../src/index.ts";
+import { AcpClientBackend, CLAUDE_CODE_VERSION, CLAUDE_HARNESS, claudeCanDecide, memoryFolders, otherAddress, refusingRules, vendorSessionMeta } from "../src/index.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -111,6 +111,28 @@ test("nor where monad cannot read which profile is the active one, or which sett
   expect([can(), where()]).toEqual(["changed_address", `monad cannot read ${more}.`]);
 });
 
+test("each settings file that counts can give Claude's memory another folder, in which every change is asked too", () => {
+  const files = [".claude/settings.json", ".claude.json", "managed/managed-settings.json", "managed/managed-settings.d/10-more.json"];
+  const folders = () => memoryFolders(root, join(root, "managed"));
+  expect(folders()).toEqual([]);
+  for (const [at, file] of files.entries()) {
+    put(file, { autoMemoryDirectory: `/a${at}`, env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: `/b${at}` } });
+  }
+  expect(folders().sort()).toEqual(["/a0", "/a1", "/a2", "/a3", "/b0", "/b1", "/b2", "/b3"]);
+  put(files[2] as string, { autoMemoryDirectory: "", env: null });
+  expect(folders()).toHaveLength(6);
+  // The rules, of the person's own two files. Only where Claude decides: everywhere else each change is asked as it is.
+  put(files[0] as string, { autoMemoryDirectory: "~/notes/" });
+  put(files[1] as string, { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "/my notes [1]" } });
+  const asks = (permissions: "auto" | "ask") => {
+    const session = { mode: "interactive", trust: "trusted", fromPhone: true, permissions } as const;
+    return refusingRules(session, root, { HOME: root, USERPROFILE: root }).ask;
+  };
+  expect([asks("auto"), asks("ask")]).toEqual([["Edit(//my notes ?1?/**)", "Edit(~/notes/**)"], []]);
+  put(files[1] as string, "{ not json");
+  expect(() => asks("auto")).toThrow(`monad cannot read ${join(root, ".claude.json")}.`);
+});
+
 test("its options: no list of what to ask but for what goes beyond the answer, no server of anybody's, nothing in the background", () => {
   type Options = { settings: { disableAutoMode?: string; permissions: { ask: string[] }; env: Record<string, string>; [key: string]: unknown }; [key: string]: unknown };
   const optionsOf = (more: object) => (vendorSessionMeta({ mode: "interactive", trust: "trusted", fromPhone: false, ...more }) as { claudeCode: { options: Options } }).claudeCode.options;
@@ -118,7 +140,7 @@ test("its options: no list of what to ask but for what goes beyond the answer, n
   expect(auto.settings.disableAutoMode).toBeUndefined();
   const left = ask.settings.permissions.ask.filter((rule) => !auto.settings.permissions.ask.includes(rule));
   expect(left.sort()).toEqual(["Agent", "Bash", "Edit", "NotebookEdit", "PowerShell", "WebSearch", "Write"]);
-  expect(auto.settings.permissions.ask).toEqual(expect.arrayContaining(["mcp__*", "WebFetch", "Agent(isolation:*)"]));
+  expect(auto.settings.permissions.ask).toEqual(expect.arrayContaining(["mcp__*", "WebFetch", "Agent(isolation:*)", "Edit(~/.claude/projects/**)", "Edit(//**/.claude/agent-memory*/**)"]));
   expect([ask.disallowedTools, auto.disallowedTools]).toEqual([undefined, ["ScheduleWakeup", "CronCreate", "Monitor", "Workflow"]]);
   expect([ask.strictMcpConfig, auto.strictMcpConfig]).toEqual([undefined, true]);
   expect([auto.settings.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, auto.settings.env.ANTHROPIC_BASE_URL]).toEqual(["1", "https://api.anthropic.com"]);

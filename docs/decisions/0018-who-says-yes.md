@@ -121,6 +121,19 @@ on loopback that plays the judge too. `packages/backends/test/vendor-auto.test.t
   Anthropic's cloud (`Agent(isolation:*)`), that cloud itself, and the tools of a foreign server, as in a session that asks. The person's own
   MCP servers do not start there. monad's checks go through monad's policy, as ever. MEASURED: where the file of a helper agent
   of the person's own (`~/.claude/agents`) asks for the worktree, no rule sees it, and it is made with no question.
+- **What Claude Code keeps for later sessions asks a person too.** MEASURED, on the disk, with a judge that objects to everything: its
+  file tools write some places of their own with no word to anybody. They are the memory of a project (each `.md` file below
+  `~/.claude/projects/<folder>/memory`), the scripts of its workflows beside that, the memory of its helper agents (`agent-memory` in
+  `~/.claude`, and `agent-memory` and `agent-memory-local` in the project's own `.claude`), and the folder that the person's settings name in
+  place of the first (`autoMemoryDirectory`, `CLAUDE_CODE_REMOTE_MEMORY_DIR`). Later sessions read that again, and so does the Claude Code that
+  the person starts in a terminal. So there is a rule for each (`STILL_ASKS` and `memoryFolders`), which holds through links and stands
+  above an allow rule of the person's. The tool `memory_write`, which Claude Code has only where Anthropic's server switches it on, wrote
+  the same memory with no question also in a session that asks. It asks in both now.
+- **What only the same session reads may stay without a question:** the file of its plan in `~/.claude/plans`, and its scratch folder below the
+  computer's folder for temporary files, which it has only where Anthropic's server switches that on (MEASURED). READ in the program: it
+  has two more of that kind, for drafts and for a job in the background. Neither was reached here. In some fifty other places the judge was
+  asked first, among them the memory of other projects, the settings, rules, skills and agents of the person and of the project, the session's own file,
+  its list of what to do and `.claude/launch.json`.
 - **The plan** is a person's to approve. Its one yes leads back to `auto`.
 - **The person's own Claude settings:** what `permissions.deny` refuses stays refused, `permissions.ask` asks, and what
   `permissions.allow` allows runs without the judge. The sentence at the start says the last.
@@ -469,9 +482,9 @@ for each change in a session.
 
 For `auto`: `packages/backends/test/vendor-auto.test.ts` (the pinned Claude Code behind monad's own session manager, with a
 judge that agrees, objects, says nothing, fails, says rubbish or is not there; a model without the mode; the person's rules; a
-hostile repository; another address in the person's files; what is read; what goes beyond the answer; what happens after it, and to what ran before
+hostile repository; another address in the person's files; what is read; the memory that later sessions read; what goes beyond the answer; what happens after it, and to what ran before
 it; "ask again" in the middle; a new start of monadd; the words of a denial and a message of the computer; the plan, over several messages),
-`claude-decides.test.ts` (the platform, the version, the address with every file and setting that counts, and the options of such a process), `packages/engine/test/permissions-auto.test.ts` (which message starts one, that it ends with
+`claude-decides.test.ts` (the platform, the version, the address with every file and setting that counts, the folders of the memory, and the options of such a process), `packages/engine/test/permissions-auto.test.ts` (which message starts one, that it ends with
 its answer, every end, a right that is lost in the middle, a vendor that does not stop, another monadd), and in the files below the door with `auto-examples.json`,
 and the commands.
 
