@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MachineResponseSchema, type Question } from "@aaroncx/protocol";
@@ -35,7 +35,7 @@ const requests = (examples.requests as Example[]).filter(({ body }) => !(WINDOWS
 let on: CodexMonadd;
 let areaId: string;
 beforeAll(async () => {
-  on = new CodexMonadd({ MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT}` });
+  on = new CodexMonadd({ MONAD_BACKEND_CMD: `${process.execPath} ${FAKE_AGENT}` }, "business");
   const { repo, root } = on.bench;
   for (const name of ["old.txt", "text.txt"]) {
     writeFileSync(join(repo, name), "one\ntwo\n");
@@ -59,6 +59,11 @@ function alike(value: unknown): unknown {
   return JSON.parse(text);
 }
 
+/** What the organization of the account has for all its Codex, which that asks for once an hour. */
+const rulesOfAll = (bundle: Record<string, unknown>) => {
+  on.bench.model.bundle = bundle;
+  rmSync(join(on.bench.codexHome, "cloud-config-bundle-cache.json"), { force: true });
+};
 const signIn = () => [join(on.bench.codexHome, "auth.json"), join(on.bench.root, "kept.json")] as const;
 const entry = async () => MachineResponseSchema.parse((await on.phone.machine()).json).backends?.find(({ id }) => id === "codex-acp");
 const idle = (id: string) => waitFor(async () => (await on.phone.send("GET", `/app/v1/sessions/${id}`)).json.state === "idle", "the end of the answer", 30_000);
@@ -75,7 +80,12 @@ test("each request gets the answer that the example has", async () => {
   const there = (value: unknown) => JSON.parse(ids.reduce((so, [theirs, ours]) => so.replaceAll(ours, theirs), JSON.stringify(value)));
   const before: Record<string, () => unknown> = {
     "the same once more, after its answer": () => idle(here(first.answer.id as string)),
-    "nobody is signed in": () => renameSync(...signIn()),
+    "a Codex that does not start, which no look had seen": () =>
+      rulesOfAll({ requirements_toml: { enterprise_managed: [{ id: "one", name: "Everybody", contents: 'allowed_approval_policies = ["never", "untrusted", "on-request"]\n' }] } }),
+    "nobody is signed in": () => {
+      rulesOfAll({});
+      renameSync(...signIn());
+    },
     "monad does not start Codex the way the computer is set up": () => {
       const [there, kept] = signIn();
       renameSync(kept, there);

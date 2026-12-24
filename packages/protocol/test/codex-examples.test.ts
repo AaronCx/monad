@@ -28,7 +28,7 @@ test("every request and answer has its shape, and what is signed is the request"
     expect([name, signedText]).toEqual([name, signed ? appSignedText(fields) : undefined]);
   }
   expect([...seen].sort()).toEqual([
-    "200", "400 backend_unavailable", "400 command_refused", "400 effort_unavailable", "400 mode_refused", "400 model_unavailable", "403 permissions_refused", "409 prompt_id_reused",
+    "200", "400 backend_unavailable", "400 command_refused", "400 effort_unavailable", "400 mode_refused", "400 model_unavailable", "403 permissions_refused", "409 prompt_id_reused", "502 start_failed",
   ]);
 });
 

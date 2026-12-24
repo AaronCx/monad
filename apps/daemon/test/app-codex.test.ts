@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CodexLook } from "@aaroncx/backends";
-import { CODEX_TALKS, Projects, type RunOptions, SessionManager, SessionOptionError, SessionStore, writeAppConfig } from "@aaroncx/engine";
+import { BackendSetupError, CODEX_TALKS, Projects, type RunOptions, SessionManager, SessionOptionError, SessionStore, writeAppConfig } from "@aaroncx/engine";
 import { MachineResponseSchema, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, SessionOptionsSchema, SessionSummarySchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { AppDoor } from "../src/app/door.ts";
@@ -66,6 +66,9 @@ async function setup(before: CodexLook | undefined = READY) {
     createBackend: async ({ backend, model, effort, trust, cwd }) => {
       if (model === "gpt-refused") {
         throw new SessionOptionError("model", "Codex does not offer it");
+      }
+      if (model === "gpt-dies") {
+        throw effort === undefined ? new BackendSetupError(`it died in ${cwd}`, "Codex did not start. The reason is there") : new Error(`something in ${cwd}`);
       }
       started.push({ trust, cwd });
       let on: RunOptions = { backend, model, effort };
@@ -256,6 +259,24 @@ test("what Codex cannot have is refused with a sentence, in every folder, and no
     expect(refusal(await s.start({ model: "gpt-refused" }, "gone"))).toEqual([400, "model_unavailable", "That model is not offered here."]);
   }
   expect(s.store.list().map(({ status }) => status)).toEqual(["closed"]);
+});
+
+test("a start whose Codex does not start says why, as the session's log does, each time that it is sent, and its session is closed", async () => {
+  const s = await setup({ ...READY, models: [{ id: "gpt-dies", name: "Dies", efforts: ["low"] }] });
+  for (const _time of ["first", "again"]) {
+    expect(refusal(await s.start({ model: "gpt-dies" }, "one"))).toEqual([502, "start_failed", "Codex did not start. The reason is there."]);
+    // Where there is no sentence for a phone the reason stays at the computer.
+    expect(refusal(await s.start({ model: "gpt-dies", effort: "low" }, "two"))).toEqual([502, "start_failed", "The session's agent could not start."]);
+  }
+  const sessions = s.store.list();
+  expect(sessions.map(({ status }) => status)).toEqual(["closed", "closed"]);
+  const logged = sessions.flatMap(({ id }) => s.store.replayKinds(id, ["error"]).map(({ payload }) => (payload as { message: string }).message));
+  expect(logged).toContain("Codex did not start. The reason is there");
+});
+
+test("a start that names an effort and no model gets that effort", async () => {
+  const s = await setup();
+  expect(await s.started200({ effort: "high" })).toMatchObject({ model: null, effort: "high" });
 });
 
 test("no chat goes from Codex to another agent, or from another agent to Codex, and nobody gets anything of it", async () => {

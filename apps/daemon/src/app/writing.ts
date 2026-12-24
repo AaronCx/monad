@@ -1,5 +1,6 @@
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import {
+  BackendSetupError,
   branchOf,
   chatFolder,
   CODEX_TALKS,
@@ -129,15 +130,18 @@ function offers(whyNot: (to: Unasked) => PermissionsRefusal | undefined): Permis
   });
 }
 
-/** The app API's code for why a session's backend did not start. */
-function startRefusal(error: unknown): AppErrorCode {
+/** The app API's code for why a session's backend did not start, and with it what the session's log says, where the start has a sentence for phones. */
+function startRefusal(error: unknown): Refused {
   if (error instanceof SessionWriteError) {
-    return error.code; // Somebody closed it while it started.
+    return no(error.code); // Somebody closed it while it started.
   }
   if (error instanceof SessionOptionError) {
-    return `${error.option}_unavailable`;
+    return no(`${error.option}_unavailable`);
   }
-  return error instanceof ProjectRulesError ? "project_rules_unreadable" : "start_failed";
+  if (error instanceof BackendSetupError) {
+    return no("start_failed", new Error(`${error.shown.replace(/\.$/, "")}.`));
+  }
+  return no(error instanceof ProjectRulesError ? "project_rules_unreadable" : "start_failed");
 }
 
 /** The folder of a new session: how it goes again when the session does not come, and what is written down of it. */
@@ -307,8 +311,9 @@ export class AppWriting {
         return { ok: false, code: "prompt_id_reused", ...(its === undefined ? {} : { sessionId: its }) };
       }
       if (row.failed !== undefined) {
-        const [code, reason] = row.failed.split(" ");
-        return no(code as AppErrorCode, reason && permissions !== "ask" ? new PermissionsRefusedError(reason as PermissionsRefusal, permissions) : undefined);
+        const [, code, more = ""] = /^(\S+) ?(.*)$/s.exec(row.failed) ?? [];
+        const why = more === "" ? undefined : code === "start_failed" ? new Error(more) : permissions !== "ask" ? new PermissionsRefusedError(more as PermissionsRefusal, permissions) : undefined;
+        return no(code as AppErrorCode, why);
       }
       // Its first message is safe to send again: it is in the log already, or a crash came between. One that never
       // went in is a new write, however long after: it needs the folder to be writable, and what was shown to be so, now.
@@ -467,7 +472,8 @@ export class AppWriting {
     const { manager, store } = this.options;
     const refusal: Refused = typeof why === "string" ? { ok: false, code: why } : why;
     const { code, why: kept } = refusal;
-    store.writing.failStart(device.id, body.prompt.id, kept instanceof PermissionsRefusedError ? `${code} ${kept.reason}` : code);
+    const more = kept instanceof PermissionsRefusedError ? kept.reason : code === "start_failed" ? kept?.message : undefined;
+    store.writing.failStart(device.id, body.prompt.id, more === undefined ? code : `${code} ${more}`);
     // "session_closed" is for the session as it was started: the computer can have opened it again since.
     if (code !== "session_closed" && manager.get(sessionId)?.status !== "closed" && !manager.isClosing(sessionId)) {
       await manager.close(sessionId, null).catch(() => {}); // Nobody closed it: it never started.

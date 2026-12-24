@@ -22,17 +22,20 @@ import { TestPhone } from "./proof-phone.ts";
  * src/main.ts under bun with a MONAD_HOME of its own.
  */
 export class CodexMonadd {
-  readonly bench: CodexBench = codexBench();
+  readonly bench: CodexBench;
   /** Where every program of this monadd puts what it needs for a while. */
-  readonly temporary = join(this.bench.root, "temporary");
+  readonly temporary: string;
   daemon!: TestDaemon;
   phone!: TestPhone;
   /** The bench's repository, registered for phones. */
   projectId!: string;
   private readonly clients: TestClient[] = [];
 
-  /** `more`: of monadd's environment. */
-  constructor(readonly more: Record<string, string> = {}) {}
+  /** `more`: of monadd's environment. `plan`: of the made-up account. */
+  constructor(readonly more: Record<string, string> = {}, plan?: string) {
+    this.bench = codexBench({ plan });
+    this.temporary = join(this.bench.root, "temporary");
+  }
 
   /** One of these is killed, and leaves the folder of each start then: in the bench's, which goes at the end. */
   async boot(): Promise<void> {

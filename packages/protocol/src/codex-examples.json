@@ -445,6 +445,27 @@
       }
     },
     {
+      "name": "a Codex that does not start, which no look had seen",
+      "method": "POST",
+      "target": "/app/v1/sessions",
+      "signed": true,
+      "body": {
+        "backend": "codex-acp",
+        "mode": "interactive",
+        "ownCopy": false,
+        "projectId": "5d0b7c1e-2f34-4a86-8b1d-7e9a0c3d5f12",
+        "prompt": { "id": "9e1f0a2b-3c4d-4e5f-8a6b-00000000000e", "text": "Mend the test that fails" }
+      },
+      "signedText": "monad-app-v1\nPOST\n/app/v1/sessions\na8b0c2a4-3f1e-4b7a-9a51-2c4d1d5e6f70\n01a2828f-ee81-7000-82f0-a9a7b63225db\nZk8xQ0dYb2FtcGxlLW51bWJlci1mb3ItbW9kZXMtdjE\n86338c9643daa6ceb64bda71d68f3d845a98658ac467865232cea83e4f1f1db7",
+      "status": 502,
+      "answer": {
+        "error": {
+          "code": "start_failed",
+          "message": "An organization or this computer has rules of its own for Codex. They could let it act without a question. So monad does not go on with it."
+        }
+      }
+    },
+    {
       "name": "nobody is signed in",
       "method": "POST",
       "target": "/app/v1/sessions",
@@ -547,7 +568,7 @@
   "command": "echo zero; sleep 1; echo one; sleep 3; echo two",
   "log": [
     {
-      "seq": 72,
+      "seq": 75,
       "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
       "ts": "2026-12-24T11:37:55.645Z",
       "kind": "update",
@@ -566,7 +587,7 @@
       }
     },
     {
-      "seq": 74,
+      "seq": 77,
       "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
       "ts": "2026-12-24T11:37:55.647Z",
       "kind": "permission_requested",
@@ -592,21 +613,21 @@
       }
     },
     {
-      "seq": 75,
+      "seq": 78,
       "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
       "ts": "2026-12-24T11:37:55.681Z",
       "kind": "permission_resolved",
       "payload": {
         "outcome": { "outcome": "selected", "optionId": "allow_once" },
         "by": "Pocket",
-        "requestSeq": 74,
+        "requestSeq": 77,
         "optionId": "allow_once",
         "toolCallId": "call_8_0",
         "deviceId": "01a2828f-ee81-7000-82f0-a9a7b63225db"
       }
     },
     {
-      "seq": 77,
+      "seq": 80,
       "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
       "ts": "2026-12-24T11:37:57.854Z",
       "kind": "update",
@@ -620,7 +641,7 @@
       }
     },
     {
-      "seq": 78,
+      "seq": 81,
       "sessionId": "01b5c0e0-5b7e-7f10-8d21-3e4f5a6b7c8d",
       "ts": "2026-12-24T11:37:59.984Z",
       "kind": "update",
