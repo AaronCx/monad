@@ -129,6 +129,10 @@ test("each settings file that counts can give Claude's memory another folder, in
     return refusingRules(session, root, { HOME: root, USERPROFILE: root }).ask;
   };
   expect([asks("auto"), asks("ask")]).toEqual([["Edit(//my notes ?1?/**)", "Edit(~/notes/**)"], []]);
+  // Claude Code cleans the path of a setting, so the rule names the clean one.
+  put(files[0] as string, { autoMemoryDirectory: "~/x/../notes/." });
+  put(files[1] as string, { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "//a/./x/..//notes" } });
+  expect(asks("auto")).toEqual(["Edit(//a/notes/**)", "Edit(~/notes/**)"]);
   put(files[1] as string, "{ not json");
   expect(() => asks("auto")).toThrow(`monad cannot read ${join(root, ".claude.json")}.`);
 });

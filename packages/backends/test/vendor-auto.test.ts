@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type SessionClient, SessionManager, SessionStore, type SubmittedPrompt } from "@aaroncx/engine";
 import { DECIDED_BY_META_KEY, type EventKind, type PermissionsChangedPayload } from "@aaroncx/protocol";
@@ -443,6 +443,31 @@ describe("what a later session reads again", () => {
     }
   });
 
+  // As with settings that somebody keeps in a folder of their own. The path behind the link has no folder named .claude in it.
+  for (const [what, link, folder, files] of [
+    ["Claude's own folder", ".claude", "claude", ["agent-memory/helper/a.md", "projects/PROJECT/memory/a.md"]],
+    ["the memory of its agents", ".claude/agent-memory", "agents", ["helper/a.md"]],
+  ] as const) {
+    vendorTest(`is it by its real path too, where ${what} is a link`, async () => {
+      const real = join(place.home, "dotfiles", folder);
+      mkdirSync(real, { recursive: true });
+      mkdirSync(dirname(join(place.home, link)), { recursive: true });
+      rmSync(join(place.home, link), { recursive: true, force: true });
+      symlinkSync(real, join(place.home, link));
+      const project = place.cwd.replace(/[^A-Za-z0-9]/g, "-");
+      const calls: ToolCall[] = [];
+      const session = await deciding(calls, { judge: "objects" });
+      try {
+        session.choose();
+        const at = [real, join(place.home, link)].flatMap((start) => files.map((file) => join(start, file.replace("PROJECT", project))));
+        // Asked, or refused by the judge: that one objects to all that it hears of.
+        expect(await tried(session, calls, at)).toEqual([]);
+      } finally {
+        await session.close();
+      }
+    });
+  }
+
   vendorTest("is it too where the person allows every change, and there alone", async () => {
     place.put("home/.claude/settings.json", { permissions: { allow: ["Write", "Edit"] } });
     const memory = join(ofProject(), "memory", "MEMORY.md");
@@ -457,18 +482,21 @@ describe("what a later session reads again", () => {
     }
   });
 
+  // Claude Code cleans the path that a setting names, and tells the model the clean one.
   for (const [setting, settings, file] of [
-    ["autoMemoryDirectory", { autoMemoryDirectory: "FOLDER/" }, "a.md"],
-    ["CLAUDE_CODE_REMOTE_MEMORY_DIR", { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "FOLDER" } }, "agent-memory/a.md"],
+    ["autoMemoryDirectory", { autoMemoryDirectory: "ROOT/my notes [1]/" }, "a.md"],
+    ["autoMemoryDirectory with ..", { autoMemoryDirectory: "ROOT/x/..//my notes [1]/." }, "a.md"],
+    ["autoMemoryDirectory with .. in the home folder", { autoMemoryDirectory: "~/x/../my notes [1]" }, "../home/my notes [1]/a.md"],
+    ["CLAUDE_CODE_REMOTE_MEMORY_DIR", { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "ROOT/my notes [1]" } }, "agent-memory/a.md"],
+    ["CLAUDE_CODE_REMOTE_MEMORY_DIR with ..", { env: { CLAUDE_CODE_REMOTE_MEMORY_DIR: "ROOT/x/../my notes [1]" } }, "agent-memory/a.md"],
   ] as const) {
     vendorTest(`is it in the folder too that the person names with ${setting}`, async () => {
-      const folder = join(place.root, "my notes [1]");
-      place.put("home/.claude/settings.json", JSON.parse(JSON.stringify(settings).replace("FOLDER", folder)));
+      place.put("home/.claude/settings.json", JSON.parse(JSON.stringify(settings).replace("ROOT", dirname(place.home))));
       const calls: ToolCall[] = [];
       const session = await deciding(calls, { judge: "objects" });
       try {
         session.choose();
-        expect(await tried(session, calls, [join(folder, file)])).toEqual([]);
+        expect(await tried(session, calls, [join(dirname(place.home), "my notes [1]", file)])).toEqual([]);
         expect(session.asked).toHaveLength(1);
       } finally {
         await session.close();

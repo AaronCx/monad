@@ -315,7 +315,13 @@ const VENDOR_DECIDES = ["Bash", "PowerShell", "Write", "Edit", "NotebookEdit", "
  *   the scripts of its workflows beside that, and the memory of its helper agents. A person can have the first in another
  *   folder (memoryFolders).
  */
-const STILL_ASKS = ["Agent(isolation:*)", "Edit(~/.claude/projects/**)", "Edit(//**/.claude/agent-memory*/**)"];
+const STILL_ASKS = [
+  "Agent(isolation:*)",
+  "Edit(~/.claude/projects/**)",
+  // Both: the first alone does not hold where ~/.claude is a link and the call names the real path, which has no .claude in it.
+  "Edit(//**/.claude/agent-memory*/**)",
+  "Edit(~/.claude/agent-memory*/**)",
+];
 
 /**
  * What Claude Code does not have where it decides by itself: each says that something comes later, a turn or a report, and its
@@ -445,9 +451,9 @@ export function refusingRules(
   return decidesItself(session) ? { ...rules, ask: [...rules.ask, ...memoryFolders(homeOf(env)).map(changesIn)] } : rules;
 }
 
-/** The rule for each change of a file in a folder that a setting of the vendor's names. */
+/** The rule for each change of a file in a folder that a setting of the vendor's names. The vendor cleans that path, "a/../b" is "b". */
 function changesIn(folder: string): string {
-  const path = inRule(folder).replace(/\/+$/, "");
+  const path = posix.normalize(inRule(folder)).replace(/\/+$/, "");
   return `Edit(${path.startsWith("~/") ? path : `/${path}`}/**)`;
 }
 
