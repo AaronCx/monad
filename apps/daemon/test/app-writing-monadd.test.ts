@@ -9,7 +9,7 @@ import { readAppConfig, writeAppConfig } from "@aaroncx/engine";
 import { type DaemonInfo, type OpenPairingResponse, parseProofPairingLink, type ProofPairingLink, QueueSchema } from "@aaroncx/protocol";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import { TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, connectClient, initialize, type TestDaemon, waitFor } from "./helpers.ts";
+import { alive, bootDaemon, connectClient, endLeft, initialize, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * Writing against a real monadd (decision record 0014, milestone 3b): src/main.ts under bun with a MONAD_HOME of
@@ -77,14 +77,6 @@ function vendorCalls(): Logged[] {
         .filter(Boolean)
         .map((line) => JSON.parse(line) as Logged)
     : [];
-}
-
-function alive(pid: number): boolean {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
 }
 
 function appPort(): number | undefined {
@@ -157,11 +149,7 @@ afterAll(async () => {
     daemon.proc.kill("SIGKILL");
     await daemon.proc.exited;
   }
-  for (const pid of new Set(vendorCalls().map((call) => call.pid))) {
-    if (alive(pid)) {
-      process.kill(pid, "SIGKILL");
-    }
-  }
+  endLeft(vendorCalls().map(({ pid }) => pid));
   await removeDir(root);
 });
 

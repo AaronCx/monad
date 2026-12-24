@@ -28,7 +28,7 @@ import { AppDoor } from "../src/app/door.ts";
 import { APP_ERRORS } from "../src/app/http.ts";
 import { harnessList } from "../src/harnesses.ts";
 import { Connection, TestPhone } from "./fixtures/proof-phone.ts";
-import { bootDaemon, type TestDaemon, waitFor } from "./helpers.ts";
+import { bootDaemon, endLeft, type TestDaemon, waitFor } from "./helpers.ts";
 
 /**
  * The folders of an area (decision record 0014), as a paired phone gets at them: through the app listener in this
@@ -889,17 +889,9 @@ describe.skipIf(process.platform === "win32")("a picked folder in a real monadd"
     cleanups.push(async () => {
       daemon.proc.kill("SIGKILL");
       await daemon.proc.exited;
-      for (const pid of gitsBelow(root)) {
-        process.kill(pid, "SIGKILL");
-      }
+      endLeft(gitsBelow(root));
       const pids = existsSync(vendorLog) ? readFileSync(vendorLog, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line).pid as number) : [];
-      for (const pid of new Set(pids)) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {
-          // It ended by itself.
-        }
-      }
+      endLeft(pids);
     });
     const master = async (method: string, path: string, body?: unknown) => {
       const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
