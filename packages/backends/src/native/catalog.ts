@@ -1,7 +1,8 @@
 import { parseBackendId } from "@aaroncx/protocol";
 import { z } from "zod";
 import { isCloudName, textOf, UNPACKED } from "./ollama.ts";
-import { isOwnAddress, looksLikeKey, nativeProviderFetch } from "./provider.ts";
+import { isOwnAddress, looksLikeKey, nativeProviderFetch, ollamaRoot } from "./provider.ts";
+import { nameOf } from "./servers.ts";
 
 /**
  * The models that a provider lists, for `monad model add` (decision record 0017). A key is tried here with a question that
@@ -43,6 +44,7 @@ const Listed = z.object({
   supported_parameters: z.array(z.string()).optional().catch(undefined),
   max_model_len: Size,
   created: z.number().catch(0),
+  owned_by: z.string().optional().catch(undefined),
 });
 type Listed = z.infer<typeof Listed>;
 
@@ -117,6 +119,13 @@ export async function askForModels(
       continue;
     }
     const listed = data.data.flatMap((entry) => Listed.safeParse(entry).data ?? []);
+    // Two call a model by its path on that computer. It is known by the last part of that as well: to a llama.cpp under any name, and
+    // to a vLLM through the look before each request, which wants its version.
+    const isPath = ({ id, owned_by }: Listed) => !isCompany && nameOf(id) !== id && (owned_by === "llamacpp" || owned_by === "vllm");
+    const isLookedAt = listed.some((entry) => isPath(entry) && entry.owned_by === "vllm") && "json" in (await get(new URL("version", ollamaRoot(`${base}/`)).href));
+    for (const entry of listed.filter(isPath)) {
+      entry.id = entry.owned_by === "llamacpp" || isLookedAt ? nameOf(entry.id) : entry.id;
+    }
     const fits = listed.filter(({ id, supported_parameters }) => {
       const backend = parseBackendId(`native:${provider}/${id}`);
       const canBeNamed = backend?.kind === "native" && backend.baseURL === undefined && !looksLikeKey(id, keys);

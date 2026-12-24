@@ -411,6 +411,16 @@ describe("the other servers that monad knows", () => {
     }
   });
 
+  test("their models are under /v1, which the address gets that is written, with or without it", async () => {
+    for (const server of [started(startFakeLmStudio()), started(startFakeLlama()), started(startFakeVllm())]) {
+      for (const end of ["", "/", "/v1", "/v1/"]) {
+        write({});
+        expect((await monad(["add", "pc", "--url", server.url.replace("/v1", end)])).code).toBe(0);
+        expect(JSON.parse(read() as string)).toEqual({ providers: { pc: { baseURL: server.url } } });
+      }
+    }
+  });
+
   test("on this computer they need nothing, and their names and ports are taken", async () => {
     const lm = started(startFakeLmStudio({ models: {} }));
     const vllm = started(startFakeVllm());
@@ -440,6 +450,8 @@ describe("the other servers that monad knows", () => {
       expect((await monad(["add", "pc", "--url", url], [KEY, "1", "n"])).code).toBe(0);
       expect(JSON.parse(read() as string).providers).toEqual({ pc: { baseURL: url, apiKey: KEY, paid: false } });
     }
+    // The phone reads what is written there, so it has a file's name and no path.
+    expect(JSON.parse(read() as string).models).toEqual({ "pc/Qwen3-0.6B-Q4_K_M.gguf": {} });
   });
 
   test("one that loads or is too old is written down, and says so", async () => {
@@ -450,6 +462,15 @@ describe("the other servers that monad knows", () => {
     write({});
     expect((await monad(["add", "pc", "--url", llama.url])).said).toBe("Asking pc.\nThe llama.cpp there is b6100-65c797c4, which is too old for monad. Update it there; then its models are in monad's list by themselves.\n");
     expect(JSON.parse(read() as string)).toEqual({ providers: { pc: { baseURL: llama.url } } });
+    // Whatever else it has in that place stays there.
+    llama.state.build = "b6100-\u001b[2J/Users/somebody/llama.cpp";
+    write({});
+    const { said } = await monad(["add", "pc", "--url", llama.url.replace("/v1", "")]);
+    expect(said).toBe("Asking pc.\nThe llama.cpp there is b6100, which is too old for monad. Update it there; then its models are in monad's list by themselves.\n");
+    expect(JSON.parse(read() as string)).toEqual({ providers: { pc: { baseURL: llama.url } } });
+    env.MONAD_LLAMA_CPP_PORT = llama.port;
+    llama.state.build = "mine";
+    expect((await monad(["add", "llama-cpp"])).said).toBe("Asking llama-cpp.\nThe llama.cpp there is too old for monad. Update it there; then its models are in monad's list by themselves.\n");
   });
 
   test("a name of these that the file has with an address is a server of the owner's as before", async () => {

@@ -93,6 +93,8 @@ function addressOf(typed: string): string {
   }
   return address;
 }
+/** The address of a server that is known: all but an Ollama have their models under /v1, and people leave that out. */
+const whole = (baseURL: string, is: ServerKind | "ollama" = "ollama") => (is === "ollama" ? baseURL : `${baseURL.replace(/\/(?:v1\/?)?$/, "")}/v1`);
 const isSameAddress = (one: string, other: string) => {
   const [first, second] = [one, other].map((address) => address.replace(/\/(?:v1\/?)?$/, ""));
   return first === second;
@@ -219,7 +221,7 @@ class Adding {
       case "locked":
         throw new Error(`${name} wants a key. Give it a name of its own: monad model add <name> --url ${baseURL}`);
       case "old": {
-        this.write(address, undefined, []);
+        this.write(address && { baseURL: whole(baseURL, look.kind) }, undefined, []);
         const { kind, version } = look;
         const old = kind ? `The ${SERVER_NAMES[kind]} there${version === "" ? "" : ` is ${version}, which`} is too old for monad.` : `The Ollama there is version ${version}, and monad needs ${OLDEST_OLLAMA} or later.`;
         this.say(`${old} Update it there; then its models are in monad's list by themselves.`);
@@ -233,7 +235,7 @@ class Adding {
         if (found) {
           throw new Error(`That is the ${SERVER_NAMES[look.is]} on this computer. monad finds it by itself, under the name ${found}.`);
         }
-        this.write(address, undefined, []);
+        this.write(address && { baseURL: whole(baseURL, look.is) }, undefined, []);
         this.served(look, isHereUrl(baseURL));
         this.warnOfNetwork(baseURL);
         return 0;
