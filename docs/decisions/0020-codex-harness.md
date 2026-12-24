@@ -81,8 +81,10 @@ every client looks for it, and at most 30,000 characters of it.
   ends the adapter, and with it Codex and all its commands. The next message starts Codex again, in the same conversation.
   monad does the same where Codex has not followed a stop after five seconds.
 - **Between two answers nobody has a stop:** the app shows none, and Ctrl-C in a terminal leaves the session. So at the end of an answer that
-  leaves a command running the log says, once for each, `A command that Codex started still runs. Closing this session ends it, and so does a
-  stop of the next answer.` The idle end does it too.
+  leaves a command running the log says, once for each, `A command that Codex started still runs. It ends when you stop Codex's next answer or
+  close this session in the app. Leaving the terminal does not end it.` The idle end and `monad daemon stop` do it too.
+- **A change that the gate refuses by itself** (record 0019) gets no card. The log says at the end of the answer that monad refused one and
+  why, because Codex tells its model that the person did.
 - **The idle end** (record 0014) counts for Codex as for Claude Code, and also ends what Codex left running.
 - **A crash** of Codex, the gate or the adapter ends the answer with `Codex ended in the middle of its answer. What it did until then is
   done, and a command that it started can go on. Your next message starts it again.` Between two answers, and before the first message, nobody
@@ -124,7 +126,8 @@ with the Codex that the person has. monad does not open that file. The state in 
   end Codex, which then waits for the code until that is worth nothing any more, at the most 15 minutes.
 - A sign-in that Codex cannot read (an empty or broken file) is none: the list names the login, which puts a new one in its place. One that Codex can read and
   that names no account is `ready` in the list, because Codex says so and monad does not open the file. The start then names the login.
-- Where Codex is not available the login is refused before it begins. A logout works everywhere.
+- Where Codex is not available the login is refused before it begins. A logout works there too.
+- Both need the pinned Codex. Without it they say how to fetch it and change nothing: a sign-in that is there stays.
 - After a logout a session that runs can go on with what its Codex holds, until that ends.
 
 ## Where Codex is available

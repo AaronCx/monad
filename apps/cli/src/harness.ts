@@ -1,4 +1,4 @@
-import { type CodexLookOptions, type CodexSignInOptions, hasCodexSignIn, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
+import { type CodexLookOptions, type CodexSignInOptions, hasCodexSignIn, requireCodex, signInCodex, signOutCodex, whyNoCodex } from "@aaroncx/backends";
 import { type HarnessEntry, ListHarnessesResponseSchema } from "@aaroncx/protocol";
 import { claudeLoginCommand } from "./client.ts";
 import { authHeaders, type DaemonHandle, ensureDaemon } from "./daemon.ts";
@@ -125,6 +125,7 @@ async function loginCodex(terminal: Terminal, options: CodexLoginOptions): Promi
     terminal.write(`${why}\n`);
     return 1;
   }
+  requireCodex(options.env);
   if (hasCodexSignIn(options.env)) {
     terminal.write("You are signed out of Codex for monad now, until this sign-in is finished.\n\n");
   }

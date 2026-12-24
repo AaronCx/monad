@@ -108,6 +108,9 @@ program itself, unmodified, on your computer, while monad keeps the session and 
 real account yet.** It is available on a Mac with Apple's chip and on Linux. Ubuntu since 23.10 does not let programs make the sandbox that
 Codex needs: `monad harness` says so where that is the case, and then no session with Codex starts.
 
+**Fetch it, once.** The programs that you build do not bring Codex along. Run `monad harness`, and then the command that it prints. It fetches
+385 to 433 MB, and Codex needs Node.js 22 or later. If you run monad from its source, `bun install` has fetched Codex already.
+
 **Sign in, once.** In your terminal:
 
 ```sh
@@ -118,9 +121,6 @@ Codex shows a link and a code. Open the link on any device, your phone too, sign
 you to allow this kind of sign-in in its security settings first. monad's Codex keeps this sign-in in a folder of its own,
 `~/.monad/codex`, and monad never opens it. If you use Codex already, that one stays as it is: neither knows of the other.
 A new login ends the one from before at once. `monad harness logout codex` signs monad's Codex out again.
-
-If you installed monad as a program and not from this source, `monad harness` prints one more command first, which fetches Codex. It takes
-385 to 433 MB, and needs Node.js 22 or later.
 
 **Start a session** in the folder of your project:
 
@@ -141,7 +141,9 @@ line.
 - A no to a command goes back to Codex, which goes on. A no to a change ends its answer: write what you want instead.
 - Codex can write a new file over one that is there. The question then says "Replace" and shows the text that goes away. When a file changes while
   the question waits, monad asks you again after your yes.
-- A command can go on after Codex's answer. The session's log says so: close the session to end it, or stop the next answer.
+- A command can go on after Codex's answer, and the session's log says so. To end it, stop Codex's next answer (Ctrl-C at the computer), close the
+  session in the app, or run `monad daemon stop`, which ends every session. Leaving the terminal does not end it.
+- monad refuses a change by itself when it names one file twice, because a text could get lost. The log says so.
 - When monad cannot tell all that a change does, for example because it is too large, the question names what is missing, and a phone
   cannot say yes to it.
 

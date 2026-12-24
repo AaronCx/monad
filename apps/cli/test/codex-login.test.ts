@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CodexLoginOptions, cmdHarness } from "../src/harness.ts";
+import { CODEX_HARNESS } from "../../../packages/backends/src/codex/harness.ts";
 import { madeUpSignIn, THIS_KIND } from "../../../packages/backends/test/fixtures/codex.ts";
 import { removeDir } from "../../../packages/backends/test/fixtures/remove-dir.ts";
 import type { Terminal } from "../src/terminal.ts";
@@ -160,6 +161,27 @@ test("where Codex is not available nobody signs in, and is told why", async () =
   const why = "Codex is not available here: on this kind of computer, monad's tests have not shown yet that Codex asks before everything it does.";
   expect(await harness(["login", "codex"], { passedOn: [] })).toEqual({ code: 1, said: `${why}\n` });
   expect([existsSync(home()), issuer.asked]).toEqual([false, []]);
+});
+
+test("where the pinned Codex is not there nobody is signed out, and reads only how to fetch it", async () => {
+  mkdirSync(home(), { recursive: true, mode: 0o700 });
+  writeFileSync(signIn(), madeUpSignIn(), { mode: 0o600 });
+  const missing = spyOn(CODEX_HARNESS, "command").mockImplementation(() => {
+    throw new Error("how to fetch it");
+  });
+  try {
+    for (const word of ["login", "logout"]) {
+      let said = "";
+      const write = (text: string) => {
+        said += text;
+      };
+      const running = cmdHarness([word, "codex"], { ...terminal, write }, { env, passedOn: [THIS_KIND], issuer: issuer.url });
+      expect(await running.catch((error) => error.message)).toBe("how to fetch it");
+      expect([said, existsSync(signIn()), issuer.asked]).toEqual(["", true, []]);
+    }
+  } finally {
+    missing.mockRestore();
+  }
 });
 
 test.skipIf(process.platform !== "linux")("on a Linux that forbids Codex's sandbox nobody signs in, and reads one sentence", async () => {

@@ -50,6 +50,11 @@ async function runCodex(words: string[], { env = process.env, issuer, signal }: 
 /** Whether Codex keeps a sign-in for monad, whatever it is worth: only that its file is there, which nothing of monad's opens. */
 export const hasCodexSignIn = (env: Env = process.env): boolean => existsSync(join(codexHome(env), "auth.json"));
 
+/** Throws, and says how to set it up, where the pinned Codex is not there. */
+export function requireCodex(env: Env = process.env): void {
+  CODEX_HARNESS.command(env);
+}
+
 /**
  * Codex's own sign-in with a link and a code, which a person can finish on any device. `hear` gets its words as they come, for
  * the person. Gives whether they are signed in: Codex takes a sign-in from before away first. Throws, and says how to set it
