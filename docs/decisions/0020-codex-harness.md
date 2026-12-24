@@ -84,6 +84,8 @@ the end. It has `_meta["monad.sh/printed"]: "note"`, because the command did not
 - **The first moment comes only with the end.** Codex leaves out of its pieces what a command prints in about its first twentieth of a second, where the
   command goes on after that (record 0019, "What a command prints"). Before the gate put that right, of `seq 1 20000; sleep 0.3; echo end`
   only `end` was in the log.
+- **Of a long text the end has the first and the last 15,000 characters,** and between them how many are left out. Codex itself keeps no more than
+  1 MiB of what a command prints, so of a longer one the line says `More than` before the number: nobody knows how many characters those bytes were.
 
 ## A no, a stop and an end
 

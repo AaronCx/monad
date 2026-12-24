@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { Gate, GateError, type Message, PRINTED_FIRST, REFUSED } from "../../src/codex/gate.ts";
+import { Gate, GateError, type Message, PRINTED_ALL, REFUSED } from "../../src/codex/gate.ts";
 import { CODEX_FEATURES } from "../../src/codex/home.ts";
 import { CODEX_VERSION, resolveCodexPair } from "../../src/codex/pair.ts";
 import type { TrialModel } from "../../src/codex/trial.ts";
@@ -668,7 +668,7 @@ describe("Codex may not go on", () => {
   });
 });
 
-describe("what a command printed before the first piece that Codex reports", () => {
+describe("what a command printed that is in no piece of Codex's", () => {
   let threadId: string;
   beforeEach(async () => {
     threadId = await start();
@@ -686,16 +686,17 @@ describe("what a command printed before the first piece that Codex reports", () 
   }
   const piece = (delta: string, itemId = "one") => ({ threadId, turnId: "t", itemId, delta });
 
-  test("goes to the adapter before the end, as one more piece that says what it is", async () => {
-    expect(await run(["two\n", "three\n"], "one\ntwo\nthree\n")).toEqual([piece("two\n"), piece("three\n"), piece(`${PRINTED_FIRST}one\n`), "end"]);
-    expect(await run(["b"], "ab", "two")).toEqual([piece("b", "two"), piece(`${PRINTED_FIRST}a`, "two"), "end"]);
+  test("goes to the adapter with all the rest before the end, as one more piece that says what it is", async () => {
+    expect(await run(["two\n", "three\n"], "one\ntwo\nthree\n")).toEqual([piece("two\n"), piece("three\n"), piece(`${PRINTED_ALL}one\ntwo\nthree\n`), "end"]);
+    // Codex says no more than ten thousand pieces of one, and leaves the middle out of a long text.
+    expect(await run(["b"], "ab\n... 7 bytes omitted ...\nz", "two")).toEqual([piece("b", "two"), piece(`${PRINTED_ALL}ab\n... 7 bytes omitted ...\nz`, "two"), "end"]);
   });
 
-  test("is nothing where the pieces have it all, where there are none, and where the end says something else", async () => {
-    expect(await run(["one\n", "two\n"], "one\ntwo\n")).toEqual([piece("one\n"), piece("two\n"), "end"]);
-    expect(await run([], "one\n", "two")).toEqual(["end"]); // The adapter takes it from the end then.
-    expect(await run(["one\n"], "something else", "three")).toEqual([piece("one\n", "three"), "end"]);
-    expect(await run(["one\n"], null, "four")).toEqual([piece("one\n", "four"), "end"]);
+  test("is no piece where there is none, because the adapter takes it from the end then, and where the end has none", async () => {
+    expect(await run([], "one\n")).toEqual(["end"]);
+    expect(await run(["one\n"], null, "two")).toEqual([piece("one\n", "two"), "end"]);
+    // Of the one before nothing is left.
+    expect(await run([], "one\n", "two")).toEqual(["end"]);
   });
 });
 

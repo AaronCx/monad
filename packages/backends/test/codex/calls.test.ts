@@ -6,7 +6,7 @@ import type { RequestPermissionRequest, RequestPermissionResponse, SessionNotifi
 import { PRINTED_META_KEY } from "@aaroncx/engine";
 import { UNREAD_META_KEY } from "@aaroncx/protocol";
 import { CodexCalls, scriptOf } from "../../src/codex/calls.ts";
-import { PRINTED_FIRST } from "../../src/codex/gate.ts";
+import { PRINTED_ALL } from "../../src/codex/gate.ts";
 import { removeDir } from "../fixtures/remove-dir.ts";
 
 /**
@@ -325,6 +325,8 @@ describe("a patch", () => {
 
 describe("what a command prints", () => {
   const delta = (id: string, data: string) => update({ sessionUpdate: "tool_call_update", toolCallId: id, _meta: { terminal_output_delta: { data, terminal_id: id } } });
+  /** What the gate has before the end of a command that had a piece. */
+  const all = (id: string, data: string) => delta(id, PRINTED_ALL + data);
   const exit = (id: string) => ({ sessionUpdate: "tool_call_update", toolCallId: id, name: "exec_command", status: "completed", _meta: { terminal_exit: { exit_code: 0, signal: null, terminal_id: id } } });
   /** Of a command that is over at once: its end has all that it printed. */
   const both = (id: string, data: string) => update({ ...exit(id), _meta: { ...exit(id)._meta, terminal_output_delta: { data, terminal_id: id } } });
@@ -335,6 +337,7 @@ describe("what a command prints", () => {
     expect(calls.update(begun)).toBe(begun);
     expect(calls.update(delta("c1", "one\n"))).toBeUndefined();
     expect(calls.update(delta("c1", "two\n"))).toBeUndefined();
+    expect(calls.update(all("c1", "one\ntwo\n"))).toBeUndefined();
     expect(calls.update(update(exit("c1")))).toEqual(
       update({ ...exit("c1"), title: "make", content: [{ type: "content", content: { type: "text", text: "one\ntwo\n" } }] }),
     );
@@ -347,15 +350,8 @@ describe("what a command prints", () => {
     calls.update(commandCall("c1", "make"));
     expect(calls.update(update(exit("c1")))).toEqual(update({ ...exit("c1"), title: "make" }));
     calls.update(commandCall("c2", "make"));
-    for (let line = 0; line < 20_000; line += 1) {
-      calls.update(delta("c2", `line ${line}\n`));
-    }
-    const { content } = calls.update(update(exit("c2")))?.update as unknown as { content: Array<{ content: { text: string } }> };
-    const text = content[0]?.content.text ?? "";
-    expect(text.length).toBeLessThan(31_000);
-    expect(text.startsWith("line 0\nline 1\n")).toBe(true);
-    expect(text.endsWith("line 19998\nline 19999\n")).toBe(true);
-    expect(text).toMatch(/\n\[\d+ characters are left out here\]\n/);
+    const { content } = calls.update(both("c2", `${"a".repeat(15_000)}${"-".repeat(7)}${"b".repeat(15_000)}`))?.update as unknown as { content: Array<{ content: { text: string } }> };
+    expect(content[0]?.content.text).toBe(`${"a".repeat(15_000)}\n[7 characters are left out here]\n${"b".repeat(15_000)}`);
   });
 
   describe("for longer", () => {
@@ -381,21 +377,28 @@ describe("what a command prints", () => {
       calls.update(delta("c1", "three\n"));
       await later();
       calls.update(delta("c1", "four\n"));
+      expect(calls.update(all("c1", "one\ntwo\nthree\nfour\n"))).toBeUndefined();
       expect(calls.update(update(exit("c1")))).toEqual(ended("c1", { pieces: 2, after: "four\n" }));
       await later();
       expect(said()).toEqual(["one\ntwo\n", "three\n"]);
     });
 
-    test("what Codex left out at the beginning comes with the end, before the rest", async () => {
+    /** The log's own end of the command, with what `printed` is all of. */
+    const endOf = (calls: CodexCalls, printed: string) => {
+      expect(calls.update(all("c1", printed))).toBeUndefined();
+      return calls.update(update(exit("c1")))?.update._meta?.[PRINTED_META_KEY];
+    };
+
+    test("what Codex left out of its pieces comes with the end, before the rest and after it", async () => {
       const { calls } = long();
       calls.update(delta("c1", "two\n"));
       await later();
-      calls.update(delta("c1", `${PRINTED_FIRST}one\n`));
-      expect(calls.update(update(exit("c1")))).toEqual(ended("c1", { pieces: 1, before: "one\n", after: "" }));
+      calls.update(delta("c1", "three\n"));
+      expect(endOf(calls, "one\ntwo\nthree\nfour\n")).toEqual({ pieces: 1, before: "one\n", after: "three\nfour\n" });
       // And of one that no piece came of.
       calls.update(commandCall("c2", "make"));
       calls.update(delta("c2", "two\n"));
-      calls.update(delta("c2", `${PRINTED_FIRST}one\n`));
+      calls.update(all("c2", "one\ntwo\n"));
       expect(calls.update(update(exit("c2")))?.update).toMatchObject({ content: [{ content: { text: "one\ntwo\n" } }] });
     });
 
@@ -404,16 +407,52 @@ describe("what a command prints", () => {
       calls.update(delta("c1", "a".repeat(14_999)));
       await later();
       // The next one is cut in the middle of a letter of two halves, which no reader takes alone.
-      calls.update(delta("c1", `\u{1F600}${"b".repeat(50_000)}`));
+      const more = `\u{1F600}${"b".repeat(50_000)}`;
+      calls.update(delta("c1", more));
       await later();
       calls.update(delta("c1", "c"));
       await later();
       expect(said()).toEqual(["a".repeat(14_999), "\uFFFD", "\n[The rest comes when the command has ended.]"]);
       expect(pieces.map(({ update }) => update._meta?.[PRINTED_META_KEY])).toEqual([undefined, undefined, "note"]);
-      calls.update(delta("c1", `${PRINTED_FIRST}${"d".repeat(20_000)}`));
-      const { before, after } = calls.update(update(exit("c1")))?.update._meta?.[PRINTED_META_KEY] as { before: string; after: string };
-      expect(before).toBe(`${"d".repeat(15_000)}\n[5000 characters are left out here]\n`);
-      expect(after).toBe(`\n[35002 characters are left out here]\n${"b".repeat(14_999)}c`);
+      expect(endOf(calls, `${"d".repeat(20_000)}${"a".repeat(14_999)}${more}c`)).toEqual({
+        pieces: 2,
+        before: `${"d".repeat(15_000)}\n[5000 characters are left out here]\n`,
+        after: `\n[35002 characters are left out here]\n${"b".repeat(14_999)}c`,
+      });
+    });
+
+    describe("than Codex keeps, which leaves the middle out itself", () => {
+      const cut = "\n... 240324 bytes omitted ...\n";
+      const [head, tail] = [`FIRST\n${"h".repeat(60_000)}`, `${"t".repeat(60_000)}LAST\n`];
+
+      test("nothing of the beginning and the end is lost, and nobody claims to know how much is", async () => {
+        const { calls } = long();
+        calls.update(delta("c1", "h".repeat(20_000)));
+        await later();
+        expect(endOf(calls, head + cut + tail)).toEqual({ pieces: 1, before: "FIRST\n", after: `\n[More than 90005 characters are left out here]\n${tail.slice(-15_000)}` });
+      });
+
+      test("also where the pieces are of the middle, or of the end", async () => {
+        const { calls } = long();
+        calls.update(delta("c1", "m\n"));
+        await later();
+        expect(endOf(calls, head + cut + tail)).toEqual({
+          pieces: 1,
+          before: `${head.slice(0, 15_000)}\n[More than 45006 characters are left out here]\n`,
+          after: `\n[45005 characters are left out here]\n${tail.slice(-15_000)}`,
+        });
+        const late = long().calls;
+        late.update(delta("c1", "LAST\n"));
+        await later();
+        expect(endOf(late, head + cut + tail)).toEqual({ pieces: 1, before: `${head.slice(0, 15_000)}\n[More than 105006 characters are left out here]\n`, after: "" });
+      });
+    });
+
+    test("that ran twice, because it failed in the sandbox: what it printed the first time stays, and all of the second comes after it", async () => {
+      const { calls } = long();
+      calls.update(delta("c1", "not permitted\n"));
+      await later();
+      expect(endOf(calls, "done\n")).toEqual({ pieces: 1, after: "done\n" });
     });
 
     test("the end of Codex takes the last piece along, and none comes after it", async () => {

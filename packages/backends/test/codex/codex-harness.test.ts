@@ -100,6 +100,18 @@ describe("the cards", () => {
     expect(end).toMatchObject({ title, content: [{ type: "content", content: { type: "text", text } }] });
   }, LIMIT);
 
+  test.skipIf(WINDOWS)("a command that prints more than Codex keeps or says in pieces: its first words and its last are in the log", async () => {
+    // Codex keeps 1 MiB of it, and ends its pieces after ten thousand, which are 80 MB here.
+    for (const [many, bytes] of [["in the end", 2_000_000], ["in pieces", 90_000_000]] as const) {
+      says(command(`echo FIRST; sleep 0.3; yes | head -c ${bytes}; sleep 1.2; echo LAST`, { yield_time_ms: 30_000 }));
+      await monad.answer(id, "allow_once");
+      await monad.idle(id);
+      const text: string = monad.updates(id).findLast(({ status }) => status === "completed")?.content.at(-1).content.text;
+      expect([many, text.slice(0, 10), text.slice(-6)]).toEqual([many, "FIRST\ny\ny\n", "\nLAST\n"]);
+      expect(text).toMatch(/\n\[More than \d+ characters are left out here\]\n/);
+    }
+  }, LIMIT);
+
   test("a patch: each file with what changes in it, and in words what no change of a text can say", async () => {
     writeFileSync(join(bench.repo, "a.txt"), "one\ntwo\n");
     writeFileSync(join(bench.repo, "b.txt"), "b\n");

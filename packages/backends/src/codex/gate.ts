@@ -83,10 +83,8 @@ const TURN = {
 export const REFUSED = "monad does not let Codex do this. Nothing was done, and the conversation goes on.";
 const NO_SESSION = "So monad does not go on with it.";
 
-/** What stands before a piece of what a command printed that came before all of its others. A command that prints it changes an order. */
-export const PRINTED_FIRST = "\0monad: before the first piece\0";
-/** Codex keeps no more than this of what a command prints, so of a longer text there is nothing to compare. */
-const PRINTED_MAX = 1024 * 1024;
+/** What stands before all that a command printed, in the piece that comes with its end. A command that prints this too changes nothing: the last one counts. */
+export const PRINTED_ALL = "\0monad: all that it printed\0";
 
 /** A trial takes a tenth of a second. */
 const TRIAL_LIMIT_MS = 60_000;
@@ -179,8 +177,8 @@ export class Gate {
   /** What Codex has asked about under each name of a command or change (markOf). */
   private asked = new Map<string, string>();
   private patches = new Map<string, Patch>();
-  /** What each command that runs has printed, as far as the adapter heard of it. */
-  private printed = new Map<string, string>();
+  /** The commands that run and of which the adapter has a piece of what they print. */
+  private printed = new Set<string>();
   /** The gate's own requests that wait for Codex. */
   private own = new Map<string, (message: Message) => void>();
   private ownCount = 0;
@@ -322,21 +320,16 @@ export class Gate {
   }
 
   /**
-   * Codex 0.179.0 leaves what a command prints in its first moment out of its pieces, where the command goes on after that. Only the
-   * end has it, where the adapter does not look once it had a piece. So the adapter gets it as one more piece, before the end.
+   * Codex 0.179.0 leaves out of its pieces what a command prints in its first moment, where the command goes on after that, and what
+   * it prints after ten thousand of them. Only the end has it, where the adapter does not look once it had a piece. So the adapter
+   * gets what the end has as one more piece, before the end.
    */
   private completePrinted(method: string, params: Json): void {
-    const { itemId, delta, item, ...rest } = params;
+    const { itemId, item, ...rest } = params;
     if (method === "item/commandExecution/outputDelta") {
-      const known = this.printed.get(itemId) ?? "";
-      this.printed.set(itemId, known.length > PRINTED_MAX ? known : known + delta);
-    } else if (method === "item/completed" && item.type === "commandExecution") {
-      const [known, whole] = [this.printed.get(item.id), item.aggregatedOutput];
-      this.printed.delete(item.id);
-      if (known && typeof whole === "string" && whole.length > known.length && whole.endsWith(known)) {
-        const first = PRINTED_FIRST + whole.slice(0, -known.length);
-        this.options.toAdapter({ method: "item/commandExecution/outputDelta", params: { ...rest, itemId: item.id, delta: first } });
-      }
+      this.printed.add(itemId);
+    } else if (method === "item/completed" && this.printed.delete(item.id) && typeof item.aggregatedOutput === "string") {
+      this.options.toAdapter({ method: "item/commandExecution/outputDelta", params: { ...rest, itemId: item.id, delta: PRINTED_ALL + item.aggregatedOutput } });
     }
   }
 

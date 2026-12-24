@@ -172,9 +172,9 @@ for ss. Some names that are two files get a no too, above all on Windows, which 
 ### What a command prints
 
 The gate adds one thing to what Codex says. Codex 0.179.0 reports what a command prints in pieces, and leaves out of them what came in about
-the first twentieth of a second, where the command goes on after that. The end of the command names all of it, and the adapter hands on
-only the pieces. So where the pieces are the end of that text and not all of it, the gate gives the adapter one more piece before
-the end, with a mark of monad's own and the part that is missing. Where they do not fit together it adds nothing.
+the first twentieth of a second, where the command goes on after that, and all that comes after ten thousand of them. The end of the command
+names all of it, up to 1 MiB: of more it has the first and the last half, with a line of its own between them. But the adapter hands on only the pieces.
+So where there was one, the gate gives the adapter one more piece before the end, with a mark of monad's own and all that the end names.
 
 ## What a yes means
 
