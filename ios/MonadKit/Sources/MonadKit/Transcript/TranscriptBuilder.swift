@@ -310,9 +310,9 @@ public struct TranscriptBuilder: Sendable {
     }
 
     /// Whether a call that is said to begin now can be the one of this row: begun in this turn, or known from a question that
-    /// came before it, as some vendors have it.
+    /// came before it, as some vendors have it. Once that one has ended it is another one, and no yes to the first counts for it.
     private func beginsWithin(_ position: Int64) -> Bool {
-        guard position >= prompt ?? 0, let call = live[position]?.call else { return false }
+        guard position >= prompt ?? 0, let call = live[position]?.call, ![.completed, .failed].contains(call.status) else { return false }
         return !call.isContinued || call.permissions.first?.seq == position
     }
 
