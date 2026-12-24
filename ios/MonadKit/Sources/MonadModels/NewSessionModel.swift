@@ -222,6 +222,8 @@ public final class NewSessionModel {
     /// The person is choosing: a touch, a scroll, or VoiceOver on something that can be chosen. It is over 5 s after the last of these.
     /// `stays`: it goes on until the next call, as while VoiceOver is there.
     public func touched(stays: Bool = false) {
+        // Nothing stands there before the first answer, and what comes with it is not held back.
+        guard machine?.info != nil else { return }
         if frozen == nil { isOpen = false }
         choosing.touched(offer, stays: stays) { [weak self] in self?.choosingEnded() }
     }

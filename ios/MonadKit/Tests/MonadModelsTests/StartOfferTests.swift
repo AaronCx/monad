@@ -11,8 +11,8 @@ import Testing
     let pauses = Pauses()
     let watching: Task<Void, Never>
 
-    /// Its computers were read once before.
-    init(_ machines: FakeMachine..., transport: (any Transport)? = nil, opens: Bool = true) async throws {
+    /// Its computers were read once before, unless this is the first thing after the start of the app.
+    init(_ machines: FakeMachine..., transport: (any Transport)? = nil, isRead: Bool = true, opens: Bool = true) async throws {
         var phone = environment(machines)
         phone.pause = { [pauses] in await pauses.wait($0) }
         if let transport { phone.transport = { transport } }
@@ -22,7 +22,7 @@ import Testing
             let key = SoftwareKey()
             try await app.add(machine.device(named: "Duo", key: key), name: machine.name, key: key)
         }
-        for machine in app.machines { await machine.refresh() }
+        if isRead { for machine in app.machines { await machine.refresh() } }
         let new = NewSessionModel(app)
         self.new = new
         new.text = "Try this"
@@ -246,6 +246,20 @@ extension FakeMachine {
         await new.load()
         #expect(!new.isAsking && new.model != nil)
         await app.end()
+    }
+
+    /// There is nothing yet that could move, and an empty sheet would stand there until long after the answer.
+    @Test func whatIsTouchedBeforeTheFirstAnswerHoldsNothing() async throws {
+        let studio = FakeMachine(name: "Studio")
+        await studio.set(backends: Self.ready)
+        let sheet = try await Sheet(studio, isRead: false, opens: false)
+        let new = sheet.new
+        #expect(new.isAsking)
+        new.touched(stays: true)
+        await new.load()
+        #expect(!new.isAsking && new.shown.harnesses.map(\.state) == [.ready, .ready])
+        #expect(new.model?.name == "Opus" && new.modelGroups.flatMap(\.items).count == 2 && new.canStart)
+        await sheet.close()
     }
 
     // MARK: Reading again
