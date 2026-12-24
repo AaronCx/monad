@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type CodexBench, codexBench, plainCard, within } from "../fixtures/codex.ts";
+import { lookAtCodex } from "../../src/index.ts";
+import { type CodexBench, codexBench, plainCard, THIS_KIND, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
 import { command, patch } from "../fixtures/fake-responses.ts";
 
@@ -359,7 +360,7 @@ describe("the model and the effort", () => {
     const { models } = monad.store.writing.catalog(id) as { models: Array<{ id: string; name: string; efforts?: string[] }> };
     expect(models.map(({ id }) => id)).toContain("gpt-5.5");
     expect(models.filter(({ id }) => !/^gpt-\d/.test(id))).toEqual([]);
-    expect(models[0]).toMatchObject({ id: "gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] });
+    expect(models[0]).toMatchObject({ id: "gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh", "max"] });
     // And they are what a session that starts can have, for whoever starts one at the computer.
     expect(monad.store.writing.catalog("codex-acp")).toEqual({ models });
   }, LIMIT);
@@ -396,6 +397,21 @@ describe("the model and the effort", () => {
     } finally {
       await own.stop();
     }
+  }, LIMIT);
+
+  test("each effort that is offered for a model is the one that the model gets", async () => {
+    const id = await monad.open();
+    const { models = [] } = await lookAtCodex({ cwd: bench.state, env: bench.env, testServer: bench.model.url, passedOn: [THIS_KIND], signal: new AbortController().signal });
+    const chosen = models.flatMap(({ id: model, efforts = [] }) => efforts.map((effort) => ({ model, effort })));
+    const got: typeof chosen = [];
+    for (const { model, effort } of chosen) {
+      monad.manager.setOptions(id, { backend: "codex-acp", model, effort });
+      monad.send(id, "go");
+      await monad.idle(id);
+      got.push({ model: bench.model.requests.at(-1)?.model ?? "", effort: bench.model.efforts.at(-1) ?? "" });
+    }
+    expect(got).toEqual(chosen);
+    expect(chosen.length).toBeGreaterThan(models.length * 3);
   }, LIMIT);
 
   test("that Codex does not have: the message waits, and the log says why", async () => {

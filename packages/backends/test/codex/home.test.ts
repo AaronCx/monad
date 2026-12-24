@@ -21,7 +21,8 @@ const put = (path: string, text = "") => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 };
-const FACTS = { catalog: '{"models":[]}', featuresOn: ["shell_tool", "apps", "plugins"] };
+const model = (...efforts: string[]) => ({ slug: "gpt-a", supported_reasoning_levels: efforts.map((effort) => ({ effort, description: effort })), tool_mode: "code" });
+const FACTS = { catalog: JSON.stringify({ models: [model("low", "max", "ultra", "persistent")] }), featuresOn: ["shell_tool", "apps", "plugins"] };
 
 test("it is in monad's state folder", () => {
   expect(codexHome({ MONAD_HOME: root })).toBe(join(root, "codex"));
@@ -44,7 +45,8 @@ test("the settings are written anew each time, for the owner alone, and the sign
     // What is on the list of those that stay is not named.
     features: { apps: false, plugins: false },
   });
-  expect(readFileSync(join(home, "models.json"), "utf8")).toBe(FACTS.catalog);
+  // The efforts that would reach a model under another name are not offered.
+  expect(JSON.parse(readFileSync(join(home, "models.json"), "utf8"))).toEqual({ models: [model("low", "max")] });
   expect(readFileSync(join(home, "auth.json"), "utf8")).toBe("made up");
   if (process.platform !== "win32") {
     expect([home, join(home, "config.toml"), join(home, "models.json")].map((path) => statSync(path).mode & 0o777)).toEqual([0o700, 0o600, 0o600]);

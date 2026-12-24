@@ -29,7 +29,7 @@ const BOX = { machine: "Build box", secret: "the token of the examples" };
 const QWEN_ALONE: NativeSetup = { models: [QWEN] };
 /** Two of the models that Codex names. */
 const NAMED = [
-  { id: "gpt-6.2-sol", name: "6.2 Sol", description: "Fast, go-to model for coding and everyday work.", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+  { id: "gpt-6.2-sol", name: "6.2 Sol", description: "Fast, go-to model for coding and everyday work.", efforts: ["low", "medium", "high", "xhigh", "max"] },
   { id: "gpt-5.5", name: "5.5", description: "Legacy coding model.", efforts: ["low", "medium", "high", "xhigh"] },
 ];
 const NONE: NativeSetup = { models: [], wrong: { hint: "", detail: "" } };

@@ -122,7 +122,8 @@ conversation has started and before the adapter hears of it.
 
 monad writes the home's `config.toml` and the list of models anew before each start. Off are connectors, plugins, helper agents,
 pictures, web search, terminals that take input, questions of the model's own, and every feature that is on by itself and is not
-on the list. The list of models is the one inside the pinned Codex, so no server can give a model more tools than were compared.
+on the list. The list of models is the one inside the pinned Codex, without two efforts that need what is off (record 0020, "The model and
+the effort"), so no server can give a model more tools than were compared.
 What a command was approved for is approved once: a yes that would last is a no, and leaves no rule.
 
 A name in that home which Codex 0.179.0 does not make by itself ends the start. So does a `rules` or `hooks` folder, or a skill that

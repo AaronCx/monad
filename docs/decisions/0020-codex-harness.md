@@ -122,6 +122,11 @@ They come from the list inside the pinned Codex, which has only OpenAI's models.
 that runs, as with Claude Code. Codex has no word for "the model's own effort" and keeps the one
 from before when the model changes, so monad sets the one that Codex's list names for the model.
 
+Two efforts of that list are not offered, `ultra` and `persistent`. The first has helper agents do a part of the work and the second goes on by itself,
+and both are off here (record 0019). Codex takes them all the same and gives the model another one: `xhigh` or `max` for the first, and `disabled` for the
+second. So who took the last in the list for the most had less than `max`, or none. A test sends a message with each effort of each model and compares what
+the model's server gets.
+
 ## Codex's own commands
 
 The gate refuses what `/plan`, `/rename`, `/compact`, `/mcp`, `/review`, `/review-branch`, `/review-commit`, `/goal` and `/logout` need. They are not
