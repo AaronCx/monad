@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, posix, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@agentclientprotocol/sdk";
 import type { BackendFactory, BackendHooks } from "@aaroncx/engine";
 import { isPathInside, monadStateDir, NO_LAZY_FETCH, ProjectRulesError, readSmallFile, requireUntrustedGit, safeGitEnv } from "@aaroncx/engine";
-import type { SessionRecord, TrustLevel } from "@aaroncx/protocol";
+import type { PermissionsRefusal, SessionRecord, TrustLevel } from "@aaroncx/protocol";
 import { AcpClientBackend, askAuthStatus } from "./acp-client.ts";
 import type { AcpHarness } from "./harness.ts";
 
@@ -153,7 +153,7 @@ export function checksMcpServerEntry(input: {
 }
 
 /** The session fields that decide what a vendor session may load. */
-export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust" | "pr"> {
+export interface VendorSessionTraits extends Pick<SessionRecord, "mode" | "trust" | "pr" | "permissions"> {
   /** Started from a phone: no server of the user's starts with it, and what the project forbids counts at any trust. */
   fromPhone: boolean;
   /**
@@ -293,6 +293,22 @@ export const VENDOR_ASKS: readonly string[] = [
  * a message monad refuses both (REFUSED_COMMANDS).
  */
 const VENDOR_DENIES = ["Skill(loop)", "Skill(proactive)"];
+
+/**
+ * What Claude decides about by itself where a person chose that (decision record 0018): commands, changes of files, helper agents
+ * and the web. The rest of VENDOR_ASKS goes beyond the answer that the person signed for, and stays a question: a turn that is to
+ * start later, another session, another worktree, a foreign server, the vendor's cloud. A run of monad's own checks is among it,
+ * so monad's policy hears of each.
+ */
+const VENDOR_DECIDES = ["Bash", "PowerShell", "Monitor", "Write", "Edit", "NotebookEdit", "Agent", "WebFetch", "WebSearch"];
+
+/**
+ * Whether the vendor is to decide by itself in a session: only where the engine opens it for that, and never where a
+ * session cannot have it (whyItAsks), whoever asks.
+ */
+function decidesItself({ permissions, mode, trust, pr }: VendorSessionTraits): boolean {
+  return permissions === "auto" && mode === "interactive" && trust === "trusted" && pr === undefined;
+}
 
 /** The rules of a settings file of the vendor's that make it refuse or ask more. */
 export interface RefusingRules {
@@ -496,12 +512,21 @@ export function refusingRules(
  * - Where the vendor asks, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR, so that
  *   each command starts in the session's folder, which the question names: a
  *   `cd` would otherwise stay for the commands after it.
+ * - Where the vendor decides by itself (decidesItself, decision record 0018), no
+ *   `disableAutoMode`, and of the ask rules only those that VENDOR_DECIDES
+ *   leaves, because an ask rule stands above the vendor's judge. The person's own
+ *   allow rules count then: what they allow runs without that judge. No server
+ *   of theirs starts, whatever may be started in a session that asks, and
+ *   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS takes from the shell tool the choice to
+ *   go on in the background: such a command would end with the vendor's process,
+ *   which goes at the end of each answer, while the model takes it for running.
  */
 export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingRules = NO_RULES): Record<string, unknown> {
+  const decides = decidesItself(session);
   const env: Record<string, string> = { CLAUDE_CODE_PLUGIN_DIRS: "", CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" };
   const settings: Record<string, unknown> = {
     remoteControlAtStartup: false,
-    disableAutoMode: "disable",
+    ...(decides ? {} : { disableAutoMode: "disable" }),
     disableAllHooks: true,
     env,
   };
@@ -523,11 +548,14 @@ export function vendorSessionMeta(session: VendorSessionTraits, rules: RefusingR
     managedSettings.allowManagedPermissionRulesOnly = true;
     permissions.ask = [...rules.ask, ...VENDOR_ASKS.filter((rule) => rule !== "Bash")];
   } else {
-    settings.permissions = { ask: [...VENDOR_ASKS] };
+    settings.permissions = { ask: VENDOR_ASKS.filter((rule) => !decides || !VENDOR_DECIDES.includes(rule)) };
     settings.sandbox = { autoAllowBashIfSandboxed: false };
     env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
   }
-  if (!vendorMayStartUserServers(session)) {
+  if (decides) {
+    env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
+  }
+  if (decides || !vendorMayStartUserServers(session)) {
     options.strictMcpConfig = true;
   }
   if (vendorMayLoadProjectInstructions(session) && session.ledOut === undefined) {
@@ -862,6 +890,84 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** The first Claude Code whose judge is the vendor's server alone, as it has to be from 2027-02-16 on. */
+const DECIDES_SINCE = "2.1.345";
+
+/** Whether a version of three numbers is `least` or a later one. */
+function isAtLeast(version: string, least: string): boolean {
+  const [a, b] = [version, least].map((each) => each.split(".").map(Number)) as [number[], number[]];
+  const at = b.findIndex((part, index) => part !== a[index]);
+  return at < 0 || (a[at] as number) > (b[at] as number);
+}
+
+/** The vendor's own address, which it has by itself. */
+const VENDOR_ORIGIN = "https://api.anthropic.com";
+/** The switches with which it talks to somebody else's server. */
+const OTHER_SERVER = /^(ANTHROPIC_UNIX_SOCKET|CLAUDE_CODE_CUSTOM_OAUTH_URL|CLAUDE_CODE_USE_(ANTHROPIC_\w+|BEDROCK|FOUNDRY|GATEWAY\w*|MANTLE|VERTEX))$/;
+
+/** Whether the settings at `path`, if there are any, surely send the vendor to no other address than its own. */
+function leavesAddress(path: string): boolean {
+  if (!existsSync(path)) {
+    return true;
+  }
+  try {
+    // Only the names and these values are looked at: such a file can hold secrets.
+    const { env = {} } = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")) as { env?: unknown };
+    if (typeof env !== "object" || env === null) {
+      return false;
+    }
+    return Object.entries(env).every(([name, value]) => {
+      const text = String(value ?? "");
+      if (name === "ANTHROPIC_BASE_URL") {
+        return text === "" || URL.parse(text)?.origin === VENDOR_ORIGIN;
+      }
+      return !OTHER_SERVER.test(name) || ["", "0", "false"].includes(text);
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Where an administrator's settings of Claude Code are. */
+const MANAGED: Partial<Record<NodeJS.Platform, string>> = { darwin: "/Library/Application Support/ClaudeCode", linux: "/etc/claude-code" };
+
+/**
+ * Whether Claude Code can decide by itself as monadd runs it now, or why not (decision record 0018). `env` is monadd's own.
+ *
+ * - `not_available` on Windows. None of it was measured there, and there the end of the adapter, which is all that monad ends,
+ *   is not known to be that of Claude Code.
+ * - `version_too_old`, also of a program that MONAD_BACKEND_CMD put in the vendor's place, whose version nobody knows.
+ * - `changed_address`: a server between Claude Code and Anthropic can leave out what the judge says, and then changes inside the
+ *   folder run with no judgement and no question. The vendor's process has none of monadd's variables for it (defaultChildEnv), so
+ *   what counts is what the settings of the person and of an administrator put into its environment. `~/.claude.json` is one of
+ *   them. A file that cannot be read may name one. Not seen: a sign-in that leads to a gateway of a company, and settings that a
+ *   device management keeps. Claude Code itself says there that its judge is missing (VendorDecides.noJudgement).
+ */
+export function claudeCanDecide(
+  env: Record<string, string | undefined> = process.env,
+  { platform = process.platform, version = CLAUDE_CODE_VERSION, managed = MANAGED[platform] }: { platform?: NodeJS.Platform; version?: string; managed?: string } = {},
+): true | PermissionsRefusal {
+  if (platform === "win32" || managed === undefined) {
+    return "not_available";
+  }
+  if (env[BACKEND_CMD_ENV]?.trim() || !isAtLeast(version, DECIDES_SINCE)) {
+    return "version_too_old";
+  }
+  const home = envValue(defaultChildEnv({}, platform, env), "HOME") ?? homedir();
+  const more = join(managed, "managed-settings.d");
+  let files: string[];
+  try {
+    files = [
+      ...[".claude.json", join(".claude", "settings.json"), join(".claude", "remote-settings.json")].map((file) => join(home, file)),
+      join(managed, "managed-settings.json"),
+      ...(existsSync(more) ? readdirSync(more).map((file) => join(more, file)) : []),
+    ];
+  } catch {
+    return "changed_address";
+  }
+  return files.every(leavesAddress) ? true : "changed_address";
+}
+
 /** Claude Code behind claude-agent-acp: its row in the table of harnesses. */
 export const CLAUDE_HARNESS: AcpHarness = {
   id: "claude-code",
@@ -878,6 +984,13 @@ export const CLAUDE_HARNESS: AcpHarness = {
    * request reaches monad.
    */
   modes: { interactive: "default", review: "plan", fix: "default" },
+  decides: {
+    mode: "auto",
+    option: "mode",
+    whenModelCannot: "acceptEdits",
+    planChoice: "exit-plan-auto",
+    noJudgement: "Auto mode can't check actions in this session",
+  },
   options: { model: "model", effort: "effort" },
   ownEffort: "default",
   // The adapter runs `claude auth status` for it, which reads the login and sends nothing.
@@ -915,8 +1028,10 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
     const env = options.env ?? defaultChildEnv(options);
     const rules = refusingRules(traits, record.cwd, env);
     const sessionMeta = vendorSessionMeta(traits, rules);
+    const decides = decidesItself(traits);
     const backend = await AcpClientBackend.start({
       harness: CLAUDE_HARNESS,
+      decides,
       command,
       cwd: record.cwd,
       env: { ...env, ...(await vendorGitEnv(record.trust, record.cwd, env, record.pr === undefined, signal)) },
@@ -1002,13 +1117,18 @@ export function createClaudeBackend(options: ClaudeBackendOptions = {}): Backend
       // can set the mode instead, because claude-agent-acp 0.119.2
       // overrides options.permissionMode with its own resolution (the
       // NewSessionMeta docs, and createSession in dist/v1/acp-agent.js).
-      await backend.setSessionMode(record.mode);
+      if (!decides) {
+        await backend.setSessionMode(record.mode);
+      }
       // What it offers goes to the phone's list before the session's own choice is tried, so a refusal there
       // still teaches monadd the vendor's models.
       backend.noteOffer();
       // The model and effort the session keeps, set again at every start and wake (decision record 0014): the
       // vendor would otherwise take the one of its own settings on this machine without a word.
       await backend.applyOptions({ model: record.model, effort: record.effort });
+      if (decides) {
+        await backend.setSessionMode(record.mode); // After the model, whose word it is whether there is such a mode.
+      }
       return backend;
     } catch (error) {
       await backend.close().catch(() => {});
