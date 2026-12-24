@@ -6,7 +6,7 @@ import { BackendSetupError } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
 import { defaultChildEnv, vendorGitEnv } from "../claude.ts";
 import { GateError } from "../codex/gate.ts";
-import { holdsOwnFiles } from "../codex/start.ts";
+import { holdsOwnFiles, isRunning } from "../codex/start.ts";
 import { AllowedCommands } from "./commands.ts";
 import { GATE_NAME, notAsWritten, writeFolder, writeGate, writeLock, type Wrote } from "./files.ts";
 import { machinePlaces, machineSettings, opencodeHome, opencodeSettings, type ProviderSettings } from "./home.ts";
@@ -56,15 +56,6 @@ export interface OpencodeStart {
   strange(): string | undefined;
   /** Ends every command and takes the files of the start away. After opencode has ended. */
   dispose(): void;
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 /** Takes away what a monad that was ended hard left behind: each folder has the number of its monad in its name. */

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AcpClientBackend } from "../../src/acp-client.ts";
 import { type OpencodeStart, type OpencodeStartOptions, prepareOpencodeStart } from "../../src/opencode/start.ts";
@@ -98,8 +98,12 @@ describe.skipIf(NOT_HERE)("what opencode gets", () => {
     mkdirSync(left, { recursive: true });
     const other = await prepare(bench);
     expect(existsSync(left)).toBe(false);
+    // Its number can have gone to a program of somebody else's since, which is no monad of this person's.
+    mkdirSync(left);
+    renameSync(left, join(bench.state, "opencode/gates/1-left"));
     // One that this monad has does not count.
     await prepare(bench);
+    expect(existsSync(join(bench.state, "opencode/gates/1-left"))).toBe(false);
     expect(existsSync(other.env.SHELL as string)).toBe(true);
   }, LIMIT);
 });

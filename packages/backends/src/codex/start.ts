@@ -74,7 +74,7 @@ const LAUNCHER = {
 /** The gate gives Codex a second and a half to end by itself (run.ts). */
 const GONE_LIMIT_MS = 3_000;
 
-function isRunning(pid: number): boolean {
+export function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

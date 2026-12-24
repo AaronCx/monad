@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { isRunning } from "../codex/start.ts";
 
 /**
  * opencode's own server: a second process of the same program, which the one that monad starts starts, and which does the work.
@@ -26,9 +27,7 @@ export async function serverOf(pid: number, [program = ""]: string[]): Promise<n
 /** Waits until it is gone, and ends it where it takes too long. */
 export async function endServer(server: number | undefined, [program = ""]: string[]): Promise<void> {
   for (const end = performance.now() + HOW_LONG_TO_WAIT_FOR_EXIT_MS; server !== undefined; await Bun.sleep(20)) {
-    try {
-      process.kill(server, 0);
-    } catch {
+    if (!isRunning(server)) {
       return;
     }
     if (performance.now() > end) {
