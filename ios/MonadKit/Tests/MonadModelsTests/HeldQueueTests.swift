@@ -87,6 +87,7 @@ import Testing
 @MainActor @Suite(.timeLimit(.minutes(1))) struct HeldQueueTests {
     @MainActor private struct Screen {
         let host: FakeMachine
+        let line: Line
         let app: AppModel
         let session: String
         /// Another phone.
@@ -104,14 +105,22 @@ import Testing
     private static let pc = FakeMachine.Provider("pc", ["qwen"], address: "one")
     private static let refused = "1 message waits here. The model was not accepted. Choose another one, then "
 
+    /// "first" waits for an answer, and everything else is over at once.
     private func open(backend: String? = nil, model: String? = "opus", refuses: Set<String> = []) async throws -> Screen {
-        let host = FakeMachine(name: "Studio") { [.say("ok \($0)")] }
+        let host = FakeMachine(name: "Studio") { $0 == "first" ? [.ask(title: "x", kind: "execute", command: "x")] : [.say("ok \($0)")] }
         await host.set(providers: [Self.pc])
         await host.set(refusedModels: refuses)
         let session = await host.tell("a", backend: backend, model: model)
-        let key = SoftwareKey()
+        let key = SoftwareKey(), own = SoftwareKey()
         let air = try #require(MachineClient(await host.device(named: "Air", key: key), key: key, transport: host))
-        let screen = Screen(host: host, app: try await app(with: host), session: session, air: air)
+        let line = Line(host)
+        var services = environment([host])
+        services.transport = { line }
+        let app = AppModel(services)
+        try await app.add(host.device(named: "Duo", key: own), name: host.name, key: own)
+        await app.becomeActive()
+        try await eventually("online") { app.machines.first?.reach == .online }
+        let screen = Screen(host: host, line: line, app: app, session: session, air: air)
         await screen.talk.open()
         try await eventually("live") { screen.talk.link == .live && screen.talk.canSend }
         return screen
@@ -221,6 +230,50 @@ import Testing
         try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
         let row = try #require(screen.talk.items.last).id
         #expect(screen.waiting == ["go: queued"] && !screen.talk.offersTakeBack(row))
+        await screen.app.end()
+    }
+
+    /// The news of a message can come before the answer to it. A tap would do nothing until then, neither below the conversation nor at the row.
+    @Test func whatIsBeingSentHasNoButtonYet() async throws {
+        let screen = try await open(), answer = Gate()
+        await screen.send("first")
+        await screen.line.after("POST prompt") { await answer.wait() }
+        async let sent: Void = screen.send("go")
+        try await eventually("there, and the answer is on its way") { await answer.isWaitedFor }
+        await screen.host.hold(queueOf: screen.session, for: .asking)
+        try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
+        let row = try #require(screen.talk.items.last).id
+        #expect(screen.waiting == ["go: sending"] && !screen.talk.offersTakeBack(row))
+        await answer.open()
+        await sent
+        #expect(screen.waiting == ["go: queued"] && !screen.talk.offersTakeBack(row))
+        await screen.app.end()
+    }
+
+    /// Further up nothing stands below the conversation, so the row has the button. One that nobody is sure of goes into the field, and that has to be
+    /// empty for it.
+    @Test func whereTheEndIsNotOnTheScreenTheRowHasIt() async throws {
+        let screen = try await open()
+        func say(_ count: Int) async {
+            for number in 0..<count { await screen.host.add(.prompt, ["prompt": [["type": "text", "text": .string("\(number)")]]], to: screen.session) }
+        }
+        await say(600)
+        await screen.send("first")
+        await screen.line.after("POST prompt") { throw URLError(.networkConnectionLost) }
+        await screen.send("go")
+        await screen.host.hold(queueOf: screen.session, for: .asking)
+        try await eventually("the row") { screen.talk.items.last.map { screen.talk.canTakeBack($0.id) } == true }
+        let row = try #require(screen.talk.items.last).id
+        #expect(!screen.talk.offersTakeBack(row))
+        await say(200)
+        try await eventually("all after it") { if case .prompt("199", _)? = screen.talk.items.last?.row.content { true } else { false } }
+        for _ in 0..<10 where screen.talk.isAtEnd { await screen.talk.loadOlder() }
+        #expect(!screen.talk.isAtEnd && screen.talk.offersTakeBack(row))
+        screen.talk.draft = "Something else"
+        #expect(!screen.talk.offersTakeBack(row))
+        screen.talk.draft = ""
+        await screen.talk.takeBack(row: row)
+        #expect(screen.talk.draft == "go" && screen.waiting.isEmpty)
         await screen.app.end()
     }
 

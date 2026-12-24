@@ -429,7 +429,8 @@ struct ChatScreen: View {
 
     /// A message that is not in the conversation yet.
     private func waiting(_ one: ConversationModel.Outgoing) -> some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        let isAsked = talk.withdrawing.contains(one.id)
+        return VStack(alignment: .trailing, spacing: 4) {
             PromptBubble(text: one.prompt.text).opacity(0.6)
             under {
                 switch one.state {
@@ -444,12 +445,11 @@ struct ChatScreen: View {
                     Text(note ?? FolderWords.queued(isSigned: talk.isSigned))
                         .foregroundStyle(Look.quiet)
                     if note != nil, talk.canChoose { small("Choose") { sheet = .model }.accessibilityHint("Shows the models and efforts") }
-                    small("Take back") { await talk.takeBack(one.id) }
+                    small("Take back") { await talk.takeBack(one.id) }.disabled(isAsked)
                 case .withdrawn:
                     Text("Taken back. Restore when the message field is empty.").foregroundStyle(Look.quiet)
                     small("Restore") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty)
                 case .failed(let why), .unsure(let why):
-                    let isAsked = talk.withdrawing.contains(one.id)
                     Text(why).foregroundStyle(Look.failed)
                     small("Again") { await talk.sendAgain(one.id) }.disabled(!talk.canSend || isAsked)
                     small("Take back") { await talk.takeBack(one.id) }.disabled(!talk.draft.isEmpty || isAsked)
