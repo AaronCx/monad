@@ -1,0 +1,297 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { RequestPermissionRequest, RequestPermissionResponse, SessionNotification } from "@agentclientprotocol/sdk";
+import { UNREAD_META_KEY } from "@aaroncx/protocol";
+import { CodexCalls, scriptOf } from "../../src/codex/calls.ts";
+import { removeDir } from "../fixtures/remove-dir.ts";
+
+/**
+ * Codex says what a call does in two messages: the call itself, and the question about it, which has the rest and the same
+ * id. The messages here are those of the pinned pair, as they came (codex-cards.test.ts has the pair itself).
+ */
+
+let folder: string;
+beforeAll(() => {
+  folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-calls-")));
+  mkdirSync(join(folder, "sub"));
+  for (const name of ["a.txt", "b.txt", "big.txt"]) {
+    writeFileSync(join(folder, name), "one\ntwo\n");
+  }
+});
+afterAll(() => removeDir(folder));
+
+const COMMAND_CHOICES = [
+  { optionId: "allow_once", name: "Yes, proceed", kind: "allow_once" as const },
+  { optionId: "decline", name: "No, continue without running it", kind: "reject_once" as const },
+];
+const YES: RequestPermissionResponse = { outcome: { outcome: "selected", optionId: "allow_once" } };
+const NO: RequestPermissionResponse = { outcome: { outcome: "selected", optionId: "decline" } };
+const LEAVES = "With a yes Codex may also run this outside its sandbox, where it can do all that you can on this computer, the network included.";
+const TRIED = "Codex ran this in its sandbox after your yes, and there it failed. With another yes it runs again, outside the sandbox, where it can do all that you can on this computer, the network included.";
+
+const update = (update: Record<string, unknown>) => ({ sessionId: "s", update }) as unknown as SessionNotification;
+const asking = (toolCall: Record<string, unknown>) => ({ sessionId: "s", toolCall: { status: "pending", ...toolCall }, options: COMMAND_CHOICES }) as RequestPermissionRequest;
+
+function commandCall(id: string, line: string, more: Record<string, unknown> = {}) {
+  const call = { sessionUpdate: "tool_call", toolCallId: id, kind: "execute", title: line, status: "in_progress", content: [{ type: "terminal", terminalId: id }] };
+  return update({ ...call, rawInput: { command: `/bin/zsh -lc '${line}'`, cwd: folder }, ...more });
+}
+const commandQuestion = (id: string, line: string, more: Record<string, unknown> = {}) =>
+  asking({ toolCallId: id, title: line, kind: "execute", rawInput: { command: `/bin/zsh -lc '${line}'`, cwd: folder }, ...more });
+
+describe("a command", () => {
+  test("is joined with its call by the id: the tool, the command without the shell around it, and what a yes means", () => {
+    const calls = new CodexCalls(folder);
+    calls.update(commandCall("c1", "touch x"));
+    expect(calls.question(commandQuestion("c1", "touch x")).toolCall).toEqual({
+      toolCallId: "c1",
+      name: "exec_command",
+      kind: "execute",
+      status: "pending",
+      title: "touch x",
+      rawInput: { command: "touch x", cwd: folder, description: LEAVES },
+    });
+  });
+
+  test("that Codex calls a read shows the command, not Codex's word for it", () => {
+    const calls = new CodexCalls(folder);
+    const [title, locations] = [`Read file '${join(folder, "a.txt")}'`, [{ path: join(folder, "a.txt") }]];
+    calls.update(update({ sessionUpdate: "tool_call", toolCallId: "c1", kind: "read", title, status: "in_progress", locations }));
+    const { toolCall } = calls.question(commandQuestion("c1", "cat a.txt", { title, locations }));
+    expect(toolCall).toMatchObject({ name: "exec_command", kind: "execute", title: "cat a.txt", rawInput: { command: "cat a.txt" }, locations });
+  });
+
+  test("without its call, or with another command than its call, stays as it came: the card says what is missing", () => {
+    const calls = new CodexCalls(folder);
+    const alone = commandQuestion("c1", "touch x");
+    expect(calls.question(alone)).toBe(alone);
+    calls.update(commandCall("c1", "touch x"));
+    const other = commandQuestion("c1", "touch y");
+    expect(calls.question(other)).toBe(other);
+    const elsewhere = commandQuestion("c1", "touch x", { rawInput: { command: "/bin/zsh -lc 'touch x'", cwd: join(folder, "sub") } });
+    expect(calls.question(elsewhere)).toBe(elsewhere);
+    const wordless = commandQuestion("c1", "touch x", { rawInput: { cwd: folder } });
+    expect(calls.question(wordless)).toBe(wordless);
+  });
+
+  test("that is asked about again after a yes says that the first try failed in the sandbox", () => {
+    const calls = new CodexCalls(folder);
+    const description = (id: string, line: string) => (calls.question(commandQuestion(id, line)).toolCall.rawInput as { description: string }).description;
+    calls.update(commandCall("c1", "touch x"));
+    expect(description("c1", "touch x")).toBe(LEAVES);
+    // Asked again without an answer, or after a no, it was not tried.
+    expect(description("c1", "touch x")).toBe(LEAVES);
+    calls.answered(commandQuestion("c1", "touch x"), NO);
+    expect(description("c1", "touch x")).toBe(LEAVES);
+    calls.answered(commandQuestion("c1", "touch x"), YES);
+    expect(description("c1", "touch x")).toBe(TRIED);
+    // Another call with the same command is another one.
+    calls.update(commandCall("c2", "touch x"));
+    expect(description("c2", "touch x")).toBe(LEAVES);
+  });
+
+  test("runs from its yes until its end is reported", () => {
+    const calls = new CodexCalls(folder);
+    const end = (id: string, status: string) => calls.update(update({ sessionUpdate: "tool_call_update", toolCallId: id, status }));
+    calls.update(commandCall("c1", "sleep 9"));
+    calls.update(commandCall("c2", "sleep 9"));
+    expect(calls.running).toBe(false);
+    calls.answered(commandQuestion("c1", "sleep 9"), YES);
+    calls.answered(commandQuestion("c2", "sleep 9"), NO);
+    expect(calls.running).toBe(true);
+    end("c2", "failed");
+    expect(calls.running).toBe(true);
+    // Also into the next answer, where its end can still come.
+    calls.begin();
+    expect(calls.running).toBe(true);
+    end("c1", "failed");
+    expect(calls.running).toBe(false);
+  });
+});
+
+describe("the shell around a command", () => {
+  test("is taken off where it is exactly that", () => {
+    for (const [line, script] of [
+      ["/bin/zsh -lc 'touch x'", "touch x"],
+      ["/bin/bash -c ls", "ls"],
+      ["/usr/bin/bash -lc 'a && b | c > d'", "a && b | c > d"],
+      [`/bin/zsh -lc "echo 'it'"`, "echo 'it'"],
+      [`/bin/sh -lc "echo \\"\\$HOME\\" \\\\ \\\`x\\\`"`, 'echo "$HOME" \\ `x`'],
+      [`/bin/zsh -lc "it's"' $new'`, "it's $new"],
+      ["/bin/zsh -lc 'one\ntwo'", "one\ntwo"],
+      ["/bin/zsh -lc ''", ""],
+    ] as const) {
+      expect([line, scriptOf(line)]).toEqual([line, script]);
+    }
+  });
+
+  test("and stays where anything else is there", () => {
+    for (const line of [
+      "touch x",
+      "zsh -lc 'touch x'",
+      "./bin/zsh -lc 'touch x'",
+      "/repo/bin/zsh -lc 'touch x'",
+      "/bin/zsh -lc 'touch x' more",
+      "/bin/zsh -ic 'touch x'",
+      "/bin/zsh 'touch x'",
+      "/usr/bin/python3 -c 'x'",
+      "/bin/zsh -lc 'touch x",
+      '/bin/zsh -lc "touch $x"',
+      '/bin/zsh -lc "touch `x`"',
+      "/bin/zsh -lc touch;x",
+      "/bin/zsh -lc $(x)",
+      "/bin/zsh -lc a\\ b",
+      "",
+    ]) {
+      expect([line, scriptOf(line)]).toEqual([line, undefined]);
+    }
+    const calls = new CodexCalls(folder);
+    const line = "/repo/bin/zsh -lc 'ls'";
+    calls.update(update({ sessionUpdate: "tool_call", toolCallId: "c", kind: "execute", title: "ls", status: "in_progress", rawInput: { command: line, cwd: folder } }));
+    expect(calls.question(asking({ toolCallId: "c", title: "ls", kind: "execute", rawInput: { command: line, cwd: folder } })).toolCall).toMatchObject({
+      title: line,
+      rawInput: { command: line },
+    });
+  });
+});
+
+describe("a patch", () => {
+  type Part = { path: string; old: string | null; new: string; kind: string };
+  const part = (name: string, old: string | null, after: string, kind: string): Part => ({ path: join(folder, name), old, new: after, kind });
+  function joined(parts: Part[], places: string[], told = places) {
+    const calls = new CodexCalls(folder);
+    const at = (names: string[]) => names.map((name) => ({ path: join(folder, name) }));
+    const content = parts.map((each) => ({ type: "diff", path: each.path, oldText: each.old, newText: each.new, _meta: { kind: each.kind } }));
+    calls.update(update({ sessionUpdate: "tool_call", toolCallId: "p", kind: "edit", title: "Editing files", status: "in_progress", content, locations: at(told) }));
+    const { toolCall, _meta } = calls.question(asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations: at(places) }));
+    return { ...toolCall, changes: toolCall.content?.map((each) => (each.type === "diff" ? [each.path, each.oldText, each.newText] : each)), unread: _meta?.[UNREAD_META_KEY] };
+  }
+
+  test("that changes and adds files has their diffs, and a title that says so", () => {
+    const both = joined([part("a.txt", "one\n", "uno\n", "update"), part("new.txt", null, "x\n", "add")], ["a.txt", "new.txt"]);
+    expect(both).toMatchObject({ name: "apply_patch", kind: "edit", title: "Change a.txt, Add new.txt", unread: undefined });
+    expect(both.rawInput).toBeUndefined();
+    expect(both.changes).toEqual([[join(folder, "a.txt"), "one\n", "uno\n"], [join(folder, "new.txt"), null, "x\n"]]);
+    // Two places in one file, and one that is new and empty.
+    const hunks = joined([part("a.txt", "one\n", "uno\n", "update"), part("a.txt", "two\n", "due\n", "update"), part("empty.txt", null, "", "add")], ["a.txt", "empty.txt"]);
+    expect([hunks.title, hunks.changes?.length, hunks.unread]).toEqual(["Change a.txt, Add empty.txt", 3, undefined]);
+  });
+
+  test("that deletes or moves says it in words, because a diff does not", () => {
+    const gone = joined([part("a.txt", "one\ntwo\n", "", "delete")], ["a.txt"]);
+    expect(gone).toMatchObject({ kind: "delete", title: "Delete a.txt", rawInput: "Delete a.txt", unread: undefined });
+    expect(gone.changes).toHaveLength(1);
+    const moved = joined([part("moved.txt", "", "", "update")], ["a.txt", "moved.txt"]);
+    // A change from nothing to nothing is none, and an app that finds one takes the yes away.
+    expect(moved).toMatchObject({ kind: "move", title: "Move a.txt to moved.txt", rawInput: "Move a.txt to moved.txt", changes: undefined, unread: undefined });
+    const both = joined([part("moved.txt", "one\n", "uno\n", "update"), part("b.txt", "", "", "delete")], ["a.txt", "moved.txt", "b.txt"]);
+    expect(both).toMatchObject({ kind: "edit", title: "Move a.txt to moved.txt and change it, Delete b.txt", rawInput: "Move a.txt to moved.txt and change it\nDelete b.txt", unread: undefined });
+    expect(both.changes).toHaveLength(1);
+  });
+
+  test("of many files names three", () => {
+    const names = ["1", "2", "3", "4", "5"].map((each) => `n${each}.txt`);
+    expect(joined(names.map((name) => part(name, null, "x", "add")), names).title).toBe("Add n1.txt, Add n2.txt, Add n3.txt and 2 more");
+  });
+
+  test("with a file that no diff is there for says which", () => {
+    // The adapter leaves a file out that is too large, without a word.
+    const left = joined([part("a.txt", "one\n", "uno\n", "update")], ["a.txt", "big.txt"]);
+    expect([left.unread, left.changes?.length, left.name]).toEqual(["the changes of big.txt", 1, "apply_patch"]);
+    // Beside a file that is there already it could be taken for a move to that one.
+    const before = joined([part("a.txt", "one\n", "uno\n", "update")], ["big.txt", "a.txt"]);
+    expect([before.unread, before.title]).toEqual(["the changes of big.txt", "Change a.txt"]);
+    const never = joined([part("moved.txt", "one\n", "uno\n", "update")], ["nothing.txt", "moved.txt"]);
+    expect(never.unread).toBe("the changes of nothing.txt");
+    expect(joined([], ["a.txt"])).toMatchObject({ unread: "the changes of a.txt", changes: undefined });
+  });
+
+  test("whose diff is about another file than the question says so", () => {
+    const other = joined([part("a.txt", "one\n", "uno\n", "update")], ["b.txt"], ["a.txt"]);
+    expect(other.unread).toBe("the changes of b.txt, a change of a.txt that the question does not name");
+  });
+
+  test("keeps what monad could not read of the question itself", () => {
+    const calls = new CodexCalls(folder);
+    calls.update(update({ sessionUpdate: "tool_call", toolCallId: "p", kind: "edit", title: "Editing files", status: "in_progress" }));
+    const question = asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations: [{ path: join(folder, "big.txt") }] });
+    const { _meta } = calls.question({ ...question, _meta: { [UNREAD_META_KEY]: "1 of its places" } });
+    expect(_meta?.[UNREAD_META_KEY]).toBe("1 of its places, the changes of big.txt");
+  });
+
+  test("without its call stays as it came", () => {
+    const alone = asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations: [{ path: join(folder, "a.txt") }] });
+    expect(new CodexCalls(folder).question(alone)).toBe(alone);
+  });
+
+  test("with a name that a sentence would hide is quoted, and a file elsewhere has its whole path", () => {
+    expect(joined([part("my file, b.txt", null, "x", "add")], ["my file, b.txt"]).title).toBe('Add "my file, b.txt"');
+    const outside = join(tmpdir(), "elsewhere.txt");
+    const calls = new CodexCalls(folder);
+    const locations = [{ path: outside }];
+    calls.update(update({ sessionUpdate: "tool_call", toolCallId: "p", kind: "edit", title: "Editing files", status: "in_progress", locations, content: [{ type: "diff", path: outside, oldText: null, newText: "x", _meta: { kind: "add" } }] }));
+    expect(calls.question(asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations })).toolCall.title).toBe(`Add ${/\s/.test(outside) ? JSON.stringify(outside) : outside}`);
+  });
+
+  test("that got a no is known, because Codex ends its answer there", () => {
+    const calls = new CodexCalls(folder);
+    const question = asking({ toolCallId: "p", title: "Edit files", kind: "edit", locations: [] });
+    calls.answered(question, YES);
+    expect(calls.refusedChange).toBe(false);
+    calls.answered(question, NO);
+    expect(calls.refusedChange).toBe(true);
+    calls.begin();
+    expect(calls.refusedChange).toBe(false);
+    // Nobody said no: the turn was stopped, say.
+    calls.answered(question, { outcome: { outcome: "cancelled" } });
+    expect(calls.refusedChange).toBe(false);
+  });
+});
+
+describe("what a command prints", () => {
+  const delta = (id: string, data: string) => update({ sessionUpdate: "tool_call_update", toolCallId: id, _meta: { terminal_output_delta: { data, terminal_id: id } } });
+  const exit = (id: string) => ({ sessionUpdate: "tool_call_update", toolCallId: id, name: "exec_command", status: "completed", _meta: { terminal_exit: { exit_code: 0, signal: null, terminal_id: id } } });
+  /** Of a command that is over at once: its end has all that it printed. */
+  const both = (id: string, data: string) => update({ ...exit(id), _meta: { ...exit(id)._meta, terminal_output_delta: { data, terminal_id: id } } });
+
+  test("comes with its end, as every client shows it, and not piece by piece", () => {
+    const calls = new CodexCalls(folder);
+    const begun = commandCall("c1", "make");
+    expect(calls.update(begun)).toBe(begun);
+    expect(calls.update(delta("c1", "one\n"))).toBeUndefined();
+    expect(calls.update(delta("c1", "two\n"))).toBeUndefined();
+    expect(calls.update(update(exit("c1")))).toEqual(
+      update({ ...exit("c1"), title: "make", content: [{ type: "content", content: { type: "text", text: "one\ntwo\n" } }] }),
+    );
+    calls.update(commandCall("c2", "make"));
+    expect(calls.update(both("c2", "all\n"))).toEqual(update({ ...exit("c2"), title: "make", content: [{ type: "content", content: { type: "text", text: "all\n" } }] }));
+  });
+
+  test("a command that printed nothing has none, and a long text keeps its beginning and its end", () => {
+    const calls = new CodexCalls(folder);
+    calls.update(commandCall("c1", "make"));
+    expect(calls.update(update(exit("c1")))).toEqual(update({ ...exit("c1"), title: "make" }));
+    calls.update(commandCall("c2", "make"));
+    for (let line = 0; line < 20_000; line += 1) {
+      calls.update(delta("c2", `line ${line}\n`));
+    }
+    const { content } = calls.update(update(exit("c2")))?.update as unknown as { content: Array<{ content: { text: string } }> };
+    const text = content[0]?.content.text ?? "";
+    expect(text.length).toBeLessThan(31_000);
+    expect(text.startsWith("line 0\nline 1\n")).toBe(true);
+    expect(text.endsWith("line 19998\nline 19999\n")).toBe(true);
+    expect(text).toMatch(/\n\[\d+ characters are left out here\]\n/);
+  });
+
+  test("any other update goes as it came", () => {
+    const calls = new CodexCalls(folder);
+    for (const each of [
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } }),
+      update({ sessionUpdate: "tool_call_update", toolCallId: "nobody", status: "completed" }),
+    ]) {
+      expect(calls.update(each)).toBe(each);
+    }
+  });
+});
