@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PermissionOption, RequestPermissionRequest } from "@agentclientprotocol/sdk";
-import { COMMANDS_META_KEY, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
+import { COMMANDS_META_KEY, isWellFormed, QUESTION_CARD_MAX_BYTES, type QuestionCard, type QuestionChange, type QuestionChoice, UNREAD_META_KEY, WORKTREE_META_KEY } from "@aaroncx/protocol";
 import { pathWithin, resolvePhysicalPath, vendorOpensAsWritten } from "./containment.ts";
 import { isMonadChecksTool, permissionToolNameTrusted, VENDOR_MUTATING_TOOL_KINDS } from "./policy.ts";
 
@@ -378,7 +378,7 @@ const HALF_CHARACTER = /\\ud[89a-f][0-9a-f]{2}/;
 /** Whether every text of a value is well formed: a command can also just say "\\ud800". */
 function isWhole(value: unknown): boolean {
   if (typeof value === "string") {
-    return !/\p{Surrogate}/u.test(value); // One of a pair is no character of its own there.
+    return isWellFormed(value);
   }
   return typeof value !== "object" || value === null || Object.values(value).every(isWhole);
 }

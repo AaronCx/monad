@@ -56,8 +56,12 @@ export const REFUSED_COMMANDS: readonly string[] = [
  */
 const REFUSED_CODEX_COMMANDS: readonly string[] = ["plan", "rename", "compact", "mcp", "review", "review-branch", "review-commit", "goal", "logout"];
 
-/** The first word of a message with a slash before it, and whether "(MCP)" follows. */
-const COMMAND = /^[\s\p{C}]*\/(\S+)(\s+\(MCP\))?/iu;
+/** The first word of a message with a slash before it. Codex's adapter also takes one with white space behind the slash. */
+const COMMAND = /^[\s\p{C}]*\/(\S+)/u;
+const CODEX_COMMAND = /^[\s\p{C}]*\/\s*(\S+)/u;
+
+/** What stands behind the slash of a prompt of an MCP server. Without `u`: with it Bun can overlook the blank (letters.ts in the protocol). */
+const MCP_PROMPT = /^\S+\s+\(MCP\)/i;
 
 /**
  * Whether monad refuses to send this message to the session's backend. It reads more as a command than the vendor does:
@@ -76,12 +80,12 @@ export function refusesCommand(backend: string | undefined, prompt: readonly Con
   return prompt.some((block) => {
     const text =
       block.type === "text" ? block.text : block.type === "resource_link" ? block.uri : block.type === "resource" ? block.resource.uri : "";
-    const [, word = "", mcpPrompt] = COMMAND.exec(text) ?? [];
+    const [, word = ""] = (kind === "codex-acp" ? CODEX_COMMAND : COMMAND).exec(text) ?? [];
     const name = word.replace(/\p{C}/gu, "").toLowerCase();
     if (kind === "codex-acp") {
       return REFUSED_CODEX_COMMANDS.includes(name);
     }
-    return REFUSED_COMMANDS.includes(name) || /^mcp(:|__)/.test(name) || mcpPrompt !== undefined;
+    return REFUSED_COMMANDS.includes(name) || /^mcp(:|__)/.test(name) || (word !== "" && MCP_PROMPT.test(text.slice(text.indexOf("/") + 1)));
   });
 }
 

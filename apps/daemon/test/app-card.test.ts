@@ -377,6 +377,7 @@ describe("what is not on it, it says", () => {
     ["a deletion that only names a place", { kind: "delete", rawInput: null, locations: [{ path: resolve("/x/a.ts") }] }, "what it changes"],
     ["a move that says nothing", { kind: "move" }, "what it changes"],
     ["what monad could not read of it", { _meta: null, rawInput: { a: 1 }, unread: "its kind" }, "what monad could not read: its kind"],
+    ["half of an emoji before a letter that shows nothing", { kind: "execute", rawInput: { command: "echo \ud83d\ufe0f" } }, "half of a character, which cannot be shown"],
     ["half of an emoji", { kind: "execute", rawInput: { command: "echo \ud83d" } }, "half of a character, which cannot be shown"],
   ])("%s", (_name, call, missing) => {
     const made = card({ title: "x", name: "mcp__x__y", ...call });

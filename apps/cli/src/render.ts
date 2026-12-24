@@ -1,5 +1,5 @@
 import type { ContentBlock, SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
-import { cleanDisplayName, type MonadErrorNotification, type PermissionsNotification, parseBackendId } from "@aaroncx/protocol";
+import { cleanDisplayName, type MonadErrorNotification, type PermissionsNotification, parseBackendId, readableParts } from "@aaroncx/protocol";
 import { allowsColor } from "./terminal.ts";
 
 /**
@@ -36,7 +36,9 @@ const codeOf = (char: string): string => `\\u{${char.codePointAt(0)?.toString(16
  * another one.
  */
 export function displayText(text: string): string {
-  return text.replace(/(?![\n\t ]|\r\n)[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, codeOf);
+  return readableParts(text)
+    .map((part) => part.replace(/(?![\n\t ]|\r\n)[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu, codeOf))
+    .join("");
 }
 
 /** Folds a name as a person would compare it: cleaned like the phone's own, then without case. */

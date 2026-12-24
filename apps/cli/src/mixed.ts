@@ -15,6 +15,7 @@ import {
   MixedTurnStreamLineSchema,
   ProjectIdSchema,
   SessionIdSchema,
+  readableParts,
 } from "@aaroncx/protocol";
 import { authHeaders, findRunningDaemon } from "./daemon.ts";
 import { displayLine, displayText } from "./render.ts";
@@ -164,11 +165,13 @@ async function readTurnInstruction(terminal: Terminal): Promise<string | undefin
 
 function mixedJson(value: unknown): string {
   // Preserve exact text as JSON while escaping characters with terminal effects.
-  return JSON.stringify(value, null, 2).replace(
-    /[\u007f-\u009f\u2028\u2029\p{Default_Ignorable_Code_Point}\p{Cf}]/gu,
-    // JSON escapes are UTF-16 units, including both halves of an invisible supplementary character.
-    (char) => char.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""),
-  );
+  const escaped = (part: string) =>
+    part.replace(
+      /[\u007f-\u009f\u2028\u2029\p{Default_Ignorable_Code_Point}\p{Cf}]/gu,
+      // JSON escapes are UTF-16 units, including both halves of an invisible supplementary character.
+      (char) => char.split("").map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""),
+    );
+  return readableParts(JSON.stringify(value, null, 2)).map(escaped).join("");
 }
 
 function describeDestination({ transport, ...destination }: MixedDestinationInfo) {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseBackendId } from "./backend.ts";
+import { isWellFormed } from "./letters.ts";
 
 export const MIXED_BACKEND = "mixed";
 export const MIXED_APP_CAPABILITY = "mixed-v1";
@@ -9,7 +10,7 @@ export const MIXED_ROUTE_UNAVAILABLE = "The selected route is unavailable (HTTP 
 export const MixedProjectStartSchema = z.strictObject({ projectId: z.uuid() });
 export const MixedStartSchema = MixedProjectStartSchema.partial();
 export const MixedNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
-const TurnText = z.string().min(1).max(24_000).regex(/^[^\uD800-\uDFFF]+$/u).refine((text) => text.trim() !== "");
+const TurnText = z.string().min(1).max(24_000).refine(isWellFormed).refine((text) => text.trim() !== "");
 
 export const MixedTurnRequestSchema = z.strictObject({
   destination: MixedNameSchema,
