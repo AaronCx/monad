@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { type AskOptions, askOpencode, modelsOf } from "./ask.ts";
@@ -153,10 +153,17 @@ export async function signInOpencode(name: string, { ids }: OpencodeSignedIn, op
   return code === 0;
 }
 
-/** opencode's own sign-out, of one way or of all. Gives the names of those that there were. */
+/**
+ * opencode's own sign-out, of one way or of all. Gives the names of those that there were. A sign-in can be taken back also where
+ * opencode is not available any more, as after a version of monad's with another opencode.
+ */
 export async function signOutOpencode(name: string | undefined, options: OpencodeSignInOptions = {}): Promise<string[]> {
+  if (!existsSync(opencodeHome(options.env ?? process.env))) {
+    return [];
+  }
   const way = name === undefined ? undefined : OPENCODE_SIGN_INS[name];
-  return namesOf(await takeAway(way === undefined ? OPENCODE_PROVIDERS : [way.provider], ({ by }) => way === undefined || by === way.by, withSignal(options)));
+  const anywhere = { ...withSignal(options), passedOn: [`${process.platform}-${process.arch}`] };
+  return namesOf(await takeAway(way === undefined ? OPENCODE_PROVIDERS : [way.provider], ({ by }) => way === undefined || by === way.by, anywhere));
 }
 
 /** Every model that a session can run on with the sign-ins that there are, without the bound of a list for a phone. */

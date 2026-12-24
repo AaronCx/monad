@@ -160,6 +160,9 @@ export type MadeUpSignIn = keyof typeof SIGN_INS;
 
 /** Has opencode take made-up sign-ins into its home, in the way of its own for that. None of them was ever anybody's. */
 export async function signedIn(bench: Pick<OpencodeBench, "root" | "env" | "repo">, ...names: MadeUpSignIn[]): Promise<void> {
+  if (names.length === 0) {
+    return;
+  }
   const list = names.map((name) => ({ id: `cred_${crypto.randomUUID().replaceAll("-", "")}`, label: "Made up", active: true, ...SIGN_INS[name] }));
   const connect = [...new Set(list.map(({ integrationID }) => integrationID))];
   const start = await prepareOpencodeStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND], machine: [], connect, proxy: "http://127.0.0.1:9" });

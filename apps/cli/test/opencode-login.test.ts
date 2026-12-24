@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OPENCODE_SIGN_INS, opencodeSignIns } from "@aaroncx/backends";
+import { OPENCODE_SIGN_INS, opencodeSignIns, signOutOpencode } from "@aaroncx/backends";
 import { THIS_KIND } from "../../../packages/backends/test/fixtures/codex.ts";
 import { NOT_HERE, opencodeBench, type OpencodeBench, signedIn } from "../../../packages/backends/test/fixtures/opencode.ts";
+import { OpencodeMonadd } from "../../daemon/test/fixtures/opencode-monadd.ts";
+import { waitFor } from "../../daemon/test/helpers.ts";
 
 /**
  * `monad harness login opencode`, `logout opencode` and `models opencode` (decision record 0021): the pinned opencode's own sign-in for
@@ -184,6 +186,35 @@ describe.skipIf(NOT_HERE)("without a sign-in", () => {
 });
 
 describe.skipIf(NOT_HERE)("signed in", () => {
+  test("a running monadd hears of it at once: the next list of a phone's and of the computer's has it", async () => {
+    const on = await OpencodeMonadd.signedIn([]);
+    try {
+      await on.start();
+      env = { ...env, ...on.bench.env, MONAD_TEST_PROXY: on.bench.proxy };
+      const entry = async () => (await on.phone.machine()).json.backends.find(({ id }: { id: string }) => id === "opencode-acp");
+      await waitFor(async () => (await entry()).state === "not_signed_in", "the first look");
+      expect((await atTerminal(["login", "opencode", "google"], ["Gemini API key", `${KEY}\r`])).code).toBe(0);
+      const { state, models } = await entry();
+      expect([state, models.length > 5, models.every(({ id }: { id: string }) => id.startsWith("google/"))]).toEqual(["ready", true, true]);
+      expect((await without()).stdout).toContain("\nopencode is signed in with Google. For its models run: monad harness models opencode\n");
+      expect((await without("logout", "opencode", "google")).code).toBe(0);
+      expect((await entry()).state).toBe("not_signed_in");
+      expect(on.bench.outside).toEqual([]);
+    } finally {
+      await on.close();
+    }
+  });
+
+  test("where opencode is not available, or was never there: a sign-in says so before it asks for anything, and a sign-out works", async () => {
+    const nowhere = { env: bench.env, passedOn: [], machine: [] };
+    expect(await signOutOpencode(undefined, nowhere)).toEqual([]);
+    expect(existsSync(join(bench.state, "opencode"))).toBe(false);
+    const error = await opencodeSignIns(nowhere).then(() => undefined, (error) => error);
+    expect(error?.message).toStartWith("opencode is not available here: ");
+    await signedIn(bench, "google");
+    expect([await signOutOpencode(undefined, nowhere), await names()]).toEqual([["google"], []]);
+  });
+
   test("models opencode names every model, and logout takes one sign-in back or all, and nobody else hears of it", async () => {
     await signedIn(bench, "openrouter", "chatgpt", "copilot", "xai");
     const { code, stdout } = await without("models", "opencode");
