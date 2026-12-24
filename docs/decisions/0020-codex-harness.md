@@ -74,6 +74,8 @@ every client looks for it, and at most 30,000 characters of it.
 - **A crash** of Codex, the gate or the adapter ends the answer with `Codex ended in the middle of its answer. What it did until then is
   done, and a command that it started can go on. Your next message starts it again.` The adapter would start a new Codex by
   itself. monad ends it instead, so that the next one is looked at like the first.
+- **A monadd that is killed** cannot take the folder of a start away. It stays in the computer's temporary folder, with the names of the session's
+  and of Codex's folder in it and no text of the session.
 - **A gate that ended Codex** says why in the log, without the folder. Where the cause is still there, the next start says it again, and
   the message waits.
 - **What waits is held** after a stop, a no to a change and a failed answer, as with Claude Code, until a person writes or
