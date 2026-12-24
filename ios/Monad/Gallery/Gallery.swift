@@ -296,9 +296,7 @@ enum Gallery {
     }
 
     /// With a way back, as it is when one comes from the list.
-    static func pushed(@ViewBuilder _ view: @escaping () -> some View) -> some View {
-        NavigationStack(path: .constant([1])) { Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in view() } }
-    }
+    static func pushed(@ViewBuilder _ view: @escaping () -> some View) -> some View { Pushed(view: view) }
 
     /// Draws each shot in a window of its own, light and dark, and writes PNG files to the app's documents.
     static func export(only start: String) async throws -> Int {
@@ -324,8 +322,8 @@ enum Gallery {
                 window.isHidden = false
                 window.layoutIfNeeded()
                 try await stage.act()
-                // What it asks for arrives, and bars, scroll positions and fonts settle.
-                try await Task.sleep(for: .milliseconds(1500))
+                // What it asks for arrives, what is pushed stands still, and bars, scroll positions and fonts settle.
+                try await Task.sleep(for: .milliseconds(2500))
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 2
                 let image = UIGraphicsImageRenderer(size: shot.size, format: format).image { _ in
@@ -340,6 +338,24 @@ enum Gallery {
             }
         }
         return count
+    }
+}
+
+/// It is pushed onto a list that is on screen, as in the app. What is in the stack from the start is laid out without its bar at first, and a
+/// conversation that is loaded then opens above its end.
+private struct Pushed<Content: View>: View {
+    @ViewBuilder var view: () -> Content
+    @State private var path: [Int] = []
+
+    var body: some View {
+        NavigationStack(path: .constant(path)) {
+            Color.clear.navigationTitle("Sessions").navigationDestination(for: Int.self) { _ in view() }
+        }
+        .task {
+            // Until then nothing is pushed with a movement, and it would be there at once again.
+            try? await Task.sleep(for: .milliseconds(300))
+            path = [1]
+        }
     }
 }
 
