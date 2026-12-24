@@ -34,6 +34,11 @@ jobs:
         run: bun bench/check-task-ids.ts
       - name: Typecheck (tsc --noEmit per package)
         run: bun run typecheck
+      # Codex runs commands in a sandbox of user namespaces, which Ubuntu forbids to most programs. Without it a yes
+      # to a command does nothing, and the tests of Codex say so.
+      - name: Allow the sandbox of Codex
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Test
         if: runner.os != 'Windows'
         run: bun test
