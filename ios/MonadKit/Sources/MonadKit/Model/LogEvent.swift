@@ -291,6 +291,10 @@ public struct ToolPatch: Hashable, Sendable {
     /// What the agent says the call is for.
     public var purpose: String?
     public var output: String?
+    /// What the command printed since the last piece, while it runs. It goes behind what is there.
+    public var printed: String?
+    /// The computer says that it sends no more of it before the command has ended.
+    public var restIsLater = false
     public var diffs: [FileChange]?
     public var paths: [String]?
 
@@ -303,6 +307,14 @@ public struct ToolPatch: Hashable, Sendable {
         command = json["rawInput"]?["command"]?.string
         purpose = json["rawInput"]?["description"]?.string
         paths = json["locations"]?.array?.compactMap { $0["path"]?.string }
+        let meta = json["_meta"]
+        // Only a command has a terminal. Neither a piece nor the end says more than that, and a page can begin with one.
+        if kind == nil, ["terminal_info", "terminal_output_delta", "terminal_exit"].contains(where: { meta?[$0] != nil }) { kind = .execute }
+        if status == nil, json["content"]?.array == nil {
+            // The note is no word of the command, and the app says it in its own.
+            restIsLater = meta?["monad.sh/printed"] == "note"
+            printed = restIsLater ? nil : meta?["terminal_output_delta"]?["data"]?.string
+        }
         if let content = json["content"]?.array {
             // Claude sends the purpose of a command where its output comes later.
             let texts = content.filter { $0["type"]?.string == "content" }.map { SessionUpdate.text(of: $0["content"]) }.filter { $0 != purpose }
