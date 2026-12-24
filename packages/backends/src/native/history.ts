@@ -108,9 +108,12 @@ export function callsApart(messages: ModelMessage[]): ModelMessage[] {
   return apart;
 }
 
+/** What a command's result ends with once it ran, however it ended (tools/shell.ts). */
+const RAN = /\n?\[(?:exit code \d+|killed by \w+|.*; the process group was killed)\]$/;
+
 /**
  * The same conversation for a model without tools: what was said, and under each answer one line with the tools that were
- * used for it. Nothing of what they read or wrote is there.
+ * used for it. Nothing of what they read or wrote is there. A call that was refused, or did nothing, used none.
  */
 export function wordsAlone(messages: ModelMessage[]): ModelMessage[] {
   const words: ModelMessage[] = [];
@@ -133,7 +136,15 @@ export function wordsAlone(messages: ModelMessage[]): ModelMessage[] {
       for (const part of message.content) {
         if (part.type === "text") {
           said.push(part.text);
-        } else if (part.type === "tool-call" && part.toolName !== NO_TOOL) {
+        }
+      }
+    } else if (message.role === "tool") {
+      for (const part of message.content) {
+        if (part.type !== "tool-result" || part.toolName === NO_TOOL) {
+          continue;
+        }
+        const { type, value } = part.output as { type: string; value: unknown };
+        if (type === "text" || (part.toolName === "shell" && RAN.test(String(value)))) {
           used.add(part.toolName);
         }
       }

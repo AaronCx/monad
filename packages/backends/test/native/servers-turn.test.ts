@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import type { FakeGguf, FakeLmModel } from "../fixtures/fake-servers.ts";
 import { startFakeOllama } from "../fixtures/fake-ollama.ts";
-import { wordsAlone } from "../../src/native/history.ts";
+import { stepMessages, wordsAlone } from "../../src/native/history.ts";
 import { cleanUpServers, FILE, failed, LLAMA, LM, llama, lmStudio, on, readme, RESULT, said, started, until, VLLM, vllm } from "./model-servers.ts";
 import { errors, results } from "./scripted.ts";
 
@@ -317,21 +317,32 @@ describe("a model that only talks", () => {
     expect(JSON.stringify(again.messages)).not.toContain("Tools used for this answer");
   });
 
-  test("a call of a tool that nobody has is not named to it", () => {
-    const call = (toolName: string) => ({ type: "tool-call" as const, toolCallId: toolName, toolName, input: {} });
+  test("only a call that ran is named to it, a command that failed among them", () => {
+    const step = (text: string, ...results: [name: string, ok: boolean, text: string][]) =>
+      stepMessages(text, results.map(([name, ok, said], at) => ({ id: `${name}-${at}`, name, input: {}, result: { ok, text: said } })), 1000);
     expect(
       wordsAlone([
         { role: "user", content: "one" },
-        { role: "assistant", content: [{ type: "text", text: "I look." }, call("unknown_tool"), call("shell")] },
+        ...step("I look.", ["unknown_tool", false, "There is no such tool."], ["shell", true, "ok\n[exit code 0]"], ["read_file", true, "words"]),
+        ...step("", ["edit_file", false, "The permission request was cancelled; the call did not run."]),
         { role: "user", content: "two" },
-        { role: "assistant", content: [call("unknown_tool")] },
+        ...step("", ["unknown_tool", false, "There is no such tool."], ["shell", false, "Permission denied; the call did not run. Do not retry it unchanged."]),
         { role: "user", content: "three" },
+        ...step("It failed.", ["shell", false, "1 test failed\n[exit code 1]"]),
+        { role: "user", content: "four" },
+        ...step("", ["shell", false, "[timed out after 10 ms; the process group was killed]"]),
+        ...step("", ["shell", false, "[killed by SIGSEGV]"]),
+        { role: "user", content: "five" },
       ]),
     ).toEqual([
       { role: "user", content: "one" },
-      { role: "assistant", content: [{ type: "text", text: "I look.\n\n[Tools used for this answer: shell]" }] },
+      { role: "assistant", content: [{ type: "text", text: "I look.\n\n[Tools used for this answer: shell, read_file]" }] },
       { role: "user", content: "two" },
       { role: "user", content: "three" },
+      { role: "assistant", content: [{ type: "text", text: "It failed.\n\n[Tools used for this answer: shell]" }] },
+      { role: "user", content: "four" },
+      { role: "assistant", content: [{ type: "text", text: "[Tools used for this answer: shell]" }] },
+      { role: "user", content: "five" },
     ]);
   });
 
