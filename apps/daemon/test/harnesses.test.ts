@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AcpHarness, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
+import { type AcpHarness, CODEX_HINTS, CODEX_UNKNOWN, type CodexLook, HARNESSES, type HarnessLook, lookAtHarness } from "@aaroncx/backends";
 import { isListening, lookAtServer, type NativeSetup, nativeSetup, type ProviderPlace, type ServerLook } from "@aaroncx/backends/native";
 import { COMPANY_MARK, OLLAMA_MARK, SessionManager, SessionStore } from "@aaroncx/engine";
 import { type MachineResponse, MachineResponseSchema, type ModelProvider, type SessionOptions, SessionOptionsSchema } from "@aaroncx/protocol";
@@ -26,10 +26,16 @@ const OPENAI = { id: "openai", company: "OpenAI", baseURL: "https://api.openai.c
 const LOCAL: NativeSetup = { models: [QWEN], providers: [at(localServer)] };
 /** The computer in the examples. */
 const BOX = { machine: "Build box", secret: "the token of the examples" };
+const QWEN_ALONE: NativeSetup = { models: [QWEN] };
+/** Two of the models that Codex names. */
+const NAMED = [
+  { id: "gpt-6.2-sol", name: "6.2 Sol", description: "Fast, go-to model for coding and everyday work.", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "gpt-5.5", name: "5.5", description: "Legacy coding model.", efforts: ["low", "medium", "high", "xhigh"] },
+];
 const NONE: NativeSetup = { models: [], wrong: { hint: "", detail: "" } };
 
-/** Codex, which only the list for the computer has, right after Claude (its own tests are below). */
-const CODEX: Pick<HarnessesOptions, "lookAtCodex"> = { lookAtCodex: async () => ({ state: "ready" }) };
+/** A computer that Codex is not available on: only its own person hears of it, right after Claude (its own tests are below). */
+const CODEX: Pick<HarnessesOptions, "lookAtCodex" | "hasCodex"> = { lookAtCodex: async () => ({ state: "not_available" }), hasCodex: false };
 /** The list for the computer after a new look, without that entry. */
 const looked = async (harnesses: Harnesses) => (await harnesses.look(BOX)).filter(({ id }) => id !== "codex-acp") as ReturnType<Harnesses["list"]>;
 
@@ -96,6 +102,7 @@ describe("what a phone gets", () => {
       return nativeSetup({ MONAD_HOME: dir }, [], { look: ({ id }) => looks[id] ?? { is: "off" }, used: () => used });
     };
     const server = (look: HarnessLook) => () => look;
+    const codex = async (look: CodexLook): Promise<Parameters<typeof harnessList>> => [await claude("authenticated"), QWEN_ALONE, BOX, undefined, look];
     const made: Record<string, Parameters<typeof harnessList>> = {
       "Claude is ready, and monad's own loop has no model": [await claude("authenticated"), from("{}"), BOX],
       "a model without its key and a name that is none, beside a model that works": [
@@ -179,6 +186,12 @@ describe("what a phone gets", () => {
         found({}, { ollama: { is: "ollama", models: [{ name: "qwen3:8b" }, { name: "gemma3:4b" }] } }),
         BOX,
       ],
+      "Codex is ready, with the models and the efforts that it names itself": await codex({ state: "ready", version: "0.179.0", models: NAMED }),
+      "Codex is not signed in": await codex({ state: "not_signed_in", hint: CODEX_HINTS.not_signed_in, version: "0.179.0" }),
+      "Codex is not set up for monad": await codex({ state: "not_installed", hint: CODEX_HINTS.not_installed }),
+      "Codex is there, and monad does not start it the way the computer is set up": await codex({ state: "not_available", hint: CODEX_HINTS.stopped }),
+      "Codex does not start": await codex({ state: "unreachable", hint: CODEX_HINTS.unreachable, version: "0.179.0" }),
+      "nothing is known of Codex yet": await codex(CODEX_UNKNOWN),
     };
     expect(EXAMPLES.map(({ name }) => name).sort()).toEqual(Object.keys(made).sort());
 
@@ -478,29 +491,136 @@ describe("what was seen is kept", () => {
     expect(asked.filter((baseURL) => baseURL === localServer)).toHaveLength(1);
   });
 
-  test("Codex is in the list for the computer only, right after Claude, with all that was seen of it", async () => {
-    const detail = "Codex is not available here: for a reason.";
-    const harnesses = new Harnesses({ ...NO_SERVERS, lookAtClaude: () => claude("authenticated"), lookAtCodex: async () => ({ state: "not_available", detail }), native: () => LOCAL, isListening: async () => true });
-    const list = await harnesses.look(BOX);
-    expect(list.map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", QWEN.id]);
-    expect(list[1]).toEqual({ id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" }, state: "not_available", detail });
-    expect(harnesses.list(BOX).map(({ id }) => id)).toEqual(["claude-acp", QWEN.id]);
+  describe("Codex", () => {
+    const entry = { id: "codex-acp", name: "Codex", harness: { id: "codex", name: "Codex" } };
+    const detail = "something is in /a/folder";
+    const models = [{ id: "gpt-9", name: "9", efforts: ["low"] }];
+    const set = (lookAtCodex: HarnessesOptions["lookAtCodex"], hasCodex = true) =>
+      new Harnesses({ ...NO_SERVERS, lookAtClaude: () => claude("authenticated"), lookAtCodex, hasCodex, native: () => LOCAL, isListening: async () => true });
+
+    test("is right after Claude in both lists, for the computer with the reason and for a phone in a state that it knows", async () => {
+      const harnesses = set(async () => ({ state: "not_available", hint: "Ask the computer.", detail, version: "1" }));
+      const list = await harnesses.look(BOX);
+      expect(list.map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", QWEN.id]);
+      expect(list[1]).toEqual({ ...entry, state: "not_available", hint: "Ask the computer.", detail, version: "1" });
+      expect(harnesses.list(BOX).map(({ id }) => id)).toEqual(["claude-acp", "codex-acp", QWEN.id]);
+      expect(harnesses.list(BOX)[1]).toEqual({ ...entry, state: "not_installed", hint: "Ask the computer.", detail, version: "1" });
+    });
+
+    test("where it is not available at all no phone hears of it, and none has it looked at", async () => {
+      let looks = 0;
+      const harnesses = set(async () => {
+        looks += 1;
+        return { state: "not_available", detail };
+      }, false);
+      expect([harnesses.list(BOX).map(({ id }) => id), looks]).toEqual([["claude-acp", QWEN.id], 0]);
+      expect((await harnesses.look(BOX))[1]).toEqual({ ...entry, state: "not_available", detail });
+      expect(harnesses.list(BOX).map(({ id }) => id)).toEqual(["claude-acp", QWEN.id]);
+    });
+
+    test("no phone waits for it: before the first look its entry says so, and then it has its models, which the computer's list leaves out", async () => {
+      const { look, begun, end } = looks();
+      const harnesses = set(async () => ({ ...(await look()), models }));
+      await harnesses.catchUp();
+      expect(harnesses.list(BOX)[1]).toEqual({ ...entry, state: "unknown", hint: "monad does not know yet how Codex stands. Open the list again in a moment." });
+      harnesses.list(BOX);
+      expect(begun()).toBe(1);
+      await end({ state: "ready", version: "1" });
+      expect(harnesses.list(BOX)[1]).toEqual({ ...entry, state: "ready", version: "1", models });
+      const looking = harnesses.look(BOX);
+      await end({ state: "ready", version: "1" });
+      expect((await looking)[1]).toEqual({ ...entry, state: "ready", version: "1" });
+    });
+
+    test("a start waits for a look that begins with it, and the start of anything else has it left alone", async () => {
+      const { look, begun, end } = looks();
+      const harnesses = set(look);
+      harnesses.list(BOX);
+      await end({ state: "not_signed_in" });
+      await harnesses.lookFor("claude-acp");
+      expect(begun()).toBe(1);
+      const looking = harnesses.lookFor("codex-acp").then(() => harnesses.list(BOX)[1]?.state);
+      await Bun.sleep(0);
+      expect(begun()).toBe(2);
+      await end({ state: "ready" });
+      expect(await looking).toBe("ready");
+      expect(begun()).toBe(2);
+    });
+
+    test("a look that began before the start is not enough for it: somebody can have signed in since", async () => {
+      const { look, begun, end } = looks();
+      const harnesses = set(look);
+      harnesses.list(BOX);
+      const looking = harnesses.lookFor("codex-acp").then(() => harnesses.list(BOX)[1]?.state);
+      await end({ state: "not_signed_in" });
+      await Bun.sleep(0);
+      expect(begun()).toBe(2);
+      await end({ state: "ready" });
+      expect(await looking).toBe("ready");
+    });
+
+    test("a start does not go by what was seen before where the look takes too long: Codex hangs, and would in a session", async () => {
+      const { look, end } = looks();
+      const harnesses = set(look);
+      harnesses.list(BOX);
+      await end({ state: "ready" });
+      const { promise: waited, resolve } = Promise.withResolvers<void>();
+      const timer = spyOn(globalThis, "setTimeout").mockImplementation(((done: () => void, ms: number) => {
+        expect(ms).toBe(20_000);
+        void waited.then(done);
+      }) as unknown as typeof setTimeout);
+      const looking = harnesses.lookFor("codex-acp");
+      timer.mockRestore();
+      expect(harnesses.list(BOX)[1]?.state).toBe("ready");
+      resolve();
+      await looking;
+      expect(harnesses.list(BOX)[1]).toEqual({ ...entry, state: "unreachable", hint: "Codex does not start. For the reason run on the computer: monad harness" });
+      // It ends all the same, and what it says counts.
+      await end({ state: "ready" });
+      expect(harnesses.list(BOX)[1]?.state).toBe("ready");
+    });
+
+    test("a look goes by what another one saw before, but not at the computer, and not where a session did not start since", async () => {
+      const { look, end } = looks();
+      const again: boolean[] = [];
+      const harnesses = set((_signal, more) => {
+        again.push(more);
+        return look();
+      });
+      harnesses.list(BOX);
+      harnesses.sessionFailed(); // One is under way, which may have seen too early what is wrong now.
+      expect(again).toEqual([false]);
+      await end({ state: "ready" });
+      await Bun.sleep(0);
+      expect(again).toEqual([false, true]);
+      await end({ state: "ready" });
+      const started = harnesses.lookFor("codex-acp");
+      await end({ state: "ready" });
+      await started;
+      const looking = harnesses.look(BOX);
+      await end({ state: "ready" });
+      await looking;
+      expect(again).toEqual([false, true, false, true]);
+    });
   });
 
   test("the end of monadd ends the look, and waits until its program is gone", async () => {
-    let ended = 0;
+    let [begun, ended] = [0, 0];
     const slow = (signal: AbortSignal) =>
       new Promise<HarnessLook>((resolve) => {
+        begun += 1;
         signal.addEventListener("abort", async () => {
           await Bun.sleep(20);
           ended += 1;
           resolve({ state: "unknown" });
         });
       });
-    const harnesses = new Harnesses({ ...NO_SERVERS, lookAtClaude: slow, lookAtCodex: slow, native: () => NONE, isListening: async () => true });
+    const harnesses = new Harnesses({ ...NO_SERVERS, lookAtClaude: slow, lookAtCodex: slow, hasCodex: true, native: () => NONE, isListening: async () => true });
     void harnesses.look(BOX);
     await harnesses.close();
     expect(ended).toBe(2);
+    harnesses.sessionFailed(); // A session that was starting is ended too, and nobody would wait for this look.
+    expect(begun).toBe(2);
   });
 });
 

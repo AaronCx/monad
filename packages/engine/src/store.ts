@@ -31,6 +31,7 @@ import {
   toFtsQuery,
 } from "./indexer.ts";
 import { monadStateDir } from "./paths.ts";
+import { PIECE_KEY, pieceOf, PRINTED_META_KEY, withPrinted } from "./printed.ts";
 import { eventPaths, RepoResolver } from "./repos.ts";
 import { type LockState, RunnerLock } from "./runner-lock.ts";
 import { type LogSummary, SUMMARY_VERSION, SummaryTracker, type TurnOutcome } from "./summary.ts";
@@ -939,10 +940,27 @@ export class SessionStore {
     }
     this.db.exec("PRAGMA synchronous = NORMAL;");
     try {
-      return this.write(sessionId, kind, payload, alongside);
+      return this.whole(this.write(sessionId, kind, payload, alongside));
     } finally {
       this.db.exec("PRAGMA synchronous = FULL;");
     }
+  }
+
+  /** The end of a command with all that it printed, of which the log has the pieces before it (printed.ts). Any other event as it is. */
+  private whole<E extends { seq: number; sessionId: SessionId; kind: string; payload?: unknown }>(event: E): E {
+    // By the words of the row: a quote inside of any text has a backslash there, so only a name or a whole value is found.
+    return withPrinted(event, (toolCallId, count) =>
+      this.db
+        .query<EventRow, { sessionId: string; before: number; id: string; piece: string; more: string; count: number }>(
+          `SELECT seq, session_id, ts, kind, payload FROM events
+           WHERE session_id = $sessionId AND seq < $before AND kind = 'update'
+             AND instr(payload, $id) > 0 AND instr(payload, $piece) > 0 AND instr(payload, $more) = 0
+           ORDER BY seq DESC LIMIT $count`,
+        )
+        .all({ sessionId: event.sessionId, before: event.seq, id: JSON.stringify(toolCallId), piece: JSON.stringify(PIECE_KEY), more: JSON.stringify(PRINTED_META_KEY), count })
+        .map((row) => pieceOf(rowToLogged(row)) ?? "")
+        .reverse(),
+    );
   }
 
   private write(sessionId: SessionId, kind: EventKind, payload: unknown, alongside?: () => void): EventRecord {
@@ -1065,7 +1083,7 @@ export class SessionStore {
          ORDER BY seq ASC`,
       )
       .all({ sessionId, fromSeq });
-    return rows.map(rowToEvent);
+    return rows.map((row) => this.whole(rowToEvent(row)));
   }
 
   /**
@@ -1090,7 +1108,7 @@ export class SessionStore {
          ORDER BY seq ASC`,
       )
       .all(params);
-    return rows.map(rowToEvent);
+    return rows.map((row) => this.whole(rowToEvent(row)));
   }
 
   /** The mode in the last current_mode_update of a session's log. */
@@ -1241,7 +1259,7 @@ export class SessionStore {
          WHERE session_id = $sessionId AND seq < $before ORDER BY seq DESC LIMIT $limit`,
       )
       .all({ sessionId, before, limit })
-      .map(rowToLogged);
+      .map((row) => this.whole(rowToLogged(row)));
   }
 
   /** A session's events after `after` and up to `through`, oldest first, at most `limit`. */
@@ -1252,7 +1270,7 @@ export class SessionStore {
          WHERE session_id = $sessionId AND seq > $after AND seq <= $through ORDER BY seq ASC LIMIT $limit`,
       )
       .all({ sessionId, after, through, limit })
-      .map(rowToLogged);
+      .map((row) => this.whole(rowToLogged(row)));
   }
 
   /** The number of a session's newest event, 0 for none. */

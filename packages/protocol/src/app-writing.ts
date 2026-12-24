@@ -285,7 +285,8 @@ export type ModelChoice = z.infer<typeof ModelChoiceSchema>;
  * How a backend stands: signed in and able to start; its vendor's login is missing; its program, or the model it
  * needs, is not set up on the computer; its program or its model server does not answer; or monadd does not know,
  * because it has not asked yet or got no clear answer. A session may be started with a "ready" one and with an
- * "unknown" one, whose start says what is wrong.
+ * "unknown" one, whose start says what is wrong. A start with Codex waits for a look at it, and only a "ready" one starts
+ * (decision record 0020).
  */
 export const BackendStateSchema = z.enum(["ready", "not_signed_in", "not_installed", "unreachable", "unknown"]);
 export type BackendState = z.infer<typeof BackendStateSchema>;

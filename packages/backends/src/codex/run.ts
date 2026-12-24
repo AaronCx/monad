@@ -42,10 +42,10 @@ function codexEnv(home: string, made: Env = process.env): Record<string, string>
   return { ...(Object.fromEntries(kept) as Record<string, string>), ...NO_REPOSITORY, CODEX_HOME: home };
 }
 
-function say(command: string[], words: string[], env: Record<string, string>, cwd: string): Promise<string> {
+function say(command: string[], words: string[], env: Record<string, string>, cwd: string, signal?: AbortSignal): Promise<string> {
   const [file = "", ...first] = command;
   return new Promise((resolve, reject) => {
-    execFile(file, [...first, ...words], { env, cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+    execFile(file, [...first, ...words], { env, cwd, signal, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
   });
 }
 
@@ -64,9 +64,10 @@ async function factsOf(codex: string[], empty: string): Promise<CodexFacts> {
  * Linux can forbid the sandbox, and then a yes to a command gives only an error. A Mac always has it. `made` is the environment
  * that monad made for Codex: a gate has nothing else.
  */
-export async function requireSandbox(codex: string[], empty: string, made?: Env): Promise<void> {
+export async function requireSandbox(codex: string[], empty: string, made?: Env, signal?: AbortSignal): Promise<void> {
   if (process.platform === "linux") {
-    await say(codex, ["sandbox", "--", "true"], codexEnv(empty, made), empty).catch((error) => {
+    await say(codex, ["sandbox", "--", "true"], codexEnv(empty, made), empty, signal).catch((error) => {
+      signal?.throwIfAborted();
       throw new GateError(
         "This computer does not let programs make the sandbox that Codex runs commands in (user namespaces are off), so monad does not start it.",
         { cause: error },

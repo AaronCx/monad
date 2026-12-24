@@ -22,11 +22,12 @@ import { createAcpHttpServer } from "@aaroncx/engine/transport";
 import {
   CODEX_GATE_ENV,
   claudeCanDecide,
+  codexLooks,
+  codexUnavailable,
   createBackendFactory,
   createCodexBackend,
   createClaudeBackend,
   HARNESSES,
-  lookAtCodex,
   lookAtHarness,
   otherAddress,
   runCodexGate,
@@ -230,6 +231,7 @@ const scratchRoot = join(stateDir, "scratch");
 // model's, and Codex also where it is not available yet, which is how it gets there (decision record 0020).
 const codexTestServer = testMode ? process.env.MONAD_CODEX_TEST_SERVER : undefined;
 const codexTest = codexTestServer === undefined ? {} : { testServer: codexTestServer, passedOn: [`${process.platform}-${process.arch}`] };
+const startCodex = createCodexBackend(codexTest);
 // MONAD_IDLE_END_MS shortens the 30 minutes after which an idle vendor process ends, for tests (decision record 0014).
 const idleEndEnv = Number(process.env.MONAD_IDLE_END_MS ?? "");
 const manager: SessionManager = new SessionManager({
@@ -245,7 +247,14 @@ const manager: SessionManager = new SessionManager({
       copiedFrom: (id) => store.writing.copiedFrom(id),
       commandEnvFile: join(stateDir, "claude-command-env.sh"),
     }),
-    codex: createCodexBackend(codexTest),
+    codex: async (...session) => {
+      try {
+        return await startCodex(...session);
+      } catch (error) {
+        harnesses.sessionFailed();
+        throw error;
+      }
+    },
     native: createNativeBackend({
       scratchRoot,
       shellEnv: "minimal",
@@ -274,7 +283,8 @@ const mcpRoute = createMcpRoute({ manager, daemonToken: token });
 const harnesses = new Harnesses({
   // In the state directory, which is no project: the vendor reads the settings of the folder it starts in.
   lookAtClaude: (signal) => lookAtHarness(HARNESSES["claude-acp"], { cwd: stateDir, signal }),
-  lookAtCodex: (signal) => lookAtCodex({ cwd: stateDir, signal, passedOn: codexTest.passedOn }),
+  lookAtCodex: codexLooks({ cwd: stateDir, ...codexTest }),
+  hasCodex: codexUnavailable(process.platform, process.arch, codexTest.passedOn) === undefined,
   native: (found) => nativeSetup(process.env, [], found),
   isListening,
   lookAtServer: (baseURL, only) => lookAtServer(baseURL, { only }),

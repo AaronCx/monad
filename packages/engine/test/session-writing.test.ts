@@ -109,6 +109,8 @@ function open(
     reopen?: boolean;
     /** How long every start after the first takes. */
     laterStartMs?: number;
+    /** The same, until the test lets them come. */
+    laterStart?: Promise<void>;
     /** Whether an abort ends such a start, as it does each of monad's own. */
     heedsAbort?: boolean;
     /** How long the end of monadd waits for such a start. */
@@ -141,8 +143,9 @@ function open(
       };
       const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
       aborted.catch(() => {});
-      return starts > 1 && options.laterStartMs !== undefined
-        ? Promise.race([Bun.sleep(options.laterStartMs), ...(options.heedsAbort ? [aborted] : [])]).then(make)
+      const { laterStart, laterStartMs, heedsAbort } = options;
+      return starts > 1 && (laterStart !== undefined || laterStartMs !== undefined)
+        ? Promise.race([laterStart ?? Bun.sleep(laterStartMs ?? 0), ...(heedsAbort ? [aborted] : [])]).then(make)
         : make();
     },
   });
@@ -1979,13 +1982,18 @@ describe("the idle end", () => {
   });
 
   test("a cancel while the vendor wakes keeps the message from it, and holds the queue", async () => {
-    const { store, manager, backends } = open(join(newDir(), "monad.db"), { idleEndMs: 30, laterStartMs: 150 });
+    // Not a time: a computer that stands still for a moment would have the start end before the cancel.
+    const { promise: laterStart, resolve: letStart } = Promise.withResolvers<void>();
+    const { store, manager, backends, starts } = open(join(newDir(), "monad.db"), { idleEndMs: 30, laterStart });
     const record = await manager.create({ cwd: "/tmp/repo" });
     await until(() => backends[0]?.closed === true, "the idle end");
     expect(manager.submit(record.id, message("woken"))).toEqual({ state: "started" });
     expect(manager.submit(record.id, message("behind it"))).toEqual({ state: "queued" });
-    await Bun.sleep(40);
-    await manager.cancel(record.id);
+    await until(() => starts() === 2, "the start");
+    const cancelled = manager.cancel(record.id);
+    await Bun.sleep(20);
+    letStart();
+    await cancelled;
     await until(() => store.lastEventOfKind(record.id, "turn_ended") !== undefined, "the end of the turn");
     expect(store.lastEventOfKind(record.id, "turn_ended")?.payload).toEqual({
       stopReason: "cancelled",

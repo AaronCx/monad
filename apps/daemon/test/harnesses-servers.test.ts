@@ -42,6 +42,7 @@ beforeEach(() => {
   harnesses = new Harnesses({
     lookAtClaude: async () => ({ state: "ready" }),
     lookAtCodex: async () => ({ state: "not_available" }),
+    hasCodex: false,
     native: (found) => nativeSetup(env, [], found),
     isListening,
     lookAtServer: (baseURL, only) => {

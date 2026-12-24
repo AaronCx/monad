@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type CodexBench, codexBench, plainCard, within } from "../fixtures/codex.ts";
+import { lookAtCodex } from "../../src/index.ts";
+import { type CodexBench, codexBench, plainCard, THIS_KIND, within } from "../fixtures/codex.ts";
 import { type CodexMonad, codexMonad } from "../fixtures/codex-monad.ts";
 import { command, patch } from "../fixtures/fake-responses.ts";
 
@@ -98,6 +99,18 @@ describe("the cards", () => {
     // Codex does not see that a command only reads where PowerShell runs it, and PowerShell ends its lines in its own way.
     const [title, text] = process.platform === "win32" ? ["cat read.txt", "what is in it\r\n"] : [`Read file '${inRepo("read.txt")[0]}'`, "what is in it\n"];
     expect(end).toMatchObject({ title, content: [{ type: "content", content: { type: "text", text } }] });
+  }, LIMIT);
+
+  test.skipIf(WINDOWS)("a command that prints more than Codex keeps or says in pieces: its first words and its last are in the log", async () => {
+    // Codex keeps 1 MiB of it, and ends its pieces after ten thousand, which are 80 MB here.
+    for (const [many, bytes] of [["in the end", 2_000_000], ["in pieces", 90_000_000]] as const) {
+      says(command(`echo FIRST; sleep 0.3; yes | head -c ${bytes}; sleep 1.2; echo LAST`, { yield_time_ms: 30_000 }));
+      await monad.answer(id, "allow_once");
+      await monad.idle(id);
+      const text: string = monad.updates(id).findLast(({ status }) => status === "completed")?.content.at(-1).content.text;
+      expect([many, text.slice(0, 10), text.slice(-6)]).toEqual([many, "FIRST\ny\ny\n", "\nLAST\n"]);
+      expect(text).toMatch(/\n\[More than \d+ characters are left out here\]\n/);
+    }
   }, LIMIT);
 
   test("a patch: each file with what changes in it, and in words what no change of a text can say", async () => {
@@ -341,13 +354,41 @@ describe("the commands of Codex's own", () => {
   }, LIMIT);
 });
 
+test("a skill of the folder is only read: the model gets what it says it is for, and its text when a message names it", async () => {
+  const folder = join(bench.root, "skilled");
+  const skill = (at: string, name: string) => {
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "SKILL.md"), `---\nname: ${name}\ndescription: about ${name}\n---\nthe text of ${name}, and $far\n`);
+  };
+  const [skills, elsewhere] = [join(folder, ".agents", "skills"), join(bench.root, "elsewhere")];
+  skill(join(skills, "near"), "near");
+  skill(elsewhere, "far");
+  mkdirSync(join(skills, "file"));
+  if (!WINDOWS) {
+    symlinkSync(elsewhere, join(skills, "far"));
+    symlinkSync(join(elsewhere, "SKILL.md"), join(skills, "file", "SKILL.md"));
+  }
+  const { id } = monad.manager.createRecord({ cwd: folder, backend: "codex-acp" });
+  const got = async (text: string) => {
+    monad.send(id, text);
+    await monad.idle(id);
+    const input = JSON.stringify(bench.model.requests.at(-1)?.input);
+    return ["about near", "the text of near", "about far", "the text of far", "about file"].filter((words) => input.includes(words));
+  };
+  const linked = WINDOWS ? [] : ["about far"];
+  expect(await got("go")).toEqual(["about near", ...linked]);
+  expect(await got("use $near")).toEqual(["about near", "the text of near", ...linked]);
+  // Nobody answered a question in between.
+  expect(monad.told(id)).toEqual(["prompt: go", "turn_ended: end_turn", "prompt: use $near", "turn_ended: end_turn"]);
+}, LIMIT);
+
 describe("the model and the effort", () => {
   test("come from Codex's own list, without a model of another company", async () => {
     const id = await monad.open();
     const { models } = monad.store.writing.catalog(id) as { models: Array<{ id: string; name: string; efforts?: string[] }> };
     expect(models.map(({ id }) => id)).toContain("gpt-5.5");
     expect(models.filter(({ id }) => !/^gpt-\d/.test(id))).toEqual([]);
-    expect(models[0]).toMatchObject({ id: "gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] });
+    expect(models[0]).toMatchObject({ id: "gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh", "max"] });
     // And they are what a session that starts can have, for whoever starts one at the computer.
     expect(monad.store.writing.catalog("codex-acp")).toEqual({ models });
   }, LIMIT);
@@ -384,6 +425,21 @@ describe("the model and the effort", () => {
     } finally {
       await own.stop();
     }
+  }, LIMIT);
+
+  test("each effort that is offered for a model is the one that the model gets", async () => {
+    const id = await monad.open();
+    const { models = [] } = await lookAtCodex({ cwd: bench.state, env: bench.env, testServer: bench.model.url, passedOn: [THIS_KIND], signal: new AbortController().signal });
+    const chosen = models.flatMap(({ id: model, efforts = [] }) => efforts.map((effort) => ({ model, effort })));
+    const got: typeof chosen = [];
+    for (const { model, effort } of chosen) {
+      monad.manager.setOptions(id, { backend: "codex-acp", model, effort });
+      monad.send(id, "go");
+      await monad.idle(id);
+      got.push({ model: bench.model.requests.at(-1)?.model ?? "", effort: bench.model.efforts.at(-1) ?? "" });
+    }
+    expect(got).toEqual(chosen);
+    expect(chosen.length).toBeGreaterThan(models.length * 3);
   }, LIMIT);
 
   test("that Codex does not have: the message waits, and the log says why", async () => {

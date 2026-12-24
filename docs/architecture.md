@@ -165,7 +165,7 @@ adapter version, the pinned one,
 found in the checkout or in `$MONAD_HOME/vendor` and never through the working directory.
 Decision records 0005, 0007 and 0009.
 
-A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer. It is for sessions that a person
+A session can run with Codex (`codex-acp`, decision record 0020), when a person picks it at the computer or on a phone. It is for sessions that a person
 talks with, and everything asks there. codex-acp starts monad's gate in Codex's place, and the gate
 starts the pinned Codex, in a home folder of monad's own. Every message between the two goes through the gate. It lets a fixed list
 of requests through, writes "ask before everything, and ask the person" into every start and turn, and lets no conversation begin
@@ -175,7 +175,9 @@ It reports each message that it lets through, so that one that Codex never had s
 `prepareCodexStart` refuses where the tests have not passed, and in a folder that holds monad's state directory. An installed monadd
 is the gate itself when `MONAD_CODEX_GATE` is in its environment. `src/codex/backend.ts` starts it for a session, sends no message before
 the gate has reported, and joins each call with its question, so that a card has the command or the change, the folder, and
-that a yes can count outside Codex's sandbox. `monad harness login codex` runs Codex's own sign-in for that home. Decision record 0019 has the
+that a yes can count outside Codex's sandbox. It also puts what a command prints into the log in pieces while the command runs; the end
+has beside it only what the pieces do not have, and `SessionStore` joins them for whoever reads it (`packages/engine/src/printed.ts`).
+`src/codex/look.ts` says how Codex stands for the list: it starts Codex as a session does, which counts for an hour, or until a session does not start. `monad harness login codex` runs Codex's own sign-in for that home. Decision record 0019 has the
 list, the proofs, what a caller has to do and what the gate cannot hold.
 
 A native session has no second process to contain: its tools run inside monadd. So its file tools
@@ -279,8 +281,8 @@ every request:
   closes every connection. `monad daemon stop` uses it on every OS (see Windows below).
 - `GET /v1/harness` (decision record 0016): what sessions can run on here, how each stands (`ready`, `not_signed_in`,
   `not_installed`, `unreachable`, `unknown`, for Codex also `not_available`) and why, after a new look at each. `monad harness` prints it. A paired
-  phone gets the same list but for Codex in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
-  addresses and the names of models that cannot run.
+  phone gets the same list in `GET /app/v1/machine`, as it was last seen and without the reasons, which have paths,
+  addresses and the names of models that cannot run. Where Codex is not available on this kind of computer the phone's list leaves it out.
 - `POST /v1/sessions/<id>/permissions` with `{"permissions":"ask"}`: a session in which nothing asks, or Claude decides, asks
   again (decision record 0018). Any other word is refused: only a phone can choose it, with a signature.
   `GET /v1/app/permissions` lists the phones that may, for each of the two by itself, and the sessions where it is so, and
@@ -471,8 +473,8 @@ Wire surface. The app listener, `http://127.0.0.1:7332` behind `https://<machine
   (`Projects.observe`);
 - what a phone writes (milestone 3b): `GET /app/v1/projects` (the registered folders, without their paths, the areas and
   the folders picked last), `POST /app/v1/folders` (capability `folders-v1`: the names on one level of an area),
-  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude
-  or a native backend `providers.json` configures), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
+  `POST /app/v1/sessions` (a start, signed: a registered folder, its own copy, a folder of an area or a plain chat; Claude,
+  Codex where it is ready, or a native backend of the list), `POST /app/v1/sessions/<id>/prompt` (a message with an id of the
   phone's making, signed when the session is in fix mode at that moment, in a picked folder that is no repository or one in
   which nothing asks), `GET` and
   `DELETE /app/v1/sessions/<id>/queue[/<message id>]`, `POST /app/v1/sessions/<id>/cancel` (`{}`, or `promptSeq` for

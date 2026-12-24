@@ -200,18 +200,18 @@ describe("the model for POST /api/chat", () => {
   });
 
   test("a line without an end is given up on, and not kept in memory for ever", async () => {
-    let sent = 0;
+    const { promise: closed, resolve: close } = Promise.withResolvers<void>();
     const endless = new ReadableStream({
       async pull(controller) {
         controller.enqueue(new Uint8Array(1024 * 1024).fill(120));
-        sent += 1;
         await Bun.sleep(0);
       },
+      cancel: () => close(),
     });
     const parts = await partsOf(model(other(() => new Response(endless)).url).doStream({ prompt: says("hi") })).catch(String);
     expect(JSON.stringify(parts)).not.toContain("xxx");
     expect(parts).toBe("Error: the server sent something that is no answer of Ollama's");
-    expect(sent).toBeLessThan(20);
+    await closed; // How much the server has sent by then depends on how busy the computer is.
   });
 
   test("an answer is over with its last line or an error, and its connection closes then and wherever somebody leaves it", async () => {

@@ -1,7 +1,7 @@
 # 0020: Codex as a harness: what a person picks, sees and answers
 
 Date: 2026-12-23
-Status: accepted. A person can pick Codex at the computer. A phone reads and answers such a session, and does not start one yet.
+Status: accepted. A person can pick Codex at the computer, and since 2026-12-24 on a phone ("On a phone" below).
 Context: record 0016 has the table of what can run a session, 0007 what makes Claude Code ask, 0014 the phone's door and its
 cards, 0018 who can say yes. Record 0019 has the gate that makes an unmodified Codex ask before everything it does.
 
@@ -18,8 +18,10 @@ what it wants to do, says yes or no, stops it, and goes on with it after anythin
   sentence that names what to take. Those rest on rules that were measured on Claude Code's own tools.
 - **Everything asks.** Neither `skip` nor `auto` can be chosen (record 0018, `harness_cannot`). Only Claude Code has a judge, and
   what a session without questions would mean with Codex's sandbox was not looked at.
-- **Only at the computer for now.** `GET /app/v1/machine` does not have it, and a start from a phone is refused as one on a backend that
-  does not exist. A session from the computer is on the phone like every other, and a yes from there counts.
+- **At the computer and on a phone.** `GET /app/v1/machine` has it right after Claude Code, and a start from a phone is judged like one with
+  Claude Code. At first it was only for the computer. A session from there is on the phone like every other, and a yes counts from both.
+- **A chat stays with its harness.** None goes from Codex to another one or from another one to Codex: each keeps the conversation in its own
+  form. A request for that is refused, and nothing of the chat goes out.
 - **No new field on a card.** An app that does not know a field takes the yes away (record 0014). What had to be said fits the
   fields that are there.
 
@@ -69,8 +71,21 @@ The two reasons:
 The first one is on every card of a command, because Codex can ask for that at once and does not say so in its question. The choices are
 Codex's own yes for this once and its no. The one that would last for the session is left out, as with Claude Code.
 
-What a command prints comes in pieces of the adapter's own form. It goes into the log with the end of the command, as text, where
-every client looks for it, and at most 30,000 characters of it.
+## What a command prints
+
+It comes in pieces of the adapter's own form, `_meta.terminal_output_delta`, and goes into the log in that form while the command runs: about one
+piece a second, fewer the longer it runs, and at most the first 15,000 characters. After those a last piece says that the rest comes with
+the end. It has `_meta["monad.sh/printed"]: "note"`, because the command did not print it.
+
+- **Nothing is in the log twice.** The update that ends the command has beside it only what the pieces do not have, and how many they are. The
+  store puts the text together for whoever reads that update or hears of it, as its content, where every client looks. So one that knows
+  nothing of pieces shows what it always did: all of it with the end, at most 30,000 characters.
+- **A client of ACP gets no pieces.** monad's terminal writes one line for each update of a call. A phone gets them in the log's own events.
+- **The first moment comes only with the end.** Codex leaves out of its pieces what a command prints in about its first twentieth of a second, where the
+  command goes on after that (record 0019, "What a command prints"). Before the gate put that right, of `seq 1 20000; sleep 0.3; echo end`
+  only `end` was in the log.
+- **Of a long text the end has the first and the last 15,000 characters,** and between them how many are left out. Codex itself keeps no more than
+  1 MiB of what a command prints, so of a longer one the line says `More than` before the number: nobody knows how many characters those bytes were.
 
 ## A no, a stop and an end
 
@@ -91,12 +106,14 @@ every client looks for it, and at most 30,000 characters of it.
   notices: the next message gets a new start. A message that was on its way and that Codex never had waits, and the log says `Codex ended before it
   had the message`. The adapter would start a new Codex by itself. It gets none (record 0019), so each one is looked at like the first.
 - **A gate or a Codex that hangs** is ended with its session after three seconds. Else the conversation would be that Codex's for good.
+- **A start that hangs** is ended after 30 seconds, and says `Codex did not answer in time, so monad ended it.` Before that the session was
+  running for good and could only be stopped.
 - **A monadd that is killed** cannot take the folder of a start away. It stays in the computer's temporary folder, with the names of the session's
-  and of Codex's folder in it and no text of the session.
+  and of Codex's folder in it and no text of the session. Two small ones stay where that happens during a look.
 - **A gate that ended Codex** says why in the log, without the folder. A message that it did not let through waits. Where the cause is still
   there, the next start says it again.
 - **A start that fails** says what to do where it is known: `monad harness` where a program is missing, the login where nobody is signed in. For
-  the rest the log says `Codex did not start`, and monadd's log on the computer has the reason.
+  the rest the log says `Codex did not start. The reason is in monadd's log on the computer`, and it is there.
 - **What waits is held** after a stop, a no to a change and a failed answer, as with Claude Code, until a person writes or
   takes it back. A message that Codex had is never sent again by monad, and one that it did not have stays in the queue. The gate's report says
   which it was, and not how far monad got with it.
@@ -106,6 +123,11 @@ every client looks for it, and at most 30,000 characters of it.
 They come from the list inside the pinned Codex, which has only OpenAI's models. Those that Codex hides stay hidden. Both can be changed in a session
 that runs, as with Claude Code. Codex has no word for "the model's own effort" and keeps the one
 from before when the model changes, so monad sets the one that Codex's list names for the model.
+
+Two efforts of that list are not offered, `ultra` and `persistent`. The first has helper agents do a part of the work and the second goes on by itself,
+and both are off here (record 0019). Codex takes them all the same and gives the model another one: `xhigh` or `max` for the first, and `disabled` for the
+second. So who took the last in the list for the most had less than `max`, or none. A test sends a message with each effort of each model and compares what
+the model's server gets.
 
 ## Codex's own commands
 
@@ -125,7 +147,9 @@ with the Codex that the person has. monad does not open that file. The state in 
   and says so. That holds for Ctrl-C, and when the program or its terminal is ended: Codex ends with it. Only a monad that is killed outright (SIGKILL) cannot
   end Codex, which then waits for the code until that is worth nothing any more, at the most 15 minutes.
 - A sign-in that Codex cannot read (an empty or broken file) is none: the list names the login, which puts a new one in its place. One that Codex can read and
-  that names no account is `ready` in the list, because Codex says so and monad does not open the file. The start then names the login.
+  that names no account is one for `login status` and for no session. So the list goes by what a session gets, and names the login too.
+- After a login and a logout, however they end, the command has the monadd that runs look again, and waits for that at most ten seconds. So the next list
+  of a phone has it. No monadd is started for it.
 - Where Codex is not available the login is refused before it begins. A logout works there too.
 - Both need the pinned Codex. Without it they say how to fetch it and change nothing: a sign-in that is there stays.
 - After a logout a session that runs can go on with what its Codex holds, until that ends.
@@ -153,15 +177,71 @@ A Mac with Intel's chip was not run.
 
 On a Linux that forbids the sandbox Codex is `not_available`, and the list and the login say why. The gate would refuse each start there.
 
+## On a phone
+
+Built 2026-12-24. No new field, value or capability: whether a computer offers Codex says the entry in the list (record 0016).
+
+**The entry** is right after Claude Code, with the models that Codex names and the efforts of each. Only `ask` is offered in `permissions`. One
+that is not ready has no models, or, as with Claude Code, those that the last session named, where only the one that ran has its efforts.
+
+| State | When | What the person reads |
+|---|---|---|
+| `ready` | the pair is there, somebody is signed in and the gate held | |
+| `not_signed_in` | Codex says so | Codex is not signed in. On the computer run: monad harness login codex (it shows a link and a code for any device) |
+| `not_installed` | the pinned pair is not there whole | Codex is not set up for monad. On the computer run: monad harness (it shows what is missing) |
+| `not_installed` | the gate would not hold: a setting, a rule or a feature that monad does not know, or a Linux that forbids the sandbox | monad does not start Codex the way this computer is set up. For the reason run there: monad harness |
+| `unreachable` | Codex, its adapter or the gate does not start, or does not within 30 seconds | Codex does not start. For the reason run on the computer: monad harness |
+| `unknown` | before the first look has ended | monad does not know yet how Codex stands. Open the list again in a moment. |
+
+- **`not_available` is a word for the computer.** An app from before would not know it. Where the person can change something the phone gets
+  `not_installed` with the sentence, as with the rows of a server in record 0016. On a kind of computer that monad's tests have not passed
+  on nobody can change it, and an app of today draws an entry that is not ready in grey without its sentence. So there the entry is left out,
+  and a start gets the answer of an agent that does not exist.
+- **The look** is kept like Claude Code's: five minutes, or half a minute where something is wrong. A request never waits for it. One runs at a time,
+  it has 30 seconds, and it ends with monadd. It asks Codex who is signed in, which takes a twentieth of a second and asks nobody. Then it starts
+  Codex in an empty folder of its own as a session does, through the adapter and the gate: a conversation begins, which the gate confirms only when its
+  trial held (record 0019), and a request of the adapter's that is not on the gate's list has to be refused. No message goes out, so no model is asked,
+  and Codex keeps no such conversation. The look spoke to the gate by itself at first. Then a computer with a broken adapter had a ready Codex, and so
+  had one with a sign-in without an account, which `login status` takes for one and no session does.
+- **What the try costs**, on a Mac with Apple's chip: 1.1 to 1.5 seconds, about one of the processor, and six or seven small questions of
+  Codex's to the account's server. So one that held counts for an hour. It is made again when the file of the sign-in is another one (monad looks at its time
+  and not into it), after any look that was not ready, after a session of anybody's that did not start, and for `monad harness`. Every start of a session
+  has its own trial all the same.
+- **A start waits for a new look**, at most 20 seconds, and only a `ready` Codex starts. Any other is refused before a folder or a session is
+  made, with 400 `backend_unavailable` and the sentence of the table. The refusal is not kept: the same request can come again as it is. Where the
+  look is not done by then Codex counts as `unreachable` until it is, whatever the one before said: a session would hang as well.
+- **What the look could not see** comes with the start itself: 502 `start_failed`, with the sentence that the session's log has, and again each time that the same
+  start is sent. Its session is there and closed. The rules of an organization are such a thing: Codex asks for them once an hour, and the look counts as long.
+  From then on the list says it too, after a second or two. Where Codex hangs it takes half a minute, because the new look hangs as long.
+- **The same rules as with Claude Code**, by the same code: a project, its own copy, a folder of an area, a plain chat, the same start sent twice, the limits.
+  Codex reads no settings of a folder, so its list of models and efforts holds in every one, and what is not in it is refused before a start. An
+  effort without a model has to be one that some model has. The model that Codex takes by itself has all of them, which a test holds.
+- **In a folder that a phone picked nothing of the folder's runs.** Codex holds every folder for untrusted and its own git finds no repository (record 0019), and
+  the adapter reads nothing there. A test picks a folder with settings, hooks, rules, tool servers and git programs for both, and looks at the disk.
+- **What Codex cannot have** is refused with the sentence that the computer uses: a review and a fix (`mode_refused`), its own terminal's commands
+  (`command_refused`), and a session without questions (`permissions_refused`, `harness_cannot`).
+- **Another agent for a chat** gets 400 `model_unavailable` and `A chat stays with the agent that it began with. For another agent start a new
+  chat.` That holds for `PUT options` and for the signed agreement of record 0017, before anything is looked at.
+- **No agreement is asked for.** Who picks Codex for a new chat has chosen who gets it, as with Claude Code.
+- **An app of today** shows Codex's models beside those of Claude Code, answers its questions, and shows what a command printed when it has ended.
+- **An older monadd** has no such entry and refuses the start as one on an agent that does not exist.
+
+`packages/protocol/src/machine-examples.json` has the entry in each state, and `codex-examples.json` the start, its answers, each refusal, the cards and
+what a phone gets of a command that runs. monadd's tests make both.
+
 ## What this does not cover
 
 - **The real account and a real model.** Everything here ran against a model server and an issuer on loopback, with a made-up sign-in. The first real
   sign-in shows whether the plan's limits, the account's settings and the lasting connection behave as Codex's source says.
+- **A sign-in that OpenAI took back.** Codex keeps it, starts with it, and learns of it from the first message. So the list has Codex as ready, the answer fails, and
+  the log has what Codex says about it.
 - **monad's checks.** The gate drops tool servers, so Codex has no `run_checks`. A person can have it run the same commands, and each asks.
 - **The folder's `AGENTS.md`.** The gate holds every folder for untrusted, so Codex does not read it by itself (record 0019).
 - **The words of an answer that failed.** The adapter sends Codex's own words as if the model had said them, and then an error without any.
   The log shows both.
 - **An older monadd or app.** An older app shows such a session, because it takes the id as text. An older monadd lists it and does not run it.
+- **Reopening a closed session from a phone.** No session has that. The computer opens it again, and the conversation goes on.
+- **A push message.** monad has none yet. A question of Codex's comes on the machine stream like every other.
 
 ## What was rejected
 
@@ -172,13 +252,20 @@ On a Linux that forbids the sandbox Codex is `not_available`, and the list and t
 - **The person's own Codex and its sign-in.** Its settings and rules can let it act without a question (record 0019), and monad would use a
   sign-in that nobody gave it.
 - **Waiting for a command that Codex left running before the answer counts as ended.** It can run for ever.
+- **A list that calls Codex ready because somebody is signed in.** Then the first start says that the gate does not hold, after the person
+  has written a message.
+- **A try of the gate in every look.** A phone that lies open would have Codex start every five minutes, for a second of the processor and questions to the
+  account's server.
+- **What a command prints with each piece as a whole,** as ACP's `content` is meant. The log would have the text many times over.
 
 ## Tests
 
 `packages/backends/test/codex/calls.test.ts` (the cards), `codex-harness.test.ts` (cards, stop, commands, model and effort through monad's session manager),
 `codex-life.test.ts` (a restart, each crash and each hang, a gate that ended Codex, each start that fails, a conversation that is broken or taken), `packages/engine/test/codex-backend.test.ts` (the
 modes, the idle end, the refused commands), `apps/daemon/test/codex-monadd.test.ts` (a real monadd, a phone and a kill of monadd),
-`app-card-codex.test.ts` (its card on a phone), `apps/cli/test/codex-login.test.ts` (against a made-up issuer) and `codex-run.test.ts` (the
+`app-card-codex.test.ts` (its card on a phone), `packages/backends/test/codex/codex-look.test.ts` (each state, and that a look leaves nothing behind),
+`apps/daemon/test/app-codex.test.ts` (each start and refusal, without Codex), `app-codex-monadd.test.ts` (sessions that a phone starts, in a real
+monadd), `app-codex-examples.test.ts` (the shared examples against one), `packages/engine/test/printed.test.ts` (what a command prints), `apps/cli/test/codex-login.test.ts` (against a made-up issuer) and `codex-run.test.ts` (the
 command line). Those that start Codex start the pinned pair, and judge by the disk. On 2026-12-24 all of them passed on a Mac with Apple's
 chip and on Linux on ARM.
 
@@ -188,6 +275,7 @@ last rule has no test, because in one that fails Codex would go to OpenAI's own 
 ## Revisit when
 
 - the owner has signed in once with a real account;
-- the phone is to start such a session: its list, its words for the sign-in, and the app's own tests;
+- the app has a screen for the harness, and shows the sentence of each state;
+- a phone is to see the first words of a command at once: Codex has to say them then;
 - the pinned pair moves: the list of refused commands, the codes and words of the adapter that `backend.ts` reads, the words of `login status`, and
   the two messages of a call.

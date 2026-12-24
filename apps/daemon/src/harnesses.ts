@@ -1,4 +1,4 @@
-import { type CodexLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
+import { CODEX_HINTS, CODEX_UNKNOWN, type CodexLook, type HarnessLook, HARNESSES } from "@aaroncx/backends";
 import {
   addressMark,
   type Found,
@@ -69,15 +69,22 @@ export function receiverOf(backend: string, env: Record<string, string | undefin
 /** An entry that a phone can get too. Its `detail` is for the computer alone. */
 export type ListedHarness = MachineBackend & Pick<HarnessEntry, "detail">;
 
+/** The entry of Codex, in the states that a list has: one that monad does not start here is as good as not set up. */
+function codexEntry(look: CodexLook): ListedHarness {
+  const { id, name } = HARNESSES["codex-acp"];
+  return { id: "codex-acp", name, harness: { id, name }, ...look, state: look.state === "not_available" ? "not_installed" : look.state };
+}
+
 /**
- * The list, from what was seen. Claude is always first, and monad's own loop is in it without a model too. `seen` says
- * how a server on this computer stands.
+ * The list, from what was seen. Claude is always first, Codex right after it where it is available, and monad's own loop is
+ * in it without a model too. `seen` says how a server on this computer stands.
  */
 export function harnessList(
   claude: HarnessLook,
   native: NativeSetup,
   computer: Computer,
   seen: (server: ProviderPlace) => HarnessLook = () => ({ state: "unknown" }),
+  codex?: CodexLook,
 ): ListedHarness[] {
   const { id, name } = HARNESSES["claude-acp"];
   const loop: MachineBackend["harness"] = { ...HARNESSES.native };
@@ -87,7 +94,7 @@ export function harnessList(
     return place && { provider: providerOf(place, computer) };
   };
   const asked = new Map((native.servers ?? []).map(({ provider, look }) => [provider, look]));
-  const list: ListedHarness[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }];
+  const list: ListedHarness[] = [{ id: "claude-acp", name: "Claude", harness: { id, name }, ...claude }, ...(codex ? [codexEntry(codex)] : [])];
   for (const { id, model, holdsLittle, onlyTalks } of native.models) {
     const place = places.get(providerName(id));
     const look = !place
@@ -224,8 +231,10 @@ const UNKNOWN: HarnessLook = { state: "unknown" };
 export interface HarnessesOptions {
   /** Looks whether Claude Code could run a session now. Never throws, and ends its program when the signal aborts. */
   lookAtClaude: (signal: AbortSignal) => Promise<HarnessLook>;
-  /** The same for Codex (lookAtCodex). */
-  lookAtCodex: (signal: AbortSignal) => Promise<CodexLook>;
+  /** The same for Codex (codexLooks). With `again` it goes by nothing that a look saw before. */
+  lookAtCodex: (signal: AbortSignal, again: boolean) => Promise<CodexLook>;
+  /** Whether Codex is available on this kind of computer. Where it is not, no phone hears of it: nobody can change that. */
+  hasCodex: boolean;
   /** What providers.json sets up, and with `found` what servers have, read each time, so a change shows at once. */
   native: (found: Found) => NativeSetup;
   isListening: (baseURL: string) => Promise<boolean>;
@@ -239,8 +248,9 @@ export interface HarnessesOptions {
 export class Harnesses {
   private readonly stopping = new AbortController();
   private readonly claude: Kept<HarnessLook>;
-  /** Only looked at for the computer: no phone hears of Codex yet (decision record 0020). */
   private readonly codex: Kept<CodexLook>;
+  /** The next look at Codex starts it. */
+  private again = false;
   /** The servers on this computer that are only knocked at, by their address: two names can be one server. */
   private readonly servers = new Map<string, Kept<HarnessLook>>();
   /** Those that are asked for their models, by what has to be there and the address. */
@@ -248,7 +258,24 @@ export class Harnesses {
 
   constructor(private readonly options: HarnessesOptions) {
     this.claude = new Kept(() => options.lookAtClaude(this.stopping.signal), lookCounts);
-    this.codex = new Kept(() => options.lookAtCodex(this.stopping.signal), lookCounts);
+    this.codex = new Kept(() => {
+      const { again } = this;
+      this.again = false;
+      return options.lookAtCodex(this.stopping.signal, again);
+    }, lookCounts);
+  }
+
+  /** After a look that begins from now on and starts Codex, whatever another one saw before. */
+  private tryCodex(): Promise<CodexLook> {
+    this.again = true;
+    return this.codex.anew();
+  }
+
+  /** A session with Codex did not start. Where the next one would not either, the list says so in a moment. */
+  sessionFailed(): void {
+    if (!this.stopping.signal.aborted) {
+      void this.tryCodex();
+    }
   }
 
   /** The list as far as it is known now, in the words for this computer. */
@@ -256,19 +283,19 @@ export class Harnesses {
     return this.listed(this.native((server) => server.now()), computer);
   }
 
-  /** The list for the computer's own person, after a new look at everything: Codex is in it, right after Claude. */
+  /** The list for the computer's own person, after a new look at everything: Codex is always in it, with the reason, and without its models. */
   async look(computer: Computer): Promise<HarnessEntry[]> {
-    const asked: Promise<unknown>[] = [this.claude.fresh()];
-    const codex = this.codex.fresh();
+    const codex = this.tryCodex(); // Somebody can have signed in just now, or wants to know why no session starts.
+    const asked: Promise<unknown>[] = [this.claude.fresh(), codex];
     const strangers: Promise<unknown>[] = [];
     const native = this.native((server, place) => {
       (isStranger(place, server.seen) ? strangers : asked).push(server.fresh());
       return server.seen;
     });
     await Promise.all([...asked, ...[...this.serversOf(native).values()].map((kept) => kept.fresh()), atMost(CATCH_UP_MS, Promise.all(strangers))]);
-    const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer) as [ListedHarness, ...ListedHarness[]];
-    const { id, name } = HARNESSES["codex-acp"];
-    return [claude, { id: "codex-acp", name, harness: { id, name }, ...(await codex) }, ...rest];
+    const { models: _models, ...seen } = await codex;
+    const [claude, ...rest] = this.listed(this.native((server) => server.seen), computer).filter(({ id }) => id !== "codex-acp") as [ListedHarness, ...ListedHarness[]];
+    return [claude, { ...codexEntry(seen), state: seen.state }, ...rest];
   }
 
   /**
@@ -293,9 +320,16 @@ export class Harnesses {
 
   /**
    * Waits for a look at the server of a model that somebody names and that the list does not have: it can be there since a
-   * moment ago, or monadd has just started. Whoever calls judges everything after that.
+   * moment ago, or monadd has just started. The same for Codex, which starts only where it is ready: somebody can have signed
+   * in, or out, since the last look. Whoever calls judges everything after that.
    */
   async lookFor(backend: string): Promise<void> {
+    if (parseBackendId(backend)?.kind === "codex-acp") {
+      if (this.options.hasCodex && !(await atMost(CODEX_LOOK_FOR_MS, this.codex.anew()))) {
+        this.codex.seen = { state: "unreachable", hint: CODEX_HINTS.unreachable }; // Until the look ends. What was seen before is no answer.
+      }
+      return;
+    }
     let looking: Promise<unknown> = Promise.resolve();
     this.native((server, { id }) => {
       if (id === providerName(backend)) {
@@ -314,7 +348,8 @@ export class Harnesses {
 
   private listed(native: NativeSetup, computer: Computer): ListedHarness[] {
     const seen = new Map([...this.serversOf(native)].map(([baseURL, kept]) => [baseURL, kept.now() ?? UNKNOWN]));
-    return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen));
+    const codex = this.options.hasCodex ? (this.codex.now() ?? CODEX_UNKNOWN) : undefined;
+    return harnessList(this.claude.now() ?? UNKNOWN, native, computer, (server) => lookAt(server, seen), codex);
   }
 
   /** What there is for monad's own loop, with what `seen` gives of each server that is asked. Any other is forgotten. */
@@ -369,11 +404,15 @@ const CATCH_UP_MS = 500;
 /** For a port where nobody was the last time. A server that was started there a moment ago answers in less. */
 const STRANGER_MS = 100;
 const LOOK_FOR_MS = 2000;
-async function atMost(ms: number, done: Promise<unknown>): Promise<void> {
-  const { promise: late, resolve } = Promise.withResolvers<void>();
-  const timer = setTimeout(resolve, ms);
-  await Promise.race([done, late]);
+/** A start of a session takes some seconds too, and a look at Codex one at most, but where Codex hangs. */
+const CODEX_LOOK_FOR_MS = 20_000;
+/** Whether it was done by then. */
+async function atMost(ms: number, done: Promise<unknown>): Promise<boolean> {
+  const { promise: late, resolve } = Promise.withResolvers<false>();
+  const timer = setTimeout(() => resolve(false), ms);
+  const isDone = await Promise.race([done.then(() => true), late]);
   clearTimeout(timer);
+  return isDone;
 }
 
 /** Where the address of a server is written, for the person at the computer. */

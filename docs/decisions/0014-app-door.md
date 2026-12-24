@@ -529,7 +529,7 @@ In order: the checks above; the folder (the registered one, its own copy, a pick
 one is found first (`project_unavailable`) and then refuses an own copy (`not_registered`); the device is still
 paired, or the folder made is taken back and nothing more happens; in one transaction the session's record, the
 start's row and the folder's origin; the audit; the backend's start, whose failure closes the session and is kept as
-the start's refusal (`start_failed`, the option's code, `session_closed` where somebody closed it while it started, or
+the start's refusal (`start_failed`, with the sentence that the session's log has where the reason is one for a phone, the option's code, `session_closed` where somebody closed it while it started, or
 `project_rules_unreadable`, 409, where the project's deny and ask rules cannot be read: once the file is fixed it
 needs a new message id); the device once more; the folder, which must still be writable, and the session, which must
 still be open (`folder_changed`, `session_closed`, kept as the start's refusal); the first message. The answer is the

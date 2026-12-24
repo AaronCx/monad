@@ -1,6 +1,5 @@
 import type { DeviceRecord, DeviceStore } from "@aaroncx/engine";
 import {
-  type AnswerReceipt,
   AnswerSchema,
   APP_CAPABILITIES,
   type AppErrorCode,
@@ -655,7 +654,7 @@ export const APP_ROUTES: readonly AppRoute[] = [
       if (!body) {
         questions.refused(from, id, key, "invalid_request");
       }
-      const outcome = body ? questions.answer(from, id, key, body) : no<AnswerReceipt>("invalid_request");
+      const outcome = body ? questions.answer(from, id, key, body) : no("invalid_request");
       // Kept with its number for the same request again, a refusal too; the dispatcher keeps a failure.
       const reply: KeptReply = outcome.ok ? { status: 200, body: outcome.value } : errorBody(outcome.code, { why: outcome.why });
       ctx.keepReply?.(reply);

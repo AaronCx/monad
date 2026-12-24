@@ -122,11 +122,13 @@ conversation has started and before the adapter hears of it.
 
 monad writes the home's `config.toml` and the list of models anew before each start. Off are connectors, plugins, helper agents,
 pictures, web search, terminals that take input, questions of the model's own, and every feature that is on by itself and is not
-on the list. The list of models is the one inside the pinned Codex, so no server can give a model more tools than were compared.
+on the list. The list of models is the one inside the pinned Codex, without two efforts that need what is off (record 0020, "The model and
+the effort"), so no server can give a model more tools than were compared.
 What a command was approved for is approved once: a yes that would last is a no, and leaves no rule.
 
 A name in that home which Codex 0.179.0 does not make by itself ends the start. So does a `rules` or `hooks` folder, or a skill that
-somebody put there. Of its own two files the gate keeps the text and compares it: a changed `config.toml` could name a tool server or a
+somebody put there. Codex writes some of its files under a name like `.tmpj0CPm9` first, and that counts as made by itself: it looks for
+nothing by such a name. Of its own two files the gate keeps the text and compares it: a changed `config.toml` could name a tool server or a
 program to notify, which Codex starts with the next conversation, and Codex calls it by the same name as monad's. What came in while a
 conversation ran does not count in that conversation, and Codex is ended before it starts another or tries another model. The next
 start writes both files anew. Which model server Codex begins with is said on its command line too, because a server that the file
@@ -169,6 +171,20 @@ place twice gets a no by itself, and the answer goes on. Places are compared as 
 second name of the same file, and on a Mac and on Windows in capitals and in the other letters that the Mac takes for the same, such as a sharp s
 for ss. Some names that are two files get a no too, above all on Windows, which takes fewer letters for the same. That loses nothing.
 
+**A command runs where its question says.** Codex has a shell read the person's start files before each command (`zsh -lc`), and a `cd` in one of
+them leads the command into another folder: `pwd` ran beside the repository that its question named (measured on 2026-12-24 with `.zprofile` and `.zshenv`).
+So before each start monad has the person's shell, zsh, bash and sh each say where they are after their start files. Where one is somewhere else, Codex does not
+start, and the sentence names the shell. The shells get what Codex gives every command (`TERM=dumb` and more), and one that has not answered after ten seconds
+leaves no start either. They are asked in an empty folder, because a start file can run what lies where it is. *What remains:* a start file that changes the
+folder only in some folders, only for a shell that is no login shell, or in a restricted shell, and one that is changed while the session runs.
+
+### What a command prints
+
+The gate adds one thing to what Codex says. Codex 0.179.0 reports what a command prints in pieces, and leaves out of them what came in about
+the first twentieth of a second, where the command goes on after that, and all that comes after ten thousand of them. The end of the command
+names all of it, up to 1 MiB: of more it has the first and the last half, with a line of its own between them. But the adapter hands on only the pieces.
+So where there was one, the gate gives the adapter one more piece before the end, with a mark of monad's own and all that the end names.
+
 ## What a yes means
 
 A command that asks for nothing special runs in Codex's sandbox after a yes: it writes in the folder and reaches no network. When
@@ -199,7 +215,8 @@ is a yes to all that the command does.
   comes and goes between two looks is not seen. Whoever writes into the user's own folders at that moment has the user's rights
   already: no command in the sandbox of one of these sessions can, since no session's folder holds that home.
 - **What only reads inside Codex.** It reads the names and descriptions of skills in the folder (`.agents/skills`) and in the user's
-  own `~/.agents/skills`, and the model gets them. An `AGENTS.md` of the folder does not reach the model, because the folder is
+  own `~/.agents/skills`, and the model gets them. When a message names a skill (`$name`), the model gets the whole text of its `SKILL.md` too, without a
+  question. The folder of a skill can be a link to one elsewhere. A `SKILL.md` that is a link itself is left out. An `AGENTS.md` of the folder does not reach the model, because the folder is
   untrusted. Every file that the model wants to read is a command, and asks.
 - **Questions to the account.** With a sign-in Codex asks the account's server where its requests go (`accounts/check`) and whether
   commits are to name Codex (`settings/user`), which it tells the model. On a plan of an organization it also asks for the
@@ -266,6 +283,8 @@ The two change together, and only after all of this:
    rests on it).
 7. The two tests without the gate still show that it is needed: that a connector reads unasked, and that the adapter starts a Codex
    of its own.
+8. Whether Codex still leaves out the first words of a command. When it does not, the piece that the gate adds can go. And the look
+   for the list (record 0020, "On a phone") still gets its models without a message to a model.
 
 ## Alternatives
 
