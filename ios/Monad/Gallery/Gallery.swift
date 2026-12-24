@@ -101,12 +101,18 @@ enum Gallery {
             model("44-model-sheet-unfolded", size: unfolded),
             // As much as the phone shows at once, and the whole page.
             model("44-model-sheet-large", type: .accessibility3),
-            model("44-model-sheet-large-whole", size: tall(1500), type: .accessibility3, isAlone: true),
+            model("44-model-sheet-large-whole", size: tall(1500), type: .accessibility3, on: .itself),
             model("45-model-not-offered") { demo, talk in
                 await demo.studio.set(models: [Offered.haiku], of: talk.session)
                 // Its row was still there.
                 return await !talk.choose(model: "sonnet") && talk.optionsProblem != nil
             },
+            // The sheet was closed right after the tap.
+            model("45-model-not-taken", on: .conversation, then: notTaken),
+            model("45-model-not-taken-large", type: .accessibility3, on: .conversation, then: notTaken),
+            model("45-model-under-way", on: .conversation, then: underWay),
+            // And opened again.
+            model("45-model-under-way-sheet", then: underWay),
         ]
         let messages = [
             refused("46-refused"),
@@ -164,10 +170,23 @@ enum Gallery {
         })
     }
 
-    /// Where the model of a conversation is chosen, while the agent answers. `isAlone`: without the conversation below it. `then`: what is done there when the model of now is not offered
-    /// any more, and whether it came to that.
+    private static func notTaken(_ demo: Demo, _ talk: ConversationModel) async -> Bool {
+        await demo.studio.refuse("PUT /sessions/*/options", 400, "model_unavailable")
+        return await !talk.choose(model: "sonnet") && talk.choiceProblem != nil
+    }
+
+    private static func underWay(_ demo: Demo, _ talk: ConversationModel) async -> Bool {
+        await demo.studio.hold("/options")
+        Task { await talk.choose(model: "sonnet") }
+        return await Demo.comes { talk.isChoosing }
+    }
+
+    private enum Place { case sheet, itself, conversation }
+
+    /// Where the model of a conversation is chosen, while the agent answers. `on`: a sheet over the conversation, the screen without that, or the
+    /// conversation alone. `then`: what is done there when the model of now is not offered any more, and whether it came to that.
     private static func model(
-        _ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, isAlone: Bool = false,
+        _ name: String, size: CGSize = folded, type: DynamicTypeSize = .large, on place: Place = .sheet,
         then: (@MainActor (Demo, ConversationModel) async -> Bool)? = nil
     ) -> Shot {
         Shot(name, size: size, type: type, stage: {
@@ -178,7 +197,8 @@ enum Gallery {
             await demo.start(only: ["Studio"])
             if then == nil { await demo.studio.set(state: .running, of: session) } else { await demo.studio.set(models: [Offered.sonnet, Offered.haiku], of: session) }
             let talk = demo.app.machines[0].conversation(session)
-            return Stage(view: isAlone ? AnyView(NavigationStack { ModelScreen(talk: talk) }) : AnyView(pushed { ChatScreen(talk: talk, sheet: .model) }), act: {
+            let view = place == .itself ? AnyView(NavigationStack { ModelScreen(talk: talk) }) : AnyView(pushed { ChatScreen(talk: talk, sheet: place == .sheet ? .model : nil) })
+            return Stage(view: view, act: {
                 try await reach(name) { !talk.modelGroups.isEmpty && talk.isWorking == (then == nil) }
                 if let then { try await reach(name) { await then(demo, talk) } }
             })

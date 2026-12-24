@@ -186,7 +186,8 @@ import Testing
         await screen.line.after("POST provider") { await gate.wait() }
         let yes = Task { await screen.talk.agree() }
         try await eventually("asked") { await gate.isWaitedFor }
-        #expect(screen.talk.agreement?.isBusy == true)
+        // The page says what it waits for. Nothing is changed before the finger.
+        #expect(screen.talk.agreement?.isBusy == true && screen.talk.isChoosing && !screen.talk.isChanging)
         screen.talk.notNow()
         #expect(screen.talk.agreement?.isBusy == true)
         #expect(await !screen.talk.agree())
@@ -349,6 +350,8 @@ import Testing
         #expect(await screen.talk.agree() == didCount)
         #expect(screen.talk.agreement == nil && screen.marked == (didCount ? S.claude : S.qwen))
         #expect(screen.talk.optionsProblem == (didCount ? nil : Self.unsure) && screen.read.reasons.count == 1)
+        // It says itself what it is about.
+        #expect(screen.talk.choiceProblem == screen.talk.optionsProblem)
         // The next tap settles it.
         #expect(try await screen.tap(S.claude) == (didCount ? .done : .asks))
         #expect(screen.talk.optionsProblem == nil)

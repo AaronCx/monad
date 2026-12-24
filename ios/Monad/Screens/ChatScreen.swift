@@ -141,6 +141,8 @@ struct ChatScreen: View {
             }
             .tint(Look.act).presentationDetents(sheet == .changes || sheet == .questions ? [.large] : [.medium, .large])
         }
+        // As soon as it begins to go, or what was read there would come here for a moment.
+        .onChange(of: sheet) { before, _ in if before == .model { talk.forgetOptionsProblem() } }
         .environment(\.deviceId, talk.deviceId).environment(\.machineInfo, talk.machine.info)
         .task { await talk.open() }
         .onDisappear {
@@ -225,6 +227,8 @@ struct ChatScreen: View {
         VStack(spacing: Look.Gap.small) {
             VStack(spacing: Look.Gap.hair) {
                 if let problem = talk.problem { ProblemLine(text: problem) }
+                // While the sheet is open, that says it.
+                if sheet != .model, let problem = talk.choiceProblem { ProblemLine(text: problem).scrolls(above: max(60, room * 0.3)) }
                 if let notice = talk.takenNotice { ProblemLine(text: notice) }
                 if let notice = talk.machine.notice { ProblemLine(text: notice) }
             }
@@ -374,8 +378,11 @@ struct ChatScreen: View {
             let words = [Exact.shown(model), talk.effort].compactMap(\.self).joined(separator: ", ")
             Group {
                 if talk.canChoose {
-                    Button { sheet = .model } label: { Chip(text: words).frame(minHeight: 44).contentShape(.rect) }
-                        .accessibilityHint("Shows the models and efforts")
+                    Button { sheet = .model } label: {
+                        Chip(text: words).opacity(talk.isChanging ? 0.3 : 1).overlay { if talk.isChanging { ProgressView().controlSize(.small) } }
+                            .frame(minHeight: 44).contentShape(.rect)
+                    }
+                    .accessibilityValue(talk.isChanging ? ModelWords.changing : "").accessibilityHint("Shows the models and efforts")
                 } else {
                     Text(verbatim: words).font(.footnote.weight(.medium)).foregroundStyle(Look.quiet).frame(minHeight: 44)
                 }

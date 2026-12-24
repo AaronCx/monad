@@ -70,7 +70,8 @@ public enum ModelWords {
     /// No answer came.
     static func unsure(_ machine: String) -> String { "Not sure whether that counted. The mark shows what \(machine) said last." }
     /// The same where the chat is on neither the model of the tap nor on the one of before. Who chose that, and when, nobody knows.
-    static func unsure(on model: String, _ provider: String) -> String { "Not sure whether that counted. By the last news the chat is on \(holds(model, provider))." }
+    static func unsure(on model: String, _ provider: String) -> String { "Not sure whether that counted. \(lastNews(model, provider))" }
+    private static func lastNews(_ model: String, _ provider: String) -> String { "By the last news the chat is on \(holds(model, provider))." }
     private static func holds(_ model: String, _ provider: String) -> String { "\(Exact.shown(model)) (\(Exact.shown(provider)))" }
     /// Nor where the mark would not move.
     static let unsureAgain = "Not sure whether that counted. Choose it again."
@@ -98,6 +99,12 @@ public enum ModelWords {
     /// The sentence can read as before: perhaps only the address is another one.
     static func changedBeforeTheStart(_ machine: String) -> String { "The settings on \(machine) changed. Read this once more." }
     static let tooLateToStart = "\(cameTooLate) Start once more."
+
+    /// Where nobody sees any more which one was tapped, because the sheet was closed meanwhile.
+    public static let changing = "The model or effort is being changed."
+    static func didNotCount(_ why: String) -> String { "Your change of the model or effort did not count. \(why)" }
+    static let unsureChange = "Not sure whether your change of the model or effort counted."
+    static func unsureChange(on model: String, _ provider: String) -> String { "\(unsureChange) \(lastNews(model, provider))" }
 
     // MARK: A change, in the conversation
 

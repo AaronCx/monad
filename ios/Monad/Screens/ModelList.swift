@@ -118,12 +118,21 @@ struct AskingForModels: View {
 
     var body: some View {
         Titled(ModelWords.model) {
-            HStack(spacing: Look.Gap.small) {
-                ProgressView().controlSize(.small)
-                Text(ModelWords.asking(computer))
-            }
-            .font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair)
+            UnderWayLine(text: ModelWords.asking(computer))
         }
+    }
+}
+
+/// A `QuietLine` of something that is not over yet.
+struct UnderWayLine: View {
+    var text: String
+
+    var body: some View {
+        HStack(spacing: Look.Gap.small) {
+            ProgressView().controlSize(.small)
+            Text(text)
+        }
+        .font(.footnote).foregroundStyle(Look.quiet).padding(.horizontal, Look.Gap.hair).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

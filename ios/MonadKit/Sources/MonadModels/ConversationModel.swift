@@ -251,6 +251,9 @@ public final class ConversationModel: Identifiable {
     @ObservationIgnored private var isReadDue = false
     /// Another model or effort was tapped, and it is not known yet what came of it.
     public private(set) var isChoosing = false
+    /// The same for where nobody sees which one was tapped. Under the page that asks for a yes nothing is changed yet, and it says itself what it waits
+    /// for.
+    public var isChanging: Bool { isChoosing && agreement == nil }
     private var outcome: Outcome?
     @ObservationIgnored private let choosing: Shown<OnSheet>
     @ObservationIgnored private var secondLook: Task<Void, Never>?
@@ -505,6 +508,7 @@ public final class ConversationModel: Identifiable {
         screens = max(0, screens - 1)
         guard screens == 0 else { return }
         agreement = nil
+        choosing.end()
         queueRevision = UUID()
         stopFeed()
         link = .connecting
@@ -715,7 +719,8 @@ public final class ConversationModel: Identifiable {
     public func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, canSend else { return }
-        problem = nil
+        // Whoever writes on has read both.
+        (problem, outcome) = (nil, nil)
         machine.openedUnasked.remove(session)
         let same = taken.first { $0.prompt.text.utf8.elementsEqual(text.utf8) }
         var one = same.map { Outgoing(prompt: $0.prompt, state: .sending, after: $0.after) } ?? new(text)
@@ -750,7 +755,7 @@ public final class ConversationModel: Identifiable {
         case .unsure: isUnsure = true
         case .waiting, .sending, .sent, .queued, .withdrawn: return
         }
-        problem = nil
+        (problem, outcome) = (nil, nil)
         let place = queueUp(id, isUnsure: isUnsure, wasTakenBack: false)
         defer { leave(place) }
         set(line.first === place ? .sending : .waiting(isUnsure: isUnsure), of: id)
@@ -1553,6 +1558,17 @@ public final class ConversationModel: Identifiable {
         default: break
         }
     }
+    /// What went wrong with the last tap there, for the conversation: the sheet can be closed before the answer comes. Only what does not say itself
+    /// what it is about has other words here.
+    public var choiceProblem: String? {
+        switch outcome {
+        case .refused(let why): ModelWords.didNotCount(MachineModel.sentence(why))
+        case .unsureMove where isOvertaken, .unsureYes where isOvertaken: holder.map(ModelWords.unsureChange)
+        case .unsure, .unsureMove, .unsureAgain: optionsProblem == nil ? nil : ModelWords.unsureChange
+        case .overtaken, .unsureYes: optionsProblem
+        case .effortLost, .same, nil: nil
+        }
+    }
     /// What else came of the last tap there. Only for as long as it is so.
     public var optionsNotice: String? {
         switch outcome {
@@ -1704,7 +1720,7 @@ public final class ConversationModel: Identifiable {
             if waitsFor != nil { .same } else if case .effortLost = last { last } else { nil }
     }
 
-    /// For the sheet, when it goes: the problem and the notice were read by then. What comes of a tap after that stays for the next time.
+    /// For whoever closes the sheet: the problem and the notice were read by then. What comes of a tap after that is said in the conversation.
     public func forgetOptionsProblem() {
         outcome = nil
         choosing.end()

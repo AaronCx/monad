@@ -282,6 +282,8 @@ import Testing
         await screen.line.before("GET options") { throw URLError(.networkConnectionLost) }
         try await screen.open()
         try await eventually("nothing came") { screen.talk.optionsProblem == "Studio did not say what can be chosen." }
+        // In the conversation nobody asked for them.
+        #expect(screen.talk.choiceProblem == nil)
         #expect(screen.talk.modelGroups.isEmpty && !screen.talk.isAskingOptions && screen.talk.problem == nil)
         // The person asks once more.
         let gate = Gate()
@@ -531,6 +533,35 @@ import Testing
     }
 
     // MARK: What did not work
+
+    /// The sheet was closed before the answer came. In the conversation nothing else says what these words are about.
+    @Test func whatDidNotCountIsSaidWithoutTheSheetToo() async throws {
+        let screen = try await screen()
+        try await screen.open()
+        try await screen.isMarked("opus, high")
+        let words = "Your change of the model or effort did not count. Studio does not offer that model here. "
+            + "The list can be old, and the settings of a folder can leave models out. Choose another one."
+        func refuse() async {
+            await screen.host.refuse("PUT /sessions/*/options", 400, "model_unavailable")
+            #expect(await !screen.talk.choose(model: "sonnet"))
+        }
+        await refuse()
+        #expect(screen.talk.choiceProblem == words && screen.talk.problem == nil)
+        // Read, where the sheet was open.
+        screen.talk.forgetOptionsProblem()
+        #expect(screen.talk.choiceProblem == nil)
+        // Read, by who writes on.
+        await refuse()
+        await screen.send("go")
+        #expect(screen.talk.choiceProblem == nil && screen.talk.optionsProblem == nil)
+        await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) }
+        #expect(await !screen.talk.choose(model: "sonnet"))
+        #expect(screen.talk.choiceProblem == "Not sure whether your change of the model or effort counted.")
+        _ = try await screen.air.choose(model: "sonnet", effort: nil, in: screen.session)
+        try await screen.isMarked("sonnet, high")
+        #expect(screen.talk.choiceProblem == nil)
+        await screen.app.end()
+    }
 
     /// It is said where the model is chosen, and the list that it was chosen from is read again.
     @Test(arguments: [

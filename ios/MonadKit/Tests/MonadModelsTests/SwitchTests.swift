@@ -168,6 +168,8 @@ import Testing
     private typealias S = SwitchScreen
     private static let unsure = "Not sure whether that counted. The mark shows what Studio said last."
     private static func unsureOn(_ holds: String) -> String { "Not sure whether that counted. By the last news the chat is on \(holds)." }
+    /// The same in the conversation, where nothing else says what it is about.
+    private static let unsureChange = "Not sure whether your change of the model or effort counted."
     private static let gone = "Not offered on Studio now. Nothing changed."
     private static let nobody = "Studio did not say who would get this chat. Nothing changed."
 
@@ -264,8 +266,9 @@ import Testing
         await screen.host.set(providers: [S.Provider("pc", ["qwen"], address: "one")])
         #expect(await screen.talk.choose(claude) == .failed)
         #expect(screen.talk.optionsProblem == Self.gone && screen.marked == S.qwen && screen.talk.agreement == nil)
+        #expect(screen.talk.choiceProblem == "Your change of the model or effort did not count. \(Self.gone)")
         screen.talk.forgetOptionsProblem()
-        #expect(screen.rows == ["pc, on another computer: qwen"] && screen.talk.optionsProblem == nil)
+        #expect(screen.rows == ["pc, on another computer: qwen"] && screen.talk.optionsProblem == nil && screen.talk.choiceProblem == nil)
         await screen.end()
     }
 
@@ -307,12 +310,13 @@ import Testing
         else { await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) } }
         #expect(try await screen.tap(S.llama) == (didCount ? .done : .failed))
         #expect(screen.marked == (didCount ? S.llama : S.qwen) && screen.talk.optionsProblem == (didCount ? nil : Self.unsure))
+        #expect(screen.talk.choiceProblem == (didCount ? nil : Self.unsureChange))
         if !didCount {
             // By now it is so, whoever did it.
             _ = try await screen.air.choose(backend: S.llama, in: screen.session)
             await screen.talk.loadOptions()
             if !hasDetails { await screen.machine.find(screen.session, again: true) }
-            #expect(screen.marked == S.llama && screen.talk.optionsProblem == nil)
+            #expect(screen.marked == S.llama && screen.talk.optionsProblem == nil && screen.talk.choiceProblem == nil)
         }
         await screen.end()
     }
@@ -416,6 +420,7 @@ import Testing
         else { await screen.line.before("PUT options") { throw URLError(.networkConnectionLost) } }
         #expect(try await screen.tap(S.claude) == (didCount ? .done : .failed))
         #expect(screen.talk.optionsProblem == (didCount ? nil : "Not sure whether that counted. Choose it again."))
+        #expect(screen.talk.choiceProblem == (didCount ? nil : Self.unsureChange))
         if !didCount { #expect(try await screen.tap(S.claude) == .done) }
         try await screen.wentOut()
         #expect(screen.talk.optionsProblem == nil)
@@ -548,12 +553,13 @@ import Testing
         let llama = try screen.item(S.llama), later = isBack ? S.qwen : S.claude
         let choice = Task { await screen.talk.choose(llama) }
         try await eventually("changed") { await gate.isWaitedFor }
+        #expect(screen.talk.isChanging)
         _ = try await screen.air.choose(backend: later, in: screen.session)
         try await screen.rests()
         await gate.open()
         #expect(await choice.value == .failed)
         #expect(screen.marked == later && screen.talk.optionsProblem == Self.meanwhile(isBack ? "qwen (pc)" : "claude-x (Anthropic)"))
-        #expect(!screen.talk.isChoosing)
+        #expect(!screen.talk.isChoosing && !screen.talk.isChanging)
         await screen.end()
     }
 
@@ -567,6 +573,8 @@ import Testing
         await screen.host.withhold(nil)
         try await screen.rests()
         #expect(screen.marked == S.other && screen.talk.optionsProblem == Self.meanwhile("claude-y (Anthropic)"))
+        // It says itself what it is about.
+        #expect(screen.talk.choiceProblem == screen.talk.optionsProblem)
         // Nobody chose this one, and the next tap does.
         #expect(await screen.talk.choose(llama) == .done)
         #expect(screen.marked == S.llama && screen.talk.optionsProblem == nil)
@@ -617,6 +625,7 @@ import Testing
         #expect(await (isYes ? screen.talk.agree() : screen.talk.choose(item) == .done) == false)
         #expect(screen.marked == other && screen.talk.agreement == nil && !screen.talk.isChoosing)
         #expect(screen.talk.optionsProblem == Self.unsureOn(isYes ? "llama (pc)" : "claude-x (Anthropic)"))
+        #expect(screen.talk.choiceProblem == "\(Self.unsureChange) By the last news the chat is on \(isYes ? "llama (pc)" : "claude-x (Anthropic)").")
         await screen.end()
     }
 
@@ -959,6 +968,18 @@ import Testing
         #expect(screen.pauses.waiting.isEmpty && screen.rows.count == 3)
         screen.talk.forgetOptionsProblem()
         #expect(screen.rows.count == 2)
+        await screen.end()
+    }
+
+    /// The conversation can go with the sheet still open, as after a tap on a notification. Nobody closes the sheet then.
+    @Test func withTheLastScreenThePersonHasChosen() async throws {
+        let screen = try await S()
+        screen.talk.touched(stays: true)
+        await screen.host.set(providers: [S.Provider("openrouter", ["gpt"], hasKey: true)] + S.settings())
+        await screen.machine.refresh()
+        #expect(screen.rows.count == 2)
+        await screen.talk.close()
+        #expect(screen.rows.count == 3)
         await screen.end()
     }
 

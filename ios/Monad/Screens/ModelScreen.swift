@@ -30,8 +30,9 @@ struct ModelScreen: View {
         }
         .background { Look.page.ignoresSafeArea() }
         // Below, where they move no row and are in sight wherever the tap was.
-        .bottomBar(isShown: problem != nil || !notices.isEmpty) {
+        .bottomBar(isShown: isChangingUnseen || problem != nil || !notices.isEmpty) {
             VStack(spacing: Look.Gap.small) {
+                if isChangingUnseen { UnderWayLine(text: ModelWords.changing) }
                 if let problem { ProblemLine(text: problem) }
                 ForEach(notices, id: \.self) { QuietLine(text: $0) }
             }
@@ -46,14 +47,12 @@ struct ModelScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .closeButton()
         .task { await talk.optionsOpened() }
-        .onDisappear { talk.forgetOptionsProblem() }
     }
 
     private var list: some View {
         ModelList(
             groups: talk.modelGroups, marked: talk.markedModel, busy: talk.isChoosing ? tapped : nil,
-            // Of a change from before the sheet was closed nobody knows here which row it is.
-            canChoose: talk.canChoose && !(talk.isChoosing && tapped == nil),
+            canChoose: talk.canChoose && !isChangingUnseen,
             efforts: talk.showsEfforts
                 ? EffortChoice(values: talk.efforts, marked: talk.markedEffort, canBeDefault: talk.canChooseDefault, note: talk.effortsNote) {
                     choose(.effort($0), effort: $0)
@@ -79,11 +78,15 @@ struct ModelScreen: View {
         var efforts: [String]
         var notes: [String?]
         var foot: [String?]
+        var isChanging: Bool
     }
     private var places: Places {
-        Places(groups: talk.modelGroups, efforts: talk.efforts, notes: [talk.turnNote, talk.effortsNote], foot: [problem] + notices)
+        Places(
+            groups: talk.modelGroups, efforts: talk.efforts, notes: [talk.turnNote, talk.effortsNote], foot: [problem] + notices, isChanging: isChangingUnseen)
     }
 
+    /// A change from before the sheet was closed is under way, and nobody knows here which row that was.
+    private var isChangingUnseen: Bool { talk.isChanging && tapped == nil }
     /// That there is no list stands in its place.
     private var problem: String? { talk.modelGroups.isEmpty ? nil : talk.optionsProblem }
     /// What else came of the last tap, and why nothing can be chosen.
