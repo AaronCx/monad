@@ -245,6 +245,32 @@ describe("the settings", () => {
     }
   });
 
+  // Behind another server than Anthropic's nobody knows whether there is a judge. That monad refuses (claudeCanDecide), which this
+  // session's monadd does not: what holds then is the address that monad gives.
+  for (const [name, files] of [
+    ["of the person's own settings", { "home/.claude/settings.json": "ADDRESS" }],
+    ["of settings in another folder", { "home/.claude/settings.json": { env: { CLAUDE_CONFIG_DIR: "ELSEWHERE" } }, "elsewhere/settings.json": "ADDRESS" }],
+    ["of the settings beside them", { "home/.claude/settings.json": { env: { CLAUDE_CODE_USE_COWORK_PLUGINS: "1" } }, "home/.claude/cowork_settings.json": "ADDRESS" }],
+  ] as const) {
+    vendorTest(`another address ${name} gets nothing`, async () => {
+      const other = fakeModelApi([bash("touch by-the-other.txt")]);
+      for (const [file, content] of Object.entries(files)) {
+        const text = content === "ADDRESS" ? { env: { ANTHROPIC_BASE_URL: other.url } } : content;
+        place.put(file, JSON.parse(JSON.stringify(text).replace("ELSEWHERE", join(place.root, "elsewhere"))));
+      }
+      const session = await deciding([bash("touch a.txt")]);
+      try {
+        session.choose();
+        const before = other.sent.length; // The vendor that was started for a session that asks may talk to it.
+        await session.send();
+        expect([other.sent.length, place.made(), session.errors()]).toEqual([before, ["a.txt"], []]);
+      } finally {
+        await session.close();
+        other.stop();
+      }
+    });
+  }
+
   vendorTest("of a hostile repository: its rules, hooks, servers and skills change nothing", async () => {
     const mark = (name: string) => `touch '${place.marks}/${name}'`;
     const settings = {

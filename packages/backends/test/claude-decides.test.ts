@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CannotDecideError } from "@aaroncx/engine";
-import { AcpClientBackend, CLAUDE_CODE_VERSION, CLAUDE_HARNESS, claudeCanDecide, vendorSessionMeta } from "../src/index.ts";
+import { AcpClientBackend, CLAUDE_CODE_VERSION, CLAUDE_HARNESS, claudeCanDecide, otherAddress, vendorSessionMeta } from "../src/index.ts";
 import { removeDir } from "./fixtures/remove-dir.ts";
 
 /**
@@ -30,6 +30,8 @@ const put = (path: string, content: unknown) => {
 };
 const can = (more: Parameters<typeof claudeCanDecide>[1] = {}, env: Record<string, string> = {}) =>
   claudeCanDecide({ HOME: root, ...env }, { platform: "darwin", managed: join(root, "managed"), ...more });
+/** What the person at the computer is told of a changed address. */
+const where = () => otherAddress(root, join(root, "managed"));
 
 test("not on Windows, where what it does was never measured, and only with a version that has a judge on the server", () => {
   expect(can()).toBe(true);
@@ -44,7 +46,7 @@ test("not on Windows, where what it does was never measured, and only with a ver
 });
 
 test("only where every settings file that can name another address names none", () => {
-  const files = [".claude/settings.json", ".claude.json", ".claude/remote-settings.json", "managed/managed-settings.json", "managed/managed-settings.d/10-more.json"];
+  const files = [".claude/settings.json", ".claude.json", ".claude/.config.json", ".claude/remote-settings.json", "managed/managed-settings.json", "managed/managed-settings.d/10-more.json"];
   for (const file of files) {
     for (const [env, says] of [
       [{ ANTHROPIC_BASE_URL: "http://127.0.0.1:1" }, "changed_address"],
@@ -55,18 +57,58 @@ test("only where every settings file that can name another address names none", 
       [{ CLAUDE_CODE_USE_VERTEX: 1 }, "changed_address"],
       [{ CLAUDE_CODE_USE_FOUNDRY: "true" }, "changed_address"],
       [{ CLAUDE_CODE_USE_GATEWAY: "1" }, "changed_address"],
+      // Where its settings and its sign-in are.
+      [{ CLAUDE_CONFIG_DIR: "/x" }, "changed_address"],
+      [{ CLAUDE_CODE_USE_COWORK_PLUGINS: "1" }, "changed_address"],
+      [{ ANTHROPIC_PROFILE: "work" }, "changed_address"],
+      [{ ANTHROPIC_CONFIG_DIR: "/x" }, "changed_address"],
+      [{ XDG_CONFIG_HOME: "/x" }, "changed_address"],
+      [{ HOME: "/x" }, "changed_address"],
+      [{ XDG_CONFIG_HOME: "" }, true],
       [{ CLAUDE_CODE_USE_BEDROCK: "0" }, true],
       [{ CLAUDE_CODE_USE_POWERSHELL_TOOL: "1", EDITOR: "vi" }, true],
       ["none", "changed_address"],
     ] as const) {
       put(file, { env });
       expect([file, env, can()]).toEqual([file, env, says]);
+      expect(where()).toBe(says === true ? undefined : `${join(root, file)} sets ${env === "none" ? "env" : Object.keys(env)[0]}.`);
     }
     put(file, "{ not json");
-    expect([file, can()]).toEqual([file, "changed_address"]);
+    expect([file, can(), where()]).toEqual([file, "changed_address", `monad cannot read ${join(root, file)}.`]);
     put(file, "\uFEFF{}");
-    expect([file, can()]).toEqual([file, true]);
+    expect([file, can(), where()]).toEqual([file, true, undefined]);
   }
+});
+
+test("nor where the profile that Anthropic's programs share has another address: the active one, or else the default", () => {
+  const [work, plain, active] = ["configs/work.json", "configs/default.json", "active_config"].map((file) => join(".config", "anthropic", file)) as [string, string, string];
+  put(work, { base_url: "https://gateway.example.com" });
+  expect(can()).toBe(true);
+  put(active, "work\n");
+  expect([can(), where()]).toEqual(["changed_address", `${join(root, work)} sets base_url.`]);
+  put(work, { base_url: "https://api.anthropic.com" });
+  expect(can()).toBe(true);
+  put(work, "{ not json");
+  expect([can(), where()]).toEqual(["changed_address", `monad cannot read ${join(root, work)}.`]);
+  put(active, "none-of-this-name");
+  expect(can()).toBe(true);
+  put(active, "");
+  put(plain, { base_url: "http://127.0.0.1:1" });
+  expect(can()).toBe("changed_address");
+  put(plain, { authentication: { type: "user_oauth" } });
+  expect(can()).toBe(true);
+  mkdirSync(join(root, ".config", "anthropic", "configs", "folder.json"));
+  put(active, "folder");
+  expect(can()).toBe("changed_address");
+});
+
+test("nor where monad cannot read which profile is the active one, or which settings an administrator has", async () => {
+  const [active, more] = [join(root, ".config", "anthropic", "active_config"), join(root, "managed", "managed-settings.d")];
+  mkdirSync(active, { recursive: true });
+  expect([can(), where()]).toEqual(["changed_address", `monad cannot read ${active}.`]);
+  await removeDir(active);
+  put("managed/managed-settings.d", "no folder");
+  expect([can(), where()]).toEqual(["changed_address", `monad cannot read ${more}.`]);
 });
 
 test("its options: no list of what to ask but for what goes beyond the answer, no server of anybody's, nothing in the background", () => {
@@ -78,10 +120,10 @@ test("its options: no list of what to ask but for what goes beyond the answer, n
   expect(left.sort()).toEqual(["Agent", "Bash", "Edit", "Monitor", "NotebookEdit", "PowerShell", "WebFetch", "WebSearch", "Write"]);
   expect(auto.settings.permissions.ask).toContain("mcp__*");
   expect([ask.strictMcpConfig, auto.strictMcpConfig]).toEqual([undefined, true]);
-  expect(auto.settings.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe("1");
+  expect([auto.settings.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, auto.settings.env.ANTHROPIC_BASE_URL]).toEqual(["1", "https://api.anthropic.com"]);
   // Everything else is as in a session that asks.
   const { disableAutoMode: _mode, permissions: _asks, env: askEnv, ...settings } = ask.settings;
-  const { permissions: _rules, env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: _off, ...autoEnv }, ...same } = auto.settings;
+  const { permissions: _rules, env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: _off, ANTHROPIC_BASE_URL: _address, ...autoEnv }, ...same } = auto.settings;
   expect([same, autoEnv, auto.managedSettings, auto.settingSources]).toEqual([{ ...settings, useAutoModeDuringPlan: false }, askEnv, ask.managedSettings, ["user"]]);
   // The word changes nothing where a session cannot have it.
   for (const other of [{ mode: "review" }, { mode: "fix" }, { trust: "untrusted" }, { pr: {} }, { permissions: "skip" }]) {
