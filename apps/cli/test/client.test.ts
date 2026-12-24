@@ -46,6 +46,8 @@ function onTerminal(renderer?: Renderer) {
   const [input, output] = [Object.getOwnPropertyDescriptors({ isTTY: stdin.isTTY, setRawMode: stdin.setRawMode }), { isTTY: stdout.isTTY, columns: stdout.columns, rows: stdout.rows }];
   Object.assign(stdin, { isTTY: true, setRawMode: () => stdin });
   Object.assign(stdout, { isTTY: true, columns: 110, rows: 24 });
+  // An open terminal keeps the program going, and with it a timer that does not do so by itself (unref).
+  const open = setInterval(() => {}, 1000);
   return {
     lines,
     session: new InteractiveSession(renderer ?? keeping(lines), folder),
@@ -60,6 +62,7 @@ function onTerminal(renderer?: Renderer) {
       Object.assign(stdin, { isTTY: input.isTTY?.value, setRawMode: input.setRawMode?.value });
       Object.assign(stdout, output);
       stdin.pause();
+      clearInterval(open);
     },
   };
 }
