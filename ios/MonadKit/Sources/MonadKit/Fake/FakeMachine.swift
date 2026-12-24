@@ -306,12 +306,12 @@ public actor FakeMachine: Transport {
     /// The next request of this kind arrives and is done, and the line breaks before the phone has a word of the answer.
     public func loseAnswer(to route: String) { plans.append(Plan(route: route, fate: .lost)) }
 
-    /// The computer says no event of this name any more, nor of the other one, until the next call. monadd leaves nothing out of a log, so the
+    /// The computer says no event of these names any more, until the next call. monadd leaves nothing out of a log, so the
     /// streams that have a hole then end in the same step, unless theirs stays withheld: whatever came next on one of them would hide it from the
     /// phone for good.
-    public func withhold(_ event: String?, _ other: String? = nil) {
+    public func withhold(_ events: String?...) {
         let before = withheld
-        withheld = Set([event, other].compactMap(\.self))
+        withheld = Set(events.compactMap(\.self))
         if !before.isSubset(of: withheld) { hangUp(\.hasHole) }
     }
 

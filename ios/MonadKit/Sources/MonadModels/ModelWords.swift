@@ -63,6 +63,10 @@ public enum ModelWords {
     /// The same for a chat that can go to another provider: a message whose answer has not begun goes along.
     static let nextUsesTheNewOne = "The answer under way can still come from the model of before. The next message uses the new one."
     static func notOfferedNow(_ machine: String) -> String { "Not offered on \(machine) now. Nothing changed." }
+    /// The tap changed nothing, or not for long. The log has the provider in the same place.
+    static func overtaken(by model: String, _ provider: String?) -> String {
+        "Somebody chose another model meanwhile: \(Exact.shown(model))\(provider.map { " (\(Exact.shown($0)))" } ?? "")."
+    }
     /// No answer came.
     static func unsure(_ machine: String) -> String { "Not sure whether that counted. The mark shows what \(machine) said last." }
     /// Nor where the mark would not move.

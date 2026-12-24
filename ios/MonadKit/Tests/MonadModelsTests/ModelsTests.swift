@@ -1422,7 +1422,7 @@ private struct SlowKey: DeviceKey {
         #expect(await machine.mark(sessions[3], pinned: true) == nil)
         #expect(machine.summary(of: sessions[3])?.pinned == true)
         await studio.letGo()
-        await find.value
+        _ = await find.value
         #expect(machine.summary(of: sessions[3])?.pinned == true)
         await app.end()
     }
@@ -1445,7 +1445,7 @@ private struct SlowKey: DeviceKey {
         #expect(await machine.rename(session, to: "b") == nil)
         #expect(machine.summary(of: session)?.state == .running)
         await studio.letGo()
-        await find.value
+        _ = await find.value
         #expect(machine.summary(of: session)?.state == .idle)
         await app.end()
     }

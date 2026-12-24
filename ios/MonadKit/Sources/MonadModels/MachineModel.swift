@@ -858,26 +858,29 @@ public final class MachineModel: Identifiable {
     }
 
     /// What a session is has to be known before anything is sent to it. The news say it of one that is on the list, and nothing
-    /// of an archived one, so that is asked for again. `again`: also of one that is on the list, where that can be old.
-    func find(_ session: String, again: Bool = false) async {
+    /// of an archived one, so that is asked for again. `again`: also of one that is on the list, where that can be old. Gives what the computer
+    /// answered, also where the news know better.
+    @discardableResult
+    func find(_ session: String, again: Bool = false) async -> SessionSummary? {
         var isListed: Bool { sessions.contains { $0.id == session } }
-        guard again || !isListed else { return }
+        guard again || !isListed else { return nil }
         while !Task.isCancelled {
             let asked = hearings
-            guard let found = try? await client.session(session) else { return }
+            guard let found = try? await client.session(session) else { return nil }
             guard isOlder(found, asked: asked) else {
                 // Something was heard of it meanwhile. It can be an earlier state, and nothing would correct that where no news come.
-                if isListed { return }
+                if isListed { return found }
                 continue
             }
             // Two can be under way, and the earlier answer can come last.
-            guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return }
+            guard found.lastSeq >= summary(of: session)?.lastSeq ?? 0 else { return found }
             others[session] = found
-            guard isListed else { return }
+            guard isListed else { return found }
             put(found, asked: asked)
             try? await store.save([found])
-            return
+            return found
         }
+        return nil
     }
 
     /// The same one for as long as someone has it, so that two screens of it are never two connections.

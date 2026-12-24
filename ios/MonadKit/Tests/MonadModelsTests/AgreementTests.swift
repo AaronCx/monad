@@ -317,7 +317,7 @@ import Testing
     }
 
     /// Neither the options nor the news say it, only the log, and there somebody else can have chosen since. The mark goes by that, and so does what
-    /// VoiceOver hears of it.
+    /// VoiceOver hears of it. Then the chat does not go on at the model of this yes, although that counted.
     @Test(arguments: [true, false]) func onlyTheLogSaysThatItCounted(isChosenSince: Bool) async throws {
         let screen = try await S(), name = isChosenSince ? "claude-y" : "claude-x"
         try await screen.opens(S.claude)
@@ -327,8 +327,9 @@ import Testing
             if isChosenSince { try await screen.airAgrees(to: S.other) }
             throw URLError(.networkConnectionLost)
         }
-        #expect(await screen.talk.agree())
-        #expect(screen.talk.agreement == nil && screen.marked == (isChosenSince ? S.other : S.claude) && screen.talk.optionsProblem == nil)
+        #expect(await screen.talk.agree() == !isChosenSince)
+        #expect(screen.talk.agreement == nil && screen.marked == (isChosenSince ? S.other : S.claude))
+        #expect(screen.talk.optionsProblem == (isChosenSince ? Self.meanwhile("claude-y (Anthropic)") : nil))
         #expect(screen.talk.spokenChoice == "\(name) is chosen, Anthropic, paid by use")
         await screen.end()
     }
@@ -418,6 +419,80 @@ import Testing
         #expect(await screen.talk.agree())
         #expect(screen.talk.agreement == nil && screen.marked == S.claude)
         #expect(await screen.log(.optionsChanged).count == 1)
+        await screen.end()
+    }
+
+    private static func meanwhile(_ name: String) -> String { "Somebody chose another model meanwhile: \(name)." }
+
+    /// The computer looks for the model of the page, and another choice is taken before that is over. The page goes, the chat is at the other one, and
+    /// nobody has agreed to anything by this yes.
+    @Test(arguments: [true, false], [[], ["details-v1"]] as [Set<String>]) func aYesThatWasOvertaken(isNewsFirst: Bool, lacks: Set<String>) async throws {
+        let screen = try await S(lacks: lacks), claude = try screen.item(S.claude)
+        try await screen.opens(S.claude)
+        #expect(try await screen.isOvertaken(asking: "claude-x", by: S.llama, isNewsFirst: isNewsFirst) { await screen.talk.agree() } == false)
+        #expect(screen.talk.agreement == nil && screen.marked == S.llama && !screen.talk.isChoosing)
+        #expect(screen.talk.optionsProblem == Self.meanwhile("llama (pc)") && screen.talk.spokenChoice == "llama is chosen, pc, on another computer")
+        await screen.host.withhold(nil)
+        try await screen.rests()
+        #expect(screen.talk.optionsProblem == Self.meanwhile("llama (pc)"))
+        // The next tap asks again, and nothing was signed twice for it.
+        #expect(await screen.talk.choose(claude) == .asks)
+        #expect(screen.talk.agreement?.canSign == false && screen.talk.optionsProblem == nil && screen.read.reasons == [Self.reason])
+        try await screen.reads()
+        #expect(await screen.talk.agree())
+        #expect(screen.marked == S.claude && screen.read.reasons.count == 2)
+        await screen.end()
+    }
+
+    /// It counted, and another choice came before its answer did.
+    @Test(arguments: [true, false], [[], ["details-v1"]] as [Set<String>]) func aLaterChoiceBeforeTheAnswerToAYes(isBack: Bool, lacks: Set<String>) async throws {
+        let screen = try await S(lacks: lacks), later = isBack ? S.qwen : S.llama
+        try await screen.opens(S.claude)
+        await screen.line.after("POST provider") {
+            _ = try await screen.air.choose(backend: later, in: screen.session)
+            try await screen.rests()
+        }
+        #expect(await !screen.talk.agree())
+        #expect(screen.talk.agreement == nil && screen.marked == later)
+        #expect(screen.talk.optionsProblem == Self.meanwhile(isBack ? "qwen (pc)" : "llama (pc)"))
+        await screen.end()
+    }
+
+    /// Whether the lost yes counted, only the log says. That another choice holds, the computer says in any case. `isBack`: that is the model of
+    /// before, and where the yes is not in the log it holds because nothing changed.
+    @Test(arguments: [true, false], [true, false]) func aLostAnswerAndAnotherChoice(didCount: Bool, isBack: Bool) async throws {
+        let screen = try await S(), later = isBack ? S.qwen : S.llama
+        try await screen.opens(S.claude)
+        await screen.host.withhold("event", "session")
+        let lose: Line.Event = {
+            _ = try await screen.air.choose(backend: later, in: screen.session)
+            throw URLError(.networkConnectionLost)
+        }
+        if didCount { await screen.line.after("POST provider", lose) } else { await screen.line.before("POST provider", lose) }
+        #expect(await !screen.talk.agree())
+        #expect(screen.talk.agreement == nil && screen.marked == later)
+        #expect(screen.talk.optionsProblem == (isBack ? didCount ? Self.meanwhile("qwen (pc)") : Self.unsure : Self.meanwhile("llama (pc)")))
+        await screen.end()
+    }
+
+    /// The options and the log are asked for at once after a lost answer, and somebody chooses between the two. The later one of them counts.
+    @Test(arguments: [true, false]) func theLogAndTheOptionsAreNotOfOneMoment(isLogLater: Bool) async throws {
+        let screen = try await S(), gate = Gate()
+        try await screen.opens(S.claude)
+        await screen.host.withhold("event", "session")
+        let (first, second) = isLogLater ? ("GET options", "GET events") : ("GET events", "GET options")
+        await screen.line.after("POST provider") {
+            if isLogLater { _ = try await screen.air.choose(backend: S.qwen, in: screen.session) }
+            await screen.line.after(first) { await gate.open() }
+            await screen.line.before(second) {
+                await gate.wait()
+                _ = try await screen.air.choose(backend: isLogLater ? S.claude : S.qwen, in: screen.session)
+            }
+            throw URLError(.networkConnectionLost)
+        }
+        #expect(await screen.talk.agree() == isLogLater)
+        #expect(screen.talk.agreement == nil && screen.marked == (isLogLater ? S.claude : S.qwen))
+        #expect(screen.talk.optionsProblem == (isLogLater ? nil : Self.meanwhile("qwen (pc)")))
         await screen.end()
     }
 }

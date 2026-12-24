@@ -127,8 +127,10 @@ public final class ConversationModel: Identifiable {
         case effortLost
         /// It is as it was.
         case same
-        /// No answer came to the change to this model of monad's own loop, by its whole id.
-        case unsureMove(String)
+        /// The computer took the change to this model of monad's own loop, by its whole id, and another choice than that holds.
+        case overtaken(String)
+        /// No answer came to such a change. With what the chat was on.
+        case unsureMove(String, before: String?)
         /// Nor to the one that the chat is on, which was to send this message.
         case unsureAgain(String)
         /// Nor to the yes on this page.
@@ -1475,11 +1477,26 @@ public final class ConversationModel: Identifiable {
         case .refused(let why): return why
         // A later answer can show that it did.
         case .unsure(let change, let before) where options.map({ !$0.has(change) || $0.runsOn == before }) ?? true: return ModelWords.unsure(machine.name)
-        case .unsureMove(let backend) where present != backend: return ModelWords.unsure(machine.name)
+        case _ where isOvertaken: return overtakenWords
+        case .unsureMove(let backend, _) where present != backend: return ModelWords.unsure(machine.name)
         case .unsureAgain(let message) where machine.heldIds(in: session)?.contains(message) == true: return ModelWords.unsureAgain
         case .unsureYes(let yes) where !yes.isDone(on: present) && !items.contains(where: { isRow($0.row, of: yes) }): return ModelWords.unsureYes(machine.name)
         default: return options == nil && hasMissedOptions ? ModelWords.noOptions(machine.name) : nil
         }
+    }
+    /// Whether the chat is on a model that somebody else chose, whatever became of the choice here. Where it is on the one of before and no answer
+    /// came, nobody knows.
+    private var isOvertaken: Bool {
+        switch outcome {
+        case .overtaken(let backend): present != backend
+        case .unsureMove(let backend, let before): present != backend && present != before
+        case .unsureYes(let yes): present != yes.backend && present != yes.before
+        default: false
+        }
+    }
+    private var overtakenWords: String? {
+        guard let present, let loop = LoopModel(present) else { return nil }
+        return ModelWords.overtaken(by: entries.entry(present)?.models?.first?.name ?? loop.model, provided(present)?.name ?? loop.provider)
     }
     /// What else came of the last tap there. Only for as long as it is so.
     public var optionsNotice: String? {
@@ -1643,7 +1660,7 @@ public final class ConversationModel: Identifiable {
         touched()
         // The marked one sends what waits for a choice, and without that it would change nothing. The list and the news come one after the other, and
         // either can be old.
-        let due = due, isMarked = item.backend == present
+        let (due, before, last) = (due, present, lastChoice), isMarked = item.backend == before
         if isMarked, due == nil, now.backend == present || now.backend == newsBeforeOptions?.backend {
             outcome = nil
             return .done
@@ -1652,13 +1669,13 @@ public final class ConversationModel: Identifiable {
         optionsOrder.drop()
         let choice: Choice
         do {
-            await take(try await machine.client.choose(backend: item.backend, in: session), of: item.backend, after: now)
-            choice = .done
+            let answer = try await machine.client.choose(backend: item.backend, in: session)
+            choice = await take(answer, of: item.backend, after: now, last) ? .done : .failed
         } catch {
             if error.needsAgreement {
                 choice = await ask(about: item.backend) ? .asks : .failed
             } else if error.mayHaveRun {
-                choice = await didCount(item.backend, for: isMarked ? due : nil) ? .done : .failed
+                choice = await didCount(item.backend, before: before, for: isMarked ? due : nil) ? .done : .failed
             } else {
                 await refused(error)
                 choice = .failed
@@ -1680,7 +1697,7 @@ public final class ConversationModel: Identifiable {
     @discardableResult
     public func agree() async -> Bool {
         guard let page = agreement, let yes, page.canSign, whyNoYes == nil, !isChoosing else { return false }
-        let (now, due) = (summary, due)
+        let (now, due, last) = (summary, due, lastChoice)
         (isChoosing, outcome) = (true, nil)
         agreement?.isBusy = true
         optionsOrder.drop()
@@ -1689,12 +1706,12 @@ public final class ConversationModel: Identifiable {
             let answer = try await machine.client.agree(
                 page.entry, in: session, machine: machine.name, mayAsk: { self.agreement?.isRead == true && self.screens > 0 && self.machine.isOn },
                 onSending: { isOut = $0 })
-            await take(answer, of: page.entry.id, after: now)
-            isDone = true
+            isDone = await take(answer, of: page.entry.id, after: now, last)
+            agreement = nil
         } catch {
             isDone = await counted(yes, despite: error, isOut: isOut)
+            if isDone { agreement = nil }
         }
-        if isDone { agreement = nil }
         await chosen(isDone: isDone, for: due)
         return isDone
     }
@@ -1702,20 +1719,27 @@ public final class ConversationModel: Identifiable {
     /// Nothing is sent, and nothing is remembered: the next tap on that model asks again.
     public func notNow() { if agreement?.isBusy == false { agreement = nil } }
 
-    /// The answer to a change. A computer without details-v1 does not say in it what the chat is on, so that is what was asked for, and from then on
-    /// what the session says.
-    private func take(_ answer: SessionOptions, of backend: String, after now: SessionSummary?) async {
+    /// The answer to a change, and whether the chat is on that model. The computer names another one where somebody chose that while it looked for this
+    /// one. A computer without details-v1 does not name any, so the session is asked, and where that says nothing the change counted. `now` and `last`
+    /// are what the news had said at the tap: a choice that they told of since then can be later than the answer.
+    private func take(_ answer: SessionOptions, of backend: String, after now: SessionSummary?, _ last: Int64) async -> Bool {
         (options, newsBeforeOptions) = (answer, now)
-        guard answer.backend == nil else { return }
-        options?.backend = backend
-        await machine.find(session, again: true)
+        if answer.backend == nil {
+            options?.backend = await machine.find(session, again: true)?.backend ?? backend
+        } else if lastChoice != last || summary?.backend != now?.backend {
+            await readOptions()
+        }
+        if present == backend { return true }
+        outcome = .overtaken(backend)
+        return false
     }
 
-    /// After a tap: what waits for this choice waits no more, or the computer says what else it waits for.
+    /// After a tap: what waits for this choice waits no more, or the computer says what else it waits for. The choice of somebody else that holds in
+    /// its place has sent it too.
     private func chosen(isDone: Bool, for due: Due?) async {
         isChoosing = false
         if isReadDue { Task { await loadOptions() } }
-        guard isDone else { return }
+        guard isDone || isOvertaken else { return }
         chose(due)
         await checkHold()
     }
@@ -1731,23 +1755,29 @@ public final class ConversationModel: Identifiable {
     }
 
     /// Whether a change counted to which no answer came. That the chat is on this model says nothing when it was at the tap. Then it was to send a
-    /// message, that of `due`, and only the queue knows.
-    private func didCount(_ backend: String, for due: Due?) async -> Bool {
-        if let message = due?.message, backend == present {
-            if let queue = try? await machine.client.queue(in: session, signatures: false), !queue.held || !queue.prompts.contains(where: { $0.id == message }) { return true }
-            outcome = .unsureAgain(message)
+    /// message, that of `due`, and only the queue knows, unless the chat is on another one by now.
+    private func didCount(_ backend: String, before: String?, for due: Due?) async -> Bool {
+        let now = await readPresent()
+        guard let message = due?.message else {
+            if present == backend { return true }
+            outcome = .unsureMove(backend, before: before)
             return false
         }
-        if await readPresent() == backend { return true }
-        outcome = .unsureMove(backend)
+        if let now, now != backend {
+            outcome = .overtaken(backend)
+            return false
+        }
+        let queue = now == nil ? nil : try? await machine.client.queue(in: session, signatures: false)
+        if let queue, !queue.held || !queue.prompts.contains(where: { $0.id == message }) { return true }
+        outcome = .unsureAgain(message)
         return false
     }
 
-    /// What the chat is on now. Nil when no answer came.
+    /// What the chat is on now. Nil when no answer came. A computer without details-v1 says it only of the session.
     private func readPresent() async -> String? {
         guard await readOptions() else { return nil }
-        if options?.backend == nil { await machine.find(session, again: true) }
-        return present
+        if options?.backend == nil { options?.backend = await machine.find(session, again: true)?.backend }
+        return options?.backend
     }
 
     /// Opens the page for this model, with who gets the chat and what stands for that as one entry has them now. Nothing was changed yet, so without
@@ -1776,14 +1806,20 @@ public final class ConversationModel: Identifiable {
         case _ where failure.needsAgreement: _ = await ask(about: yes.backend, note: ModelWords.settingsChanged(machine.name))
         case _ where failure.mayHaveRun:
             async let log = try? machine.client.events(of: session)
-            let now = await readPresent(), changes = await log?.events.filter { $0.kind == .optionsChanged }.map { (at: $0.seq, to: OptionsChanged(payload: $0.payload)) } ?? []
-            if yes.isDone(on: now) { return true }
-            if changes.contains(where: { yes.isDone(by: $0.to, at: $0.at, mine: deviceId) }) {
+            var now = await readPresent()
+            let changes = await log?.events.filter { $0.kind == .optionsChanged }.map { (at: $0.seq, to: OptionsChanged(payload: $0.payload)) } ?? []
+            let isInLog = changes.contains { yes.isDone(by: $0.to, at: $0.at, mine: deviceId) }
+            if isInLog, let last = changes.last?.to?.backend {
+                // The two were asked for at once, and a choice can lie between them.
+                if now != nil, now != last { now = await readPresent() }
                 // Without the options only the log says what the chat is on, and there can be a later choice in it.
-                if now == nil { options?.backend = changes.last?.to?.backend }
-                return true
+                if now == nil {
+                    now = last
+                    options?.backend = last
+                }
             }
-            (agreement, outcome) = (nil, .unsureYes(yes))
+            if yes.isDone(on: now) || isInLog && now == yes.backend { return true }
+            (agreement, outcome) = (nil, isInLog && now != nil ? .overtaken(yes.backend) : .unsureYes(yes))
         default:
             agreement = nil
             await refused(failure)
