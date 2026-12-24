@@ -707,6 +707,21 @@ describe.skipIf(WINDOWS)("on a pseudo terminal", () => {
     expect(screen()).toContain("raw: false");
   });
 
+  test("a terminal that is to show nothing while something runs does so only then, also where that fails", async () => {
+    const module = JSON.stringify(new URL("../src/terminal.ts", import.meta.url).href);
+    const { proc, screen } = run("-e", `
+      import { processTerminal } from ${module};
+      const terminal = processTerminal();
+      const look = () => console.log(Bun.spawnSync(["stty", "-a"], { stdin: "inherit" }).stdout.toString().match(/-?\\b(echo|icanon|isig)\\b/g).toSorted().join());
+      await terminal.unseen(async () => look());
+      look();
+      await terminal.unseen(() => terminal.quietly(Promise.reject(new Error("no")))).catch(() => {});
+      look();
+    `);
+    expect(await proc.exited).toBe(0);
+    expect(screen().trim().split(/\s+/)).toEqual(["-echo,icanon,isig", "echo,icanon,isig", "echo,icanon,isig"]);
+  });
+
   test("Ctrl-C at the key ends the command with 130, and the file is as it was", async () => {
     const run = inTerminal("model", "add", "openai");
     await run.isAsked("paste it: ");

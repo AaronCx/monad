@@ -103,7 +103,7 @@ describe.skipIf(NOT_HERE)("a key", () => {
       ].join("\n"),
     );
     expect(screen).toContain("Type a number from 1 to 8, or Enter for none.\n");
-    expect(screen).toContain("opencode asks for your Anthropic key now. What you type goes to opencode alone: monad neither sees nor keeps it.\n");
+    expect(screen).toContain("In a moment opencode asks for your Anthropic key. What you type goes to opencode alone: monad neither sees nor keeps it.\n");
     expect(screen).toEndWith(
       [
         "opencode is signed in with Anthropic for monad. Whether the key is right shows with your first message: nobody has asked Anthropic yet.",
@@ -134,6 +134,26 @@ describe.skipIf(NOT_HERE)("a key", () => {
     expect([...asked()]).toEqual(name === "openrouter" ? ["openrouter.ai:443"] : []);
   });
 
+  test("that is typed or pasted before opencode asks for it is never on the screen, and goes to opencode where monad has said that it comes", async () => {
+    const said = "opencode asks for your Anthropic key";
+    // Whoever knows what comes pastes it while monad still looks how opencode stands, and once more after opencode has it. The shell
+    // that comes next would show that.
+    const looks = () => existsSync(join(bench.state, "opencode/starting"));
+    const shell = ["sh", "-c", `"$@" && echo now: && read -r line && echo "then: $line"`, "sh", process.execPath, MAIN, "login", "opencode"];
+    const often = await onScreen(shell, [[looks, KEY, 0], ["Number (Enter for none): ", "2\r"], ["Enter your Anthropic API key", `${KEY}\r`], ["Connected to Anthropic", KEY, 0], ["now:", "ls\r"]]);
+    expect([often.code, often.screen]).toEqual([0, expect.not.stringContaining(KEY.slice(3, 12))]);
+    expect(often.screen).toEndWith("now:\nls\nthen: ls\n");
+    for (const [args, ...early] of [
+      [["login", "opencode", "anthropic"], [said, KEY, 0]],
+      [["login", "opencode", "anthropic"], [said, KEY, 300]],
+      [["login", "opencode"], ["Number (Enter for none): ", "2\r"], [said, KEY, 0]],
+    ] as Array<[string[], ...Typed[]]>) {
+      const { code, screen } = await atTerminal(args, ...early, ["Enter your Anthropic API key", "\r", 500]);
+      expect([code, screen]).toEqual([0, expect.not.stringContaining(KEY.slice(3, 12))]);
+    }
+    expect(await names()).toEqual(["anthropic"]);
+  });
+
   test("another sign-in with the same provider takes the place of the first once it is done, and not before", async () => {
     await signedIn(bench, "chatgpt", "openrouter");
     const stopped = await atTerminal(["login", "opencode", "openai"], ["Enter your OpenAI API key", "\x03"]);
@@ -157,7 +177,7 @@ describe.skipIf(NOT_HERE)("a link and a code", () => {
     ["supergrok", "SuperGrok", "auth.x.ai:443"],
   ])("%s: opencode goes to the one who gives the code, and to nobody else", async (name, title, address) => {
     const { code, screen } = await atTerminal(["login", "opencode", name]);
-    expect(screen).toContain(`opencode shows a link and a code for ${title} now. Open the link on any device, type the code there, and come back.\n`);
+    expect(screen).toContain(`In a moment opencode shows a link and a code for ${title}. Open the link on any device, type the code there, and come back.\n`);
     // Nobody answers here, so it ends there.
     expect([code, [...asked()]]).toEqual([1, [address]]);
     expect(screen).toEndWith(`\nThe sign-in did not finish, and nothing changed. Try again with: monad harness login opencode ${name}\n`);

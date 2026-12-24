@@ -25,6 +25,11 @@ export interface Terminal {
    * that is pasted twice, for one. Undefined after Ctrl-C.
    */
   quietly<T>(work: Promise<T>): Promise<T | undefined>;
+  /**
+   * The terminal itself shows nothing of what is typed or pasted while `work` runs, and keeps it for whoever reads next: a program
+   * that `work` starts, for one, which shows what it wants of it. Ctrl-C stays what it is.
+   */
+  unseen<T>(work: () => Promise<T>): Promise<T>;
   /** Calls `handler` at Ctrl-C while no question is open. Returns what stops listening. */
   onInterrupt(handler: () => void): () => void;
 }
@@ -72,6 +77,18 @@ export function processTerminal(): Terminal {
         stdin.setRawMode(false);
       }
     },
+    async unseen(work) {
+      if (!interactive || process.platform === "win32") {
+        return await work();
+      }
+      const before = stty("-g");
+      stty("-echo");
+      try {
+        return await work();
+      } finally {
+        stty(before);
+      }
+    },
     onInterrupt(handler) {
       const listener = (): void => handler();
       process.on("SIGINT", listener);
@@ -80,6 +97,11 @@ export function processTerminal(): Terminal {
       };
     },
   };
+
+  /** The system's own program for the settings of a terminal. Bun can only turn all of them off, Ctrl-C included. */
+  function stty(words: string): string {
+    return Bun.spawnSync(["stty", words], { stdin: "inherit", stdout: "pipe", stderr: "ignore" }).stdout.toString().trim();
+  }
 
   function readLine(output: NodeJS.WritableStream, question: string, signal?: AbortSignal): Promise<string | undefined> {
     return new Promise((resolve) => {

@@ -225,11 +225,11 @@ async function pickWay(terminal: Terminal, signedIn: string[]): Promise<string |
   }
 }
 
-/** What a person reads before opencode asks. */
+/** What a person reads before opencode asks. It takes a moment to start. */
 function beforeOpencodeAsks({ title, by }: OpencodeSignIn): string {
   return by === "key"
-    ? `opencode asks for your ${title} key now. What you type goes to opencode alone: monad neither sees nor keeps it.\n\n`
-    : `opencode shows a link and a code for ${title} now. Open the link on any device, type the code there, and come back.\n\n`;
+    ? `In a moment opencode asks for your ${title} key. What you type goes to opencode alone: monad neither sees nor keeps it.\n\n`
+    : `In a moment opencode shows a link and a code for ${title}. Open the link on any device, type the code there, and come back.\n\n`;
 }
 
 async function loginOpencode(name: string | undefined, terminal: Terminal, options: OpencodeLoginOptions, stop: AbortController): Promise<number> {
@@ -314,7 +314,8 @@ async function cmdOpencode([verb, , name, ...rest]: string[], terminal: Terminal
     const all = { ...options, signal: stop.signal };
     try {
       if (verb === "login") {
-        return await loginOpencode(name, terminal, all, stop);
+        // A key belongs to opencode's own prompt, which hides it, and that comes only a moment after monad says so.
+        return await terminal.unseen(() => loginOpencode(name, terminal, all, stop));
       }
       return verb === "models" ? await listOpencodeModels(terminal, all) : await logoutOpencode(name, terminal, all);
     } catch (error) {
