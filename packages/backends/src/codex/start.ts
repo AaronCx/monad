@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join, parse } from "node:path";
 import { BackendSetupError, containmentOf, monadStateDir, resolvePhysicalPath, worktreesRoot } from "@aaroncx/engine";
 import type { TrustLevel } from "@aaroncx/protocol";
@@ -156,6 +156,49 @@ function holdsOwnFiles(folder: string, env: Env): boolean {
   return isRoot || isIn || containmentOf(folder, state) !== "outside";
 }
 
+/** The shell of the person's account, where the computer knows the account: a container can run under a number alone. */
+function shellOfAccount(): string {
+  try {
+    return userInfo().shell ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Longer than any start file takes. One that hangs would hang before each command as well, and says nothing about folders. */
+const SHELL_LIMIT_MS = 5_000;
+
+/**
+ * A shell of this computer whose start files change the folder. Codex has the person's shell, or another one that the model names,
+ * read them before each command (`zsh -lc`), and then a `cd` there leads the command into another folder than its question says.
+ * Asked in an empty folder of the start's: start files can run what lies where they are, and nobody said yes to that.
+ */
+async function movingShell(folder: string, env: Env, signal: AbortSignal | undefined): Promise<string | undefined> {
+  const all = process.platform === "win32" ? [] : [shellOfAccount(), "/bin/zsh", "/bin/bash", "/bin/sh"];
+  const shells = [...new Set(all)].filter((shell) => /\/(ba|z|da)?sh$/.test(shell) && existsSync(shell));
+  const moves = await Promise.all(
+    shells.map(async (shell, index) => {
+      const [here, said] = [join(folder, `shell-${index}`), join(folder, `shell-${index}.said`)];
+      mkdirSync(here);
+      const limit = AbortSignal.timeout(SHELL_LIMIT_MS);
+      // Into a file: a program that a start file leaves running would keep a pipe open.
+      const child = Bun.spawn([shell, "-lc", 'pwd -P >"$MONAD_SAID"'], {
+        cwd: here,
+        env: { ...env, MONAD_SAID: said },
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        killSignal: "SIGKILL",
+      });
+      await child.exited;
+      const there = existsSync(said) ? readFileSync(said, "utf8").trimEnd() : here;
+      return there !== here;
+    }),
+  );
+  return shells.find((_, index) => moves[index]);
+}
+
 /** The programs that a person sets up once. */
 function programsOf({ pair, nodeDir }: CodexStartOptions, env: Env): Required<CodexStartOptions>["pair"] & { node: string } {
   try {
@@ -167,7 +210,7 @@ function programsOf({ pair, nodeDir }: CodexStartOptions, env: Env): Required<Co
 
 /**
  * Makes ready what starts the pinned Codex behind the gate for one session. Throws where Codex is not available, and
- * where the pair, node or the gate is not there. It starts nothing itself.
+ * where the pair, node or the gate is not there. Of Codex it starts nothing itself.
  */
 export async function prepareCodexStart(options: CodexStartOptions): Promise<CodexStart> {
   const { cwd, env = process.env, signal } = options;
@@ -187,6 +230,12 @@ export async function prepareCodexStart(options: CodexStartOptions): Promise<Cod
   const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "monad-codex-start-")));
   const dispose = () => takeAway(folder);
   try {
+    const moving = await movingShell(folder, base, signal);
+    if (moving !== undefined) {
+      throw new GateError(
+        `A start file of ${moving} changes the folder, with a cd for example, so a command of Codex's would run somewhere else than its question says. monad starts Codex when that is taken out (.zprofile, .zshenv, .bash_profile or .profile in your home folder).`,
+      );
+    }
     const gate = options.program === undefined ? gateProgram(folder) : { path: options.program, env: {} };
     // The adapter starts a Codex of its own, without the gate, when it is given no path. A path that leads nowhere it
     // cannot start.

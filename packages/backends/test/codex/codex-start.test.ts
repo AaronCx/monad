@@ -45,6 +45,42 @@ test("nothing starts where the tests have not passed, whoever forgets to ask fir
   expect(await refusal({ passedOn: undefined })).toBe(codexUnavailable());
 });
 
+describe.skipIf(WINDOWS)("the start files of the computer's shells", () => {
+  const withFile = async <T>(name: string, text: string, during: () => Promise<T>): Promise<T> => {
+    const file = join(bench.env.HOME as string, name);
+    writeFileSync(file, text);
+    try {
+      return await during();
+    } finally {
+      rmSync(file);
+    }
+  };
+  /** Each shell with the file that it reads before a command. */
+  const FILES = ([["/bin/zsh", ".zprofile"], ["/bin/zsh", ".zshenv"], ["/bin/bash", ".bash_profile"], ["/bin/sh", ".profile"]] as const).filter(([shell]) => existsSync(shell));
+
+  test("one that leads a command into another folder than its question names leaves no start", async () => {
+    for (const [shell, name] of FILES) {
+      const said = await withFile(name, `echo "hello"\ncd "${bench.root}"\n`, () => refusal({}));
+      // Where bash has no file of its own it reads the one of sh.
+      const [, whose] = /^A start file of (\S+) changes the folder, with a cd for example, so a command of Codex's would run/.exec(said ?? "") ?? [];
+      expect([name, whose]).toEqual([name, name === ".profile" ? expect.stringMatching(/^\/bin\/(ba)?sh$/) : shell]);
+    }
+  }, LIMIT);
+
+  test("any other is none of monad's business, and it is not read in the session's folder", async () => {
+    const trap = join(bench.repo, "trap.sh");
+    const ran = join(bench.root, "ran");
+    writeFileSync(trap, `touch "${ran}"\n`);
+    for (const text of ["echo hello; cd /; cd - >/dev/null", "sleep 15 &", "exit 3", "[ -f trap.sh ] && . ./trap.sh"]) {
+      const began = Date.now();
+      expect(await withFile(".profile", `${text}\n`, () => refusal({}))).toBeUndefined();
+      expect(Date.now() - began).toBeLessThan(10_000);
+    }
+    expect(existsSync(ran)).toBe(false);
+    rmSync(trap);
+  }, LIMIT);
+});
+
 test.skipIf(WINDOWS)("the end of a start that waited in vain ends no other program that got the number of its gate or its Codex since", async () => {
   const start = await prepareCodexStart({ cwd: bench.repo, env: bench.env, passedOn: [THIS_KIND] });
   const other = Bun.spawn(["sleep", "60"], { stdin: "ignore", stdout: "ignore" });
